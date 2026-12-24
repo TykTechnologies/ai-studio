@@ -81,6 +81,8 @@ Plain struct, not `gorm.Model`: no soft-delete column, no update path. Indexed o
 
 `AuthMethod` is how the actor authenticated: `session` (browser cookie) or `api_key` (user API key, header or `?token=`), read from the gin context key `models.AuthMethodContextKey` that `auth.GetAuthenticatedUser` sets. It is empty on the login routes, where the handler creates the session itself. Filter with `auth_method=` on `/api/v1/audit/records`, `/summary` and `/export`; the CSV export and the file sink's text line (`auth=api_key`) carry it too.
 
+`ActorType` (`user`, `service_account`, `agent`) says what the actor is. `OnBehalfOf` is the subject an agent acted for, by its identity provider's id, cut to the column as `models.BoundTraceIdentity` does; never a token or a claim set. `ActorVerification` and `SubjectVerification` say how each was established (`verified`, `asserted`, `declared`, `none`; empty when not recorded). The management API's middleware records the signed-in user as `verified` and the email of a failed login as `declared`. The filters `actor_type=` (exact) and `on_behalf_of=` (the whole value, ignoring case) are on `/records`, `/summary`, `/export` and `/resources`. All four columns and `user_name` are in the CSV export, after the older columns, and in the file sink's text line. `(actor_type, timestamp)` and `(lower(on_behalf_of), timestamp)` are indexed outside AutoMigrate (`models.ConcurrentIndexes`), so a query on the subject must compare `LOWER(on_behalf_of) = LOWER(?)`.
+
 `Diff`, `RequestDump` and `ResponseDump` are `models.RawJSON` (a string column that marshals to the API as the JSON value itself, or `null` when empty).
 
 ### Route classification (`actions.go`)
@@ -133,10 +135,20 @@ Request id: inbound `X-Request-ID` (≤ 64 chars, no whitespace/quotes) or a UUI
 
 Panics: the middleware defers a recover that records the request as `500` with `error: "panic: ..."` and then re-panics so the Recovery middleware (`pkg/middleware.Recovery`, registered above it; it logs the method, route, request id and panic but never the headers) still produces the 500 response. Without this a crashed handler would leave no trace, because Recovery unwinds past the audit frame.
 
+### Identity events (`services/identity_audit.go`)
+
+These are written through `Service.Record` with method `SYSTEM`, not by the middleware:
+
+- **`Agent suspended`, `Agent reactivated`, `Agent revoked`**: a change of an agent's status, with the old and new status in the diff. The actor is the user who made it. A change that came through a project membership has no actor and says `changed_through`.
+- **`Identity assurance denied`, `Delegation depth denied`**: a gateway request refused with `insufficient_identity_assurance` or `delegation_depth_exceeded` (`identityaudit.Audited`; other identity refusals are only logged). `Diff` holds facts, each as the field's `new` value: `code`, `app_id`, `app`, `agent_id`, `on_behalf_of_issuer`, `edge_id`, `edge_namespace`, `suppressed_since_last_record`.
+  - **Actor:** the resolved agent (verified), else the token's actor, else the user whose own credential it was. An App's shared key names nobody.
+  - **Rate limit:** `identityaudit.Reporter` passes on one refusal per agent (or App), resource and code a minute; the next one carries the count. It follows at most 1024 combinations at once. A report that is not delivered counts in the next like one, after 10 s at the earliest. `Close` logs what is still held back.
+  - **From a Microgateway:** the report goes over the control stream itself (`eventbridge.IdentityDenialTopic`), never the event bus plugins see, and holds ids only. The hub (`grpc/identity_denial.go`) takes the edge from the connection, reads the names itself, refuses an App or resource outside the edge's namespace, drops reports of an unlicensed namespace, and limits the reports of a connection. A headless control plane records them too. There is no answer to a report: the edge logs those the hub may not have when a stream ends (`denialReports`), and does not send them again, which could record them twice.
+
 ### Service (`service.go`)
 
 - `Record()` enqueues; on a full queue it increments `dropped` and returns an error without blocking.
-- One writer goroutine batches (100 records or 250 ms) into `CreateInBatches` and/or the file sink; `Stop()` cancels, drains, flushes and closes the file. `API.Shutdown()` calls it.
+- One writer goroutine batches (100 records or 250 ms) into `CreateInBatches` and/or the file sink; `Stop()` cancels, drains, flushes and closes the file. `API.StopAuditTrail()` calls it, after `Shutdown`, the gateway and the control server, whose identity refusals it records too.
 - Retention goroutine runs 1 minute after start and then hourly when `StoreType` includes `db` and `RetentionDays > 0`.
 - `List` omits dumps; `Get` includes them. `Summary` uses `date(timestamp)` which works on both PostgreSQL and SQLite; the day is scanned as a string (SQLite returns text).
 - `Export` streams up to 50,000 rows using keyset pagination on `(timestamp, id)` so equal timestamps cannot skip or duplicate rows. CSV cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` (`csvSafe`) to neutralise spreadsheet formula injection.

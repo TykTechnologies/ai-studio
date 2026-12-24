@@ -210,7 +210,7 @@ No user is created when the token has no email, or when a user with that email e
 - The newest token counts. A token that was issued earlier, and is still valid, is served with the teams the person has now.
 - A token that would change the teams needs an `iat` claim (when it was issued). Without one, or with one in the future, it is refused with 401.
 - A token without the groups claim gives the Default team, as at SSO sign-in. Two kinds of token leave the teams as they are: one where the identity provider left the groups out because there are too many (Microsoft Entra ID), and one that names an [agent](./agent-identity.md) acting for the person.
-- If AI Studio cannot be reached or cannot update the teams, a token that would change them gets 503 `credential_check_unavailable` with `Retry-After`. Tokens with unchanged groups go on working.
+- If AI Studio cannot be reached or cannot update the teams, a token that would change them gets 503 `credential_check_unavailable` with `Retry-After`. Tokens with unchanged groups go on working. A headless control plane cannot update teams either, so a Microgateway connected to one gives this answer until a full AI Studio has applied the change.
 - Teams you change by hand stay until the person's token has other groups.
 - After you change **Group mapping** or **Default team**, push the configuration to the Microgateways. Until then, tokens already in use can keep the old teams.
 
