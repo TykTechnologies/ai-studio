@@ -14,12 +14,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// LedgerSettingsInput is the body of PUT /ledger-settings. Both are required.
+// LedgerSettingsInput is the body of PUT /ledger-settings. The switch and the
+// retention are required.
 type LedgerSettingsInput struct {
 	Enabled *bool `json:"enabled" binding:"required"`
 	// RetentionDays is how long the raw ledger is kept, from 1 to
 	// max_retention_days.
 	RetentionDays *int `json:"retention_days" binding:"required"`
+	// TaxonomyVersionID is the id of the published taxonomy version new calls
+	// are classified by, 0 for the starter taxonomy's current one. Without it
+	// the setting stays as it is.
+	TaxonomyVersionID *uint `json:"taxonomy_version_id"`
 }
 
 // LedgerSettings are the context ledger's settings in effect.
@@ -28,6 +33,9 @@ type LedgerSettings struct {
 	RetentionDays int  `json:"retention_days"`
 	// MaxRetentionDays is the longest retention this database allows.
 	MaxRetentionDays int `json:"max_retention_days"`
+	// TaxonomyVersionID is the taxonomy version new calls are classified by,
+	// 0 for the starter taxonomy's current one.
+	TaxonomyVersionID uint `json:"taxonomy_version_id"`
 	// Database is "postgres" or "sqlite".
 	Database string `json:"database"`
 	// UpdatedAt is when they were last saved, null for never.
@@ -41,7 +49,8 @@ type LedgerSettingsResponse struct {
 
 func (a *API) writeLedgerSettings(c *gin.Context, s models.LedgerSettings) {
 	out := LedgerSettings{Enabled: s.Enabled, RetentionDays: s.RetentionDays,
-		MaxRetentionDays: ledger.MaxRetentionDays(a.service.DB), Database: a.service.DB.Dialector.Name()}
+		MaxRetentionDays: ledger.MaxRetentionDays(a.service.DB), Database: a.service.DB.Dialector.Name(),
+		TaxonomyVersionID: s.TaxonomyVersionID}
 	if !s.UpdatedAt.IsZero() {
 		at := s.UpdatedAt.UTC()
 		out.UpdatedAt = &at
@@ -90,7 +99,7 @@ func (a *API) getLedgerSettings(c *gin.Context) {
 }
 
 // @Summary Replace the context ledger's settings
-// @Description Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. Full administrators only (Enterprise).
+// @Description Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. Full administrators only (Enterprise).
 // @Tags ledger
 // @Accept json
 // @Produce json
@@ -110,7 +119,7 @@ func (a *API) updateLedgerSettings(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays)
+	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays, in.TaxonomyVersionID)
 	if err != nil {
 		ledgerSettingsError(c, err)
 		return

@@ -6448,6 +6448,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Kind of actor: user, service_account or agent",
+                        "name": "actor_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Subject an agent acted for: the whole value, ignoring case",
+                        "name": "on_behalf_of",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Free text over action, URL, user, resource name, IP, request ID",
                         "name": "search",
                         "in": "query"
@@ -19017,7 +19029,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. Full administrators only (Enterprise).",
+                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. Full administrators only (Enterprise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -33124,6 +33136,443 @@ const docTemplate = `{
                 }
             }
         },
+        "/taxonomies": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The built-in ones first, each with its versions, newest first. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "List the context ledger's taxonomies",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyListResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Makes a new taxonomy with a draft that has the categories of a published version. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Fork a taxonomy",
+                "parameters": [
+                    {
+                        "description": "The version to start from, and the new taxonomy",
+                        "name": "taxonomy",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyForkInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.Taxonomy"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/draft": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the draft's categories, in the order given. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Save the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Categories",
+                        "name": "draft",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyDraftInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The draft has the categories of the current version. 409 when there is a draft already, or for a built-in taxonomy, which can only be forked. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Start a draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A taxonomy that was never published is removed with its draft. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Discard the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The draft's updated_at",
+                        "name": "updated_at",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/publish": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The draft becomes the taxonomy's current version, which can't be changed afterwards. It needs every category of the starter taxonomy. Calls are classified by it once /ledger-settings names it as taxonomy_version_id. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Publish the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The draft as it was read",
+                        "name": "draft",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyPublishInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/versions/{version}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A published version or the draft, with its categories. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get a version of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Version number",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/team-budgets/settings": {
             "get": {
                 "security": [
@@ -45653,6 +46102,10 @@ const docTemplate = `{
                 "retention_days": {
                     "type": "integer"
                 },
+                "taxonomy_version_id": {
+                    "description": "TaxonomyVersionID is the taxonomy version new calls are classified by,\n0 for the starter taxonomy's current one.",
+                    "type": "integer"
+                },
                 "updated_at": {
                     "description": "UpdatedAt is when they were last saved, null for never.",
                     "type": "string"
@@ -45671,6 +46124,10 @@ const docTemplate = `{
                 },
                 "retention_days": {
                     "description": "RetentionDays is how long the raw ledger is kept, from 1 to\nmax_retention_days.",
+                    "type": "integer"
+                },
+                "taxonomy_version_id": {
+                    "description": "TaxonomyVersionID is the id of the published taxonomy version new calls\nare classified by, 0 for the starter taxonomy's current one. Without it\nthe setting stays as it is.",
                     "type": "integer"
                 }
             }
@@ -49805,6 +50262,186 @@ const docTemplate = `{
                 }
             }
         },
+        "api.Taxonomy": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "description": "Builtin taxonomies are Studio's: they can be forked, not changed.",
+                    "type": "boolean"
+                },
+                "current_version_id": {
+                    "description": "CurrentVersionID is the version published last, null before the first.",
+                    "type": "integer"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "forked_from_version_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "versions": {
+                    "description": "Versions are the newest first; the draft, if there is one, comes first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TaxonomyVersionInfo"
+                    }
+                }
+            }
+        },
+        "api.TaxonomyCategoryInput": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "description": "Key is the category's stable name. The same key is the same category in\nevery taxonomy.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent": {
+                    "description": "Parent is the key of the category it is part of, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyDraftInput": {
+            "type": "object",
+            "required": [
+                "categories",
+                "updated_at"
+            ],
+            "properties": {
+                "categories": {
+                    "description": "Categories replace the draft's, in this order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TaxonomyCategoryInput"
+                    }
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is the draft's updated_at when it was read.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyForkInput": {
+            "type": "object",
+            "required": [
+                "from_version_id",
+                "name",
+                "slug"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "from_version_id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "description": "Slug can't be changed later.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Taxonomy"
+                    }
+                }
+            }
+        },
+        "api.TaxonomyPublishInput": {
+            "type": "object",
+            "required": [
+                "updated_at"
+            ],
+            "properties": {
+                "updated_at": {
+                    "description": "UpdatedAt is the draft's updated_at when it was read.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyVersionDetail": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.TaxonomyCategory"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "published_at": {
+                    "description": "PublishedAt is null for the draft.",
+                    "type": "string"
+                },
+                "published_by": {
+                    "description": "PublishedBy is a user id, null for Studio's own.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is what a change of the draft has to give back.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.TaxonomyVersionInfo": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "published_at": {
+                    "description": "PublishedAt is null for the draft.",
+                    "type": "string"
+                },
+                "published_by": {
+                    "description": "PublishedBy is a user id, null for Studio's own.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is what a change of the draft has to give back.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.TaxonomyVersionResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.TaxonomyVersionDetail"
+                }
+            }
+        },
         "api.TeamBudgetSettingsBody": {
             "type": "object",
             "properties": {
@@ -51362,6 +51999,17 @@ const docTemplate = `{
                 }
             }
         },
+        "authidentity.PriorActor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "iss": {
+                    "type": "string"
+                }
+            }
+        },
         "authz.Action": {
             "type": "string",
             "enum": [
@@ -52032,6 +52680,65 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "contextledger.CategoryID": {
+            "type": "integer",
+            "enum": [
+                1000,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                20,
+                21,
+                22,
+                23,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45,
+                46,
+                47,
+                60,
+                61,
+                62,
+                90,
+                91,
+                92
+            ],
+            "x-enum-varnames": [
+                "FirstCustomCategory",
+                "CategoryNone",
+                "CategorySystemPrompt",
+                "CategoryInstructions",
+                "CategorySkills",
+                "CategoryToolDefs",
+                "CategoryMCPToolDefs",
+                "CategoryClientMeta",
+                "CategoryUserInput",
+                "CategoryAttachment",
+                "CategoryHarnessContext",
+                "CategoryCompaction",
+                "CategoryToolResult",
+                "CategoryFileRead",
+                "CategoryFileEdit",
+                "CategorySearch",
+                "CategoryShell",
+                "CategoryWeb",
+                "CategoryMCPResult",
+                "CategorySubagent",
+                "CategoryToolCall",
+                "CategoryAnswer",
+                "CategoryReasoning",
+                "CategoryUnclassified",
+                "CategoryPrivacy",
+                "CategoryNotAttempted"
+            ]
         },
         "delegation.Kind": {
             "type": "string",
@@ -52801,6 +53508,33 @@ const docTemplate = `{
                 }
             }
         },
+        "ledger.TaxonomyCategory": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is the category's number in the ledger. It is the same in every\ntaxonomy that has the key.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/contextledger.CategoryID"
+                        }
+                    ]
+                },
+                "key": {
+                    "description": "Key is the category's stable name.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent": {
+                    "description": "Parent is the key of the category it is part of, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
         "mcpintrospect.Tool": {
             "type": "object",
             "properties": {
@@ -52987,6 +53721,14 @@ const docTemplate = `{
                     "description": "What happened",
                     "type": "string"
                 },
+                "actor_type": {
+                    "description": "ActorType is what the actor is: AuditActorUser,\nAuditActorServiceAccount or AuditActorAgent; empty where no actor is\nknown (failed logins, system records) and on rows from before it.",
+                    "type": "string"
+                },
+                "actor_verification": {
+                    "description": "ActorVerification and SubjectVerification are how the actor and\nOnBehalfOf were established: \"verified\", \"asserted\" (named by an agent\nallowed to), \"declared\" (the caller's word, unchecked: not a fact) or\n\"none\" (the record names no such identity). Empty where it was not\nrecorded, as on rows from before the columns.",
+                    "type": "string"
+                },
                 "auth_method": {
                     "description": "AuthMethod is how the actor authenticated: \"session\" (browser\ncookie) or \"api_key\" (user API key); empty for unauthenticated\nrequests such as failed logins.",
                     "type": "string"
@@ -53009,6 +53751,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "method": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
+                    "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
                     "type": "string"
                 },
                 "req_id": {
@@ -53036,6 +53782,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "integer"
+                },
+                "subject_verification": {
+                    "type": "string"
                 },
                 "timestamp": {
                     "type": "string"
@@ -53304,6 +54053,13 @@ const docTemplate = `{
                 },
                 "on_behalf_of_issuer": {
                     "type": "string"
+                },
+                "prior_actors": {
+                    "description": "PriorActors are the actors before acting_agent in a delegation chain,\nmost recent first. Information only: no policy reads them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/authidentity.PriorActor"
+                    }
                 },
                 "session_id": {
                     "type": "string"

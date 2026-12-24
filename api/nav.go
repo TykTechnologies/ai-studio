@@ -217,6 +217,9 @@ func adminNav(in navInputs) []NavItem {
 			// Coding agent sign-in clients and their policy packs (znqr.32,
 			// Enterprise); its API is for full administrators.
 			when(in.enterprise, page("sign-in-clients", "Coding agent sign-in", "/admin/sign-in-clients", authz.FullAdmin)),
+			// The context ledger's switch and retention (TAS-103,
+			// Enterprise); its API is for full administrators.
+			when(in.enterprise, page("context-ledger", "Context ledger", "/admin/context-ledger", authz.FullAdmin)),
 			// Personal keys and require project (projects, Enterprise); the
 			// entry carries no permission since the anywhere rule would let
 			// Workspace grants through.

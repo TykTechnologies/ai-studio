@@ -92,6 +92,7 @@ TABLE analytics_events
   column managed_policy_verification character varying(varchar) nullable=YES len=16
   column session_id character varying(varchar) nullable=YES len=255
   column identity_contract_version character varying(varchar) nullable=YES len=8
+  column prior_actors text(text) nullable=YES
   column failover_from_llm_id bigint(int8) nullable=YES precision=64 scale=0
   column failover_attempt bigint(int8) nullable=YES precision=64 scale=0 default=0
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying

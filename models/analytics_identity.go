@@ -1,8 +1,10 @@
 package models
 
 import (
+	"encoding/json"
 	"strconv"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -48,6 +50,12 @@ type AnalyticsIdentity struct {
 	ManagedPolicyVerification string `gorm:"size:16"`
 	SessionID                 string `gorm:"size:255"`
 	IdentityContractVersion   string `gorm:"size:8"`
+	// PriorActors are the actors before acting_agent in a nested act chain,
+	// most recent first, as a JSON array of iss and id
+	// (IdentityContext.PriorActorsJSON); NULL when there are none.
+	// Information only: never a policy input (contract R11), and no filter
+	// or group-by reads it.
+	PriorActors *string `gorm:"type:text"`
 }
 
 // identityEnumSize is the width of the short identity columns (verification,
@@ -105,6 +113,9 @@ func NewAnalyticsIdentity(ic *authidentity.IdentityContext) AnalyticsIdentity {
 		f.ManagedPolicyVersion = BoundTraceIdentity(m.Version)
 		f.ManagedPolicyVerification = clampString(string(m.Verification), identityEnumSize)
 	}
+	if prior := ic.PriorActorsJSON(); prior != "" {
+		f.PriorActors = &prior
+	}
 	return f
 }
 
@@ -121,8 +132,9 @@ func BoundPolicyChecksum(s string) string {
 // a request in flight (a settled batch) that goes to the hub, which derives
 // the fields again: NewAnalyticsIdentity of it is f. onBehalfOf and actingAgent
 // are the record's columns of those names. Nil when f was never recorded.
-// What f does not hold is absent: an actor's verification, and who the prior
-// actors were (only their number is known).
+// What f does not hold is absent: an actor's verification. Prior actors that
+// f only counts (over authidentity.MaxPriorActors, or f is from before
+// PriorActors) are "unknown".
 func (f *AnalyticsIdentity) Context(onBehalfOf, actingAgent string, appID uint) *authidentity.IdentityContext {
 	if !f.Recorded() {
 		return nil
@@ -138,8 +150,13 @@ func (f *AnalyticsIdentity) Context(onBehalfOf, actingAgent string, appID uint) 
 	// Without an actor, acting_agent is the client (R4) and the depth is 0.
 	if f.DelegationDepth != nil && *f.DelegationDepth > 0 && actingAgent != "" {
 		ic.Actor = &authidentity.Principal{Issuer: f.ActingAgentIssuer, ID: actingAgent, Verification: authidentity.VerificationNone}
-		for range *f.DelegationDepth - 1 {
-			ic.PriorActors = append(ic.PriorActors, authidentity.Principal{ID: "unknown"})
+		prior := f.priorActors()
+		for i := range *f.DelegationDepth - 1 {
+			p := authidentity.Principal{ID: "unknown"}
+			if i < len(prior) {
+				p.Issuer, p.ID = prior[i].Issuer, prior[i].ID
+			}
+			ic.PriorActors = append(ic.PriorActors, p)
 		}
 	}
 	if f.ClientID != "" {
@@ -192,6 +209,9 @@ type IdentityExport struct {
 	ManagedPolicyVerification string `json:"managed_policy_verification,omitempty"`
 	SessionID                 string `json:"session_id,omitempty"`
 	IdentityContractVersion   string `json:"identity_contract_version"`
+	// PriorActors are the actors before acting_agent in a delegation chain,
+	// most recent first. Information only: no policy reads them.
+	PriorActors []authidentity.PriorActor `json:"prior_actors,omitempty"`
 }
 
 // Export is the identity object of a record with these fields and its
@@ -223,7 +243,23 @@ func (f *AnalyticsIdentity) Export(onBehalfOf, actingAgent string, appID uint) *
 		ManagedPolicyVerification: f.ManagedPolicyVerification,
 		SessionID:                 f.SessionID,
 		IdentityContractVersion:   f.IdentityContractVersion,
+		PriorActors:               f.priorActors(),
 	}
+}
+
+// priorActors reads the stored prior actors. A value that is not what
+// NewAnalyticsIdentity writes is left out and logged: it never fails the
+// record it is on.
+func (f *AnalyticsIdentity) priorActors() []authidentity.PriorActor {
+	if f.PriorActors == nil || *f.PriorActors == "" {
+		return nil
+	}
+	var out []authidentity.PriorActor
+	if err := json.Unmarshal([]byte(*f.PriorActors), &out); err != nil {
+		logger.Warnf("Analytics record: the stored prior actors cannot be read and are left out: %v", err)
+		return nil
+	}
+	return out
 }
 
 func uintPtrString(p *uint) string {

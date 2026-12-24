@@ -145,7 +145,14 @@ const CodingSessionDetail = () => {
         <>
           {[agentTypeName(c.agent_type, catalog), c.agent_type_version].filter(Boolean).join(" ")}
           <Typography variant="caption" color="text.secondary" component="div">
-            {[SOURCE_LABELS[c.agent_type_source], FLAG_LABELS[c.agent_version_flag]].filter(Boolean).join(" · ")}
+            {[
+              SOURCE_LABELS[c.agent_type_source],
+              FLAG_LABELS[c.agent_version_flag],
+              // Also for a call without an agent type, which reads "Unknown".
+              c.agent_type_mismatch && "Not expected by the project",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </Typography>
         </>
       ),

@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -169,4 +172,14 @@ func TestAgentTracingExport_Handler(t *testing.T) {
 	w = performRequest(api.router, "GET", path, nil)
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), "requires the audit trail")
+}
+
+// What an audited access records about the viewer.
+func TestAgentAccessMeta_Viewer(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	assert.Empty(t, agentAccessMeta(c).ActorType)
+	c.Set("user", &models.User{Email: "ada@example.com", Name: "Ada"})
+	m := agentAccessMeta(c)
+	assert.Equal(t, []string{"ada@example.com", "Ada", models.AuditActorUser}, []string{m.UserEmail, m.UserName, m.ActorType})
 }

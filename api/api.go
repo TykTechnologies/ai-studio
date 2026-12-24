@@ -362,8 +362,8 @@ func (a *API) Run(addr string, certFile string, keyFile string) error {
 	return server.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the API server, if Run started one, and the
-// audit trail writer, which runs whether or not the router is served by Run.
+// Shutdown gracefully shuts down the API server, if Run started one. The
+// audit trail goes on: StopAuditTrail.
 func (a *API) Shutdown(ctx context.Context) error {
 	a.serverMu.Lock()
 	server := a.server
@@ -376,15 +376,22 @@ func (a *API) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if a.auditService != nil {
-		a.auditService.Stop()
-	}
 	if a.authThrottle != nil {
 		_ = a.authThrottle.store.Close()
 	}
 
 	logger.Info("API server stopped successfully")
 	return nil
+}
+
+// StopAuditTrail writes the audit records still queued and stops the writer,
+// which runs whether or not the router is served by Run. After Shutdown, and
+// after the gateway and the control server, whose identity refusals it
+// records too.
+func (a *API) StopAuditTrail() {
+	if a.auditService != nil {
+		a.auditService.Stop()
+	}
 }
 
 // getPaginationParams extracts pagination parameters from the request
@@ -1214,6 +1221,13 @@ func (a *API) setupRoutes() error {
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
+	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
+	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
+	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
+	v1.DELETE("/taxonomies/:id/draft", authz.FullAdmin, a.discardTaxonomyDraft)
+	v1.POST("/taxonomies/:id/publish", authz.FullAdmin, a.publishTaxonomyDraft)
 
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.
