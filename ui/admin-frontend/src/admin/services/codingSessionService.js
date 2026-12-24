@@ -45,6 +45,14 @@ export const codingSessionService = {
     return response.data.data;
   },
 
+  // What filters and guardrails flagged in it, last ones first:
+  // { data, meta, truncated, raw_expired_on }. Needs compliance:read. 503 when
+  // busy.
+  screeningHits: async (id, params) => {
+    const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/screening-hits`, { params });
+    return response.data;
+  },
+
   // Tool results, those that cost most first:
   // { data, meta, calls, covered_calls, raw_expired_on }. 503 when busy.
   toolCalls: async (id, params) => {

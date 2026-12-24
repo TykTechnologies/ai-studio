@@ -51,7 +51,7 @@ const SessionToolCalls = ({ id }) => {
     {
       field: "tool",
       headerName: "Tool",
-      sx: { wordBreak: "break-all" },
+      sx: { minWidth: 120, overflowWrap: "anywhere" },
       renderCell: (t) => (
         <>
           {t.tool || "Unknown"}
@@ -84,6 +84,15 @@ const SessionToolCalls = ({ id }) => {
       renderCell: (t) => (t.carried_calls ? money(t.costs, "carried_cost", t.tokens_estimated) : "–"),
     },
   ];
+  // Null without the permission to read compliance events.
+  if (rows.some((t) => typeof t.screening_hits === "number")) {
+    columns.push({
+      field: "screening_hits",
+      headerName: "Flagged",
+      align: "right",
+      renderCell: (t) => (t.screening_hits ? `${t.screening_hits} ${t.screening_hits === 1 ? "hit" : "hits"}` : "–"),
+    });
+  }
   const coverage = data && coverageText(data);
 
   return (

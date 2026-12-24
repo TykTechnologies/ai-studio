@@ -476,6 +476,63 @@ describe("CodingSessionDetail with the context ledger", () => {
     expect(screen.queryByText("Turn 1")).not.toBeInTheDocument();
   });
 
+  describe("screening hits", () => {
+    const hit = (over = {}) => ({
+      filter: "Injection guard",
+      event_type: "guardrail.prompt_attack",
+      severity: "critical",
+      action: "redact",
+      requests: 3,
+      first_at: "2026-12-22T10:00:00Z",
+      last_at: "2026-12-22T10:04:00Z",
+      event_id: 91,
+      tool: "WebFetch",
+      tool_call: { call_id: 1, time: "2026-12-22T10:00:00Z", turn_id: "t1", sub_agent: true, mcp_server: "" },
+      ...over,
+    });
+    const hits = (over = {}) => ({ data: [hit()], meta: { total_count: 1 }, truncated: false, raw_expired_on: null, ...over });
+
+    it("lists them with their tool call and a link to the event", async () => {
+      ledger["screening-hits"] = () =>
+        Promise.resolve({
+          data: hits({ data: [hit(), hit({ event_id: 92, filter: "Words", event_type: "words", severity: "", action: "", requests: 1, tool: "", tool_call: null })] }),
+        });
+      await open("Screening hits");
+      await screen.findByText("Injection guard");
+      const rows = within(screen.getByRole("table", { name: "Screening hits" })).getAllByRole("row").slice(1);
+      expect(cells(rows[0]).slice(1, 4)).toEqual(["Injection guardguardrail.prompt_attack", "critical", "redact"]);
+      expect(cells(rows[0])[4]).toMatch(/^WebFetchSub-agent · Result sent /);
+      expect(cells(rows[1]).slice(1, 6)).toEqual(["Wordswords", "–", "–", "–", "1"]);
+      expect(within(rows[0]).getByRole("link", { name: "View event" })).toHaveAttribute("href", "/admin/compliance?event=91");
+      expect(requests(`${LIST}/5/screening-hits`)).toEqual([{ page: 1, page_size: 25 }]);
+    });
+
+    it("says what is left out", async () => {
+      ledger["screening-hits"] = () => Promise.resolve({ data: hits({ truncated: true, raw_expired_on: "2026-12-29" }) });
+      await open("Screening hits");
+      expect(await screen.findByText(/the oldest are left out/)).toBeInTheDocument();
+      expect(screen.getByText(/deleted from 2026-12-29 on, so the tool call/)).toBeInTheDocument();
+    });
+
+    it("needs the permission to read compliance events", async () => {
+      mockGranted = (p) => p !== "compliance:read";
+      ledger["tool-calls"] = () => Promise.resolve({ data: toolCalls({ data: [toolCall({ screening_hits: null })] }) });
+      await open("Tool calls");
+      expect(await screen.findByText("4 calls")).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Screening hits" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Flagged")).not.toBeInTheDocument();
+    });
+
+    it("counts them per tool call", async () => {
+      ledger["tool-calls"] = () =>
+        Promise.resolve({ data: toolCalls({ data: [toolCall({ screening_hits: 2 }), toolCall({ call_id: 2, screening_hits: 0 })] }) });
+      await open("Tool calls");
+      expect(await screen.findByText("2 hits")).toBeInTheDocument();
+      const rows = within(screen.getByRole("table", { name: "Tool calls" })).getAllByRole("row");
+      expect(cells(rows[2]).pop()).toBe("–");
+    });
+  });
+
   describe("of one call", () => {
     const one = (over = {}) => ({ covered: true, reasoning_tokens: 0, usage: [part()], raw_expired_on: null, ...over });
     const openCall = async (answer) => {
