@@ -314,8 +314,14 @@ evaluates that on the spot and on every sync:
 - **Widening** (an access policy that grants a proxy the key did not reach)
   waits as `pending_widen` for an administrator to apply, unless the person
   who caused it may already execute on credentials.
+  Only the new servers wait. New limits and tool rules of the servers the key
+  already has, and removals, are applied meanwhile. If the App has no other
+  server left on the key, the key is switched off until the approval.
 - A **vanished policy** is dropped; a key left without an access policy is
   switched off rather than left open.
+- If an access policy is deleted in Tyk and its replacement waits for approval,
+  a key with no other access policy is suspended until an administrator
+  approves it.
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
@@ -352,13 +358,84 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
   only. The tools of a remote server that does not support that version are
   missing.
-- **Limits:** Tyk does not apply the servers' own policies, quotas and per-key
-  limits to calls through the aggregator.
+- **Servers behind `/mcp`:** an aggregator calls a server at its upstream URL
+  without a path of its own. AI Studio removes a trailing `/mcp` from a remote
+  server's upstream URL when you register it, so the tools of such a server
+  are missing unless it also answers without `/mcp`. Call it directly.
+- **Limits:** all servers in the aggregator share one rate limit and one
+  quota, the strictest of theirs. A server without a limit shares them too.
+  On a Dashboard connection a consumption policy limits the whole key in Tyk,
+  so every one on the key counts for each server without a limit in its own
+  access policy, also the policy of a server outside the aggregator. If two of
+  them cannot be ranked, such as 100 calls a day and 1,000 a month, the
+  aggregator's limit is at least as strict as each.
+  Calls through the aggregator count separately from direct calls, so an App
+  can use its allowance once directly and once through the aggregator.
+- **Allowed and blocked tools** of the servers' access policies apply in the
+  aggregator as well. So do the limits and tool rules of policies you add to
+  the key on the Tyk Dashboard, from the next sync.
+- **Servers it cannot take:** a server is left out if its policies limit
+  single tools, methods or endpoints, if its access policy has rules an
+  aggregator cannot apply, or if a limit of its own cannot be ranked against
+  the others: one in its access policy, or on a Tyk Gateway connection its key
+  access. These are left out too, and you can still call them directly:
+  - A server that needs more than the App's key, such as a client certificate
+    or an HMAC signature.
+  - A server with a custom plugin, a plugin bundle or a virtual endpoint, or
+    one that uses data from the caller's key or request, such as `$tyk_meta`.
+  - An internal server, or one with versions in Tyk.
+  - A server with a setting in Tyk that AI Studio does not know.
+
+  The App page lists each server that is left out, with the reason. If AI
+  Studio could not read something about a server, the server comes back with
+  the next sync that can. After any other reason, choose **Save again** once
+  it no longer applies.
+- **Policies AI Studio cannot read:** if the key has a policy from the Tyk
+  Dashboard that AI Studio cannot read, or a `per_api` one, the key cannot use
+  the aggregator. The App page names the policy. Sync the connection or take
+  the policy off the key.
+- **Tyk Gateway connections:** AI Studio owns the entries it writes on its
+  keys. Changes made there by hand are overwritten and do not apply through
+  the aggregator.
+- **Changing limits or tool rules:** a change in AI Studio applies at once, and
+  one made on the Dashboard at the next sync. If many keys have the policy, AI
+  Studio may still be checking them when you get the answer, and says so.
+  Servers already in the
+  aggregator get more tools the same way; you don't need to save it again.
+  The aggregator allows more only after the App's key does.
+- **Custom domains:** the aggregator has its own address, on the default domain.
+  A server with a custom domain can also be called through it there.
+- **Several Gateway nodes with shared storage:** a node that missed a reload and
+  that AI Studio cannot reach keeps the aggregator it had, until it reloads or
+  a sync reaches it.
+- **Changes made in Tyk:** AI Studio owns the aggregator's definition and its
+  policy. A sync undoes changes someone made to them in Tyk.
+- **Dashboard template:** if the connection has a template, it also applies to
+  the aggregator. A template with a setting that would change who may call the
+  aggregator or what counts, such as one that skips quotas, is refused, and
+  the App page names the setting. While the template is refused or cannot be
+  read, an aggregator that is already as it should be keeps working. One that
+  would allow more than the key is switched off until the template is fixed.
+- **If a change cannot be written:** the App page shows a message, and AI
+  Studio tries again at every sync. Until then:
+  - If the key cannot be written, it keeps its old limits and tools for direct
+    calls. The aggregator allows only what is in both the old and the new
+    ones, and you cannot save it.
+  - If the aggregator cannot be written, the key keeps it only if Tyk shows
+    that it allows no more than the key. Otherwise AI Studio switches it off
+    in Tyk and takes it off the key. An aggregator that is switched off offers
+    nothing on every connection type. The next sync that succeeds switches it
+    back on.
+- **Rotating a key:** the old and the new key share the aggregator. Until the
+  old key is revoked, the aggregator can allow it what only the new key has.
+  If the revoke fails, every sync tries it again.
 - **Adding a server:** choose **Save again** on the App page. A server the App
-  gains does not join by itself.
+  gains does not join by itself. If it is waiting for an administrator to add
+  it to the App's key, it can join only after that.
 - **Removing a server:** a server the App's key no longer reaches leaves the
-  aggregator at once, and so does a tool. If Tyk cannot be updated, the key
-  loses the aggregator instead.
+  aggregator at once, and so does a tool. If the aggregator cannot be updated,
+  the key loses it instead. If the key cannot be updated either, it keeps what
+  it had until a sync succeeds.
 - **Different deployment targets:** the aggregator is loaded wherever any of
   its servers is, and reaches only the servers loaded on the same gateway.
 - **`per_api` policies:** the aggregator cannot be used with a server that has
