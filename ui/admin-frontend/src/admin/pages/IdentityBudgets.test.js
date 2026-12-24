@@ -88,7 +88,7 @@ describe("IdentityBudgets", () => {
     expect(await row("user-9")).toHaveTextContent("Budget 0: refused");
     expect(await row("agent_type-codex")).toHaveTextContent("Spent: refused");
     expect(await row("agent_type-support")).toHaveTextContent("Mixed currencies: refused");
-    expect(screen.getByText(/Microgateways enforce it\. Studio's own gateway doesn't, but its spend counts\. A personal key counts for its owner\. The key of an App or project names no user, so requests with it don't count\. Studio chat is not counted and not refused\./)).toBeInTheDocument();
+    expect(screen.getByText(/Microgateways enforce it\. Studio's own gateway doesn't, but its spend counts\. A personal key or a project member's key counts for that user\. Other App keys name no user, so requests with them don't count\. Studio chat is not counted and not refused\./)).toBeInTheDocument();
     expect(screen.getByText(agentTypeLimits)).toBeInTheDocument();
     expect(screen.queryByTestId("identity-budgets-older-edges")).not.toBeInTheDocument();
   });

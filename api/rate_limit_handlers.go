@@ -40,7 +40,8 @@ type RateLimitRuleInput struct {
 	// agent_type, api_key, global, llm_slug, model). user_id is the App's
 	// owner. identity_user_id is the Studio user the request is made for and
 	// agent_type the caller's agent type, both only when verified: a request
-	// without one is not counted by the rule. An App key is for no user, and
+	// without one is not counted by the rule. A personal key and a project
+	// member's key are for that user, other App keys for no user. An App key
 	// has an agent type only when the App is an agent with one.
 	Dimensions []string `json:"dimensions"`
 }

@@ -274,6 +274,15 @@ func endpointPersonalKey(ctx context.Context, src AppProjectSource, key *service
 	return proxy.AppKeyIdentity(res.App, cred), res, nil
 }
 
+// endpointAppKey is the identity of the App key a custom endpoint was called
+// with, as on the other routes: a project member's key names its user.
+func endpointAppKey(key *services.TokenValidationResult) *proxy.AuthIdentity {
+	if key.App == nil {
+		return proxy.AppKeyIdentity(&models.App{ID: key.AppID}, nil)
+	}
+	return proxy.AppKeyIdentity(services.KeyApp(key.App), nil)
+}
+
 // refuseEndpointCredential answers a custom endpoint's refused token, App key
 // or personal key that is more than an invalid credential, classified as on
 // the other routes (proxy.ClassifyRefusal). The client gets the code; the detail is for the log. It reports
@@ -829,7 +838,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				case tokenResult.PersonalUserID != 0:
 					identity, project, err = endpointPersonalKey(c.Request.Context(), config.AppProjects, tokenResult, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
 				default:
-					identity = proxy.AppKeyIdentity(&models.App{ID: tokenResult.AppID}, nil)
+					identity = endpointAppKey(tokenResult)
 				}
 				if err != nil {
 					refused := proxy.TokenAuthResult{Err: err}

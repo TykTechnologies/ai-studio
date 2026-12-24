@@ -332,3 +332,42 @@ func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
 		})
 	}
 }
+
+// An App key on a custom endpoint names the same caller as on the LLM routes
+// (rule R7): a project member's key its user, any other App's key nobody.
+func TestEndpointAppKey_NamesTheMember(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_member_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	created := timestamppb.New(time.Now().Add(-time.Hour))
+	app := func(id uint32, kind string) *pb.AppConfig {
+		return &pb.AppConfig{Id: id, Name: kind, IsActive: true, CreatedAt: created, UpdatedAt: created, UserId: 42, Kind: kind}
+	}
+	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
+		Version: "1", Checksum: "plugin-endpoint-member-1", SnapshotTime: timestamppb.Now(),
+		Apps: []*pb.AppConfig{app(7511, models.AppKindProjectMember), app(7512, models.AppKindApp)}}))
+	hasher, err := credhash.New("0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	hybrid := services.NewHybridGatewayService(db, database.NewRepository(db), "", config.HubSpokeConfig{}, hasher)
+	t.Cleanup(hybrid.Stop)
+	list, err := services.NewCredentialSync(db, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, list.Sync(context.Background(), syncedKeys{
+		{CredentialID: 1, SecretHash: hasher.Hash("member"), AppID: 7511, Active: true, UpdatedAt: time.Now()},
+		{CredentialID: 2, SecretHash: hasher.Hash("shared"), AppID: 7512, Active: true, UpdatedAt: time.Now()},
+	}))
+	hybrid.SetCredentialSync(list)
+
+	res, err := hybrid.ValidateAPIToken("member")
+	require.NoError(t, err)
+	id := endpointAppKey(res)
+	assert.Equal(t, uint(7511), id.AppID)
+	assert.Equal(t, uint(42), id.UserID)
+	assert.True(t, id.Subject.Verified())
+	res, err = hybrid.ValidateAPIToken("shared")
+	require.NoError(t, err)
+	id = endpointAppKey(res)
+	assert.Equal(t, uint(7512), id.AppID)
+	assert.Zero(t, id.UserID)
+	assert.Nil(t, id.Subject)
+}

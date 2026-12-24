@@ -214,6 +214,12 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	if err != nil {
 		return err
 	}
+	// Studio's own gateway has no agent registry: an agent's key gives the App
+	// as the actor (rule R7), and no agent id.
+	if d.AgentID == 0 && app.Kind == models.AppKindAgent && d.ActorVerification == authidentity.VerificationVerified &&
+		d.ActorID == strconv.FormatUint(uint64(d.AppID), 10) {
+		d.AgentID = d.AppID
+	}
 	agent := auditObject{}
 	if d.AgentID != 0 {
 		if agent, err = denialObject(db, "apps", d.AgentID, edge); err != nil {

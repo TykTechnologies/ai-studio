@@ -1,0 +1,20 @@
+[
+  {"name": "r7-member-app-key",
+   "request": {"credential": "project member App 9's secret; the member is Studio user 118",
+               "credential_type": "app_secret", "app": {"id": 9, "kind": "project_member", "user_id": 118}},
+   "expect": {"subject": {"id": "118", "verification": "verified"}, "actor": null, "user_id": "118", "app_id": "9",
+              "delegation_mode": "on_behalf_of", "delegation_depth": 0, "assurance": "key"}},
+  {"name": "r7-agent-app-key",
+   "request": {"credential": "agent App 9's secret; Studio user 118 owns the App",
+               "credential_type": "app_secret", "app": {"id": 9, "kind": "agent", "user_id": 118}},
+   "expect": {"subject": null, "actor": {"id": "9", "verification": "verified"}, "app_id": "9",
+              "delegation_mode": "as_self", "delegation_depth": 1, "assurance": "key"}},
+  {"name": "r7-shared-app-key",
+   "request": {"credential": "ordinary App 9's secret; Studio user 118 owns the App",
+               "credential_type": "app_secret", "app": {"id": 9, "kind": "app", "user_id": 118}},
+   "expect": {"subject": null, "actor": null, "app_id": "9", "delegation_mode": "as_self", "delegation_depth": 0, "assurance": "key"}},
+  {"name": "r7-unknown-kind-app-key",
+   "request": {"credential": "App 9's secret; the gateway does not know the App's kind",
+               "credential_type": "app_secret", "app": {"id": 9, "user_id": 118}},
+   "expect": {"subject": null, "actor": null, "app_id": "9", "delegation_mode": "as_self", "delegation_depth": 0, "assurance": "key"}}
+]

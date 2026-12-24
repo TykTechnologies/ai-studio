@@ -805,6 +805,7 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 
 			Agent: pbApp.Agent != nil,
+			Kind:  pbApp.Kind,
 		}
 
 		// Handle budget start date if available
@@ -850,6 +851,9 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			// Only ever set here: an older control plane does not say
 			// whether an App is an agent.
 			values["agent"] = true
+		}
+		if app.Kind != "" { // nor which kind it is
+			values["kind"] = app.Kind
 		}
 		if err := tx.Unscoped().Where("id = ?", pbApp.Id).
 			Assign(values).

@@ -65,6 +65,15 @@ type Request struct {
 	CredentialType   string            `json:"credential_type,omitempty"`
 	AgentID          string            `json:"agent_id,omitempty"`
 	MayAssertSubject string            `json:"may_assert_subject,omitempty"`
+	App              *App              `json:"app,omitempty"`
+}
+
+// App is the App whose own secret an App key vector presents: its kind
+// (models.AppKind*, "" unknown) and the Studio user it is stored with.
+type App struct {
+	ID     uint   `json:"id"`
+	Kind   string `json:"kind,omitempty"`
+	UserID uint   `json:"user_id,omitempty"`
 }
 
 // User is a Studio user of a user-resolution vector, and the subject
@@ -82,6 +91,9 @@ const (
 	// AdapterRequest derives a context from a request vector's credential
 	// and headers.
 	AdapterRequest = "request"
+	// AdapterAppKey derives a context from an App's own secret (R7). The
+	// proxy's tests run these vectors.
+	AdapterAppKey = "app_key"
 	// AdapterGeneric is the generic token adapter (R2, R4), the default for
 	// a token vector with no adapter configured.
 	AdapterGeneric = "generic"
@@ -94,6 +106,7 @@ const (
 
 // enabledBy names the bead that adds each adapter, for a skipped vector.
 var enabledBy = map[string]string{
+	AdapterAppKey:  "the proxy package (TestAppKeyVectors)",
 	AdapterGeneric: "midsommar-clean-znqr.22 (token auth adapters: R2, R4)",
 	AdapterEntra:   "midsommar-clean-znqr.23 (Entra adapter: R3)",
 	AdapterUser:    "midsommar-clean-znqr.27 (user tokens on the Microgateway: R12)",
@@ -103,6 +116,9 @@ var enabledBy = map[string]string{
 func (v Vector) Adapter() string {
 	if v.Users != nil {
 		return AdapterUser
+	}
+	if v.Request != nil && v.Request.App != nil {
+		return AdapterAppKey
 	}
 	if v.Request != nil {
 		return AdapterRequest
