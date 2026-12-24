@@ -19510,6 +19510,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/ledger-classifier": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For the last 7 UTC days, today included: the LLMs that can be the classifier, each with an estimate of what it would cost without sampling; the calls and cost of the one in the settings; and the blocks it did not get. The estimate is the price of the input of one call for each recorded block it would be asked about. cost is null without a model price. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get what the context ledger's classifier costs and leaves out",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerClassifierResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ledger-settings": {
             "get": {
                 "security": [
@@ -47318,6 +47355,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerClassifierResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/ledger.ClassifierReport"
+                }
+            }
+        },
         "api.LedgerCoverage": {
             "type": "object",
             "properties": {
@@ -54922,6 +54967,95 @@ const docTemplate = `{
                 "require_any_connection": {
                     "description": "RequireAnyConnection demands at least one connection field even though\nnone is individually required (Lakera: an API key for the SaaS or an\nendpoint for a self-hosted Guard).",
                     "type": "boolean"
+                }
+            }
+        },
+        "ledger.ClassifierLLM": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "description": "Blocks are the recorded blocks that it would be asked about without\nsampling, with the taxonomy version in the settings, and ClassifierCalls.\nOne it knows is not asked about again, so there are fewer calls.",
+                    "type": "integer"
+                },
+                "cost": {
+                    "description": "Cost is the estimated cost of the input of a call for each of them, null\nwithout a model price.",
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "privacy_score": {
+                    "type": "integer"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "ledger.ClassifierReport": {
+            "type": "object",
+            "properties": {
+                "classifier_calls": {
+                    "description": "ClassifierCalls are the calls that classifiers got. The ledger has a\nblock that one placed in the category it chose, like one that a rule\nplaced there, so the calls are counted with the blocks of each LLM. A\nblock can be in both.",
+                    "type": "integer"
+                },
+                "days": {
+                    "type": "integer"
+                },
+                "llms": {
+                    "description": "LLMs are those that can be the classifier, by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierLLM"
+                    }
+                },
+                "not_attempted_blocks": {
+                    "type": "integer"
+                },
+                "privacy_blocks": {
+                    "description": "PrivacyBlocks were not sent as the classifier's privacy score is too\nlow, and NotAttemptedBlocks as it was busy, unavailable or sampling.\nNeither counts blocks that a rule had placed: they stay in the rule's\ncategory.",
+                    "type": "integer"
+                },
+                "recorded_blocks": {
+                    "description": "RecordedBlocks are all blocks in the ledger.",
+                    "type": "integer"
+                },
+                "unscored_llms": {
+                    "description": "UnscoredLLMs are the names of the active LLMs whose privacy score is 0,\nwhich is also what one without a score has: every classifier may get\ntheir content. Those in LLMs are left out.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "usage": {
+                    "description": "Usage is what the calls to the LLM in the settings cost, by currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierUsage"
+                    }
+                }
+            }
+        },
+        "ledger.ClassifierUsage": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
                 }
             }
         },

@@ -47,6 +47,7 @@ func TestLedgerSettings(t *testing.T) {
 			assert.Equal(t, http.StatusPaymentRequired, code, "%s: %s", method, answer)
 			assert.Contains(t, answer, authz.CodeEnterpriseRequired)
 		}
+		assert.Equal(t, http.StatusPaymentRequired, performRequest(api.router, "GET", "/api/v1/ledger-classifier", nil).Code)
 		assert.Empty(t, trail.changes)
 		return
 	}
@@ -112,4 +113,9 @@ func TestLedgerSettings(t *testing.T) {
 	assert.Nil(t, first.Old.(*models.LedgerSettings).ClassifierLLMID)
 	require.NotNil(t, first.New.(*models.LedgerSettings).ClassifierLLMID)
 	assert.Equal(t, llm.ID, *first.New.(*models.LedgerSettings).ClassifierLLMID)
+
+	w := performRequest(api.router, "GET", "/api/v1/ledger-classifier", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data": {"days": 7, "recorded_blocks": 0, "classifier_calls": 0, "privacy_blocks": 0, "not_attempted_blocks": 0, "unscored_llms": [], "usage": [],
+		"llms": [{"id": 1, "name": "classifier", "vendor": "openai", "model": "gpt-6-luna", "privacy_score": 0, "blocks": 0, "cost": null, "currency": ""}]}}`, w.Body.String())
 }
