@@ -7584,7 +7584,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirect to the dashboard or portal",
+                        "description": "Redirect to the page the login was started from, or to the dashboard or portal",
                         "schema": {
                             "type": "string"
                         }

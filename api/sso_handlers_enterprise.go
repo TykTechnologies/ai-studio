@@ -70,7 +70,7 @@ func (a *API) handleTIBAuth(c *gin.Context) {
 // @Produce json
 // @Param id path string true "Identity provider ID"
 // @Param provider path string true "Provider name"
-// @Success 302 {string} string "Redirect to the dashboard or portal"
+// @Success 302 {string} string "Redirect to the page the login was started from, or to the dashboard or portal"
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /auth/{id}/{provider}/callback [get]
@@ -180,8 +180,15 @@ const ssoReturnTTL = 30 * time.Minute
 
 // rememberReturnPage keeps the start link's ?next= for takeReturnPage. A
 // login without one forgets that of an earlier login that was not finished.
+// It takes ?next= off the request, which the identity broker gets next: the
+// page can hold a code and is not for the identity provider.
 func (a *API) rememberReturnPage(c *gin.Context) {
-	if next := c.Query(returnParam); safeReturnPath(next) {
+	next := c.Query(returnParam)
+	if q := c.Request.URL.Query(); q.Has(returnParam) {
+		q.Del(returnParam)
+		c.Request.URL.RawQuery = q.Encode()
+	}
+	if safeReturnPath(next) {
 		a.setReturnCookie(c, base64.RawURLEncoding.EncodeToString([]byte(next)), int(ssoReturnTTL.Seconds()))
 	} else if _, err := c.Request.Cookie(ssoReturnCookie); err == nil {
 		a.setReturnCookie(c, "", -1)

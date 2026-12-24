@@ -20,11 +20,18 @@ const maxReturnPath = 2048
 // publicPages are the sign-in and password pages: nothing to come back to.
 var publicPages = []string{"/login", "/register", "/forgot-password", "/reset-password", "/auth/forgot-password", "/auth/reset-password"}
 
+// pathEscapes are the escapes that a server or proxy may read as what they
+// stand for before it looks at a path's segments.
+var pathEscapes = strings.NewReplacer("%2e", ".", "%2E", ".", "%2f", "/", "%2F", "/", "%5c", `\`, "%5C", `\`)
+
 // safeReturnPath reports whether raw, a path without the base path, may be
 // opened after signing in: only a page of this Studio, never another host.
 // The rules are those of safeReturnPath in authRedirect.js; change both
-// together. Browsers read "//host" and "/\host" as another host; "//" is
-// refused anywhere in the path, as servers and proxies differ in merging it.
+// together.
+//
+// Browsers read "//host" and "/\host" as another host, and ".." can lead out
+// of the base path. A browser never sends "." and ".." itself, so a path with
+// such a segment, an empty one or a backslash is refused, not resolved.
 func safeReturnPath(raw string) bool {
 	if len(raw) > maxReturnPath || !strings.HasPrefix(raw, "/") {
 		return false
@@ -36,40 +43,16 @@ func safeReturnPath(raw string) bool {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		page = raw[:i]
 	}
-	if strings.Contains(page, "//") {
+	page = pathEscapes.Replace(page)
+	if page == "/" || strings.Contains(page, "//") || strings.Contains(page, `\`) {
 		return false
 	}
-	page, ok := resolveDotSegments(page)
-	if !ok || page == "/" {
-		return false
+	for _, segment := range strings.Split(page, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
 	}
 	return !slices.ContainsFunc(publicPages, func(p string) bool { return page == p || strings.HasPrefix(page, p+"/") })
-}
-
-// resolveDotSegments resolves "." and ".." as a browser does, also written
-// with %2e. A path that climbs above its root is not ok: under a base path
-// that is outside Studio.
-func resolveDotSegments(path string) (resolved string, ok bool) {
-	var out []string
-	segments := strings.Split(path, "/")[1:]
-	for i, s := range segments {
-		last := i == len(segments)-1
-		switch strings.ReplaceAll(strings.ToLower(s), "%2e", ".") {
-		case ".":
-		case "..":
-			if len(out) == 0 {
-				return "", false
-			}
-			out = out[:len(out)-1]
-		default:
-			out = append(out, s)
-			continue
-		}
-		if last {
-			out = append(out, "")
-		}
-	}
-	return "/" + strings.Join(out, "/"), true
 }
 
 // sendToLogin sends a signed-out browser that opened a page of the server to

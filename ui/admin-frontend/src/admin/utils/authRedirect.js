@@ -43,31 +43,14 @@ export const hostSignInURL = (loc = window.location) => {
 // to open after signing in.
 export const RETURN_PARAM = 'next';
 
-// climbsAboveRoot reports whether path's dot segments (also written with %2e)
-// lead above its root: under a base path that is outside Studio.
-const climbsAboveRoot = (path) => {
-  let depth = 0;
-  return path
-    .split('/')
-    .slice(1)
-    .some((segment) => {
-      const dots = segment.replace(/%2e/gi, '.');
-      if (dots === '..') {
-        depth -= 1;
-      } else if (dots !== '.') {
-        depth += 1;
-      }
-      return depth < 0;
-    });
-};
-
 // safeReturnPath accepts a return address only when it is a console route on
 // this origin (the server has the same rules in api/return_path.go; change
-// both together): one leading slash (no "//host" or "/\host", which browsers
-// treat as another origin), no "//" further on in the path (servers and
-// proxies differ in merging it), no control characters, not above the base
-// path, and not a sign-in or password page. Anything else yields null, so
-// /login?next= can never send a user off-site.
+// both together). Browsers read "//host" and "/\host" as another origin, and
+// ".." can lead out of the base path. A browser's own address never has "."
+// or ".." in it, so a path with such a segment, an empty one or a backslash is
+// refused, also when written with %2e, %2f or %5c. So are control characters
+// and the sign-in and password pages. Anything else yields null, so
+// /login?next= can never send a user elsewhere.
 export const safeReturnPath = (raw) => {
   if (typeof raw !== 'string' || raw.length > 2048) {
     return null;
@@ -76,14 +59,12 @@ export const safeReturnPath = (raw) => {
   if (!raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) {
     return null;
   }
-  const path = raw.split(/[?#]/)[0];
-  if (path.includes('//') || climbsAboveRoot(path)) {
-    return null;
-  }
-  // Compare the path the browser will actually open: "/admin/../login" is
-  // /login once dot segments are resolved.
-  const pathOnly = new URL(raw, 'http://studio.invalid').pathname;
-  if (pathOnly === '/' || isPublicPath(pathOnly)) {
+  const path = raw
+    .split(/[?#]/)[0]
+    .replace(/%2e/gi, '.')
+    .replace(/%2f/gi, '/')
+    .replace(/%5c/gi, '\\');
+  if (path === '/' || /\/\/|\\|\/\.\.?(\/|$)/.test(path) || isPublicPath(path)) {
     return null;
   }
   return raw;

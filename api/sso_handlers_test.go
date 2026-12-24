@@ -240,7 +240,8 @@ func (p fakeIdP) Handle(w http.ResponseWriter, r *http.Request, _ map[string]str
 		p.finish(w, r)
 		return
 	}
-	http.Redirect(w, r, "https://idp.example/login", http.StatusFound)
+	// As the state of a login can: whatever is in the request gets there.
+	http.Redirect(w, r, "https://idp.example/login?from="+url.QueryEscape(r.URL.String()), http.StatusFound)
 }
 
 func (p fakeIdP) HandleCallback(w http.ResponseWriter, r *http.Request, _ func(string, string, error, int, http.ResponseWriter, *http.Request), _ sso.TAPProfile) {
@@ -311,7 +312,7 @@ func TestSSO_ReturnsToThePage(t *testing.T) {
 				api, b := newSSOBrowser(t, tc.passThrough)
 				api.basePath = base
 				api.config.CookieSecure, api.config.CookieDomain = true, "studio.example"
-				w := b.open(tc.start, "/auth/okta/p?next="+url.QueryEscape(page))
+				w := b.open(tc.start, "/auth/okta/p?x=1&next="+url.QueryEscape(page))
 				c := b.jar[ssoReturnCookie]
 				require.NotNil(t, c)
 				assert.True(t, c.HttpOnly)
@@ -322,6 +323,7 @@ func TestSSO_ReturnsToThePage(t *testing.T) {
 				assert.Equal(t, 1800, c.MaxAge)
 				assert.NotContains(t, w.Header().Get("Location"), "WDJB", "the identity provider is not told")
 				if !tc.passThrough {
+					assert.Contains(t, w.Header().Get("Location"), url.QueryEscape("x=1"), "the rest of the request is as it was")
 					w = b.open(tc.callback, "/auth/okta/p/callback")
 				}
 				require.Contains(t, w.Header().Get("Location"), "/sso?nonce=")

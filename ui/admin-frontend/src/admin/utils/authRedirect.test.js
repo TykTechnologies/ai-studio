@@ -73,7 +73,8 @@ describe('Studio sign-in return address (?next=)', () => {
     '/portal/catalog/tools/3?tab=docs',
     '/admin/llms/3#models',
     '/chat/7?continue_id=abc',
-    '/admin/a/../../portal/apps',
+    '/admin/',
+    '/admin/a%2Fb/.well-known/a..b/...',
     '/portal/x?a=/../../y',
     '/portal/x?a=https://b//c#//d',
   ])('accepts the console route %s', (path) => {
@@ -102,10 +103,24 @@ describe('Studio sign-in return address (?next=)', () => {
     ['a path above the base path further on', '/admin/../../x'],
     ['a path above the base path behind an empty segment', '/a//../../x'],
     ['an empty segment in the path', '/admin//apps'],
+    ['dot segments within the console', '/admin/../portal/apps'],
+    ['a single dot', '/admin/./apps'],
+    ['an encoded slash behind dots', '/..%2f%2fevil.example'],
+    ['an encoded slash after dots', '/a/..%2Fx'],
+    ['an encoded second slash', '/%2fevil.example'],
+    ['an encoded backslash', '/a%5c..%5Cx'],
+    ['the login page with an encoded slash', '/login%2Fx'],
     ['a password page', '/reset-password?token=x'],
     ['an oversized value', `/admin/${'a'.repeat(2100)}`],
   ])('rejects %s', (_, raw) => {
     expect(safeReturnPath(raw)).toBeNull();
+  });
+
+  test('rejects a path that leaves the base path it starts with', () => {
+    window.__TYK_AI_STUDIO__ = { basePath: '/ai-studio' };
+    expect(safeReturnPath('/ai-studio/../host-page')).toBeNull();
+    expect(safeReturnPath('/ai-studio/%2e%2E/x/codex/oauth/authorize')).toBeNull();
+    expect(safeReturnPath('/ai-studio/admin')).toBe('/ai-studio/admin');
   });
 
   test('studioLoginPath carries the route, query and hash without the base path', () => {
@@ -147,7 +162,6 @@ describe('isServerPage', () => {
   test.each([
     ['/oauth/authorize?state=a', true],
     ['/x/codex/oauth/authorize?state=a', true],
-    ['/admin/../oauth/authorize', true],
     ['/oauth/device?user_code=AB', false],
     ['/oauth/consent?auth_req_id=1', false],
     ['/admin/apps?back=/oauth/authorize', false],
