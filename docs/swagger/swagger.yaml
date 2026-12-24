@@ -8438,6 +8438,207 @@ definitions:
             type: string
         type: object
     type: object
+  api.WhatIfFigures:
+    properties:
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      calls:
+        type: integer
+      cost:
+        type: number
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      left_out:
+        description: LeftOut is the part of the scope that is in none of these figures.
+        items:
+          $ref: '#/definitions/api.WhatIfMissing'
+        type: array
+      output_tokens:
+        type: integer
+      uncached_tokens:
+        type: integer
+    type: object
+  api.WhatIfInput:
+    properties:
+      agent_type_id:
+        type: string
+      end_date:
+        type: string
+      levers:
+        items:
+          $ref: '#/definitions/api.WhatIfLeverInput'
+        type: array
+      name:
+        type: string
+      project_id:
+        description: ProjectID and AgentTypeID narrow a period. Project 0 is no project.
+        type: integer
+      session_ids:
+        description: SessionIDs are ids of coding-agent sessions, at most 20.
+        items:
+          type: integer
+        type: array
+      shared:
+        type: boolean
+      start_date:
+        description: StartDate and EndDate are UTC days (YYYY-MM-DD), both included,
+          at most 90.
+        type: string
+    type: object
+  api.WhatIfLeverInput:
+    properties:
+      id:
+        description: |-
+          ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing
+          (from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget
+          (amount, per: day or month) or compression, which is not available yet.
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+    type: object
+  api.WhatIfLeverResult:
+    properties:
+      baseline:
+        allOf:
+        - $ref: '#/definitions/api.WhatIfFigures'
+        description: |-
+          Baseline is what Projected compares with. It can have fewer calls than the
+          run's.
+      id:
+        type: string
+      item_count:
+        type: integer
+      items:
+        description: |-
+          Items are the first 50 of ItemCount tools or MCP servers that would save
+          most, or days on which a budget was reached.
+        items:
+          $ref: '#/definitions/api.WhatIfResultItem'
+        type: array
+      level:
+        description: 'Level is the data it is calculated from: rollup, ledger or payload.'
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+      projected:
+        $ref: '#/definitions/api.WhatIfFigures'
+      quality_unknown:
+        description: QualityUnknown says that nothing here tells whether the answers
+          would do.
+        type: boolean
+      skipped:
+        description: |-
+          Skipped is why it was not applied, "" when it was: not_available,
+          needs_sessions, needs_period, no_calls, no_price, no_cache_lifetime,
+          raw_expired, too_many_tools or currency. It has no figures then.
+        type: string
+    type: object
+  api.WhatIfMissing:
+    properties:
+      calls:
+        type: integer
+      reason:
+        description: Reason is raw_expired, session_gone or currency.
+        type: string
+      session_id:
+        description: |-
+          SessionID is null for calls of a period, and for a session whose breakdown
+          is gone.
+        type: integer
+    type: object
+  api.WhatIfResultItem:
+    properties:
+      blocks:
+        type: integer
+      cost:
+        type: number
+      name:
+        type: string
+      tokens:
+        type: integer
+    type: object
+  api.WhatIfRun:
+    properties:
+      agent_type_id:
+        type: string
+      baseline:
+        allOf:
+        - $ref: '#/definitions/api.WhatIfFigures'
+        description: Baseline is null until the run is done.
+      created_at:
+        type: string
+      created_by:
+        type: integer
+      created_by_name:
+        type: string
+      currency:
+        type: string
+      end_date:
+        type: string
+      error:
+        type: string
+      finished_at:
+        type: string
+      id:
+        type: integer
+      levers:
+        items:
+          $ref: '#/definitions/api.WhatIfLeverResult'
+        type: array
+      name:
+        type: string
+      own:
+        description: Own is true for the caller's own runs, which only they can change.
+        type: boolean
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      session_ids:
+        items:
+          type: integer
+        type: array
+      shared:
+        type: boolean
+      start_date:
+        type: string
+      status:
+        description: Status is running, done or failed, and Error why it failed.
+        type: string
+    type: object
+  api.WhatIfRunList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.WhatIfRun'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      retention_days:
+        description: |-
+          RetentionDays is how many days the details of calls are kept that some
+          levers need.
+        type: integer
+    type: object
+  api.WhatIfRunResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.WhatIfRun'
+    type: object
+  api.WhatIfUpdate:
+    properties:
+      name:
+        type: string
+      shared:
+        type: boolean
+    type: object
   api.WorkflowStatusResponse:
     properties:
       attributes:
@@ -18020,6 +18221,210 @@ paths:
           schema:
             $ref: '#/definitions/models.ErrorResponse'
       summary: Get usage statistics for a specific vendor
+      tags:
+      - Analytics
+  /analytics/what-if:
+    get:
+      description: The caller's own runs and those that others shared, newest first
+        (Enterprise). The levers have no items here.
+      parameters:
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Runs per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List what-if runs
+      tags:
+      - Analytics
+    post:
+      consumes:
+      - application/json
+      description: Calculates each lever on its own from the recorded calls of some
+        sessions or of a period, in the background and without any call to a model
+        (Enterprise). Read the run until its status is no longer running. All figures
+        are estimates, only of the covered calls. A user can have one run calculated
+        at a time.
+      parameters:
+      - description: Scope and levers
+        in: body
+        name: run
+        required: true
+        schema:
+          $ref: '#/definitions/api.WhatIfInput'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "409":
+          description: The caller's last run is not done yet
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Calculate what coding agents' calls would have cost with something
+        changed
+      tags:
+      - Analytics
+  /analytics/what-if/{id}:
+    delete:
+      description: The user who made the run can delete it, and a full administrator
+        a shared one (Enterprise).
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a what-if run
+      tags:
+      - Analytics
+    get:
+      description: One of the caller's own runs, or one that is shared (Enterprise).
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a what-if run
+      tags:
+      - Analytics
+    patch:
+      consumes:
+      - application/json
+      description: Only the user who made the run can change it (Enterprise). A shared
+        run is visible to everybody who may read the analytics.
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: What to change
+        in: body
+        name: run
+        required: true
+        schema:
+          $ref: '#/definitions/api.WhatIfUpdate'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rename or share a what-if run
       tags:
       - Analytics
   /api/sso:

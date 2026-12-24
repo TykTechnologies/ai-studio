@@ -4417,6 +4417,312 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/what-if": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own runs and those that others shared, newest first (Enterprise). The levers have no items here.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List what-if runs",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Runs per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Calculates each lever on its own from the recorded calls of some sessions or of a period, in the background and without any call to a model (Enterprise). Read the run until its status is no longer running. All figures are estimates, only of the covered calls. A user can have one run calculated at a time.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Calculate what coding agents' calls would have cost with something changed",
+                "parameters": [
+                    {
+                        "description": "Scope and levers",
+                        "name": "run",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The caller's last run is not done yet",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/what-if/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One of the caller's own runs, or one that is shared (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The user who made the run can delete it, and a full administrator a shared one (Enterprise).",
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Delete a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only the user who made the run can change it (Enterprise). A shared run is visible to everybody who may read the analytics.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Rename or share a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What to change",
+                        "name": "run",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/sso": {
             "post": {
                 "description": "Create a nonce token that can be used for SSO authentication",
@@ -53813,6 +54119,281 @@ const docTemplate = `{
                             "type": "string"
                         }
                     }
+                }
+            }
+        },
+        "api.WhatIfFigures": {
+            "type": "object",
+            "properties": {
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "left_out": {
+                    "description": "LeftOut is the part of the scope that is in none of these figures.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfMissing"
+                    }
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "uncached_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfInput": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "levers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfLeverInput"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID and AgentTypeID narrow a period. Project 0 is no project.",
+                    "type": "integer"
+                },
+                "session_ids": {
+                    "description": "SessionIDs are ids of coding-agent sessions, at most 20.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "start_date": {
+                    "description": "StartDate and EndDate are UTC days (YYYY-MM-DD), both included, at most 90.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfLeverInput": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing\n(from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget\n(amount, per: day or month) or compression, which is not available yet.",
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "api.WhatIfLeverResult": {
+            "type": "object",
+            "properties": {
+                "baseline": {
+                    "description": "Baseline is what Projected compares with. It can have fewer calls than the\nrun's.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.WhatIfFigures"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "item_count": {
+                    "type": "integer"
+                },
+                "items": {
+                    "description": "Items are the first 50 of ItemCount tools or MCP servers that would save\nmost, or days on which a budget was reached.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfResultItem"
+                    }
+                },
+                "level": {
+                    "description": "Level is the data it is calculated from: rollup, ledger or payload.",
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "projected": {
+                    "$ref": "#/definitions/api.WhatIfFigures"
+                },
+                "quality_unknown": {
+                    "description": "QualityUnknown says that nothing here tells whether the answers would do.",
+                    "type": "boolean"
+                },
+                "skipped": {
+                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, no_price, no_cache_lifetime,\nraw_expired, too_many_tools or currency. It has no figures then.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfMissing": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "description": "Reason is raw_expired, session_gone or currency.",
+                    "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID is null for calls of a period, and for a session whose breakdown\nis gone.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfResultItem": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfRun": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "type": "string"
+                },
+                "baseline": {
+                    "description": "Baseline is null until the run is done.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.WhatIfFigures"
+                        }
+                    ]
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "integer"
+                },
+                "created_by_name": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "levers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfLeverResult"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "own": {
+                    "description": "Own is true for the caller's own runs, which only they can change.",
+                    "type": "boolean"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "start_date": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is running, done or failed, and Error why it failed.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfRunList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfRun"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "retention_days": {
+                    "description": "RetentionDays is how many days the details of calls are kept that some\nlevers need.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfRunResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.WhatIfRun"
+                }
+            }
+        },
+        "api.WhatIfUpdate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "shared": {
+                    "type": "boolean"
                 }
             }
         },

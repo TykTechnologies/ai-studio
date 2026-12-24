@@ -244,6 +244,8 @@ type Studio struct {
 	stopLedger, stopDictionary func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
 	stopLedgerRoller func()
+	// stopWhatIf stops the what-if runs, on the leader as well.
+	stopWhatIf func()
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -1042,6 +1044,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	}
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
+	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1176,6 +1179,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.spendAnomalies.stop()
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
+	if s.stopWhatIf != nil {
+		s.stopWhatIf()
+	}
 	if s.stopLedgerRoller != nil {
 		s.stopLedgerRoller()
 	}
