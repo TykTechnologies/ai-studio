@@ -917,3 +917,46 @@ func TestClosedStoreWritesNothing(t *testing.T) {
 	assert.Equal(t, atClose, writes.Load())
 	assert.GreaterOrEqual(t, strings.Count(logs.String(), "they came while the edge was stopping"), 3)
 }
+
+// Close waits for the background writer to end, not only for its write: what
+// it does after that, such as logging, is over too.
+func TestCloseWaitsForTheWriter(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	l := newHubLists(db, "")
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	prev := log.Logger
+	log.Logger = zerolog.New(writerFunc(func(p []byte) (int, error) {
+		if strings.Contains(string(p), "are used but not stored") {
+			once.Do(func() { close(held) })
+			<-release
+		}
+		return len(p), nil
+	}))
+	t.Cleanup(func() { log.Logger = prev })
+	var writes atomic.Int64
+	l.store("a table", func(context.Context) error {
+		if writes.Add(1) == 1 {
+			return errors.New("no room")
+		}
+		return nil
+	})
+	<-held
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		l.close()
+	}()
+	select {
+	case <-closed:
+		t.Error("closed while the writer still runs")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-closed
+	assert.True(t, settledNow(l), "the last write is done")
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
