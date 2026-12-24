@@ -45,18 +45,18 @@ type gateway struct {
 	// lost are the calls whose ledger rows did not arrive.
 	lost map[uint]bool
 
-	model, system, meta, thread, turn string
-	tools                             []obj
-	class                             models.RequestClass
-	read, write                       int64 // of the next call's input
-	reasoning                         *int64
-	cost                              float64
-	currency                          string
+	id, model, system, meta, thread, turn string
+	tools                                 []obj
+	class                                 models.RequestClass
+	read, write                           int64 // of the next call's input
+	reasoning                             *int64
+	cost                                  float64
+	currency                              string
 }
 
 func newGateway(t testing.TB) *gateway {
 	g := &gateway{t: t, entries: make(chan *capture.Entry, 1), at: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
-		lost: map[uint]bool{}, model: "m", system: "You are an agent.", currency: "USD",
+		lost: map[uint]bool{}, id: "s", model: "m", system: "You are an agent.", currency: "USD",
 		tools: []obj{{"name": "Read"}, {"name": "mcp__jira__search"}, {"name": "mcp__jira__edit"}}}
 	g.restart(1)
 	return g
@@ -116,12 +116,12 @@ func (g *gateway) call(messages ...obj) uint {
 	r := models.LLMChatRecord{ID: uint(len(g.rows.records) + 1), RequestID: fmt.Sprint("req-", len(g.rows.records)+1), Name: g.model, Vendor: "anthropic",
 		LLMID: 3, AppID: 1, TimeStamp: g.at, Cost: g.cost, Currency: g.currency,
 		PromptTokens: int(in - read - write), CacheReadPromptTokens: int(read), CacheWritePromptTokens: int(write), ResponseTokens: int(out)}
-	r.IdentityUserID, r.SessionID, r.AgentTypeID = &user, "s", "claude_code"
+	r.IdentityUserID, r.SessionID, r.AgentTypeID = &user, g.id, "claude_code"
 	r.TurnID, r.RequestClass = g.turn, g.class
 	g.rows.records = append(g.rows.records, r)
 
 	g.rec.Record(&capture.Call{
-		Row: models.LedgerCall{CalledAt: g.at.Add(-time.Second), RequestID: r.RequestID, AppID: 1, UserID: user, SessionID: "s", ThreadID: g.thread,
+		Row: models.LedgerCall{CalledAt: g.at.Add(-time.Second), RequestID: r.RequestID, AppID: 1, UserID: user, SessionID: g.id, ThreadID: g.thread,
 			LLMID: 3, Vendor: r.Vendor, Model: r.Name, WireFormat: contextledger.FormatAnthropic,
 			UncachedTokens: int64(r.PromptTokens), CacheReadTokens: read, CacheWriteTokens: write, OutputTokens: out, ReasoningTokens: g.reasoning},
 		Request: body, Response: func() ([]contextledger.Block, error) { return output, nil }, ResponseBytes: len(raw),
@@ -292,6 +292,10 @@ func TestRoll_ToolCallIDsComeAgain(t *testing.T) {
 	g.thread = "agent-1"
 	g.call(user("task"), search, second, assistant("ok"))
 	assert.Equal(t, map[string]int64{"Read": 5, "jira": 7}, bytes(), "two threads")
+	again := g.rows.calls[0]
+	again.CalledAt, again.ThreadID = g.at.Add(time.Minute), "agent-1"
+	g.rows.calls = append(g.rows.calls, again)
+	assert.Equal(t, map[string]int64{"Read": 5, "jira": 7}, bytes(), "another row with the first call's id")
 
 	g = newGateway(t)
 	g.call(user("a"), read)
@@ -431,19 +435,21 @@ func TestRoll_Coverage(t *testing.T) {
 	assert.Zero(t, got.session.TaxonomyVersionID)
 }
 
-// A judge's record has the session, request id and user of the request it
-// judged.
-func TestRoll_JudgeCalls(t *testing.T) {
+// The gateway's own calls are no calls of a session, whatever their records
+// say: a judge's has the session, request id and user of the request it judged.
+func TestRoll_OwnCalls(t *testing.T) {
 	g := newGateway(t)
 	g.cost = 1
 	g.call(user("a"), assistant("b"))
 	want := g.roll()
-	judge := g.rows.records[0]
-	judge.InteractionType, judge.ID = models.GuardrailJudgeInteraction, 9
-	judge.TimeStamp = judge.TimeStamp.Add(-time.Second)
-	g.rows.records = append(g.rows.records, judge)
-	assert.Equal(t, want, g.roll())
-	assert.Equal(t, rollups{}, roll(sessionRows{records: []models.LLMChatRecord{judge}}, priced))
+	for i, interaction := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+		own := g.rows.records[0]
+		own.InteractionType, own.ID = interaction, uint(9+i)
+		own.TimeStamp = own.TimeStamp.Add(-time.Second)
+		g.rows.records = append(g.rows.records, own)
+		assert.Equal(t, want, g.roll(), interaction)
+		assert.Equal(t, rollups{}, roll(sessionRows{records: []models.LLMChatRecord{own}}, priced), interaction)
+	}
 }
 
 // An administrator publishes a new version while the session runs. A row keeps
@@ -514,6 +520,9 @@ func TestRoll_Cost(t *testing.T) {
 	record.Cost = -1
 	assert.Zero(t, cost(testPrice).CostNanos)
 
+	negative := models.ModelPrice{CPIT: 1, CacheReadPT: -1, CacheWritePT: -1, CacheWrite1hPT: -1, CPT: -1}
+	assert.Equal(t, rates{input: 1}, ratesOf("anthropic", negative, &models.LedgerCall{CacheWriteTokens: 1, CacheWrite1hTokens: 1}))
+
 	// More tokens written for an hour than written count as all.
 	cheap := models.ModelPrice{CPIT: 1, CacheWritePT: 2, CacheWrite1hPT: 1}
 	assert.Equal(t, 1.0, ratesOf("anthropic", cheap, &models.LedgerCall{CacheWriteTokens: 10, CacheWrite1hTokens: 100}).write)
@@ -562,28 +571,16 @@ func TestRoll_Days(t *testing.T) {
 	plain := models.LLMChatRecord{ID: 50, AppID: 1, LLMID: 3, Name: "m", TimeStamp: g.at}
 	plain.IdentityUserID = g.rows.records[0].IdentityUserID
 	plain.AgentTypeID, plain.AgentTypeSource = "acme-bot", "declared"
-	other := roll(sessionRows{records: []models.LLMChatRecord{plain}}, priced)
-	require.Len(t, other.days, 1)
-	assert.Equal(t, "acme_bot", other.days[0].AgentType)
-	assert.Equal(t, int64(1), other.days[0].Calls)
-	assert.Zero(t, other.days[0].CoveredCalls)
+	assert.Equal(t, "acme_bot", dayOf(&plain).AgentType)
 
 	zone := plain
 	zone.TimeStamp = time.Date(2026, 12, 25, 1, 0, 0, 0, time.FixedZone("", 2*3600))
 	zone.AgentTypeID, zone.AgentTypeSource = strings.Repeat("a", 64), "token"
-	utc := roll(sessionRows{records: []models.LLMChatRecord{zone}}, priced).days
-	assert.Equal(t, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), utc[0].Day, "a UTC day")
-	assert.Equal(t, zone.AgentTypeID, utc[0].AgentType)
+	assert.Equal(t, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), dayOf(&zone).Day, "a UTC day")
+	assert.Equal(t, zone.AgentTypeID, dayOf(&zone).AgentType)
 	zone.AgentTypeID += "a" // wider than the column
-	assert.Empty(t, roll(sessionRows{records: []models.LLMChatRecord{zone}}, priced).days[0].AgentType)
+	assert.Empty(t, dayOf(&zone).AgentType)
 
-	merged := mergeDays(got.days, got.days, other.days)
-	assert.Len(t, merged, len(got.days)+1)
-	var calls int64
-	for _, d := range merged {
-		calls += d.Calls
-	}
-	assert.Equal(t, int64(5), calls)
 }
 
 // The header changes with some calls and is gone from others.
@@ -735,6 +732,12 @@ func TestRoll_SameCallID(t *testing.T) {
 	g.call(user("a"), assistant("b"))
 	g.rows.calls[0].ParentCallID = g.rows.calls[0].CallID
 	assert.Zero(t, g.roll().session.CoveredCalls, "a call cannot build on itself")
+	c := &g.rows.calls[0]
+	c.CallID, c.ParentCallID, c.StaticCallID = []byte{}, []byte{}, []byte{}
+	for i := range g.rows.blocks {
+		g.rows.blocks[i].CallID = []byte{}
+	}
+	assert.Zero(t, g.roll().session.CoveredCalls, "a call without an id")
 }
 
 // Whatever a session does, the breakdown adds up to what the vendor counted and

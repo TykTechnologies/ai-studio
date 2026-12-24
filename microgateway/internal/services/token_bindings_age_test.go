@@ -130,21 +130,24 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 		require.NoError(t, db.Model(&database.App{}).Where("id = ?", e.bot).UpdateColumn("agent", false).Error)
 		for _, w := range []struct {
 			table string
+			mark  *bool // the agent lists' background write holds the time back too
 			apply func() error
 		}{
-			{"token_user_links", func() error {
+			{"token_user_links", &e.store.linksUnstored, func() error {
 				return e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)})
 			}},
-			{"apps", func() error { return e.store.ApplyAgentLists(lists) }},
+			{"apps", &e.store.flagsUnstored, func() error { return e.store.ApplyAgentLists(lists) }},
 		} {
 			failing.Store(w.table)
 			require.Error(t, w.apply(), w.table)
+			assert.True(t, *w.mark, w.table)
 			before := stored()
 			at = at.Add(2 * time.Minute)
 			e.store.confirmAt(at)
 			assert.Equal(t, before, stored(), w.table)
 			failing.Store("")
 			require.NoError(t, w.apply(), w.table)
+			assert.False(t, *w.mark, w.table)
 			require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "%s: stored again", w.table)
 		}
 

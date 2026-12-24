@@ -142,6 +142,7 @@ func main() {
 
 	// Initialize edge client FIRST if in edge mode (before creating services)
 	var edgeClient *grpc.SimpleEdgeClient
+	var budgetSyncHandler *services.BudgetSyncHandler
 	// lastKnownGood is set when no control plane answered and the edge
 	// starts from the snapshot stored in its database instead
 	// (EDGE_START_FROM_LAST_KNOWN_GOOD).
@@ -201,6 +202,7 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.TokenUsers = edgeClient
 			serviceContainer.AccessTokens = edgeClient
 			// Users for verified token subjects are provisioned on the
 			// hub, which this edge asks on its control stream, never on
@@ -374,7 +376,7 @@ func main() {
 				log.Debug().Msg("Edge reload handler created - gateway reloader will be set after server creation")
 
 				// Create and connect budget sync handler for multi-edge budget synchronization
-				budgetSyncHandler := services.NewBudgetSyncHandler(db)
+				budgetSyncHandler = services.NewBudgetSyncHandler(db)
 				edgeClient.SetBudgetSyncHandler(budgetSyncHandler)
 				log.Debug().Msg("Budget sync handler connected for multi-edge budget synchronization")
 
@@ -620,6 +622,9 @@ func main() {
 				identityDenials.Close()
 			}
 			edgeClient.Stop()
+			if budgetSyncHandler != nil {
+				budgetSyncHandler.Stop()
+			}
 		}
 	}
 	if hubSpokeContainer != nil {

@@ -53,7 +53,12 @@ func (f *fakeTokenAuth) enable(kind, slug string) *fakeTokenAuth {
 
 func (f *fakeTokenAuth) accept(token string, appID uint) {
 	f.results["Bearer "+token] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: appID, IssuerSlug: "idp",
-		TenantID: "tenant-1", ClientID: "client-1", Subject: "alice@example.com", Actor: "agent-7"}
+		TenantID: "tenant-1", ClientID: "client-1", Subject: "alice@example.com", Actor: "agent-7",
+		Identity: &authidentity.IdentityContext{
+			Subject: &authidentity.Principal{ID: "alice@example.com", Verification: authidentity.VerificationVerified},
+			Actor:   &authidentity.Principal{ID: "agent-7", Verification: authidentity.VerificationVerified},
+			Client:  &authidentity.Client{ID: "client-1"},
+		}}
 }
 
 func (f *fakeTokenAuth) hook(r *http.Request, target AuthTarget, authorization string) TokenAuthResult {
@@ -137,14 +142,23 @@ func TestTokenAuth_RefusalMetric(t *testing.T) {
 
 // A token acting as its user that the gateway cannot check right now is a
 // retryable 503, not a 401; one it cannot serve at all is its 403 code
-// (TAS-84 znqr.313). Neither reaches the vendor or counts as a refused token.
+// (TAS-84 znqr.313). Neither reaches the vendor or counts as a refused token;
+// one that cannot be checked for want of its issuer's keys does, by its reason.
 func TestTokenAuth_UserTokensUnavailable(t *testing.T) {
 	t.Parallel()
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
 	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
 	tokens.results["Bearer stale"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: fmt.Errorf("user token: %w: stale list", services.ErrCredentialCheckUnavailable)}
 	tokens.results["Bearer on-demand"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: projects.ErrUserTokensUnavailable}
+	tokens.results["Bearer no-keys"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonJWKSUnavailable, IssuerSlug: "keyless", Err: services.ErrCredentialCheckUnavailable}
 	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	noKeys := func() float64 { return scrapeMetric(t, "aistudio_token_auth_refusals_total", "issuer", "keyless") }
+	before := noKeys()
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer no-keys")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), "credential_check_unavailable")
+	assert.Equal(t, 1.0, noKeys()-before)
 
 	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
 		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer stale")
@@ -474,6 +488,22 @@ func TestTokenAuthAppResult(t *testing.T) {
 			assert.Equal(t, tc.unavailable, unavailable)
 		})
 	}
+}
+
+// A token that cannot be checked for want of its issuer's keys has the reason
+// on the auth span too.
+func TestTokenAuth_SpanWithoutKeys(t *testing.T) {
+	rec := withSpanRecorder(t)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h := phaseHarness(t, &AuthHooks{TokenAuth: tokens.hook})
+	tokens.results["Bearer no-keys"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonJWKSUnavailable, IssuerSlug: "span-idp", Err: services.ErrCredentialCheckUnavailable}
+
+	resp, body := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound, "Authorization", "Bearer no-keys")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	auth := phaseSpans(t, rec, spanRequest)[spanAuth]
+	require.NotNil(t, auth)
+	assert.Equal(t, "span-idp", phaseAttr(auth, attrAuthIssuer))
+	assert.Equal(t, string(tokenauth.ReasonJWKSUnavailable), phaseAttr(auth, attrAuthReason))
 }
 
 // The auth span carries method=token, the issuer slug and, on a refusal,

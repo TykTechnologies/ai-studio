@@ -1460,14 +1460,13 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 // the fastest. It reads only llmID's records with a request id, the only
 // ones the join can match.
 func proxyLogChatRecords(db *gorm.DB, llmID uint) *gorm.DB {
-	const notJudge = "(%[1]s.interaction_type IS NULL OR %[1]s.interaction_type <> ?)"
 	return db.Session(&gorm.Session{NewDB: true}).Table("llm_chat_records c").
 		Select("c.request_id, c.llm_id, "+
 			"CASE WHEN c.total_time_ms > 0 THEN c.total_time_ms END AS total_time_ms, "+
 			"CASE WHEN c.ttft_ms > 0 THEN c.ttft_ms END AS ttft_ms").
-		Where("c.llm_id = ? AND c.request_id <> '' AND c.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c"), llmID, models.GuardrailJudgeInteraction).
-		Where("NOT EXISTS (SELECT 1 FROM llm_chat_records c2 WHERE c2.request_id = c.request_id AND c2.llm_id = c.llm_id"+
-			" AND c2.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c2")+" AND c2.id > c.id)", models.GuardrailJudgeInteraction)
+		Where("c.llm_id = ? AND c.request_id <> '' AND c.deleted_at IS NULL AND "+models.NotOwnCallSQL("c."), llmID).
+		Where("NOT EXISTS (SELECT 1 FROM llm_chat_records c2 WHERE c2.request_id = c.request_id AND c2.llm_id = c.llm_id" +
+			" AND c2.deleted_at IS NULL AND " + models.NotOwnCallSQL("c2.") + " AND c2.id > c.id)")
 }
 
 // proxyLogChatRecordJoin joins each attempt to its chat record: the one with

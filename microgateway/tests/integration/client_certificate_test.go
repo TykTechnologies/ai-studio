@@ -34,9 +34,10 @@ import (
 
 // Tokens of issuer 7: alice's, and one of a client with no user.
 const (
-	idpURL      = "https://idp.example.org"
-	aliceToken  = "eyJhbGciOiJFUzI1NiJ9.alice.sig"
-	clientToken = "eyJhbGciOiJFUzI1NiJ9.client.sig"
+	idpURL           = "https://idp.example.org"
+	aliceToken       = "eyJhbGciOiJFUzI1NiJ9.alice.sig"
+	nestedAliceToken = "eyJhbGciOiJFUzI1NiJ9.nested.sig"
+	clientToken      = "eyJhbGciOiJFUzI1NiJ9.client.sig"
 )
 
 // certificateValidator accepts any certificate of ca as the X.509-SVID of its
@@ -56,6 +57,8 @@ func (v certificateValidator) Validate(ctx context.Context, credential string, i
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonMalformedToken}
 	case aliceToken:
 		id.Subject = verified("alice")
+	case nestedAliceToken:
+		id.Subject, id.PriorActors = verified("alice"), []authidentity.Principal{{ID: "orchestrator"}}
 	case clientToken:
 		id.Actor = verified("web")
 	default:
@@ -226,7 +229,7 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	// agent and the user may both use.
 	t.Run("with a user's token", func(t *testing.T) {
 		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 7, IssuerKey: models.TokenIssuerLinkKey(idpURL, "", ""), Subject: "alice", UserId: 42,
-			Entitlements: &pb.UserEntitlements{LlmIds: []uint32{14, 16}}}}))
+			Entitlements: &pb.UserEntitlements{LlmIds: []uint32{14, 16, 17}}}}))
 		for _, route := range []string{call, ai} {
 			status, body := bot.post(t, url(route, "attested"), aliceToken)
 			assert.Equal(t, http.StatusOK, status, "%s: %s", route, body)
@@ -235,6 +238,15 @@ func TestEdge_ClientCertificates(t *testing.T) {
 			refused(t, bot, url(route, "attested"), clientToken, authidentity.ErrInvalidToken, http.StatusUnauthorized)
 			status, body = bot.post(t, url(route, "attested"), "eyJhbGciOiJFUzI1NiJ9.svid.sig")
 			assert.Equal(t, http.StatusOK, status, "%s, its own JWT-SVID: %s", route, body)
+		}
+		denied.take()
+		for _, route := range []string{call, ai} {
+			refused(t, bot, url(route, "shallow"), nestedAliceToken, authidentity.ErrDelegationDepthExceeded, http.StatusForbidden)
+			got := denied.take()
+			require.Len(t, got, 1)
+			assert.Equal(t, []any{uint(21), uint(21), uint(42), workloadID, "alice", idpURL, uint(17)}, []any{got[0].AppID, got[0].AgentID, got[0].UserID, got[0].ActorID, got[0].SubjectID, got[0].SubjectIssuer, got[0].ResourceID})
+			assert.Equal(t, authidentity.VerificationVerified, got[0].ActorVerification)
+			assert.Equal(t, authidentity.VerificationVerified, got[0].SubjectVerification)
 		}
 		var ev mgwdb.AnalyticsEvent
 		require.Eventually(t, func() bool { return db.Where("app_id = ? AND on_behalf_of = ?", 21, "alice").First(&ev).Error == nil }, 10*time.Second, 50*time.Millisecond)

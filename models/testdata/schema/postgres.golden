@@ -1338,6 +1338,46 @@ TABLE ledger_keys
   column id integer(int4) nullable=NO precision=32 scale=0
   column secret_encrypted text(text) nullable=NO
   column created_at timestamp with time zone(timestamptz) nullable=NO
+TABLE ledger_roll_requests
+  constraint ledger_roll_requests_pkey PRIMARY KEY (app_id, user_id, session_id)
+  index CREATE INDEX idx_ledger_roll_requests_due_at ON ledger_roll_requests USING btree (due_at)
+  index CREATE INDEX idx_ledger_roll_requests_queued_at ON ledger_roll_requests USING btree (queued_at)
+  index CREATE UNIQUE INDEX ledger_roll_requests_pkey ON ledger_roll_requests USING btree (app_id, user_id, session_id)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column changes bigint(int8) nullable=NO precision=64 scale=0
+  column queued_at timestamp with time zone(timestamptz) nullable=NO
+  column due_at timestamp with time zone(timestamptz) nullable=NO
+  column since_day date(date) nullable=NO
+TABLE ledger_session_days
+  constraint ledger_session_days_pkey PRIMARY KEY (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  index CREATE INDEX idx_ledger_session_days_day ON ledger_session_days USING btree (day)
+  index CREATE UNIQUE INDEX ledger_session_days_pkey ON ledger_session_days USING btree (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column day date(date) nullable=NO
+  column session_id character varying(varchar) nullable=NO len=255
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column team_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column llm_id bigint(int8) nullable=NO precision=64 scale=0
+  column model character varying(varchar) nullable=NO len=255
+  column category_id smallint(int2) nullable=NO precision=16 scale=0
+  column tool character varying(varchar) nullable=NO len=255
+  column currency character varying(varchar) nullable=NO len=8
+  column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column bytes bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column output_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
 TABLE ledger_session_rollups
   constraint ledger_session_rollups_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_ledger_session_rollups_agent_type ON ledger_session_rollups USING btree (agent_type, started_at)
@@ -1386,6 +1426,7 @@ TABLE ledger_settings
   column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column classifier_llm_id bigint(int8) nullable=YES precision=64 scale=0
   column classifier_sample numeric(numeric) nullable=NO
+  column session_days_from date(date) nullable=YES
   column archive text(text) nullable=NO default=''::text
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
@@ -3506,6 +3547,14 @@ TABLE user_notice_dismissals
   column user_id bigint(int8) nullable=NO precision=64 scale=0
   column key character varying(varchar) nullable=NO len=255
   column dismissed_at timestamp with time zone(timestamptz) nullable=NO
+TABLE user_token_groups
+  constraint user_token_groups_pkey PRIMARY KEY (user_id)
+  index CREATE UNIQUE INDEX user_token_groups_pkey ON user_token_groups USING btree (user_id)
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column groups text(text) nullable=NO
+  column issued_at bigint(int8) nullable=NO precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE users
   constraint users_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_users_account_type ON users USING btree (account_type)

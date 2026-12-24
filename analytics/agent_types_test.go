@@ -136,13 +136,15 @@ func TestAgentTypes_JudgeCallsAreNotTheAgents(t *testing.T) {
 	t.Cleanup(ResetHandler)
 	RecordChatRecord(agentCtx("s1", nil), &models.LLMChatRecord{Name: "m", TimeStamp: time.Now(), InteractionType: models.GuardrailJudgeInteraction})
 	b := testEdgeBatch("k1")
-	b.ChatRecords = []*models.LLMChatRecord{judge(models.AgentTypeCodex, authidentity.AgentTypeDetected), judge("judged-only", authidentity.AgentTypeDeclared)}
+	classified := judge("classified-only", authidentity.AgentTypeDeclared)
+	classified.InteractionType = models.ContextClassifierInteraction
+	b.ChatRecords = []*models.LLMChatRecord{judge(models.AgentTypeCodex, authidentity.AgentTypeDetected), judge("judged-only", authidentity.AgentTypeDeclared), classified}
 	stored, err := h.RecordEdgeBatch(context.Background(), b)
 	require.NoError(t, err)
 	require.True(t, stored)
 	var recs []models.LLMChatRecord
 	require.Eventually(t, func() bool {
-		return db.Find(&recs).Error == nil && len(recs) == 3
+		return db.Find(&recs).Error == nil && len(recs) == 4
 	}, 5*time.Second, 10*time.Millisecond)
 	h.Stop() // everything stored is noted and in the catalog
 	for _, r := range recs {

@@ -2,6 +2,7 @@ package spendanomaly
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -119,11 +120,11 @@ func TestLLMSpreadOverAppsStaysOnTheLLM_Postgres(t *testing.T) {
 
 // The largest project and agent type follow the top 3, which stay as they are.
 // An App's own anomaly names no project; a type the catalog does not have, and
-// a guardrail judge's call, add no agent type.
+// the gateway's own calls, add no agent type.
 func TestProjectAndAgentTypeContributors_Postgres(t *testing.T) {
 	t.Parallel()
 	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		apps, llm := handFixtures(t, db, 6)
+		apps, llm := handFixtures(t, db, 7)
 		require.NoError(t, db.Where("1 = 1").Delete(&models.CatalogAgentType{}).Error)
 		for id, name := range map[string]string{"codex": "Codex", "acme_bot": "Acme Bot"} {
 			require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Name: name}).Error)
@@ -144,6 +145,8 @@ func TestProjectAndAgentTypeContributors_Postgres(t *testing.T) {
 				project, agent, spike = nil, "nobody_knows", 30
 			case 5:
 				project, agent, source, interaction, spike = nil, "codex", "detected", models.GuardrailJudgeInteraction, 30
+			case 6:
+				project, agent, source, interaction, spike = nil, "codex", "detected", models.ContextClassifierInteraction, 30
 			}
 			if i == 0 {
 				spike = 20
@@ -173,7 +176,7 @@ func TestProjectAndAgentTypeContributors_Postgres(t *testing.T) {
 					last := c.Contributors[len(c.Contributors)-1]
 					assert.Equal(t, []string{DimAgentType, "acme_bot", "Acme Bot"}, []string{last.Dimension, last.ID, last.Value})
 				}
-				if c.Scope.ID == apps[4] || c.Scope.ID == apps[5] {
+				if slices.Contains(apps[4:], c.Scope.ID) {
 					assert.Len(t, c.Contributors, 3)
 				}
 				continue

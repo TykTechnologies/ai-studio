@@ -36,6 +36,11 @@ type TokenBindingStore struct {
 	version uint64
 	// users is the token user links (token_user_links.go), under mu.
 	users userLinks
+	// usersSeq counts the changes of users. usersListSeq is the count at the
+	// last whole list, and userSeq at each later ReplaceUser of a user: what
+	// an answer that was asked for before is older than. All under mu.
+	usersSeq, usersListSeq uint64
+	userSeq                map[uint]uint64
 	// agentApps is the bound Apps that are agents, as the last table said
 	// (TokenBindingTable.agent_apps, whole on every message, which
 	// replaces it). resolvedAgents is the agent Apps of clients the control

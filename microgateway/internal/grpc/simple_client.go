@@ -605,10 +605,15 @@ type UserLinksSink interface {
 	// ApplyUserLinksFrom holds the links of a table message (set false: a
 	// full table from a control plane that sends none). withEntitlements:
 	// the links carry has_member_app and the users'
-	// entitlements (TokenBindingTable.entitlements_set).
-	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
+	// entitlements (TokenBindingTable.entitlements_set). readAt: when the
+	// control plane began to read them (user_links_read_at), zero when it
+	// did not say.
+	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
+	// UserGroupsHash is the hash of the groups the links carry, "" when no
+	// links were sent.
+	UserGroupsHash() string
 }
 
 // ConfirmSink is a TokenBindingSink that keeps when the control plane last
@@ -649,7 +654,11 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
 	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
-		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks); err != nil {
+		var readAt time.Time
+		if msg.UserLinksReadAt != nil {
+			readAt = msg.UserLinksReadAt.AsTime()
+		}
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks, readAt); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}
@@ -807,6 +816,18 @@ func (c *SimpleEdgeClient) ProvisionTokenClient(ctx context.Context, req *pb.Pro
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
 	return client.ProvisionTokenClient(c.createAuthContext(ctx), req)
+}
+
+// SyncTokenUser has the control plane give a token's user the groups of the
+// token (TAS-84 znqr.312). ctx bounds the call.
+func (c *SimpleEdgeClient) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.SyncTokenUser(c.createAuthContext(ctx), req)
 }
 
 // maxHeldReloads bounds the pushes held while no reload handler is set.
@@ -1330,8 +1351,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
-		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
-			linksDiffer = true
+		if us, ok := sink.(UserLinksSink); ok {
+			linksDiffer = (resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash()) ||
+				(resp.UserGroupsHash != "" && resp.UserGroupsHash != us.UserGroupsHash())
 		}
 		// And the SPIFFE bindings (TAS-84 znqr.401).
 		spiffeDiffers := false

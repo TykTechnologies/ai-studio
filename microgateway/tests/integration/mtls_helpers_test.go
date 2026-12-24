@@ -84,6 +84,7 @@ type mtlsClient struct {
 	http  *http.Client
 	conns map[string]bool
 	proto string // of the last response
+	retry string // its Retry-After
 }
 
 func newMTLSClient(t *testing.T, cert *tls.Certificate, http2 bool) *mtlsClient {
@@ -111,6 +112,6 @@ func (c *mtlsClient) post(t *testing.T, url, credential string) (int, string) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	c.proto = resp.Proto
+	c.proto, c.retry = resp.Proto, resp.Header.Get("Retry-After")
 	return resp.StatusCode, string(body)
 }

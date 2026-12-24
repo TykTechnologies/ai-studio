@@ -48,6 +48,7 @@ func commands() []command {
 	return []command{
 		{"login", "sign an agent in to AI Studio", runLogin},
 		{"token", "print a valid access token", runToken},
+		{"setup", "set up Claude Code or Codex for a project", runSetup},
 		{"policy", "print Claude Code's policy, as its policy helper", runPolicy},
 		{"logout", "sign an agent out", runLogout},
 		{"version", "print the version", runVersion},
