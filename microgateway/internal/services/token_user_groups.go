@@ -233,7 +233,9 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 	}
 	if same(link.Groups) {
 		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, a.now())
-		a.reportToken(link, token, is.Id, credential)
+		if a.userSyncs.reportDue(link.UserID, link.Groups, token.IssuedAt) {
+			a.reportToken(link.UserID, token, is.Id, credential)
+		}
 	}
 	if upToDate(link) {
 		return link, nil
@@ -250,7 +252,12 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 	// The question runs to its own timeout, for every request that waits;
 	// a request that ends stops waiting.
 	ch := a.userSyncs.flights.DoChan(fmt.Sprintf("%d/%x/%s", key.user, key.token, key.groups), func() (any, error) {
-		return a.syncUser(ctx, res, key, bearer, upToDate)
+		l, err := a.syncUser(ctx, res, key, bearer, upToDate)
+		if errors.Is(err, ErrTokenUserUnavailable) && token.IssuedAt != 0 {
+			// The client may not come back with it before it expires.
+			a.reportToken(link.UserID, token, is.Id, credential)
+		}
+		return l, err
 	})
 	select {
 	case r := <-ch:

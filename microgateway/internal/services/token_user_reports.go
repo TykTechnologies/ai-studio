@@ -20,6 +20,10 @@ import (
 // that was given and removed again would come back. So the edge sends it the
 // newest such token of each user afterwards (SyncTokenUserRequest.report).
 //
+// So it does with a token of other groups that was answered 503, as the
+// control plane could not decide: that token may be the one that takes a
+// group away, and its client may not try again.
+//
 // No request waits for a report or fails because of one. The answer changes
 // nothing here: when the control plane does change the groups, its list of the
 // links says so.
@@ -159,7 +163,8 @@ func (q *userReports) takeDropped() int {
 }
 
 // reportDue reports whether a token with the groups held is newer than the
-// control plane's record and than the last one reported.
+// control plane's record and than the last one reported. One without an iat
+// (0) never is.
 func (u *userSyncs) reportDue(user uint, held *UserGroups, issuedAt int64) bool {
 	if issuedAt <= held.IssuedAt {
 		return false
@@ -171,25 +176,25 @@ func (u *userSyncs) reportDue(user uint, held *UserGroups, issuedAt int64) bool 
 }
 
 // setReported notes the last token of a user taken for a report. A token that
-// was dropped unsent is given back: from is its issuedAt and to 0.
+// was dropped unsent is given back: from is its issuedAt and to 0. So is an
+// older one whose place in the queue it took.
 func (u *userSyncs) setReported(user uint, from, to int64) {
 	u.seenMu.Lock()
 	defer u.seenMu.Unlock()
-	if s, ok := u.seen[user]; ok && (s.reported == from || to > s.reported) {
+	if s, ok := u.seen[user]; ok && (s.reported <= from || to > s.reported) {
 		s.reported = to
 		u.seen[user] = s
 	}
 }
 
-// reportToken queues a token that link's groups are the ones of, when the
-// control plane has to hear of it. One from the far future says nothing about
-// its age, and one without an iat (0) is never newer.
-func (a *TokenAuthenticator) reportToken(link UserLink, token tokenauth.TokenGroups, issuerID uint32, credential string) {
+// reportToken queues a token of user that the control plane has to hear of.
+// One from the far future says nothing about its age.
+func (a *TokenAuthenticator) reportToken(user uint, token tokenauth.TokenGroups, issuerID uint32, credential string) {
 	u, now := &a.userSyncs, a.now()
-	if u.syncer == nil || token.IssuedAt > now.Add(userReportSkew).Unix() || !u.reportDue(link.UserID, link.Groups, token.IssuedAt) {
+	if u.syncer == nil || token.IssuedAt > now.Add(userReportSkew).Unix() {
 		return
 	}
-	r := userReport{user: link.UserID, issuerID: issuerID, token: tokenauth.BearerToken(credential), issuedAt: token.IssuedAt, expires: now.Add(userReportMaxAge)}
+	r := userReport{user: user, issuerID: issuerID, token: tokenauth.BearerToken(credential), issuedAt: token.IssuedAt, expires: now.Add(userReportMaxAge)}
 	if exp := time.Unix(token.ExpiresAt, 0); token.ExpiresAt != 0 && exp.Before(r.expires) {
 		r.expires = exp
 	}
@@ -201,7 +206,7 @@ func (a *TokenAuthenticator) reportToken(link UserLink, token tokenauth.TokenGro
 		a.warnReportsDropped()
 		return
 	}
-	u.setReported(link.UserID, 0, r.issuedAt)
+	u.setReported(user, 0, r.issuedAt)
 	if start {
 		go a.sendReports()
 	}

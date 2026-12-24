@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -311,7 +312,7 @@ func TestReportToken_QueueFull(t *testing.T) {
 	for _, size := range []int{userReportTokenMax + 1, userReportTokenMax} {
 		_, _, _, _ = q.next(time.Now()) // makes room
 		f.a.userSyncs.see(link.UserID, link.Groups, f.now-100, f.a.now())
-		f.a.reportToken(link, tokenauth.TokenGroups{IssuedAt: f.now - 100}, 7, "Bearer "+strings.Repeat("x", size))
+		f.a.reportToken(link.UserID, tokenauth.TokenGroups{IssuedAt: f.now - 100}, 7, "Bearer "+strings.Repeat("x", size))
 		_, queued := q.byUser[link.UserID]
 		assert.Equal(t, size == userReportTokenMax, queued, "the control plane reads no longer one")
 	}
@@ -342,6 +343,65 @@ func TestReportToken_QueueFull(t *testing.T) {
 	f.a.userSyncs.reports.mu.Unlock()
 	f.results <- nil
 	<-f.waits
+	f.goOn <- struct{}{}
+	f.idle(t)
+}
+
+// A token of other groups that was answered 503 is reported, as its client may
+// not come back with it: it may be the one that takes a group away.
+func TestReportToken_AnsweredUnavailable(t *testing.T) {
+	f := newReportsFixture(t)
+	f.hold(t, linkWithGroups(f.now-300, groupEng, groupOps))
+	away := status.Error(codes.Unavailable, "no connection")
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) { return nil, away }
+	require.ErrorIs(t, f.auth("alice|cli|0|eng"), ErrTokenUserUnavailable)
+	f.idle(t) // one without an iat is refused at the control plane
+
+	require.NoError(t, f.auth(f.token(200, "eng,ops")))
+	f.answers(t, f.token(200, "eng,ops"), away)
+	soon := f.token(100, "eng") + "|" + strconv.FormatInt(f.now+60, 10)
+	for range 2 {
+		require.ErrorIs(t, f.auth(soon), ErrTokenUserUnavailable)
+	}
+	require.NoError(t, f.auth(f.token(200, "eng,ops")), "served, and older than the one that waits")
+	assert.Equal(t, soon, f.a.userSyncs.reports.order.Front().Value.(userReport).token)
+	f.clock.Store(60)
+	f.goOn <- struct{}{}
+	f.idle(t) // expired before the control plane was back
+
+	// The older one, whose place it took, is reported after all.
+	require.NoError(t, f.auth(f.token(200, "eng,ops")))
+	f.answers(t, f.token(200, "eng,ops"), away)
+	require.ErrorIs(t, f.auth(f.token(100, "eng")), ErrTokenUserUnavailable)
+	f.clock.Store(120)
+	f.goOn <- struct{}{}
+	f.answers(t, f.token(100, "eng"), nil)
+	f.goOn <- struct{}{}
+	f.idle(t)
+
+	// A refusal is an answer: nothing is reported.
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_REFUSED}, nil
+	}
+	require.Error(t, f.auth(f.token(50, "eng")))
+	f.idle(t)
+}
+
+// The request that brought the token has ended before the control plane failed.
+func TestReportToken_ClientGone(t *testing.T) {
+	f := newReportsFixture(t)
+	asked, fail := make(chan struct{}), make(chan struct{})
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		close(asked)
+		<-fail
+		return nil, status.Error(codes.Unavailable, "restarting")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-asked; cancel() }()
+	_, err := f.a.AuthenticateRequest(ctx, "Bearer "+f.token(100, "ops"), EndpointTokenAuthSetting{}, "")
+	require.ErrorIs(t, err, ErrTokenUserUnavailable)
+	close(fail)
+	f.answers(t, f.token(100, "ops"), nil)
 	f.goOn <- struct{}{}
 	f.idle(t)
 }
