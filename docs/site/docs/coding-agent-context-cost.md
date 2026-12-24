@@ -8,6 +8,7 @@ You can answer questions such as:
 - What did one large tool result cost, including all the later calls that sent it again?
 - Which tool results did a guardrail flag?
 - Which categories and tools cost most, for each agent type, in the last month?
+- What would the same calls have cost with another model, a budget or shorter tool results?
 
 ## What you need
 
@@ -153,9 +154,59 @@ The limits are fixed.
 
 **A miss without one of these causes is not listed.** Vendors sometimes miss their cache for no visible reason. AI Studio also can't see that the API key behind a model provider changed, which empties the cache too.
 
+## What-if
+
+**Coding agents → What-if** estimates what recorded calls would have cost with something changed. It calculates from the ledger only: no model is called, and nothing changes for your agents.
+
+1. Enter a **Name**.
+2. Choose the calls: **All calls of a period** (at most 90 days, for one agent type or project if you like) or **Single sessions** (at most 20). The **What-if** link on a session's page chooses that session.
+3. Choose one or more [changes](#changes-you-can-calculate).
+4. Select **Calculate**. It can take some minutes, and you can leave the page. The result is saved under **Saved calculations**.
+
+### Changes you can calculate
+
+| Change | Calculates | Works for |
+|---|---|---|
+| **Leave out unused MCP tools** | The calls without the definitions of MCP tools that no call in the scope used | Sessions, periods |
+| **Shorten long tool results** | Tool results cut to **Tokens to keep**, in every call that sent them | Sessions |
+| **Another cache lifetime** | Prompt cache writes kept for 5 minutes or 1 hour, for Anthropic models directly or on Bedrock | Sessions |
+| **Use another model** | The calls of one model at the [price](./model-prices.md) of another, with the same tokens | Sessions, periods |
+| **Stop at a budget** | No more calls once they have cost an amount, in each UTC day or month | Periods |
+| **Compress the context** | Not available yet | – |
+
+- **Sub-agents** have sessions of their own. To include them in a calculation for sessions, choose their sessions too.
+- **Changes for sessions only** need the detailed records of the calls. A session without them is left out, and the result says so. See [How long you can look back](#how-long-you-can-look-back).
+- **Unused MCP tools** are single tools if all chosen sessions still have their detailed records. Otherwise, and for a period, they are whole servers of which no tool was used.
+- **A monthly budget** needs a period that starts on the first of a month.
+
+### Read the result
+
+Each change has its own table: **As recorded** next to **With the change (estimate)**. For MCP tools and tool results, a second table shows what each tool or server would save. For a budget, it shows when the budget was reached and what was spent over it.
+
+- **All figures are estimates.** Only what the calls cost is calculated. An agent with a shortened result might have made other calls.
+- **Don't add up the savings.** Each change is calculated on its own.
+- **Use another model compares costs only.** Whether its answers would have been good enough is not known. A model without a price for cached tokens is calculated with its input price for them.
+- **Compare covered calls with all calls** here too: "Estimated from 80 of 100 calls" means that 20 calls are in no figure except the number of calls.
+- **A result has one currency,** the one with the most covered calls. Calls in another currency are listed as not included.
+- **Not calculated** comes with the reason, for example a missing model price. It doesn't mean that the change saves nothing.
+- **Very new calls** can be missing in the line **Recorded** although the changes include them. Calculate again after a few minutes.
+
+### Share a result
+
+Only you see your results, until you switch on **Shared with everybody who can see the analytics**. Others can then read the result, but not change it. A full administrator can delete a shared one.
+
+### If a calculation fails
+
+| You see | Do this |
+|---|---|
+| *Your last what-if run is still being calculated* | Wait until it is done. Each user can have one at a time |
+| *The calculation took longer than 15 minutes* | Choose fewer sessions or a shorter period |
+| *The calculation was not done within an hour* | Start it again. Calculations wait for each other |
+| *Session … has no breakdown* | Wait a few minutes if the session is new. Otherwise the ledger doesn't cover it, or its breakdown has expired |
+
 ## API
 
-All of these need `analytics` read. `{id}` is the session's `id` from [the list of sessions](./coding-agents.md#coding-sessions), not its `session_id`.
+All of these need `analytics` read. For sessions, `{id}` and `session_ids` are the `id` from [the list of sessions](./coding-agents.md#coding-sessions), not the `session_id`.
 
 | Request | Returns |
 |---|---|
@@ -167,15 +218,42 @@ All of these need `analytics` read. `{id}` is the session's `id` from [the list 
 | `GET /api/v1/analytics/coding-sessions/{id}/insights` | Its insights |
 | `GET /api/v1/analytics/ledger` | A period by `group_by`: `agent_type`, `category` or `tool` |
 | `GET /api/v1/analytics/insights` | The insights of a period, with totals for each rule |
+| `POST /api/v1/analytics/what-if` | Starts a [what-if](#what-if) calculation (202) |
+| `GET /api/v1/analytics/what-if` | Your calculations and those shared with you |
+| `GET /api/v1/analytics/what-if/{id}` | One calculation. Read it again until its `status` is `done` or `failed` |
+| `PATCH /api/v1/analytics/what-if/{id}` | Changes `name` or `shared` |
+| `DELETE /api/v1/analytics/what-if/{id}` | Deletes it |
 
 ```
 GET /api/v1/analytics/ledger?start_date=2026-12-01&end_date=2026-12-31&group_by=category&project_id=7
 GET /api/v1/analytics/insights?start_date=2026-12-01&end_date=2026-12-31&rule=cache_miss
 ```
 
-Both also filter by `agent_type_id`, `app_id`, `project_id`, `team_id` and `user_id`. For the last three, `0` means none.
+`ledger` and `insights` also filter by `agent_type_id`, `app_id`, `project_id`, `team_id` and `user_id`. For the last three, `0` means none.
 
 The values of `rule` are `resent_tool_result`, `tool_call_loop`, `cache_miss`, `mcp_tool_definitions` and `top_model_small_turns`.
+
+To start a what-if calculation, send either `start_date` and `end_date` or `session_ids`:
+
+```json
+{
+  "name": "December with a smaller model",
+  "start_date": "2026-12-01",
+  "end_date": "2026-12-31",
+  "levers": [
+    {"id": "model_routing", "params": {"from": "claude-opus-4-8", "to_vendor": "anthropic", "to_model": "claude-haiku-4-5"}},
+    {"id": "budget", "params": {"amount": 50, "per": "day"}}
+  ]
+}
+```
+
+| Lever | `params` |
+|---|---|
+| `unused_mcp_tools` | None |
+| `truncate_tool_results` | `max_tokens`, from 100 to 1,000,000 |
+| `cache_lifetime` | `minutes`: `5` or `60` |
+| `model_routing` | `from`: the model of the recorded calls. `to_vendor`, `to_model`: as in the model prices. At most 255 characters each |
+| `budget` | `amount`, `per`: `day` or `month` |
 
 - **`calls` and `covered_calls`** are in every answer about a session, a turn or a period, except screening hits.
 - **503 with `Retry-After`:** the breakdown of a call, tool calls and screening hits are calculated when you ask, for two sessions at a time. Try again after some seconds.
@@ -188,6 +266,7 @@ The values of `rule` are `resent_tool_result`, `tool_call_loop`, `cache_miss`, `
 | Turns | 90 days |
 | Sessions and their insights | 13 months |
 | Context cost of all agents | 25 months |
+| What-if results | Until you delete them |
 
 - **New calls appear after a few minutes** in the session's context cost, its insights and the page for all agents.
 - **When the first detailed records of a session expire,** its context cost and insights no longer change, and its calls and tool calls can't be looked up any more. This also applies to a session that is still running.
