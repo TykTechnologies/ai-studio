@@ -71,19 +71,20 @@ type SpendAnomalyAttributes struct {
 	NewActivity  bool     `json:"new_activity"`
 	Excess       float64  `json:"excess"`
 	Driver       string   `json:"driver"`
-	// Contributors are the top 3 by excess. For a caller without a global
+	// Contributors are the top 3 by excess, then the largest project and the
+	// largest agent type (with their id). For a caller without a global
 	// read of Apps, an LLM, Team or org anomaly (traffic from several
 	// Workspaces) leaves out the identifying ones (dimensions app, user,
-	// on_behalf_of and acting_agent); contributors_redacted is then true if
-	// any were left out.
-	Contributors         []models.SpendAnomalyContributor  `json:"contributors"`
-	ContributorsRedacted bool                              `json:"contributors_redacted"`
-	RelatedScopes        []models.SpendAnomalyRelatedScope `json:"related_scopes"`
-	Budget               *models.SpendAnomalyBudget        `json:"budget"`
-	Unpriced             bool                              `json:"unpriced"`
-	OpenedAt             time.Time                         `json:"opened_at"`
-	ResolvedAt           *time.Time                        `json:"resolved_at"`
-	UpdatedAt            time.Time                         `json:"updated_at"`
+	// on_behalf_of, acting_agent and project); contributors_redacted is then
+	// true if any were left out.
+	Contributors         []models.SpendAnomalyStoredContributor `json:"contributors"`
+	ContributorsRedacted bool                                   `json:"contributors_redacted"`
+	RelatedScopes        []models.SpendAnomalyRelatedScope      `json:"related_scopes"`
+	Budget               *models.SpendAnomalyBudget             `json:"budget"`
+	Unpriced             bool                                   `json:"unpriced"`
+	OpenedAt             time.Time                              `json:"opened_at"`
+	ResolvedAt           *time.Time                             `json:"resolved_at"`
+	UpdatedAt            time.Time                              `json:"updated_at"`
 	// ActorID and ActionReason are the last action's (0 and "" for the
 	// detector).
 	ActorID      uint   `json:"actor_id"`
@@ -153,8 +154,8 @@ var spendAnomalySortFields = sortable("id", "opened_at", "updated_at", "window_s
 const maxSpendAnomalyReason = 1000
 
 // spendAnomalyIdentifyingDims are the contributor dimensions that name an
-// App, a user or an agent, hidden across Workspaces (spendAnomalyRedaction).
-var spendAnomalyIdentifyingDims = []string{spendanomaly.DimApp, spendanomaly.DimUser, spendanomaly.DimOnBehalfOf, spendanomaly.DimActingAgent}
+// App, a user, an agent or a project, hidden across Workspaces (spendAnomalyRedaction).
+var spendAnomalyIdentifyingDims = []string{spendanomaly.DimApp, spendanomaly.DimUser, spendanomaly.DimOnBehalfOf, spendanomaly.DimActingAgent, spendanomaly.DimProject}
 
 // spendAnomalyRedaction reports, per anomaly, whether its identifying
 // contributors are hidden from the caller: anomalies other than an App's
@@ -178,7 +179,7 @@ func serializeSpendAnomaly(a *models.SpendAnomaly, redact func(*models.SpendAnom
 		Status: a.Status, ResolveReason: a.ResolveReason, Severity: a.Severity, Confidence: a.Confidence,
 		Expected: a.Expected * scale, BandUpper: a.BandUpper * scale, Floor: a.Floor * scale, Actual: a.Actual * scale,
 		DeviationPct: a.DeviationPct, NewActivity: a.DeviationPct == nil, Excess: a.Excess * scale,
-		Driver: a.Driver, Contributors: []models.SpendAnomalyContributor{}, RelatedScopes: []models.SpendAnomalyRelatedScope{},
+		Driver: a.Driver, Contributors: []models.SpendAnomalyStoredContributor{}, RelatedScopes: []models.SpendAnomalyRelatedScope{},
 		Budget: a.Budget, Unpriced: a.Unpriced, OpenedAt: a.OpenedAt, ResolvedAt: a.ResolvedAt, UpdatedAt: a.UpdatedAt,
 		ActorID: a.ActorID, ActionReason: a.ActionReason,
 	}
@@ -424,6 +425,36 @@ func (a *API) spendAnomalyListFilters(c *gin.Context, q *gorm.DB) (*gorm.DB, boo
 	return q, true
 }
 
+// spendAnomalyContributorFilters adds the admin list's filters by project and
+// agent type. A project the caller does not see among the contributors
+// (spendAnomalyRedaction) does not match: the answer would give it away.
+func (a *API) spendAnomalyContributorFilters(c *gin.Context, q *gorm.DB) (*gorm.DB, bool) {
+	contributor := spendanomaly.ContributorSQL(q)
+	if v := c.Query("project_id"); v != "" {
+		id, err := strconv.ParseUint(v, 10, 32)
+		if err != nil || id == 0 {
+			simpleError(c, http.StatusBadRequest, "Bad Request", "project_id must be a project's id")
+			return nil, false
+		}
+		// Whoever reads an App sees its project. Deleted Apps keep theirs.
+		cond := "scope_type = ? AND scope_id IN (?)"
+		args := []any{models.SpendScopeApp, a.service.DB.Unscoped().Model(&models.App{}).Select("id").Where("project_id = ?", id)}
+		if a.spendAnomalyGlobalRead(c) {
+			cond += " OR " + contributor
+			args = append(args, spendanomaly.DimProject, strconv.FormatUint(id, 10))
+		}
+		q = q.Where("("+cond+")", args...)
+	}
+	if v := c.Query("agent_type_id"); v != "" {
+		if !agentTypeQueryPattern.MatchString(v) {
+			simpleError(c, http.StatusBadRequest, "Bad Request", "Invalid agent_type_id")
+			return nil, false
+		}
+		q = q.Where(contributor, spendanomaly.DimAgentType, v)
+	}
+	return q, true
+}
+
 // listSpendAnomalyPage answers one page of q, sorted by ?sort (default
 // newest opened first).
 func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB, redact func(*models.SpendAnomaly) bool) {
@@ -469,11 +500,13 @@ func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB, redact func(*mode
 
 // listSpendAnomalies godoc
 // @Summary List spend anomalies
-// @Description Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Description Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of, acting_agent and project (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). project_id and agent_type_id select anomalies with that project or agent type among their contributors, which anomalies from before those dimensions do not have; project_id also selects the anomalies of Apps that are in the project now, so older ones match too and a moved App counts under its new project. Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.
 // @Tags spend-anomalies
 // @Produce json
 // @Param scope_type query string false "app, team, llm or org"
 // @Param scope_id query int false "Scope id"
+// @Param project_id query int false "Only anomalies this project contributed to, and those of its Apps"
+// @Param agent_type_id query string false "Only anomalies this agent type of the catalog contributed to"
 // @Param type query string false "hourly, daily, early_signal or new_spender"
 // @Param severity query string false "medium, high or critical"
 // @Param status query string false "open, acknowledged, expected or resolved"
@@ -491,6 +524,9 @@ func (a *API) listSpendAnomalies(c *gin.Context) {
 	q := a.service.DB.WithContext(c.Request.Context()).Model(&models.SpendAnomaly{}).Scopes(a.spendAnomalyAdminScope(c))
 	q, ok := a.spendAnomalyListFilters(c, q)
 	if !ok {
+		return
+	}
+	if q, ok = a.spendAnomalyContributorFilters(c, q); !ok {
 		return
 	}
 	a.listSpendAnomalyPage(c, q, a.spendAnomalyRedaction(c))
@@ -596,7 +632,7 @@ func (a *API) spendAnomalyOwnedBy(c *gin.Context, user *models.User, an *models.
 
 // listMySpendAnomalies godoc
 // @Summary List the anomalies of the scopes the caller owns
-// @Description Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Description Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Takes the filters of the admin list except project_id and agent_type_id. 404 while SPEND_ANOMALIES_ENABLED is off.
 // @Tags common
 // @Produce json
 // @Param scope_type query string false "app or team"

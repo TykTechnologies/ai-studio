@@ -123,7 +123,7 @@ func TestSpendAnomalyAccess(t *testing.T) {
 
 // .111: an LLM anomaly sums traffic from every Workspace, so a reader
 // scoped to W1 gets its contributors without the identifying dimensions
-// (app, user, on_behalf_of, acting_agent) and contributors_redacted set,
+// (app, user, on_behalf_of, acting_agent, project) and contributors_redacted set,
 // in the list and the detail. An App anomaly's contributors are the App's
 // own traffic and stay whole for that reader; a global reader sees
 // everything.
@@ -135,9 +135,9 @@ func TestSpendAnomalyContributorRedaction(t *testing.T) {
 	w := &spendAnomalyWorld{api: f.api, db: db}
 	wsReader := newSpendW1Reader(t, f)
 
-	all := []models.SpendAnomalyContributor{}
-	for _, d := range []string{"model", "llm", "token_type", "interaction_type", "service_tier", "app", "user", "on_behalf_of", "acting_agent"} {
-		all = append(all, models.SpendAnomalyContributor{Dimension: d, Value: d + "-value", Expected: 10000, Actual: 30000})
+	all := []models.SpendAnomalyStoredContributor{}
+	for _, d := range []string{"model", "llm", "token_type", "interaction_type", "service_tier", "app", "user", "on_behalf_of", "acting_agent", "project", "agent_type"} {
+		all = append(all, models.SpendAnomalyStoredContributor{Dimension: d, Value: d + "-value", Expected: 10000, Actual: 30000})
 	}
 	window := time.Now().UTC().Truncate(time.Hour).Add(-72 * time.Hour)
 	app := models.App{Name: "W1 bot", UserID: f.owner.ID, WorkspaceID: f.w1}
@@ -151,7 +151,7 @@ func TestSpendAnomalyContributorRedaction(t *testing.T) {
 			Updates(&models.SpendAnomaly{Contributors: all}).Error)
 	}
 
-	dims := func(cs []models.SpendAnomalyContributor) []string {
+	dims := func(cs []models.SpendAnomalyStoredContributor) []string {
 		out := []string{}
 		for _, c := range cs {
 			out = append(out, c.Dimension)
@@ -159,7 +159,7 @@ func TestSpendAnomalyContributorRedaction(t *testing.T) {
 		return out
 	}
 	allDims := dims(all)
-	kept := []string{"model", "llm", "token_type", "interaction_type", "service_tier"}
+	kept := []string{"model", "llm", "token_type", "interaction_type", "service_tier", "agent_type"}
 	check := func(as *models.User, id uint, wantDims []string, redacted bool) {
 		t.Helper()
 		d := decodeSpendAnomalyDetail(t, w.do("GET", fmt.Sprintf("/api/v1/spend-anomalies/%d", id), nil, as))
@@ -188,5 +188,73 @@ func TestSpendAnomalyContributorRedaction(t *testing.T) {
 	for _, global := range []*models.User{f.owner, f.viewer} {
 		check(global, llmA, allDims, false)
 		check(global, appA, allDims, false)
+	}
+}
+
+// project_id finds the anomalies the project contributed to, for those who see
+// that contributor, and those of its Apps, for those who see the App and so its
+// project. agent_type_id finds the anomalies the type contributed to.
+func TestSpendAnomalyContributorFilters(t *testing.T) {
+	withSpendAnomalies(t, true)
+	f := setupWSB4(t)
+	f.api.licensingService = spendLicense{valid: true}
+	db := f.api.service.DB
+	w := &spendAnomalyWorld{api: f.api, db: db}
+	wsReader := newSpendW1Reader(t, f)
+
+	project, other := models.Project{Name: "Apollo", BudgetCode: "A1", CodeKey: "a1", WorkspaceID: f.w1}, models.Project{Name: "Zeus", BudgetCode: "Z1", CodeKey: "z1", WorkspaceID: f.w1}
+	require.NoError(t, db.Create(&project).Error)
+	require.NoError(t, db.Create(&other).Error)
+	window := time.Now().UTC().Truncate(time.Hour).Add(-72 * time.Hour)
+	newApp := func(ws uint) (app, anomaly uint) {
+		a := models.App{Name: "bot", UserID: f.owner.ID, WorkspaceID: ws, ProjectID: &project.ID}
+		require.NoError(t, a.Create(db))
+		return a.ID, newSpendAnomaly(t, db, models.SpendScopeApp, a.ID, window, 1)
+	}
+	app1, inW1 := newApp(f.w1)
+	_, inW2 := newApp(f.w2)
+	llm := models.LLM{Name: "GPT"}
+	require.NoError(t, db.Create(&llm).Error)
+	llmA := newSpendAnomaly(t, db, models.SpendScopeLLM, llm.ID, window, 1)
+	newSpendAnomaly(t, db, models.SpendScopeOrg, 0, window, 1) // neither
+	require.NoError(t, db.Model(&models.SpendAnomaly{ID: llmA}).Select("contributors").Updates(&models.SpendAnomaly{Contributors: []models.SpendAnomalyStoredContributor{
+		{Dimension: "project", Value: "Apollo", ID: fmt.Sprint(project.ID), Actual: 1},
+		{Dimension: "agent_type", Value: "Codex", ID: "codex", Actual: 1},
+	}}).Error)
+
+	list := func(query string, as *models.User) []uint {
+		return spendAnomalyIDs(t, w.do("GET", "/api/v1/spend-anomalies?all=true&"+query, nil, as))
+	}
+	byProject := fmt.Sprintf("project_id=%d", project.ID)
+	assert.ElementsMatch(t, []uint{inW1, inW2, llmA}, list(byProject, f.owner))
+	assert.Equal(t, []uint{llmA}, list(byProject+"&scope_type=llm", f.owner))
+	assert.ElementsMatch(t, []uint{inW1, llmA}, list("", wsReader), "sees the LLM's anomaly")
+	assert.Equal(t, []uint{inW1}, list(byProject, wsReader), "but not that the project contributed, and no App of another Workspace")
+	assert.Empty(t, list("project_id=999999", wsReader))
+
+	// The App itself tells its reader the project, even one who may read no projects.
+	appReader := newSpendUser(t, db, "appreader@tyk.io")
+	rec := f.do("POST", "/api/v1/rbac/roles", map[string]any{"name": "app-anomalies", "permissions": []string{"apps:read", "spend-anomalies:read"}}, f.owner)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var role struct{ Data RoleResponse }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &role))
+	f.bind(t, "user", appReader.ID, uintFromString(t, role.Data.ID))
+	rec = w.do("GET", fmt.Sprintf("/api/v1/apps/%d", app1), nil, appReader)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), fmt.Sprintf(`"project_id":%d`, project.ID))
+	assert.Equal(t, http.StatusForbidden, w.do("GET", fmt.Sprintf("/api/v1/projects/%d", project.ID), nil, appReader).Code)
+	assert.Contains(t, list(byProject, appReader), inW1)
+
+	// A moved App counts under its new project.
+	require.NoError(t, models.SetAppProject(db, app1, &other.ID))
+	assert.ElementsMatch(t, []uint{inW2, llmA}, list(byProject, f.owner))
+	assert.Equal(t, []uint{inW1}, list(fmt.Sprintf("project_id=%d", other.ID), f.owner))
+
+	for _, as := range []*models.User{f.owner, wsReader} {
+		assert.Equal(t, []uint{llmA}, list("agent_type_id=codex", as))
+		assert.Empty(t, list("agent_type_id=claude_code", as))
+	}
+	for _, bad := range []string{"project_id=x", "project_id=0", "project_id=-1", "project_id=99999999999", "agent_type_id=a%20b"} {
+		assert.Equal(t, http.StatusBadRequest, w.do("GET", "/api/v1/spend-anomalies?"+bad, nil, f.owner).Code, bad)
 	}
 }

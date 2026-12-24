@@ -13,11 +13,14 @@ export const DIMENSION_LABELS = {
   acting_agent: "Acting agent",
   interaction_type: "Interaction",
   service_tier: "Service tier",
+  project: "Project",
+  agent_type: "Agent type",
 };
 
 /**
- * ContributorsList shows an anomaly's top contributors (at most 3, each the
- * actual against the expected amount) and, when given, its driver. An empty
+ * ContributorsList shows an anomaly's top contributors (at most 3, then the
+ * largest project and agent type; each the actual against the expected
+ * amount) and, when given, its driver. An empty
  * list means the contributors were not computed: the anomaly was raised in a
  * mass event, past the per-run cap. Shared by the admin drawer and the portal.
  */

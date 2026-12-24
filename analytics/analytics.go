@@ -85,8 +85,9 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 }
 
 // stampAgentCall records on a proxied call's chat record where the call sits
-// in its coding agent's session (agentident.Call), and the policy checksum
-// the identity carries. A guardrail judge's call has no proxy log and is not
+// in its coding agent's session (agentident.Call), whether its project expects
+// its agent type (agentident.MismatchFrom), and the policy checksum the
+// identity carries. A guardrail judge's call has no proxy log and is not
 // the agent's own, so it is not stamped.
 func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	id := authidentity.From(ctx)
@@ -98,6 +99,9 @@ func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	}
 	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
 		rec.Client = client.String()
+	}
+	if flag := models.AgentTypeMismatch(agentident.MismatchFrom(ctx)); flag.Known() {
+		rec.AgentTypeMismatch = flag
 	}
 	call := agentident.CallFrom(ctx)
 	if id.SessionID != "" {

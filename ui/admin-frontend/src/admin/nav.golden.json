@@ -112,6 +112,12 @@
           "text": "Coding sessions",
           "path": "/admin/coding-sessions",
           "permission": "analytics:read"
+        },
+        {
+          "id": "agent-types",
+          "text": "Agent types",
+          "path": "/admin/agent-types",
+          "permission": "agent-types:read"
         }
       ]
     },
@@ -316,6 +322,12 @@
           "id": "sign-in-clients",
           "text": "Coding agent sign-in",
           "path": "/admin/sign-in-clients",
+          "permission": "*"
+        },
+        {
+          "id": "context-ledger",
+          "text": "Context ledger",
+          "path": "/admin/context-ledger",
           "permission": "*"
         },
         {

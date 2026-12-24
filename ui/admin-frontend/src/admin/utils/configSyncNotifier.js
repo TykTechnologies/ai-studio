@@ -21,6 +21,7 @@ const GATEWAY_AFFECTING = [
   /^\/?apps(\/|$)/,
   /^\/?datasources(\/|$)/,
   /^\/?plugins(\/|$)/,
+  /^\/?agent-types(\/|$)/,
   /^\/?catalogues(\/|$)/,
   /^\/?tool-catalogues(\/|$)/,
   /^\/?data-catalogues(\/|$)/,

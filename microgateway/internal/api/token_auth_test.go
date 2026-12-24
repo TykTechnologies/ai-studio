@@ -48,6 +48,16 @@ func (f *fakeAuthenticator) AuthenticateCertificate(context.Context, []*x509.Cer
 	return &services.TokenAuthentication{AppID: 21, Result: &tokenauth.Result{SPIFFEID: "spiffe://example.org/bot"}}, nil
 }
 
+func (f *fakeAuthenticator) AuthenticateCertificateAndToken(ctx context.Context, chain []*x509.Certificate, credential string, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error) {
+	auth, err := f.AuthenticateCertificate(ctx, chain, setting)
+	if err != nil {
+		return nil, err
+	}
+	f.asked = append(f.asked, credential)
+	auth.ForUserID = 42
+	return auth, nil
+}
+
 func (f *fakeAuthenticator) Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error) {
 	if f.endpointErr != nil {
 		return services.EndpointTokenAuthSetting{}, false, f.endpointErr
@@ -165,6 +175,7 @@ func TestTokenAuthHook_ClientCertificate(t *testing.T) {
 		certErr    error
 		want       proxy.TokenAuthOutcome
 		app        uint
+		user       uint // the user the workload acts for
 		certs      int
 	}{
 		"certificate alone":                           {setting: open, want: proxy.TokenAuthAccepted, app: workload, certs: 1},
@@ -179,7 +190,8 @@ func TestTokenAuthHook_ClientCertificate(t *testing.T) {
 		"key in the token parameter":                  {setting: withKeys, path: "?token=sk", want: proxy.TokenAuthAppKeys},
 		"key, app keys not accepted":                  {setting: open, credential: key, want: proxy.TokenAuthAccepted, app: workload, certs: 1},
 		"key, app keys not accepted, refused":         {setting: open, credential: key, certErr: refused, want: proxy.TokenAuthRefused, certs: 1},
-		"token":                                       {setting: open, credential: testJWT, want: proxy.TokenAuthAccepted, app: token, certs: 1},
+		"token":                                       {setting: open, credential: testJWT, want: proxy.TokenAuthAccepted, app: workload, user: 42, certs: 1},
+		"token, app keys accepted":                    {setting: withKeys, credential: testJWT, want: proxy.TokenAuthAccepted, app: workload, user: 42, certs: 1},
 		"token, certificate fails":                    {setting: open, credential: testJWT, certErr: refused, want: proxy.TokenAuthRefused, certs: 1},
 		"token, app keys accepted, certificate fails": {setting: withKeys, credential: testJWT, certErr: refused, want: proxy.TokenAuthRefused, certs: 1},
 		"token, named issuers":                        {setting: issuers, credential: testJWT, certErr: refused, want: proxy.TokenAuthAccepted, app: token},
@@ -198,12 +210,30 @@ func TestTokenAuthHook_ClientCertificate(t *testing.T) {
 			res := newTokenAuthHook(f)(req, llm, tc.credential)
 			assert.Equal(t, tc.want, res.Outcome)
 			assert.Equal(t, tc.app, res.AppID)
+			assert.Equal(t, tc.user, res.ForUserID)
 			assert.Equal(t, tc.certs, f.certs, "certificates checked")
 			if tc.want == proxy.TokenAuthRefused {
 				assert.Equal(t, tokenauth.ReasonExpired, res.Reason)
 				assert.Empty(t, f.asked, "the token is not looked at")
 			}
 		})
+	}
+
+	// One that cannot be read is refused where a failing one is.
+	for credential, want := range map[string]proxy.TokenAuthOutcome{"": proxy.TokenAuthRefused, testJWT: proxy.TokenAuthRefused, key: proxy.TokenAuthAppKeys} {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": withKeys}, auth: &services.TokenAuthentication{AppID: token, Result: &tokenauth.Result{}}}
+		req := httptest.NewRequest(http.MethodPost, "/llm/rest/gpt/v1/chat/completions", nil)
+		if credential != "" {
+			req.Header.Set("Authorization", credential)
+		}
+		req = req.WithContext(services.WithUnreadableClientCertificate(req.Context(), errors.New("no certificate")))
+		res := newTokenAuthHook(f)(req, llm, credential)
+		assert.Equal(t, want, res.Outcome, credential)
+		if want == proxy.TokenAuthRefused {
+			assert.Equal(t, tokenauth.ReasonMalformedToken, res.Reason)
+		}
+		assert.Zero(t, f.certs)
+		assert.Empty(t, f.asked)
 	}
 
 	// A certificate that claims no SPIFFE ID counts as none.

@@ -110,10 +110,20 @@ func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentit
 	return id
 }
 
-// PluginIdentity is pluginIdentity's context for the Microgateway's plugin
-// endpoints, which auth plugins authenticate too, always with a credential.
-func PluginIdentity(result AuthResult) *authidentity.IdentityContext {
-	return &pluginIdentity(result.AppID, result, true).IdentityContext
+// AppKeyIdentity, PluginIdentity and TokenIdentity are the identities of the
+// Microgateway's plugin endpoints, which authenticate requests themselves: the
+// same as on the other routes. An auth plugin is always given a credential
+// there.
+func AppKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
+	return appKeyIdentity(app, cred)
+}
+
+func PluginIdentity(result AuthResult) *AuthIdentity {
+	return pluginIdentity(result.AppID, result, true)
+}
+
+func TokenIdentity(res TokenAuthResult) *AuthIdentity {
+	return tokenIdentity(res.AppID, res, TokenAuthClaims(res))
 }
 
 // tokenIdentity is the identity of a request native token auth accepted:
@@ -227,9 +237,10 @@ type handedOffCallKey struct{}
 type handedOffClientKey struct{}
 
 // withAgentCallHandoff keeps the call, or the unrecognised client, the outer
-// hop handed off for withAgentCall. The caller has checked that the hand-off is trusted
-// (parseAuthHandoff).
+// hop handed off for withAgentCall, and what it found for checkAgentType. The
+// caller has checked that the hand-off is trusted (parseAuthHandoff).
 func withAgentCallHandoff(r *http.Request) *http.Request {
+	r = r.WithContext(context.WithValue(r.Context(), handedOffMismatchKey{}, r.Header.Get(hdrAuthHandoffMismatch)))
 	if client, ok := agentident.ParseClient(r.Header.Get(hdrAuthHandoffClient)); ok {
 		return r.WithContext(context.WithValue(r.Context(), handedOffClientKey{}, client))
 	}
@@ -323,6 +334,8 @@ const (
 	hdrAuthHandoffAgentCall = "X-Tyk-Auth-Agent-Call"
 	// hdrAuthHandoffClient carries its agentident.Client.
 	hdrAuthHandoffClient = "X-Tyk-Auth-Agent-Client"
+	// hdrAuthHandoffMismatch carries its agentident.MismatchFrom.
+	hdrAuthHandoffMismatch = "X-Tyk-Auth-Agent-Mismatch"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -355,6 +368,7 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 	if client, ok := agentident.ClientFrom(ctx); ok {
 		h.Set(hdrAuthHandoffClient, client.String())
 	}
+	setIfNotEmpty(h, hdrAuthHandoffMismatch, agentident.MismatchFrom(ctx))
 	return true
 }
 
@@ -405,4 +419,5 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del(hdrAuthHandoffDelegated)
 	h.Del(hdrAuthHandoffAgentCall)
 	h.Del(hdrAuthHandoffClient)
+	h.Del(hdrAuthHandoffMismatch)
 }

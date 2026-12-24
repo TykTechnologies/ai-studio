@@ -106,16 +106,20 @@ type CodingSessionCall struct {
 	AgentTypeVersion string                  `json:"agent_type_version"`
 	AgentTypeSource  string                  `json:"agent_type_source"`
 	AgentVersionFlag models.AgentVersionFlag `json:"agent_version_flag" swaggertype:"string"`
-	PromptTokens     int                     `json:"prompt_tokens"`
-	ResponseTokens   int                     `json:"response_tokens"`
-	CacheWriteTokens int                     `json:"cache_write_tokens"`
-	CacheReadTokens  int                     `json:"cache_read_tokens"`
-	TotalTokens      int                     `json:"total_tokens"`
-	ReasoningTokens  *int                    `json:"reasoning_tokens"`
-	ToolCalls        int                     `json:"tool_calls"`
-	Cost             float64                 `json:"cost"`
-	Currency         string                  `json:"currency"`
-	DurationMS       *int                    `json:"duration_ms"` // null when not measured
+	// AgentTypeMismatch is "unexpected" or "unknown" for a call whose project
+	// expects other agent types, else "". AgentTypeSource says how sure the
+	// agent type is.
+	AgentTypeMismatch models.AgentTypeMismatch `json:"agent_type_mismatch" swaggertype:"string"`
+	PromptTokens      int                      `json:"prompt_tokens"`
+	ResponseTokens    int                      `json:"response_tokens"`
+	CacheWriteTokens  int                      `json:"cache_write_tokens"`
+	CacheReadTokens   int                      `json:"cache_read_tokens"`
+	TotalTokens       int                      `json:"total_tokens"`
+	ReasoningTokens   *int                     `json:"reasoning_tokens"`
+	ToolCalls         int                      `json:"tool_calls"`
+	Cost              float64                  `json:"cost"`
+	Currency          string                   `json:"currency"`
+	DurationMS        *int                     `json:"duration_ms"` // null when not measured
 	// RequestID finds the call in the proxy logs. Only with permission to read
 	// those.
 	RequestID string `json:"request_id,omitempty"`
@@ -251,7 +255,8 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 			ID: r.ID, CodingSessionID: r.WorkUnitID, Time: r.TimeStamp, LLMID: r.LLMID, Model: r.Name, Vendor: r.Vendor,
 			TurnID: r.TurnID, RequestClass: r.RequestClass,
 			AgentType: r.AgentTypeID, AgentTypeVersion: r.AgentTypeVersion, AgentTypeSource: r.AgentTypeSource, AgentVersionFlag: r.AgentVersionFlag,
-			PromptTokens: r.PromptTokens, ResponseTokens: r.ResponseTokens,
+			AgentTypeMismatch: r.AgentTypeMismatch,
+			PromptTokens:      r.PromptTokens, ResponseTokens: r.ResponseTokens,
 			CacheWriteTokens: r.CacheWritePromptTokens, CacheReadTokens: r.CacheReadPromptTokens,
 			TotalTokens: r.TotalTokens, ReasoningTokens: r.ReasoningTokens, ToolCalls: r.ToolCalls,
 			Cost: r.Cost / recordedCostScale, Currency: r.Currency,

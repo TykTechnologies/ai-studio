@@ -678,6 +678,7 @@ func (a *API) setupRoutes() error {
 	authed.GET("/projects/:id/key", a.getMyProjectKey)
 	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
 	authed.GET("/projects/:id/usage", a.getMyProjectUsage)
+	authed.GET("/projects/:id/agent-setup", a.getMyProjectAgentSetup)
 	// ... and their personal key (never the management API key).
 	authed.GET("/personal-key", a.getMyPersonalKey)
 	authed.POST("/personal-key", a.createMyPersonalKey)
@@ -1209,6 +1210,17 @@ func (a *API) setupRoutes() error {
 	v1.GET("/rate-limit-settings", authz.FullAdmin, a.listRateLimitSettings)
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
+
+	// Context ledger (Enterprise; CE answers 402).
+	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
+	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
+	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
+	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
+	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
+	v1.DELETE("/taxonomies/:id/draft", authz.FullAdmin, a.discardTaxonomyDraft)
+	v1.POST("/taxonomies/:id/publish", authz.FullAdmin, a.publishTaxonomyDraft)
 
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.
