@@ -340,14 +340,17 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 	for _, pid := range vis.IDs {
 		visible[pid] = true
 	}
+	if !portalAgentManagedBy(c, user, &app, memberOf[app.ID], visible) {
+		detail := "only the agent's owner or a Lead of its project can suspend or resume it"
+		if app.ManagedByProject {
+			detail = "only a Lead of the agent's project can suspend or resume it"
+		}
+		simpleError(c, http.StatusForbidden, "Forbidden", detail)
+		return
+	}
 	if app.ManagedByProject {
 		// An agent member: its project's Lead changes its membership. Its
 		// user (who registered it) does not own it; the project does.
-		if app.ProjectID == nil || !visible[*app.ProjectID] ||
-			!authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, *app.ProjectID), authz.ProjectLead) {
-			simpleError(c, http.StatusForbidden, "Forbidden", "only a Lead of the agent's project can suspend or resume it")
-			return
-		}
 		// One awaiting approval moves only through approve and reject. The
 		// Enterprise service refuses it too; a service without pending
 		// agents has none, and any other failure to find it refuses.
@@ -383,10 +386,6 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 			return
 		}
 	} else {
-		if !app.OwnedBy(user.ID) && !portalAgentLedBy(c, &app, memberOf[app.ID], visible) {
-			simpleError(c, http.StatusForbidden, "Forbidden", "only the agent's owner or a Lead of its project can suspend or resume it")
-			return
-		}
 		if _, err := a.service.SetOwnAgentStatus(app.ID, status, user.ID); err != nil {
 			writePortalAgentError(c, err)
 			return

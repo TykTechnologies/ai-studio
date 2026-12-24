@@ -753,6 +753,19 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, raw)
 	})
 
+	t.Run("the Lead of another project does not manage a project's agent", func(t *testing.T) {
+		db := f.a.service.DB
+		row := models.ProjectMember{ProjectID: f.zeus.ID, Kind: models.ProjectMemberKindAgent, Status: models.ProjectMemberActive, AppID: &f.apolloAgent.ID}
+		require.NoError(t, db.Create(&row).Error)
+		defer db.Unscoped().Delete(&row)
+		f.setRoles(t, f.alice, map[uint]string{f.zeus.ID: authz.ProjectLead})
+		code, body, raw := f.get(t, f.alice, f.apolloAgent.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.False(t, body.Data.CanManage, "as suspend and resume decide")
+		code, _, raw = f.setStatus(t, f.alice, f.apolloAgent.ID, "suspend")
+		assert.Equal(t, http.StatusForbidden, code, raw)
+	})
+
 	t.Run("a project's agent awaiting approval is left alone", func(t *testing.T) {
 		spy := f.withPendingAgents()
 		defer func() { f.a.service.Projects = f.spy }()

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,9 +227,7 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
 		}
-		if !v.CanManage {
-			v.CanManage = portalAgentLedBy(c, app, memberOf[app.ID], visible)
-		}
+		v.CanManage = portalAgentManagedBy(c, user, app, memberOf[app.ID], visible)
 		if t, ok := lastSeen[app.ID]; ok {
 			t := t
 			v.LastSeenAt = &t
@@ -256,24 +255,23 @@ func portalAgentBasics(user *models.User, app *models.App) PortalAgent {
 		OwnerType:        app.OwnerType,
 		CreatedAt:        app.CreatedAt,
 		Mine:             app.OwnedBy(user.ID),
-		CanManage:        app.OwnedBy(user.ID),
 	}
 }
 
-// portalAgentLedBy reports whether the caller leads a project the agent is
-// in: the one that owns it, and those it is an agent member of (memberOf).
-// Their Leads manage it, while their membership is active (projectIDs).
-func portalAgentLedBy(c *gin.Context, app *models.App, memberOf []uint, visible map[uint]bool) bool {
-	in := append([]uint(nil), memberOf...)
-	if app.OwnerType == models.AppOwnerProject && app.ProjectID != nil {
-		in = append(in, *app.ProjectID)
+// portalAgentManagedBy decides who manages an agent, for can_manage and for
+// suspend and resume alike. A project's agent member (ManagedByProject):
+// the Leads of that project. Any other agent: its owner, and the Leads of
+// the project that owns it and of those it is an agent member of
+// (memberOf). A Lead counts while their membership is active (visible).
+func portalAgentManagedBy(c *gin.Context, user *models.User, app *models.App, memberOf []uint, visible map[uint]bool) bool {
+	leads := func(pid uint) bool {
+		return visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead)
 	}
-	for _, pid := range in {
-		if visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead) {
-			return true
-		}
+	if app.ManagedByProject {
+		return app.ProjectID != nil && leads(*app.ProjectID)
 	}
-	return false
+	return app.OwnedBy(user.ID) || slices.ContainsFunc(memberOf, leads) ||
+		(app.OwnerType == models.AppOwnerProject && app.ProjectID != nil && leads(*app.ProjectID))
 }
 
 // @Summary My agents
