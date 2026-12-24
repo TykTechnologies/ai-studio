@@ -2,15 +2,21 @@ package analytics
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // scrapeMetrics fetches the Prometheus exposition text from the metrics handler.
@@ -517,5 +523,127 @@ func TestRecordChatRecord_DecisionQuestionsOnlyForAnsweredCalls(t *testing.T) {
 	}
 	if !answered || !refused {
 		t.Errorf("answered call: want answered and refused series, got answered=%v refused=%v", answered, refused)
+	}
+}
+
+// seriesOf are the series with name as a label in a scrape, without their
+// values.
+func seriesOf(body, name string) (out []string) {
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "#") || !strings.Contains(line, `="`+name+`"`) {
+			continue
+		}
+		out = append(out, line[:strings.LastIndex(line, " ")])
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Agents' tokens are counted by agent type and request class on a metric of
+// their own. Every other metric has the same series with and without them,
+// and no id or value a client makes up is a label.
+func TestAgentTokenMetric(t *testing.T) {
+	metrics.Init()
+	SetHandler(&mockHandler{})
+	t.Cleanup(ResetHandler)
+
+	call := func(class string) *agentident.Call {
+		return &agentident.Call{Agent: "opencode", SessionID: "ses_sessionid", TurnID: "turnid", ParentSessionID: "ses_parentid",
+			SubagentID: "subagentid", ParentSubagentID: "parentsubagentid", RequestClass: class, Autonomy: agentident.AutonomyAutonomous}
+	}
+	agent := func(id string, source authidentity.AgentTypeSource, c *agentident.Call) context.Context {
+		ctx := agentCtx("ses_sessionid", c)
+		authidentity.From(ctx).AgentType = &authidentity.AgentType{ID: id, Version: "9.8.7", Source: source}
+		return ctx
+	}
+	// The vendor, which the agent metric has, tells the cases apart.
+	record := func(ctx context.Context, name string) {
+		RecordExchange(ctx, &models.ProxyLog{AppID: 1, Vendor: name, ModelName: name, ResponseCode: 200},
+			&models.LLMChatRecord{AppID: 1, Vendor: name, Name: name, PromptTokens: 5, ResponseTokens: 7,
+				CacheReadPromptTokens: 2, CacheWritePromptTokens: 3, Cost: 1})
+	}
+	record(context.Background(), "m-plain")
+	record(agent("opencode", authidentity.AgentTypeDetected, call(agentident.ClassSubagent)), "m-builtin")
+	record(agent("claude_code", authidentity.AgentTypeToken, nil), "m-token")
+	record(agent("made-up-1", authidentity.AgentTypeDeclared, call("made-up-class")), "m-declared")
+	record(agent("claude_code", authidentity.AgentTypeDeclared, nil), "m-declared-builtin")
+	for i := range 20 { // a registered type is free text: no series of its own
+		record(agent(fmt.Sprintf("made-up-registered-%d", i), authidentity.AgentTypeRegistry, nil), "m-registry")
+	}
+	for _, own := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+		RecordChatRecord(agent("claude_code", authidentity.AgentTypeDetected, call(agentident.ClassMain)), // the judged request's context
+			&models.LLMChatRecord{Vendor: "m-judge", Name: "m-judge", PromptTokens: 5, ResponseTokens: 7, InteractionType: own})
+	}
+	for _, id := range models.BuiltinAgentTypes {
+		record(agent(id, authidentity.AgentTypeToken, nil), "m-all-builtin")
+	}
+
+	body := scrapeMetrics(t)
+	const metric = "aistudio_agent_tokens_total"
+	plain := seriesOf(body, "m-plain")
+	if len(plain) == 0 {
+		t.Fatal("no series without an agent")
+	}
+	scope := regexp.MustCompile(`otel_scope_[a-z_]+="[^"]*",?`)
+	for model, want := range map[string]string{
+		"m-builtin":          `agent_type="opencode",request_class="subagent"`,
+		"m-token":            `agent_type="claude_code",request_class="unknown"`,
+		"m-declared":         `agent_type="other",request_class="unknown"`,
+		"m-declared-builtin": `agent_type="claude_code",request_class="unknown"`,
+		"m-registry":         `agent_type="other",request_class="unknown"`,
+	} {
+		var others, tokens []string
+		for _, s := range seriesOf(body, model) {
+			if !strings.HasPrefix(s, metric+"{") {
+				others = append(others, strings.ReplaceAll(s, model, "m-plain"))
+			}
+		}
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(line, metric+"{") && strings.Contains(line, `vendor="`+model+`"`) {
+				tokens = append(tokens, scope.ReplaceAllString(line, ""))
+			}
+		}
+		sort.Strings(tokens)
+		if !slices.Equal(others, plain) {
+			t.Errorf("%s: other metrics' series differ from plain traffic's:\n%s\nwant\n%s", model, strings.Join(others, "\n"), strings.Join(plain, "\n"))
+		}
+		calls := 1
+		if model == "m-registry" {
+			calls = 20
+		}
+		var wantTokens []string
+		for tokenType, n := range map[string]int{"cache_read": 2, "cache_write": 3, "completion": 7, "prompt": 5} {
+			wantTokens = append(wantTokens, fmt.Sprintf(`%s{%s,type="%s",vendor="%s"} %d`, metric, want, tokenType, model, n*calls))
+		}
+		sort.Strings(wantTokens)
+		if !slices.Equal(tokens, wantTokens) {
+			t.Errorf("%s: token series\n%s\nwant\n%s", model, strings.Join(tokens, "\n"), strings.Join(wantTokens, "\n"))
+		}
+	}
+	if got := seriesOf(body, "m-judge"); len(got) == 0 || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, metric+"{") }) {
+		t.Errorf("a guardrail judge's tokens are not its agent's: %s", strings.Join(got, "\n"))
+	}
+
+	for _, id := range models.BuiltinAgentTypes {
+		if !slices.ContainsFunc(seriesOf(body, "m-all-builtin"), func(s string) bool {
+			return strings.HasPrefix(s, metric+"{") && strings.Contains(s, `agent_type="`+id+`"`)
+		}) {
+			t.Errorf("built-in type %s has no series of its own", id)
+		}
+	}
+
+	for _, line := range strings.Split(body, "\n") {
+		// The malformed header counter has an agent type too, from a fixed list.
+		if strings.HasPrefix(line, metric+"{") || strings.HasPrefix(line, "aistudio_agent_headers_invalid_total{") {
+			continue
+		}
+		if strings.Contains(line, "agent_type=") || strings.Contains(line, "request_class=") {
+			t.Errorf("agent labels on another metric: %s", line)
+		}
+	}
+	for _, id := range []string{"sessionid", "turnid", "parentid", "subagentid", "made-up", "9.8.7"} {
+		if strings.Contains(body, id) {
+			t.Errorf("%q is in the metrics", id)
+		}
 	}
 }

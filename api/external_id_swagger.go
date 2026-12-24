@@ -63,9 +63,10 @@ func swaggerLLMByExternalIDDelete() {}
 // @Success 200 {object} AppResponse
 // @Success 201 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
-// @Failure 409 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "A conflict; for min_assurance, edges lists the Microgateways that would receive the App and cannot enforce it"
 // @Failure 422 {object} ErrorResponse
 // @Failure 503 {object} ErrorResponse
 // @Router /apps/by-external-id/{external_id} [put]

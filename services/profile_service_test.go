@@ -13,15 +13,10 @@ import (
 )
 
 func setupProfileTestDB(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-
-	// Initialize models - this will create all necessary tables and relationships
-	err = studiodb.Migrate(db)
-	require.NoError(t, err)
+	db := studiodb.Open(t)
 
 	// Migrate the Profile model explicitly
-	err = db.AutoMigrate(&models.Profile{})
+	err := db.AutoMigrate(&models.Profile{})
 	require.NoError(t, err)
 
 	// Create a default group

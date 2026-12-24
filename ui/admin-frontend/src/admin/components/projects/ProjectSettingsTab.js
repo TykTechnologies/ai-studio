@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Box, Divider, Grid, TextField, Typography } from '@mui/material';
 import { DangerOutlineButton, PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
 import ConfirmationDialog from '../common/ConfirmationDialog';
+import ProjectAgentTypesSection from './ProjectAgentTypesSection';
 import ProjectRolesField from './ProjectRolesField';
 import { validateDetails } from './projectFormat';
 import {
@@ -14,7 +15,7 @@ import {
 
 /**
  * The project's Settings tab (administrators: projects write in its
- * Workspace): rename, budget code, description, Leads and Coordinators,
+ * Workspace): rename, budget code, description, expected agent types, Leads and Coordinators,
  * archive or unarchive, and delete (projects delete; refused once the
  * project has spend history: archive it instead). Leads and Coordinators
  * see why they cannot change these.
@@ -123,6 +124,9 @@ const ProjectSettingsTab = ({ project, roles = [], admin = false, canDelete = fa
           </PrimaryButton>
         </Grid>
       </Grid>
+
+      <Divider sx={{ my: 4 }} />
+      <ProjectAgentTypesSection project={project} onSave={(change) => run(() => updateProject(project.id, change), 'Agent types saved')} />
 
       <Divider sx={{ my: 4 }} />
       <Typography variant="headingSmall" component="h3" sx={{ mb: 2 }}>

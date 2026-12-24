@@ -1,7 +1,7 @@
 import React from 'react';
-import { Box, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
+import { Alert, Box, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
 import { PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
-import { assetTypeLabel } from './ProjectAssetPicker';
+import { assetTypeLabel, leftOutSummary } from './ProjectAssetPicker';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -43,6 +43,11 @@ const AssetImpactDialog = ({ open, impact, onConfirm, onCancel, saving = false }
         {impactSummary(impact)}
       </Typography>
       <AssetChips title="Added" list={impact?.added} color="success" testId="asset-impact-added" />
+      {leftOutSummary(impact?.added) && (
+        <Alert severity="warning" sx={{ mt: 2 }} data-testid="asset-impact-left-out">
+          {leftOutSummary(impact.added)}
+        </Alert>
+      )}
       <AssetChips title="Removed" list={impact?.removed} color="error" testId="asset-impact-removed" />
     </DialogContent>
     <DialogActions>

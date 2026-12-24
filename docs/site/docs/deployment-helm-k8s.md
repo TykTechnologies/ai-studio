@@ -20,8 +20,8 @@ Tyk AI Studio is available in two editions:
 
 | Component | Community Edition | Enterprise Edition |
 |-----------|------------------|-------------------|
-| AI Studio | `tykio/tyk-ai-studio:v2.3.1` | `tykio/tyk-ai-studio-ent:v2.3.1` |
-| Microgateway | `tykio/tyk-microgateway:v2.3.1` | `tykio/tyk-microgateway-ent:v2.3.1` |
+| AI Studio | `tykio/tyk-ai-studio:v2.3.2` | `tykio/tyk-ai-studio-ent:v2.3.2` |
+| Microgateway | `tykio/tyk-microgateway:v2.3.2` | `tykio/tyk-microgateway-ent:v2.3.2` |
 
 Images are tagged with semver versions (e.g. `v2.0.0`). There is no `latest` tag — always specify a version. Enterprise Edition includes SSO, edge gateways, model router, and plugin marketplace features. Enterprise Edition configuration variables (e.g. `tykAiLicense`) are safely ignored by Community Edition images, so you can use the same values file for both.
 
@@ -68,7 +68,7 @@ Replace the placeholder secrets with your generated values. The `grpcAuthToken` 
 midsommar:
   image:
     repository: tykio/tyk-ai-studio  # Enterprise: tykio/tyk-ai-studio-ent
-    tag: v2.3.1
+    tag: v2.3.2
   service:
     type: NodePort
     ports:
@@ -117,7 +117,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway  # Enterprise: tykio/tyk-microgateway-ent
-    tag: v2.3.1
+    tag: v2.3.2
   service:
     type: NodePort
     port: 8080
@@ -190,7 +190,7 @@ Replace all placeholder values with your actual configuration.
 midsommar:
   image:
     repository: tykio/tyk-ai-studio  # Enterprise: tykio/tyk-ai-studio-ent
-    tag: v2.3.1
+    tag: v2.3.2
   ingress:
     enabled: true
     certificateEnabled: true
@@ -246,7 +246,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway  # Enterprise: tykio/tyk-microgateway-ent
-    tag: v2.3.1
+    tag: v2.3.2
   ingress:
     enabled: true
     certificateEnabled: true
@@ -368,40 +368,6 @@ config:
 ```
 
 For detailed NATS setup, see the [NATS Configuration Guide](./nats-configuration.md).
-
-### Optional Components
-
-#### Reranker Service
-
-Improves RAG result relevance:
-
-```yaml
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
-
-#### Transformer Server
-
-Handles embedding generation:
-
-```yaml
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
 
 ### Scaling Edge Gateways
 

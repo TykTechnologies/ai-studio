@@ -1,6 +1,8 @@
 package segments
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -15,9 +17,25 @@ var (
 )
 
 // responsesSilentItems carry no text at all: the opaque compaction of
-// earlier turns, references to stored items, and generated images.
+// earlier turns, references to stored items, and generated images. The tools
+// of the responsesToolItems are definitions (responsesDefinitions), like the
+// request's top-level tools.
 var responsesSilentItems = map[string]bool{
 	"compaction": true, "item_reference": true, "image_generation_call": true,
+	responsesAdditionalTools: true, responsesToolSearchOutput: true,
+}
+
+// The input items with which a client (Codex) offers tools from inside the
+// input array rather than in top-level tools: up front, or as what the
+// model's tool_search_call found.
+const (
+	responsesAdditionalTools  = "additional_tools"
+	responsesToolSearchOutput = "tool_search_output"
+)
+
+// responsesToolItem reports whether an input item type holds tools.
+func responsesToolItem(typ string) bool {
+	return typ == responsesAdditionalTools || typ == responsesToolSearchOutput
 }
 
 // responsesBinary names members of a tool output or unknown item that hold
@@ -128,7 +146,7 @@ func responsesModelItem(x *extraction, item *node) bool {
 		return x.str(item.get("role")) == "assistant"
 	case strings.HasSuffix(typ, "_output"):
 		return false
-	case typ == "mcp_approval_response":
+	case typ == "mcp_approval_response", typ == responsesAdditionalTools:
 		return false
 	}
 	return true
@@ -150,6 +168,8 @@ func (x *extraction) responsesItem(item *node, path string) error {
 		x.responsesCall(item.get("arguments"), pointer(path, "arguments"), item.get("call_id"), item.get("name"))
 	case typ == "custom_tool_call":
 		x.responsesCall(item.get("input"), pointer(path, "input"), item.get("call_id"), item.get("name"))
+	case typ == "tool_search_call":
+		x.toolSearchCall(item, pointer(path, "arguments"))
 	case typ == "mcp_call":
 		x.responsesCall(item.get("arguments"), pointer(path, "arguments"), item.get("id"), item.get("name"))
 		result := x.open(path, wholeLeaves, x.toolResult(x.str(item.get("id")), x.str(item.get("name"))))
@@ -239,6 +259,52 @@ func (x *extraction) responsesCall(args *node, path string, id, name *node) {
 	} else if args.is(nodeObject) || args.is(nodeArray) {
 		x.detect(u, string(x.body[args.start:args.end]))
 	}
+}
+
+// toolSearchCall is the model's search for deferred tools, as detection text.
+// The arguments are JSON of the client's own design, so all of it is read:
+// keys, and members that hold ids or metadata elsewhere.
+func (x *extraction) toolSearchCall(item *node, path string) {
+	u := x.open(path, wholeNone, guardrails.Segment{
+		Role: guardrails.RoleAssistant, Kind: guardrails.KindToolCall,
+		ToolName: "tool_search", ToolCallID: x.str(item.get("call_id")),
+	})
+	args := item.get("arguments")
+	switch {
+	case args.is(nodeString):
+		x.detect(u, x.str(args))
+	case !x.isNull(args):
+		x.detect(u, x.decodedJSON(args))
+	}
+	if len(u.pieces) == 0 && x.opts.ToolCalls {
+		x.detect(u, "{}") // like toolCall
+	}
+}
+
+// decodedJSON is n as EncodeJSON writes it, with no escape hiding a letter.
+func (x *extraction) decodedJSON(n *node) string {
+	raw := x.body[n.start:n.end]
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) == nil {
+		if text, err := EncodeJSON(v); err == nil {
+			return text
+		}
+	}
+	return string(raw)
+}
+
+// EncodeJSON is a decoded JSON value as text to screen: compact, with sorted
+// keys, and only the characters escaped that JSON requires.
+func EncodeJSON(v any) (string, error) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(b.String(), "\n"), nil
 }
 
 // modelText opens an assistant unit of detection text for the strings in

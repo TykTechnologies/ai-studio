@@ -1,6 +1,7 @@
 package openaiVendor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -126,7 +127,45 @@ func (v *OpenAI) AnalyzeResponse(llm *models.LLM, app *models.App, statusCode in
 		return llm, app, withServiceTier(response, tier.ServiceTier), nil
 	}
 
-	return nil, nil, nil, fmt.Errorf("[analyse response] unknown completions endpoint: %s", llm.Vendor)
+	// Any other endpoint is charged for the usage it reports, and only logged
+	// when it reports none.
+	if statusCode >= 200 && statusCode < 300 {
+		if u := reportedUsage(body); u != nil {
+			return llm, app, u, nil
+		}
+	}
+	return llm, app, nil, nil
+}
+
+// reportedUsage is the token usage in an answer of any endpoint, under either
+// pair of names OpenAI uses; nil when it has none, as for audio.
+func reportedUsage(body []byte) *responses.GenericResponse {
+	type details struct {
+		Cached int `json:"cached_tokens"`
+	}
+	var answer struct {
+		Model string `json:"model"`
+		Usage struct {
+			Prompt            *int    `json:"prompt_tokens"`
+			Input             *int    `json:"input_tokens"`
+			Completion        int     `json:"completion_tokens"`
+			Output            int     `json:"output_tokens"`
+			PromptDetails     details `json:"prompt_tokens_details"`
+			InputTokenDetails details `json:"input_tokens_details"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(body, &answer) // a field of another type leaves the rest
+	u := answer.Usage
+	prompt, completion, cached := u.Prompt, u.Completion, u.PromptDetails.Cached
+	if prompt == nil {
+		prompt, completion, cached = u.Input, u.Output, u.InputTokenDetails.Cached
+	}
+	if prompt == nil {
+		return nil
+	}
+	// Counts are never negative, and cached tokens are part of the prompt's.
+	in := max(*prompt, 0)
+	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: min(max(cached, 0), in)}
 }
 
 func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
@@ -136,31 +175,43 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 	}
 	aggregate := &responses.GenericResponse{}
 	serviceTier := ""
-	strBody := string(resps)
-	parts := strings.Split(strBody, "\n")
-
-	for _, p := range parts {
-		pBody := strings.TrimPrefix(p, "data:")
-		if pBody != "" && strings.Trim(pBody, " ") != "[DONE]" {
-			tempResp := &responses.OpenAIStreamingResponse{}
-			err := json.Unmarshal([]byte(pBody), tempResp)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("failed to unmarshal streaming chunk %v (%s)", err, pBody)
+	read, unread := 0, 0
+	for _, line := range bytes.Split(resps, []byte("\n")) {
+		data := bytes.TrimPrefix(line, []byte("data:"))
+		if len(data) > 0 && string(bytes.Trim(data, " ")) != "[DONE]" {
+			// A line that is not JSON (an SSE comment or event name, a broken
+			// event) carries no usage; the other events still do. One with a
+			// field of another type is read as far as it goes.
+			var tempResp struct {
+				responses.OpenAIStreamingResponse
+				serviceTierProbe
 			}
+			if !responses.ReadEvent(data, &tempResp) {
+				unread++
+				continue
+			}
+			read++
 
-			if strings.Contains(pBody, `"service_tier"`) {
-				var tier serviceTierProbe
-				if json.Unmarshal([]byte(pBody), &tier) == nil && tier.ServiceTier != "" {
-					serviceTier = tier.ServiceTier
-				}
+			if tempResp.ServiceTier != "" {
+				serviceTier = tempResp.ServiceTier
 			}
 
 			aggregate.Choices += tempResp.GetChoiceCount()
 			aggregate.ToolCalls += tempResp.GetToolCount()
 
 			if tempResp.Usage != nil {
+				var counts struct {
+					Usage struct {
+						Prompt     responses.ReadableCount `json:"prompt_tokens"`
+						Completion responses.ReadableCount `json:"completion_tokens"`
+					} `json:"usage"`
+				}
+				_ = json.Unmarshal(data, &counts)
 				aggregate.PromptTokens = tempResp.Usage.PromptTokens
+				aggregate.PromptMissing = !bool(counts.Usage.Prompt)
 				aggregate.CompletionTokens = tempResp.Usage.CompletionTokens
+				aggregate.CompletionMissing = !bool(counts.Usage.Completion)
+				aggregate.ReasoningTokens = tempResp.Usage.CompletionTokensDetails.ReasoningTokens
 				// Carry the prompt-cache breakdown too: prompt_tokens already
 				// includes these, and dropping them here would leave the streamed
 				// chat record with no cache tokens and the full prompt count, so
@@ -171,6 +222,9 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 		}
 	}
 
+	if read == 0 && unread > 0 {
+		return nil, nil, nil, responses.ErrNoEvent
+	}
 	return llm, app, withServiceTier(aggregate, serviceTier), nil
 }
 

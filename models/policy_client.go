@@ -1,0 +1,133 @@
+package models
+
+import (
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+)
+
+// PolicyClient is what is known of the policy of one sign-in of a coding
+// agent that gets its settings from Studio: which version its token was issued
+// with, and which it was served. It is for the administrator's view only.
+// Nothing decides access or a request's policy by it, and a failed write
+// fails no sign-in and no fetch.
+//
+// It names a user, so it goes when the sign-in is revoked or expires, and
+// with the user.
+type PolicyClient struct {
+	// FamilyID is the sign-in: AccessToken.FamilyID, RefreshToken.FamilyID.
+	FamilyID  string `gorm:"primaryKey;type:varchar(36)"`
+	UserID    uint   `gorm:"not null;index"`
+	AgentType string `gorm:"type:varchar(64);not null"`
+	ProjectID *uint  `gorm:"column:project_id"`
+
+	// The policy the last token was issued with ("": none), and the first
+	// of the tokens in a row that had it.
+	AssignedPackID  string    `gorm:"type:varchar(255);not null;default:''"`
+	AssignedVersion string    `gorm:"type:varchar(64);not null;default:''"`
+	AssignedAt      time.Time `gorm:"not null"`
+	TokenIssuedAt   time.Time `gorm:"not null"`
+	TokenTTLSeconds int       `gorm:"column:token_ttl_seconds;not null"`
+
+	// The policy the client was last served ("": told that there is none),
+	// how, and when that was last confirmed, to policyConfirmInterval.
+	// ServedAt nil is a client that never asked.
+	ServedPackID  string `gorm:"type:varchar(255);not null;default:''"`
+	ServedVersion string `gorm:"type:varchar(64);not null;default:''"`
+	ServedVia     string `gorm:"type:varchar(32);not null;default:''"`
+	ServedAt      *time.Time
+	// ReportedETag is the If-None-Match of the client's last request. The
+	// client says it, so it is only shown.
+	ReportedETag string `gorm:"column:reported_etag;type:varchar(128);not null;default:''"`
+
+	// ExpiresAt is when the sign-in ends unless it is renewed.
+	ExpiresAt time.Time `gorm:"not null;index"`
+}
+
+// TableName pins the table name.
+func (PolicyClient) TableName() string { return "policy_clients" }
+
+// How a client is served its policy (PolicyClient.ServedVia).
+const (
+	PolicyViaManagedSettings = "managed_settings"
+	PolicyViaPolicyHelper    = "policy_helper"
+	PolicyViaConfigBundle    = "config_bundle"
+)
+
+// policyConfirmInterval is how often a fetch that changes nothing is
+// written.
+const policyConfirmInterval = 5 * time.Minute
+
+// SavePolicyClientToken records that c's sign-in was issued a token, with
+// the policy assigned then. What the client was served stays.
+func SavePolicyClientToken(db *gorm.DB, c PolicyClient) error {
+	c.AssignedAt, c.TokenIssuedAt, c.ExpiresAt = c.TokenIssuedAt.UTC(), c.TokenIssuedAt.UTC(), c.ExpiresAt.UTC()
+	set := clause.AssignmentColumns([]string{"assigned_pack_id", "assigned_version", "token_issued_at", "token_ttl_seconds", "expires_at"})
+	set = append(set, clause.Assignment{Column: clause.Column{Name: "assigned_at"}, Value: gorm.Expr(
+		"CASE WHEN policy_clients.assigned_pack_id = excluded.assigned_pack_id AND policy_clients.assigned_version = excluded.assigned_version" +
+			" THEN policy_clients.assigned_at ELSE excluded.assigned_at END")})
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "family_id"}},
+		DoUpdates: set,
+		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("policy_clients.token_issued_at <= excluded.token_issued_at")}},
+	}).Create(&c).Error
+}
+
+// SavePolicyClientServed records what c's client was served at c.ServedAt.
+// If that is what it was served before, it is written once per
+// policyConfirmInterval. The rest of c is for a sign-in without a row.
+func SavePolicyClientServed(db *gorm.DB, c PolicyClient) error {
+	at := c.ServedAt.UTC()
+	c.ServedAt = &at
+	update := func() (bool, error) {
+		res := db.Model(&PolicyClient{}).
+			Where("family_id = ?", c.FamilyID).
+			Where("served_at IS NULL OR served_at < ? OR served_pack_id <> ? OR served_version <> ? OR served_via <> ? OR reported_etag <> ?",
+				at.Add(-policyConfirmInterval), c.ServedPackID, c.ServedVersion, c.ServedVia, c.ReportedETag).
+			Updates(map[string]any{"served_at": at, "served_pack_id": c.ServedPackID, "served_version": c.ServedVersion,
+				"served_via": c.ServedVia, "reported_etag": c.ReportedETag})
+		return res.RowsAffected > 0, res.Error
+	}
+	if done, err := update(); err != nil || done {
+		return err
+	}
+	c.AssignedAt, c.TokenIssuedAt, c.ExpiresAt = c.TokenIssuedAt.UTC(), c.TokenIssuedAt.UTC(), c.ExpiresAt.UTC()
+	res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&c)
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+	// There is a row: nothing to write, or a token's row came after the update.
+	_, err := update()
+	return err
+}
+
+// DeleteExpiredPolicyClients deletes the rows of the sign-ins that ended
+// before now.
+func DeleteExpiredPolicyClients(db *gorm.DB, now time.Time) error {
+	return db.Where("expires_at < ?", now.UTC()).Delete(&PolicyClient{}).Error
+}
+
+// DeleteUserPolicyClients deletes the rows of a user, with the user.
+func DeleteUserPolicyClients(db *gorm.DB, userID uint) error {
+	return db.Where("user_id = ?", userID).Delete(&PolicyClient{}).Error
+}
+
+// AgentPolicies returns ResolveAgentPolicy for many targets, with the
+// assignments read once. An assignment without a published pack is returned
+// with Invalid set, and none is nil.
+func AgentPolicies(db *gorm.DB) (func(agentType string, projectID *uint) *AgentPolicyAssignment, error) {
+	var rows []AgentPolicyAssignment
+	if err := db.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err := SetCurrentPolicyVersions(db, rows); err != nil {
+		return nil, err
+	}
+	return func(agentType string, projectID *uint) *AgentPolicyAssignment {
+		if agentType == "" {
+			return nil
+		}
+		return applicablePolicy(rows, agentType, projectID)
+	}, nil
+}

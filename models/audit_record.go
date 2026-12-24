@@ -2,9 +2,15 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/schema"
 )
 
 // RawJSON is a string column that already holds JSON. It marshals to the API
@@ -53,6 +59,21 @@ type AuditRecord struct {
 	// cookie) or "api_key" (user API key); empty for unauthenticated
 	// requests such as failed logins.
 	AuthMethod string `gorm:"size:16;index:idx_audit_auth_method" json:"auth_method,omitempty"`
+	// ActorType is what the actor is: AuditActorUser,
+	// AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+	// known (failed logins, system records) and on rows from before it.
+	ActorType string `gorm:"size:16" json:"actor_type,omitempty"`
+	// OnBehalfOf is the subject an agent acted for, by the id its identity
+	// provider gave it. Never a token or a claim set. Both columns are
+	// indexed outside AutoMigrate (ConcurrentIndexes).
+	OnBehalfOf string `gorm:"size:255" json:"on_behalf_of,omitempty"`
+	// ActorVerification and SubjectVerification are how the actor and
+	// OnBehalfOf were established: "verified", "asserted" (named by an agent
+	// allowed to), "declared" (the caller's word, unchecked: not a fact) or
+	// "none" (the record names no such identity). Empty where it was not
+	// recorded, as on rows from before the columns.
+	ActorVerification   string `gorm:"size:16" json:"actor_verification,omitempty"`
+	SubjectVerification string `gorm:"size:16" json:"subject_verification,omitempty"`
 
 	// What happened
 	Action string `gorm:"size:128;index:idx_audit_action" json:"action"`
@@ -79,6 +100,24 @@ type AuditRecord struct {
 	DurationMs int64  `json:"duration_ms"`
 }
 
+// Actor types of an audit record (AuditRecord.ActorType).
+const (
+	AuditActorUser           = "user"
+	AuditActorServiceAccount = "service_account"
+	AuditActorAgent          = "agent"
+)
+
+// AuditActorType is the user's actor type in an audit record.
+func (u *User) AuditActorType() string {
+	switch {
+	case u == nil:
+		return ""
+	case u.IsServiceAccount():
+		return AuditActorServiceAccount
+	}
+	return AuditActorUser
+}
+
 // TableName matches the Tyk Dashboard audit collection name.
 func (AuditRecord) TableName() string {
 	return "audit_records"
@@ -92,13 +131,80 @@ func (r *AuditRecord) Create(db *gorm.DB) error {
 // AuditRecords is a slice helper for batch inserts.
 type AuditRecords []AuditRecord
 
-// CreateBatch inserts records in chunks.
+// CreateBatch inserts the records in batches of batchSize, each text bounded
+// to its column first (bound). One record never costs the others: a batch the
+// database refuses is written row by row, and the error counts the rows that
+// are lost. Each try is a transaction of its own, a savepoint when db is
+// one already, which a refusal then does not spoil on Postgres.
 func (rs AuditRecords) CreateBatch(db *gorm.DB, batchSize int) error {
-	if len(rs) == 0 {
-		return nil
-	}
 	if batchSize <= 0 {
 		batchSize = 100
 	}
-	return db.CreateInBatches(rs, batchSize).Error
+	for i := range rs {
+		rs[i].bound()
+	}
+	lost := 0
+	var errs []error
+	for batch := range slices.Chunk(rs, batchSize) {
+		ids := make([]uint, len(batch))
+		for i := range batch {
+			ids[i] = batch[i].ID
+		}
+		err := db.Transaction(func(tx *gorm.DB) error { return tx.Create(&batch).Error })
+		if err == nil {
+			continue
+		}
+		if len(batch) == 1 || db.Exec("SELECT 1").Error != nil {
+			// The database is not there: no row would do better.
+			lost += len(batch)
+			errs = append(errs, err)
+			continue
+		}
+		for i := range batch {
+			batch[i].ID = ids[i]
+			if err := db.Transaction(func(tx *gorm.DB) error { return tx.Create(&batch[i]).Error }); err != nil {
+				lost++
+				errs = append(errs, fmt.Errorf("record %s: %w", batch[i].RequestID, err))
+			}
+		}
+	}
+	if lost > 0 {
+		return fmt.Errorf("%d of %d audit records not stored: %w", lost, len(rs), errors.Join(errs...))
+	}
+	return nil
 }
+
+// auditTextColumns are the text fields of an AuditRecord by index, with the
+// size of their column (0: no limit), read from the model itself.
+var auditTextColumns = sync.OnceValue(func() map[int]int {
+	out := map[int]int{}
+	sch, err := schema.Parse(&AuditRecord{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		panic(fmt.Sprintf("audit record: %v", err)) // the model is fixed: found by any test
+	}
+	for _, f := range sch.Fields {
+		if f.FieldType.Kind() == reflect.String {
+			out[f.StructField.Index[0]] = f.Size
+		}
+	}
+	return out
+})
+
+// bound makes every text valid for the database: valid UTF-8 without NUL
+// bytes, no longer than its column. Postgres refuses the whole statement
+// otherwise.
+func (r *AuditRecord) bound() {
+	v := reflect.ValueOf(r).Elem()
+	for i, size := range auditTextColumns() {
+		f := v.Field(i)
+		s := f.String()
+		if size == 0 {
+			size = len(s)
+		}
+		f.SetString(clampString(s, size))
+	}
+}
+
+// BoundAuditText is s as valid text without NUL bytes, cut to n bytes, for a
+// column of an audit record.
+func BoundAuditText(s string, n int) string { return clampString(s, n) }

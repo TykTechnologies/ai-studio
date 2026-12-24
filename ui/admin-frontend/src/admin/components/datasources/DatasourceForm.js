@@ -70,6 +70,13 @@ import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import { listAll } from "../../utils/listAll";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
+import {
+  IdentityRequirementsSection,
+  emptyIdentityRequirements,
+  identityRequirementsFromResponse,
+  identityRequirementsToRequest,
+  validateIdentityRequirements,
+} from "../common/IdentityRequirementsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
 import {
   ManagedEditBanner,
@@ -103,6 +110,7 @@ const DatasourceForm = () => {
     user_id: "",
     namespace: "",
     tracing_content_mode_max: "", // Agent tracing content cap (Enterprise); "" = no cap
+    identity_requirements: emptyIdentityRequirements(), // Enterprise; empty fields require nothing
     allow_internal_host: false, // administrators only (w4e)
     workspace_id: null, // Enterprise: the Workspace it lives in (landing rule when null)
   });
@@ -156,6 +164,7 @@ const DatasourceForm = () => {
               : [],
             user_id: datasourceData.user_id.toString(),
             tracing_content_mode_max: datasourceData.tracing_content_mode_max || "",
+            identity_requirements: identityRequirementsFromResponse(datasourceData.identity_requirements),
             workspace_id: datasourceData.workspace_id ?? null,
           });
           setOriginalWorkspaceId(datasourceData.workspace_id ?? null);
@@ -317,6 +326,10 @@ const DatasourceForm = () => {
     if (!isValidPrivacyScore(datasource.privacy_score))
       newErrors.privacy_score = "Privacy level must be between 0 and 100";
     if (!datasource.user_id) newErrors.user_id = "User is required";
+    const identityErrors = isEnterprise ? validateIdentityRequirements(datasource.identity_requirements) : {};
+    if (Object.keys(identityErrors).length > 0) {
+      newErrors.identity_requirements = "Fix the identity requirements";
+    }
     setErrors(newErrors);
     return newErrors;
   };
@@ -403,6 +416,9 @@ const DatasourceForm = () => {
           tags: datasource.tags,
           user_id: parseInt(datasource.user_id, 10),
           governed_metadata: governedMetadata,
+          // Enterprise only: the Community Edition sends none, so the stored
+          // requirements are kept.
+          identity_requirements: isEnterprise ? identityRequirementsToRequest(datasource.identity_requirements) : undefined,
         },
       },
     };
@@ -872,6 +888,13 @@ const DatasourceForm = () => {
             resourceLabel="data source"
             contentModeMax={datasource.tracing_content_mode_max}
             onContentModeMaxChange={(v) => setDatasource((prev) => ({ ...prev, tracing_content_mode_max: v }))}
+          />
+
+          <IdentityRequirementsSection
+            resourceLabel="data source"
+            value={datasource.identity_requirements}
+            onChange={(v) => setDatasource((prev) => ({ ...prev, identity_requirements: v }))}
+            errors={validateIdentityRequirements(datasource.identity_requirements)}
           />
 
           {isEnterprise && (

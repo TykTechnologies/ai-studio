@@ -27,6 +27,7 @@ import (
 // @Param datasource body DatasourceInput true "Datasource information"
 // @Success 201 {object} DatasourceResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /datasources [post]
 // @Security BearerAuth
@@ -59,6 +60,7 @@ func (a *API) createDatasource(c *gin.Context) {
 		Active:                input.Data.Attributes.Active,
 		Namespace:             input.Data.Attributes.Namespace,
 		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:  input.Data.Attributes.IdentityRequirements,
 	})
 	if !ok {
 		return
@@ -75,6 +77,7 @@ func (a *API) createDatasource(c *gin.Context) {
 	// embedder made for it, land there (wsstamp.WithWorkspace).
 	datasource, err := a.service.CreateDatasourceWithRef(
 		a.service.DB.WithContext(wsstamp.WithWorkspace(c.Request.Context(), workspaceID)), ref,
+		input.Data.Attributes.IdentityRequirements, // stored with the row
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
 		input.Data.Attributes.LongDescription,
@@ -168,6 +171,7 @@ func (a *API) getDatasource(c *gin.Context) {
 // @Param datasource body DatasourceInput true "Updated datasource information"
 // @Success 200 {object} DatasourceResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /datasources/{id} [patch]
 // @Security BearerAuth
@@ -274,6 +278,7 @@ func (a *API) updateDatasource(c *gin.Context) {
 		Active:                input.Data.Attributes.Active,
 		Namespace:             input.Data.Attributes.Namespace,
 		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:  input.Data.Attributes.IdentityRequirements,
 	}); !ok {
 		return
 	}
@@ -366,6 +371,7 @@ func (a *API) updateDatasource(c *gin.Context) {
 	defer func() { finishMove(updated) }()
 	datasource, err := a.service.UpdateDatasourceWithRef(
 		ref,
+		input.Data.Attributes.IdentityRequirements, // saved with the row: a failed update leaves them
 		uint(id),
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
@@ -876,6 +882,9 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			// AllowInternalHost: the datasource's own host may be an
 			// internal address (an administrator's switch).
 			AllowInternalHost bool `json:"allow_internal_host"`
+			// IdentityRequirements are what a request to the datasource
+			// needs (Enterprise; TAS-123).
+			IdentityRequirements models.IdentityRequirements `json:"identity_requirements"`
 			// WorkspaceID is the Workspace that owns the datasource (admin
 			// responses).
 			WorkspaceID uint `json:"workspace_id,omitempty"`
@@ -906,6 +915,7 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			Files:            serializeFileStores(datasource.Files),
 			TracingContentModeMax: datasource.TracingContentModeMax,
 			AllowInternalHost:     datasource.AllowInternalHost,
+			IdentityRequirements:  datasource.IdentityRequirements,
 			WorkspaceID:           datasource.WorkspaceID,
 			ExternalRefAttributes: externalRefAttributes(datasource.ExternalRef, datasource.UpdatedAt),
 		},

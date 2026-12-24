@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/ai_studio_sdk"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -47,6 +48,7 @@ func (w *pluginServerWrapper) createPluginContext(baseCtx context.Context, pbCtx
 		RequestKind:  pbCtx.RequestKind,
 		Metadata:     pbCtx.Metadata,
 		TraceContext: pbCtx.TraceContext,
+		Identity:     authidentitypb.FromProto(pbCtx.Identity),
 		Services:     w.services,
 		Context:      baseCtx,
 	}
@@ -185,7 +187,10 @@ func (w *pluginServerWrapper) ProcessPostAuth(ctx context.Context, req *pb.Enric
 		return &pb.PluginResponse{Modified: false}, nil
 	}
 
-	pluginCtx := w.createPluginContext(ctx, req.Request.Context)
+	pluginCtx := w.createPluginContext(ctx, req.GetRequest().GetContext())
+	if pluginCtx.Identity == nil {
+		pluginCtx.Identity = authidentitypb.FromProto(req.GetIdentity())
+	}
 	return handler.HandlePostAuth(pluginCtx, req)
 }
 

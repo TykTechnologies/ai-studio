@@ -19,6 +19,7 @@ import {
 import { DangerOutlineButton, PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
 import ConfirmationDialog from '../common/ConfirmationDialog';
 import BudgetField from '../common/BudgetField';
+import ProjectAgentMembersSection from './ProjectAgentMembersSection';
 import {
   getProjectBudget,
   listProjectMembers,
@@ -37,7 +38,8 @@ const hasAmount = (v) => v !== null && v !== undefined;
  * (the project's default or their own), spend this period, last activity,
  * when their key was last used and their status. Administrators, Leads and
  * Coordinators suspend, reactivate and remove members; allocations are for
- * administrators and Leads only. The server checks every change.
+ * administrators and Leads only. The server checks every change. The
+ * project's agents are listed below the users (ProjectAgentMembersSection).
  */
 const ProjectMembersTab = ({ projectId, canManage = false, canAllocate = false }) => {
   const [members, setMembers] = useState([]);
@@ -281,6 +283,13 @@ const ProjectMembersTab = ({ projectId, canManage = false, canAllocate = false }
           </PrimaryButton>
         </DialogActions>
       </Dialog>
+
+      <ProjectAgentMembersSection
+        projectId={projectId}
+        canManage={canManage}
+        canAllocate={canAllocate}
+        formatAmount={(v) => formatPeriodAmount(v, report)}
+      />
     </Box>
   );
 };

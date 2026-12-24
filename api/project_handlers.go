@@ -53,6 +53,8 @@ type ProjectResponseAttributes struct {
 	BudgetStartDate         *time.Time `json:"budget_start_date"`
 	Enforcement             string     `json:"enforcement"`
 	DefaultMemberAllocation *float64   `json:"default_member_allocation"`
+	ExpectedAgentTypes      []string   `json:"expected_agent_types"`
+	AgentTypeMismatchAction string     `json:"agent_type_mismatch_action"` // flag or refuse
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	ExternalRefAttributes
@@ -66,6 +68,10 @@ type ProjectResponse struct {
 }
 
 func serializeProject(p *models.Project) ProjectResponse {
+	expected := p.ExpectedAgentTypes
+	if expected == nil {
+		expected = []string{}
+	}
 	return ProjectResponse{
 		Type: "projects",
 		ID:   strconv.FormatUint(uint64(p.ID), 10),
@@ -73,7 +79,9 @@ func serializeProject(p *models.Project) ProjectResponse {
 			WorkspaceID: p.WorkspaceID, Name: p.Name, BudgetCode: p.BudgetCode, Description: p.Description,
 			Status: p.Status, MonthlyBudget: p.MonthlyBudget, BudgetPeriod: p.BudgetPeriod,
 			BudgetStartDate: p.BudgetStartDate, Enforcement: p.Enforcement,
-			DefaultMemberAllocation: p.DefaultMemberAllocation, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+			DefaultMemberAllocation: p.DefaultMemberAllocation,
+			ExpectedAgentTypes:      expected, AgentTypeMismatchAction: p.AgentTypeMismatchAction,
+			CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 			ExternalRefAttributes: externalRefAttributes(p.ExternalRef, p.UpdatedAt),
 		},
 	}
@@ -112,11 +120,27 @@ func writeProjectRefusal(c *gin.Context, err error) bool {
 }
 
 // writeProjectError answers any projects service error: a refusal
-// (writeProjectRefusal), the service's sentinel errors, and 500 for the
-// rest.
+// (writeProjectRefusal), the service's sentinel errors
+// (writeProjectErrorIfKnown), and 500 for the rest.
 func writeProjectError(c *gin.Context, err error) {
-	if writeProjectRefusal(c, err) {
+	if writeProjectErrorIfKnown(c, err) {
 		return
+	}
+	simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+	c.Abort()
+}
+
+// writeProjectErrorIfKnown answers a projects service error it knows (a
+// refusal, or one of the service's sentinels) and reports whether it did.
+// It writes nothing for any other error, so a caller outside the projects
+// API (the token-binding approval routes) keeps its own fallback. This is
+// the one list of project errors.
+func writeProjectErrorIfKnown(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if writeProjectRefusal(c, err) {
+		return true
 	}
 	switch {
 	case isQuotaExceeded(err):
@@ -125,7 +149,7 @@ func writeProjectError(c *gin.Context, err error) {
 		helpers.SendErrorResponse(c, ee.HTTPError())
 	case isWorkspaceNotFound(err):
 		invalidWorkspace(c)
-		return
+		return true
 	case errors.Is(err, projects.ErrNotFound):
 		projectNotFound(c)
 	case errors.Is(err, projects.ErrInviteNotFound):
@@ -142,9 +166,10 @@ func writeProjectError(c *gin.Context, err error) {
 	case models.IsUniqueViolation(err):
 		simpleError(c, http.StatusConflict, "Conflict", "another project has that external_id")
 	default:
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		return false
 	}
 	c.Abort()
+	return true
 }
 
 func actingUser(c *gin.Context) *models.User {
@@ -517,7 +542,7 @@ func (a *API) archiveProject(c *gin.Context) { a.setProjectArchived(true)(c) }
 func (a *API) unarchiveProject(c *gin.Context) { a.setProjectArchived(false)(c) }
 
 // @Summary Get a project's assets
-// @Description The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id). Enterprise.
+// @Description The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id), except those with left_out: chat_only is a tool with REST and MCP access off, which no App can hold. Enterprise.
 // @Tags projects
 // @Produce json
 // @Param id path int true "Project ID"

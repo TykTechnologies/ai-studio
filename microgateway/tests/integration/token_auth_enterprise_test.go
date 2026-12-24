@@ -105,16 +105,26 @@ func (p *testIDP) token(t *testing.T, over map[string]any) string {
 }
 
 type tokenAuthEdge struct {
-	baseURL string
-	db      *gorm.DB
-	backend *mockllm.MockLLMBackend
+	baseURL  string
+	db       *gorm.DB
+	backend  *mockllm.MockLLMBackend
+	snapshot *pb.ConfigurationSnapshot   // the snapshot the edge booted from
+	store    *services.TokenBindingStore // the binding table and token user links
 }
 
 // setupTokenAuthEdge boots the microgateway from a snapshot with two LLMs:
 // "tok-only" (token auth on, tokens only) and "tok-keys" (token auth on,
 // App keys accepted too), both granted to App 7, which client-a of the
-// issuer is bound to. App 7 also has an App key.
-func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
+// issuer is bound to. App 7 also has an App key. extend, when given,
+// changes the snapshot before it is applied.
+func setupTokenAuthEdge(t *testing.T, idp *testIDP, extend ...func(*pb.ConfigurationSnapshot)) *tokenAuthEdge {
+	t.Helper()
+	return setupTokenAuthEdgeWith(t, idp, nil, extend...)
+}
+
+// setupTokenAuthEdgeWith is setupTokenAuthEdge with the gateway's
+// configuration and services changed by prepare before it is built.
+func setupTokenAuthEdgeWith(t *testing.T, idp *testIDP, prepare func(*config.Config, *services.ServiceContainer), extend ...func(*pb.ConfigurationSnapshot)) *tokenAuthEdge {
 	t.Helper()
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdP is on 127.0.0.1
 	backend := mockllm.NewMockLLMBackend()
@@ -169,17 +179,24 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
 			Audience: tokenAuthAudience, CaBundle: idp.caPEM(), Enabled: true,
 		}},
 	}
+	for _, f := range extend {
+		f(snapshot)
+	}
 	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snapshot))
 	require.NoError(t, db.Create(&mgwdb.APIToken{Token: tokenAuthAppKey, Name: "token-app-key", AppID: 7, IsActive: true}).Error)
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	table := tokenbinding.FromProto([]*pb.TokenBinding{
 		{IssuerId: 4, TenantId: "tenant-1", ClientId: "client-a", AppId: 7},
 		{IssuerId: 4, TenantId: "tenant-1", ClientId: "client-off", AppId: 8},
 	})
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
 	container.TokenBindings = store
+	if prepare != nil {
+		prepare(cfg, container)
+	}
 
 	srv, err := server.New(cfg, container, "test", "test", "test")
 	require.NoError(t, err)
@@ -193,7 +210,7 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	})
-	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend}
+	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend, snapshot: snapshot, store: store}
 	waitForHealthy(t, edge.baseURL)
 	return edge
 }
@@ -250,7 +267,9 @@ func TestTokenAuth_EndToEnd(t *testing.T) {
 	refused := map[string]string{
 		"expired":        idp.token(t, map[string]any{"exp": time.Now().Add(-time.Hour).Unix(), "iat": time.Now().Add(-2 * time.Hour).Unix()}),
 		"wrong audience": idp.token(t, map[string]any{"aud": "api://other"}),
-		"unbound client": idp.token(t, map[string]any{"azp": "client-z"}),
+		// The subject is the client: no user subject, so unknown_client
+		// (a verified user subject is subject_not_provisioned, R12).
+		"unbound client": idp.token(t, map[string]any{"azp": "client-z", "sub": "client-z"}),
 		"inactive App":   idp.token(t, map[string]any{"azp": "client-off"}),
 		"tampered":       valid[:len(valid)-4] + "AAAA",
 		"App key":        tokenAuthAppKey,
@@ -261,10 +280,24 @@ func TestTokenAuth_EndToEnd(t *testing.T) {
 			before := edge.backend.GetRequestCount()
 			status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-only/v1/chat/completions", credential, chat)
 			assert.Equal(t, http.StatusUnauthorized, status, "%s", body)
-			assert.Contains(t, string(body), "invalid credential", "no detail beyond this")
+			want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+			if credential == "" || credential == tokenAuthAppKey {
+				want = `{"status":401,"message":"invalid credential"}`
+			}
+			assert.JSONEq(t, want, string(body), "no detail beyond this")
 			assert.Equal(t, before, edge.backend.GetRequestCount(), "nothing went upstream")
 		})
 	}
+
+	// Contract R12 (znqr.27): an unbound client whose token has a verified
+	// user subject with no user on the edge is refused as not provisioned.
+	t.Run("refuses: unbound client, unlinked user subject", func(t *testing.T) {
+		before := edge.backend.GetRequestCount()
+		status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-only/v1/chat/completions", idp.token(t, map[string]any{"azp": "client-z"}), chat)
+		assert.Equal(t, http.StatusForbidden, status, "%s", body)
+		assert.Contains(t, string(body), "subject_not_provisioned")
+		assert.Equal(t, before, edge.backend.GetRequestCount(), "nothing went upstream")
+	})
 
 	t.Run("an endpoint that accepts App keys serves both", func(t *testing.T) {
 		for _, credential := range []string{tokenAuthAppKey, valid} {

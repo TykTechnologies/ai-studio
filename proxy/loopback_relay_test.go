@@ -123,6 +123,8 @@ func TestIsRelayedLoopbackHeader(t *testing.T) {
 		"retry-after":                    true,
 		"X-Tyk-Failover-Token":           false,
 		"X-Tyk-Auth-App":                 false,
+		"X-Tyk-Auth-Identity":            false,
+		"X-Tyk-Auth-Subject":             false,
 		"X-Tyk-Internal-Timing":          false,
 	} {
 		assert.Equal(t, want, isRelayedLoopbackHeader(key), key)

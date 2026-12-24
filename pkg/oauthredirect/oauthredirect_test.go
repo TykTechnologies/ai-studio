@@ -230,3 +230,31 @@ func TestExtraRedirectSchemes(t *testing.T) {
 		t.Errorf("allowlist accepted zed: not in OAUTH_REGISTRATION_REDIRECT_HOSTS: %v", err)
 	}
 }
+
+func TestLoopbackMatch(t *testing.T) {
+	for _, tc := range []struct {
+		registered, requested string
+		want                  bool
+	}{
+		{"http://127.0.0.1/callback", "http://127.0.0.1:53123/callback", true},
+		{"http://127.0.0.1:8080/callback", "http://127.0.0.1:9090/callback", true},
+		{"http://[::1]/cb", "http://[::1]:4000/cb", true},
+		{"http://localhost/cb", "http://localhost:4000/cb", true},
+		{"http://LOCALHOST/cb", "http://localhost:4000/cb", true},
+		{"http://127.0.0.1/cb?a=1", "http://127.0.0.1:1/cb?a=1", true},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:1/other", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:1/cb?a=1", false},
+		{"http://127.0.0.1/cb", "http://localhost:1/cb", false},
+		{"http://127.0.0.1/cb", "http://[::1]:1/cb", false},
+		{"http://127.0.0.1/cb", "https://127.0.0.1:1/cb", false},
+		{"http://127.0.0.1/cb", "http://user@127.0.0.1:1/cb", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:1/cb#f", false},
+		{"http://example.com/cb", "http://example.com:1/cb", false},
+		{"https://example.com/cb", "https://example.com:8443/cb", false},
+		{"cursor://app/cb", "cursor://app:1/cb", false},
+	} {
+		if got := LoopbackMatch(tc.registered, tc.requested); got != tc.want {
+			t.Errorf("LoopbackMatch(%q, %q) = %v, want %v", tc.registered, tc.requested, got, tc.want)
+		}
+	}
+}

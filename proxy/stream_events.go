@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
@@ -118,9 +119,15 @@ type eventFramer struct {
 	elemStart   int
 	opened      bool
 	anyReleased bool
+	// closed: flush found the array's closing bracket.
+	closed bool
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
+	// scanned: how much of buf the SSE and NDJSON framers searched for an
+	// event's end without finding one, so a large event arriving in many
+	// reads is not searched again from its start each time.
+	scanned int
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -144,6 +151,98 @@ func newEventFramer(contentType string) *eventFramer {
 // feed adds b and returns the events it completed.
 func (f *eventFramer) feed(b []byte) []streamEvent {
 	f.buf = append(f.buf, b...)
+	return f.frame()
+}
+
+// feedView frames view, the part of a body the caller keeps that this
+// framer has not consumed yet, in place: nothing is copied or kept between
+// calls. It returns the events completed and how many bytes of view they
+// took; the next call starts at view[n:] of the body as it has grown. The
+// events' bytes are view's, so they are read before the body changes.
+func (f *eventFramer) feedView(view []byte) (events []streamEvent, n int) {
+	f.buf = view
+	events = f.frame()
+	n = len(view) - len(f.buf)
+	f.buf = nil
+	return events, n
+}
+
+// splitView cuts view, which starts at an event boundary, into its events'
+// bytes, the last one possibly without its terminator, without decoding
+// them (see event). The framer's state is left as it was.
+func (f *eventFramer) splitView(view []byte) [][]byte {
+	var out [][]byte
+	switch f.wire {
+	case wireSSE:
+		for len(view) > 0 {
+			end := sseEventEnd(view)
+			if end < 0 {
+				end = len(view)
+			}
+			out = append(out, view[:end])
+			view = view[end:]
+		}
+		return out
+	case wireNDJSON:
+		for len(view) > 0 {
+			end := bytes.IndexByte(view, '\n') + 1
+			if end == 0 {
+				end = len(view)
+			}
+			out = append(out, view[:end])
+			view = view[end:]
+		}
+		return out
+	}
+	// The JSON array and the event stream carry state across events: frame
+	// a copy of the framer forward.
+	g := *f
+	events, n := g.feedView(view)
+	for _, ev := range events {
+		out = append(out, ev.raw)
+	}
+	if n < len(view) {
+		out = append(out, view[n:])
+	}
+	return out
+}
+
+// event decodes one event's bytes from splitView.
+func (f *eventFramer) event(raw []byte) streamEvent {
+	switch f.wire {
+	case wireSSE:
+		name, data := parseSSEFields(raw)
+		return streamEvent{raw: raw, name: name, data: data}
+	case wireNDJSON:
+		return streamEvent{raw: raw, data: bytes.TrimSpace(raw)}
+	case wireJSONArray:
+		data := bytes.TrimLeft(raw, " \t\r\n,[")
+		data = bytes.TrimRight(data, " \t\r\n]")
+		return streamEvent{raw: raw, data: data}
+	case wireEventStream:
+		g := eventFramer{wire: wireEventStream, buf: raw}
+		if evs := g.eventStreamEvents(); len(evs) == 1 {
+			return evs[0]
+		}
+	}
+	return streamEvent{raw: raw, undecoded: true}
+}
+
+// terminated reports whether an event's bytes from splitView end as a whole
+// event does (an SSE blank line, an NDJSON newline); always true for the
+// other wires, whose events splitView only cuts whole.
+func (f *eventFramer) terminated(raw []byte) bool {
+	switch f.wire {
+	case wireSSE:
+		return sseEventEnd(raw) == len(raw)
+	case wireNDJSON:
+		return len(raw) > 0 && raw[len(raw)-1] == '\n'
+	}
+	return true
+}
+
+// frame releases the events f.buf completes.
+func (f *eventFramer) frame() []streamEvent {
 	if f.wire == wireUnknown {
 		trimmed := bytes.TrimLeft(f.buf, " \t\r\n")
 		if len(trimmed) == 0 {
@@ -211,6 +310,7 @@ func (f *eventFramer) flush() *streamEvent {
 		return nil
 	}
 	ev := &streamEvent{raw: f.buf}
+	f.scanned = 0
 	switch f.wire {
 	case wireSSE:
 		ev.name, ev.data = parseSSEFields(f.buf)
@@ -221,7 +321,8 @@ func (f *eventFramer) flush() *streamEvent {
 	case wireJSONArray:
 		// Only the array's closing bracket may be left over.
 		rest := bytes.TrimSpace(f.buf)
-		ev.undecoded = len(rest) > 0 && string(rest) != "]"
+		f.closed = string(rest) == "]"
+		ev.undecoded = len(rest) > 0 && !f.closed
 	}
 	f.buf = nil
 	return ev
@@ -231,14 +332,19 @@ func (f *eventFramer) flush() *streamEvent {
 func (f *eventFramer) sseEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		end := sseEventEnd(f.buf)
+		// A terminator ends at most 3 bytes into what was searched.
+		from := max(f.scanned-3, 0)
+		end := sseEventEnd(f.buf[from:])
 		if end < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		end += from
 		raw := f.buf[:end]
 		name, data := parseSSEFields(raw)
 		out = append(out, streamEvent{raw: raw, name: name, data: data})
 		f.buf = f.buf[end:]
+		f.scanned = 0
 	}
 }
 
@@ -262,10 +368,13 @@ func parseSSEFields(raw []byte) (string, []byte) {
 func (f *eventFramer) lineEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		i := bytes.IndexByte(f.buf, '\n')
+		i := bytes.IndexByte(f.buf[f.scanned:], '\n')
 		if i < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		i += f.scanned
+		f.scanned = 0
 		raw := f.buf[:i+1]
 		out = append(out, streamEvent{raw: raw, data: bytes.TrimSpace(raw)})
 		f.buf = f.buf[i+1:]
@@ -514,7 +623,7 @@ func (d streamDialect) ends(ev streamEvent) bool {
 		"transcript.text.done", "image_generation.completed", "image_edit.completed":
 		return true
 	}
-	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {
+	if e.Done || saysSomething(e.Error) {
 		return true
 	}
 	for _, c := range e.Choices {
@@ -530,13 +639,15 @@ func (d streamDialect) ends(ev streamEvent) bool {
 	return false
 }
 
-// blockEvent is the event that ends a blocked stream, in the vendor's own
-// error shape for the wire, so the vendor's SDK raises it: OpenAI an error
-// object then [DONE], Anthropic an error event, Responses an error event,
-// Google an error object (closing the array on the JSON array wire),
-// Ollama an error line. The message is the filter's block message.
-func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
-	text := "Response blocked by filter: " + msg
+// errorEvent is the event that ends a stream with an error, in the vendor's
+// own error shape for the wire, so the vendor's SDK raises it: OpenAI an
+// error object then [DONE], Anthropic an error event, Responses an error
+// event, Google an error object (closing the array on the JSON array wire),
+// Ollama an error line. The message is the filter's block message. A final
+// error has a type that clients do not try again, where the format's own one
+// makes them.
+func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte {
+	text := blockText(msg)
 	enc := func(v any) []byte {
 		b, _ := json.Marshal(v)
 		return b
@@ -572,6 +683,10 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 		}
 		return append(obj, ']')
 	}
+	typ := "policy_violation"
+	if final {
+		typ = "invalid_request_error"
+	}
 	switch d {
 	case "anthropic":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
@@ -580,7 +695,7 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 	case "openai_responses":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "code": "policy_violation", "message": text, "param": nil,
-			"error": map[string]string{"type": "policy_violation", "code": "policy_violation", "message": text},
+			"error": map[string]string{"type": typ, "code": "policy_violation", "message": text},
 		})) + "\n\n")
 	case "google_ai", "vertex":
 		return []byte("data: " + string(enc(map[string]any{
@@ -588,7 +703,7 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 		})) + "\n\n")
 	}
 	return []byte("data: " + string(enc(map[string]any{
-		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
+		"error": map[string]string{"message": text, "type": typ, "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
 }
 
@@ -624,7 +739,21 @@ type streamText struct {
 	// newline goes before the answer that follows it, and the other way
 	// round (midsommar-clean-tz79).
 	inReasoning bool
+	// passed and sent: how much of the text is in events the filters and the
+	// tool call hold have let go, and how much the client was sent.
+	passed, sent int
 }
+
+// pass notes that the events read so far are let go, but for those hold, if
+// any, holds.
+func (s *streamText) pass(hold *toolCallHold) {
+	if hold == nil || !hold.holding {
+		s.passed = s.Len()
+	}
+}
+
+// sentText is the text the client was sent.
+func (s *streamText) sentText() string { return s.String()[:s.sent] }
 
 // release returns the bytes to send for events the filters have passed:
 // none while the stream has shown no text, tool call or image (they are
@@ -649,6 +778,13 @@ func (s *streamText) takeHeld() []byte {
 	return b
 }
 
+// unsentEvents reports, once f is flushed and before hold is taken, that a part
+// of the stream stays with the gateway: held events, or the tail f left. A JSON
+// array's closing bracket has nothing for a filter to read, and can still go.
+func unsentEvents(f *eventFramer, hold *toolCallHold, text *streamText, tail []byte) bool {
+	return hold != nil && hold.holding || len(text.held) > 0 || len(tail) > 0 && !f.closed
+}
+
 func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }
 
 // observe adds ev's text and returns it.
@@ -663,8 +799,20 @@ func (s *streamText) observe(ev streamEvent) string {
 	if s.Len() == 0 && !s.nonText {
 		var e struct {
 			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+			} `json:"item"`
 		}
 		_ = json.Unmarshal(data, &e)
+		// A Responses answer may be a tool call of any type and no text, as
+		// in a whole response. Reasoning that is not shown does not count: it
+		// comes first, so what follows it would no longer be held. An answer
+		// of such reasoning alone (cut at the token limit, say) is therefore
+		// unreadable when streamed, and passes when whole
+		// (responsesOutputText in switches), where all of it is known.
+		if strings.HasPrefix(e.Type, "response.output_item.") && segments.ResponsesCallType(e.Item.Type) {
+			s.nonText = true
+		}
 		ops, _ := s.dialect.callOps(ev)
 		for _, op := range ops {
 			// A block's stop alone is no call: a text block stops too.

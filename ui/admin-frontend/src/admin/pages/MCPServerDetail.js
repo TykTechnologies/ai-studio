@@ -37,6 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
+import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -51,6 +52,7 @@ import {
 } from "../styles/sharedStyles";
 import { apiErrorDetail, formatTime, preStyle } from "./webhookShared";
 import { AUTH_MODE_LABELS, DashboardStateChip, KindChip } from "./MCPServers";
+import MCPGovernanceChip, { governanceHelp } from "../components/mcp/MCPGovernanceChip";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../components/workspaces/workspaceFields";
@@ -694,6 +696,19 @@ const MCPServerDetail = () => {
               ))}
             </InfoRow>
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
+            {server.upstream_identity && (
+              <InfoRow label="Upstream identity">
+                <UpstreamIdentitySummary identity={server.upstream_identity} />
+              </InfoRow>
+            )}
+            {server.governance && (
+              <InfoRow label="Access">
+                <MCPGovernanceChip governance={server.governance} />
+                <Typography variant="body2" component="div" color="text.secondary" data-testid="governance-help">
+                  {governanceHelp(server.governance)}
+                </Typography>
+              </InfoRow>
+            )}
             <InfoRow label="Consumer auth">
               {AUTH_MODE_LABELS[server.auth_mode] || server.auth_mode}
               {auth.header_name ? ` (header ${auth.header_name})` : ""}
@@ -701,6 +716,18 @@ const MCPServerDetail = () => {
                 <Typography variant="body2" component="div" color="text.secondary">
                   OAuth authorization servers: {(auth.prm.authorization_servers || []).join(", ") || "none"}
                   {auth.prm.url ? ` · metadata ${auth.prm.url}` : ""}
+                </Typography>
+              )}
+              {server.auth_mode === "oauth21" && (
+                <Typography variant="body2" component="div" color={auth.token_validation ? "text.secondary" : "error"} data-testid="token-validation">
+                  {auth.token_validation
+                    ? `Token validation: ${(auth.token_validation.signing_method || "").toUpperCase()} JWTs from ${(auth.token_validation.issuers || []).join(", ")} · audience ${(auth.token_validation.audiences || []).join(", ")} · policy ${(auth.token_validation.default_policies || [])
+                        .map((id) => {
+                          const p = policies.find((x) => x.tyk_policy_id === id);
+                          return p ? `${p.name} (${id})` : id;
+                        })
+                        .join(", ") || "none bound"}`
+                    : "Token validation: not set. Tyk refuses every token until a sync or push adds it."}
                 </Typography>
               )}
             </InfoRow>

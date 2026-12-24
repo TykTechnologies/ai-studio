@@ -76,6 +76,7 @@ func newResolverFixture(t *testing.T) *resolverFixture {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	f := &resolverFixture{a: NewTokenAuthenticator(db, tokenFakeDecrypt, store), store: store, hub: &fakeTokenClients{}}
 	f.a.SetTokenClientResolver(f.hub)
 	installProvisioning(true, false, 3)
@@ -108,7 +109,7 @@ func TestTokenClients_FirstSeenClientIsServed(t *testing.T) {
 	_, err = f.auth("good:new:support")
 	require.NoError(t, err)
 	// Then the binding arrives on the stream.
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "new"}: 50})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "new"}: {AppID: 50}})))
 	_, err = f.auth("good:new:support")
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.hub.count(), "asked once")
@@ -214,7 +215,7 @@ func TestTokenClients_Refusals(t *testing.T) {
 func TestTokenClients_BoundClientsAppIsPulled(t *testing.T) {
 	f := newResolverFixture(t)
 	installProvisioning(false, false, 3)
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 70})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: {AppID: 70}})))
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return readyApp(70), nil
 	}
@@ -225,6 +226,21 @@ func TestTokenClients_BoundClientsAppIsPulled(t *testing.T) {
 	_, err = f.auth("good:bound")
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.hub.count(), "the App is held now")
+}
+
+// A client the control plane resolves to an agent App is known as the
+// agent's before its binding arrives with the table (TAS-84 znqr.25).
+func TestTokenClients_ResolvedAgentIsKnown(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		r := readyApp(80)
+		r.Agent = true
+		return r, nil
+	}
+	_, err := f.auth("good:agent-new:support")
+	require.NoError(t, err)
+	assert.True(t, f.store.AgentApp(80))
+	assert.False(t, f.store.AgentApp(50))
 }
 
 // Requests for one client wait for a single question to the control plane.
@@ -264,7 +280,7 @@ func TestTokenClients_ApprovedClientIsServedOnItsBinding(t *testing.T) {
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return readyApp(90), nil
 	}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "waiting"}: 90})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "waiting"}: {AppID: 90}})))
 	auth, err := f.auth("good:waiting:admin")
 	require.NoError(t, err)
 	assert.EqualValues(t, 90, auth.AppID)
@@ -281,7 +297,7 @@ func TestTokenClients_RevokedAfterItsBindingIsRefusedAtOnce(t *testing.T) {
 	_, err := f.auth("good:new:support")
 	require.NoError(t, err)
 	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "new"}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 50})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: {AppID: 50}})))
 	_, err = f.auth("good:new:support")
 	require.NoError(t, err)
 
@@ -321,7 +337,7 @@ func TestTokenClients_RevokedBeforeItsBindingIsPushedIsRefusedWithinTheBound(t *
 func TestTokenClients_BoundClientsRefusalIsKept(t *testing.T) {
 	f := newResolverFixture(t)
 	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "bound"}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: {AppID: 70}})))
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "the client's App 70 is not active"}, nil
 	}
@@ -334,7 +350,7 @@ func TestTokenClients_BoundClientsRefusalIsKept(t *testing.T) {
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return readyApp(70), nil
 	}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70, {IssuerID: 7, TenantID: "t", ClientID: "other"}: 71})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: {AppID: 70}, {IssuerID: 7, TenantID: "t", ClientID: "other"}: {AppID: 71}})))
 	auth, err := f.auth("good:bound:support")
 	require.NoError(t, err, "a new table asks again")
 	assert.EqualValues(t, 70, auth.AppID)
@@ -346,7 +362,7 @@ func TestTokenClients_BoundClientsRefusalIsKept(t *testing.T) {
 func TestTokenClients_BoundRefusalEndsWithTheBinding(t *testing.T) {
 	f := newResolverFixture(t)
 	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "unbound"}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: {AppID: 70}})))
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "the client's App 70 is not active"}, nil
 	}
@@ -357,7 +373,7 @@ func TestTokenClients_BoundRefusalEndsWithTheBinding(t *testing.T) {
 	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING}, nil
 	}
-	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "other"}: 71})))
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "other"}: {AppID: 71}})))
 	_, err = f.auth("good:unbound:support")
 	assert.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err), "the hub is asked once the binding is gone")
 	assert.Equal(t, 2, f.hub.count())

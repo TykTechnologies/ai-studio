@@ -242,6 +242,7 @@ func (s *Service) UpdateTool(id uint, name, description, toolType string, oasSpe
 	if err := tool.Update(s.DB); err != nil {
 		return nil, err
 	}
+	s.ToolUpdated(context.Background(), tool.ID, 0)
 
 	// Execute "after_update" hooks
 	if s.HookManager != nil {

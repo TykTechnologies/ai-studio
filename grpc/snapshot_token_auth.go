@@ -53,12 +53,35 @@ func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) 
 			TenantClaim:             i.TenantClaim,
 			ClientIdClaim:           i.ClientIDClaim,
 			SubjectClaim:            i.SubjectClaim,
+			Adapter:                 i.Adapter,
+			SubjectMode:             i.SubjectMode,
 			PermissionsClaim:        i.PermissionsClaim,
 			AdditionalClaims:        i.AdditionalClaims,
 			RequestHeadersEncrypted: headers,
 			CaBundle:                i.CABundle,
 			Enabled:                 true,
 		})
+		// Just-in-time provisioning (TAS-84 znqr.27): the edge asks the hub
+		// to provision users for this issuer's verified subjects. Set only
+		// while it is on, so an issuer without it keeps its checksum.
+		if i.JITProvisioning {
+			out[len(out)-1].JitProvisioning = true
+		}
+		// The issuer's tokens decide their users' groups (znqr.312); set
+		// only when they do, for the same reason.
+		if i.ManagesGroups() {
+			is := out[len(out)-1]
+			is.GroupsClaim = i.GroupsClaim
+			for value, id := range i.GroupMapping {
+				if is.GroupMapping == nil {
+					is.GroupMapping = make(map[string]uint32, len(i.GroupMapping))
+				}
+				is.GroupMapping[value] = uint32(id)
+			}
+			if i.DefaultGroupID != nil {
+				is.DefaultGroupId = uint32(*i.DefaultGroupID)
+			}
+		}
 	}
 	return out, nil
 }
@@ -122,6 +145,30 @@ func snapshotEndpointTokenAuth(db *gorm.DB) (map[endpointKey]*pb.EndpointTokenAu
 			IssuerIds:    ids,
 			AllowAppKeys: r.AllowAppKeys,
 		}
+	}
+	return out, nil
+}
+
+// snapshotSPIFFETrustDomains returns the enabled SPIFFE trust domains for
+// edges (contract R10, TAS-84 znqr.49). They hold no secret: a bundle is
+// public keys, a bundle endpoint a public URL.
+func snapshotSPIFFETrustDomains(db *gorm.DB) ([]*pb.SPIFFETrustDomainConfig, error) {
+	var domains []models.SPIFFETrustDomain
+	if err := db.Where("enabled = ?", true).Order("id").Find(&domains).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*pb.SPIFFETrustDomainConfig, 0, len(domains))
+	for _, d := range domains {
+		out = append(out, &pb.SPIFFETrustDomainConfig{
+			Id:                uint32(d.ID),
+			Name:              d.Name,
+			TrustDomain:       d.TrustDomain,
+			Audiences:         d.Audiences,
+			BundleSource:      d.BundleSource,
+			StaticBundle:      d.StaticBundle,
+			BundleEndpointUrl: d.BundleEndpointURL,
+			CaBundle:          d.CABundle,
+		})
 	}
 	return out, nil
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,14 +31,7 @@ type exceptionFixture struct {
 
 func newExceptionFixture(t *testing.T, capability string) *exceptionFixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	// One connection: each new connection to :memory: is a new, empty
-	// database, and hits are written from other goroutines.
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	require.NoError(t, db.AutoMigrate(&models.ComplianceEvent{}))
 	svc := NewService(db)
 	svc.NotificationService = NewTestNotificationService(db)

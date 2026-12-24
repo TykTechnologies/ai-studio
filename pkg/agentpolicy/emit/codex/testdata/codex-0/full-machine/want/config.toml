@@ -1,0 +1,9 @@
+model = 'gpt-6-sol'
+
+[mcp_servers]
+[mcp_servers.files]
+args = ['--root', '/srv']
+command = '/usr/local/bin/files-mcp'
+
+[mcp_servers.jira]
+url = 'https://jira.example.com/mcp'

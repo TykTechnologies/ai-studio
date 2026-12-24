@@ -236,8 +236,9 @@ func pairResults(format string, body []byte, turn int, results []ToolResult, fp 
 // body. Keys are compared as written, so a key spelled with escapes is not
 // found.
 func rawAt(body []byte, ptr string) ([]byte, bool) {
-	i := skipSpace(body, 0)
-	end := skipValue(body, i)
+	var s scanner
+	i := s.skipSpace(body, 0)
+	end := s.skipValue(body, i)
 	if end < 0 {
 		return nil, false
 	}
@@ -249,7 +250,7 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 		found := false
 		switch {
 		case i < len(body) && body[i] == '{':
-			members(body, i, func(k []byte, v, e int) bool {
+			s.members(body, i, func(k []byte, v, e int) bool {
 				if string(k) == tok {
 					i, end, found = v, e, true
 					return false
@@ -261,9 +262,9 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 			if err != nil || n < 0 {
 				return nil, false
 			}
-			j := skipSpace(body, i+1)
+			j := s.skipSpace(body, i+1)
 			for idx := 0; j < len(body) && body[j] != ']'; idx++ {
-				e := skipValue(body, j)
+				e := s.skipValue(body, j)
 				if e < 0 {
 					return nil, false
 				}
@@ -271,8 +272,8 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 					i, end, found = j, e, true
 					break
 				}
-				if j = skipSpace(body, e); j < len(body) && body[j] == ',' {
-					j = skipSpace(body, j+1)
+				if j = s.skipSpace(body, e); j < len(body) && body[j] == ',' {
+					j = s.skipSpace(body, j+1)
 				}
 			}
 		}
@@ -338,6 +339,55 @@ type responsesItem struct {
 	Output  json.RawMessage `json:"output"`
 	Error   json.RawMessage `json:"error"`
 	Content json.RawMessage `json:"content"`
+	Tools   json.RawMessage `json:"tools"`
+}
+
+// responsesTool is a tool a Responses request offers.
+type responsesTool struct {
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	ServerLabel string `json:"server_label"`
+	// Tools are a namespace's. Another tool's member of that name can be
+	// anything, so it is read only for a namespace.
+	Tools json.RawMessage `json:"tools"`
+}
+
+// eachResponsesTool calls fn for every tool in raw. A tool of a shape we do
+// not know costs only itself, never the rest of the request's extracts.
+func eachResponsesTool(raw json.RawMessage, fn func(responsesTool)) {
+	var tools []json.RawMessage
+	if json.Unmarshal(raw, &tools) != nil {
+		return
+	}
+	for _, one := range tools {
+		var t responsesTool
+		if json.Unmarshal(one, &t) == nil {
+			fn(t)
+		}
+	}
+}
+
+// offerResponsesTools adds the names of the tools in raw, a list: function
+// and custom tools by their name, a namespace's by their own names (as they
+// are called; the namespace itself is no tool), hosted tools (web_search,
+// mcp, ...) by their type, an MCP server by its label.
+func (r *Request) offerResponsesTools(raw json.RawMessage) {
+	eachResponsesTool(raw, func(t responsesTool) {
+		switch {
+		case t.Type == "namespace":
+			eachResponsesTool(t.Tools, func(n responsesTool) {
+				if n.Name != "" {
+					r.OfferedTools = append(r.OfferedTools, n.Name)
+				}
+			})
+		case t.Name != "":
+			r.OfferedTools = append(r.OfferedTools, t.Name)
+		case t.Type == "mcp" && t.ServerLabel != "":
+			r.OfferedTools = append(r.OfferedTools, "mcp:"+t.ServerLabel)
+		case t.Type != "":
+			r.OfferedTools = append(r.OfferedTools, t.Type)
+		}
+	})
 }
 
 // parseResponsesRequest reads an OpenAI Responses API request: input is a
@@ -346,28 +396,13 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 	var b struct {
 		PreviousResponseID string          `json:"previous_response_id"`
 		Input              json.RawMessage `json:"input"`
-		Tools              []struct {
-			Type        string `json:"type"`
-			Name        string `json:"name"`
-			ServerLabel string `json:"server_label"`
-		} `json:"tools"`
+		Tools              json.RawMessage `json:"tools"`
 	}
 	if err := unmarshal(body, &b); err != nil {
 		return Request{}, err
 	}
 	r := Request{PreviousResponseID: b.PreviousResponseID}
-	for _, t := range b.Tools {
-		// Function and custom tools are named; hosted tools (web_search,
-		// mcp, ...) by their type, an MCP server by its label.
-		switch {
-		case t.Name != "":
-			r.OfferedTools = append(r.OfferedTools, t.Name)
-		case t.Type == "mcp" && t.ServerLabel != "":
-			r.OfferedTools = append(r.OfferedTools, "mcp:"+t.ServerLabel)
-		case t.Type != "":
-			r.OfferedTools = append(r.OfferedTools, t.Type)
-		}
-	}
+	r.offerResponsesTools(b.Tools)
 	in := strings.TrimSpace(string(b.Input))
 	if in == "" || in == "null" {
 		return r, nil
@@ -392,6 +427,9 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 	lastModel := -1
 	for i, it := range items {
 		switch it.Type {
+		case "additional_tools":
+			// Codex offers its tools here instead of in top-level tools.
+			r.offerResponsesTools(it.Tools)
 		case "function_call", "custom_tool_call":
 			names[it.CallID] = it.Name
 			lastModel = i
@@ -426,7 +464,12 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 			})
 		}
 	}
-	if n := len(items); n > 0 {
+	// A list of tools is no message, wherever it is.
+	n := len(items)
+	for n > 0 && items[n-1].Type == "additional_tools" {
+		n--
+	}
+	if n > 0 {
 		last := items[n-1]
 		switch last.Type {
 		case "", "message":

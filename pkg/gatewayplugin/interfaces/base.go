@@ -1,6 +1,8 @@
 // plugins/interfaces/base.go
 package interfaces
 
+import "github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+
 // HookType represents the type of plugin hook
 type HookType string
 
@@ -60,6 +62,9 @@ type PluginContext struct {
 	Metadata     map[string]interface{} `json:"metadata,omitempty"`
 	TraceContext map[string]string      `json:"trace_context,omitempty"`
 	RequestKind  string                 `json:"request_kind,omitempty"` // model class: "" generative, "decision"
+	// Identity is the request's identity context (identity contract
+	// section 3) once authenticated; nil before.
+	Identity *authidentity.IdentityContext `json:"identity,omitempty"`
 }
 
 // PluginRequest represents an HTTP request for plugin processing

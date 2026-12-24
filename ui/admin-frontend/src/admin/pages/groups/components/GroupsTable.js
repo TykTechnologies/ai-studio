@@ -34,7 +34,7 @@ const GroupsTable = ({
   const baseColumns = [
     { field: "id", headerName: "ID", sortable: true },
     {
-      field: "attributes.name",
+      field: "name",
       headerName: "Name",
       sortable: true,
       renderCell: (item) => (

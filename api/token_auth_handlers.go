@@ -74,10 +74,16 @@ type TokenIssuerInput struct {
 	AllowAnyAudience bool   `json:"allow_any_audience"`
 	// Claim names (dot paths allowed); empty means tid, azp, sub and
 	// permissions.
-	TenantClaim      string            `json:"tenant_claim"`
-	ClientIDClaim    string            `json:"client_id_claim"`
-	SubjectClaim     string            `json:"subject_claim"`
-	PermissionsClaim string            `json:"permissions_claim"`
+	TenantClaim      string `json:"tenant_claim"`
+	ClientIDClaim    string `json:"client_id_claim"`
+	SubjectClaim     string `json:"subject_claim"`
+	PermissionsClaim string `json:"permissions_claim"`
+	// Adapter maps the tokens to the identity context: generic (the
+	// default). SubjectMode says whether a token without an act claim
+	// names a human: auto (the default: when its subject is not the
+	// client), always or never.
+	Adapter          string            `json:"adapter"`
+	SubjectMode      string            `json:"subject_mode"`
 	AdditionalClaims map[string]string `json:"additional_claims"`
 	// RequestHeaders are sent with discovery and JWKS fetches. A value is a
 	// literal (stored encrypted), a reference (needs secrets read), or
@@ -87,6 +93,28 @@ type TokenIssuerInput struct {
 	// endpoints.
 	CABundle string `json:"ca_bundle"`
 	Enabled  bool   `json:"enabled"`
+	// User resolution (contract R12): a verified subject is the Studio
+	// user linked to it (see /users/{id}/external-identities).
+	// JITProvisioning (off by default) creates a user for an unlinked
+	// subject on its first request, from the EmailClaim and NameClaim
+	// values (empty means email and name); off, the subject is refused
+	// with subject_not_provisioned.
+	JITProvisioning bool   `json:"jit_provisioning"`
+	EmailClaim      string `json:"email_claim"`
+	NameClaim       string `json:"name_claim"`
+	// GroupsClaim, when set, decides the user's teams on every request
+	// as at SSO login: each claim value in GroupMapping gives its team
+	// (group id); with none matched, DefaultGroupID if set; every user
+	// keeps the Default team. Empty leaves teams to Studio's
+	// administration; a mapping or default team needs it.
+	GroupsClaim    string          `json:"groups_claim"`
+	GroupMapping   map[string]uint `json:"group_mapping"`
+	DefaultGroupID *uint           `json:"default_group_id"`
+	// AcceptIDJAG (off by default) trusts the issuer's ID-JAGs at Studio's
+	// OAuth server: the jwt-bearer grant exchanges one for an access token
+	// for its subject's Studio user, acting through the client's Agent
+	// (contract R5).
+	AcceptIDJAG bool `json:"accept_id_jag"`
 }
 
 // TokenIssuerResponse is a token issuer. Literal request header values
@@ -176,11 +204,26 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 	issuer := &models.TokenIssuer{
 		Name: in.Name, Slug: in.Slug, IssuerURL: in.IssuerURL, JWKSURI: in.JWKSURI, Audience: in.Audience, AllowAnyAudience: in.AllowAnyAudience,
 		TenantClaim: in.TenantClaim, ClientIDClaim: in.ClientIDClaim, SubjectClaim: in.SubjectClaim,
-		PermissionsClaim: in.PermissionsClaim, AdditionalClaims: in.AdditionalClaims,
+		PermissionsClaim: in.PermissionsClaim, Adapter: in.Adapter, SubjectMode: in.SubjectMode, AdditionalClaims: in.AdditionalClaims,
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
+		JITProvisioning: in.JITProvisioning, EmailClaim: in.EmailClaim, NameClaim: in.NameClaim,
+		GroupsClaim: in.GroupsClaim, GroupMapping: in.GroupMapping, DefaultGroupID: in.DefaultGroupID,
+		AcceptIDJAG: in.AcceptIDJAG,
 	}
 	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {
 		return nil, false
+	}
+	// A 0 (no team) is the service's to refuse or clear.
+	if ids := slices.DeleteFunc(issuer.TokenUserGroupIDs(), func(id uint) bool { return id == 0 }); len(ids) > 0 {
+		exist, err := models.ValidateGroupsExist(a.service.DB.WithContext(c.Request.Context()), ids)
+		if err != nil {
+			jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not check the groups")
+			return nil, false
+		}
+		if !exist {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "the group mapping or default group names a team that does not exist")
+			return nil, false
+		}
 	}
 	return issuer, true
 }
@@ -340,6 +383,9 @@ func (a *API) updateTokenIssuer(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
+	// A changed issuer URL, subject claim or adapter dropped the links of
+	// its subjects (models.TokenIssuer.AfterUpdate).
+	a.service.AuditIssuerUserLinksDropped(c.Request.Context(), issuer, issuer.UserLinksDropped, currentUserID(c))
 	c.JSON(http.StatusOK, gin.H{"data": serializeTokenIssuer(*issuer)})
 }
 
@@ -437,8 +483,16 @@ type TokenAuthTemplateMappingInput struct {
 	TemplateAppID uint   `json:"template_app_id"`
 	Description   string `json:"description"`
 	// RequireApproval overrides the settings' require_approval; null
-	// follows it.
+	// follows it. A mapping with a project_id is stored true: its clients
+	// always await approval.
 	RequireApproval *bool `json:"require_approval"`
+	// ProjectID, when set, makes an unknown client matching this mapping
+	// join that project as an agent member awaiting approval, with the
+	// project's assets and allocation, instead of getting an App cloned
+	// from the template (which then only names it). Matched mappings that
+	// name different projects refuse the client; a project mapping matched
+	// with mappings that name none wins. Enterprise.
+	ProjectID *uint `json:"project_id"`
 }
 
 func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, bool) {
@@ -450,6 +504,7 @@ func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, boo
 	return &models.TokenAuthTemplateMapping{
 		PermissionTag: in.PermissionTag, TemplateAppID: in.TemplateAppID,
 		Description: in.Description, RequireApproval: in.RequireApproval,
+		ProjectID: in.ProjectID,
 	}, true
 }
 
@@ -544,7 +599,8 @@ func (a *API) deleteTokenAuthMapping(c *gin.Context) {
 // EndpointTokenAuthInput sets token authentication on a gateway endpoint.
 type EndpointTokenAuthInput struct {
 	Enabled bool `json:"enabled"`
-	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one
+	// and every enabled SPIFFE trust domain.
 	IssuerIDs []uint `json:"issuer_ids"`
 	// AllowAppKeys also accepts App keys (off: refused, as with auth
 	// plugins).
@@ -636,7 +692,7 @@ func (a *API) updateEndpointTokenAuth(objectType string) gin.HandlerFunc {
 func _docLLMTokenAuthGet() {}
 
 // @Summary Set an LLM's token authentication
-// @Description Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).
 // @Tags llms
 // @Accept json
 // @Produce json
@@ -663,7 +719,7 @@ func _docLLMTokenAuthPut() {}
 func _docDatasourceTokenAuthGet() {}
 
 // @Summary Set a datasource's token authentication
-// @Description Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).
 // @Tags datasources
 // @Accept json
 // @Produce json
@@ -690,7 +746,7 @@ func _docDatasourceTokenAuthPut() {}
 func _docToolTokenAuthGet() {}
 
 // @Summary Set a tool's token authentication
-// @Description Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).
 // @Tags tools
 // @Accept json
 // @Produce json
@@ -717,7 +773,7 @@ func _docToolTokenAuthPut() {}
 func _docModelRouterTokenAuthGet() {}
 
 // @Summary Set a model router's token authentication
-// @Description Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).
 // @Tags model-routers
 // @Accept json
 // @Produce json
@@ -744,7 +800,7 @@ func _docModelRouterTokenAuthPut() {}
 func _docSemanticRouterTokenAuthGet() {}
 
 // @Summary Set a semantic router's token authentication
-// @Description Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).
 // @Tags semantic-routers
 // @Accept json
 // @Produce json
@@ -771,7 +827,7 @@ func _docSemanticRouterTokenAuthPut() {}
 func _docPluginTokenAuthGet() {}
 
 // @Summary Set a plugin's token authentication
-// @Description Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).
 // @Tags plugins
 // @Accept json
 // @Produce json
@@ -895,11 +951,16 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// respondTokenBindingApprovalError maps an approve or reject failure.
+// respondTokenBindingApprovalError maps an approve or reject failure. A
+// project's agent goes through the projects service: its errors keep
+// their status and code (writeProjectError), a refusal included.
 func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case writeProjectErrorIfKnown(c, err):
+		// A projects service error (a project agent's approval), answered
+		// as the projects API answers it.
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	default:

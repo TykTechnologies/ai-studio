@@ -1,0 +1,101 @@
+[
+  {
+    "code": "requires",
+    "message": "The user cannot lift the denied MCP servers, the deny and ask rules, or the sandbox, but can still install Claude Code mods. A mod can add tools, is not sandboxed, and what it does itself can skip these rules. To block such mods, lock the MCP, permissions or sandbox section."
+  },
+  {
+    "code": "always_locked",
+    "field": "client_version.max",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "client_version.min",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "credential.mode",
+    "message": "The policy lets the user change this, but on a machine with these settings Claude Code offers no other sign-in."
+  },
+  {
+    "code": "always_locked",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy lets the user change this, but the gateway login fixes it."
+  },
+  {
+    "code": "always_locked",
+    "field": "headers.agent_type",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "headers.hints",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "headers.project",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "hooks.commands",
+    "message": "The policy lets the user change this, but the user cannot turn these hooks off, only add their own."
+  },
+  {
+    "code": "always_locked",
+    "field": "mcp.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "models.allow",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "models.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "permissions.ask",
+    "message": "The policy lets the user change this, but no rule of the user's can lift these."
+  },
+  {
+    "code": "always_locked",
+    "field": "permissions.deny",
+    "message": "The policy lets the user change this, but no rule of the user's can lift these."
+  },
+  {
+    "code": "always_locked",
+    "field": "sandbox.mode",
+    "message": "The policy lets the user change this, but the user cannot turn off a sandbox that managed settings turn on."
+  },
+  {
+    "code": "always_locked",
+    "field": "sandbox.network.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_written",
+    "field": "telemetry.enabled",
+    "message": "Telemetry is left out of these settings, because after the gateway login Claude Code would send it to the gateway, which does not take it. It only takes the policy's endpoint from the settings that Studio serves after the sign-in. Studio serves them where the policy is assigned."
+  },
+  {
+    "code": "always_locked",
+    "field": "telemetry.enabled",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_written",
+    "field": "telemetry.endpoint",
+    "message": "It is left out with the rest of the telemetry settings."
+  },
+  {
+    "code": "always_locked",
+    "field": "telemetry.endpoint",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  }
+]

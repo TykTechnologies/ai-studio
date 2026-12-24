@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { formatBudgetDisplay } from "../utils/budgetFormatter";
@@ -27,6 +27,7 @@ import {
 } from "../styles/sharedStyles";
 import { MemoizedLineChart, MemoizedBarChart } from "../components/common/MemoizedChart";
 import DateRangePicker from "../components/common/DateRangePicker";
+import ModelPerformancePanel from "../components/performance/ModelPerformancePanel";
 import { styled } from "@mui/material/styles";
 
 import AddIcon from "@mui/icons-material/Add";
@@ -67,7 +68,34 @@ ChartJS.register(
   Filler,
 );
 
-const NoDataMessage = ({ message }) => (
+// The Dashboard's analytics calls: chart key, endpoint, the params it takes
+// ("typed": range and interaction type, "range", "scoped": range and the
+// link's App or LLM) and the value its chart holds without data.
+const analyticsCalls = [
+  ["chats", "/analytics/chat-records-per-day", "typed", null],
+  ["cost", "/analytics/cost-analysis", "typed", {}],
+  ["models", "/analytics/most-used-llm-models", "typed", null],
+  ["tools", "/analytics/tool-usage-statistics", "typed", null],
+  ["users", "/analytics/unique-users-per-day", "typed", null],
+  ["budget", "/analytics/budget-usage", "range", []],
+  ["tokens", "/analytics/usage", "scoped", null],
+];
+const allAnalyticsPending = Object.fromEntries(analyticsCalls.map(([key]) => [key, true]));
+const emptyAnalyticsData = Object.fromEntries(analyticsCalls.map(([key, , , empty]) => [key, empty]));
+
+// While its analytics call is still out, a chart shows a spinner rather
+// than "no data".
+const NoDataMessage = ({ message, loading }) => loading ? (
+  <Box
+    display="flex"
+    alignItems="center"
+    justifyContent="center"
+    height="100%"
+    data-testid="analytics-loading"
+  >
+    <CircularProgress size={32} />
+  </Box>
+) : (
   <Box
     display="flex"
     flexDirection="column"
@@ -145,6 +173,79 @@ export const analyticsLinkParams = (sp) => {
   return out;
 };
 
+// Defined once, outside Dashboard: a styled component made during render is
+// a new type each render, which remounts everything inside it (the
+// self-loading panels refetched on every analytics answer).
+const StyledSectionTitle = styled(Box)(({ theme }) => ({
+  marginBottom: theme.spacing(3),
+  padding: theme.spacing(2),
+  backgroundColor: theme.palette.background.default,
+  borderRadius: theme.shape.borderRadius,
+  border: `1px solid ${theme.palette.primary.main}`,
+}));
+
+const StyledTitle = styled(Typography)(({ theme }) => ({
+  fontWeight: "bold",
+  color: theme.palette.text.primary,
+  marginBottom: theme.spacing(1),
+}));
+
+const StyledHelpText = styled(Typography)(({ theme }) => ({
+  color: theme.palette.text.secondary,
+}));
+
+const StyledLink = styled(RouterLink)(({ theme }) => ({
+  color: "inherit",
+  textDecoration: "none",
+  cursor: "pointer",
+  "&:hover": {
+    textDecoration: "underline",
+  }
+}));
+
+const SectionTitle = ({ title, helpText }) => (
+  <StyledSectionTitle>
+    <StyledTitle variant="h5" gutterBottom>
+      {title}
+    </StyledTitle>
+    <StyledHelpText variant="body2">{helpText}</StyledHelpText>
+  </StyledSectionTitle>
+);
+
+const ChartPaper = styled(Paper)(({ theme }) => ({
+  backgroundColor: theme.palette.background.paper,
+  borderRadius: theme.shape.borderRadius * 3,
+  border: `1px solid rgba(0, 0, 0, 0.12)`,
+  boxShadow: "none",
+  overflow: "hidden",
+  padding: theme.spacing(3),
+  paddingBottom: theme.spacing(6), // Increased bottom padding
+  height: 450, // Increased height to accommodate the extra padding
+}));
+
+const StyledTableCell = styled(TableCell)(({ theme }) => ({
+  "&.MuiTableCell-head": {
+    backgroundColor: theme.palette.background.neutralDefault,
+    fontFamily: 'Inter-Semibold',
+    color: theme.palette.text.primary,
+    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+  },
+  color: theme.palette.text.primary,
+  borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+}));
+
+const StyledTableRow = styled(TableRow)(({ theme }) => ({
+  "&:nth-of-type(odd)": {
+    backgroundColor: "transparent"
+  },
+  "& td": {
+    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+  },
+  "&:hover": {
+    backgroundColor: theme.palette.background.secondaryExtraLight
+  }
+}));
+
 const Dashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const link = useMemo(() => analyticsLinkParams(searchParams), [searchParams]);
@@ -160,18 +261,39 @@ const Dashboard = () => {
     fetchData();
   };
 
-  const [chatData, setChatData] = useState(null);
-  const [costData, setCostData] = useState({});
-  const [llmModelData, setLLMModelData] = useState(null);
-  const [toolUsageData, setToolUsageData] = useState(null);
-  const [userActivityData, setUserActivityData] = useState(null);
-  const [budgetUsageData, setBudgetUsageData] = useState([]);
-  const [tokenUsageData, setTokenUsageData] = useState(null);
+  // Each analytics chart's data, by analyticsCalls key.
+  const [analyticsData, setAnalyticsData] = useState(emptyAnalyticsData);
+  const {
+    chats: chatData,
+    cost: costData,
+    models: llmModelData,
+    tools: toolUsageData,
+    users: userActivityData,
+    budget: budgetUsageData,
+    tokens: tokenUsageData,
+  } = analyticsData;
 
   const [llms, setLLMs] = useState([]);
   const [llmsLoading, setLLMsLoading] = useState(true);
   const [chats, setChats] = useState([]);
   const [chatsLoading, setChatsLoading] = useState(true);
+  // The analytics calls can take far longer than the lists on a big
+  // database (budget-usage: 44 s on 10M records, midsommar-clean-yve1.80),
+  // so the page and the panels that load their own data (Model
+  // performance, MCP traffic, team costs) don't wait for them, and each
+  // chart shows its data as its own call answers. The analytics calls start
+  // from an effect after the lists render, so the panels' requests go out
+  // first (HTTP/1.1 allows 6 connections a host). A load (load.current) has
+  // one AbortController and the params read when it started; a new load
+  // aborts the last one's lists and analytics at once and ignores their
+  // late answers.
+  const [analyticsRun, setAnalyticsRun] = useState(0);
+  const [analyticsPending, setAnalyticsPending] = useState(allAnalyticsPending);
+  const load = useRef(null);
+  // Update waits for the current load: an aborted call's query still runs
+  // on the server (midsommar-clean-7hvz.4), so presses mid-load would stack
+  // 44 s queries.
+  const analyticsBusy = Object.values(analyticsPending).some(Boolean);
 
   const [showGetStartedWidget, setShowGetStartedWidget] = useState(true);
 
@@ -192,8 +314,9 @@ const Dashboard = () => {
   );
   const [interactionType, setInteractionType] = useState(null);
 
-  // The MCP traffic panel follows the applied range, not every keystroke.
-  const [mcpRange, setMcpRange] = useState({ startDate, endDate });
+  // The MCP traffic and Model performance panels follow the applied range,
+  // not every keystroke.
+  const [appliedRange, setAppliedRange] = useState({ startDate, endDate });
   const tykMCPEnabled = useTykMCPEnabled();
 
   const handleInteractionTypeChange = (event, newValue) => {
@@ -220,112 +343,73 @@ const Dashboard = () => {
     setShowGetStartedWidget(shouldShowWidget);
   }, [chats.length]);
 
+  // fetchData reloads the lists, then the analytics (analyticsRun). The
+  // charts drop the last load's data and show spinners (and Update is
+  // disabled) from the start, not only once the lists are back.
   const fetchData = async () => {
+    load.current?.abort.abort();
+    const abort = new AbortController();
+    const range = { start_date: startDate, end_date: endDate };
+    load.current = {
+      abort,
+      params: {
+        range,
+        typed: { ...range, ...(interactionType && { interaction_type: interactionType }) },
+        scoped: {
+          ...range,
+          ...(link.appId && { app_id: link.appId }),
+          ...(link.llmId && { llm_id: link.llmId }),
+        },
+      },
+    };
+    setAnalyticsPending(allAnalyticsPending);
+    setAnalyticsData(emptyAnalyticsData);
     try {
       const [llmResponse, chatResponse] = await Promise.all([
-        listAll(apiClient, "/llms"),
-        listAll(apiClient, "/chats"),
+        listAll(apiClient, "/llms", {}, { signal: abort.signal }),
+        listAll(apiClient, "/chats", {}, { signal: abort.signal }),
       ]);
+      if (abort.signal.aborted) return;
       setLLMs(llmResponse.data.data || []);
       setChats(chatResponse.data.data || []);
-
-      const [
-        chatDataResponse,
-        costResponse,
-        llmModelResponse,
-        toolUsageResponse,
-        userActivityResponse,
-        budgetUsageResponse,
-        tokenUsageResponse,
-      ] = await Promise.all([
-        apiClient.get("/analytics/chat-records-per-day", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/cost-analysis", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/most-used-llm-models", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/tool-usage-statistics", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/unique-users-per-day", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/budget-usage", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-          },
-        }),
-        apiClient.get("/analytics/usage", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(link.appId && { app_id: link.appId }),
-            ...(link.llmId && { llm_id: link.llmId }),
-          },
-        }),
-      ]);
-
-      setChatData(chatDataResponse.data);
-      setCostData(costResponse.data);
-      setLLMModelData(llmModelResponse.data);
-      setToolUsageData(toolUsageResponse.data);
-      setUserActivityData(userActivityResponse.data);
-      setBudgetUsageData(budgetUsageResponse.data || []);
-      setTokenUsageData(tokenUsageResponse.data);
     } catch (error) {
+      if (abort.signal.aborted) return;
       console.error("Error fetching data:", error);
-      if (error.response) {
-        console.error("Response data:", error.response.data);
-        console.error("Response status:", error.response.status);
-        console.error("Response headers:", error.response.headers);
-      } else if (error.request) {
-        console.error("No response received:", error.request);
-      } else {
-        console.error("Error setting up request:", error.message);
-      }
-      // Set default values for all state variables
       setLLMs([]);
       setChats([]);
-      setChatData(null);
-      setCostData({});
-      setLLMModelData(null);
-      setToolUsageData(null);
-      setUserActivityData(null);
-      setBudgetUsageData([]); // Ensure it's always an array
-      setTokenUsageData(null);
-    } finally {
-      setLLMsLoading(false);
-      setChatsLoading(false);
     }
+    setLLMsLoading(false);
+    setChatsLoading(false);
+    setAnalyticsRun((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (analyticsRun === 0) return;
+    const { abort, params } = load.current;
+    analyticsCalls.forEach(([key, url, kind, empty]) => {
+      const set = (value) => setAnalyticsData((d) => ({ ...d, [key]: value ?? empty }));
+      apiClient
+        .get(url, { params: params[kind], signal: abort.signal })
+        .then((response) => {
+          if (!abort.signal.aborted) set(response.data);
+        })
+        .catch((error) => {
+          if (abort.signal.aborted) return;
+          console.error(`Error fetching ${url}:`, error);
+          set(empty);
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) setAnalyticsPending((p) => ({ ...p, [key]: false }));
+        });
+    });
+  }, [analyticsRun]);
+
+  // Leaving the page aborts the load in flight.
+  useEffect(() => () => load.current?.abort.abort(), []);
 
   const handleDateChange = () => {
     fetchData();
-    setMcpRange({ startDate, endDate });
+    setAppliedRange({ startDate, endDate });
   };
 
   const chartOptions = useMemo(() => ({
@@ -473,76 +557,6 @@ const Dashboard = () => {
     };
   }, [toolUsageData]);
 
-  const StyledSectionTitle = styled(Box)(({ theme }) => ({
-    marginBottom: theme.spacing(3),
-    padding: theme.spacing(2),
-    backgroundColor: theme.palette.background.default,
-    borderRadius: theme.shape.borderRadius,
-    border: `1px solid ${theme.palette.primary.main}`,
-  }));
-
-  const StyledTitle = styled(Typography)(({ theme }) => ({
-    fontWeight: "bold",
-    color: theme.palette.text.primary,
-    marginBottom: theme.spacing(1),
-  }));
-
-  const StyledHelpText = styled(Typography)(({ theme }) => ({
-    color: theme.palette.text.secondary,
-  }));
-
-  const StyledLink = styled(RouterLink)(({ theme }) => ({
-    color: "inherit",
-    textDecoration: "none",
-    cursor: "pointer",
-    "&:hover": {
-      textDecoration: "underline",
-    }
-  }));
-
-  const SectionTitle = ({ title, helpText }) => (
-    <StyledSectionTitle>
-      <StyledTitle variant="h5" gutterBottom>
-        {title}
-      </StyledTitle>
-      <StyledHelpText variant="body2">{helpText}</StyledHelpText>
-    </StyledSectionTitle>
-  );
-
-  const ChartPaper = styled(Paper)(({ theme }) => ({
-    backgroundColor: theme.palette.background.paper,
-    borderRadius: theme.shape.borderRadius * 3,
-    border: `1px solid rgba(0, 0, 0, 0.12)`,
-    boxShadow: "none",
-    overflow: "hidden",
-    padding: theme.spacing(3),
-    paddingBottom: theme.spacing(6), // Increased bottom padding
-    height: 450, // Increased height to accommodate the extra padding
-  }));
-
-  const StyledTableCell = styled(TableCell)(({ theme }) => ({
-    "&.MuiTableCell-head": {
-      backgroundColor: theme.palette.background.neutralDefault,
-      fontFamily: 'Inter-Semibold',
-      color: theme.palette.text.primary,
-      borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-    },
-    color: theme.palette.text.primary,
-    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-  }));
-
-  const StyledTableRow = styled(TableRow)(({ theme }) => ({
-    "&:nth-of-type(odd)": {
-      backgroundColor: "transparent"
-    },
-    "& td": {
-      borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-    },
-    "&:hover": {
-      backgroundColor: theme.palette.background.secondaryExtraLight
-    }
-  }));
-
   const renderBudgetTable = (items, title) => (
     <StyledPaper elevation={3} style={{ padding: "20px", marginBottom: "20px" }}>
       <Typography variant="h6" gutterBottom>
@@ -633,6 +647,7 @@ const Dashboard = () => {
                   onEndDateChange={setEndDate}
                   onUpdate={handleDateChange}
                   updateMode="manual"
+                  updating={analyticsBusy}
                   label=""
                 />
                 <ToggleButtonGroup
@@ -666,7 +681,7 @@ const Dashboard = () => {
                       data={userActivityChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No user activity data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.users} message="No user activity data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -681,7 +696,7 @@ const Dashboard = () => {
                       data={chatInteractionsChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No chat interaction data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.chats} message="No chat interaction data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -707,7 +722,7 @@ const Dashboard = () => {
                       data={costAnalysisChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No cost analysis data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.cost} message="No cost analysis data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -779,7 +794,7 @@ const Dashboard = () => {
                       }}
                     />
                   ) : (
-                    <NoDataMessage message="No token usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.tokens} message="No token usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -799,7 +814,7 @@ const Dashboard = () => {
                     )}
                   </>
                 ) : (
-                  <NoDataMessage message="No budget usage data available." />
+                  <NoDataMessage loading={analyticsPending.budget} message="No budget usage data available." />
                 )}
                 <TeamCostsTable startDate={startDate} endDate={endDate} />
                 <DecisionUsagePanel startDate={startDate} endDate={endDate} />
@@ -827,7 +842,7 @@ const Dashboard = () => {
                       data={llmModelsChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No LLM model usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.models} message="No LLM model usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -842,12 +857,34 @@ const Dashboard = () => {
                       data={toolUsageChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No tool usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.tools} message="No tool usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
             </Grid>
           </Box>
+
+          {/* Left out whole for users who cannot read model providers. */}
+          <ModelPerformancePanel
+            startDate={appliedRange.startDate}
+            endDate={appliedRange.endDate}
+            llmId={link.llmId}
+            onClearLlm={clearLinkScope}
+            frame={(panel) => (
+              <>
+                <Divider sx={{ my: 4 }} />
+                <Box sx={{ p: 3 }} data-testid="dashboard-model-performance">
+                  <SectionTitle
+                    title="Model performance"
+                    helpText="Latency, output speed and errors per model provider at the selected percentile"
+                  />
+                  <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
+                    {panel}
+                  </ChartPaper>
+                </Box>
+              </>
+            )}
+          />
 
           {tykMCPEnabled && (
             <>
@@ -858,7 +895,7 @@ const Dashboard = () => {
                   helpText="Calls to MCP servers through Tyk Gateways, sent to AI Studio by Tyk Pump"
                 />
                 <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
-                  <MCPTrafficPanel startDate={mcpRange.startDate} endDate={mcpRange.endDate} />
+                  <MCPTrafficPanel startDate={appliedRange.startDate} endDate={appliedRange.endDate} />
                 </ChartPaper>
               </Box>
             </>

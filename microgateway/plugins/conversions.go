@@ -2,6 +2,7 @@
 package plugins
 
 import (
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -28,6 +29,7 @@ func convertPluginContext(ctx *interfaces.PluginContext) *pb.PluginContext {
 		UserId:       uint32(ctx.UserID),
 		Metadata:     metadata,
 		TraceContext: ctx.TraceContext,
+		Identity:     authidentitypb.ToProto(ctx.Identity),
 	}
 }
 
@@ -80,6 +82,7 @@ func convertEnrichedRequest(req *interfaces.EnrichedRequest, ctx *pb.PluginConte
 		AppId:         req.AppID,
 		AuthClaims:    req.AuthClaims,
 		Authenticated: req.Authenticated,
+		Identity:      ctx.GetIdentity(),
 	}
 }
 
@@ -105,6 +108,7 @@ func convertPBPluginContext(ctx *pb.PluginContext) *interfaces.PluginContext {
 		UserID:       uint(ctx.UserId),
 		Metadata:     metadata,
 		TraceContext: ctx.TraceContext,
+		Identity:     authidentitypb.FromProto(ctx.Identity),
 	}
 }
 
@@ -135,6 +139,8 @@ func convertAuthResponse(resp *pb.AuthResponse) *interfaces.AuthResponse {
 		AppID:         resp.AppId,
 		Claims:        resp.Claims,
 		ErrorMessage:  resp.ErrorMessage,
+		Subject:       authidentitypb.PrincipalFromProto(resp.Subject),
+		Actor:         authidentitypb.PrincipalFromProto(resp.Actor),
 	}
 }
 
@@ -249,6 +255,8 @@ func convertInterfaceAuthResponse(resp *interfaces.AuthResponse) *pb.AuthRespons
 		AppId:        resp.AppID,
 		Claims:       resp.Claims,
 		ErrorMessage: resp.ErrorMessage,
+		Subject:      authidentitypb.PrincipalToProto(resp.Subject),
+		Actor:        authidentitypb.PrincipalToProto(resp.Actor),
 	}
 }
 

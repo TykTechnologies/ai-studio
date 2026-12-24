@@ -22,4 +22,7 @@ type AuthCode struct {
 	// FamilyID is the token family the code was redeemed for, so a second
 	// redemption attempt revokes the tokens the first one issued.
 	FamilyID string `gorm:"type:varchar(36)"`
+	// ProjectID is the project the user bound a sign-in client's tokens to
+	// at consent (znqr.32); nil for none and for every other client.
+	ProjectID *uint `gorm:"column:project_id"`
 }

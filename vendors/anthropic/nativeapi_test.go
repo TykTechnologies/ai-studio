@@ -180,3 +180,29 @@ func TestSplitBatchAcceptsFreeFormCaseVariants(t *testing.T) {
 	_, err = splitCountTokens([]byte(`{"model":"m","messages":[],"tools":[{"name":"t","input_schema":{"properties":{"id":{},"ID":{}}}}]}`))
 	require.NoError(t, err)
 }
+
+// A batch result's thinking tokens are its reasoning tokens; nil when the
+// result does not report them.
+func TestViewResultLine_Reasoning(t *testing.T) {
+	four, zero := 4, 0
+	for name, tc := range map[string]struct {
+		details string
+		want    *int
+	}{
+		"reported":      {`,"output_tokens_details":{"thinking_tokens":4}`, &four},
+		"zero":          {`,"output_tokens_details":{"thinking_tokens":0}`, &zero},
+		"not reported":  {``, nil},
+		"null":          {`,"output_tokens_details":null`, nil},
+		"another shape": {`,"output_tokens_details":"none"`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, err := viewResultLine([]byte(`{"custom_id":"a","result":{"type":"succeeded","message":{"model":"m",` +
+				`"usage":{"input_tokens":9,"output_tokens":6` + tc.details + `}}}}`))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, v.Usage.ReasoningTokens)
+			assert.Equal(t, 9, v.Usage.InputTokens)
+			assert.Equal(t, 6, v.Usage.OutputTokens)
+			assert.True(t, v.Usage.Billed)
+		})
+	}
+}

@@ -1,0 +1,2 @@
+# Upstream data, kept byte for byte (README.md has the hashes).
+*.tiktoken -text -diff linguist-vendored

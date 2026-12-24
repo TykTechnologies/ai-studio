@@ -14,8 +14,12 @@ type MemberAppSpec struct {
 	ProjectID   uint
 	WorkspaceID uint
 	OwnerID     uint
-	// Name is "<project name>: <user name>".
+	// Name is "<project name>: <user name>" (an agent member's App keeps
+	// its own name).
 	Name string
+	// Agent makes the member App an agent member's: kind agent, owned by
+	// the project. Read on create only.
+	Agent *MemberAgent
 	// Assets is the project's asset set (normalised).
 	Assets []Asset
 	// MonthlyBudget is the member's effective allocation (nil: no limit).
@@ -23,6 +27,12 @@ type MemberAppSpec struct {
 	// BudgetPeriod and BudgetStartDate are the project's.
 	BudgetPeriod    string
 	BudgetStartDate *time.Time
+}
+
+// MemberAgent is an agent member App's agent fields.
+type MemberAgent struct {
+	AgentType    string
+	MinAssurance string
 }
 
 // MemberApps is the slice of the App service the projects service uses to
@@ -33,7 +43,8 @@ type MemberAppSpec struct {
 type MemberApps interface {
 	// CreateMemberApp creates the member App of spec, approved and with an
 	// active credential. License limits apply: a refusal is the
-	// entitlements service's error and nothing is created.
+	// entitlements service's error and nothing is created. A member whose
+	// account is disabled or deleted is refused too (ErrConflict).
 	CreateMemberApp(ctx context.Context, spec MemberAppSpec) (*models.App, error)
 	// SyncMemberApp brings an existing member App in line with spec: name,
 	// owner, assets, budget, period and start date.
@@ -42,8 +53,15 @@ type MemberApps interface {
 	// allocation; nil: no limit) and period.
 	SetMemberAppBudget(ctx context.Context, appID uint, budget *float64, period string) error
 	// SetMemberAppActive turns the member App's credential on, or off with
-	// reason (models.CredentialSuspended*) recorded on the credential.
+	// reason (models.CredentialSuspended*) recorded on the credential. An
+	// agent member's App also moves to agent_status active or suspended
+	// (a revoked one stays revoked and is not switched on). A member's key is
+	// not switched on while their account is disabled or deleted
+	// (ErrConflict).
 	SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error
+	// RevokeMemberAgent ends an agent member's App: its credential off
+	// (membership_removed) and agent_status revoked, which is final.
+	RevokeMemberAgent(ctx context.Context, appID uint) error
 	// RotateMemberAppKey gives the member App's credential a new secret;
 	// the old one stops working at once.
 	RotateMemberAppKey(ctx context.Context, appID uint) (*models.Credential, error)

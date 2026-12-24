@@ -2,6 +2,8 @@ package spendanomaly
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -113,6 +115,85 @@ func TestLLMSpreadOverAppsStaysOnTheLLM_Postgres(t *testing.T) {
 		for _, c := range llmCand.Contributors {
 			assert.Equal(t, DimApp, c.Dimension, "the top Apps, ahead of the one model: %+v", llmCand.Contributors)
 		}
+	})
+}
+
+// The largest project and agent type follow the top 3, which stay as they are.
+// An App's own anomaly names no project; a type the catalog does not have, and
+// the gateway's own calls, add no agent type.
+func TestProjectAndAgentTypeContributors_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		apps, llm := handFixtures(t, db, 7)
+		require.NoError(t, db.Where("1 = 1").Delete(&models.CatalogAgentType{}).Error)
+		for id, name := range map[string]string{"codex": "Codex", "acme_bot": "Acme Bot"} {
+			require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Name: name}).Error)
+		}
+		big, small := models.Project{Name: "Apollo", BudgetCode: "A1"}, models.Project{Name: "Zeus", BudgetCode: "Z1"}
+		require.NoError(t, db.Create(&big).Error)
+		require.NoError(t, db.Create(&small).Error)
+		ev := handEvent()
+		var recs []models.LLMChatRecord
+		for i, app := range apps {
+			project, agent, source, interaction, spike := &big.ID, "acme-bot", "declared", models.ProxyInteraction, 9.0
+			switch i {
+			case 1:
+				agent = "acme_bot" // the same type in the catalog's spelling
+			case 2, 3:
+				project, agent, source = &small.ID, "codex", "detected"
+			case 4:
+				project, agent, spike = nil, "nobody_knows", 30
+			case 5:
+				project, agent, source, interaction, spike = nil, "codex", "detected", models.GuardrailJudgeInteraction, 30
+			case 6:
+				project, agent, source, interaction, spike = nil, "codex", "detected", models.ContextClassifierInteraction, 30
+			}
+			if i == 0 {
+				spike = 20
+			}
+			s := hand{app: app, llm: llm, perHour: 3, costPerReq: 5000, interaction: interaction}
+			for _, r := range s.emit(ev.Add(-28*day), ev.Add(time.Hour), func(h time.Time) float64 {
+				if h.Equal(ev) {
+					return spike
+				}
+				return 1
+			}) {
+				r.ProjectID, r.AgentTypeID, r.AgentTypeSource = project, agent, source
+				recs = append(recs, r)
+			}
+		}
+		insertRecords(t, db, recs)
+		e, lc := handEvaluator(db)
+		_, err := e.RunAt(context.Background(), ev.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+		seen := map[ScopeType]bool{}
+		for _, c := range ofType(lc.candidates(), TypeHourly) {
+			if seen[c.Scope.Type] = true; c.Scope.Type == ScopeApp {
+				for _, x := range c.Contributors {
+					assert.NotEqual(t, DimProject, x.Dimension, "an App has one project")
+				}
+				if c.Scope.ID == apps[0] {
+					last := c.Contributors[len(c.Contributors)-1]
+					assert.Equal(t, []string{DimAgentType, "acme_bot", "Acme Bot"}, []string{last.Dimension, last.ID, last.Value})
+				}
+				if slices.Contains(apps[4:], c.Scope.ID) {
+					assert.Len(t, c.Contributors, 3)
+				}
+				continue
+			}
+			require.Len(t, c.Contributors, 5, "%s: %+v", c.Scope.Type, c.Contributors)
+			for _, x := range c.Contributors[:3] {
+				assert.NotContains(t, []string{DimProject, DimAgentType}, x.Dimension)
+				assert.Empty(t, x.ID)
+			}
+			perReq := 5000.0 * 3
+			assert.Equal(t, []Contributor{
+				{Dimension: DimProject, Value: "Apollo", ID: strconv.FormatUint(uint64(big.ID), 10), Expected: 2 * perReq, Actual: 29 * perReq},
+				{Dimension: DimAgentType, Value: "Acme Bot", ID: "acme_bot", Expected: 2 * perReq, Actual: 29 * perReq},
+			}, c.Contributors[3:])
+		}
+		assert.True(t, seen[ScopeApp])
+		assert.True(t, seen[ScopeLLM] || seen[ScopeOrg], "%v", seen)
 	})
 }
 

@@ -35,11 +35,37 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if serviceContainer.TokenClients != nil {
 		tokens.SetTokenClientResolver(serviceContainer.TokenClients)
 	}
+	if serviceContainer.UserProvision != nil {
+		tokens.SetUserProvisionRequester(serviceContainer.UserProvision)
+	}
+	// Full credential sync: tokens that act as their user need the list.
+	if hybrid, ok := serviceContainer.GatewayService.(*services.HybridGatewayService); ok && hybrid != nil {
+		tokens.SetCredentialSync(hybrid.CredentialSync())
+	}
+	if serviceContainer.TokenUsers != nil {
+		tokens.SetTokenUserSyncer(serviceContainer.TokenUsers)
+	}
+	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
 		TokenAuth:  newTokenAuthHook(tokens),
-		CustomAuth: createCustomAuthHook(serviceContainer, pluginManager, llms),
-		PostAuth:   createPostAuthHook(serviceContainer, pluginManager, llms),
+		CustomAuth: pluginAuth.authenticate,
+		// A sign-in token is refused on an endpoint with auth plugins
+		// (znqr.33): they alone authenticate it.
+		AuthPluginsAttached: pluginAuth.attached,
+		PostAuth:            createPostAuthHook(serviceContainer, pluginManager, llms),
+		// Agent Apps (TAS-84 znqr.12): the snapshot's agent registry.
+		ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID),
+		// ID-JAG tokens (TAS-84 znqr.39): the Agent App their client is
+		// bound to, from the same registry.
+		OAuthClientAgent: newOAuthClientAgentHook(services.InstalledAgents),
+		// A sign-in token on an agent's App (zcgh): the same registry
+		// says which Apps are agents', as the gateway's carry no kind.
+		AgentApp: newAgentAppHook(services.InstalledAgents),
+		// The custom agent types of the hub's catalog (TAS-83).
+		AgentMatcher: services.InstalledAgentMatcher,
+		// Identity refusals go to the control plane's audit trail (TAS-119).
+		IdentityDenied: serviceContainer.IdentityDenied,
 	}
 }
 
@@ -165,6 +191,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -189,10 +216,6 @@ type authPluginManager interface {
 	CallAuth(lp *plugins.LoadedPlugin, req *interfaces.AuthRequest, pluginCtx *interfaces.PluginContext) (*interfaces.AuthResponse, error)
 }
 
-func createCustomAuthHook(serviceContainer *services.ServiceContainer, pluginManager *plugins.PluginManager, llms *hookLLMLookup) func(*http.Request, proxy.AuthTarget, string, string) (proxy.AuthResult, error) {
-	return newPluginAuthenticator(serviceContainer, pluginManager, llms).authenticate
-}
-
 type pluginAuthenticator struct {
 	edgeID        string
 	edgeNamespace string
@@ -206,6 +229,17 @@ func newPluginAuthenticator(sc *services.ServiceContainer, pm authPluginManager,
 		a.edgeID, a.edgeNamespace = sc.EdgeID, sc.EdgeNamespace
 	}
 	return a
+}
+
+// attached reports whether the endpoint has auth plugins attached, loaded
+// or not.
+func (a *pluginAuthenticator) attached(target proxy.AuthTarget) (bool, error) {
+	endpointType := target.Kind
+	if endpointType == proxy.AuthTargetLLM {
+		endpointType = plugins.AuthEndpointLLM
+	}
+	n, _, err := a.plugins.GetAuthPlugins(endpointType, target.ID)
+	return n > 0, err
 }
 
 // authenticate asks the endpoint's auth plugins, in order, until one
@@ -311,12 +345,15 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 			continue
 		}
 		return proxy.AuthResult{
-			Outcome:    proxy.AuthAccepted,
-			AppID:      uint(appID),
-			Subject:    resp.UserID,
-			Claims:     resp.Claims,
-			PluginID:   lp.ID,
-			PluginName: lp.Name,
+			Outcome: proxy.AuthAccepted,
+			AppID:   uint(appID),
+			Subject: resp.UserID,
+			Claims:  resp.Claims,
+
+			SubjectPrincipal: resp.Subject,
+			Actor:            resp.Actor,
+			PluginID:         lp.ID,
+			PluginName:       lp.Name,
 		}, nil
 	}
 	if !answered {
@@ -428,8 +465,15 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			TraceContext: make(map[string]string),
 		}
 
-		// Create enriched request
+		// Create enriched request. The client's X-Tyk-Project is left out
+		// (ikhf): for an App key the gateway checks it against the App's
+		// project only after this hook, so a plugin would see an unchecked
+		// code. It stays on r for that check, as applyPluginHeaders never
+		// deletes, and a value a plugin sets is checked in its place. A
+		// personal key, or a token acting as its user, already has its
+		// project by now: a value a plugin sets cannot change it.
 		headers := pluginHeaders(r)
+		endpointProjectHeader(headers, "")
 		sentHeaders := maps.Clone(headers)
 
 		bodyBytes, err := readBodyWithoutConsuming(r)
@@ -450,11 +494,13 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 		}
 
 		// Who authenticated the request, and how (proxy.AuthIdentity). The
-		// subject is set when an auth plugin said who the call is for.
+		// subject is set when an auth plugin said who the call is for, and
+		// stays that user when the caller names another one in a hint: that
+		// one is in the typed identity only.
 		subject := ""
 		authClaims := make(map[string]string)
 		if ident := proxy.AuthIdentityFromContext(r.Context()); ident != nil {
-			subject = ident.Subject
+			subject = ident.VouchedSubject()
 			for k, v := range ident.Claims {
 				authClaims[k] = v
 			}
@@ -462,6 +508,9 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			if ident.PluginID != 0 {
 				authClaims["auth_plugin_id"] = strconv.FormatUint(uint64(ident.PluginID), 10)
 			}
+			// The typed identity context (EnrichedRequest.identity and
+			// PluginContext.identity on the wire).
+			pluginCtx.Identity = ident.Context()
 		}
 
 		// Create enriched request matching interfaces.EnrichedRequest structure
@@ -501,6 +550,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -527,6 +577,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, modifiedEnrichedReq.PluginRequest.Headers)
 				// Apply body modifications
 				if len(modifiedEnrichedReq.PluginRequest.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, modifiedEnrichedReq.PluginRequest.Body)
 					r.Body = io.NopCloser(bytes.NewReader(modifiedEnrichedReq.PluginRequest.Body))
 					r.ContentLength = int64(len(modifiedEnrichedReq.PluginRequest.Body))
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/rs/zerolog/log"
 )
 
 // BudgetBlocks holds the Apps the control plane says this gateway must
@@ -63,18 +62,17 @@ func (b *BudgetBlocks) Reason(appID uint) (string, bool) {
 	return reason, ok
 }
 
-// loadBudgetBlocks fills the set from the persisted table.
-func loadBudgetBlocks(db *gorm.DB, into *BudgetBlocks) {
+// readBudgetBlocks returns the persisted set.
+func readBudgetBlocks(db *gorm.DB) (map[uint]string, error) {
 	var rows []database.BudgetBlock
 	if err := db.Find(&rows).Error; err != nil {
-		log.Warn().Err(err).Msg("Failed to load persisted budget blocks")
-		return
+		return nil, err
 	}
 	blocks := make(map[uint]string, len(rows))
 	for _, r := range rows {
 		blocks[r.AppID] = r.Reason
 	}
-	into.Replace(blocks)
+	return blocks, nil
 }
 
 // budgetBlockBatch bounds one multi-row INSERT (SQLite allows 999 variables;
@@ -100,18 +98,17 @@ func persistBudgetBlocks(db *gorm.DB, blocks map[uint]string) error {
 	})
 }
 
-// loadLLMBudgetBlocks fills the LLM set from the persisted table.
-func loadLLMBudgetBlocks(db *gorm.DB, into *BudgetBlocks) {
+// readLLMBudgetBlocks returns the persisted LLM set.
+func readLLMBudgetBlocks(db *gorm.DB) (map[uint]string, error) {
 	var rows []database.LLMBudgetBlock
 	if err := db.Find(&rows).Error; err != nil {
-		log.Warn().Err(err).Msg("Failed to load persisted LLM budget blocks")
-		return
+		return nil, err
 	}
 	blocks := make(map[uint]string, len(rows))
 	for _, r := range rows {
 		blocks[r.LLMID] = r.Reason
 	}
-	into.Replace(blocks)
+	return blocks, nil
 }
 
 // persistLLMBudgetBlocks is persistBudgetBlocks for the LLM set.

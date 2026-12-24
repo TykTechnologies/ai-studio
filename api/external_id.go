@@ -495,7 +495,9 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 	}
 	// Kinds outside the registry (h.resolve) are not system objects and
 	// raise no system.*.deleted event.
-	if a.service.SystemEvents != nil && h.resolve == nil {
+	if app, ok := any(obj).(*models.App); ok && a.service.SystemEvents != nil && h.resolve == nil {
+		a.service.SystemEvents.EmitAppDeletedOfKind(app.ID, currentUserID(c), app.Kind, extID)
+	} else if a.service.SystemEvents != nil && h.resolve == nil {
 		a.service.SystemEvents.EmitObjectDeleted(string(h.kind), h.idOf(obj), currentUserID(c), extID)
 	}
 	c.Status(http.StatusNoContent)

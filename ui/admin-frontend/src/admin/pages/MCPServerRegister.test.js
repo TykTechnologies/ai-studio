@@ -2,7 +2,7 @@ import React from "react";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { renderWithRoutesAndTheme } from "../../test-utils/render-with-theme";
-import MCPServerRegister, { buildPayload } from "./MCPServerRegister";
+import MCPServerRegister, { buildPayload, parseOverrides } from "./MCPServerRegister";
 import apiClient from "../utils/apiClient";
 import { usePermissions } from "../context/PermissionsContext";
 
@@ -124,6 +124,8 @@ describe("MCPServerRegister", () => {
   });
 
   it("builds a REST-to-MCP payload from picked operations", async () => {
+    const actual = jest.requireActual("../context/PermissionsContext");
+    usePermissions.mockImplementation(() => ({ ...actual.usePermissions(), isFullAdmin: true }));
     renderPage();
     await screen.findByTestId("connection");
     await selectOption("connection", "Prod");
@@ -141,6 +143,9 @@ describe("MCPServerRegister", () => {
     fireEvent.click(screen.getByTestId("next"));
     await selectOption("consumer-auth", /OAuth 2.1/);
     fireEvent.change(screen.getByTestId("authorization-servers"), { target: { value: "https://auth.example.com" } });
+    expect(screen.getByTestId("oauth21-validation-note")).toHaveTextContent("opaque tokens is refused");
+    fireEvent.change(screen.getByTestId("token-audience"), { target: { value: " api://orders " } });
+    fireEvent.change(screen.getByTestId("jwt-policy-id"), { target: { value: "pol-1" } });
     fireEvent.click(screen.getByTestId("confirm-no-tags"));
     fireEvent.click(screen.getByTestId("next"));
     await screen.findByTestId("preview");
@@ -149,7 +154,28 @@ describe("MCPServerRegister", () => {
     expect(body.source_api_id).toBe("api-orders");
     expect(body.primitives).toEqual([{ operation_id: "getOrder", method: "GET", path: "/orders/{id}", name: "get_order", description: "Get order" }]);
     expect(body.authorization_servers).toEqual(["https://auth.example.com"]);
+    expect(body.token_audience).toBe("api://orders");
+    expect(body.jwt_policy_id).toBe("pol-1");
     expect(body.upstream_auth_token).toBeUndefined();
+  });
+
+  it("offers the OAuth 2.1 access policy to administrators only (znqr.152)", async () => {
+    renderPage();
+    await screen.findByTestId("connection");
+    await selectOption("connection", "Prod");
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.change(await screen.findByTestId("name"), { target: { value: "X" } });
+    fireEvent.change(screen.getByTestId("upstream-url"), { target: { value: "https://x.example.com" } });
+    apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [], endpoint_url: "" } });
+    fireEvent.click(screen.getByTestId("next"));
+    await selectOption("consumer-auth", /OAuth 2.1/);
+    expect(screen.getByTestId("token-audience")).toBeInTheDocument();
+    expect(screen.queryByTestId("jwt-policy-id")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("authorization-servers"), { target: { value: "https://auth.example.com" } });
+    fireEvent.click(screen.getByTestId("confirm-no-tags"));
+    fireEvent.click(screen.getByTestId("next"));
+    await screen.findByTestId("preview");
+    expect(apiClient.post.mock.calls[0][1].jwt_policy_id).toBeUndefined();
   });
 
   it("surfaces the Dashboard's rejection on the review step", async () => {
@@ -306,5 +332,61 @@ describe("MCPServerRegister", () => {
     expect(body.tags).toEqual(["a", "b"]);
     expect(body.privacy_score).toBeUndefined();
     expect(body.gateway_tags).toEqual(["edge-eu"]);
+  });
+
+  it("parseOverrides accepts a JSON object merge-patch and explains anything else", () => {
+    expect(parseOverrides("")).toEqual({ value: null, error: null });
+    expect(parseOverrides("  {}  ")).toEqual({ value: null, error: null });
+    expect(parseOverrides('{"middleware":{"global":{"trafficLogs":null}}}')).toEqual({ value: { middleware: { global: { trafficLogs: null } } }, error: null });
+    expect(parseOverrides('{"middleware":').error).toMatch(/not valid JSON/);
+    expect(parseOverrides('[{"op":"add"}]').error).toMatch(/must be a JSON object/);
+    expect(parseOverrides("null").error).toMatch(/must be a JSON object/);
+  });
+
+  it("buildPayload sends the x-tyk-api-gateway overrides only when set", () => {
+    const remote = { kind: "remote", tool_access: "all", allowed_tools: [], manual_tools: "", primitives: [], gateway_tags: [] };
+    expect(buildPayload(remote)).not.toHaveProperty("gateway_overrides");
+    expect(buildPayload({ ...remote, gateway_overrides: " {} " })).not.toHaveProperty("gateway_overrides");
+    expect(buildPayload({ ...remote, gateway_overrides: '{"x-tyk-future":{"on":true}}' }).gateway_overrides).toEqual({ "x-tyk-future": { on: true } });
+  });
+
+  it("explains how each connection kind checks the x-tyk-api-gateway overrides", async () => {
+    apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [], endpoint_url: "" } });
+    renderPage();
+    await screen.findByTestId("connection");
+    await selectOption("connection", "Prod");
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.change(await screen.findByTestId("name"), { target: { value: "Weather" } });
+    fireEvent.change(screen.getByTestId("upstream-url"), { target: { value: "https://weather.example.com" } });
+    fireEvent.click(screen.getByTestId("next"));
+
+    // A Dashboard is never sent a dry run: the text says so.
+    const field = await screen.findByTestId("gateway-overrides");
+    expect(screen.getByText(/AI Studio checks the overrides locally. The Dashboard validates them when the proxy is saved/)).toBeInTheDocument();
+    expect(screen.queryByText(/dry run/i)).not.toBeInTheDocument();
+
+    // Not a JSON object: refused before any request.
+    fireEvent.change(field, { target: { value: "[1]" } });
+    fireEvent.click(screen.getByTestId("confirm-no-tags"));
+    fireEvent.click(screen.getByTestId("next"));
+    expect(await screen.findByTestId("page-error")).toHaveTextContent("must be a JSON object");
+    expect(apiClient.post).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: '{"middleware":{"global":{"contextVariables":{"enabled":true}}}}' } });
+    fireEvent.click(screen.getByTestId("next"));
+    await screen.findByTestId("preview");
+    expect(apiClient.post.mock.calls[0][1].gateway_overrides).toEqual({ middleware: { global: { contextVariables: { enabled: true } } } });
+  });
+
+  it("says a Tyk Gateway checks the overrides in a dry run", async () => {
+    renderPage();
+    await screen.findByTestId("connection");
+    await selectOption("connection", "OSS gateways");
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.change(await screen.findByTestId("name"), { target: { value: "Wiki" } });
+    fireEvent.change(screen.getByTestId("upstream-url"), { target: { value: "https://wiki.example.com" } });
+    fireEvent.click(screen.getByTestId("next"));
+    await screen.findByTestId("gateway-overrides");
+    expect(screen.getByText(/to a Tyk Gateway node as a dry run/)).toBeInTheDocument();
   });
 });

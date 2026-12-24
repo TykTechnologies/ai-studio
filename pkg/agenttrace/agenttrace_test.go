@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"google.golang.org/protobuf/proto"
 )
@@ -54,6 +55,12 @@ func fullEvent() *Event {
 		Identity: Identity{
 			AppID: 11, TeamID: 12, CredentialID: "cred", UserID: 13,
 			EndUserID: "end-user", OnBehalfOf: "alice", ActingAgent: "bot",
+			Context: &authidentity.IdentityContext{
+				AppID: 11, UserID: 13, CredentialType: authidentity.CredentialJWT,
+				Subject: &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified},
+				Actor:   &authidentity.Principal{ID: "bot", Verification: authidentity.VerificationVerified},
+				Client:  &authidentity.Client{ID: "bot"},
+			},
 		},
 		Resource:      Resource{Type: ResourceLLM, ID: "4", Name: "gpt"},
 		Provider:      "openai",

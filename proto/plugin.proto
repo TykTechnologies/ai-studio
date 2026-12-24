@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package plugin;
 
+import "proto/config_sync.proto";
+
 option go_package = "github.com/TykTechnologies/midsommar/v2/proto";
 
 // PluginService defines the gRPC interface for plugin communication
@@ -124,6 +126,10 @@ message PluginContext {
     // Model class of the request: "" for generative (chat, completions,
     // embeddings), "decision" for decision models (/v1/decisions, /v1/systemone).
     string request_kind = 9;
+    // The request's identity context (identity contract section 3), once
+    // authenticated: who it is for, the acting agent, the client and how
+    // they were established. Unset before authentication.
+    microgateway.IdentityContextProto identity = 10;
 }
 
 message PluginRequest {
@@ -158,14 +164,26 @@ message AuthResponse {
     string app_id = 3;
     map<string, string> claims = 4;
     string error_message = 5;
+    // Who the request is for and the agent acting for them, as the plugin
+    // established them (iss, id, verification). "verified" is kept only
+    // when the plugin was given a credential to validate; "asserted" counts
+    // as "declared" (plugins cannot assert subjects). When unset, user_id
+    // is recorded as a declared subject.
+    microgateway.IdentityPrincipalProto subject = 6;
+    microgateway.IdentityPrincipalProto actor = 7;
 }
 
 message EnrichedRequest {
     PluginRequest request = 1;
+    // Who the credential or the auth plugin says the request is for. Never
+    // the user an agent names in X-Tyk-User-Id: that one is identity.subject
+    // only, so the two can differ.
     string user_id = 2;
     string app_id = 3;
     map<string, string> auth_claims = 4;
     bool authenticated = 5;
+    // The request's identity context; the same as request.context.identity.
+    microgateway.IdentityContextProto identity = 6;
 }
 
 message HeadersRequest {

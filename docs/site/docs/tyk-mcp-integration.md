@@ -114,15 +114,31 @@ with exactly these permissions:
 
 - **catalogue**: `apis: read`, `policy: read`, `mcps: read` (Dashboard 5.13
   and later expose MCP proxies under their own permission).
-- **broker**: the above plus `keys: write`. Enable
-  `enable_delete_key_by_hash` on the Gateway if you want revoked keys
-  deleted; without it AI Studio switches revoked keys off instead and says
-  so.
+- **broker**: the above plus `keys: write`. The Dashboard must also let
+  AI Studio [change keys by their hash](#dashboard-settings-for-keys).
 - **full**: the above plus `apis: write`, `policy: write`, `mcps: write`.
 
 The admin secret is never accepted. The organisation id is entered on the
 connection (pre-filled from a key preview when the Dashboard returns it) and
 every imported object is checked against it.
+
+### Dashboard settings for keys
+
+A Dashboard that hashes its keys refuses to change or delete them by hash
+unless you allow it. For connections in broker or full mode, set these in the
+Dashboard's `tyk_analytics.conf` and restart the Dashboard. Both are off by
+default.
+
+| Setting | | Without it |
+|---|---|---|
+| `enable_update_key_by_hash: true` | Required | AI Studio cannot pause, resume or narrow a key, and a connection with active keys cannot be disabled. If deleting is not allowed either, a key cannot be stopped at all: AI Studio shows an error, and the key keeps working. |
+| `enable_delete_key_by_hash: true` | Recommended | A revoked key stays at Tyk, switched off. |
+
+Both settings apply to the whole Dashboard, not only to AI Studio's keys: they
+allow keys to be changed or deleted by their hash. Check who has permission to
+manage keys there.
+
+Tyk Gateway connections, and Dashboards without key hashing, need neither.
 
 ### API template
 
@@ -325,9 +341,9 @@ evaluates that on the spot and on every sync:
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
-Revoking deletes the key and verifies the deletion with a read; where the
-Gateway does not allow delete-by-hash, the key is switched off and the
-connection remembers that for next time.
+Revoking deletes the key and verifies the deletion with a read. Where the
+Dashboard [does not allow that](#dashboard-settings-for-keys), the key is
+switched off instead.
 
 ### Servers without keys
 

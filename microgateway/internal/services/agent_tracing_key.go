@@ -9,8 +9,9 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// agentTracingKeyCrypto decrypts the Agent Call Tracing fingerprint key in
-// config snapshots: the microgateway encryption key, as for LLM API keys.
+// agentTracingKeyCrypto decrypts the fingerprint keys of Agent Call Tracing and
+// of the context ledger in config snapshots: the microgateway encryption key,
+// as for LLM API keys.
 // Both service containers set it.
 var agentTracingKeyCrypto atomic.Value // cryptoHolder
 
@@ -26,6 +27,10 @@ func setAgentTracingKeyCrypto(c CryptoServiceInterface) {
 	agentTracingKeyCrypto.Store(cryptoHolder{c: c})
 	if k := pendingAgentTracingKey.Load(); k != nil {
 		installAgentTracingKey(k)
+	}
+	refreshContextLedger()
+	if p := pendingSpanUserID.Load(); p != nil {
+		installSpanUserID(p)
 	}
 }
 

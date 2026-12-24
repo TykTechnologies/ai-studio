@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/ai_studio_sdk"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/plugin_sdk"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -256,6 +257,11 @@ func (p *CustomAuthUIPlugin) HandleAuth(ctx plugin_sdk.Context, req *pb.AuthRequ
 				"token_id":    tokenConfig.ID,
 				"description": tokenConfig.Description,
 			},
+			// The plugin matched the credential it was given, so the user
+			// it maps to is verified (identity contract section 3).
+			Subject: plugin_sdk.IdentityPrincipal(authidentity.Principal{
+				Issuer: PluginName, ID: tokenConfig.UserID, Verification: authidentity.VerificationVerified,
+			}),
 		}, nil
 	}
 
@@ -268,6 +274,8 @@ func (p *CustomAuthUIPlugin) HandleAuth(ctx plugin_sdk.Context, req *pb.AuthRequ
 	}
 
 	// Accept unknown tokens with default app ID
+	// Nothing was validated: no subject is returned, and the user id is
+	// recorded only as declared.
 	return &pb.AuthResponse{
 		Authenticated: true,
 		UserId:        "unknown-user",

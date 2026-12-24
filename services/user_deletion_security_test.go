@@ -6,17 +6,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/stretchr/testify/assert"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func TestUserDeletionSecurityIntegration(t *testing.T) {
 	// Setup database and service
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	service := NewService(db)
 
@@ -78,11 +73,7 @@ func TestGetCredentialBySecretRetrievesCredentialRegardlessOfStatus(t *testing.T
 	// The proxy layer is responsible for checking the Active field for authorization.
 	
 	// Setup
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	service := NewService(db)
 

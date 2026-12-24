@@ -1,6 +1,6 @@
 # Coding-harness session ids: recorded traffic
 
-These fixtures are real requests from coding harnesses, recorded through a local recording proxy on 2026-10-20 (bead `midsommar-clean-jyx.52`). The session-id extractors (precedence level 5, `correlation.harness_session_headers`) are tested against them. An extractor ships only for an id verified here.
+These fixtures are real requests from coding harnesses, recorded through a local recording proxy. This part describes the 2026-10-20 capture (bead `midsommar-clean-jyx.52`); the 2026-12-22 one has its own section below. The session-id extractors (precedence level 5, `correlation.harness_session_headers`) are tested against them. An extractor ships only for an id verified here.
 
 Each line in the files is one request with these fields:
 - `run`: the capture step;
@@ -38,31 +38,71 @@ Notes for the extractors and the assembler:
 - **Codex `X-Client-Request-Id`** is the session id. The spec lets the gateway set this header to its span id for OpenAI. Doing so would overwrite a client value, so the gateway must not touch it when the client already sent one.
 - **Legacy metadata shape.** Older Claude Code versions are reported to send `metadata.user_id` as `user_<hash>_account_<uuid>_session_<uuid>`. That shape was not captured here, so an extractor for it must stay off by default until it is verified.
 
+## 2026-12-22 capture (beads `midsommar-clean-d5wx.5` and `.79`)
+
+Newer versions, plus hint headers, compaction, sub-agents and three more harnesses. Same line format, with two extra fields: `usage` (what the vendor reported) and, on Bedrock, `upstream_tools_dropped`. The `usage` totals are real; the body strings are still only lengths.
+
+Run labels: `A1` fresh, `A2` resumed by id, `D*` sub-agents, `E1`/`C1`/`A3-compact` compaction. `cc-N1` has hint headers off, `cc-T1` is the interactive TUI, `cx-oai-R1` is `codex exec review`. In the Chat Completions and Google runs, `A1-parallel` asks for two reads in parallel and then a third, and `A2`/`A3` continue the session.
+
+| Harness | User-Agent | Session | Turn | Sub-agent and parent | Compaction |
+|---|---|---|---|---|---|
+| Claude Code 2.1.355 with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` | `claude-cli/2.1.355 (external, sdk-cli)`; `(external, cli)` in the TUI | `X-Claude-Code-Session-Id` (UUID) | `X-Claude-Code-Prompt-Id` (UUID), shared by the main thread and all its sub-agents. **Absent on compaction and auxiliary requests.** | `X-Claude-Code-Agent-Id` (17 hex), `-Agent-Type`, and `-Parent-Agent-Id` only from the second nesting level | Request: `X-Claude-Code-Request-Class: compaction` and `X-Claude-Code-Compaction: auto\|manual`. After an automatic one, later requests carry `X-Claude-Code-Context-Compacted: auto`; none was seen after a manual one followed by a new process. |
+| Codex CLI 0.179.0 | `codex_exec/0.179.0 (...)` | `Session-Id`: the root session, also on sub-agent requests | `turn_id` in `X-Codex-Turn-Metadata`; a sub-agent has its own, plus `parent_turn_id` and `root_turn_id` | `Thread-Id` is the sub-agent's own; `X-Codex-Parent-Thread-Id`; `X-Openai-Subagent: collab_spawn\|review`; `subagent_kind` in the metadata | `request_kind: "compaction"` and a `compaction` object (`trigger`, `reason`, `phase`) in the metadata; `window_number` goes up afterwards |
+| OpenCode 1.19.6 (npm `opencode-ai`) | `opencode/1.19.6 ...` | `X-Opencode-Session-Id` = `X-Session-Id` = `X-Session-Affinity` | none | A sub-agent has its own id in all three; the parent is in `X-Opencode-Parent-Session-Id` and `X-Parent-Session-Id` | no signal |
+| OpenCode 2.6.6 (npm `@opencode/cli`) | `opencode/latest/2.6.6/cli` | `X-Opencode-Session-Id`; also `X-Opencode-Session`, `X-Session-Id`, `X-Session-Affinity` | none (`Traceparent` and `B3` are sent) | Only `X-Opencode-Session-Id` is the sub-agent's. **The other three hold the root session**, unlike v1. Parent headers as in v1. | no signal |
+| Goose 1.64.0 | **none sent** | `Agent-Session-Id: 20261222_1` | none | A sub-agent has its own id and nothing links it to its parent | no signal |
+| Copilot CLI 1.0.129, BYOK, not signed in to GitHub | `copilot-agent-runtime/1.0.129` | `X-Client-Session-Id` (UUID), kept on resume | none; `X-Initiator: user` marks the first request of a turn, `agent` the rest | Same session id as the parent; only `X-Interaction-Type: conversation-subagent` tells them apart | not captured |
+
+Request classes seen from Claude Code: `main`, `subagent`, `compaction`, `auxiliary`. It also sends the finer `X-Claude-1p-Request-Class`, and `X-Claude-Code-Prev-Tool-Durations`. Without the hint variable only the session id was sent on main-thread requests.
+
+Things to know when using these:
+- **Goose ids are not unique.** They are a per-install daily counter: the Goose fixtures come from separate installs and all start with `20261222_1`. Scope them by user or App.
+- **OpenCode v2 uses a WebSocket on OpenAI** (`GET /v1/responses`, 101). In run `W1` only the title call is a POST. In `A1`, `A2` and `D1` the recorder broke the WebSocket and OpenCode fell back to POST. The recorder keeps the handshake, never the frames.
+- **Codex on a non-OpenAI provider** is `bedrock-responses.jsonl` (gpt-oss on Amazon Bedrock). Bedrock refuses Codex's `namespace` tools with a 400, so the recorder dropped them upstream; the recorded bodies are what Codex sent. The first turn completed. In `A2` Bedrock rejected the replayed history inside the stream, and the six records are Codex's retries of one request. Anthropic has no Responses API: Codex gets a 404 there.
+- **Codex puts its tools in `input`** for some models: an `additional_tools` item and no top-level `tools` (all of `cx-oai-*`).
+- **Chat Completions** is in `opencode-2.6.6/openai-chat.jsonl` (gpt-5.5 through `@ai-sdk/openai-compatible`, two parallel tool calls) and `copilot-cli-1.0.129/openai-chat.jsonl` (gpt-4.1, single tool calls). Session headers are the same as on the other APIs. Neither sends `prompt_cache_key`.
+- **`max_tokens` on Chat Completions.** Copilot, and OpenCode 1.19.6 through the same provider package, send it, and gpt-5.5 and gpt-5.6-luna refuse it with a 400. The first two records of the Copilot file are such 400s: valid evidence for the headers, not for the session.
+- **Google has two formats.** OpenCode 1.19.6 and Goose use `:streamGenerateContent`. OpenCode 2.6.6 uses the Interactions API: `POST /v1beta/interactions`, model in the body, `input` items of type `user_input`, `thought`, `function_call` and `function_result`, and usage in the `interaction.completed` event as `total_input_tokens`, `total_cached_tokens`, `total_output_tokens` and `total_thought_tokens`. It sends `store: false` and the full history.
+- **Parallel calls on Google** are in both OpenCode files. Goose joined the two reads into one shell command, so its file has only single calls.
+- The Google files each keep one title call without a status: the harness cancelled it before an answer came.
+- Goose used the Responses API for gpt-5.5 even with `OPENAI_BASE_PATH=v1/chat/completions`, so there is no Goose Chat Completions fixture.
+- Not captured: `CLAUDE_CODE_*` behavior in a real CI runner, Codex's TUI, WebSocket frames, Copilot signed in to GitHub.
+
+Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and the 32-hex ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
+
 ## Re-capturing after a harness upgrade
 
-The tooling is in `capture/`. It never writes keys: they are sourced into the harness process only. Run it from a scratch directory outside the repo.
+The tooling is in `capture/`. The harnesses run in a throwaway container with their own HOME and a dummy key. The proxy runs on the host, holds the vendor keys and puts them on the upstream request, so no key reaches a harness.
 
 ```bash
-export OUT=/tmp/harness-capture VENDORS_ENV=/path/to/vendors.env   # VT_ANTHROPIC_API_KEY, VT_OPENAI_API_KEY
-mkdir -p "$OUT/proxy" && cp testdata/agent_tracing/harness/capture/proxy.go.txt "$OUT/proxy/main.go"
-(cd "$OUT/proxy" && go mod init capproxy && go build -o "$OUT/capproxy" .)
-"$OUT/capproxy" -addr 127.0.0.1:47911 -out "$OUT/capture.jsonl" &
+C=$PWD/testdata/agent_tracing/harness/capture
+export OUT=/path/to/scratch VENDORS_ENV=/path/to/vendors.env   # VT_ANTHROPIC_API_KEY, VT_OPENAI_API_KEY, VT_GOOGLEAI_API_KEY, VT_BEDROCK_*
+mkdir -p "$OUT/proxy" "$OUT/image" "$OUT/out" && cp -r "$C/scripts" "$OUT/"
+cp "$C/proxy.go.txt" "$OUT/proxy/main.go"
+(cd "$OUT/proxy" && go mod init capproxy && go mod tidy && go build -o "$OUT/capproxy" .)
+bash "$OUT/scripts/proxy.sh" &
 
-bash testdata/agent_tracing/harness/capture/run-claude.sh            # fresh, --resume, --continue, two parallel
-bash testdata/agent_tracing/harness/capture/run-claude.sh subagent   # one Agent/Task delegation
-bash testdata/agent_tracing/harness/capture/run-opencode.sh anthropic/claude-haiku-5-5 ant
-bash testdata/agent_tracing/harness/capture/run-opencode.sh openai/gpt-5.5 oai
-CODEX_VERSION=0.160.1 bash testdata/agent_tracing/harness/capture/run-codex.sh   # npx, pinned; no global install
+cp "$C/Dockerfile" "$OUT/image/"   # and the goose binary
+docker build -t gov-tests-harness "$OUT/image"
 
-python3 testdata/agent_tracing/harness/capture/summarize.py cc- "$OUT/capture.jsonl"   # eyeball the signals
-python3 testdata/agent_tracing/harness/capture/sanitize.py "$OUT/capture.jsonl" testdata/agent_tracing/harness
+box() { bash "$OUT/scripts/box.sh" bash "/scripts/$@"; }
+box claude.sh; box claude-tui.sh; box claude-auto.sh
+box codex.sh oai openai/v1 gpt-5.6-luna; box codex.sh bedrock bedrock/v1 openai.gpt-oss-120b
+box opencode.sh v1 ant anthropic/claude-haiku-5-5   # and v2, and "oai openai/gpt-5.6-luna"
+box opencode-ws.sh v2 oai openai/gpt-5.6-luna
+box opencode-compact.sh v1 ant anthropic/claude-haiku-5-5; box opencode2-compact.sh
+box copilot.sh ant anthropic anthropic claude-haiku-5-5; box copilot.sh oai openai openai/v1 gpt-5.6-luna responses
+box goose.sh anthropic ant claude-haiku-5-5; box goose.sh openai oai gpt-5.6-luna
+box chat.sh opencode chat gpt-5.5; box copilot.sh chat-41 openai openai/v1 gpt-4.1 completions
+box chat.sh opencode gem gemini-3.1-flash-lite   # and opencode1, goose
+
+python3 -I "$C/summarize.py" cc- "$OUT/out/capture.jsonl"   # eyeball the signals
+python3 -I "$C/sanitize.py" "$OUT/out/capture.jsonl" testdata/agent_tracing/harness
 ```
 
-Update the version directories in `sanitize.py` first. Isolation:
-- Claude Code runs with its own `CLAUDE_CONFIG_DIR`.
-- OpenCode runs with its own `XDG_*` dirs and `--pure`, so personal settings, hooks and plugins don't leak into the capture.
+Update the versions in `Dockerfile` and `sanitize.py` first. `out/raw.jsonl` holds full bodies: never commit it.
 
 Before committing:
-1. Grep the new files for key prefixes, local paths and 64-hex hashes.
-2. Update the table above.
+1. Grep the new files for key prefixes, local paths, the host name and 64-hex hashes.
+2. Update the tables above.
 3. Keep the old version directory until the extractor's version range drops it.

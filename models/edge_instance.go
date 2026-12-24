@@ -79,6 +79,42 @@ const EdgeCapabilityProjects = "projects_v1"
 // personal_keys_unavailable (DESIGN section 9).
 const EdgeCapabilityPersonalKeys = "personal_keys_v1"
 
+// EdgeCapabilityIdentityRequirements: the edge reads the identity
+// requirements of LLMs and datasources (TAS-123) and never serves a request
+// that falls short of them (an edge without the Enterprise enforcement
+// refuses every request to a resource that has any). The hub refuses to
+// set identity requirements on a resource while an edge that would receive
+// it does not report this: older edges ignore them.
+const EdgeCapabilityIdentityRequirements = "identity_requirements_enforced"
+
+// EdgeCapabilityIdentityRateLimits: the edge counts rate limit rules by
+// signed-in user and by agent type (ratelimit.DimIdentityUserID,
+// DimAgentType). An edge without it skips a rule that uses either, so the hub
+// warns about it.
+const EdgeCapabilityIdentityRateLimits = "identity_rate_limits_v1"
+
+// EdgeCapabilityAgentIdentity: the edge resolves the agent type and session
+// of every LLM request and reports them in its analytics pulse (TAS-99). The
+// hub never requires it: records of other edges carry none.
+const EdgeCapabilityAgentIdentity = "agent_identity_v1"
+
+// EdgeCapabilityContextLedger: the edge writes the context ledger and sends
+// it in its analytics pulse (TAS-103). The hub never requires it: calls
+// through other edges are not covered.
+const EdgeCapabilityContextLedger = "context_ledger_v1"
+
+// EdgeCapabilityIdentityBudgets: the edge enforces budgets per signed-in
+// user and per agent type (IdentityBudget). An edge without it, an older one
+// or a Community Edition build, serves requests past such a budget, so the
+// hub warns about it.
+const EdgeCapabilityIdentityBudgets = "identity_budgets_v1"
+
+// EdgeCapabilityExpectedAgentTypes: the edge applies a project's expected
+// agent types (Project.ExpectedAgentTypes): it flags and refuses requests as
+// the project says. An edge without it does neither, so the hub names it in the
+// project's settings.
+const EdgeCapabilityExpectedAgentTypes = "expected_agent_types_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

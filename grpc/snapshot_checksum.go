@@ -32,6 +32,7 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	checksumSnapshot := proto.Clone(snapshot).(*pb.ConfigurationSnapshot)
 	checksumSnapshot.Version = ""       // Exclude version (timestamp)
 	checksumSnapshot.SnapshotTime = nil // Exclude timestamp
+	checksumSnapshot.ReadAt = nil       // Exclude timestamp
 	checksumSnapshot.Checksum = ""      // Exclude checksum itself
 
 	// Clear volatile fields from nested LLMConfig messages
@@ -52,6 +53,13 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	// expired or was issued, flipping every edge to "pending" without any
 	// administrator action. Tokens still travel in the snapshot.
 	checksumSnapshot.AccessTokens = nil
+
+	// The hub adds categories of known blocks by itself while the context ledger
+	// runs. As with the tokens, that must not make edges "pending". An edge gets
+	// them with its next configuration; until then it asks its classifier.
+	if checksumSnapshot.ContextLedger != nil {
+		checksumSnapshot.ContextLedger.KnownFingerprints = nil
+	}
 
 	// Clear volatile fields from nested FilterConfig messages
 	for _, filter := range checksumSnapshot.Filters {

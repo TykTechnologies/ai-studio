@@ -273,12 +273,15 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 	}
 	c := &a.clients
 	// A request just resolved it, or its binding arrived meanwhile.
-	id, bound := a.bindings.Lookup(key.IssuerID, key.TenantID, key.ClientID)
+	b, bound := a.bindings.Lookup(key.IssuerID, key.TenantID, key.ClientID)
 	if bound {
-		if held, err := a.hasApp(id); err != nil {
+		if b.Off {
+			return 0, &clientOffError{b.AppID}
+		}
+		if held, err := a.hasApp(b.AppID); err != nil {
 			return 0, err
 		} else if held {
-			return id, nil
+			return b.AppID, nil
 		}
 	}
 	// Another request's answer, kept meanwhile.
@@ -324,6 +327,9 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 			return 0, err
 		}
 		a.appStored(resp.AppId)
+		if resp.Agent {
+			a.bindings.noteAgentApp(resp.AppId)
+		}
 		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientReadyTTL), tableVersion: tableVersion}, now)
 		log.Info().Uint32("app_id", resp.AppId).Uint32("issuer_id", key.IssuerID).Str("client_id", key.ClientID).
 			Msg("Token auth: the control plane resolved a token client")

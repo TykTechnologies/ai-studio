@@ -81,6 +81,22 @@ type MCPAuthDetails struct {
 	Schemes []MCPAuthScheme `json:"schemes,omitempty"`
 	// PRM is the OAuth 2.1 protected resource metadata when advertised.
 	PRM *MCPProtectedResourceMetadata `json:"prm,omitempty"`
+	// TokenValidation is how the gateway validates an OAuth 2.1 client's
+	// token: a JWT scheme the root security requirement demands together
+	// with the OAuth 2.1 scheme. Nil when the proxy has none, in which case
+	// Tyk accepts no external token.
+	TokenValidation *MCPTokenValidation `json:"token_validation,omitempty"`
+}
+
+// MCPTokenValidation is the JWT validation of an OAuth 2.1 proxy
+// (X-Tyk-JWT), as configured on the proxy.
+type MCPTokenValidation struct {
+	Scheme          string   `json:"scheme"`
+	Issuers         []string `json:"issuers,omitempty"`
+	JWKSURIs        []string `json:"jwks_uris,omitempty"`
+	Audiences       []string `json:"audiences,omitempty"`
+	SigningMethod   string   `json:"signing_method,omitempty"`
+	DefaultPolicies []string `json:"default_policies,omitempty"`
 }
 
 // MCPAuthScheme is one security scheme on the proxy.
@@ -169,6 +185,10 @@ type MCPServer struct {
 	AuthDetailsJSON string `gorm:"column:auth_details;type:text" json:"-"`
 	PrimitivesJSON  string `gorm:"column:primitives;type:text" json:"-"`
 	GatewayTagsJSON string `gorm:"column:gateway_tags;type:text" json:"-"`
+
+	// UpstreamIdentityJSON holds MCPUpstreamIdentity, parsed from the
+	// definition: how the proxy authenticates to the upstream. Secret-free.
+	UpstreamIdentityJSON string `gorm:"column:upstream_identity;type:text" json:"-"`
 
 	// Definition is the last synced OAS document with upstream.authentication
 	// values masked. DefinitionHash is over the unmasked canonical form.
@@ -355,6 +375,7 @@ type MCPServerResponse struct {
 	SourceAPIID        string            `json:"source_api_id,omitempty"`
 	AuthMode           string            `json:"auth_mode"`
 	AuthDetails        MCPAuthDetails    `json:"auth_details"`
+	Governance         MCPGovernance     `json:"governance"`
 	Primitives         []MCPPrimitive    `json:"primitives"`
 	GatewayTags        MCPGatewayTags    `json:"gateway_tags"`
 	DefinitionHash     string            `json:"definition_hash"`
@@ -386,6 +407,9 @@ type MCPServerResponse struct {
 	// WorkspaceID is the Workspace that owns the server (Enterprise
 	// Workspaces); a stored 0 reads as the Default.
 	WorkspaceID uint `json:"workspace_id"`
+	// UpstreamIdentity is how the proxy authenticates to the upstream MCP
+	// server (admin-only, like UpstreamURL; never a credential).
+	UpstreamIdentity *MCPUpstreamIdentity `json:"upstream_identity,omitempty"`
 }
 
 // ToResponse converts the server to its administrator API shape.
@@ -408,6 +432,8 @@ func (m *MCPServer) ToResponse(detail bool) MCPServerResponse {
 		r.ConnectionName = m.Connection.Name
 	}
 	r.GatewayCoverage, r.GatewayPartial = m.GatewayCoverage, m.GatewayPartial
+	r.UpstreamIdentity = m.UpstreamIdentity()
+	r.Governance = MCPGovernanceMode(m)
 	if m.Connection != nil && m.Connection.IsGateway() {
 		ka := m.KeyAccess()
 		r.KeyAccess = &ka

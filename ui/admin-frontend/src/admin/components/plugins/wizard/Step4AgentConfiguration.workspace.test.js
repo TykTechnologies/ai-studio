@@ -39,7 +39,7 @@ const renderStep = (who, props = {}) =>
   );
 
 const openForm = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, Configure Agent' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Yes, Configure Managed Agent' }));
   await screen.findByTestId('agent-fields');
 };
 

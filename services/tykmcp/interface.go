@@ -147,6 +147,9 @@ type AppMCPServerView struct {
 	Brokerable     bool                                 `json:"brokerable"`
 	GrantKind      string                               `json:"grant_kind"`
 	GrantOpen      bool                                 `json:"grant_open"`
+	// Governance says who governs access to the server (studio, idp or
+	// external), from models.MCPGovernanceMode.
+	Governance models.MCPGovernance `json:"governance"`
 }
 
 // AppMCPSummary is the App page's MCP section: the servers the App reaches
@@ -166,6 +169,26 @@ type AppMCPConnectionState struct {
 	CanMint        bool   `json:"can_mint"`
 	Reason         string `json:"reason,omitempty"`
 	CredentialID   string `json:"credential_id,omitempty"`
+	// AggregatorSupported says the connection's gateways run Tyk MCP
+	// aggregators (the probe found mcp_aggregator, Tyk 5.17+).
+	AggregatorSupported bool `json:"aggregator_supported"`
+	// Aggregator is the App's MCP aggregator on the connection, when on.
+	Aggregator *AppAggregatorView `json:"aggregator,omitempty"`
+}
+
+// AppAggregatorView is an App's Tyk MCP aggregator on one connection: one
+// MCP endpoint for the App's servers there. Removals apply immediately (a
+// server or tool the App's key no longer reaches leaves the aggregator);
+// new servers join on the next save.
+type AppAggregatorView struct {
+	ConnectionID uint                         `json:"connection_id"`
+	TykAPIID     string                       `json:"tyk_api_id"`
+	EndpointURL  string                       `json:"endpoint_url"`
+	Members      []models.MCPAggregatorMember `json:"members"`
+	// LeftOut lists the App's servers the aggregator does not include, and why.
+	LeftOut   []SkippedServer `json:"left_out"`
+	Warnings  []string        `json:"warnings,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 // MintInput names the App and connection to mint for.
@@ -375,7 +398,19 @@ type RegisterInput struct {
 	ConsumerAuth         string   `json:"consumer_auth"` // auth_token | oauth21 | keyless
 	AuthorizationServers []string `json:"authorization_servers"`
 	ScopesSupported      []string `json:"scopes_supported"`
-	ConfirmKeyless       bool     `json:"confirm_keyless"`
+	// TokenAudience is the audience an OAuth 2.1 client's token must carry.
+	// Empty means the proxy's endpoint URL, which Studio also publishes as
+	// the protected resource (RFC 9728 resource, RFC 8707). Tyk validates
+	// the token against the authorization servers' JWKS (their RFC 8414
+	// metadata); one that issues opaque tokens is refused.
+	TokenAudience string `json:"token_audience,omitempty"`
+	// JWTPolicyID is an existing Tyk access policy that sessions of
+	// validated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI
+	// Studio creates and owns one that grants only this proxy, and deletes it
+	// with the proxy. Administrators only (the API answers anyone else
+	// 403); never taken from a submission.
+	JWTPolicyID    string `json:"jwt_policy_id,omitempty"`
+	ConfirmKeyless bool   `json:"confirm_keyless"`
 
 	// Deployment target (segmented gateways)
 	GatewayTags          []string `json:"gateway_tags"`
@@ -388,6 +423,90 @@ type RegisterInput struct {
 	PrivacyScore     *int     `json:"privacy_score"`
 	Publish          bool     `json:"publish"`
 	ToolCatalogueIDs []uint   `json:"tool_catalogue_ids"`
+
+	// UpstreamIdentity is how a remote proxy authenticates to its upstream
+	// MCP server. Nil keeps the plain form: a static header when
+	// UpstreamAuthToken is set, else none.
+	UpstreamIdentity *UpstreamIdentityInput `json:"upstream_identity,omitempty"`
+	// ToolOverrides rename or describe a remote server's tools (Tyk 5.17
+	// x-tyk-mcp-server primitives with source.toolName); the connection must
+	// support remote_tool_overrides.
+	ToolOverrides []RemoteToolOverride `json:"tool_overrides,omitempty"`
+
+	// GatewayOverrides is the wizard's "Advanced: x-tyk-api-gateway
+	// overrides": a JSON merge-patch (RFC 7396) applied to the
+	// x-tyk-api-gateway object Studio renders, for settings the wizard does
+	// not model. It may not change what the wizard owns (identity, listen
+	// path, consumer authentication settings, gateway tags, or where
+	// requests go: under upstream only rateLimit, certificatePinning,
+	// mutualTLS, tlsTransport, preserveHostHeader and preserveTrailingSlash
+	// may be set). A Tyk Gateway
+	// validates it in the dry run; a Dashboard validates it on create.
+	GatewayOverrides json.RawMessage `json:"gateway_overrides,omitempty" swaggertype:"object"`
+}
+
+// UpstreamIdentityInput chooses how the proxy authenticates to the
+// upstream: none, static_header (UpstreamAuthHeaderName and
+// UpstreamAuthToken) or token_exchange (TokenExchange; consumer
+// authentication must be oauth21, whose token is the subject token).
+type UpstreamIdentityInput struct {
+	Mode          string              `json:"mode"`
+	TokenExchange *TokenExchangeInput `json:"token_exchange,omitempty"`
+}
+
+// TokenExchangeInput is one token exchange provider
+// (x-tyk-api-gateway ... securitySchemes.<oauth2>.tokenExchange.providers[]).
+// Without Actor the upstream receives a token for the user
+// (impersonation); with Actor, one naming the user and the agent
+// (delegation, Tyk 5.17). GrantType jwt-bearer is RFC 7523 delegation at the
+// identity provider, not Tyk's own upstream jwtBearer assertion.
+//
+// ClientSecret is write-only: sent to the Tyk Dashboard and never stored in
+// AI Studio (a Tyk Gateway connection keeps it in the encrypted desired
+// definition). env://, secrets://, vault:// and consul:// references are
+// passed through for Tyk to resolve.
+type TokenExchangeInput struct {
+	ProviderName     string   `json:"provider_name"`
+	TokenEndpoint    string   `json:"token_endpoint"`
+	Issuers          []string `json:"issuers"`
+	GrantType        string   `json:"grant_type"`         // token-exchange (default) | jwt-bearer
+	ClientAuthMethod string   `json:"client_auth_method"` // client_secret_basic (default) | client_secret_post | private_key_jwt
+	ClientID         string   `json:"client_id"`
+	ClientSecret     string   `json:"client_secret"`
+	CertID           string   `json:"cert_id"` // private_key_jwt
+	Audience         string   `json:"audience"`
+	Scopes           []string `json:"scopes"`
+	Timeout          string   `json:"timeout"`
+	// Actor turns impersonation into delegation (Tyk 5.17,
+	// token_exchange_actor).
+	Actor *ActorTokenInput `json:"actor,omitempty"`
+}
+
+// ActorTokenInput is the RFC 8693 actor token. Source client_credentials:
+// the gateway fetches it (TokenEndpoint, ClientID, ClientSecret, Scopes);
+// header: the caller sends it (HeaderName, default X-Actor-Token; Strip and
+// Required default true); static: a fixed StaticToken (testing only).
+// ClientSecret and StaticToken are write-only, like TokenExchangeInput's.
+type ActorTokenInput struct {
+	Source         string   `json:"source"`
+	ActorTokenType string   `json:"actor_token_type"` // access_token (default) | jwt URN
+	RequireMayAct  bool     `json:"require_may_act"`
+	TokenEndpoint  string   `json:"token_endpoint"`
+	ClientID       string   `json:"client_id"`
+	ClientSecret   string   `json:"client_secret"`
+	Scopes         []string `json:"scopes"`
+	HeaderName     string   `json:"header_name"`
+	Strip          *bool    `json:"strip,omitempty"`
+	Required       *bool    `json:"required,omitempty"`
+	StaticToken    string   `json:"static_token"`
+}
+
+// RemoteToolOverride exposes an upstream tool under a name and description
+// of the administrator's choosing.
+type RemoteToolOverride struct {
+	ToolName    string `json:"tool_name"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // DiscoverToolsInput names a remote MCP server whose tools the registration
@@ -418,16 +537,21 @@ type RegisterPreview struct {
 	Rendered    json.RawMessage `json:"rendered,omitempty"`
 	Warnings    []string        `json:"warnings"`
 	EndpointURL string          `json:"endpoint_url,omitempty"`
-	// DashboardValidated is always false today: Dashboard 5.14 persists dry
-	// runs instead of validating them, so previews are Studio's own render
-	// and checks and the Dashboard validates on create or push.
+	// DashboardValidated is true only on a Tyk Gateway connection, whose
+	// nodes validate dry runs. Dashboard 5.14 persists dry runs instead of
+	// validating them, so a Dashboard preview is Studio's own render and
+	// checks, and the Dashboard validates on create or push.
 	DashboardValidated bool `json:"dashboard_validated"`
 }
 
-// PushInput replaces a server's definition on the Dashboard. Definition is
-// the edited document; masked values ("***") are restored from the live
-// document before sending. ExpectedHash is the hash the editor loaded; a
-// different live hash is a conflict.
+// PushInput changes a server's definition on the Dashboard. Definition is
+// the edited document. The push is read-modify-write: the difference between
+// the definition Studio last loaded and Definition is applied to the live
+// document, so fields Studio does not show or that changed on the Dashboard
+// meanwhile are kept; where both changed a field, the edit wins. Masked
+// values ("***") are restored from the live document before sending.
+// ExpectedHash is the hash the editor loaded; a different live hash is a
+// conflict.
 type PushInput struct {
 	Definition             json.RawMessage `json:"definition"`
 	ExpectedHash           string          `json:"expected_hash"`
@@ -602,6 +726,11 @@ type Service interface {
 	// AppMCPSummary describes, for the portal App page, the servers an App
 	// reaches and (in later milestones) its minted credentials.
 	AppMCPSummary(ctx context.Context, appID uint) (*AppMCPSummary, error)
+	// SetAppAggregator turns the App's Tyk MCP aggregator on a connection
+	// on (create, or re-push with the App's current servers) or off
+	// (remove). The App's keys on the connection are updated to match. The
+	// caller has checked ownership.
+	SetAppAggregator(ctx context.Context, actor Actor, appID, connectionID uint, enabled bool) (*AppAggregatorView, error)
 
 	// Credentials (broker)
 	// MintCredential mints a Tyk key for an App on one connection and

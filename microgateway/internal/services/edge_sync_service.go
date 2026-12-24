@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -127,6 +128,15 @@ func snapshotCutoff(config *pb.ConfigurationSnapshot) time.Time {
 // namespace and the global one.
 const namespaceScope = "(namespace = ? OR namespace = '')"
 
+// readTime is a time the control plane read something at, zero when it did
+// not say.
+func readTime(at *timestamppb.Timestamp) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return at.AsTime()
+}
+
 // calculateBudgetPeriod determines the budget period of an App or LLM from
 // its budget_period (unset or unknown is monthly) and budget_start_date.
 // Monthly without a budget_start_date is the calendar month (1st to last
@@ -186,32 +196,45 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 		return &SyncReport{Skipped: applied.(appliedSnapshot).skipped}, nil
 	}
 	s.recordSyncAttempt()
+	// An edge starting without its control plane applies its stored snapshot
+	// once more (KeepStoredSnapshot).
+	restoring := fingerprinted && s.restoresStored(fingerprint)
 
 	config, left := snapshotguard.Sanitize(raw)
+	config = storeAgentAppsActive(config)
 	skipped := append(append([]string(nil), raw.OmittedEntries...), snapshotguard.Strings(left)...)
 
 	// The configuration and its stored snapshot are one transaction: on a
 	// database with no room left neither is written, the edge keeps the
 	// configuration it had and goes on reporting that one. The outcome is
 	// noted so that the condition is visible (database.NoteWrite).
-	err := s.apply(config, func(tx *gorm.DB) error { return s.storeAppliedSnapshot(tx, raw, skipped) })
+	err := s.apply(config, restoring, func(tx *gorm.DB) error {
+		if restoring {
+			return nil // the row holds it
+		}
+		return s.storeAppliedSnapshot(tx, raw, skipped)
+	})
 	if database.NoteWrite(database.WriteConfiguration, err) != nil {
 		return nil, err
 	}
 	installAgentTracingKey(config.AgentTracingKeys)
+	installSpanUserID(config.SpanUserId)
 	installAgentTracingContent(config.AgentTracingContentPolicy, s.db)
+	installContextLedger(config.ContextLedger)
 	installPromptTemplates(config.PromptTemplates)
 	installGuardrailExceptions(config.GuardrailExceptions)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
-	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
+	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
+	installAgentApps(config.AgentApps, readTime(config.ReadAt), readTime(config.SnapshotTime))
+	installCustomAgentTypes(config.CustomAgentTypes)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
 	}
 	s.recordAppliedConfig(raw, skipped)
-	if fingerprinted {
+	if fingerprinted && !restoring { // the control plane's next one is applied in full
 		appliedSnapshots.Store(key, appliedSnapshot{fingerprint: fingerprint, skipped: skipped})
 	} else {
 		appliedSnapshots.Delete(key)
@@ -222,7 +245,12 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 // apply writes a snapshot that the edge can store in one transaction.
 // beforeCommit runs last in that transaction; its error rolls the whole
 // apply back.
-func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit func(tx *gorm.DB) error) error {
+//
+// restoring: config is the snapshot this database already holds, applied at a
+// start without a control plane. Apps with their grants, OAuth clients and
+// access tokens are also written between snapshots, so the edge's own rows
+// are the newer ones and are kept as they are.
+func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, restoring bool, beforeCommit func(tx *gorm.DB) error) error {
 	// Start transaction for atomic sync
 	tx := s.db.Begin()
 	if tx.Error != nil {
@@ -232,7 +260,13 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 
 	// Apps the edge stored after the snapshot was taken (pull-on-miss) are
 	// not in it; they keep their rows and grants.
-	kept, err := s.appsNewerThan(tx, config.Apps, snapshotCutoff(config))
+	var kept *keptApps
+	var err error
+	if restoring {
+		kept, err = s.storedApps(tx)
+	} else {
+		kept, err = s.appsNewerThan(tx, config.Apps, snapshotCutoff(config))
+	}
 	if err != nil {
 		return fmt.Errorf("failed to read local apps: %w", err)
 	}
@@ -241,7 +275,7 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	// are updated in place instead (steps 2 and 3): analytics and budget rows
 	// reference them, and an App must never be missing while the snapshot
 	// still has it.
-	if err := s.clearExistingData(tx); err != nil {
+	if err := s.clearExistingData(tx, restoring); err != nil {
 		return fmt.Errorf("failed to clear existing data: %w", err)
 	}
 
@@ -251,9 +285,20 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	}
 
 	// 3. Sync Apps with embedded relationships (THE CRITICAL PART)
-	raised, err := s.syncApps(tx, config.Apps, kept.appIDs)
-	if err != nil {
-		return fmt.Errorf("failed to sync Apps: %w", err)
+	agents := make([]uint32, 0, len(config.AgentApps))
+	for _, a := range config.AgentApps {
+		if a != nil {
+			agents = append(agents, a.AppId)
+		}
+	}
+	var raised []budgetRaise
+	if !restoring {
+		if raised, err = s.syncApps(tx, config.Apps, kept.appIDs); err != nil {
+			return fmt.Errorf("failed to sync Apps: %w", err)
+		}
+	}
+	if err := setAgentAppFlags(tx, agents, true); err != nil {
+		return fmt.Errorf("failed to store which Apps are agents: %w", err)
 	}
 
 	// 4. Sync other critical entities
@@ -300,16 +345,18 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	}
 
 	// 8. Sync OAuth Clients (for MCP authentication on edge)
-	if err := s.syncOAuthClients(tx, config.OauthClients); err != nil {
-		return fmt.Errorf("failed to sync OAuthClients: %w", err)
+	if !restoring {
+		if err := s.syncOAuthClients(tx, config.OauthClients); err != nil {
+			return fmt.Errorf("failed to sync OAuthClients: %w", err)
+		}
+
+		// 9. Sync Access Tokens (for MCP authentication on edge)
+		if err := s.syncAccessTokens(tx, config.AccessTokens); err != nil {
+			return fmt.Errorf("failed to sync AccessTokens: %w", err)
+		}
 	}
 
-	// 9. Sync Access Tokens (for MCP authentication on edge)
-	if err := s.syncAccessTokens(tx, config.AccessTokens); err != nil {
-		return fmt.Errorf("failed to sync AccessTokens: %w", err)
-	}
-
-	// 10. Restore the grants of the Apps newer than the snapshot
+	// 10. Restore the grants of the kept Apps
 	if err := kept.restore(tx); err != nil {
 		return fmt.Errorf("failed to restore grants of newer Apps: %w", err)
 	}
@@ -327,6 +374,14 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	// before this commit. Bump again so no request-path cache keeps an entry
 	// that was read from the pre-sync data in between.
 	database.BumpConfigGeneration()
+	// A snapshot taken before a revocation brings the token back.
+	var revoked []string
+	for _, t := range config.AccessTokens {
+		if revokedTokens.has(t.TokenHash) {
+			revoked = append(revoked, t.TokenHash)
+		}
+	}
+	revokedTokens.remove(s.db, revoked)
 	if ledger := edgeBudgetLedger.Load(); ledger != nil {
 		for _, r := range raised {
 			ledger.Reconcile(r.appID, r.start, r.cost)
@@ -346,8 +401,9 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 // and retire (soft-delete) those the snapshot no longer has. The grants of
 // Apps newer than the snapshot are cleared too, and restored at the end of
 // the sync (keptApps.restore), because the tools and routers they point at
-// are re-created in between.
-func (s *EdgeSyncService) clearExistingData(tx *gorm.DB) error {
+// are re-created in between. The OAuth tables are left alone when restoring
+// (apply).
+func (s *EdgeSyncService) clearExistingData(tx *gorm.DB, restoring bool) error {
 	log.Debug().Str("namespace", s.namespace).Msg("Clearing existing configuration data")
 
 	// Clear ALL join tables first (before main tables, so subqueries still work)
@@ -423,11 +479,13 @@ func (s *EdgeSyncService) clearExistingData(tx *gorm.DB) error {
 	}
 
 	// Clear OAuth tables (global, not namespaced)
-	if err := tx.Exec("DELETE FROM oauth_clients").Error; err != nil {
-		return fmt.Errorf("failed to clear oauth_clients: %w", err)
-	}
-	if err := tx.Exec("DELETE FROM access_tokens").Error; err != nil {
-		return fmt.Errorf("failed to clear access_tokens: %w", err)
+	if !restoring {
+		if err := tx.Exec("DELETE FROM oauth_clients").Error; err != nil {
+			return fmt.Errorf("failed to clear oauth_clients: %w", err)
+		}
+		if err := tx.Exec("DELETE FROM access_tokens").Error; err != nil {
+			return fmt.Errorf("failed to clear access_tokens: %w", err)
+		}
 	}
 
 	// Clear Model Router tables (cascade from routers to pools to vendors/mappings)
@@ -500,7 +558,9 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 			VendorWorkspaceID:                  pbLLM.VendorWorkspaceId,
 			TracingContentModeMax:              pbLLM.TracingContentModeMax,
 			TracingPropagationOptOut:           pbLLM.TracingPropagationOptOut,
+			VendorEndUserID:                    pbLLM.VendorEndUserId,
 			AllowInternalHost:                  pbLLM.AllowInternalHost,
+			IdentityRequirements:               database.IdentityRequirementsFromPB(pbLLM.IdentityRequirements),
 		}
 		if pbLLM.ResourceSigningPrevExpiresAt != nil {
 			t := pbLLM.ResourceSigningPrevExpiresAt.AsTime()
@@ -654,6 +714,10 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ProjectArchived: pbApp.ProjectArchived,
 
 			ManagedByProject: pbApp.ManagedByProject,
+
+			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
+			Kind:                    pbApp.Kind,
 		}
 
 		// Handle JSON fields with proper conversion
@@ -681,7 +745,16 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			}
 		}
 
-		if err := upsertByID(tx, app, uint(pbApp.Id), pbApp.IsActive); err != nil {
+		// Without the agent flag, which stays as it is: a snapshot that does
+		// not list an App as an agent may be older than the App's other
+		// sources, or an older control plane's, and the flag may be written
+		// at the same time (storeAgentAppFlags).
+		// An older control plane does not send the kind either.
+		omit := []string{"Agent"}
+		if app.Kind == "" {
+			omit = append(omit, "Kind")
+		}
+		if err := upsertByID(tx.Omit(omit...).Session(&gorm.Session{}), app, uint(pbApp.Id), pbApp.IsActive); err != nil {
 			return nil, fmt.Errorf("failed to insert App %d: %w", pbApp.Id, err)
 		}
 
@@ -790,7 +863,8 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 }
 
 // keptApps are Apps the edge stored after the snapshot was taken (pull-on-miss
-// token validation), so the snapshot cannot have them. They keep their rows;
+// token validation), so the snapshot cannot have them, or every App when the
+// stored snapshot is applied again (storedApps). They keep their rows;
 // their grants are read before the join tables are cleared and restored at
 // the end of the sync.
 type keptApps struct {
@@ -828,19 +902,27 @@ func (s *EdgeSyncService) appsNewerThan(tx *gorm.DB, snapshot []*pb.AppConfig, c
 	}
 	log.Info().Interface("app_ids", k.appIDs).Time("snapshot_time", cutoff).
 		Msg("Keeping Apps created after the configuration snapshot was taken")
+	return k, k.readGrants(tx, k.appIDs)
+}
+
+// storedApps returns the grants of every App in this edge's namespaces.
+func (s *EdgeSyncService) storedApps(tx *gorm.DB) (*keptApps, error) {
+	k := &keptApps{}
+	return k, k.readGrants(tx, tx.Model(&database.App{}).Unscoped().Select("id").Where(namespaceScope, s.namespace))
+}
+
+// readGrants reads the grants of apps, IDs or a query for them.
+func (k *keptApps) readGrants(tx *gorm.DB, apps interface{}) error {
 	for _, dest := range []interface{}{&k.llms, &k.tools, &k.datasources, &k.modelRouters, &k.semanticRouters} {
-		if err := tx.Where("app_id IN ?", k.appIDs).Find(dest).Error; err != nil {
-			return nil, err
+		if err := tx.Where("app_id IN (?)", apps).Find(dest).Error; err != nil {
+			return err
 		}
 	}
-	return k, nil
+	return nil
 }
 
 // restore re-inserts the kept Apps' grants whose targets still exist.
 func (k *keptApps) restore(tx *gorm.DB) error {
-	if len(k.appIDs) == 0 {
-		return nil
-	}
 	if err := restoreGrants(tx, k.llms, func(g database.AppLLM) uint { return g.LLMID }, &database.LLM{}); err != nil {
 		return err
 	}
@@ -861,9 +943,13 @@ func restoreGrants[G any](tx *gorm.DB, grants []G, target func(G) uint, model in
 	if len(grants) == 0 {
 		return nil
 	}
-	ids := make([]uint, 0, len(grants))
+	var ids []uint
+	seen := map[uint]bool{}
 	for _, g := range grants {
-		ids = append(ids, target(g))
+		if id := target(g); !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
 	}
 	var have []uint
 	if err := tx.Model(model).Where("id IN ?", ids).Pluck("id", &have).Error; err != nil {
@@ -882,7 +968,7 @@ func restoreGrants[G any](tx *gorm.DB, grants []G, target func(G) uint, model in
 	if len(rows) == 0 {
 		return nil
 	}
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, credentialBatch).Error
 }
 
 // raiseStoredUsage raises an App's stored usage for the period starting at
@@ -1382,6 +1468,7 @@ func (s *EdgeSyncService) syncDatasources(tx *gorm.DB, datasources []*pb.Datasou
 			Namespace:             pbDS.Namespace,
 			GovernedMetadata:      database.GovernedMetadataJSON(pbDS.GovernedMetadata),
 			TracingContentModeMax: pbDS.TracingContentModeMax,
+			IdentityRequirements:  database.IdentityRequirementsFromPB(pbDS.IdentityRequirements),
 
 			AllowInternalHost:      pbDS.AllowInternalHost,
 			EmbedAllowInternalHost: pbDS.EmbedAllowInternalHost,
@@ -1453,6 +1540,9 @@ func (s *EdgeSyncService) syncAccessTokens(tx *gorm.DB, tokens []*pb.AccessToken
 			AppID:          uint(pbToken.AppId),
 			Scope:          pbToken.Scope,
 			ExpiresAt:      pbToken.ExpiresAt.AsTime(),
+			Grant:          pbToken.Grant,
+			Identity:       pbToken.Identity,
+			SignIn:         signInBindingEdge(pbToken.SignIn),
 		})
 	}
 

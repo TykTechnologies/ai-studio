@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -43,7 +45,7 @@ type heldCall struct {
 type toolCallHold struct {
 	dialect streamDialect
 	calls   []*heldCall
-	byKey   map[string]*heldCall
+	byKey   map[callKey]*heldCall
 	queue   []byte
 	holding bool
 	since   time.Time
@@ -52,13 +54,30 @@ type toolCallHold struct {
 }
 
 func newToolCallHold(d streamDialect) *toolCallHold {
-	return &toolCallHold{dialect: d, byKey: map[string]*heldCall{}}
+	return &toolCallHold{dialect: d, byKey: map[callKey]*heldCall{}}
 }
+
+// callKey names a call within its stream: by an id or index of the vendor's
+// or, when at is set, by an item's position in a Responses output. An id the
+// vendor chose is never taken for a position, whatever it says.
+type callKey struct {
+	name string
+	at   bool
+	// reading is the way of reading the item that gave the call
+	// (responsesCallOps).
+	reading int
+}
+
+// named is the key of a call the vendor names s.
+func named(s string) callKey { return callKey{name: s} }
 
 // callOp is what an event does to a call.
 type callOp struct {
-	key, id, name, args string
-	start, stop         bool
+	id, name, args string
+	key            callKey
+	// alt is a second key of the same call, or empty (responsesKeyed).
+	alt         callKey
+	start, stop bool
 	// whole: args are the call's complete arguments (replacing any).
 	whole bool
 }
@@ -73,7 +92,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	known := ops[:0]
 	starts := false
 	for _, op := range ops {
-		if op.start || h.byKey[op.key] != nil {
+		if op.start || h.call(op) != nil {
 			known = append(known, op)
 			starts = starts || op.start
 		}
@@ -87,10 +106,13 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	}
 	h.queue = append(h.queue, ev.raw...)
 	for _, op := range ops {
-		c := h.byKey[op.key]
+		c := h.call(op)
 		if c == nil || (op.start && !c.open) {
 			c = &heldCall{open: true}
 			h.byKey[op.key] = c
+			if op.alt != (callKey{}) {
+				h.byKey[op.alt] = c
+			}
 			h.calls = append(h.calls, c)
 		}
 		if op.id != "" {
@@ -99,10 +121,15 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		if op.name != "" {
 			c.name = op.name
 		}
-		if op.whole {
+		switch {
+		case op.whole && op.args == "{}" && c.args.Len() > 0:
+			// Completed without arguments: those that came in deltas count.
+		case op.whole:
 			c.args.Reset()
+			fallthrough
+		default:
+			c.args.WriteString(op.args)
 		}
-		c.args.WriteString(op.args)
 		if c.args.Len() > maxHeldCallBytes {
 			h.overflow = "size"
 		}
@@ -121,6 +148,15 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	return nil, h.overflow != "" || !h.anyOpen()
 }
 
+// call is the held call op is about, or nil. An item that has an id is never
+// taken for another at the same position.
+func (h *toolCallHold) call(op callOp) *heldCall {
+	if c := h.byKey[op.key]; c != nil || op.alt == (callKey{}) || op.start {
+		return c
+	}
+	return h.byKey[op.alt]
+}
+
 func (h *toolCallHold) anyOpen() bool {
 	for _, c := range h.calls {
 		if c.open {
@@ -134,7 +170,7 @@ func (h *toolCallHold) anyOpen() bool {
 func (h *toolCallHold) take() ([]byte, []*heldCall, string) {
 	q, calls, overflow := h.queue, h.calls, h.overflow
 	h.queue, h.calls, h.overflow, h.holding = nil, nil, "", false
-	h.byKey = map[string]*heldCall{}
+	h.byKey = map[callKey]*heldCall{}
 	return q, calls, overflow
 }
 
@@ -164,31 +200,22 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 
 	if strings.HasPrefix(typ, "response.") {
 		// OpenAI Responses.
-		var item struct {
-			ID, CallID, Name, Type, Arguments, Input string
-		}
-		_ = json.Unmarshal(m["item"], &item)
-		var it map[string]json.RawMessage
-		_ = json.Unmarshal(m["item"], &it)
-		item.CallID, item.Type = str(it["call_id"]), str(it["type"])
-		isCall := item.Type == "function_call" || item.Type == "custom_tool_call" || item.Type == "mcp_call"
+		at := string(m["output_index"])
 		switch typ {
-		case "response.output_item.added":
-			if isCall {
-				ops = append(ops, callOp{key: item.ID, id: firstNonEmpty(item.CallID, item.ID), name: item.Name, start: true})
-			}
-		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta", "response.mcp_call_arguments.delta":
-			ops = append(ops, callOp{key: str(m["item_id"]), args: str(m["delta"])})
-		case "response.output_item.done":
-			if isCall {
-				args := item.Arguments
-				if item.Type == "custom_tool_call" {
-					args = item.Input
-				}
-				ops = append(ops, callOp{key: item.ID, id: firstNonEmpty(item.CallID, item.ID), name: item.Name, args: args, whole: true, stop: true})
-			}
+		case "response.output_item.added", "response.output_item.done":
+			ops = append(ops, responsesCallOps(ev.data, typ == "response.output_item.done", at)...)
 		case "response.completed", "response.incomplete", "response.failed":
 			return ops, true
+		default:
+			// A call's arguments, whatever its type: function_call_arguments,
+			// custom_tool_call_input, shell_call_command... Those of an item
+			// that is not held are not a held call's (observe).
+			if strings.HasSuffix(typ, ".delta") && strings.Contains(typ, "_call") {
+				op := callOp{args: str(m["delta"])}
+				for r := range segments.Readings {
+					ops = append(ops, responsesKeyed(op, str(m["item_id"]), at, r))
+				}
+			}
 		}
 		return ops, false
 	}
@@ -199,7 +226,7 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 			Index int `json:"index"`
 		}
 		_ = json.Unmarshal([]byte(data), &idx)
-		key := "b" + strconv.Itoa(idx.Index)
+		key := named("b" + strconv.Itoa(idx.Index))
 		switch typ {
 		case "content_block_start":
 			var b struct {
@@ -230,30 +257,11 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		}
 		return ops, false
 	case "google_ai", "vertex":
-		var c struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						FunctionCall *struct {
-							ID   string          `json:"id"`
-							Name string          `json:"name"`
-							Args json.RawMessage `json:"args"`
-						} `json:"functionCall"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-		_ = json.Unmarshal([]byte(data), &c)
-		for ci, cand := range c.Candidates {
-			for pi, p := range cand.Content.Parts {
-				if fc := p.FunctionCall; fc != nil {
-					args := strings.TrimSpace(string(fc.Args))
-					if args == "" {
-						args = "{}"
-					}
-					ops = append(ops, callOp{key: fmt.Sprintf("g%d.%d.%p", ci, pi, fc), id: fc.ID, name: fc.Name, args: args, start: true, whole: true, stop: true})
-				}
-			}
+		// Each event holds whole calls, read as in a whole answer.
+		units, _ := segments.ResponseToolCalls(segments.FormatGoogleAI, ev.data)
+		for i := range units {
+			u := &units[i]
+			ops = append(ops, callOp{key: named(fmt.Sprintf("g%p", u)), id: u.ToolCallID, name: u.ToolName, args: u.Text, start: true, whole: true, stop: true})
 		}
 		return ops, false
 	}
@@ -283,11 +291,11 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		for _, ch := range choices {
 			// A call's first delta carries its id and name.
 			for _, tc := range ch.Delta.ToolCalls {
-				ops = append(ops, callOp{key: fmt.Sprintf("c%d.%d", ch.Index, tc.Index), id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
+				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.%d", ch.Index, tc.Index)), id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
 					start: tc.ID != "" || tc.Function.Name != ""})
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {
-				ops = append(ops, callOp{key: fmt.Sprintf("c%d.fn", ch.Index), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
+				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.fn", ch.Index)), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				closeAll = true
@@ -306,10 +314,50 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		}
 		_ = json.Unmarshal(raw, &msg)
 		for i, tc := range msg.ToolCalls {
-			ops = append(ops, callOp{key: fmt.Sprintf("o%p.%d", &msg, i), name: tc.Function.Name, args: string(tc.Function.Arguments), start: true, whole: true, stop: true})
+			ops = append(ops, callOp{key: named(fmt.Sprintf("o%p.%d", &msg, i)), name: tc.Function.Name, args: string(tc.Function.Arguments), start: true, whole: true, stop: true})
 		}
 	}
 	return ops, false
+}
+
+// responsesKeyed gives op the keys of an output item: its id, its position in
+// the output, at, or both. An item's events name it by either (a shell call's
+// deltas by position).
+func responsesKeyed(op callOp, id, at string, reading int) callOp {
+	op.key = callKey{name: id, reading: reading}
+	if at != "" {
+		op.alt = callKey{name: at, at: true, reading: reading}
+		if id == "" {
+			op.key = op.alt
+		}
+	}
+	return op
+}
+
+// responsesCallOps reads the tool call in the output item an event opens or,
+// when done, completes; none when the item is not a call the guardrails read.
+// A completed item is a whole call, held even when nothing opened it. One that
+// clients read differently, as when it repeats a key, is a call for each way of
+// reading it (segments.ResponsesItemCalls). Each is held as a call of its own,
+// which takes the item's deltas too and ends with the item, also when the
+// completed item does not read that way any more.
+func responsesCallOps(event []byte, done bool, at string) (ops []callOp) {
+	calls := segments.ResponsesItemCalls(event)
+	var read [segments.Readings]bool
+	for _, c := range calls {
+		read[c.Reading] = true
+		op := callOp{id: c.ToolCallID, name: c.ToolName, args: c.Text, start: true, whole: done, stop: done}
+		if !done && op.args == "{}" {
+			op.args = "" // no arguments yet: they follow in deltas or in the completed item
+		}
+		ops = append(ops, responsesKeyed(op, c.ItemID, at, c.Reading))
+	}
+	for r := range read {
+		if done && len(calls) > 0 && !read[r] {
+			ops = append(ops, responsesKeyed(callOp{stop: true}, calls[0].ItemID, at, r))
+		}
+	}
+	return ops
 }
 
 // bedrockCallOps reads a Converse stream event (named by its event type):
@@ -332,7 +380,7 @@ func bedrockCallOps(ev streamEvent) ([]callOp, bool) {
 		} `json:"delta"`
 	}
 	_ = json.Unmarshal(ev.data, &e)
-	key := "b" + strconv.Itoa(e.Index)
+	key := named("b" + strconv.Itoa(e.Index))
 	switch ev.name {
 	case "contentBlockStart":
 		if tu := e.Start.ToolUse; tu != nil {
@@ -396,9 +444,12 @@ func classifyHeldCalls(llm *models.LLM, svc services.ServiceInterface, calls []*
 // unscannedHeldCalls applies the scanning guardrails' tool-call action to
 // calls that could not be scanned, and records it.
 func unscannedHeldCalls(llm *models.LLM, calls []*heldCall, reason string, r *http.Request) (bool, string, error) {
-	var names []string
+	var names, refs []string
 	for _, c := range calls {
 		names = append(names, c.name)
+		if ref := ledgercapture.Installed().ToolRef(c.id); ref != "" {
+			refs = append(refs, ref)
+		}
 	}
 	for _, f := range llm.Filters {
 		if !f.ResponseFilter || !f.IsGuardrail() || !guardrails.ConfigScansToolCalls(f.Config) {
@@ -420,10 +471,13 @@ func unscannedHeldCalls(llm *models.LLM, calls []*heldCall, reason string, r *ht
 			Metadata: map[string]interface{}{
 				"provider": cfg.Provider, "detector": "unscanned", "reason": "held_call_" + reason, "count": len(calls),
 				"action": action, "kinds": []string{guardrails.KindToolCall}, "tool_names": names,
-				scripting.FilterIDKey: f.ID,
+				scripting.FilterIDKey: f.ID, "request_id": filterRequestID(r),
 			},
 		}}}
-		scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", 0, 0, llm.ID, string(llm.Vendor), "")
+		if len(refs) > 0 {
+			out.ComplianceEvents[0].Metadata[models.ComplianceToolRefsKey] = refs
+		}
+		scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 		recordFilterOutcome(r.Context(), f, out)
 		if action == guardrails.ActionBlock {
 			return true, cfg.BlockMessage, nil

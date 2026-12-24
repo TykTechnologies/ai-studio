@@ -99,3 +99,12 @@ func (j JSON) GormValue(ctx context.Context, db *gorm.DB) clause.Expr {
 	data, _ := j.MarshalJSON()
 	return gorm.Expr("?", string(data))
 }
+
+// JSONList is list as a JSON array, NULL when it is empty.
+func JSONList(list []string) JSON {
+	if len(list) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(list)
+	return b
+}

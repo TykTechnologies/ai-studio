@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
@@ -258,7 +259,10 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 		if r := recover(); r != nil {
 			out, err = g.panicked(input, r), nil
 		}
-		g.stampFilterID(out)
+		g.stamp(out, requestIDOf(input))
+		if err != nil || checkFailed(out) {
+			g.noteFailed(input, out)
+		}
 		markOwnerVisible(g.filter.Config, out)
 	}()
 	return g.run(input, svc)
@@ -270,25 +274,65 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 // the filter (for example to soften its verdict for one app).
 const FilterIDKey = "filter_id"
 
-// stampFilterID sets FilterIDKey on every compliance event in out. A filter
-// that was never saved (ID 0, the editor's test run) records no ID.
-func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
-	if out == nil || g.filter.ID == 0 {
+// stamp sets FilterIDKey and the request's id on every compliance event in out.
+// A filter that was never saved (ID 0, the editor's test run) records no
+// filter ID.
+func (g *guardrailRunner) stamp(out *ScriptOutput, requestID string) {
+	if out == nil {
 		return
 	}
 	for i := range out.ComplianceEvents {
 		if out.ComplianceEvents[i].Metadata == nil {
 			out.ComplianceEvents[i].Metadata = map[string]interface{}{}
 		}
-		out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+		if g.filter.ID != 0 {
+			out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+		}
+		if requestID != "" {
+			out.ComplianceEvents[i].Metadata["request_id"] = requestID
+		}
+	}
+}
+
+// checkFailed reports whether out says that a check could not be done.
+func checkFailed(out *ScriptOutput) bool {
+	return out != nil && slices.ContainsFunc(out.ComplianceEvents, func(ev ComplianceEventOutput) bool { return isFailureEvent(ev.EventType) })
+}
+
+func isFailureEvent(eventType string) bool {
+	return eventType == "guardrail.error" || eventType == "guardrail."+unscannedDetector
+}
+
+// noteFailed notes that a check of a stream could not be done, in out too when
+// it leaves text unchecked.
+func (g *guardrailRunner) noteFailed(input *ScriptInput, out *ScriptOutput) {
+	if input.IsChunk && input.Checked.Failed(g.filter.ID, input.CurrentBuffer, input.IsFinal) && out != nil {
+		noteRestUnchecked(out)
+	}
+}
+
+// noteRestUnchecked says, in the events of a stream's last check that could
+// not be done, that the rest of the answer, which the client has, was not
+// checked.
+func noteRestUnchecked(out *ScriptOutput) {
+	for i := range out.ComplianceEvents {
+		ev := &out.ComplianceEvents[i]
+		if !isFailureEvent(ev.EventType) {
+			continue
+		}
+		ev.Description += "; the rest of the answer was not checked"
+		if ev.Metadata == nil {
+			ev.Metadata = map[string]interface{}{}
+		}
+		ev.Metadata["rest_not_checked"] = true
 	}
 }
 
 // recordEvents records out's compliance events through record (a shadow
-// filter's events, which do not travel back in the run's output), stamped with
-// the filter's ID like the events RunScript returns.
-func (g *guardrailRunner) recordEvents(record func(context.Context, string, *ScriptOutput), ctx context.Context, out *ScriptOutput) {
-	g.stampFilterID(out)
+// filter's events, which do not travel back in the run's output), stamped like
+// the events RunScript returns.
+func (g *guardrailRunner) recordEvents(record func(context.Context, string, *ScriptOutput), ctx context.Context, requestID string, out *ScriptOutput) {
+	g.stamp(out, requestID)
 	record(ctx, g.filter.Name, out)
 }
 
@@ -352,6 +396,9 @@ func (g *guardrailRunner) panicked(input *ScriptInput, r any) *ScriptOutput {
 }
 
 func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface) (*ScriptOutput, error) {
+	if input.RestOnly && !input.Checked.Rest(g.filter.ID, input.CurrentBuffer) {
+		return passThrough(input), nil // nothing new
+	}
 	p, err := g.prepare()
 	if errors.Is(err, guardrails.ErrNoProviders) {
 		warnNoProvidersOnce.Do(func() {
@@ -373,19 +420,27 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		if p.cfg.Shadow && input.RecordEvents != nil {
 			// A shadow filter never changes traffic, even when it cannot
 			// run: the failure is recorded and the traffic goes on.
-			g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
+			g.noteFailed(input, failed)
+			g.recordEvents(input.RecordEvents, input.Ctx, requestIDOf(input), &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
 			return passThrough(input), nil
 		}
 		return failed, nil
 	}
 
-	if input.IsChunk && !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
-		return passThrough(input), nil
+	if input.IsChunk {
+		if !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
+			return passThrough(input), nil
+		}
+		input.Checked.Begin(g.filter.ID, input.CurrentBuffer)
 	}
 	if p.cfg.Shadow && input.RecordEvents != nil {
 		return g.shadow(input, p, svc), nil
 	}
-	return g.evaluate(input, p, svc)
+	out, err := g.evaluate(input, p, svc)
+	if input.IsChunk && err == nil && !checkFailed(out) {
+		input.Checked.Done(g.filter.ID, input.CurrentBuffer)
+	}
+	return out, err
 }
 
 // evaluate classifies input with the prepared guardrail and maps the verdict
@@ -759,10 +814,26 @@ func (o *outcome) apply(out *ScriptOutput, input *ScriptInput, sel selection, cf
 		}
 		edits = append(edits, unitEdits...)
 	}
-	edits = append(edits, removalEdits...)
-	body, err := segments.Apply([]byte(input.RawInput), edits)
-	if err != nil {
-		return err
+	body := []byte(input.RawInput)
+	if len(edits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, edits); err != nil {
+			return err
+		}
+		if len(removals) > 0 {
+			// A text may be in an array a removal writes again (a tool that
+			// is not scanned as a definition), so the removals are worked
+			// out on the rewritten body, where every path still holds.
+			if removalEdits, err = segments.RemovalEdits(input.Format, body, removals); err != nil {
+				return err
+			}
+		}
+	}
+	if len(removalEdits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, removalEdits); err != nil {
+			return err
+		}
 	}
 	out.Payload = string(body)
 	return nil
@@ -784,7 +855,7 @@ func unredactableEvent(filterName string, cfg guardrails.Config, segs []guardrai
 	if action == guardrails.ActionBlock {
 		instead, severity = "the request was blocked", "critical"
 	}
-	return ComplianceEventOutput{
+	return withToolRefs(segs, units, ComplianceEventOutput{
 		EventType:   "guardrail.unredactable",
 		Severity:    severity,
 		Description: fmt.Sprintf("guardrail %q (%s): a redaction could not be applied in place (%d); %s", filterName, cfg.Provider, len(units), instead),
@@ -795,7 +866,25 @@ func unredactableEvent(filterName string, cfg guardrails.Config, segs []guardrai
 			"roles":      sortedKeys(roles),
 			"tool_names": sortedKeys(tools),
 		},
+	})
+}
+
+// withToolRefs adds the tool calls that the segments units are of to an event's
+// metadata (models.ComplianceToolRefsKey).
+func withToolRefs(segs []guardrails.Segment, units []int, ev ComplianceEventOutput) ComplianceEventOutput {
+	ledger := capture.Installed()
+	var refs []string
+	seen := map[string]bool{}
+	for _, si := range units {
+		if ref := ledger.ToolRef(segs[si].ToolCallID); ref != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
 	}
+	if n := len(refs); n > 0 {
+		ev.Metadata[models.ComplianceToolRefsKey] = refs[max(n-maxEvidenceToolRefs, 0):]
+	}
+	return ev
 }
 
 // flaggedSegments groups findings by the segment they flag. A finding that
@@ -974,7 +1063,7 @@ func (g *guardrailRunner) unusable(input *ScriptInput, err error) *ScriptOutput 
 		},
 	}}
 	if shadow && input.RecordEvents != nil {
-		g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: out.ComplianceEvents})
+		g.recordEvents(input.RecordEvents, input.Ctx, requestIDOf(input), &ScriptOutput{ComplianceEvents: out.ComplianceEvents})
 		return passThrough(input)
 	}
 	return out
@@ -1064,11 +1153,21 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	// has a segmenter too (for body rewriters), but its guardrails keep
 	// the extractor, which refuses item types it does not know.
 	if input.Format != "" && (segmentedForGuardrails(input.Format) || !anyMessageText(input.Messages)) {
-		format := input.Format
-		if !segmentedForGuardrails(format) {
-			format = "" // no text found by the extractor: read every string, as Generic
+		var units []segments.Unit
+		var err error
+		switch {
+		case segmentedForGuardrails(input.Format):
+			units, err = segments.ReadWith(input.Format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
+		case cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses):
+			// No text found by the extractor, but there may be tools (with
+			// previous_response_id, or an input of additional_tools only):
+			// they are screened as definitions, every other string as
+			// Generic.
+			units, err = segments.GenericResponses([]byte(input.RawInput))
+		default:
+			// No text found by the extractor: read every string.
+			units, err = segments.Generic([]byte(input.RawInput))
 		}
-		units, err := segments.ReadWith(format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
 		switch {
 		case errors.Is(err, segments.ErrDuplicateKey):
 			return selection{refuse: err}
@@ -1144,21 +1243,24 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 			sel.addViewAt(pos, seg, segments.Unit{Segment: seg}, decodedJSON(text))
 		}
 	}
-	if cfg.ScansToolDefinitions() && input.Format == segments.FormatOpenAIResponses {
+	if cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses) {
 		// The Responses extractor lists no tools; they are read from the
-		// body, and a removal is written into it.
-		if units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput)); err == nil {
-			for _, u := range units {
-				pos := len(sel.segments)
-				seg := u.Segment
-				seg.Index = pos
-				sel.segments = append(sel.segments, seg)
-				if sel.definitions == nil {
-					sel.definitions = map[int]segments.Unit{}
-				}
-				sel.definitions[pos] = u
-				sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
+		// body, and a removal is written into it. A body they cannot be
+		// read from is refused, as they would go unscanned.
+		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))
+		if err != nil {
+			return selection{refuse: err}
+		}
+		for _, u := range units {
+			pos := len(sel.segments)
+			seg := u.Segment
+			seg.Index = pos
+			sel.segments = append(sel.segments, seg)
+			if sel.definitions == nil {
+				sel.definitions = map[int]segments.Unit{}
 			}
+			sel.definitions[pos] = u
+			sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
 		}
 	}
 	return sel
@@ -1183,8 +1285,9 @@ func decodedJSON(text string) string {
 // addResponseToolCalls adds the tool calls of a buffered response
 // (input.ResponseBody, in input.ResponseFormat) as tool call segments, each
 // with the goal of the request that produced it (input.RequestBody), and
-// the decoded view of its arguments. A body that cannot be read adds none:
-// its text is screened as before.
+// the decoded view of its arguments. The only error is a body that is not a
+// JSON object. It adds none: its text could not be read either, and the
+// proxy has applied the fail mode to that before the filters run.
 func (sel *selection) addResponseToolCalls(input *ScriptInput, cfg guardrails.Config) {
 	units, err := segments.ResponseToolCalls(input.ResponseFormat, []byte(input.ResponseBody))
 	if err != nil || len(units) == 0 {
@@ -1584,6 +1687,10 @@ type evidenceContext struct {
 // still says how many findings there were.
 const maxEvidenceSegments = 5
 
+// maxEvidenceToolRefs bounds the tool calls an event refers to. An agent sends a
+// flagged result again with every call, after the older ones, so the last are kept.
+const maxEvidenceToolRefs = 100
+
 // excerptChars is the excerpt length the filter's events may carry: 0 unless
 // evidence.excerpt is on, the LLM logs bodies, and a masker is registered.
 func excerptChars(cfg guardrails.Config, input *ScriptInput) int {
@@ -1682,6 +1789,7 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 		action   string
 		refs     []map[string]any
 		seen     map[string]bool
+		toolRefs []string
 		// wheres name where the findings were, for the description: a text
 		// segment by its role, any other by its kind (o4a.3: a tool
 		// definition reaches the provider as system text, but is not the
@@ -1697,6 +1805,7 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 	}
 	groups := map[string]*group{}
 	order := []string{}
+	ledger := capture.Installed()
 	for _, f := range findings {
 		// The request's outcome where the finding names no segment, else
 		// the action applied to the segment it flagged.
@@ -1766,6 +1875,10 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 			if name := safeLabel(seg.ToolName); name != "" {
 				g.tools[name] = true
 			}
+			if ref := ledger.ToolRef(seg.ToolCallID); ref != "" && !g.seen["ref "+ref] {
+				g.seen["ref "+ref] = true
+				g.toolRefs = append(g.toolRefs, ref)
+			}
 		}
 		if actionRank[a] > actionRank[g.action] {
 			g.action = a
@@ -1813,6 +1926,9 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 		}
 		if len(g.refs) > 0 {
 			metadata["segments"] = g.refs
+		}
+		if n := len(g.toolRefs); n > 0 {
+			metadata[models.ComplianceToolRefsKey] = g.toolRefs[max(n-maxEvidenceToolRefs, 0):]
 		}
 		where := sortedKeys(g.wheres)
 		if len(where) == 0 {

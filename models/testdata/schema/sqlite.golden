@@ -10,6 +10,12 @@ TABLE access_tokens
   column `expires_at` datetime NOT NULL
   column `app_id` integer
   column `family_id` varchar(36)
+  column `grant_type` varchar(32) NOT NULL DEFAULT ""
+  column `identity` text NOT NULL DEFAULT ""
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `project_id` integer
+  column `policy_id` varchar(255) NOT NULL DEFAULT ""
+  column `policy_version` varchar(64) NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE INDEX `idx_access_tokens_family_id` ON `access_tokens`(`family_id`)
@@ -44,6 +50,20 @@ TABLE agent_groups
   constraint CONSTRAINT `fk_agent_groups_group` FOREIGN KEY (`group_id`) REFERENCES `groups`(`id`)
   constraint PRIMARY KEY (`agent_config_id`,`group_id`)
   autoindex origin=pk unique=1 (agent_config_id, group_id)
+TABLE agent_policy_assignments
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `agent_type` varchar(64) NOT NULL
+  column `project_id` integer
+  column `pack_id` varchar(255) NOT NULL
+  column `pack_version` varchar(64) NOT NULL
+  column `checksum` varchar(128) NOT NULL DEFAULT ""
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_agent_policy_assignments_agent_type` ON `agent_policy_assignments`(`agent_type`)
+  index CREATE INDEX `idx_agent_policy_assignments_pack_id` ON `agent_policy_assignments`(`pack_id`)
+  index CREATE INDEX `idx_agent_policy_assignments_project_id` ON `agent_policy_assignments`(`project_id`)
+  index CREATE UNIQUE INDEX idx_agent_policy_assignments_default ON agent_policy_assignments (agent_type) WHERE project_id IS NULL
+  index CREATE UNIQUE INDEX idx_agent_policy_assignments_project ON agent_policy_assignments (agent_type, project_id) WHERE project_id IS NOT NULL
 TABLE agent_trace_agents
   column `id` text
   column `session_id` text NOT NULL
@@ -137,6 +157,8 @@ TABLE agent_trace_sessions
   column `team_id` integer
   column `user_id` integer
   column `end_user` text
+  column `on_behalf_of` text
+  column `acting_agent` text
   column `external_id` text
   column `external_source` text
   column `source` text NOT NULL
@@ -205,6 +227,9 @@ TABLE agent_trace_spans
   column `error_message` text
   column `credential_id` text
   column `user_id` integer
+  column `end_user` text
+  column `on_behalf_of` text
+  column `acting_agent` text
   column `resource_type` text
   column `resource_id` text
   column `provider` text
@@ -234,6 +259,7 @@ TABLE agent_trace_spans
   index CREATE INDEX `idx_agent_trace_spans_session_start` ON `agent_trace_spans`(`session_id`,`start_time`)
   index CREATE INDEX `idx_agent_trace_spans_span_id` ON `agent_trace_spans`(`span_id`)
   index CREATE INDEX `idx_agent_trace_spans_trace_start` ON `agent_trace_spans`(`app_id`,`trace_id`,`start_time`)
+  index CREATE INDEX idx_agent_trace_spans_end_user ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''
 TABLE agent_trace_traces
   column `app_id` integer NOT NULL
   column `trace_id` blob
@@ -260,6 +286,23 @@ TABLE agent_trace_traces
   index CREATE INDEX `idx_agent_trace_traces_open` ON `agent_trace_traces`(`app_id`,`session_id`,`turn_index`) WHERE status = 'in_progress' AND source = 'tyk'
   index CREATE INDEX `idx_agent_trace_traces_session_turn` ON `agent_trace_traces`(`session_id`,`turn_index`)
   index CREATE INDEX `idx_agent_trace_traces_trace_id` ON `agent_trace_traces`(`trace_id`)
+TABLE agent_types
+  column `id` varchar(64)
+  column `kind` varchar(32) NOT NULL
+  column `name` varchar(255) NOT NULL
+  column `status` varchar(16) NOT NULL
+  column `min_version` varchar(64) NOT NULL DEFAULT ""
+  column `blocked_versions` text
+  column `detection` text
+  column `first_seen_at` datetime
+  column `last_seen_at` datetime
+  column `last_seen_version` varchar(64) NOT NULL DEFAULT ""
+  column `request_count` integer NOT NULL DEFAULT 0
+  column `created_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+  autoindex origin=pk unique=1 (id)
+  index CREATE INDEX `idx_agent_types_status` ON `agent_types`(`status`)
 TABLE app_datasources
   column `app_id` integer
   column `datasource_id` integer
@@ -344,15 +387,17 @@ TABLE app_token_bindings
   column `created_at` datetime
   column `updated_at` datetime
   column `app_id` integer NOT NULL
-  column `issuer_id` integer NOT NULL
+  column `kind` text NOT NULL DEFAULT "token_client"
+  column `issuer_id` integer NOT NULL DEFAULT 0
   column `tenant_id` text NOT NULL DEFAULT ""
   column `client_id` text NOT NULL
   column `approval_status` text NOT NULL
   column `provisioned_permissions` text
   column `provisioned_template_ids` text
   column `auto_provisioned` numeric NOT NULL
-  index CREATE UNIQUE INDEX `idx_app_token_bindings_app_id` ON `app_token_bindings`(`app_id`)
-  index CREATE UNIQUE INDEX `idx_app_token_bindings_client` ON `app_token_bindings`(`issuer_id`,`tenant_id`,`client_id`)
+  index CREATE INDEX `idx_app_token_bindings_app` ON `app_token_bindings`(`app_id`)
+  index CREATE UNIQUE INDEX `idx_app_token_bindings_kind_value` ON `app_token_bindings`(`kind`,`issuer_id`,`tenant_id`,`client_id`)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_one_client ON app_token_bindings (app_id) WHERE kind = 'token_client'
 TABLE app_tools
   column `tool_id` integer
   column `app_id` integer
@@ -380,6 +425,13 @@ TABLE apps
   column `team_id` integer
   column `project_id` integer
   column `managed_by_project` numeric NOT NULL DEFAULT false
+  column `kind` text NOT NULL DEFAULT "app"
+  column `owner_type` text NOT NULL DEFAULT "user"
+  column `agent_type` text NOT NULL DEFAULT ""
+  column `agent_status` text NOT NULL DEFAULT ""
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `may_assert_subject` numeric NOT NULL DEFAULT false
+  column `assert_subject_pattern` text NOT NULL DEFAULT ""
   column `metadata` text
   column `namespace` text DEFAULT ""
   column `tracing` json
@@ -390,6 +442,7 @@ TABLE apps
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_credential_id` ON `apps`(`credential_id`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
+  index CREATE INDEX `idx_apps_kind` ON `apps`(`kind`)
   index CREATE INDEX `idx_apps_project_id` ON `apps`(`project_id`)
   index CREATE INDEX `idx_apps_team_id` ON `apps`(`team_id`)
   index CREATE INDEX `idx_apps_workspace_id` ON `apps`(`workspace_id`)
@@ -416,6 +469,10 @@ TABLE audit_records
   column `user_name` text
   column `user_agent` text
   column `auth_method` text
+  column `actor_type` text
+  column `on_behalf_of` text
+  column `actor_verification` text
+  column `subject_verification` text
   column `action` text
   column `method` text
   column `url` text
@@ -440,6 +497,8 @@ TABLE audit_records
   index CREATE INDEX `idx_audit_ts` ON `audit_records`(`timestamp`)
   index CREATE INDEX `idx_audit_user_email` ON `audit_records`(`user_email`)
   index CREATE INDEX `idx_audit_user_id` ON `audit_records`(`user_id`)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records (actor_type, timestamp)
+  index CREATE INDEX idx_audit_on_behalf_of_lower_time ON audit_records (lower(on_behalf_of), timestamp)
 TABLE auth_codes
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -456,6 +515,7 @@ TABLE auth_codes
   column `used` numeric DEFAULT false
   column `app_id` integer
   column `family_id` varchar(36)
+  column `project_id` integer
   index CREATE INDEX `idx_auth_codes_deleted_at` ON `auth_codes`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_auth_codes_code` ON `auth_codes`(`code`)
 TABLE branding_assets
@@ -745,6 +805,10 @@ TABLE datasources
   column `active` numeric
   column `namespace` text DEFAULT ""
   column `tracing_content_mode_max` text
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `community_submitted` numeric
   column `submission_id` integer
   column `metadata` json
@@ -758,6 +822,33 @@ TABLE datasources
   index CREATE INDEX `idx_datasources_workspace_id` ON `datasources`(`workspace_id`)
   index CREATE INDEX `idx_ds_user_community` ON `datasources`(`user_id`,`community_submitted`)
   index CREATE UNIQUE INDEX idx_datasources_external_id ON datasources (external_id) WHERE external_id <> '' AND deleted_at IS NULL
+TABLE device_authorizations
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `device_code_hash` varchar(80) NOT NULL
+  column `user_code_hash` varchar(80) NOT NULL
+  column `client_id` varchar(255) NOT NULL
+  column `scope` varchar(255)
+  column `status` varchar(16) NOT NULL DEFAULT "pending"
+  column `interval_seconds` integer NOT NULL
+  column `expires_at` datetime NOT NULL
+  column `last_polled_at` datetime
+  column `user_id` integer
+  column `app_id` integer
+  column `project_id` integer
+  column `created_at` datetime
+  index CREATE INDEX `idx_device_authorizations_expires_at` ON `device_authorizations`(`expires_at`)
+  index CREATE UNIQUE INDEX `idx_device_authorizations_device_code_hash` ON `device_authorizations`(`device_code_hash`)
+  index CREATE UNIQUE INDEX `idx_device_authorizations_user_code_hash` ON `device_authorizations`(`user_code_hash`)
+TABLE dimensions
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `record_kind` varchar(32) NOT NULL
+  column `record_id` integer NOT NULL
+  column `key` varchar(128) NOT NULL
+  column `value` varchar(255) NOT NULL
+  column `provenance` varchar(16) NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_dimensions_key_value` ON `dimensions`(`key`,`value`)
+  index CREATE UNIQUE INDEX `idx_dimensions_record_key` ON `dimensions`(`record_kind`,`record_id`,`key`)
 TABLE edge_analytics_batches
   column `key` text
   column `edge_id` text
@@ -985,6 +1076,16 @@ TABLE guardrail_exceptions
   column `source_event` integer
   index CREATE INDEX `idx_guardrail_exception_app_status` ON `guardrail_exceptions`(`app_id`,`status`)
   index CREATE INDEX `idx_guardrail_exceptions_filter_id` ON `guardrail_exceptions`(`filter_id`)
+TABLE identity_budgets
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `scope` text NOT NULL
+  column `identity_key` text NOT NULL
+  column `amount` real NOT NULL
+  column `budget_period` text NOT NULL DEFAULT ""
+  column `budget_start_date` datetime
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_identity_budgets_scope_key` ON `identity_budgets`(`scope`,`identity_key`)
 TABLE installed_plugin_versions
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1010,6 +1111,277 @@ TABLE kv_pairs
   constraint PRIMARY KEY (`store_key`)
   autoindex origin=pk unique=1 (store_key)
   index CREATE INDEX `idx_kv_pairs_org_id` ON `kv_pairs`(`org_id`)
+TABLE ledger_blocks
+  column `call_id` blob
+  column `part` smallint
+  column `ordinal` integer
+  column `called_at` datetime NOT NULL
+  column `kind` smallint NOT NULL
+  column `role` smallint NOT NULL
+  column `name` varchar(255) NOT NULL DEFAULT ""
+  column `fingerprint` blob NOT NULL
+  column `chain_hash` blob
+  column `tool_ref` blob
+  column `bytes` integer NOT NULL
+  column `tokens` integer NOT NULL
+  column `apportioned` numeric NOT NULL
+  column `category_id` smallint NOT NULL
+  column `source` smallint NOT NULL
+  column `classifier_llm_id` integer
+  column `confidence` real
+  constraint PRIMARY KEY (`call_id`,`part`,`ordinal`,`called_at`)
+  autoindex origin=pk unique=1 (call_id, part, ordinal, called_at)
+  index CREATE INDEX idx_ledger_blocks_called_at ON ledger_blocks (called_at)
+TABLE ledger_calls
+  column `call_id` blob
+  column `called_at` datetime NOT NULL
+  column `request_id` varchar(64) NOT NULL
+  column `edge_id` varchar(255) NOT NULL DEFAULT ""
+  column `edge_namespace` varchar(255)
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `thread_id` varchar(255) NOT NULL DEFAULT ""
+  column `turn_id` varchar(255) NOT NULL DEFAULT ""
+  column `llm_id` integer NOT NULL
+  column `vendor` varchar(64) NOT NULL
+  column `model` varchar(255) NOT NULL
+  column `wire_format` varchar(32) NOT NULL
+  column `fp_version` integer NOT NULL
+  column `key_id` integer NOT NULL
+  column `taxonomy_version_id` integer NOT NULL
+  column `delta` smallint NOT NULL
+  column `parent_call_id` blob
+  column `kept_blocks` integer NOT NULL
+  column `static_call_id` blob NOT NULL
+  column `static_blocks` integer NOT NULL
+  column `message_blocks` integer NOT NULL
+  column `static_set` blob NOT NULL
+  column `static_digest` blob NOT NULL
+  column `static_digest_received` blob
+  column `chain_hash` blob NOT NULL
+  column `chain_hash_received` blob
+  column `settings_digest` blob NOT NULL
+  column `settings_digest_received` blob
+  column `prompt_cache_key` blob
+  column `prompt_cache_key_received` blob
+  column `cache_markers` text
+  column `uncached_tokens` integer NOT NULL
+  column `cache_read_tokens` integer NOT NULL
+  column `cache_write_tokens` integer NOT NULL
+  column `cache_write_1h_tokens` integer NOT NULL
+  column `output_tokens` integer NOT NULL
+  column `reasoning_tokens` integer
+  constraint PRIMARY KEY (`call_id`,`called_at`)
+  autoindex origin=pk unique=1 (call_id, called_at)
+  index CREATE INDEX `idx_ledger_calls_request_id` ON `ledger_calls`(`request_id`)
+  index CREATE INDEX `idx_ledger_calls_session` ON `ledger_calls`(`app_id`,`user_id`,`session_id`,`called_at`)
+  index CREATE INDEX idx_ledger_calls_called_at ON ledger_calls (called_at)
+TABLE ledger_categories
+  column `id` smallint
+  column `key` varchar(128) NOT NULL
+  column `created_at` datetime
+  constraint PRIMARY KEY (`id`)
+  autoindex origin=pk unique=1 (id)
+  index CREATE UNIQUE INDEX `idx_ledger_categories_key` ON `ledger_categories`(`key`)
+TABLE ledger_daily_rollups
+  column `day` date
+  column `user_id` integer
+  column `app_id` integer
+  column `project_id` integer
+  column `team_id` integer
+  column `agent_type` varchar(64)
+  column `llm_id` integer
+  column `model` varchar(255)
+  column `category_id` smallint
+  column `tool` varchar(255)
+  column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`day`,`user_id`,`app_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
+  autoindex origin=pk unique=1 (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+TABLE ledger_fingerprint_categories
+  column `fingerprint_id` integer
+  column `taxonomy_version_id` integer
+  column `category_id` smallint NOT NULL
+  column `source` smallint NOT NULL
+  column `classifier_llm_id` integer
+  column `confidence` real
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`fingerprint_id`,`taxonomy_version_id`)
+  autoindex origin=pk unique=1 (fingerprint_id, taxonomy_version_id)
+TABLE ledger_fingerprints
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `namespace` varchar(255) NOT NULL
+  column `fp_version` integer NOT NULL
+  column `key_id` integer NOT NULL
+  column `fingerprint` blob NOT NULL
+  column `kind` smallint NOT NULL
+  column `name` varchar(255) NOT NULL DEFAULT ""
+  column `bytes` integer NOT NULL
+  column `sessions` integer NOT NULL
+  column `first_seen_at` datetime NOT NULL
+  column `last_seen_at` datetime NOT NULL
+  index CREATE INDEX `idx_ledger_fingerprints_last_seen_at` ON `ledger_fingerprints`(`last_seen_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_fingerprints_hash` ON `ledger_fingerprints`(`namespace`,`fp_version`,`key_id`,`fingerprint`)
+TABLE ledger_insights
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `rule` varchar(64) NOT NULL
+  column `rule_version` integer NOT NULL
+  column `scope_type` varchar(16) NOT NULL
+  column `scope_id` varchar(64) NOT NULL
+  column `dedupe_key` varchar(64) NOT NULL
+  column `app_id` integer
+  column `user_id` integer
+  column `project_id` integer
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `evidence_call_ids` text
+  column `details` text
+  column `wasted_tokens` integer NOT NULL DEFAULT 0
+  column `wasted_cost_nanos` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `first_call_at` datetime NOT NULL
+  column `last_call_at` datetime NOT NULL
+  column `dismissed_at` datetime
+  column `dismissed_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_insights_last_call_at` ON `ledger_insights`(`last_call_at`)
+  index CREATE INDEX `idx_ledger_insights_project` ON `ledger_insights`(`project_id`,`last_call_at`)
+  index CREATE INDEX `idx_ledger_insights_user` ON `ledger_insights`(`user_id`,`last_call_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_insights_finding` ON `ledger_insights`(`rule`,`rule_version`,`scope_type`,`scope_id`,`dedupe_key`)
+TABLE ledger_keys
+  column `id` integer
+  column `secret_encrypted` text NOT NULL
+  column `created_at` datetime NOT NULL
+  constraint PRIMARY KEY (`id`)
+TABLE ledger_roll_requests
+  column `app_id` integer
+  column `user_id` integer
+  column `session_id` varchar(255)
+  column `changes` integer NOT NULL
+  column `queued_at` datetime NOT NULL
+  column `due_at` datetime NOT NULL
+  column `since_day` date NOT NULL
+  constraint PRIMARY KEY (`app_id`,`user_id`,`session_id`)
+  autoindex origin=pk unique=1 (app_id, user_id, session_id)
+  index CREATE INDEX `idx_ledger_roll_requests_due_at` ON `ledger_roll_requests`(`due_at`)
+  index CREATE INDEX `idx_ledger_roll_requests_queued_at` ON `ledger_roll_requests`(`queued_at`)
+TABLE ledger_session_days
+  column `app_id` integer
+  column `user_id` integer
+  column `day` date
+  column `session_id` varchar(255)
+  column `project_id` integer
+  column `team_id` integer
+  column `agent_type` varchar(64)
+  column `llm_id` integer
+  column `model` varchar(255)
+  column `category_id` smallint
+  column `tool` varchar(255)
+  column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  constraint PRIMARY KEY (`app_id`,`user_id`,`day`,`session_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
+  autoindex origin=pk unique=1 (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  index CREATE INDEX `idx_ledger_session_days_day` ON `ledger_session_days`(`day`)
+TABLE ledger_session_rollups
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `work_unit_id` integer
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `project_id` integer
+  column `team_id` integer
+  column `started_at` datetime NOT NULL
+  column `ended_at` datetime NOT NULL
+  column `turns` integer NOT NULL DEFAULT 0
+  column `raw_expired_on` date
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `reasoning_tokens` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `usage` text
+  column `taxonomy_version_id` integer NOT NULL
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_session_rollups_agent_type` ON `ledger_session_rollups`(`agent_type`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_project` ON `ledger_session_rollups`(`project_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_started` ON `ledger_session_rollups`(`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_team` ON `ledger_session_rollups`(`team_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_user` ON `ledger_session_rollups`(`user_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_work_unit_id` ON `ledger_session_rollups`(`work_unit_id`)
+  index CREATE UNIQUE INDEX `idx_ledger_session_rollups_session` ON `ledger_session_rollups`(`app_id`,`user_id`,`session_id`)
+TABLE ledger_settings
+  column `id` integer
+  column `enabled` numeric NOT NULL
+  column `retention_days` integer NOT NULL DEFAULT 7
+  column `taxonomy_version_id` integer NOT NULL DEFAULT 0
+  column `classifier_llm_id` integer
+  column `classifier_sample` real NOT NULL
+  column `session_days_from` date
+  column `archive` text NOT NULL DEFAULT ""
+  column `created_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE ledger_turn_rollups
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `turn_id` varchar(255) NOT NULL
+  column `started_at` datetime NOT NULL
+  column `ended_at` datetime NOT NULL
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `reasoning_tokens` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `usage` text
+  column `taxonomy_version_id` integer NOT NULL
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_turn_rollups_started_at` ON `ledger_turn_rollups`(`started_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_turn_rollups_turn` ON `ledger_turn_rollups`(`app_id`,`user_id`,`session_id`,`turn_id`)
 TABLE licensed_namespaces
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `namespace` text NOT NULL
@@ -1060,6 +1432,25 @@ TABLE llm_chat_records
   column `budget_code` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `decision_questions` integer
   column `decision_refusals` integer
@@ -1068,6 +1459,24 @@ TABLE llm_chat_records
   column `price_multiplier` real
   column `request_id` text
   column `source` text
+  column `streaming` numeric
+  column `ttft_ms` integer
+  column `first_answer_ms` integer
+  column `provider_ttft_ms` integer
+  column `provider_ms` integer
+  column `generation_ms` integer
+  column `overhead_auth_ms` integer
+  column `overhead_filters_ms` integer
+  column `overhead_translate_ms` integer
+  column `overhead_response_ms` integer
+  column `turn_id` text
+  column `parent_session_id` text
+  column `request_class` text
+  column `autonomy` text
+  column `reasoning_tokens` integer
+  column `managed_policy_checksum` text
+  column `agent_type_mismatch` text
+  column `agent_version_flag` text
   index CREATE INDEX `idx_llm_chat_records_app_time` ON `llm_chat_records`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_deleted_at` ON `llm_chat_records`(`deleted_at`)
   index CREATE INDEX `idx_llm_chat_records_kind_time` ON `llm_chat_records`(`request_kind`,`time_stamp`)
@@ -1077,6 +1486,10 @@ TABLE llm_chat_records
   index CREATE INDEX `idx_llm_chat_records_team_time` ON `llm_chat_records`(`team_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)
+  index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL
+  index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''
+  index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
+  index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''
 TABLE llm_filters
   column `llm_id` integer
   column `filter_id` integer
@@ -1166,6 +1579,11 @@ TABLE llms
   column `price_multipliers` json
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
+  column `vendor_end_user_id` numeric NOT NULL DEFAULT false
   column `resource_signing_secret` text
   column `resource_signing_secret_prev` text
   column `resource_signing_prev_expires_at` datetime
@@ -1282,6 +1700,20 @@ TABLE mcp_access_grants
   index CREATE INDEX `idx_mcp_access_grants_revoked_at` ON `mcp_access_grants`(`revoked_at`)
   index CREATE INDEX `idx_mcp_access_grants_user_id` ON `mcp_access_grants`(`user_id`)
   index CREATE UNIQUE INDEX `idx_mcp_grants_open` ON `mcp_access_grants`(`app_id`,`mcp_server_id`) WHERE revoked_at IS NULL
+TABLE mcp_aggregators
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `connection_id` integer NOT NULL
+  column `tyk_api_id` text NOT NULL
+  column `listen_path` text
+  column `tyk_policy_id` text
+  column `members` text
+  column `members_hash` text
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_mcp_aggregators_connection_id` ON `mcp_aggregators`(`connection_id`)
+  index CREATE INDEX `idx_mcp_aggregators_tyk_api_id` ON `mcp_aggregators`(`tyk_api_id`)
+  index CREATE UNIQUE INDEX `idx_mcp_aggregator_app_conn` ON `mcp_aggregators`(`app_id`,`connection_id`)
 TABLE mcp_call_records
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1391,6 +1823,7 @@ TABLE mcp_servers
   column `auth_details` text
   column `primitives` text
   column `gateway_tags` text
+  column `upstream_identity` text
   column `definition` text
   column `definition_hash` text
   column `dashboard_state` text NOT NULL DEFAULT "active"
@@ -1552,6 +1985,7 @@ TABLE native_resources
   column `user_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
+  column `identity` text
   column `project_id` integer
   column `resource_type` text NOT NULL
   column `vendor_resource_id` text NOT NULL
@@ -1591,6 +2025,14 @@ TABLE notifications
   index CREATE INDEX `idx_notifications_deleted_at` ON `notifications`(`deleted_at`)
   index CREATE INDEX `idx_notifications_user_sent` ON `notifications`(`user_id`,`sent_at`)
   index CREATE UNIQUE INDEX `idx_notifications_notification_id` ON `notifications`(`notification_id`)
+TABLE o_auth_client_assertion_jtis
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `client_id` varchar(255) NOT NULL
+  column `jti` varchar(255) NOT NULL
+  column `expires_at` datetime NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_o_auth_client_assertion_jtis_expires_at` ON `o_auth_client_assertion_jtis`(`expires_at`)
+  index CREATE UNIQUE INDEX `idx_oauth_assertion_jti` ON `o_auth_client_assertion_jtis`(`client_id`,`jti`)
 TABLE o_auth_clients
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1604,10 +2046,17 @@ TABLE o_auth_clients
   column `scope` varchar(255)
   column `token_endpoint_auth_method` varchar(32) NOT NULL DEFAULT ""
   column `grant_types` varchar(255) NOT NULL DEFAULT ""
+  column `self_registered` numeric NOT NULL DEFAULT false
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `token_ttl_seconds` integer NOT NULL DEFAULT 0
+  column `default_project_id` integer
+  column `jwks` text NOT NULL DEFAULT ""
+  column `jwks_uri` varchar(2048) NOT NULL DEFAULT ""
   constraint CONSTRAINT `fk_o_auth_clients_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_o_auth_clients_deleted_at` ON `o_auth_clients`(`deleted_at`)
   index CREATE INDEX `idx_o_auth_clients_user_id` ON `o_auth_clients`(`user_id`)
   index CREATE UNIQUE INDEX `idx_o_auth_clients_client_id` ON `o_auth_clients`(`client_id`)
+  index CREATE UNIQUE INDEX idx_o_auth_clients_agent_type ON o_auth_clients (agent_type) WHERE agent_type <> '' AND deleted_at IS NULL
 TABLE object_metadata
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1656,6 +2105,43 @@ TABLE pending_o_auth_requests
   autoindex origin=pk unique=1 (id)
   index CREATE INDEX `idx_pending_o_auth_requests_deleted_at` ON `pending_o_auth_requests`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_pending_o_auth_requests_id` ON `pending_o_auth_requests`(`id`)
+TABLE performance_rollup_hours
+  column `llm_id` integer
+  column `model` text
+  column `hour` datetime
+  column `streaming` numeric
+  column `bucket_version` integer NOT NULL DEFAULT 1
+  column `requests` integer NOT NULL DEFAULT 0
+  column `attempts` integer NOT NULL DEFAULT 0
+  column `provider_errors` integer NOT NULL DEFAULT 0
+  column `rate_limited` integer NOT NULL DEFAULT 0
+  column `timeouts` integer NOT NULL DEFAULT 0
+  column `metrics` text
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`llm_id`,`model`,`hour`,`streaming`)
+  autoindex origin=pk unique=1 (llm_id, model, hour, streaming)
+  index CREATE INDEX `idx_performance_rollup_hours_hour` ON `performance_rollup_hours`(`hour`)
+TABLE performance_rollup_state
+  column `id` integer
+  column `chat_cursor_id` integer NOT NULL DEFAULT 0
+  column `log_cursor_id` integer NOT NULL DEFAULT 0
+  column `backfill_from` datetime
+  column `backfill_done_at` datetime
+  column `timings_recorded_from` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE performance_router_hours
+  column `router_kind` text
+  column `router_id` integer
+  column `llm_id` integer
+  column `model` text
+  column `hour` datetime
+  column `attempts` integer NOT NULL DEFAULT 0
+  column `provider_errors` integer NOT NULL DEFAULT 0
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`router_kind`,`router_id`,`llm_id`,`model`,`hour`)
+  autoindex origin=pk unique=1 (router_kind, router_id, llm_id, model, hour)
+  index CREATE INDEX `idx_performance_router_hours_hour` ON `performance_router_hours`(`hour`)
 TABLE plugin_config_schemas
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1781,6 +2267,44 @@ TABLE plugins
   index CREATE INDEX `idx_plugins_is_active` ON `plugins`(`is_active`)
   index CREATE INDEX `idx_plugins_service_access` ON `plugins`(`service_access_authorized`)
   index CREATE INDEX `idx_plugins_workspace_id` ON `plugins`(`workspace_id`)
+TABLE policy_clients
+  column `family_id` varchar(36)
+  column `user_id` integer NOT NULL
+  column `agent_type` varchar(64) NOT NULL
+  column `project_id` integer
+  column `assigned_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `assigned_version` varchar(64) NOT NULL DEFAULT ""
+  column `assigned_at` datetime NOT NULL
+  column `token_issued_at` datetime NOT NULL
+  column `token_ttl_seconds` integer NOT NULL
+  column `served_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `served_version` varchar(64) NOT NULL DEFAULT ""
+  column `served_via` varchar(32) NOT NULL DEFAULT ""
+  column `served_at` datetime
+  column `reported_etag` varchar(128) NOT NULL DEFAULT ""
+  column `expires_at` datetime NOT NULL
+  constraint PRIMARY KEY (`family_id`)
+  autoindex origin=pk unique=1 (family_id)
+  index CREATE INDEX `idx_policy_clients_expires_at` ON `policy_clients`(`expires_at`)
+  index CREATE INDEX `idx_policy_clients_user_id` ON `policy_clients`(`user_id`)
+TABLE policy_pack_versions
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `pack_id` varchar(255) NOT NULL
+  column `version` varchar(64) NOT NULL
+  column `content` text NOT NULL
+  column `checksum` varchar(128) NOT NULL
+  column `published_by` integer NOT NULL
+  column `published_at` datetime NOT NULL
+  index CREATE UNIQUE INDEX `idx_policy_pack_versions_pack_version` ON `policy_pack_versions`(`pack_id`,`version`)
+TABLE policy_packs
+  column `id` varchar(255)
+  column `name` varchar(255) NOT NULL
+  column `description` text NOT NULL DEFAULT ""
+  column `current_version` varchar(64) NOT NULL DEFAULT ""
+  column `created_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+  autoindex origin=pk unique=1 (id)
 TABLE pool_vendors
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1858,6 +2382,7 @@ TABLE project_invites
 TABLE project_members
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `project_id` integer NOT NULL
+  column `kind` text NOT NULL DEFAULT "user"
   column `user_id` integer NOT NULL
   column `status` text NOT NULL DEFAULT "active"
   column `allocation` real
@@ -1868,8 +2393,10 @@ TABLE project_members
   column `created_at` datetime
   column `updated_at` datetime
   index CREATE INDEX `idx_project_members_app_id` ON `project_members`(`app_id`)
+  index CREATE INDEX `idx_project_members_project_id` ON `project_members`(`project_id`)
   index CREATE INDEX `idx_project_members_user_id` ON `project_members`(`user_id`)
-  index CREATE UNIQUE INDEX `idx_project_members_unique` ON `project_members`(`project_id`,`user_id`)
+  index CREATE UNIQUE INDEX idx_project_members_agent ON project_members (project_id, app_id) WHERE kind = 'agent'
+  index CREATE UNIQUE INDEX idx_project_members_user ON project_members (project_id, user_id) WHERE kind = 'user'
 TABLE project_roles
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `project_id` integer NOT NULL
@@ -1904,6 +2431,8 @@ TABLE projects
   column `budget_start_date` datetime
   column `enforcement` text NOT NULL DEFAULT "alert_only"
   column `default_member_allocation` real
+  column `expected_agent_types` text
+  column `agent_type_mismatch_action` text NOT NULL DEFAULT "flag"
   index CREATE INDEX `idx_projects_deleted_at` ON `projects`(`deleted_at`)
   index CREATE INDEX `idx_projects_status` ON `projects`(`status`)
   index CREATE INDEX `idx_projects_workspace_id` ON `projects`(`workspace_id`)
@@ -1965,6 +2494,25 @@ TABLE proxy_logs
   column `shadow_route` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
@@ -1972,6 +2520,9 @@ TABLE proxy_logs
   column `client_request_id` text
   column `blocked` numeric
   column `block_type` text DEFAULT ""
+  column `requested_model` text
+  column `gateway_refused` numeric
+  column `router_id` integer
   index CREATE INDEX `idx_proxy_logs_app_code_time` ON `proxy_logs`(`app_id`,`response_code`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_app_time` ON `proxy_logs`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_code` ON `proxy_logs`(`response_code`)
@@ -2026,6 +2577,10 @@ TABLE refresh_tokens
   column `expires_at` datetime NOT NULL
   column `used_at` datetime
   column `revoked_at` datetime
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `project_id` integer
+  column `policy_id` varchar(255) NOT NULL DEFAULT ""
+  column `policy_version` varchar(64) NOT NULL DEFAULT ""
   column `created_at` datetime
   index CREATE INDEX `idx_refresh_tokens_app_id` ON `refresh_tokens`(`app_id`)
   index CREATE INDEX `idx_refresh_tokens_family_id` ON `refresh_tokens`(`family_id`)
@@ -2253,6 +2808,19 @@ TABLE spend_rollup_hours
   constraint PRIMARY KEY (`scope_type`,`scope_id`,`hour`,`currency`)
   autoindex origin=pk unique=1 (scope_type, scope_id, hour, currency)
   index CREATE INDEX `idx_spend_rollup_hours_hour` ON `spend_rollup_hours`(`hour`)
+TABLE spiffe_trust_domains
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `name` text NOT NULL
+  column `trust_domain` text NOT NULL
+  column `audiences` text
+  column `bundle_source` text NOT NULL DEFAULT "static"
+  column `static_bundle` text
+  column `bundle_endpoint_url` text
+  column `ca_bundle` text
+  column `enabled` numeric NOT NULL DEFAULT false
+  index CREATE UNIQUE INDEX `idx_spiffe_trust_domains_trust_domain` ON `spiffe_trust_domains`(`trust_domain`)
 TABLE studio_schema
   column `id` integer
   column `version` integer NOT NULL
@@ -2356,6 +2924,35 @@ TABLE tags
   column `deleted_at` datetime
   column `name` text
   index CREATE INDEX `idx_tags_deleted_at` ON `tags`(`deleted_at`)
+TABLE taxonomies
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `slug` varchar(128) NOT NULL
+  column `name` varchar(255) NOT NULL
+  column `description` text NOT NULL DEFAULT ""
+  column `builtin` numeric NOT NULL
+  column `forked_from_version_id` integer
+  column `current_version_id` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_taxonomies_slug` ON `taxonomies`(`slug`)
+TABLE taxonomy_categories
+  column `taxonomy_version_id` integer
+  column `category_id` smallint
+  column `parent_id` smallint
+  column `name` varchar(255) NOT NULL
+  column `description` text NOT NULL DEFAULT ""
+  column `position` integer NOT NULL
+  constraint PRIMARY KEY (`taxonomy_version_id`,`category_id`)
+  autoindex origin=pk unique=1 (taxonomy_version_id, category_id)
+TABLE taxonomy_versions
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `taxonomy_id` integer NOT NULL
+  column `version` integer NOT NULL
+  column `published_at` datetime
+  column `published_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_taxonomy_versions_version` ON `taxonomy_versions`(`taxonomy_id`,`version`)
 TABLE team_app_quotas
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `group_id` integer NOT NULL
@@ -2401,6 +2998,8 @@ TABLE token_auth_template_mappings
   column `template_app_id` integer NOT NULL
   column `description` text
   column `require_approval` numeric
+  column `project_id` integer
+  index CREATE INDEX `idx_token_auth_template_mappings_project_id` ON `token_auth_template_mappings`(`project_id`)
   index CREATE INDEX `idx_token_auth_template_mappings_template_app_id` ON `token_auth_template_mappings`(`template_app_id`)
   index CREATE UNIQUE INDEX `idx_token_auth_template_mappings_permission_tag` ON `token_auth_template_mappings`(`permission_tag`)
 TABLE token_issuers
@@ -2417,10 +3016,19 @@ TABLE token_issuers
   column `client_id_claim` text NOT NULL
   column `subject_claim` text NOT NULL
   column `permissions_claim` text NOT NULL
+  column `adapter` text NOT NULL DEFAULT "generic"
+  column `subject_mode` text NOT NULL DEFAULT "auto"
   column `additional_claims` text
   column `request_headers` text
   column `ca_bundle` text
   column `enabled` numeric NOT NULL
+  column `accept_id_jag` numeric NOT NULL DEFAULT false
+  column `jit_provisioning` numeric NOT NULL DEFAULT false
+  column `email_claim` text NOT NULL DEFAULT ""
+  column `name_claim` text NOT NULL DEFAULT ""
+  column `groups_claim` text NOT NULL DEFAULT ""
+  column `group_mapping` text
+  column `default_group_id` integer
   index CREATE UNIQUE INDEX `idx_token_issuers_slug` ON `token_issuers`(`slug`)
 TABLE tool_call_records
   column `id` integer PRIMARY KEY AUTOINCREMENT
@@ -2431,6 +3039,28 @@ TABLE tool_call_records
   column `name` text
   column `exec_time` integer
   column `time_stamp` datetime
+  column `app_id` integer
+  column `on_behalf_of` text
+  column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
+  column `prior_actors` text
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer
@@ -2677,6 +3307,17 @@ TABLE ui_registry
   constraint CONSTRAINT `fk_ui_registry_plugin` FOREIGN KEY (`plugin_id`) REFERENCES `plugins`(`id`)
   index CREATE INDEX `idx_ui_registry_deleted_at` ON `ui_registry`(`deleted_at`)
   index CREATE INDEX `idx_ui_registry_plugin_id` ON `ui_registry`(`plugin_id`)
+TABLE user_external_identities
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `user_id` integer NOT NULL
+  column `issuer_id` integer NOT NULL
+  column `subject` text NOT NULL
+  column `source` text NOT NULL
+  column `issuer_key` text NOT NULL DEFAULT ""
+  index CREATE INDEX `idx_user_external_identities_user_id` ON `user_external_identities`(`user_id`)
+  index CREATE UNIQUE INDEX `idx_user_external_identities_subject` ON `user_external_identities`(`issuer_id`,`subject`)
 TABLE user_groups
   column `group_id` integer
   column `user_id` integer
@@ -2690,6 +3331,13 @@ TABLE user_notice_dismissals
   column `key` text NOT NULL
   column `dismissed_at` datetime NOT NULL
   index CREATE UNIQUE INDEX `idx_user_notice_dismissals_user_key` ON `user_notice_dismissals`(`user_id`,`key`)
+TABLE user_token_groups
+  column `user_id` integer
+  column `issuer_id` integer NOT NULL
+  column `groups` text NOT NULL
+  column `issued_at` integer NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`user_id`)
 TABLE users
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2830,6 +3478,45 @@ TABLE webhook_targets
   autoindex origin=pk unique=1 (id)
   index CREATE INDEX `idx_webhook_targets_status` ON `webhook_targets`(`status`)
   index CREATE INDEX `idx_webhook_targets_workspace_id` ON `webhook_targets`(`workspace_id`)
+TABLE whatif_results
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `name` varchar(255) NOT NULL
+  column `created_by` integer NOT NULL
+  column `shared` numeric NOT NULL
+  column `project_id` integer
+  column `status` varchar(16) NOT NULL DEFAULT "running"
+  column `error` text NOT NULL DEFAULT ""
+  column `finished_at` datetime
+  column `scope` text NOT NULL
+  column `levers` text NOT NULL
+  column `baseline` text NOT NULL
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `prices` text NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_whatif_results_created_at` ON `whatif_results`(`created_at`)
+  index CREATE INDEX `idx_whatif_results_created_by` ON `whatif_results`(`created_by`)
+  index CREATE INDEX `idx_whatif_results_project_id` ON `whatif_results`(`project_id`)
+TABLE work_units
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `type` varchar(32) NOT NULL
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `external_key` varchar(255) NOT NULL
+  column `parent_id` integer
+  column `binding_source` varchar(16) NOT NULL
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `agent_type_version` varchar(255) NOT NULL DEFAULT ""
+  column `project_id` integer
+  column `started_at` datetime NOT NULL
+  column `ended_at` datetime
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_work_units_agent_type_started` ON `work_units`(`agent_type`,`started_at`)
+  index CREATE INDEX `idx_work_units_parent_id` ON `work_units`(`parent_id`)
+  index CREATE INDEX `idx_work_units_project_started` ON `work_units`(`project_id`,`started_at`)
+  index CREATE INDEX `idx_work_units_type_started` ON `work_units`(`type`,`started_at`)
+  index CREATE INDEX `idx_work_units_user_started` ON `work_units`(`user_id`,`started_at`)
+  index CREATE UNIQUE INDEX `idx_work_units_external` ON `work_units`(`type`,`app_id`,`user_id`,`external_key`)
 TABLE workspaces
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `name` text NOT NULL

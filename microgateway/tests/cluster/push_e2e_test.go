@@ -28,6 +28,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -49,6 +50,11 @@ type studioDB struct {
 	name     string
 	postgres bool
 }
+
+// edgeDBOptions are the options the microgateway gives its own SQLite
+// database. Without _txlock=immediate a transaction that reads before it
+// writes fails at once with "database is locked" while another one writes.
+const edgeDBOptions = "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
 
 func forEachStudioDB(t *testing.T, body func(t *testing.T, sdb studioDB)) {
 	t.Run("sqlite", func(t *testing.T) {
@@ -125,6 +131,9 @@ func startReplica(t *testing.T, sdb studioDB, id string, configure ...func(*stud
 	t.Helper()
 	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", encryptionKey)
 	db := sdb.open(t)
+	// As studio.New does, before anything writes to db: a test's Service
+	// would otherwise register the callbacks while the replica runs.
+	require.NoError(t, coresvc.WatchEntitlementChanges(db))
 	node, err := cluster.StartNode(db, id, "e2e")
 	require.NoError(t, err)
 	cfg := &studiogrpc.Config{AuthToken: authToken, MaxConcurrentStreams: 100, NodeID: id}
@@ -294,7 +303,7 @@ type edgeOptions struct {
 
 func startEdgeWith(t *testing.T, id, namespace string, fwd *forwarder, opts edgeOptions) *edge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 

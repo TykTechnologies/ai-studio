@@ -1,0 +1,109 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "files": {
+        "command": [
+          "/usr/local/bin/files-mcp",
+          "--root",
+          "/srv"
+        ],
+        "type": "local"
+      },
+      "jira": {
+        "type": "remote",
+        "url": "https://jira.example.com/mcp"
+      }
+    }
+  },
+  "model": "tyk/gpt-6-sol",
+  "permissions": [
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "make *"
+    }
+  ],
+  "policies": [
+    {
+      "action": "mcp.use",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "wiki"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "jira"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "files"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "deny",
+      "resource": "bad"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "effect": "deny",
+      "resource": "shell:git push *"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "shell:rm -rf *"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:.env"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:*/.env"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:.ssh/*"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:.ssh"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:*/.ssh/*"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "read:*/.ssh"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "edit:/etc/*"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "edit:/etc"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "jira_delete_*:*"
+    }
+  ]
+}

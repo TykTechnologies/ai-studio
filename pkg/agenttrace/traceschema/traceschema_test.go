@@ -69,3 +69,24 @@ func TestValidateV1(t *testing.T) {
 		})
 	}
 }
+
+// on_behalf_of and acting_agent (TAS-126) are optional on the session and
+// on spans: a version 1 document written before them still validates, one
+// that carries them validates, and they are bounded like end_user.
+func TestValidateV1_IdentityFieldsOptional(t *testing.T) {
+	if err := ValidateV1([]byte(minimal)); err != nil {
+		t.Fatalf("a document without the identity fields: %v", err)
+	}
+	with := strings.Replace(minimal, `"app_id": 7,`, `"app_id": 7, "on_behalf_of": "jane@example.com", "acting_agent": "42",`, 1)
+	with = strings.Replace(with, `"inferred": false,`, `"inferred": false, "on_behalf_of": "jane@example.com", "acting_agent": "42",`, 1)
+	if with == minimal || strings.Count(with, "on_behalf_of") != 2 {
+		t.Fatal("replacement not applied")
+	}
+	if err := ValidateV1([]byte(with)); err != nil {
+		t.Fatalf("a document with the identity fields: %v", err)
+	}
+	long := strings.Replace(with, `"acting_agent": "42",`, `"acting_agent": "`+strings.Repeat("a", 256)+`",`, 1)
+	if err := ValidateV1([]byte(long)); err == nil || !strings.Contains(err.Error(), "acting_agent") {
+		t.Fatalf("an over-long acting_agent is a violation: %v", err)
+	}
+}

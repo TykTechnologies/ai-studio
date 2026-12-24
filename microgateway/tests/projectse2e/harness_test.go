@@ -78,6 +78,9 @@ func startStudio(t *testing.T, db *gorm.DB) *studio {
 	t.Setenv("ALLOW_INTERNAL_NETWORK_ACCESS", "true")
 	coresvc.SetEdgeCredentialHasher(encryptionKey)
 	t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+	// As studio.New does, before anything writes to db: SetEventBus would
+	// otherwise register the callbacks while the control server runs.
+	require.NoError(t, coresvc.WatchEntitlementChanges(db))
 	node, err := cluster.StartNode(db, "studio-1", "e2e")
 	require.NoError(t, err)
 	server, err := studiogrpc.NewControlServer(&studiogrpc.Config{AuthToken: hubAuthToken, MaxConcurrentStreams: 100, NodeID: "studio-1"}, db)
@@ -179,6 +182,7 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 		Security:      config.SecurityConfig{EncryptionKey: encryptionKey, JWTSecret: "projects-e2e-secret"},
 		Analytics:     config.AnalyticsConfig{Enabled: true, BufferSize: 1, FlushInterval: 100 * time.Millisecond},
 		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
+		Gateway:       config.GatewayConfig{NativeReconcileInterval: 200 * time.Millisecond, NativePollInterval: 200 * time.Millisecond},
 		HubSpoke: config.HubSpokeConfig{
 			Mode: "edge", EdgeID: id, ControlEndpoint: controlAddr, ClientToken: hubAuthToken, AllowInsecure: true,
 			ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 300 * time.Millisecond, SyncTimeout: 5 * time.Second,
@@ -192,12 +196,19 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 
 	// Start-up, as cmd/microgateway does it.
 	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "e2e", "e2e")
+	tokenBindings, err := services.NewTokenBindingStore(db)
+	require.NoError(t, err)
+	t.Cleanup(tokenBindings.Close)
+	client.SetTokenBindings(tokenBindings)
 	client.RecordControlContactsIn(db)
 	_, err = client.StartWithLastKnownGood(db)
 	require.NoError(t, err)
 	hub, err := services.NewHubSpokeServiceContainer(db, cfg)
 	require.NoError(t, err)
 	sc := hub.ServiceContainer
+	sc.TokenBindings = tokenBindings
+	sc.TokenClients = client
+	sc.AccessTokens = client
 	syncer := services.NewEdgeSyncService(db, "")
 	var srv *server.Server
 	var srvMu sync.Mutex

@@ -22,11 +22,11 @@ type GoogleAIChatResponse struct {
 		} `json:"safetyRatings"`
 	} `json:"candidates"`
 	UsageMetadata struct {
-		PromptTokenCount        int `json:"promptTokenCount"`
-		CandidatesTokenCount    int `json:"candidatesTokenCount"`
-		TotalTokenCount         int `json:"totalTokenCount"`
-		CachedContentTokenCount int `json:"cachedContentTokenCount"`
-		ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+		PromptTokenCount        int  `json:"promptTokenCount"`
+		CandidatesTokenCount    int  `json:"candidatesTokenCount"`
+		TotalTokenCount         int  `json:"totalTokenCount"`
+		CachedContentTokenCount int  `json:"cachedContentTokenCount"`
+		ThoughtsTokenCount      *int `json:"thoughtsTokenCount"` // nil when not reported
 	} `json:"usageMetadata"`
 	Model        string `json:"model"`
 	ModelVersion string `json:"modelVersion"`
@@ -48,11 +48,11 @@ type GoogleAIStreamChunk struct {
 		} `json:"safetyRatings"`
 	} `json:"candidates"`
 	UsageMetadata struct {
-		PromptTokenCount        int `json:"promptTokenCount"`
-		CandidatesTokenCount    int `json:"candidatesTokenCount"`
-		TotalTokenCount         int `json:"totalTokenCount"`
-		CachedContentTokenCount int `json:"cachedContentTokenCount"`
-		ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+		PromptTokenCount        int  `json:"promptTokenCount"`
+		CandidatesTokenCount    int  `json:"candidatesTokenCount"`
+		TotalTokenCount         int  `json:"totalTokenCount"`
+		CachedContentTokenCount int  `json:"cachedContentTokenCount"`
+		ThoughtsTokenCount      *int `json:"thoughtsTokenCount"` // nil when not reported
 	} `json:"usageMetadata"`
 	ModelVersion string `json:"modelVersion"`
 }
@@ -103,7 +103,7 @@ func (o *GoogleAIChatResponse) GetResponseTokens() int {
 		// INFO: We have to include thoughts tokens as they're priced like response tokens
 		// More details: https://ai.google.dev/gemini-api/docs/thinking#go_5
 		return o.UsageMetadata.CandidatesTokenCount +
-			o.UsageMetadata.ThoughtsTokenCount
+			IntOrZero(o.UsageMetadata.ThoughtsTokenCount)
 	}
 
 	return 0
@@ -140,4 +140,16 @@ func (o *GoogleAIChatResponse) GetCacheWritePromptTokens() int {
 
 func (o *GoogleAIChatResponse) GetCacheReadPromptTokens() int {
 	return o.UsageMetadata.CachedContentTokenCount // All cache tokens are considered read tokens
+}
+
+func (o *GoogleAIChatResponse) GetReasoningTokens() *int {
+	return o.UsageMetadata.ThoughtsTokenCount
+}
+
+// IntOrZero is *n, or 0 for nil.
+func IntOrZero(n *int) int {
+	if n == nil {
+		return 0
+	}
+	return *n
 }

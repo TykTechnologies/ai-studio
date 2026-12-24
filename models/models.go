@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/gosimple/slug"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -35,6 +36,12 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// App identity bindings: drop the indexes of one binding per App
+	// before AutoMigrate creates the new ones (app_binding.go).
+	if err := prepareAppBindingIndexes(db); err != nil {
+		return err
+	}
+
 	if err := db.AutoMigrate(
 		&User{},      //Done
 		&Group{},     //Done
@@ -63,6 +70,16 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
+		&OAuthClientAssertionJTI{},
+		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
+		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
+		// Coding-agent governance (TAS-83)
+		&CatalogAgentType{},  // Agent type catalog
+		&WorkUnit{},          // Agent sessions and turns
+		&Dimension{},         // Open key/value attribution of records
+		&PolicyPack{},        // Managed policies
+		&PolicyPackVersion{}, // Their published versions (immutable)
+		&PolicyClient{},      // Which version each sign-in was served
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
@@ -140,6 +157,7 @@ func InitModels(db *gorm.DB) error {
 		&MCPSyncRun{},          // Discovery sync run log
 		&MCPAccessGrant{},      // Who has access to which MCP server
 		&MCPCredential{},       // Tyk keys minted for Apps (ledger; plaintext never stored)
+		&MCPAggregator{},       // Tyk MCP aggregator proxies, one per App and connection (opt-in)
 		&TykGatewayNode{},       // Nodes of Tyk OSS Gateway connections
 		&TykGatewayDefinition{}, // Desired MCP proxies Studio owns on Tyk OSS Gateways (encrypted)
 		&TykConnectionIngest{},  // Analytics ingest tokens (hash only) and state per connection
@@ -147,6 +165,8 @@ func InitModels(db *gorm.DB) error {
 		// Team budgets (Enterprise; tables exist in CE for team cost reporting)
 		&TeamBudget{},         // Per-team budget, allocation pool and enforcement
 		&TeamBudgetSettings{}, // Global team budget switch
+		// Budgets per signed-in user and per agent type (Enterprise, TAS-121)
+		&IdentityBudget{},
 		// License limits and App quotas (services/entitlements; Enterprise,
 		// tables exist in CE, unused)
 		&LicensedNamespace{},   // Namespaces holding a licensed slot
@@ -167,8 +187,13 @@ func InitModels(db *gorm.DB) error {
 		&TokenIssuer{},
 		&TokenAuthSettings{},
 		&TokenAuthTemplateMapping{},
+		// SPIFFE trust domains (contract R10)
+		&SPIFFETrustDomain{},
 		&AppTokenBinding{},
 		&EndpointTokenAuth{},
+		// Users of verified token subjects (contract R12)
+		&UserExternalIdentity{},
+		&UserTokenGroups{},
 		// Workspaces: the owner of every stamped object (workspace.go)
 		&Workspace{},
 		// Spend anomaly detection (TAS-64, spend_anomaly.go)
@@ -179,6 +204,10 @@ func InitModels(db *gorm.DB) error {
 		&SpendAnomalyOutbox{},
 		&SpendAnomalyMute{},
 		&SpendAnomalySettings{},
+		// LLM performance analytics (TAS-135, performance_rollup.go)
+		&PerformanceRollupHour{},
+		&PerformanceRouterHour{},
+		&PerformanceRollupState{},
 		// Projects (Enterprise; tables exist in CE, unused; project.go)
 		&Project{},
 		&ProjectAsset{},
@@ -187,6 +216,11 @@ func InitModels(db *gorm.DB) error {
 		&ProjectRole{},
 		&ProjectSettings{},
 	); err != nil {
+		return err
+	}
+
+	// The context ledger (Enterprise; tables exist in CE, unused; ledger.go).
+	if err := migrateLedger(db); err != nil {
 		return err
 	}
 
@@ -199,6 +233,37 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 	if err := ensureProjectIndexes(db); err != nil {
+		return err
+	}
+	if err := ensureAppBindingIndexes(db); err != nil {
+		return err
+	}
+	// Sign-in clients (znqr.32): self_registered replaces "no owner". Runs
+	// on every start, so a start interrupted after the column was added
+	// still marks the clients written before it (fail closed).
+	if err := BackfillSelfRegistered(db); err != nil {
+		return err
+	}
+	if err := ensureSignInIndexes(db); err != nil {
+		return err
+	}
+	if err := EnsureAgentTypes(db); err != nil {
+		return err
+	}
+	// Sign-in clients and the context ledger are Enterprise: Community
+	// Edition seeds none.
+	if config.IsEnterprise() {
+		if err := EnsureSignInClients(db); err != nil {
+			return err
+		}
+		if err := EnsureStarterTaxonomy(db); err != nil {
+			return err
+		}
+	}
+
+	// Migration: member Apps written before App kinds are project_member
+	// (runs every start; touches only rows an older build wrote).
+	if err := BackfillAppKinds(db); err != nil {
 		return err
 	}
 

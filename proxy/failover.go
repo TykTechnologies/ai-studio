@@ -17,6 +17,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -375,7 +376,12 @@ func (p *Proxy) parseFailoverMarker(r *http.Request) (failoverMarker, bool) {
 // must list the target. All three are things only the proxy itself can
 // arrange.
 func (p *Proxy) failoverGrantsAccess(r *http.Request, app *models.App, target *models.LLM) bool {
-	if app == nil || target == nil || !p.tokenMatches(r) {
+	return p.failoverGrants(r, appHolder{app}, target)
+}
+
+// failoverGrants is failoverGrantsAccess for any holder of grants.
+func (p *Proxy) failoverGrants(r *http.Request, h grantHolder, target *models.LLM) bool {
+	if target == nil || !p.tokenMatches(r) {
 		return false
 	}
 	origin, ok := p.GetLLM(r.Header.Get(hdrFailoverOrigin))
@@ -384,7 +390,7 @@ func (p *Proxy) failoverGrantsAccess(r *http.Request, app *models.App, target *m
 	}
 	// The origin may itself have been reached through a router the App
 	// holds: a router-chosen primary fails over like a directly granted one.
-	if !p.appAllowedLLM(r, app, origin) {
+	if !p.allowedLLM(r, h, origin) {
 		return false
 	}
 	for _, t := range origin.Failover.Targets {
@@ -411,6 +417,8 @@ func stripLoopbackMarkers(h http.Header) {
 	h.Del(hdrInternalHop)
 	h.Del(hdrInternalSpan)
 	h.Del(hdrInternalDeadline)
+	h.Del(hdrInternalStreamTiming)
+	h.Del(hdrInternalLedger)
 	h.Del(hdrFailoverOrigin)
 	h.Del(hdrFailoverAttempt)
 	h.Del(hdrFailoverToken)
@@ -430,6 +438,8 @@ func stripFailoverHeaders(h http.Header) {
 	stripCompressionHeaders(h)
 	stripPromptTemplateHint(h)
 	stripProjectHeader(h)
+	// The client's X-Tyk-Agent-Type and X-Tyk-Policy (contract 7.1).
+	authidentity.StripDeclaredHeaders(h)
 }
 
 // stripProjectHeader removes X-Tyk-Project, however it is spelled.
@@ -442,9 +452,12 @@ func stripProjectHeader(h http.Header) {
 }
 
 // applyFailoverMarker stamps a ProxyLog with the markers from ctx, if any:
-// the failover rung, and the router that chose the LLM.
+// the failover rung, the router that chose the LLM, and the attempt's
+// requested model and gateway refusal (applyAttemptMarkers). Call it after
+// MarkBlock.
 func applyFailoverMarker(l *models.ProxyLog, ctx context.Context) {
 	applyRouterMarker(l, ctx)
+	applyAttemptMarkers(l, ctx)
 	m, ok := failoverMarkerFromContext(ctx)
 	if !ok || m.Attempt < 1 {
 		return

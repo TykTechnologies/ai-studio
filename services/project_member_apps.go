@@ -1,15 +1,19 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Member Apps (DESIGN D5, section 6): the App a user gets on joining a
@@ -84,6 +88,91 @@ func splitMemberAppAssets(assets []projects.Asset) (memberAppAssets, error) {
 	return out, nil
 }
 
+// withoutChatOnly is the asset set a member App gets: the project's, without
+// its chat-only tools, which no App can hold (projects.Asset.LeftOut says so
+// on the project).
+func withoutChatOnly(db *gorm.DB, set memberAppAssets) (memberAppAssets, error) {
+	chatOnly, err := projects.ChatOnlyTools(db, set.tools)
+	if err != nil {
+		return set, err
+	}
+	tools := make([]uint, 0, len(set.tools))
+	for _, id := range set.tools {
+		if !chatOnly[id] {
+			tools = append(tools, id)
+		}
+	}
+	set.tools = tools
+	return set, nil
+}
+
+// requireLive refuses, with refusal and the asset, a set that holds a deleted
+// one. The projects service leaves the assets that are already deleted out of
+// a new member's set, so there this catches one deleted since it read the
+// set. Plugin resources are the caller's to check.
+func (set memberAppAssets) requireLive(db *gorm.DB, refusal error) error {
+	for _, ref := range []struct {
+		assetType string
+		kind      ExternalKind
+		ids       []uint
+	}{
+		{models.ProjectAssetLLM, ExternalKindLLM, set.llms},
+		{models.ProjectAssetTool, ExternalKindTool, set.tools},
+		{models.ProjectAssetDatasource, ExternalKindDatasource, set.datasources},
+		{models.ProjectAssetMCPServer, "mcp_server", set.mcpServers},
+		{models.ProjectAssetModelRouter, "model_router", set.modelRouters},
+		{models.ProjectAssetSemanticRouter, "semantic_router", set.semanticRouters},
+	} {
+		if err := RequireLiveIDs(db, ref.kind, ref.ids); err != nil {
+			var unknown *ErrUnknownReferences
+			if errors.As(err, &unknown) {
+				return fmt.Errorf("%w: a member App cannot get the project's assets: %s %s no longer exists",
+					refusal, ref.assetType, strings.Join(unknown.Missing, ", "))
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// memberAppRefusal turns the App service's refusal of the project's asset
+// set (an asset that changed since it joined the project) into
+// projects.ErrConflict with the reason, so the caller answers it as a
+// refusal and not as a failure. Any other error is returned as it is.
+func memberAppRefusal(err error) error {
+	if errors.Is(err, ErrResourceNotAppGranted) || errors.Is(err, ERRPrivacyScoreMismatch) ||
+		errors.Is(err, ErrModelRouterNotVisible) || errors.Is(err, ErrSemanticRouterNotVisible) {
+		return fmt.Errorf("%w: a member App cannot get the project's assets: %w", projects.ErrConflict, err)
+	}
+	return err
+}
+
+// memberAppSet is the set one member App gets, refusing (as memberAppRefusal
+// does) a deleted asset, and a plugin resource whose type is gone with its
+// plugin.
+func (s *Service) memberAppSet(assets []projects.Asset) (memberAppAssets, error) {
+	set, err := splitMemberAppAssets(assets)
+	if err != nil {
+		return set, err
+	}
+	if set, err = withoutChatOnly(s.DB, set); err != nil {
+		return set, err
+	}
+	if err := set.requireLive(s.DB, projects.ErrConflict); err != nil {
+		return set, err
+	}
+	for _, pr := range set.plugins {
+		if _, err := s.GetPluginResourceTypeByPluginAndSlug(pr.PluginID, pr.ResourceTypeSlug); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return set, fmt.Errorf("%w: a member App cannot get the project's assets: resource type %q of plugin %d no longer exists",
+					projects.ErrConflict, pr.ResourceTypeSlug, pr.PluginID)
+			}
+			return set, err
+		}
+	}
+	return set, nil
+}
+
 func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOption, error) {
 	period, err := budget.ParsePeriodKind(spec.BudgetPeriod)
 	if err != nil {
@@ -97,17 +186,25 @@ func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOp
 }
 
 func memberAppDescription(spec projects.MemberAppSpec) string {
+	if spec.Agent != nil {
+		return fmt.Sprintf("Managed by project %d: created when the agent was added to the project.", spec.ProjectID)
+	}
 	return fmt.Sprintf("Managed by project %d: created when its owner joined the project.", spec.ProjectID)
 }
 
 // CreateMemberApp creates the member App of spec: in the project's
-// Workspace, with the project's assets, the member's allocation as its
-// budget and the project's period, approved (credential active). License
-// limits apply (GuardAppCreate, never the self-service quota: the project
-// is administrator-made). A failure after the insert removes the App
-// again.
+// Workspace, with the project's assets (withoutChatOnly), the member's
+// allocation as its budget and the project's period, approved (credential
+// active). License limits apply (GuardAppCreate, never the self-service
+// quota: the project is administrator-made). A failure after the insert
+// removes the App again.
 func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
-	set, err := splitMemberAppAssets(spec.Assets)
+	if spec.Agent == nil {
+		if err := s.refuseWithoutAccount(spec.OwnerID); err != nil {
+			return nil, err
+		}
+	}
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +213,14 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 		return nil, err
 	}
 	opts = append(opts, WithAppWorkspace(spec.WorkspaceID), asMemberApp(spec.ProjectID))
+	if spec.Agent != nil {
+		agentType, minAssurance := spec.Agent.AgentType, spec.Agent.MinAssurance
+		opts = append(opts, WithAgent(AgentSpec{AgentType: &agentType, MinAssurance: &minAssurance, OwnedByProject: true}))
+	}
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
-		return nil, err
+		return nil, memberAppRefusal(err)
 	}
 	undo := func(cause error) (*models.App, error) {
 		if derr := s.deleteApp(app.ID, false, true); derr != nil {
@@ -135,7 +236,57 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 	if err := s.activateAppCredential(app.ID, true); err != nil {
 		return undo(err)
 	}
+	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+		return undo(err)
+	}
 	return s.GetAppByID(app.ID)
+}
+
+// refuseMemberKeyWithoutAccount refuses to switch on the key of a member
+// whose account is disabled or deleted. Disabling an account switches its
+// keys off, but a membership that could not be ended then may still be
+// active. An agent's key does not follow its owner's account.
+//
+// It is called before the key is switched on and again afterwards, for an
+// account disabled in between. On Postgres it waits for a transaction that
+// is disabling or deleting the account (both lock its row first): one that
+// starts after this check finds the key and switches it off.
+func (s *Service) refuseMemberKeyWithoutAccount(app *models.App) error {
+	if app.Kind != models.AppKindProjectMember {
+		return nil
+	}
+	return s.refuseWithoutAccount(app.UserID)
+}
+
+// refuseWithoutAccount is refuseMemberKeyWithoutAccount for the member userID.
+func (s *Service) refuseWithoutAccount(userID uint) error {
+	q := s.DB
+	if q.Dialector.Name() == "postgres" {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	var users []models.User
+	if err := q.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
+		Where("id = ?", userID).Limit(1).Find(&users).Error; err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		return fmt.Errorf("%w: the account of user %d no longer exists, so their key stays off: remove them from the project",
+			projects.ErrConflict, userID)
+	}
+	u := users[0]
+	name := u.Name
+	if name == "" {
+		name = u.Email
+	}
+	switch {
+	case u.DeletedAt.Valid:
+		return fmt.Errorf("%w: the account of %s (user %d) is deleted, so their key stays off: remove them from the project",
+			projects.ErrConflict, name, u.ID)
+	case u.Disabled:
+		return fmt.Errorf("%w: the account of %s (user %d) is disabled, so their key stays off: remove them from the project or enable the account",
+			projects.ErrConflict, name, u.ID)
+	}
+	return nil
 }
 
 // SyncMemberApp brings a member App in line with spec (name, owner,
@@ -149,7 +300,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	set, err := splitMemberAppAssets(spec.Assets)
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return err
 	}
@@ -160,7 +311,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	opts = append(opts, asProjectHost())
 	if _, err := s.UpdateAppWithResources(appID, spec.Name, app.Description, spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, app.Metadata, set.plugins, opts...); err != nil {
-		return err
+		return memberAppRefusal(err)
 	}
 	keep := map[uint]bool{}
 	for _, pr := range set.plugins {
@@ -226,8 +377,9 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 }
 
 // SetMemberAppActive turns a member App's credential on (clearing its
-// suspension reason) or off with reason.
-func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool, reason string) error {
+// suspension reason) or off with reason, through resumeAppCredential and
+// suspendAppCredential.
+func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -235,17 +387,112 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	if active {
-		reason = ""
+	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		return models.ErrAgentRevoked
 	}
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", reason).Error; err != nil {
+	agent := app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked
+	if active {
+		// Reactivating: the key first, and the agent status only once the
+		// key is on, so a failed activation leaves the agent suspended
+		// (fail closed: edges resolve bindings by agent status). The key
+		// switch emits the App (system.app.approved): it carries the new
+		// status. resumeAppCredential clears the reason only once the key
+		// is back on, so a refused activation keeps it and can be retried.
+		prevReason := app.Credential.SuspendedReason
+		if agent {
+			app.AgentStatus = models.AgentStatusActive
+		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			return err
+		}
+		if err := s.resumeAppCredential(app, true); err != nil {
+			return err
+		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			// Off again, with the reason it had before.
+			return errors.Join(err, s.suspendAppCredential(app, cmp.Or(prevReason, models.CredentialSuspendedMembershipRemoved), true))
+		}
+		if !agent {
+			return nil
+		}
+		previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusActive)
+		if err != nil {
+			// The key is on but the agent is still suspended: switch the
+			// key back off with its reason, so the two agree again (a gateway
+			// that serves the key without reading the agent status would
+			// otherwise serve a suspended agent). A retry starts over.
+			app.AgentStatus = models.AgentStatusSuspended
+			if rerr := s.suspendAppCredential(app, prevReason, true); rerr != nil {
+				return errors.Join(err, rerr)
+			}
+			return err
+		}
+		s.auditAgentStatus(ctx, appID, previous, models.AgentStatusActive, 0, true)
+		s.agentStatusChanged(appID)
+		return nil
+	}
+	// Suspending: the agent status first (fail closed: token-bound calls
+	// are refused even if the key switch fails), and the edges are told
+	// even if the key switch then fails.
+	if agent {
+		previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusSuspended)
+		if err != nil {
+			return err
+		}
+		// A new member waiting for approval was never in use: the
+		// membership's own pending record says so.
+		if reason != models.CredentialSuspendedPendingApproval {
+			s.auditAgentStatus(ctx, appID, previous, models.AgentStatusSuspended, 0, true)
+		}
+		app.AgentStatus = models.AgentStatusSuspended
+	} else if app.IsAgent() {
+		// A revoked agent's key keeps its final reason.
+		reason = models.CredentialSuspendedMembershipRemoved
+	}
+	err = s.suspendAppCredential(app, reason, true)
+	if agent {
+		s.agentStatusChanged(appID)
+	}
+	return err
+}
+
+// RevokeMemberAgent revokes an agent member's App (agent_status revoked,
+// final) and switches its credential off (membership_removed).
+func (s *Service) RevokeMemberAgent(ctx context.Context, appID uint) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
 		return err
 	}
-	if active {
-		return s.activateAppCredential(appID, true)
+	if !app.ManagedByProject || !app.IsAgent() {
+		return fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
 	}
-	return s.deactivateAppCredential(appID, true)
+	previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusRevoked)
+	if err != nil {
+		return err
+	}
+	s.auditAgentStatus(ctx, appID, previous, models.AgentStatusRevoked, 0, true)
+	// The key switch emits the App: it carries the new status.
+	app.AgentStatus = models.AgentStatusRevoked
+	err = s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true)
+	// The revocation is stored even if the key switch failed: the edges
+	// are told either way.
+	s.agentStatusChanged(appID)
+	return err
+}
+
+// agentStatusChanged emits system.app.updated after an agent member App's
+// agent_status changed, as SetAgentStatus does: the snapshot's agent
+// registry is recomputed on it, so edges see the new status (and are
+// marked pending) at once.
+func (s *Service) agentStatusChanged(appID uint) {
+	if s.SystemEvents == nil {
+		return
+	}
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return
+	}
+	s.SystemEvents.EmitAppUpdated(app, app.ID, 0)
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old

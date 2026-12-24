@@ -211,6 +211,12 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 		in := snapshot
 		in.Ctx = ctx
 		out, err := g.evaluateRecovered(&in, p, svc)
+		switch {
+		case err != nil || checkFailed(out):
+			g.noteFailed(&in, out)
+		case in.IsChunk:
+			in.Checked.Done(g.filter.ID, in.CurrentBuffer)
+		}
 		if err != nil {
 			slog.Warn("shadow guardrail evaluation failed", "filter_name", g.filter.Name, "error_class", guardrails.ErrorClass(err))
 			return
@@ -222,12 +228,14 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 				}
 				out.ComplianceEvents[i].Metadata["shadow"] = true
 			}
-			g.recordEvents(record, ctx, out)
+			g.recordEvents(record, ctx, requestIDOf(&in), out)
 		}
 	}
 	if reason := currentShadowPool().enqueue(job); reason != "" {
 		metrics.RecordGuardrailShadowDropped(parent, cfg.Provider, reason)
-		g.recordEvents(record, detached, &ScriptOutput{ComplianceEvents: []ComplianceEventOutput{shadowDroppedEvent(g.filter.Name, cfg, input, reason)}})
+		dropped := &ScriptOutput{ComplianceEvents: []ComplianceEventOutput{shadowDroppedEvent(g.filter.Name, cfg, input, reason)}}
+		g.noteFailed(input, dropped)
+		g.recordEvents(record, detached, requestIDOf(input), dropped)
 	}
 	return passThrough(input)
 }

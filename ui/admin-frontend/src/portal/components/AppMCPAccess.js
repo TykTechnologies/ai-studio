@@ -20,6 +20,8 @@ import KeyIcon from "@mui/icons-material/VpnKey";
 import pubClient from "../../admin/utils/pubClient";
 import { MCP_AUTH_LABELS } from "../utils/catalog";
 import { mcpClientConfig, mcpServerEntry } from "./connect/mcpConfig";
+import AppMCPAggregator from "./AppMCPAggregator";
+import MCPGovernanceChip from "../../admin/components/mcp/MCPGovernanceChip";
 
 const STATUS_LABELS = {
   minting: "Minting",
@@ -123,7 +125,10 @@ const ServerInstructions = ({ server }) => {
   const auth = MCP_AUTH_LABELS[server.auth_mode] || server.auth_mode;
   return (
     <Box sx={{ mb: 1 }} data-testid={`mcp-access-server-${server.id}`}>
-      <Typography variant="subtitle2">{server.name}</Typography>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Typography variant="subtitle2">{server.name}</Typography>
+        <MCPGovernanceChip governance={server.governance} />
+      </Box>
       <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
         {server.endpoint_url || "The gateway URL has not been configured for this server yet."}
       </Typography>
@@ -196,6 +201,15 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
       setMinted(res.data);
     });
   const revoke = (credential) => run(() => pubClient.post(`/common/apps/${appId}/mcp/credentials/${credential.id}/revoke`, {}));
+  // Returns the saved aggregator (with the servers it left out) or null.
+  const setAggregator = async (connectionId, enabled) => {
+    let saved = null;
+    await run(async () => {
+      const res = await pubClient.put(`/common/apps/${appId}/mcp/aggregators/${connectionId}`, { enabled });
+      saved = res.status === 204 ? null : res.data;
+    });
+    return saved;
+  };
 
   if (!summary && !error) {
     return (
@@ -266,6 +280,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
                   )}
                 </Box>
               )}
+              {conn && <AppMCPAggregator conn={conn} busy={busy} onSet={setAggregator} />}
             </CardContent>
           </Card>
         );

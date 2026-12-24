@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
@@ -89,6 +90,7 @@ func (f *fakeResolver) Models(ref RouterRef) []string {
 type routerHarness struct {
 	t                *testing.T
 	db               *gorm.DB
+	recorder         analytics.AnalyticsHandler
 	proxy            *Proxy
 	port             int
 	apiKey           string
@@ -109,6 +111,8 @@ type routerHarnessOpts struct {
 	mutate      func(h *routerHarness)
 	// authHooks are set on the proxy before it serves.
 	authHooks *AuthHooks
+	// config changes the proxy's configuration before it is built.
+	config func(*Config)
 	// semantic makes "smart" a Semantic Router: "auto" classifies to the big
 	// route (score 0.87, shadow route "fast").
 	semantic bool
@@ -118,7 +122,7 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	t.Helper()
 	db, recorder := setupParallelTest(t)
 
-	h := &routerHarness{t: t, db: db}
+	h := &routerHarness{t: t, db: db, recorder: recorder}
 	h.fastV = newFakeVendor(t, serveOpenAIText("fast answer"))
 	h.bigV = newFakeVendor(t, serveOpenAIText("big answer"))
 	h.spareV = newFakeVendor(t, serveOpenAIText("spare answer"))
@@ -181,7 +185,11 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	h.port = ln.Addr().(*net.TCPAddr).Port
-	h.proxy = NewProxy(h.service, &Config{Port: h.port}, budgetSvc)
+	cfg := &Config{Port: h.port}
+	if o.config != nil {
+		o.config(cfg)
+	}
+	h.proxy = NewProxy(h.service, cfg, budgetSvc)
 	if !o.noResolver {
 		h.proxy.SetRouteResolver(h.resolver)
 	}
@@ -191,7 +199,7 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	require.NoError(t, h.proxy.loadResources())
 	srv := &http.Server{Handler: serveWithRecorder(h.proxy.createHandler(), recorder)}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

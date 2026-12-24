@@ -65,6 +65,14 @@ func (u *nativeUsage) add(x nativeapi.Usage) {
 	t.usage.OutputTokens += x.OutputTokens
 	t.usage.CacheCreationInputTokens += x.CacheCreationInputTokens
 	t.usage.CacheReadInputTokens += x.CacheReadInputTokens
+	// Results that do not report reasoning add nothing; the total stays nil
+	// only when none did.
+	if n := models.ReasoningTokens(x); n != nil {
+		if t.usage.ReasoningTokens != nil {
+			*n += *t.usage.ReasoningTokens
+		}
+		t.usage.ReasoningTokens = n
+	}
 	t.requests++
 }
 
@@ -142,6 +150,11 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 		// the usage at zero cost.
 		rec := buildChatRecordFor(p.gatewayService, llm, app, t.usage, row.RequestedModelFor(t.usage.Model), ts)
 		rec.OnBehalfOf, rec.ActingAgent = row.OnBehalfOf, row.ActingAgent
+		if row.Identity != nil {
+			rec.AnalyticsIdentity = *row.Identity
+			// A Microgateway sends the context to the hub, not the fields.
+			rec.Identity = row.Identity.Context(row.OnBehalfOf, row.ActingAgent, app.ID)
+		}
 		// Charged to the creating request's project, not to whatever the
 		// App is pinned to now (the analytics writer adds its budget code).
 		rec.ProjectID = copyUintPtr(row.ProjectID)
@@ -166,6 +179,7 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			ProjectID:    copyUintPtr(row.ProjectID),
 			RequestID:    settleID,
 		}
+		l.AnalyticsIdentity, l.Identity = rec.AnalyticsIdentity, rec.Identity
 		rec.RequestID = settleID
 		l.MarkBlock() // before the body is dropped
 		if llm.DontLogBodies {

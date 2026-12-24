@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
@@ -17,7 +16,7 @@ import (
 // same row, or the preview says "never pushed" while the edge reads Synced.
 
 func TestPendingChanges_DefaultNamespaceSpellingsShareOneRow(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 	push := time.Now().Add(-time.Hour)
 
@@ -47,7 +46,7 @@ func TestPendingChanges_DefaultNamespaceSpellingsShareOneRow(t *testing.T) {
 // A push for an edge that registered with EDGE_NAMESPACE unset (stored as
 // "default", or "" on a legacy row) is what the "default" preview reports.
 func TestPendingChanges_EdgeReloadStampsThePreview(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	edgeService := services.NewEdgeService(db)
 	nsService := services.NewNamespaceService(db, edgeService)
 	nsService.SetPushes(pushes.New(db, "test-node", nil, pushes.Options{}))
@@ -88,7 +87,7 @@ func TestPendingChanges_EdgeReloadStampsThePreview(t *testing.T) {
 // The ack counts whether or not the edge is connected, and after a change
 // has moved the namespace to a new checksum (L7).
 func TestPendingChanges_EdgeAckBaselineWhenNoPushRecorded(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 
 	ack := time.Now().Add(-time.Hour)

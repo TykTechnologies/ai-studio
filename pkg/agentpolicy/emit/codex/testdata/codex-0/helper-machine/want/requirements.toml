@@ -1,0 +1,12 @@
+allowed_model_providers = ['tyk']
+model_provider = 'tyk'
+
+[model_providers]
+[model_providers.tyk]
+base_url = 'https://gw.example.com/llm/v1'
+name = 'Tyk AI Studio'
+wire_api = 'responses'
+
+[model_providers.tyk.auth]
+args = ['token', '--agent', 'codex', '--studio', 'https://studio.example.com']
+command = 'tyk-ai'

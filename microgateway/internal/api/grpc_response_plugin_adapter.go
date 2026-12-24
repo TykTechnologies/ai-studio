@@ -7,6 +7,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pluginlimits"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -266,6 +267,7 @@ func convertPluginContextToPB(ctx *proxy.PluginContext) *pb.PluginContext {
 		UserId:    uint32(ctx.UserID),
 		Metadata:  ctx.Metadata,
 		TraceContext: make(map[string]string), // Not implemented yet
+		Identity:     authidentitypb.ToProto(ctx.Identity),
 	}
 }
 

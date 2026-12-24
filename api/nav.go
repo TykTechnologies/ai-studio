@@ -61,6 +61,12 @@ type navInputs struct {
 	// globally, as its API needs (a Workspace grant or a project role does
 	// not open it).
 	projectSettings bool
+	// agentTypeBudgetsOnly: the user may read the budgets of agent types but
+	// not those of users; the page needs one of the two.
+	agentTypeBudgetsOnly bool
+	// readsUsers: the user may read users. The policy status names them, so
+	// it needs this besides the right to read policy packs.
+	readsUsers bool
 }
 
 func when(cond bool, items ...NavItem) []NavItem {
@@ -90,6 +96,10 @@ func page(id, text, path string, perm authz.Permission) NavItem {
 func adminNav(in navInputs) []NavItem {
 	f := in.features
 	r := authz.Read
+	identityBudgets := r("users")
+	if in.agentTypeBudgetsOnly {
+		identityBudgets = r("agent-types")
+	}
 	out := []NavItem{
 		{ID: "overview", Text: "Overview", Icon: "house", Path: "/admin", Exact: true},
 		{ID: "dashboard", Text: "Analytics", Icon: "monitor-waveform", Path: "/admin/dash", Permission: string(r("analytics"))},
@@ -102,6 +112,8 @@ func adminNav(in navInputs) []NavItem {
 			[]NavItem{page("users", "Users", "/admin/users", r("users"))},
 			when(f("feature_groups") && (!f("feature_gateway") || f("feature_portal") || f("feature_chat")),
 				page("groups", "Teams", "/admin/groups", r("groups"))),
+			// Budgets per signed-in user and per agent type (TAS-121).
+			when(in.enterprise, page("identity-budgets", "Identity budgets", "/admin/identity-budgets", identityBudgets)),
 			when(f("feature_rbac"), page("roles", "Roles", "/admin/roles", r("roles"))),
 			when(f("feature_rbac"), page("workspaces", "Workspaces", "/admin/workspaces", r("workspaces"))),
 			// Projects (Enterprise): shown in every edition, so the
@@ -126,6 +138,18 @@ func adminNav(in navInputs) []NavItem {
 	// being governed: what agents did with them.
 	out = append(out, when(f("feature_agent_tracing"), NavItem{ID: "agent-sessions", Text: "Agent sessions",
 		Icon: "account-tree", Path: "/admin/agent-sessions", Permission: string(r("traces"))})...)
+	// Coding agents (TAS-83), in both editions: their sessions come from the
+	// chat records, not from Agent Call Tracing.
+	out = append(out, group("coding-agents", "Coding agents", "terminal", []NavItem{
+		page("coding-sessions", "Coding sessions", "/admin/coding-sessions", r("analytics")),
+		page("agent-types", "Agent types", "/admin/agent-types", r("agent-types")),
+		page("agent-policies", "Agent policies", "/admin/agent-policies", r("policy-packs")),
+	},
+		// Which policy version each sign-in was served (TAS-102).
+		when(in.enterprise && in.readsUsers, page("policy-status", "Policy status", "/admin/policy-status", r("policy-packs"))),
+		// From the context ledger, which only the Enterprise Edition has.
+		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
+	))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true
 	out = append(out,
@@ -149,13 +173,17 @@ func adminNav(in navInputs) []NavItem {
 	// under "Apps & credentials" in gateway-only mode (no portal, no chat).
 	if f("feature_gateway") && !f("feature_portal") && !f("feature_chat") {
 		out = append(out, group("apps-credentials", "Apps & credentials", "grid-2-plus",
-			[]NavItem{page("apps", "Apps", "/admin/apps", r("apps"))}))
+			[]NavItem{
+				page("apps", "Apps", "/admin/apps", r("apps")),
+				page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
+			}))
 	}
 	if f("feature_portal") {
 		out = append(out,
 			group("ai-portal", "Portal administration", "display",
 				[]NavItem{
 					page("portal-apps", "Apps", "/admin/apps", r("apps")),
+					page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
 					page("edge-gateways", "Edge Gateways", "/admin/edge-gateways", r("edges")),
 				},
 				when(f("feature_tyk_mcp"), page("mcp-credentials", "MCP credentials", "/admin/mcp-credentials", r("mcp-credentials"))),
@@ -195,6 +223,12 @@ func adminNav(in navInputs) []NavItem {
 			// Token issuers, validation and auto-provisioning (TAS-51,
 			// Enterprise); its API is for full administrators.
 			when(in.enterprise, page("token-authentication", "Token authentication", "/admin/token-authentication", authz.FullAdmin)),
+			// Coding agent sign-in clients and their policy packs (znqr.32,
+			// Enterprise); its API is for full administrators.
+			when(in.enterprise, page("sign-in-clients", "Coding agent sign-in", "/admin/sign-in-clients", authz.FullAdmin)),
+			// The context ledger's switch and retention (TAS-103,
+			// Enterprise); its API is for full administrators.
+			when(in.enterprise, page("context-ledger", "Context ledger", "/admin/context-ledger", authz.FullAdmin)),
 			// Personal keys and require project (projects, Enterprise); the
 			// entry carries no permission since the anywhere rule would let
 			// Workspace grants through.
@@ -206,7 +240,7 @@ func adminNav(in navInputs) []NavItem {
 	if f("feature_chat") {
 		out = append(out, group("chat", "Chat administration", "message-lines", []NavItem{
 			page("chats", "Chats", "/admin/chats", r("chats")),
-			page("agents", "Agents", "/admin/agents", r("agents")),
+			page("agents", "Managed Agents", "/admin/agents", r("agents")),
 			page("llm-settings", "Model call settings", "/admin/llm-settings", r("llm-settings")),
 		}))
 	}
@@ -338,6 +372,9 @@ func portalNav(in portalNavInputs) []NavItem {
 	out := []NavItem{
 		{ID: "dashboard", Text: "Overview", Icon: "house", Path: "/portal/dashboard"},
 		{ID: "my-apps", Text: "Apps", Icon: "grid-2-plus", Path: "/portal/apps"},
+		// The user's agents and their projects' agents (znqr.69); standalone
+		// agent Apps exist in every edition.
+		{ID: "my-agents", Text: "Agents", Icon: "shield-keyhole", Path: "/portal/agents"},
 	}
 	out = append(out, when(in.projects, NavItem{ID: "projects", Text: "Projects", Icon: "layer-group", Path: "/portal/projects"})...)
 	// Spend anomalies of the scopes the user owns (TAS-66).
@@ -403,7 +440,7 @@ func chatNav(in chatNavInputs) []NavItem {
 	if len(in.agents) > 0 {
 		agents := append([]models.AgentConfig(nil), in.agents...)
 		sort.SliceStable(agents, func(i, j int) bool { return agents[i].Name < agents[j].Name })
-		group := NavItem{ID: "agents", Text: "Agents", Icon: "microchip-ai"}
+		group := NavItem{ID: "agents", Text: "Managed Agents", Icon: "microchip-ai"}
 		for _, ag := range agents {
 			group.Items = append(group.Items, NavItem{ID: fmt.Sprintf("agent-%d", ag.ID), Text: ag.Name, Path: fmt.Sprintf("/chat/agent/%d", ag.ID)})
 		}
@@ -516,6 +553,9 @@ func (a *API) getNavManifest(c *gin.Context) {
 			identityProviders: a.showSSOConfig(u, perms), // off when the host signs users in
 			plugins:           plugins,
 			projectSettings:   authz.Can(c, authz.Read("projects")),
+
+			agentTypeBudgetsOnly: !authz.Can(c, authz.Read("users")) && authz.Can(c, authz.Read("agent-types")),
+			readsUsers:           authz.Can(c, authz.Read("users")),
 		}
 		in.isOwner, err = a.service.Authz().IsOwner(c.Request.Context(), u.ID)
 		logNavError("owner check", err)

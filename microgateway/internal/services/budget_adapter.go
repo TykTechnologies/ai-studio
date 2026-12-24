@@ -68,6 +68,22 @@ func (a *BudgetServiceAdapter) CheckBudget(app *models.App, llm *models.LLM) (fl
 	return currentUsage, budgetLimit, nil
 }
 
+// identityBudgetService is implemented by budget services that enforce
+// budgets per signed-in user and per agent type (Enterprise).
+type identityBudgetService interface {
+	CheckIdentityBudget(userID uint, agentType string) error
+	RecordIdentityUsage(userID uint, agentType string, dollars float64)
+}
+
+// CheckIdentityBudget implements the proxy's IdentityBudgetChecker; a
+// service without identity budgets allows every request.
+func (a *BudgetServiceAdapter) CheckIdentityBudget(userID uint, agentType string) error {
+	if s, ok := a.budgetService.(identityBudgetService); ok {
+		return s.CheckIdentityBudget(userID, agentType)
+	}
+	return nil
+}
+
 // AnalyzeBudgetUsage analyzes budget usage for an app and LLM combination
 func (a *BudgetServiceAdapter) AnalyzeBudgetUsage(app *models.App, llm *models.LLM) {
 	// This is typically called asynchronously to update budget metrics

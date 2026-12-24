@@ -39,6 +39,8 @@ type CreateAuthCodeArgs struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	AppID               *uint // Selected app ID for MCP OAuth
+	// ProjectID binds a sign-in client's tokens to a project (znqr.32).
+	ProjectID *uint
 }
 
 // CreateAuthCode generates, stores, and returns a new authorization code.
@@ -61,6 +63,7 @@ func (s *AuthCodeService) CreateAuthCode(args CreateAuthCodeArgs) (*models.AuthC
 		CodeChallengeMethod: args.CodeChallengeMethod,
 		Used:                false,
 		AppID:               args.AppID,
+		ProjectID:           args.ProjectID,
 	}
 
 	if err := s.db.Create(authCode).Error; err != nil {

@@ -43,6 +43,26 @@ const STATUS_CLASSES = [
   { value: "5xx", label: "5xx Server error" },
 ];
 
+const ACTOR_TYPES = [
+  { value: "user", label: "User" },
+  { value: "service_account", label: "Service account" },
+  { value: "agent", label: "Agent" },
+];
+
+const actorTypeLabel = (value) => ACTOR_TYPES.find((t) => t.value === value)?.label || value || "";
+
+const EMPTY_FILTERS = {
+  user: "",
+  action: "",
+  resourceType: "",
+  method: "",
+  statusClass: "",
+  authMethod: "",
+  actorType: "",
+  onBehalfOf: "",
+  search: "",
+};
+
 const isoDate = (d) => d.toISOString().split("T")[0];
 
 const statusColor = (status) => {
@@ -166,6 +186,10 @@ const RecordDetails = ({ record, full }) => {
           label="Auth method"
           value={rec.auth_method === "api_key" ? "API key" : rec.auth_method === "session" ? "Browser session" : ""}
         />
+        <Detail label="Actor type" value={actorTypeLabel(rec.actor_type)} />
+        <Detail label="Actor verification" value={verificationLabel(rec.actor_verification)} />
+        <Detail label="On behalf of" value={rec.on_behalf_of} />
+        <Detail label="Subject verification" value={verificationLabel(rec.subject_verification)} />
         <Detail label="User agent" value={rec.user_agent} />
         <Detail label="Duration" value={rec.duration_ms !== undefined ? `${rec.duration_ms} ms` : ""} />
         {rec.error && (
@@ -206,6 +230,52 @@ const RecordDetails = ({ record, full }) => {
   );
 };
 
+// How a record's actor and subject were established. A declared one is the
+// caller's word, so it is marked wherever the name is shown. Older records
+// do not say.
+const VERIFICATION_LABELS = {
+  verified: "Verified",
+  asserted: "Asserted by the agent",
+  declared: "Declared, not verified",
+  none: "None",
+};
+
+const verificationLabel = (v) => VERIFICATION_LABELS[v] || v || "Not recorded";
+
+const Unverified = ({ verification }) =>
+  verification === "asserted" || verification === "declared" ? (
+    <Typography component="span" variant="caption" color="warning.main">
+      ({verificationLabel(verification).toLowerCase()})
+    </Typography>
+  ) : null;
+
+// Actor is who made a recorded action, what kind of actor it was unless a
+// person, and who an agent acted for. An event Studio recorded without a
+// request (method SYSTEM) and without an actor is not an anonymous caller.
+const Actor = ({ rec }) => {
+  const name = rec.user || (rec.actor_type ? rec.user_name : "");
+  return (
+    <>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        {name || (
+          <Typography variant="caption" color="text.secondary">
+            {rec.method === "SYSTEM" || rec.actor_type ? "not recorded" : "anonymous"}
+          </Typography>
+        )}
+        {rec.actor_type && rec.actor_type !== "user" && (
+          <Chip label={actorTypeLabel(rec.actor_type)} size="small" variant="outlined" />
+        )}
+        <Unverified verification={rec.actor_verification} />
+      </Box>
+      {rec.on_behalf_of && (
+        <Typography variant="caption" color="text.secondary" display="block">
+          on behalf of {rec.on_behalf_of} <Unverified verification={rec.subject_verification} />
+        </Typography>
+      )}
+    </>
+  );
+};
+
 const SummaryTile = ({ label, value, color }) => (
   <Grid item xs={6} sm={3}>
     <StyledPaper sx={{ p: 2, textAlign: "center" }}>
@@ -227,15 +297,7 @@ const AuditTrail = () => {
 
   const [startDate, setStartDate] = useState(isoDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)));
   const [endDate, setEndDate] = useState(isoDate(new Date()));
-  const [draft, setDraft] = useState({
-    user: "",
-    action: "",
-    resourceType: "",
-    method: "",
-    statusClass: "",
-    authMethod: "",
-    search: "",
-  });
+  const [draft, setDraft] = useState(EMPTY_FILTERS);
   const [filters, setFilters] = useState(draft);
 
   const [page, setPage] = useState(0);
@@ -254,6 +316,8 @@ const AuditTrail = () => {
     if (filters.method) p.method = filters.method;
     if (filters.statusClass) p.status_class = filters.statusClass;
     if (filters.authMethod) p.auth_method = filters.authMethod;
+    if (filters.actorType) p.actor_type = filters.actorType;
+    if (filters.onBehalfOf) p.on_behalf_of = filters.onBehalfOf;
     if (filters.search) p.search = filters.search;
     return p;
   }, [startDate, endDate, filters]);
@@ -318,9 +382,8 @@ const AuditTrail = () => {
   };
 
   const clearFilters = () => {
-    const empty = { user: "", action: "", resourceType: "", method: "", statusClass: "", authMethod: "", search: "" };
-    setDraft(empty);
-    setFilters(empty);
+    setDraft(EMPTY_FILTERS);
+    setFilters(EMPTY_FILTERS);
     setPage(0);
   };
 
@@ -621,7 +684,36 @@ const AuditTrail = () => {
                 <MenuItem value="api_key">API key</MenuItem>
               </TextField>
             </Grid>
-            <Grid item xs={12} sm={8} md={6}>
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Actor type"
+                value={draft.actorType}
+                onChange={(e) => setDraft({ ...draft, actorType: e.target.value })}
+                inputProps={{ "data-testid": "audit-filter-actor-type" }}
+              >
+                <MenuItem value="">Any</MenuItem>
+                {ACTOR_TYPES.map((t) => (
+                  <MenuItem key={t.value} value={t.value}>
+                    {t.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} sm={6} md={3}>
+              <TextField
+                fullWidth
+                size="small"
+                label="On behalf of"
+                placeholder="exact subject"
+                value={draft.onBehalfOf}
+                onChange={(e) => setDraft({ ...draft, onBehalfOf: e.target.value })}
+                onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              />
+            </Grid>
+            <Grid item xs={12} sm={8} md={5}>
               <TextField
                 fullWidth
                 size="small"
@@ -632,7 +724,7 @@ const AuditTrail = () => {
                 onKeyDown={(e) => e.key === "Enter" && applyFilters()}
               />
             </Grid>
-            <Grid item xs={12} sm={4} md={4} sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
+            <Grid item xs={12} sm={4} md={12} sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
               <Button onClick={clearFilters} disabled={loading}>
                 Clear
               </Button>
@@ -656,7 +748,7 @@ const AuditTrail = () => {
                 <TableRow>
                   <StyledTableHeaderCell sx={{ width: 40 }} />
                   <StyledTableHeaderCell>Time</StyledTableHeaderCell>
-                  <StyledTableHeaderCell>User</StyledTableHeaderCell>
+                  <StyledTableHeaderCell>Actor</StyledTableHeaderCell>
                   <StyledTableHeaderCell>Action</StyledTableHeaderCell>
                   <StyledTableHeaderCell>Resource</StyledTableHeaderCell>
                   <StyledTableHeaderCell>Method</StyledTableHeaderCell>
@@ -695,7 +787,7 @@ const AuditTrail = () => {
                         </StyledTableCell>
                         <StyledTableCell sx={{ whiteSpace: "nowrap" }}>{formatTime(rec.timestamp)}</StyledTableCell>
                         <StyledTableCell>
-                          {rec.user || <Typography variant="caption" color="text.secondary">anonymous</Typography>}
+                          <Actor rec={rec} />
                         </StyledTableCell>
                         <StyledTableCell>{rec.action}</StyledTableCell>
                         <StyledTableCell>

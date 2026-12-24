@@ -41,7 +41,11 @@ type llmSpec struct {
 	PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
 	TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
 	TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
+	VendorEndUserID          bool                       `json:"vendor_end_user_id"`
 	AllowInternalHost        bool                       `json:"allow_internal_host"`
+	// IdentityRequirements is nil when there are none, so an LLM without
+	// them keeps the view it had before they existed.
+	IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 }
 
 // digestOf is a hex SHA-256 of v, for comparing a credential without
@@ -60,7 +64,11 @@ func llmSpecOf(l *models.LLM) llmSpec {
 		Metadata: l.Metadata, Failover: l.Failover, VendorWorkspaceID: l.VendorWorkspaceID,
 		PriceMultipliers: l.PriceMultipliers, TracingContentModeMax: l.TracingContentModeMax,
 		TracingPropagationOptOut: l.TracingPropagationOptOut, AllowInternalHost: l.AllowInternalHost,
-		FilterIDs: []uint{},
+		VendorEndUserID: l.VendorEndUserID, FilterIDs: []uint{},
+	}
+	if !l.IsZeroIdentityRequirements() {
+		r := models.NormalizeIdentityRequirements(l.IdentityRequirements)
+		sp.IdentityRequirements = &r
 	}
 	for _, f := range l.Filters {
 		if f != nil {
@@ -95,6 +103,8 @@ func llmOptionsOf(desired *models.LLM) []LLMOption {
 		WithLLMBudgetPeriod(desired.BudgetPeriod),
 		WithPriceMultipliers(desired.PriceMultipliers),
 		WithLLMTracing(desired.TracingContentModeMax, desired.TracingPropagationOptOut),
+		WithVendorEndUserID(desired.VendorEndUserID),
+		WithIdentityRequirements(&desired.IdentityRequirements),
 		WithAllowInternalHost(desired.AllowInternalHost),
 		WithSelectableModels(desired.SelectableModels),
 		WithExternalRef(desired.ExternalRef),

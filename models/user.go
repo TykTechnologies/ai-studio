@@ -50,6 +50,7 @@ const (
 	AuthSourceAdmin = "admin" // created by an administrator through the console or API
 	AuthSourceSSO   = "sso"   // provisioned on first login through an identity provider
 	AuthSourceHost  = "host"  // provisioned on first request from a host application Studio is embedded in
+	AuthSourceToken = "token" // provisioned on first request with a verified token (issuer just-in-time provisioning)
 )
 
 // LoginMethod values recorded in LastLoginMethod.
@@ -438,7 +439,17 @@ func (u *Users) CountActive(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
+// UpdateGroupMemberships sets the user's groups at an SSO login. Tokens
+// issued before it no longer change them (UserTokenGroups).
 func (u *User) UpdateGroupMemberships(db *gorm.DB, groupIDs ...string) error {
+	if err := clearUserTokenGroups(db, u.ID); err != nil {
+		return fmt.Errorf("failed to update user group memberships: %w", err)
+	}
+	return u.SetGroupMemberships(db, groupIDs...)
+}
+
+// SetGroupMemberships replaces the user's groups.
+func (u *User) SetGroupMemberships(db *gorm.DB, groupIDs ...string) error {
 	if u.IsServiceAccount() && len(groupIDs) > 0 {
 		return ErrServiceAccountTeams
 	}
@@ -598,7 +609,7 @@ func (u *Users) GetGroupUsersPaginated(db *gorm.DB, groupID uint, pageSize, page
 		Joins("JOIN user_groups ON user_groups.user_id = users.id").
 		Where("user_groups.group_id = ?", groupID)
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, "id")
+	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, "id", UserSortable)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -657,7 +668,7 @@ func (u *Users) QueryUsers(db *gorm.DB, params UserQueryParams) (int64, int, err
 			Where("user_groups.group_id IS NULL")
 	}
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, params.PageSize, params.PageNumber, params.All, params.Sort)
+	query, totalCount, totalPages, err := PaginateAndSort(query, params.PageSize, params.PageNumber, params.All, params.Sort, UserSortable)
 	if err != nil {
 		return 0, 0, err
 	}

@@ -1,0 +1,20 @@
+[
+  {"name": "okta-client-credentials",
+   "claims": {"iss": "https://acme.okta.com/oauth2/default", "sub": "0oa1agent", "cid": "0oa1agent", "aud": "api://ai"},
+   "issuer_config": {"adapter": "generic", "client_claim": "cid", "subject_mode": "auto"},
+   "expect": {"subject": null, "actor": {"id": "0oa1agent", "verification": "verified"}, "client": {"id": "0oa1agent"}, "assurance": "jwt", "delegation_depth": 1}},
+  {"name": "rfc8693-delegated-nested",
+   "claims": {"iss": "https://idp.example", "sub": "alice", "azp": "chat-ui", "act": {"sub": "support-bot", "act": {"sub": "orchestrator"}}},
+   "expect": {"subject": {"id": "alice", "verification": "verified"}, "actor": {"iss": "https://idp.example", "id": "support-bot"}, "prior_actors": [{"id": "orchestrator"}], "client": {"id": "chat-ui"}, "assurance": "delegated", "delegation_depth": 2}},
+  {"name": "entra-agent-obo",
+   "claims": {"iss": "https://login.microsoftonline.com/TENANT/v2.0", "oid": "user-oid", "sub": "pairwise", "azp": "agent-app-id", "scp": "access_as_user", "xms_act_fct": "11", "xms_par_app_azp": "blueprint-id"},
+   "issuer_config": {"adapter": "entra"},
+   "expect": {"subject": {"id": "user-oid", "verification": "verified"}, "actor": {"id": "agent-app-id", "parent": "blueprint-id"}, "assurance": "delegated"}},
+  {"name": "api-key-with-permitted-hint",
+   "request": {"credential": "api_key bound to agent agt_1 (may_assert_subject: *@acme.com)", "headers": {"X-Tyk-User-Id": "bob@acme.com"},
+               "credential_type": "api_key", "agent_id": "agt_1", "may_assert_subject": "*@acme.com"},
+   "expect": {"subject": {"id": "bob@acme.com", "verification": "asserted"}, "agent_id": "agt_1", "assurance": "key", "flags": {"subject_asserted": true}}},
+  {"name": "act-without-sub",
+   "claims": {"iss": "https://idp.example", "sub": "alice", "act": {"client_id": "x"}},
+   "expect": {"error": "invalid_token", "http": 401}}
+]

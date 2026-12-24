@@ -196,6 +196,26 @@ func TestTykMCPEnterprise_CredentialFlow(t *testing.T) {
 	assert.Equal(t, minted.Credential.ID, summary.Connections[0].CredentialID)
 	require.Len(t, summary.Credentials, 1)
 
+	// The aggregator toggle: owner only, and refused (422) on a connection
+	// whose probe did not find Tyk 5.17 aggregators; nothing is created.
+	aggPath := "/common/apps/" + app.ID + "/mcp/aggregators/" + tykIDStr(conn.ID)
+	assert.False(t, summary.Connections[0].AggregatorSupported)
+	w = apitest.PerformAuthRequest(r, "PUT", aggPath, map[string]bool{"enabled": true}, other.APIKey)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	w = apitest.PerformAuthRequest(r, "PUT", "/common/apps/"+app.ID+"/mcp/aggregators/x", map[string]bool{"enabled": true}, member.APIKey)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	for _, body := range []interface{}{map[string]bool{}, map[string]bool{"enable": true}, map[string]interface{}{"enabled": nil}} {
+		w = apitest.PerformAuthRequest(r, "PUT", aggPath, body, member.APIKey)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%v: enabled is required, never read as off", body)
+	}
+	w = apitest.PerformAuthRequest(r, "PUT", aggPath, map[string]bool{"enabled": true}, member.APIKey)
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	w = apitest.PerformAuthRequest(r, "PUT", aggPath, map[string]bool{"enabled": false}, member.APIKey)
+	assert.Equal(t, http.StatusNoContent, w.Code, "off with none is a no-op")
+	var aggs int64
+	require.NoError(t, db.Model(&models.MCPAggregator{}).Count(&aggs).Error)
+	assert.Zero(t, aggs)
+
 	// Another user can neither see nor rotate it.
 	w = apitest.PerformAuthRequest(r, "POST", "/common/apps/"+app.ID+"/mcp/credentials/"+minted.Credential.ID+"/rotate", nil, other.APIKey)
 	assert.Equal(t, http.StatusNotFound, w.Code)

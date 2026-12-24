@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 
@@ -82,6 +83,9 @@ func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURI
 
 		TokenEndpointAuthMethod: authMethod,
 		GrantTypes:              strings.Join(grantTypes, " "),
+		// A client without an owner registered itself (or nothing vouches
+		// for it): fail closed for the device grant.
+		SelfRegistered: userID == nil,
 	}
 	if len(grantTypes) == 0 {
 		client.GrantTypes = strings.Join(models.OAuthGrantTypesDefault, " ")
@@ -148,14 +152,17 @@ func (s *OAuthClientService) upgradeClientSecretHash(id uint, oldHash, secret st
 }
 
 // ValidateRedirectURI checks if the provided redirectURI is valid for the client.
-// The redirectURI must exactly match one of the registered URIs.
+// The redirectURI must exactly match one of the registered URIs, except that
+// the port of an http loopback redirect may differ (RFC 8252 section 7.3).
 func (s *OAuthClientService) ValidateRedirectURI(client *models.OAuthClient, redirectURI string) (bool, error) {
 	if client == nil {
 		return false, errors.New("client cannot be nil")
 	}
+	redirectURI = strings.TrimSpace(redirectURI)
 	registeredURIs := strings.Split(client.RedirectURIs, ",")
 	for _, uri := range registeredURIs {
-		if strings.TrimSpace(uri) == strings.TrimSpace(redirectURI) {
+		uri = strings.TrimSpace(uri)
+		if uri == redirectURI || oauthredirect.LoopbackMatch(uri, redirectURI) {
 			return true, nil
 		}
 	}

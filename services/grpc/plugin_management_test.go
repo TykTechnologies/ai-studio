@@ -5,19 +5,16 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func TestPluginManagementServer(t *testing.T) {
 	// Simple test focusing on core functionality
 	t.Run("server creation", func(t *testing.T) {
 		// Setup test database
-		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		require.NoError(t, err)
+		db := studiodb.OpenEmpty(t)
 
 		// Create services
 		service := services.NewService(db)

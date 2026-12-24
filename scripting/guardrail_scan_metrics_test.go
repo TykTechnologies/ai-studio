@@ -2,6 +2,7 @@ package scripting
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // segmentResults sums aistudio_guardrail_segments_total by result.
@@ -56,8 +58,19 @@ func TestGuardrailScan_FailedToolsCountedUnscanned(t *testing.T) {
 		chatMsg{Role: "user", Content: "summarise it"},
 		chatMsg{Role: "tool", Content: "page text BADTOOL", ToolCallID: "call_1"},
 	)
-	if out := runRequest(t, f, body, app(1)); out.Block {
+	rec := ledgerRecorder(t)
+	out := runRequest(t, f, body, map[string]interface{}{"app_id": int64(1), "request_id": "req-1"})
+	if out.Block {
 		t.Fatalf("blocked: %v", eventTypes(out))
+	}
+	if len(out.ComplianceEvents) == 0 {
+		t.Fatal("no event")
+	}
+	for _, e := range out.ComplianceEvents {
+		refs, _ := e.Metadata[models.ComplianceToolRefsKey].([]string)
+		if e.Metadata["request_id"] != "req-1" || !slices.Equal(refs, []string{rec.ToolRef("call_1")}) {
+			t.Errorf("%s is not linked to the request and the tool call: %v", e.EventType, e.Metadata)
+		}
 	}
 	got := segmentResults(t, reader)
 	if got["scanned"] != 1 || got["unscanned"] != 1 {

@@ -24,6 +24,8 @@ import (
 // @Param app body AppInput true "App information"
 // @Success 201 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps [post]
 // @Security BearerAuth
@@ -136,6 +138,11 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 	}
 
 	appOpts := []services.AppOption{services.WithAppWorkspace(workspaceID), services.WithAppExternalRef(ref)}
+	if opt, ok := appAgentOption(c, input, nil); !ok {
+		return nil, false
+	} else if opt != nil {
+		appOpts = append(appOpts, opt)
+	}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
 			return nil, false
@@ -162,6 +169,15 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
 	if !a.requireAppReferencesExist(c, input) {
+		return nil, false
+	}
+	// An App created with plugin resources is stored without its namespace
+	// (CreateAppWithResources), so every edge gets it.
+	namespace := input.Data.Attributes.Namespace
+	if len(pluginResources) > 0 {
+		namespace = ""
+	}
+	if !a.checkAgentMinAssuranceWrite(c, input.Data.Attributes.MinAssurance, nil, namespace) {
 		return nil, false
 	}
 
@@ -234,7 +250,7 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 			})
 			return nil, false
 		}
-		if writeProjectRefusal(c, err) {
+		if writeAgentError(c, err) || writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -322,6 +338,8 @@ func (a *API) getApp(c *gin.Context) {
 // @Param app body AppInput true "Updated app information"
 // @Success 200 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id} [patch]
 // @Security BearerAuth
@@ -469,6 +487,11 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	}
 
 	appOpts := []services.AppOption{services.WithAppExternalRef(ref)}
+	if opt, ok := appAgentOption(c, input, stored); !ok {
+		return nil, false
+	} else if opt != nil {
+		appOpts = append(appOpts, opt)
+	}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
 			return nil, false
@@ -512,6 +535,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// A member App's project-owned fields change only through its project;
 	// refused here, before anything is written.
 	if !a.checkMemberAppUpdate(c, stored, moveTo, input, pluginResources) {
+		return nil, false
+	}
+	if !a.checkAgentMinAssuranceWrite(c, input.Data.Attributes.MinAssurance, stored, stored.Namespace) {
 		return nil, false
 	}
 
@@ -564,7 +590,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 			})
 			return nil, false
 		}
-		if writeProjectRefusal(c, err) {
+		if writeAgentError(c, err) || writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
@@ -806,6 +832,13 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.TeamID = app.TeamID
 	resp.Attributes.ProjectID = app.ProjectID
 	resp.Attributes.ManagedByProject = app.ManagedByProject
+	resp.Attributes.Kind = app.Kind
+	resp.Attributes.OwnerType = app.OwnerType
+	resp.Attributes.AgentType = app.AgentType
+	resp.Attributes.AgentStatus = app.AgentStatus
+	resp.Attributes.MinAssurance = app.MinAssurance
+	resp.Attributes.MayAssertSubject = app.MayAssertSubject
+	resp.Attributes.AssertSubjectPattern = app.AssertSubjectPattern
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
 	resp.Attributes.Metadata = app.Metadata
@@ -945,13 +978,14 @@ func (a *API) getAppByName(c *gin.Context) {
 }
 
 // @Summary Activate app credential
-// @Description Activate the credential associated with an app
+// @Description Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).
 // @Tags apps
 // @Accept json
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 204 "No Content"
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id}/activate-credential [post]
 // @Security BearerAuth
@@ -968,7 +1002,7 @@ func (a *API) activateAppCredential(c *gin.Context) {
 	}
 
 	err = a.service.ActivateAppCredential(uint(id))
-	if writeProjectRefusal(c, err) {
+	if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 		return
 	}
 	if err != nil {
@@ -1081,6 +1115,13 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param search query string false "Search term (searches name, description, and user)"
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
+// @Param kind query string false "app, project_member or agent: only Apps of this kind"
+// @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
+// @Param agent_type query string false "Only agent Apps of this agent type"
+// @Param min_assurance query string false "key, jwt, delegated or attested: only agent Apps with this minimum assurance"
+// @Param user_id query int false "Only Apps of this user"
+// @Param project_id query int false "Only Apps of this project"
+// @Param sort query string false "id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, project_id, agent_type, agent_status or min_assurance; a leading - sorts descending"
 // @Success 200 {array} AppResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -1104,12 +1145,25 @@ func (a *API) listApps(c *gin.Context) {
 	if extFilter != nil {
 		scopes = append(scopes, extFilter)
 	}
+	switch kind := c.Query("kind"); kind {
+	case "":
+	case models.AppKindApp, models.AppKindProjectMember, models.AppKindAgent:
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where("apps.kind = ?", kind) })
+	default:
+		jsonError(c, http.StatusBadRequest, "Bad Request", "kind must be app, project_member or agent")
+		return
+	}
+	agentScopes, ok := agentListFilters(c)
+	if !ok {
+		return
+	}
+	scopes = append(scopes, agentScopes...)
 	switch c.Query("token_approval") {
 	case "":
 	case models.TokenBindingPending:
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
-				Select("app_id").Where("approval_status = ?", models.TokenBindingPending))
+				Select("app_id").Where("kind = ? AND approval_status = ?", models.AppBindingTokenClient, models.TokenBindingPending))
 		})
 	default:
 		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")
@@ -1127,6 +1181,10 @@ func (a *API) listApps(c *gin.Context) {
 		apps, totalCount, totalPages, err = a.service.ListAppsWithPagination(pageSize, pageNumber, all, sort, scopes...)
 	}
 
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -1159,7 +1217,7 @@ func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) erro
 		ids[i] = apps[i].ID
 	}
 	var bindings []models.AppTokenBinding
-	if err := a.service.DB.Where("app_id IN ?", ids).Find(&bindings).Error; err != nil {
+	if err := a.service.DB.Where("app_id IN ? AND kind = ?", ids, models.AppBindingTokenClient).Find(&bindings).Error; err != nil {
 		return err
 	}
 	byApp := make(map[uint]*AppTokenClientSummary, len(bindings))
@@ -1205,6 +1263,10 @@ func (a *API) searchApps(c *gin.Context) {
 		return
 	}
 	apps, totalCount, totalPages, err := a.service.SearchApps(searchTerm, pageSize, pageNumber, all, sort, scopes...)
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {

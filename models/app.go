@@ -43,6 +43,28 @@ type App struct {
 	// ManagedByProject marks a member App, created when its owner joined
 	// ProjectID; it changes only through its project (ErrManagedByProject).
 	ManagedByProject bool `json:"managed_by_project" gorm:"not null;default:false"`
+	// Kind is app, project_member (ManagedByProject) or agent; it is set
+	// on insert and never changes (keepProjectOnUpdate). OwnerType says
+	// who owns the App: its user (UserID) or, for an agent App only, its
+	// project (ProjectID). See app_kind.go.
+	Kind      string `json:"kind" gorm:"size:16;not null;default:'app';index:idx_apps_kind"`
+	OwnerType string `json:"owner_type" gorm:"size:16;not null;default:'user'"`
+	// Agent fields, empty unless Kind is agent. AgentStatus is the agent's
+	// lifecycle (active, suspended, revoked), separate from IsActive, which
+	// switches the App's credential on and off; revoked is final. The
+	// request paths that refuse a suspended or revoked agent come with
+	// znqr.12 (edges) and znqr.41 (suspension push). MinAssurance is the
+	// least identity assurance a call made as this agent must carry ("" =
+	// no minimum).
+	AgentType    string `json:"agent_type,omitempty" gorm:"size:64;not null;default:''"`
+	AgentStatus  string `json:"agent_status,omitempty" gorm:"size:16;not null;default:''"`
+	MinAssurance string `json:"min_assurance,omitempty" gorm:"size:32;not null;default:''"`
+	// MayAssertSubject lets the agent name the subject it acts for in
+	// X-Tyk-User-Id (identity contract R9), and AssertSubjectPattern says
+	// which (authidentity.NormalizeSubjectPattern; "" is any value). Only a
+	// full administrator sets them.
+	MayAssertSubject     bool   `json:"may_assert_subject,omitempty" gorm:"not null;default:false"`
+	AssertSubjectPattern string `json:"assert_subject_pattern,omitempty" gorm:"size:1024;not null;default:''"`
 	Metadata        map[string]interface{} `json:"metadata,omitempty" gorm:"serializer:json"`
 	// Hub-and-Spoke Configuration
 	Namespace   string       `json:"namespace" gorm:"default:'';index:idx_app_namespace"`
@@ -81,11 +103,12 @@ type App struct {
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
 }
 
-// AppGuardedColumns are written only by the guardrail capability service
-// (Service.SetAppGuardrailCapability and the reset on a resource change),
-// never by a save of the whole App, which could write back a stale value
-// loaded before an administrator changed it.
-var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at"}
+// AppGuardedColumns are never written by a save of the whole App, which
+// could write back a stale value loaded before an administrator changed it.
+// Only the guardrail capability service (Service.SetAppGuardrailCapability
+// and the reset on a resource change) and SetAppSubjectAssertion write them.
+var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at",
+	"may_assert_subject", "assert_subject_pattern"}
 
 type Apps []App
 
@@ -115,17 +138,19 @@ func (a *App) Get(db *gorm.DB, id uint) error {
 	return db.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").First(a, id).Error
 }
 
-// Update an existing app. The guardrail capability columns are left alone
-// (AppGuardedColumns).
+// Update an existing app. The columns an administrator decides
+// (AppGuardedColumns) and the agent status (SetAgentStatus) are left alone.
 func (a *App) Update(db *gorm.DB) error {
-	return db.Omit(AppGuardedColumns...).Save(a).Error
+	omit := make([]string, 0, len(AppGuardedColumns)+1)
+	omit = append(append(omit, AppGuardedColumns...), "agent_status")
+	return db.Omit(omit...).Save(a).Error
 }
 
-// Delete an app, and its token binding (a soft-deleted App must not keep
-// its client).
+// Delete an app, and its identity bindings (a soft-deleted App must not
+// keep its clients).
 func (a *App) Delete(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := DeleteAppTokenBinding(tx, a.ID); err != nil {
+		if err := DeleteAppBindings(tx, a.ID); err != nil {
 			return err
 		}
 		return tx.Delete(a).Error
@@ -137,10 +162,11 @@ func (a *App) GetID() uint {
 	return a.ID
 }
 
-// GetByUserID gets all apps for a specific user
+// GetByUserID gets all apps a specific user owns (UserOwnedApps: not the
+// project-owned Apps they created)
 func (a *App) GetByUserID(db *gorm.DB, userID uint) ([]App, error) {
 	var apps []App
-	err := db.Where("user_id = ?", userID).Preload("Credential").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(&apps).Error
+	err := db.Scopes(UserOwnedApps(userID)).Preload("Credential").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(&apps).Error
 	return apps, err
 }
 
@@ -283,21 +309,51 @@ func (a *App) List(db *gorm.DB) (Apps, error) {
 	return apps, err
 }
 
+// ErrInvalidAppSort is returned by the App lists for a sort that is not
+// one of AppSortColumns; the API answers it with 400.
+var ErrInvalidAppSort = errors.New("sort must be one of id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, project_id, agent_type, agent_status, min_assurance, with an optional leading - for descending")
+
+// appSortColumns are the App columns a list may sort by. The sort value
+// reaches ORDER BY, which gorm does not parameterise, so anything else is
+// refused rather than passed through.
+var appSortColumns = map[string]bool{
+	"id": true, "name": true, "description": true, "user_id": true, "monthly_budget": true,
+	"workspace_id": true, "kind": true, "is_active": true, "created_at": true, "updated_at": true,
+	"project_id": true, "agent_type": true, "agent_status": true, "min_assurance": true,
+}
+
+// AppSortOrder returns the ORDER BY clause for an App list's sort value: a
+// column of appSortColumns with an optional leading '-' for descending,
+// qualified with the apps table so joins stay unambiguous, then by id so
+// pages of rows that tie (an agent type, a project) do not overlap. Empty
+// sorts by id.
+func AppSortOrder(sort string) (string, error) {
+	if sort == "" {
+		return "apps.id ASC", nil
+	}
+	column, direction := sort, "ASC"
+	if column[0] == '-' {
+		column, direction = column[1:], "DESC"
+	}
+	if !appSortColumns[column] {
+		return "", ErrInvalidAppSort
+	}
+	if column == "id" {
+		return "apps.id " + direction, nil
+	}
+	return "apps." + column + " " + direction + ", apps.id ASC", nil
+}
+
 // ListWithPagination returns a paginated list of apps
 func (a *Apps) ListWithPagination(db *gorm.DB, pageSize int, pageNumber int, all bool, sort string) (int64, int, error) {
 	var totalCount int64
 	query := db.Model(&App{})
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -320,7 +376,7 @@ func (a *Apps) ListWithPagination(db *gorm.DB, pageSize int, pageNumber int, all
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -348,16 +404,11 @@ func (a *Apps) ListWithFilters(db *gorm.DB, pageSize int, pageNumber int, all bo
 		query = query.Where("user_id = ?", *userID)
 	}
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -380,25 +431,21 @@ func (a *Apps) ListWithFilters(db *gorm.DB, pageSize int, pageNumber int, all bo
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
-// ListByUserID returns all apps for a specific user with pagination
+// ListByUserID returns all apps a specific user owns (UserOwnedApps) with
+// pagination
 func (a *Apps) ListByUserID(db *gorm.DB, userID uint, pageSize int, pageNumber int, all bool, sort string) (int64, int, error) {
 	var totalCount int64
-	query := db.Model(&App{}).Where("user_id = ?", userID)
+	query := db.Model(&App{}).Scopes(UserOwnedApps(userID))
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -417,7 +464,7 @@ func (a *Apps) ListByUserID(db *gorm.DB, userID uint, pageSize int, pageNumber i
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -432,22 +479,11 @@ func (a *Apps) Search(db *gorm.DB, searchTerm string, pageSize int, pageNumber i
 		Where("apps.name LIKE ? OR apps.description LIKE ? OR users.name LIKE ? OR users.email LIKE ?",
 			searchPattern, searchPattern, searchPattern, searchPattern)
 
-	// Handle sorting - prefix with apps. to avoid ambiguity with joined tables
-	if sort != "" {
-		sortField := sort
-		direction := "ASC"
-		if sort[0] == '-' {
-			sortField = sort[1:]
-			direction = "DESC"
-		}
-		// Prefix with apps. for common columns that might exist in joined tables
-		if sortField == "name" || sortField == "id" || sortField == "created_at" || sortField == "updated_at" {
-			sortField = "apps." + sortField
-		}
-		query = query.Order(sortField + " " + direction)
-	} else {
-		query = query.Order("apps.id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -466,7 +502,7 @@ func (a *Apps) Search(db *gorm.DB, searchTerm string, pageSize int, pageNumber i
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -486,10 +522,11 @@ func (a *App) Count(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
-// CountByUserID returns the total number of apps for a specific user
+// CountByUserID returns the number of apps a specific user owns
+// (UserOwnedApps)
 func (a *App) CountByUserID(db *gorm.DB, userID uint) (int64, error) {
 	var count int64
-	err := db.Model(&App{}).Where("user_id = ?", userID).Count(&count).Error
+	err := db.Model(&App{}).Scopes(UserOwnedApps(userID)).Count(&count).Error
 	return count, err
 }
 

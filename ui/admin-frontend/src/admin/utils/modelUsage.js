@@ -47,7 +47,8 @@ const compare = (a, b, type) => {
 };
 
 /**
- * Sort rows by a column. `columns` maps field name to a type ("string", "number", "date").
+ * Sort rows by a column. `columns` maps field name to a type ("string", "number", "date",
+ * or "metric": a number that may be null, sorted last).
  * Returns a new array; the input is not mutated.
  */
 export const sortUsageRows = (rows, sortConfig, columns) => {
@@ -55,6 +56,17 @@ export const sortUsageRows = (rows, sortConfig, columns) => {
   if (!sortConfig?.field) return [...rows];
   const type = columns?.[sortConfig.field] || "string";
   const dir = sortConfig.direction === "asc" ? 1 : -1;
+  if (type === "metric") {
+    // Performance values: null (no data, or below the sample-size rule)
+    // sorts last in either direction, never as zero.
+    const missing = (v) => v === null || v === undefined || Number.isNaN(Number(v));
+    return [...rows].sort((a, b) => {
+      const va = a[sortConfig.field];
+      const vb = b[sortConfig.field];
+      if (missing(va) || missing(vb)) return (missing(va) ? 1 : 0) - (missing(vb) ? 1 : 0);
+      return dir * (Number(va) - Number(vb));
+    });
+  }
   return [...rows].sort((a, b) => dir * compare(a[sortConfig.field], b[sortConfig.field], type));
 };
 

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "lock",
+    "base_urls": {
+      "anthropic": "https://ai.example.com/x/claude-code"
+    }
+  },
+  "credential": {
+    "enforcement": "lock",
+    "mode": "helper"
+  }
+}

@@ -12,6 +12,8 @@ import SubmissionForm from "../portal/pages/SubmissionForm";
 import SubmissionDetail from "../portal/pages/SubmissionDetail";
 import MyProjects from "../portal/pages/projects/MyProjects";
 import ProjectPage from "../portal/pages/projects/ProjectPage";
+import MyAgents from "../portal/pages/agents/MyAgents";
+import MyAgentDetail from "../portal/pages/agents/MyAgentDetail";
 import MySpendAnomalies from "../portal/pages/MySpendAnomalies";
 import MySpendAnomalyDetail from "../portal/pages/MySpendAnomalyDetail";
 import { usePortalPluginRoutes, PortalPluginRouteHandler } from "../portal/components/plugins/DynamicPortalPluginRoute";
@@ -69,6 +71,8 @@ const PortalRoutes = () => {
       <Route path="/app/new" element={<AppBuilder />} />
       <Route path="/apps" element={<AppListView />} />
       <Route path="/apps/:id" element={<AppDetailView />} />
+      <Route path="/agents" element={<MyAgents />} />
+      <Route path="/agents/:id" element={<MyAgentDetail />} />
       <Route path="/projects" element={<MyProjects />} />
       <Route path="/projects/:id" element={<ProjectPage />} />
       <Route path="/contributions" element={<MyContributions />} />

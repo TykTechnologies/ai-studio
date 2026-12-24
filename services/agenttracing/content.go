@@ -21,6 +21,8 @@ type AccessMeta struct {
 	RequestID string
 	UserEmail string
 	UserName  string
+	// ActorType is the viewer's models.User.AuditActorType.
+	ActorType string
 }
 
 // PayloadQuery selects one captured payload part of a span.
@@ -39,8 +41,9 @@ type ContentService interface {
 	GetPayload(ctx context.Context, v Viewer, appID uint, spanID []byte, q PayloadQuery, m AccessMeta) (any, error)
 	// PurgeSession deletes a session and everything captured for it.
 	PurgeSession(ctx context.Context, v Viewer, sessionID string, m AccessMeta) (any, error)
-	// PurgeEndUser deletes every session of a declared end user (right to
-	// erasure). The end user arrives in a request body, never a URL.
+	// PurgeEndUser deletes every call that declared an end user or was made
+	// on their behalf (right to erasure); other people's calls in the same
+	// session stay. The end user arrives in a request body, never a URL.
 	PurgeEndUser(ctx context.Context, v Viewer, endUser string, m AccessMeta) (any, error)
 	// GetConfig returns the effective tracing settings.
 	GetConfig(ctx context.Context, v Viewer) (any, error)

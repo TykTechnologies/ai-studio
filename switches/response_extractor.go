@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 )
@@ -495,8 +496,9 @@ func hasChoices(body []byte) bool {
 // its reasoning items (summary texts, and reasoning_text content from
 // open-weight models). ok is false when output is not an array; an output
 // holding only tool calls or encrypted reasoning has no text. shown is true
-// when an item had text, or is reasoning or a tool call (a *_call
-// item, image generation included).
+// when an item had text or is a tool call (a *_call item, image generation
+// included), and for reasoning without text when nothing else in the output is
+// unknown: reasoning must not hide an item the gateway cannot read.
 func responsesOutputText(output json.RawMessage) (text string, shown, ok bool) {
 	var items []struct {
 		Type    string `json:"type"`
@@ -513,6 +515,7 @@ func responsesOutputText(output json.RawMessage) (text string, shown, ok bool) {
 		return "", false, false
 	}
 	var messages []string
+	reasoning, unknown := false, false
 	for _, item := range items {
 		var b strings.Builder
 		switch item.Type {
@@ -523,26 +526,33 @@ func responsesOutputText(output json.RawMessage) (text string, shown, ok bool) {
 					b.WriteString(part.Text)
 				case "refusal":
 					b.WriteString(part.Refusal)
+				default:
+					unknown = true
 				}
 			}
 		case "reasoning":
+			reasoning = true // encrypted, it is a known item with no text
 			for _, s := range item.Summary {
 				b.WriteString(s.Text)
 			}
 			for _, part := range item.Content {
 				b.WriteString(part.Text)
 			}
-		}
-		// Encrypted reasoning is a known item with no text.
-		if item.Type == "reasoning" || strings.HasSuffix(item.Type, "_call") {
-			shown = true
+		case "mcp_list_tools", "compaction":
+			// Known items with nothing the model says to the user.
+		default:
+			if segments.ResponsesCallType(item.Type) {
+				shown = true
+			} else {
+				unknown = true
+			}
 		}
 		if b.Len() > 0 {
 			messages = append(messages, b.String())
 		}
 	}
 	text = strings.Join(messages, "\n")
-	return text, shown || text != "", true
+	return text, shown || text != "" || reasoning && !unknown, true
 }
 
 // ExtractStreamingChunkText extracts text from a streaming chunk

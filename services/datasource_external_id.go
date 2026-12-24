@@ -36,6 +36,9 @@ type datasourceSpec struct {
 	Namespace             string   `json:"namespace"`
 	TracingContentModeMax string   `json:"tracing_content_mode_max"`
 	AllowInternalHost     bool     `json:"allow_internal_host"`
+	// IdentityRequirements is nil when there are none, so a datasource
+	// without them keeps the view it had before they existed.
+	IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 }
 
 func datasourceSpecOf(d *models.Datasource) datasourceSpec {
@@ -48,6 +51,10 @@ func datasourceSpecOf(d *models.Datasource) datasourceSpec {
 		EmbedVendor: embed.Vendor, EmbedURL: embed.URL, EmbedAPIKeyDigest: digestOf(embed.APIKey), EmbedModel: embed.Model,
 		Active: d.Active, Namespace: d.Namespace,
 		TracingContentModeMax: d.TracingContentModeMax, AllowInternalHost: d.AllowInternalHost,
+	}
+	if !d.IsZeroIdentityRequirements() {
+		r := models.NormalizeIdentityRequirements(d.IdentityRequirements)
+		sp.IdentityRequirements = &r
 	}
 	// A set: AddTags links a repeated name once, so ["x","x","y"] is
 	// stored, and compares, as {x, y} (p8a.86).
@@ -111,7 +118,8 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 			if parent == nil {
 				parent = context.Background()
 			}
-			created, err := s.CreateDatasourceWithRef(s.DB.WithContext(wsstamp.WithWorkspace(parent, d.WorkspaceID)), d.ExternalRef,
+			reqs := d.IdentityRequirements
+			created, err := s.CreateDatasourceWithRef(s.DB.WithContext(wsstamp.WithWorkspace(parent, d.WorkspaceID)), d.ExternalRef, &reqs,
 				d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url, d.PrivacyScore, d.UserID, datasourceTags(d),
 				d.DBConnString, d.DBSourceType, d.DBConnAPIKey, d.DBName, datasourceEmbedInput(d), d.Active, d.Namespace)
 			if err != nil {
@@ -156,7 +164,10 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 					return nil, err
 				}
 			}
-			if _, err := s.UpdateDatasourceWithRef(models.ExternalRef{ManagedBy: d.ManagedBy}, stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
+			// The identity requirements are saved with the row, so a
+			// failed update leaves them as stored.
+			reqs := d.IdentityRequirements
+			if _, err := s.UpdateDatasourceWithRef(models.ExternalRef{ManagedBy: d.ManagedBy}, &reqs, stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
 				d.PrivacyScore, d.DBConnString, d.DBSourceType, d.DBConnAPIKey, d.DBName, datasourceEmbedInput(d),
 				d.Active, datasourceTags(d), stored.UserID, d.Namespace); err != nil {
 				return nil, err

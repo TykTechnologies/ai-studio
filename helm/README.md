@@ -1,6 +1,6 @@
 # Midsommar Helm Chart
 
-This Helm chart deploys Midsommar along with its optional components. It supports both development and production configurations with flexible database options.
+This Helm chart deploys Midsommar and, optionally, Microgateways. It supports both development and production configurations with flexible database options.
 
 ## Prerequisites
 
@@ -172,47 +172,6 @@ postgres:
     enabled: true
     size: 10Gi
     storageClass: "standard" # Specify your storage class
-```
-
-## Optional Components
-
-### Reranker
-
-The Reranker service provides re-ranking capabilities for RAG (Retrieval-Augmented Generation) results. It helps improve the relevance of retrieved documents before they're used in the generation process.
-
-To enable the Reranker:
-
-```yaml
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
-
-### Transformer Server
-
-The Transformer Server hosts Hugging Face transformer models for:
-- Generating embeddings for RAG queries
-- Creating embeddings for vector database storage
-- Running inference on transformer models
-
-To enable the Transformer Server:
-
-```yaml
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
 ```
 
 ## Upgrading

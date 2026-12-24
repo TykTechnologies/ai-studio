@@ -55,6 +55,9 @@ type ProjectInput struct {
 	DefaultMemberAllocation *float64   `json:"default_member_allocation"`
 	// ClearDefaultMemberAllocation sets the default allocation to nil.
 	ClearDefaultMemberAllocation bool `json:"clear_default_member_allocation"`
+	// ExpectedAgentTypes replaces the list; an empty one expects nothing.
+	ExpectedAgentTypes      *[]string `json:"expected_agent_types"`
+	AgentTypeMismatchAction *string   `json:"agent_type_mismatch_action"` // models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse
 	// ExternalRef is set only by the external-ID apply.
 	ExternalRef *models.ExternalRef `json:"-"`
 }
@@ -81,7 +84,14 @@ type Asset struct {
 	ID   string `json:"id"`
 	// Name is filled on reads; ignored on writes.
 	Name string `json:"name,omitempty"`
+	// LeftOut is filled on reads (ignored on writes) when member Apps do not
+	// get this asset, with the reason: AssetLeftOutChatOnly.
+	LeftOut string `json:"left_out,omitempty"`
 }
+
+// AssetLeftOutChatOnly is the LeftOut of a tool with REST and MCP access
+// both off: it works in chat only, and no App can hold it.
+const AssetLeftOutChatOnly = "chat_only"
 
 // AssetImpact is the preview of an asset change: the member Apps it would
 // update and the edges that would need a push.
@@ -163,6 +173,9 @@ type PersonalKey struct {
 
 // MemberBudget is one member's position in a budget report.
 type MemberBudget struct {
+	// Kind is user or agent (models.ProjectMemberKind*); an agent member
+	// has no user (UserID 0) and its Name is its agent App's.
+	Kind   string `json:"kind"`
 	UserID uint   `json:"user_id"`
 	Name   string `json:"name"`
 	Email  string `json:"email"`
@@ -217,6 +230,9 @@ type Resolution struct {
 	// App is the App the request continues as: the credential's own App,
 	// or for a personal key the user's member App in the project.
 	App *models.App
+	// AgentTypes is the project's rule for the caller's agent type. Only a
+	// Microgateway sets it; Studio's embedded gateway does not check it.
+	AgentTypes AgentTypeRule
 }
 
 // AppProject is the project a spend record of an App is charged to.
@@ -226,6 +242,8 @@ type AppProject struct {
 	// Archived: the project is archived (edges refuse personal keys
 	// naming it, as the hub does).
 	Archived bool
+	// AgentTypes is the project's rule for the agent types of its requests.
+	AgentTypes AgentTypeRule
 }
 
 // Range is a reporting window [Start, End) and the projects the caller may

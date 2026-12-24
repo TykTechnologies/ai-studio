@@ -70,7 +70,7 @@ const AgentDashboard = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Agents</Typography>
+        <Typography variant="headingXLarge">Managed Agents</Typography>
       </TitleBox>
       <ContentBox>
         {user && (
@@ -93,7 +93,7 @@ const AgentDashboard = () => {
         {agents.length > 0 ? (
           <Box sx={{ p: 7, pt: user || error ? 0 : 7 }}>
             <Typography variant="headingLarge" gutterBottom>
-              Available Agents
+              Available Managed Agents
             </Typography>
             <Grid container spacing={2} sx={{ mt: 1 }}>
               {agents
@@ -168,10 +168,10 @@ const AgentDashboard = () => {
           <Box sx={{ p: 7, pt: user || error ? 0 : 7, textAlign: 'center' }}>
             <SmartToyIcon sx={{ fontSize: 64, color: 'text.secondary', mb: 2 }} />
             <Typography variant="headingLarge" gutterBottom>
-              No agents available
+              No managed agents available
             </Typography>
             <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
-              Contact your administrator to set up AI agents
+              Contact your administrator to set up managed agents
             </Typography>
           </Box>
         )}
