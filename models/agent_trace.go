@@ -171,8 +171,8 @@ type AgentTraceSpan struct {
 	CredentialID  string `gorm:"size:128" json:"credential_id,omitempty"` // key/client id, never a secret
 	UserID        uint   `json:"user_id,omitempty"`
 	// EndUser is the end user the call declared, cut by BoundTraceIdentity; ""
-	// when it declared none, NULL on rows written before schema 88. An erasure
-	// finds the calls of one end user in a session of several with it
+	// when it declared none, NULL on rows written before the column existed. An
+	// erasure finds the calls of one end user in a session of several with it
 	// (AgentTraceSpanEndUserIndex).
 	EndUser       *string `gorm:"size:255" json:"end_user,omitempty"`
 	OnBehalfOf    string `gorm:"size:255" json:"on_behalf_of,omitempty"`  // RFC 8693 subject: who the call was for
