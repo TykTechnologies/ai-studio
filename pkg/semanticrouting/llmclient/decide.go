@@ -32,7 +32,8 @@ type Decision struct {
 
 // Decide asks a decision model, straight at the vendor, for an LLM the caller has
 // already looked up. Its secret references are resolved here. The errors hold
-// nothing of the vendor's answer, which may repeat the input.
+// neither the endpoint's URL nor anything of the vendor's answer, which may
+// repeat the input.
 func Decide(ctx context.Context, llm *models.LLM, req *decisions.Request) (*Decision, error) {
 	if llm == nil {
 		return nil, errors.New("no LLM configured")
@@ -76,12 +77,11 @@ func Decide(ctx context.Context, llm *models.LLM, req *decisions.Request) (*Deci
 	if err := switches.SetVendorAuthHeader(httpReq, &cp); err != nil {
 		return nil, err
 	}
-	client := exempt.HTTPClient(0) // ctx ends the call
-	// The input goes to the LLM's endpoint and nowhere else.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(httpReq)
+	// Not an http.Client: its errors name the URL, and the input goes to the LLM's
+	// endpoint and nowhere else, so no redirect is followed. ctx ends the call.
+	resp, err := exempt.HTTPTransport().RoundTrip(httpReq)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the decision model was not reached: %w", err)
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxDecisionBytes))

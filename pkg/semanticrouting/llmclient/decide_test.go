@@ -116,3 +116,45 @@ func TestDecide_Errors(t *testing.T) {
 	_, err = Decide(context.Background(), llm, decisionRequest())
 	assert.NoError(t, err)
 }
+
+// Errors are logged: none has the endpoint's URL, its query or its user info.
+func TestDecide_ErrorsWithoutURL(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx      context.Context
+		closed   bool
+		location string // none: no answer
+	}{
+		"refused connection":  {ctx: context.Background(), closed: true},
+		"no answer":           {ctx: context.Background()},
+		"canceled":            {ctx: canceled},
+		"redirect":            {ctx: context.Background(), location: "http://user:a-password@127.0.0.1/elsewhere?key=a-key"},
+		"redirect, not a URL": {ctx: context.Background(), location: "http://user:a-password@%zz/elsewhere?key=a-key"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if tc.location == "" {
+				panic(http.ErrAbortHandler)
+			}
+			w.Header().Set("Location", tc.location)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		defer srv.Close()
+		if tc.closed {
+			srv.Close()
+		}
+		llm := &models.LLM{Vendor: models.OPENAI, APIEndpoint: "http://user:a-password@" + strings.TrimPrefix(srv.URL, "http://") + "/a-path?key=a-key", APIKey: "sk"}
+		_, err := Decide(tc.ctx, llm, decisionRequest())
+		require.Error(t, err, name)
+		for _, part := range []string{"http://", "user", "a-password", "a-path", "key", "elsewhere"} {
+			assert.NotContains(t, err.Error(), part, name)
+		}
+		if name == "canceled" {
+			assert.ErrorIs(t, err, context.Canceled)
+		}
+	}
+	llm := &models.LLM{Vendor: models.OPENAI, APIEndpoint: "http://user:a-password@%zz/a-path?key=a-key", APIKey: "sk"}
+	_, err := Decide(context.Background(), llm, decisionRequest())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "a-")
+}
