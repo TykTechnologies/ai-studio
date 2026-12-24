@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -91,6 +92,51 @@ func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, st
 	}
 }
 
+// auditSubjectAssertion records that spec's administrator changed which
+// subjects an agent may assert (R9), from was to is: the fields that changed
+// only. It says when the pattern allows any value.
+func (s *Service) auditSubjectAssertion(app *models.App, spec *AgentSpec, was, is models.SubjectAssertion) {
+	a := s.Audit()
+	if a == nil || spec == nil || spec.Admin == nil || was == is {
+		return
+	}
+	id := strconv.FormatUint(uint64(app.ID), 10)
+	now := time.Now().UTC()
+	rec := &models.AuditRecord{
+		RequestID:    spec.Admin.RequestID,
+		Timestamp:    now,
+		Action:       "Agent subject assertion changed",
+		Method:       "SYSTEM",
+		URL:          "agent://" + id + "/subject-assertion",
+		Route:        "agent/subject-assertion",
+		Status:       200,
+		ResourceType: "agent",
+		ResourceID:   id,
+		ResourceName: app.Name,
+
+		ActorVerification:   string(authidentity.VerificationNone),
+		SubjectVerification: string(authidentity.VerificationNone),
+	}
+	if rec.RequestID == "" {
+		rec.RequestID = fmt.Sprintf("agent-subject-assertion-%d-%d", app.ID, now.UnixNano())
+	}
+	diff := map[string]any{}
+	if was.May != is.May {
+		diff["may_assert_subject"] = map[string]any{"old": was.May, "new": is.May}
+	}
+	if was.Pattern != is.Pattern {
+		diff["assert_subject_pattern"] = map[string]any{"old": was.Pattern, "new": is.Pattern}
+	}
+	if is.May && is.Pattern == "" {
+		diff["subjects_allowed"] = map[string]any{"new": "any value"}
+	}
+	setAuditUser(s.DB, rec, spec.Admin.UserID)
+	setAuditDiff(rec, diff)
+	if err := a.Record(context.Background(), rec); err != nil {
+		logger.Warnf("Agent App %d: audit record of its subject assertion change dropped: %v", app.ID, err)
+	}
+}
+
 // setAuditUser makes the user, who is signed in, the record's actor. One
 // that cannot be read is recorded by id alone.
 func setAuditUser(db *gorm.DB, rec *models.AuditRecord, userID uint) {
@@ -120,6 +166,7 @@ var ErrIdentityDenialRefused = errors.New("the report does not match this contro
 var identityDenialActions = map[string]string{
 	authidentity.ErrInsufficientIdentityAssurance: "Identity assurance denied",
 	authidentity.ErrDelegationDepthExceeded:       "Delegation depth denied",
+	authidentity.ErrOnBehalfOfNotPermitted:        "On-behalf-of hint rejected",
 }
 
 // identityDenialTimeout bounds recording one refusal. It is under the time
@@ -157,7 +204,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		return nil
 	}
 	action, ok := identityDenialActions[d.Code]
-	if !ok {
+	if !ok || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return ErrIdentityDenialRefused
 	}
 	ctx, cancel := context.WithTimeout(ctx, identityDenialTimeout)
@@ -166,6 +213,12 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	app, err := denialObject(db, "apps", d.AppID, edge)
 	if err != nil {
 		return err
+	}
+	// Studio's own gateway has no agent registry: an agent's key gives the App
+	// as the actor (rule R7), and no agent id.
+	if d.AgentID == 0 && app.Kind == models.AppKindAgent && d.ActorVerification == authidentity.VerificationVerified &&
+		d.ActorID == strconv.FormatUint(uint64(d.AppID), 10) {
+		d.AgentID = d.AppID
 	}
 	agent := auditObject{}
 	if d.AgentID != 0 {
@@ -194,6 +247,10 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	}
 	if detail := models.BoundAuditText(d.Detail, maxDenialDetail); detail != "" {
 		rec.Error += ": " + detail
+	}
+	if d.Ignored {
+		// The request went on; what became of it is not known here.
+		rec.Action, rec.Status = "On-behalf-of hint ignored", http.StatusOK
 	}
 
 	// The resource; the caller's App when the request named none.
@@ -281,7 +338,7 @@ func BoundEdgeDenial(d *identityaudit.Denial) bool {
 	if _, ok := denialResourceTables[d.ResourceType]; !ok && d.ResourceType != "" {
 		return false
 	}
-	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 {
+	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return false
 	}
 	d.Suppressed = min(d.Suppressed, math.MaxInt32)

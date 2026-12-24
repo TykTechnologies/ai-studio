@@ -105,7 +105,7 @@ type EdgeInstanceConnection struct {
 
 	// identityDenials records the refusals the edge reports
 	// (identity_denial.go).
-	identityDenials *identityaudit.Reporter
+	identityDenials *identityaudit.EdgeReporter
 	// denialIntake limits what the edge's reports cost before that.
 	denialIntake denialIntake
 }
@@ -1763,7 +1763,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 		processedRecords++
 	}
 
-	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, namespace, req); err != nil {
 		return nil, err
 	}
 	processedRecords += uint64(len(records.ledgerCalls))
@@ -2047,6 +2047,18 @@ func snapshotAppIDs(db *gorm.DB, namespace string) *gorm.DB {
 
 // getConfigurationSnapshot generates a complete configuration snapshot for an edge namespace
 func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.ConfigurationSnapshot, error) {
+	snapshot, err := s.checksummedSnapshot(namespace)
+	if err != nil {
+		return nil, err
+	}
+	s.addKnownFingerprints(models.CanonicalNamespace(namespace), snapshot.ContextLedger)
+	return snapshot, nil
+}
+
+// checksummedSnapshot is getConfigurationSnapshot without the context ledger's
+// known fingerprints, which the checksum leaves out: enough for a caller that
+// sends it to no edge.
+func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.ConfigurationSnapshot, error) {
 	// "", "global" and "default" are one namespace: same object set (global
 	// objects plus those filed under "default"), same checksum, same sync row.
 	namespace = models.CanonicalNamespace(namespace)
@@ -2381,6 +2393,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Metadata:            metadataJSON,
 			Namespace:           app.Namespace,
 			UserId:              uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+			Kind:                app.Kind,
 			LlmIds:              llmIDs,
 			ToolIds:             toolIDs,
 			DatasourceIds:       datasourceIDs,
@@ -3847,7 +3860,7 @@ func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.E
 		// actually changed (see updateNamespaceSyncStatus), so changes that do not
 		// alter the snapshot (a description edit, governed metadata that is not
 		// gateway-visible) never churn edges.
-		snapshot, err := s.getConfigurationSnapshot(namespace)
+		snapshot, err := s.checksummedSnapshot(namespace)
 		if err != nil {
 			logger.Log.Error().Err(err).Str("namespace", namespace).Msg("Failed to recompute snapshot on config change")
 			continue
@@ -3973,6 +3986,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Metadata:           metadataJSON,
 		Namespace:          app.Namespace,
 		UserId:             uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+		Kind:               app.Kind,
 		LlmIds:             llmIDs,
 		ToolIds:            toolIDs,
 		DatasourceIds:      datasourceIDs,

@@ -168,6 +168,8 @@ func TestVectorsRelate(t *testing.T) {
 		"google_function_response": "abb",
 		"arguments_any_type":       "abcabcdefc",
 		"images_by_result":         "aab",
+		"bash_description":         "aaabcdefgh",
+		"bash_description_chat":    "aabcd",
 	} {
 		got, seen := "", map[string]byte{}
 		for _, fp := range fps(name) {

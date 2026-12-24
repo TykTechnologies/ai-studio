@@ -74,7 +74,8 @@ func agentAppConfig(app *models.App) *pb.AgentAppConfig {
 	if !app.IsAgent() {
 		return nil
 	}
-	return &pb.AgentAppConfig{AppId: uint32(app.ID), Name: app.Name, AgentType: app.AgentType, Status: edgeAgentStatus(app), MinAssurance: app.MinAssurance}
+	return &pb.AgentAppConfig{AppId: uint32(app.ID), Name: app.Name, AgentType: app.AgentType, Status: edgeAgentStatus(app), MinAssurance: app.MinAssurance,
+		MayAssertSubject: app.MayAssertSubject, AssertSubjectPattern: app.AssertSubjectPattern}
 }
 
 // namespaceAgentApps is the agent registry of a canonical namespace, as
@@ -91,7 +92,7 @@ func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, er
 	}
 	if err := joinAppOwner(db.Model(&models.App{})).
 		Select("apps.id", "apps.name", "apps.kind", "apps.is_active", "apps.credential_id", "apps.agent_type", "apps.agent_status", "apps.min_assurance",
-			"users.disabled AS owner_disabled").
+			"apps.may_assert_subject", "apps.assert_subject_pattern", "users.disabled AS owner_disabled").
 		Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace).
 		Order("apps.id").Scan(&rows).Error; err != nil {
 		return nil, err

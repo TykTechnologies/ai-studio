@@ -612,6 +612,13 @@ type AppInput struct {
 			// cannot enforce it.
 			AgentType    *string `json:"agent_type,omitempty"`
 			MinAssurance *string `json:"min_assurance,omitempty"`
+			// MayAssertSubject lets an agent App name the subject it acts
+			// for in the X-Tyk-User-Id header, recorded as asserted.
+			// AssertSubjectPattern says which: comma-separated exact values
+			// and *@domain entries; "" allows any value. Only a full
+			// administrator can change them.
+			MayAssertSubject     *bool   `json:"may_assert_subject,omitempty"`
+			AssertSubjectPattern *string `json:"assert_subject_pattern,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -659,6 +666,10 @@ type AppResponse struct {
 		AgentType    string `json:"agent_type,omitempty"`
 		AgentStatus  string `json:"agent_status,omitempty"`
 		MinAssurance string `json:"min_assurance,omitempty"`
+		// MayAssertSubject and AssertSubjectPattern ("" is any value) are
+		// which subjects an agent App may name in X-Tyk-User-Id.
+		MayAssertSubject     bool   `json:"may_assert_subject,omitempty"`
+		AssertSubjectPattern string `json:"assert_subject_pattern,omitempty"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
 		// TokenClient summarises the App's token client binding (TAS-51) in

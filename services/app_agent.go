@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -20,9 +21,23 @@ type AgentSpec struct {
 	// MinAssurance is the least identity assurance a call as the agent
 	// must carry ("" = none).
 	MinAssurance *string
+	// MayAssertSubject and AssertSubjectPattern are models.App's: a full
+	// administrator's to change (Admin), else ErrSubjectAssertionAdmin.
+	MayAssertSubject     *bool
+	AssertSubjectPattern *string
+	// Admin is the full administrator who makes the change, nil when it is
+	// not one. The audit trail names them.
+	Admin *AdminActor
 	// OwnedByProject makes the agent's project (WithAppProject) its owner
 	// instead of its user. Create only.
 	OwnedByProject bool
+}
+
+// AdminActor is a full administrator who changes an agent, and the audit id
+// of their request (audit.RequestIDFrom; "" for none).
+type AdminActor struct {
+	UserID    uint
+	RequestID string
 }
 
 // WithAgent creates an agent App, or updates an agent App's fields. On an
@@ -34,6 +49,10 @@ func WithAgent(spec AgentSpec) AppOption {
 // ErrNotAnAgent is returned for an agent operation on an App that is not an
 // agent.
 var ErrNotAnAgent = fmt.Errorf("%w: the App is not an agent", models.ErrInvalidAppKind)
+
+// ErrSubjectAssertionAdmin refuses a change of which subjects an agent may
+// assert by anyone but a full administrator.
+var ErrSubjectAssertionAdmin = errors.New("only a full administrator may change may_assert_subject and assert_subject_pattern")
 
 // applyNewAgent sets a new App's kind and agent fields from the options.
 func applyNewAgent(app *models.App, o appOptions) error {
@@ -53,6 +72,9 @@ func applyNewAgent(app *models.App, o appOptions) error {
 	}
 	if o.agent.MinAssurance != nil {
 		app.MinAssurance = *o.agent.MinAssurance
+	}
+	if err := applySubjectAssertion(app, o.agent); err != nil {
+		return err
 	}
 	if o.agent.OwnedByProject {
 		app.OwnerType = models.AppOwnerProject
@@ -80,7 +102,49 @@ func applyAgentUpdate(app *models.App, o appOptions) error {
 		}
 		app.MinAssurance = *o.agent.MinAssurance
 	}
+	return applySubjectAssertion(app, o.agent)
+}
+
+// applySubjectAssertion sets which subjects the agent may assert (R9): a
+// full administrator's to change, whoever calls.
+func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
+	may, pattern := app.MayAssertSubject, app.AssertSubjectPattern
+	if spec.MayAssertSubject != nil {
+		may = *spec.MayAssertSubject
+	}
+	if spec.AssertSubjectPattern != nil {
+		if err := models.ValidateSubjectPattern(*spec.AssertSubjectPattern); err != nil {
+			return err
+		}
+		pattern, _ = authidentity.NormalizeSubjectPattern(*spec.AssertSubjectPattern)
+	}
+	if spec.Admin == nil && (may != app.MayAssertSubject || pattern != app.AssertSubjectPattern) {
+		return ErrSubjectAssertionAdmin
+	}
+	app.MayAssertSubject, app.AssertSubjectPattern = may, pattern
 	return nil
+}
+
+// saveSubjectAssertion writes the values spec names to an existing App, which
+// a save of the App leaves out, and records what that changed. Without an Admin
+// they are the stored ones, and writing them could undo an administrator's
+// change made since.
+func (s *Service) saveSubjectAssertion(app *models.App, spec *AgentSpec) error {
+	if spec == nil || spec.Admin == nil {
+		return nil
+	}
+	was, is, err := models.SetAppSubjectAssertion(s.DB, app.ID, spec.MayAssertSubject, spec.AssertSubjectPattern)
+	if err != nil {
+		return err
+	}
+	s.auditSubjectAssertion(app, spec, was, is)
+	return nil
+}
+
+// auditNewSubjectAssertion records which subjects an agent just created with
+// spec may assert.
+func (s *Service) auditNewSubjectAssertion(app *models.App, spec *AgentSpec) {
+	s.auditSubjectAssertion(app, spec, models.SubjectAssertion{}, models.SubjectAssertion{May: app.MayAssertSubject, Pattern: app.AssertSubjectPattern})
 }
 
 // errAgentMemberStatus refuses an agent member's status change outside its

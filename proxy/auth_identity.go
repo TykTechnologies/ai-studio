@@ -33,9 +33,14 @@ const (
 type AuthIdentity = authidentity.Identity
 
 // appKeyIdentity is the identity of a request authenticated by cred, an
-// App's secret or a user's personal key (rule R7). A shared App secret has no
-// subject; a personal key's subject is its owner, verified at the key level,
-// and the request is that user's.
+// App's secret or a user's personal key (rule R7). The subject of a personal
+// key, and of a project member App's secret, is the user it belongs to,
+// verified at the key level, and the request is that user's. The actor of an
+// agent App's secret is the agent. Any other App's secret is shared: no
+// subject and no actor.
+//
+// A Microgateway's App has the kind project_member or none: its agents are
+// known to the agent registry (AuthHooks.ResolveAgent, SetAgentKeyActor).
 func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 	id := &AuthIdentity{Method: AuthMethodAppKey}
 	id.AppID = app.ID
@@ -44,8 +49,34 @@ func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 		id.CredentialType = authidentity.CredentialAPIKey
 		id.UserID = *cred.UserID
 		id.Subject = studioUserSubject(*cred.UserID)
+		return id
+	}
+	switch app.Kind {
+	case models.AppKindProjectMember:
+		if user := app.OwnerUserID(); user != 0 {
+			id.UserID = user
+			id.Subject = studioUserSubject(user)
+		}
+	case models.AppKindAgent:
+		SetAgentKeyActor(id)
 	}
 	return id
+}
+
+// SetAgentKeyActor makes the App the verified actor of a request
+// authenticated with the App's own secret, for an App that is an agent (rule
+// R7). An agent's key proves no user, so a verified subject (a member's, of an
+// App stored with the wrong kind) goes. One the agent itself stated stays: the
+// agent is resolved more than once per request. It does nothing for other
+// credentials.
+func SetAgentKeyActor(id *AuthIdentity) {
+	if id.Method != AuthMethodAppKey || id.CredentialType != authidentity.CredentialAppSecret {
+		return
+	}
+	if id.Subject.Verified() {
+		id.UserID, id.Subject = 0, nil
+	}
+	id.Actor = &authidentity.Principal{ID: strconv.FormatUint(uint64(id.AppID), 10), Verification: authidentity.VerificationVerified}
 }
 
 // oauthIdentity is the identity of a request authenticated by a Studio
@@ -162,7 +193,12 @@ func studioUserSubject(userID uint) *authidentity.Principal {
 // match detects the agents; nil detects only the built-in ones. It returns the
 // coding agent it detected.
 func applyIdentitySources(r *http.Request, match *agentident.Matcher) agentident.Agent {
-	id := AuthIdentityFromContext(r.Context())
+	return ApplyIdentitySources(r, AuthIdentityFromContext(r.Context()), match)
+}
+
+// ApplyIdentitySources is applyIdentitySources for id, which need not be on
+// the request's context: the Microgateway's plugin endpoints use it.
+func ApplyIdentitySources(r *http.Request, id *AuthIdentity, match *agentident.Matcher) agentident.Agent {
 	if id == nil {
 		return agentident.Agent{}
 	}
@@ -307,6 +343,9 @@ const (
 	// hdrAuthHandoffDelegated carries Identity.Delegated: the inner hop
 	// narrows to the user's entitlements as the outer hop did.
 	hdrAuthHandoffDelegated = "X-Tyk-Auth-Delegated"
+	// hdrAuthHandoffHint is there with Identity.SubjectFromHint, and holds
+	// HintReplaced as JSON.
+	hdrAuthHandoffHint = "X-Tyk-Auth-Subject-Hint"
 	// hdrAuthHandoffAgentCall carries the outer request's agentident.Call:
 	// the harness's own headers do not reach the inner hop.
 	hdrAuthHandoffAgentCall = "X-Tyk-Auth-Agent-Call"
@@ -337,6 +376,11 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 	}
 	if id.Delegated {
 		h.Set(hdrAuthHandoffDelegated, "1")
+	}
+	if id.SubjectFromHint {
+		if b, err := json.Marshal(id.HintReplaced); err == nil {
+			h.Set(hdrAuthHandoffHint, string(b))
+		}
 	}
 	if call := agentident.CallFrom(ctx); call != nil {
 		if b, err := json.Marshal(call); err == nil {
@@ -379,6 +423,12 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 		_ = json.Unmarshal([]byte(c), &id.Claims)
 	}
 	id.Delegated = r.Header.Get(hdrAuthHandoffDelegated) != ""
+	if v := r.Header.Get(hdrAuthHandoffHint); v != "" {
+		id.SubjectFromHint = true
+		if err := json.Unmarshal([]byte(v), &id.HintReplaced); err != nil {
+			return nil, false
+		}
+	}
 	return id, true
 }
 
@@ -395,6 +445,7 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del("X-Tyk-Auth-Subject")
 	h.Del(hdrAuthHandoffClaims)
 	h.Del(hdrAuthHandoffDelegated)
+	h.Del(hdrAuthHandoffHint)
 	h.Del(hdrAuthHandoffAgentCall)
 	h.Del(hdrAuthHandoffClient)
 	h.Del(hdrAuthHandoffMismatch)

@@ -837,6 +837,8 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.AgentType = app.AgentType
 	resp.Attributes.AgentStatus = app.AgentStatus
 	resp.Attributes.MinAssurance = app.MinAssurance
+	resp.Attributes.MayAssertSubject = app.MayAssertSubject
+	resp.Attributes.AssertSubjectPattern = app.AssertSubjectPattern
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
 	resp.Attributes.Metadata = app.Metadata

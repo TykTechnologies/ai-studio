@@ -6,7 +6,10 @@ import (
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
@@ -33,25 +36,34 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		if at.OwnerType != nil && *at.OwnerType != stored.OwnerType {
 			return bad("owner_type is set when the App is created and cannot change")
 		}
-		if at.AgentType == nil && at.MinAssurance == nil {
+		if at.AgentType == nil && at.MinAssurance == nil && at.MayAssertSubject == nil && at.AssertSubjectPattern == nil {
 			return nil, true
 		}
 		if !stored.IsAgent() {
-			return bad("agent_type and min_assurance are only for agent Apps")
+			return bad("agent_type, min_assurance, may_assert_subject and assert_subject_pattern are only for agent Apps")
 		}
-		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}), true
+		if !subjectAssertionAllowed(c, in, stored) {
+			return nil, false
+		}
+		may, pattern := changedSubjectAssertion(in, stored)
+		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
+			MayAssertSubject: may, AssertSubjectPattern: pattern, Admin: fullAdminActor(c)}), true
 	}
 	switch kind {
 	case "", models.AppKindApp:
-		if at.AgentType != nil || at.MinAssurance != nil || (at.OwnerType != nil && *at.OwnerType != models.AppOwnerUser) {
-			return bad("agent_type, min_assurance and a project owner are only for agent Apps (kind agent)")
+		if at.AgentType != nil || at.MinAssurance != nil || at.MayAssertSubject != nil || at.AssertSubjectPattern != nil || (at.OwnerType != nil && *at.OwnerType != models.AppOwnerUser) {
+			return bad("agent_type, min_assurance, may_assert_subject, assert_subject_pattern and a project owner are only for agent Apps (kind agent)")
 		}
 		return nil, true
 	case models.AppKindAgent:
 	default:
 		return bad("kind must be app or agent")
 	}
-	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}
+	if !subjectAssertionAllowed(c, in, &models.App{}) {
+		return nil, false
+	}
+	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
+		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern, Admin: fullAdminActor(c)}
 	if at.OwnerType != nil {
 		switch *at.OwnerType {
 		case models.AppOwnerUser:
@@ -67,6 +79,47 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 	return services.WithAgent(spec), true
 }
 
+// fullAdminActor is the caller when they are a full administrator, else nil.
+func fullAdminActor(c *gin.Context) *services.AdminActor {
+	if !authz.Can(c, authz.FullAdmin) {
+		return nil
+	}
+	return &services.AdminActor{UserID: currentUserID(c), RequestID: audit.RequestIDFrom(c.Request.Context())}
+}
+
+// subjectAssertionAllowed refuses (403) a change of which subjects an agent
+// may assert by anyone but a full administrator: whoever may write the App,
+// its owner included, would otherwise decide whom it can claim to act for.
+// Writing back the stored values is no change. The service refuses it too;
+// here it is refused before anything else about the request is looked at.
+func subjectAssertionAllowed(c *gin.Context, in *AppInput, stored *models.App) bool {
+	may, pattern := changedSubjectAssertion(in, stored)
+	if (may != nil || pattern != nil) && !authz.Can(c, authz.FullAdmin) {
+		jsonError(c, http.StatusForbidden, "Forbidden", services.ErrSubjectAssertionAdmin.Error())
+		return false
+	}
+	return true
+}
+
+// changedSubjectAssertion is which subjects an agent may assert as the
+// request changes it: nil for what it leaves out or writes back as stored.
+// Only these are saved, so that a value written back cannot undo an
+// administrator's change made since stored was read.
+func changedSubjectAssertion(in *AppInput, stored *models.App) (may *bool, pattern *string) {
+	at := in.Data.Attributes
+	if at.MayAssertSubject != nil && *at.MayAssertSubject != stored.MayAssertSubject {
+		may = at.MayAssertSubject
+	}
+	if at.AssertSubjectPattern != nil {
+		// One that is not valid is a change, refused when it is saved.
+		p, err := authidentity.NormalizeSubjectPattern(*at.AssertSubjectPattern)
+		if err != nil || p != stored.AssertSubjectPattern {
+			pattern = at.AssertSubjectPattern
+		}
+	}
+	return may, pattern
+}
+
 // writeAgentError answers the App kind, agent and binding errors, and
 // reports whether it did.
 func writeAgentError(c *gin.Context, err error) bool {
@@ -80,7 +133,7 @@ func writeAgentError(c *gin.Context, err error) bool {
 		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
 		errors.Is(err, services.ErrAgentSuspended):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, models.ErrBindingNotOwner):
+	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case errors.Is(err, models.ErrInvalidAppKind), errors.Is(err, models.ErrInvalidBinding):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())

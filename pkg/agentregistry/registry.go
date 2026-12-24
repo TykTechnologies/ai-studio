@@ -24,6 +24,10 @@ type Agent struct {
 	// MinAssurance is the agent's own minimum assurance; Apply puts it on
 	// the identity and the proxy enforces it (midsommar-clean-znqr.37).
 	MinAssurance string
+	// MayAssertSubject: the agent may name the subject it acts for (R9),
+	// one SubjectPattern permits (authidentity.SubjectPatternPermits).
+	MayAssertSubject bool
+	SubjectPattern   string
 }
 
 // Usable reports whether calls may be made as the agent: only while it is
@@ -67,7 +71,8 @@ func New(cfgs []*pb.AgentAppConfig) *Registry {
 		if c == nil || c.AppId == 0 {
 			continue
 		}
-		a := &Agent{AppID: uint(c.AppId), Name: c.Name, AgentType: c.AgentType, Status: c.Status, MinAssurance: c.MinAssurance}
+		a := &Agent{AppID: uint(c.AppId), Name: c.Name, AgentType: c.AgentType, Status: c.Status, MinAssurance: c.MinAssurance,
+			MayAssertSubject: c.MayAssertSubject, SubjectPattern: c.AssertSubjectPattern}
 		r.agents[a.AppID] = a
 		for _, b := range c.Bindings {
 			if b == nil || b.Value == "" {
@@ -277,6 +282,7 @@ func Apply(id *authidentity.Identity, agent *Agent, header http.Header) {
 	id.AgentID = strconv.FormatUint(uint64(agent.AppID), 10)
 	id.AgentName = agent.Name
 	id.AgentMinAssurance = authidentity.Assurance(agent.MinAssurance)
+	id.AgentMayAssertSubject, id.AgentSubjectPattern = agent.MayAssertSubject, agent.SubjectPattern
 	if agent.AgentType != "" {
 		id.ApplySources(authidentity.Sources{Registry: &authidentity.AgentType{ID: agent.AgentType}, Header: header})
 	}

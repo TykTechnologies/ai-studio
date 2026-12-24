@@ -20,8 +20,15 @@
 // Codex runs in containers (codex.Dockerfile), because it reads the gateway
 // from a machine-wide file and keeps its sign-in in the OS keyring.
 //
+// TestPolicy (TAS-102) checks the policies of coding agents in the same way:
+//
+//	make test-policy-conformance
+//
+// It runs the current releases of Claude Code and Codex in containers, on a
+// Docker network of their own, and always with the mock vendor.
+//
 // However a run ends, a timeout, Ctrl-C and kill -9 included, its processes are
-// stopped and its temporary files removed. For that it needs Linux's /proc.
+// stopped and its temporary files and Docker networks removed. For that it needs Linux's /proc.
 //
 // Environment:
 //
@@ -32,7 +39,11 @@
 //	                                       any other address is served over https with a throwaway CA)
 //	SIGNIN_FRONT_NAME                      host name for that address (default: the address)
 //	SIGNIN_TYK_AI_BIN                      the tyk-ai helper, a static binary (Codex; make builds it)
-//	SIGNIN_CODEX_VERSION                   Codex to install in the image (default: codexVersion)
+//	SIGNIN_CODEX_VERSION                   Codex to install in the image (default: codexVersion; TestPolicy:
+//	                                       the current release)
+//	SIGNIN_CLAUDE_VERSION                  TestPolicy: Claude Code to install (default: the current release)
+//	SIGNIN_REPORT                          TestPolicy: append the result to this file, as Markdown
+//	SIGNIN_COMMIT                          TestPolicy: the commit to name in the report
 //	SIGNIN_CODEX_IMAGE                     use this image instead of building one
 //	SIGNIN_VENDOR=anthropic                Claude Code: call Anthropic (VT_ANTHROPIC_API_KEY,
 //	                                       VT_ANTHROPIC_MODEL_LATEST); spends money

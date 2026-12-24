@@ -271,6 +271,17 @@ func calculateBudgetPeriod(kind budget.PeriodKind, budgetStartDate *time.Time, n
 	return budget.SyncPeriod(kind, budgetStartDate, now)
 }
 
+// appBudgetScope names an App's budget in a refusal by its period, as Studio
+// names it (monthly when unset); a project member App's is the member's
+// allocation in the project.
+func appBudgetScope(app models.App) string {
+	period := string(budget.PeriodKind(app.BudgetPeriod).Effective())
+	if app.Kind == models.AppKindProjectMember {
+		return period + " project allocation"
+	}
+	return "app " + period + " budget"
+}
+
 // aggregateAndPublish queries the database for budget usage
 // and publishes the aggregated values to all edges.
 func (s *BudgetSyncService) aggregateAndPublish() {
@@ -285,7 +296,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 
 	// Get all apps with their budget period and budget_start_date
 	var apps []models.App
-	if err := s.db.Select("id", "budget_start_date", "budget_period", "monthly_budget").Find(&apps).Error; err != nil {
+	if err := s.db.Select("id", "budget_start_date", "budget_period", "monthly_budget", "kind").Find(&apps).Error; err != nil {
 		logger.Log.Error().Err(err).Msg("Failed to fetch apps for budget sync")
 		return
 	}
@@ -381,12 +392,15 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			// An App budget whose period mixes currencies cannot be
 			// enforced; edges refuse it, as Studio does.
 			for _, app := range apps {
+				// A project member's key counts towards the member's own
+				// budget too, so a refusal calls the App's budget what it
+				// is: the member's allocation in the project.
+				if _, ok := blocks[uint32(app.ID)]; ok && app.Kind == models.AppKindProjectMember && app.MonthlyBudget != nil && *app.MonthlyBudget <= 0 {
+					blocks[uint32(app.ID)] = appBudgetScope(app) + " is 0"
+				}
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
 					if _, ok := blocks[uint32(app.ID)]; !ok {
-						// Named by the App's period, as Studio names it;
-						// monthly (and unset) keeps the text it had.
-						scope := "app " + string(budget.PeriodKind(app.BudgetPeriod).Effective()) + " budget"
-						blocks[uint32(app.ID)] = budget.MixedCurrencyError(scope, bc).Error()
+						blocks[uint32(app.ID)] = budget.MixedCurrencyError(appBudgetScope(app), bc).Error()
 					}
 				}
 			}

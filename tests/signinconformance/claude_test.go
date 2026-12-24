@@ -5,6 +5,8 @@ package signinconformance
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -66,8 +68,7 @@ func TestClaudeCode(t *testing.T) {
 			return c.Path == claudePath+"/oauth/revoke" && c.Status == http.StatusOK
 		})) > 0
 	}, 30*time.Second, 200*time.Millisecond, "/logout did not revoke")
-	require.Eventually(t, func() bool { return s.models(t, access) == http.StatusUnauthorized },
-		30*time.Second, 200*time.Millisecond, "the access token still works on the edge after /logout")
+	s.waitRefused(t, access)
 	t.Logf("the edge refused the token %s after /logout", time.Since(out).Round(100*time.Millisecond))
 	require.Equal(t, http.StatusBadRequest, s.refresh(t, refresh), "the refresh token still works after /logout")
 
@@ -253,10 +254,13 @@ func tokenGrant(grant string, status int) func(call) bool {
 func (s *stack) billed(t *testing.T, calls int) usage {
 	t.Helper()
 	var got []usage
-	require.Eventually(t, func() bool {
-		got = s.usage(t)
-		return len(got) == 1 && got[0].Calls >= calls
-	}, 60*time.Second, 500*time.Millisecond, "Studio did not get the usage")
+	waitFor(t, "usage in Studio", 60*time.Second, 500*time.Millisecond, func() (err error) {
+		got, err = s.tryUsage()
+		if err == nil && (len(got) != 1 || got[0].Calls < calls) {
+			err = fmt.Errorf("not %d calls of one user and App: %+v", calls, got)
+		}
+		return err
+	})
 	require.Equal(t, s.userID, got[0].UserID)
 	require.Equal(t, s.appID, got[0].AppID)
 	require.Positive(t, got[0].Tokens)
@@ -269,13 +273,35 @@ func (s *stack) billed(t *testing.T, calls int) usage {
 // request that needs one.
 func (s *stack) models(t *testing.T, token string) int {
 	t.Helper()
+	status, err := s.tryModels(token)
+	require.NoError(t, err)
+	return status
+}
+
+func (s *stack) tryModels(token string) (int, error) {
 	req, err := http.NewRequest(http.MethodGet, s.edge+"/x/"+s.agent+"/v1/models", nil)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, err
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	res, err := quick.Do(req)
+	if err != nil {
+		return 0, err
+	}
 	res.Body.Close()
-	return res.StatusCode
+	return res.StatusCode, nil
+}
+
+// waitRefused waits until the edge refuses a token that has ended.
+func (s *stack) waitRefused(t *testing.T, token string) {
+	t.Helper()
+	waitFor(t, "refusal of the token by the edge", 30*time.Second, 200*time.Millisecond, func() error {
+		status, err := s.tryModels(token)
+		if err == nil && status != http.StatusUnauthorized {
+			err = fmt.Errorf("the edge answers %d", status)
+		}
+		return err
+	})
 }
 
 func (s *stack) refresh(t *testing.T, token string) int {
@@ -338,12 +364,44 @@ func (c *terminal) command(args ...string) *exec.Cmd {
 
 func (c *terminal) tmux(args ...string) string {
 	c.t.Helper()
-	out, err := c.command(args...).CombinedOutput()
-	require.NoError(c.t, err, "tmux %s: %s", args[0], out)
-	return string(out)
+	out, err := c.try(args...)
+	require.NoError(c.t, err)
+	return out
 }
 
-func (c *terminal) screen() string { c.t.Helper(); return c.tmux("capture-pane", "-p", "-J") }
+func (c *terminal) try(args ...string) (string, error) {
+	out, err := c.command(args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, out)
+	}
+	return string(out), nil
+}
+
+var capture = []string{"capture-pane", "-p", "-J"}
+
+func (c *terminal) screen() string { c.t.Helper(); return c.tmux(capture...) }
+
+// waitScreen waits until found is true for the screen.
+func (c *terminal) waitScreen(what string, limit, every time.Duration, found func(screen string) bool) {
+	c.t.Helper()
+	waitFor(c.t, what, limit, every, func() error {
+		screen, err := c.try(capture...)
+		if err == nil && !found(screen) {
+			err = errors.New("it is not on the screen")
+		}
+		return err
+	})
+}
+
+// waitCode waits for the code of a sign-in.
+func (c *terminal) waitCode() (code string) {
+	c.t.Helper()
+	c.waitScreen("sign-in code", time.Minute, time.Second, func(screen string) bool {
+		code = userCode.FindString(screen)
+		return code != ""
+	})
+	return code
+}
 
 func (c *terminal) key(k string) { c.t.Helper(); c.tmux("send-keys", k) }
 

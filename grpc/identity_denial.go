@@ -18,10 +18,9 @@ type IdentityDenialRecorder interface {
 	RecordIdentityDenial(ctx context.Context, d identityaudit.Denial, edge *services.IdentityDenialEdge) error
 }
 
-// edgeDenialInterval is how often this replica records an edge's refusals of
-// one kind, at most. It is a little under the edge's own interval, so
-// reports sent on time are not held back by network jitter.
-const edgeDenialInterval = identityaudit.Interval - 10*time.Second
+// denialsEarly is how much sooner than the edge reports refusals of one kind
+// this replica records them (identityaudit.NewEdgeReporter).
+const denialsEarly = 10 * time.Second
 
 // SetIdentityDenialRecorder has this replica audit the refusals edges
 // report. Without one reports are dropped, and logged with a count.
@@ -35,9 +34,9 @@ func (s *ControlServer) SetIdentityDenialRecorder(r IdentityDenialRecorder) {
 
 // edgeIdentityDenials rate limits and records the reports of one connection.
 // The edge is the connection's, never what a report says.
-func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identityaudit.Reporter {
+func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identityaudit.EdgeReporter {
 	edge := services.IdentityDenialEdge{EdgeID: edgeID, Namespace: namespace}
-	return identityaudit.NewReporter(edgeDenialInterval, func(d identityaudit.Denial) error {
+	return identityaudit.NewEdgeReporter(denialsEarly, func(d identityaudit.Denial) error {
 		rec := s.identityDenialRecorder.Load()
 		if rec == nil {
 			return errors.New("this control plane keeps no audit trail")
@@ -49,8 +48,9 @@ func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identitya
 const (
 	// maxDenialFrames is how many reports a connection may send in an
 	// identityaudit.Interval. An edge follows that many kinds of refusals at
-	// once, and reports each once in that time.
-	maxDenialFrames = identityaudit.MaxKeys
+	// once, and reports each once in that time, besides ignored hints: two
+	// bursts of those, since the edge's interval begins at another time.
+	maxDenialFrames = identityaudit.MaxKeys + 2*identityaudit.HintsPerInterval
 	// maxDenialPayload bounds a report before it is decoded. An edge cuts the
 	// texts first (services.BoundEdgeDenial), so its reports are smaller.
 	maxDenialPayload = 16 << 10

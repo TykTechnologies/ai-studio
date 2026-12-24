@@ -69,6 +69,10 @@ func TestEnforceIdentityRequirements(t *testing.T) {
 	mfa := authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT,
 		Subject: &authidentity.Principal{ID: "alice", Verification: authidentity.VerificationVerified, ACR: "mfa"}, Client: &authidentity.Client{ID: "ui"}}
 
+	appKey := func(kind string) authidentity.IdentityContext {
+		return appKeyIdentity(&models.App{ID: 7, Kind: kind, UserID: 118}, &models.Credential{ID: 1}).IdentityContext
+	}
+
 	for name, tc := range map[string]struct {
 		path     string
 		c        authidentity.IdentityContext
@@ -84,6 +88,11 @@ func TestEnforceIdentityRequirements(t *testing.T) {
 		"depth cap on a nested act":               {"/llm/call/shallow", nested, "", 403, authidentity.ErrDelegationDepthExceeded},
 		"depth within the cap":                    {"/llm/call/shallow", delegated, "", 0, ""},
 		"subject required":                        {"/llm/call/human", jwt, "", 403, authidentity.ErrSubjectRequired},
+		"subject required: a member App's key":    {"/llm/call/human", appKey(models.AppKindProjectMember), "", 0, ""},
+		"subject required: an agent's key":        {"/llm/call/human", appKey(models.AppKindAgent), "", 403, authidentity.ErrSubjectRequired},
+		"subject required: a shared App key":      {"/llm/call/human", appKey(models.AppKindApp), "", 403, authidentity.ErrSubjectRequired},
+		"a member App's key is still a key":       {"/llm/call/delegated", appKey(models.AppKindProjectMember), "", 403, authidentity.ErrInsufficientIdentityAssurance},
+		"an agent's key within the depth cap":     {"/llm/call/shallow", appKey(models.AppKindAgent), "", 0, ""},
 		"acr met":                                 {"/llm/call/stepup", mfa, "", 0, ""},
 		"datasource below its minimum":            {"/datasource/docs", key, "", 403, authidentity.ErrInsufficientIdentityAssurance},
 		"datasource at its minimum":               {"/datasource/docs/vector", jwt, "", 0, ""},

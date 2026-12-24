@@ -470,3 +470,20 @@ func token(s string) bool {
 	}
 	return true
 }
+
+// UserIDHeader is the on-behalf-of hint (identity contract R9).
+const UserIDHeader = "X-Tyk-User-Id"
+
+// UserIDHint reads UserIDHeader as the tracer does: present reports whether
+// the request has one, and ok whether it is a single valid value.
+func UserIDHint(h http.Header) (value string, present, ok bool) {
+	vs := h.Values(UserIDHeader)
+	for _, v := range vs {
+		present = present || strings.TrimSpace(v) != ""
+	}
+	if !present || len(vs) != 1 {
+		return "", present, false
+	}
+	value, ok = boundedText(vs[0], maxUserID)
+	return value, true, ok
+}

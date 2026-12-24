@@ -10,6 +10,7 @@ import (
 	"time"
 
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/caarlos0/env/v9"
@@ -220,6 +221,12 @@ type GatewayConfig struct {
 	OverloadMemoryLimit     string  `env:"OVERLOAD_MEMORY_LIMIT"`
 	OverloadMemoryThreshold float64 `env:"OVERLOAD_MEMORY_THRESHOLD" envDefault:"0.85"`
 	MaxInflightRequests     int64   `env:"MAX_INFLIGHT_REQUESTS" envDefault:"0"`
+
+	// OnBehalfOfHint is what happens to an X-Tyk-User-Id the caller may not
+	// give: ignore (served, the value recorded as declared) or reject (403
+	// on_behalf_of_not_permitted). Only an agent allowed to assert a subject
+	// may give one.
+	OnBehalfOfHint string `env:"GATEWAY_ON_BEHALF_OF_HINT" envDefault:"ignore"`
 }
 
 // HubSpokeConfig holds hub-and-spoke architecture configuration
@@ -593,6 +600,14 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateSPIFFEX509Header(); err != nil {
 		return err
+	}
+
+	switch authidentity.HintMode(c.Gateway.OnBehalfOfHint) {
+	case "":
+		c.Gateway.OnBehalfOfHint = string(authidentity.HintIgnore)
+	case authidentity.HintIgnore, authidentity.HintReject:
+	default:
+		return fmt.Errorf("GATEWAY_ON_BEHALF_OF_HINT must be %s or %s, not %q", authidentity.HintIgnore, authidentity.HintReject, c.Gateway.OnBehalfOfHint)
 	}
 
 	// Validate cache configuration
