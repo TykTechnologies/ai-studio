@@ -122,7 +122,8 @@ returns `ErrEnterpriseFeature`. Enterprise: `enterprise/features/tykmcp/analytic
     pending one leaves the call without an App, and so does a rejected one in
     another tenant. The App must have the server (`app_mcp_servers`) or have
     had a grant when the call was made.
-  - **Alias** `<alias_prefix>app:<id>`: trusted only for an App that holds (or
+  - **Alias** `<alias_prefix>app:<id>`, for a record without an `oauth_id`:
+    trusted only for an App that holds (or
     held) a credential on this connection, and only on a proxy that takes
     access keys and nothing else (`takesKeysOnly`). For a call through an
     aggregator, the aggregator must be one Studio made on the connection.

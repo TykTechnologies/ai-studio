@@ -872,7 +872,7 @@ only when the record proves who called. AI Studio looks at, in this order:
      binding for the same client ID and issuer;
    - the App has the MCP server in AI Studio, or had access to it at the time
      of the call.
-3. **The key alias.** It names an App that holds a key on this connection, and
+3. **The key alias**, for calls without an OAuth client. It names an App that holds a key on this connection, and
    the server accepts access keys only.
 
 Every other call is counted for its server only. That includes:
