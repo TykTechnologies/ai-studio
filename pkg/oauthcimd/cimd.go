@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 )
@@ -133,6 +134,11 @@ var forbiddenFields = []string{"client_secret", "client_secret_expires_at"}
 // document has its auth method and grant types filled in, and names only the
 // grants the client may use.
 func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*Document, error) {
+	// The decoder keeps invalid UTF-8 in raw values (jwks), which Postgres
+	// does not store.
+	if !utf8.Valid(body) {
+		return nil, fmt.Errorf("%w: not UTF-8", ErrInvalidDocument)
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("%w: not a JSON object", ErrInvalidDocument)
@@ -192,8 +198,10 @@ func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*
 	}
 	// One document serves every authorization server, so it may name grants
 	// Studio does not offer such a client (VS Code's names the device grant):
-	// they are left out, and the client never gets them.
-	doc.GrantTypes = slices.DeleteFunc(doc.GrantTypes, func(g string) bool { return !slices.Contains(supportedGrantTypes, g) })
+	// they are left out, and the client never gets them. Each is kept once,
+	// so the list fits its column however often the document repeats one.
+	named := doc.GrantTypes
+	doc.GrantTypes = slices.DeleteFunc(slices.Clone(supportedGrantTypes), func(g string) bool { return !slices.Contains(named, g) })
 	if !slices.Contains(doc.GrantTypes, "authorization_code") {
 		return nil, fmt.Errorf("%w: grant_types must include authorization_code", ErrInvalidDocument)
 	}
@@ -241,6 +249,13 @@ func NewFetcherWithOptions(o FetcherOptions) *Fetcher {
 	return &Fetcher{policy: policy, client: client}
 }
 
+// isJSONType reports whether a document may be served as media type mt:
+// application/json, or a more specific application/*+json (the draft,
+// section 4.1).
+func isJSONType(mt string) bool {
+	return mt == "application/json" || strings.HasPrefix(mt, "application/") && strings.HasSuffix(mt, "+json")
+}
+
 // Fetch gets the document at clientID, which must be a valid client_id URL
 // (ValidateClientID), and returns its body. Every error wraps ErrFetch.
 func (f *Fetcher) Fetch(ctx context.Context, clientID string) ([]byte, error) {
@@ -265,8 +280,8 @@ func (f *Fetcher) Fetch(ctx context.Context, clientID string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: status %d", ErrFetch, resp.StatusCode)
 	}
-	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		return nil, fmt.Errorf("%w: content type is not application/json", ErrFetch)
+	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || !isJSONType(mt) {
+		return nil, fmt.Errorf("%w: content type is not application/json or application/*+json", ErrFetch)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxDocumentBytes+1))
 	if err != nil {

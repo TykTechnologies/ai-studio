@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -89,13 +90,28 @@ func TestParse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"authorization_code"}, doc.GrantTypes)
 
-	// Grants a document client cannot use are left out (VS Code's document
-	// names the device grant).
+	// Grants a document client cannot use are left out, whatever they are,
+	// and one named many times counts once.
 	doc, err = Parse(testID, docJSON(t, func(d map[string]any) {
-		d["grant_types"] = []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"}
+		grants := []string{"urn:ietf:params:oauth:grant-type:device_code", "client_credentials", "urn:ietf:params:oauth:grant-type:jwt-bearer", "", "Refresh_Token", "refresh_token refresh_token"}
+		for range 100 {
+			grants = append(grants, "authorization_code")
+		}
+		d["grant_types"] = grants
 	}), openRedirects(t))
 	require.NoError(t, err)
+	assert.Equal(t, []string{"authorization_code"}, doc.GrantTypes)
+
+	// The document VS Code publishes at https://vscode.dev/oauth/client-metadata.json
+	// (December 2026). It names the device grant.
+	vscode, err := os.ReadFile("testdata/vscode.json")
+	require.NoError(t, err)
+	doc, err = Parse("https://vscode.dev/oauth/client-metadata.json", vscode, openRedirects(t))
+	require.NoError(t, err)
+	assert.Equal(t, "Visual Studio Code", doc.ClientName)
+	assert.Equal(t, AuthMethodNone, doc.TokenEndpointAuthMethod)
 	assert.Equal(t, []string{"authorization_code", "refresh_token"}, doc.GrantTypes)
+	assert.Equal(t, []string{"http://127.0.0.1:33418/", "https://vscode.dev/redirect"}, doc.RedirectURIs)
 
 	refused := map[string]func(map[string]any){
 		"client_id mismatch":    func(d map[string]any) { d["client_id"] = "https://evil.example.com/client.json" },
@@ -123,6 +139,8 @@ func TestParse(t *testing.T) {
 	}
 	_, err = Parse(testID, []byte(`["not an object"]`), openRedirects(t))
 	assert.ErrorIs(t, err, ErrInvalidDocument)
+	_, err = Parse(testID, append(docJSON(t, nil)[:1], []byte("\"x\":\"\xff\","+string(docJSON(t, nil)[1:]))...), openRedirects(t))
+	assert.ErrorIs(t, err, ErrInvalidDocument, "not UTF-8")
 }
 
 // fixture is a TLS server on loopback and a Fetcher that trusts it.
@@ -142,6 +160,12 @@ func TestFetch(t *testing.T) {
 			assert.Equal(t, "application/json", r.Header.Get("Accept"))
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_, _ = w.Write([]byte(body))
+		case "/specific":
+			w.Header().Set("Content-Type", "application/oauth-client+json")
+			_, _ = w.Write([]byte(body))
+		case "/other+json":
+			w.Header().Set("Content-Type", "text/x+json")
+			_, _ = w.Write([]byte(body))
 		case "/redirect":
 			http.Redirect(w, r, "/client.json", http.StatusFound)
 		case "/html":
@@ -159,8 +183,10 @@ func TestFetch(t *testing.T) {
 	got, err := f.Fetch(ctx, srv.URL+"/client.json")
 	require.NoError(t, err)
 	assert.Equal(t, body, string(got))
+	_, err = f.Fetch(ctx, srv.URL+"/specific")
+	require.NoError(t, err)
 
-	for _, path := range []string{"", "/", "/a/../client.json", "/client.json#x", "/redirect", "/html", "/big", "/missing"} {
+	for _, path := range []string{"", "/", "/a/../client.json", "/client.json#x", "/redirect", "/html", "/other+json", "/big", "/missing"} {
 		_, err := f.Fetch(ctx, srv.URL+path)
 		assert.ErrorIs(t, err, ErrFetch, path)
 	}

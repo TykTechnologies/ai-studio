@@ -3,6 +3,7 @@ package services_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -27,13 +28,13 @@ func TestSaveCIMDClient_RefreshReplacesTheDocument(t *testing.T) {
 		}
 	}
 
-	first, err := svc.SaveCIMDClient(doc("One", inline, ""))
+	first, err := svc.SaveCIMDClient(doc("One", inline, ""), time.Now())
 	require.NoError(t, err)
 	require.JSONEq(t, string(inline), first.JWKS)
 	require.Empty(t, first.JWKSURI)
 
 	// Inline keys to a jwks_uri: the inline keys are gone.
-	second, err := svc.SaveCIMDClient(doc("Two", nil, "https://client.example.com/jwks.json"))
+	second, err := svc.SaveCIMDClient(doc("Two", nil, "https://client.example.com/jwks.json"), time.Now())
 	require.NoError(t, err)
 	require.Equal(t, first.ID, second.ID)
 	require.Equal(t, "Two", second.ClientName)
@@ -41,7 +42,7 @@ func TestSaveCIMDClient_RefreshReplacesTheDocument(t *testing.T) {
 	require.Equal(t, "https://client.example.com/jwks.json", second.JWKSURI)
 
 	// And back: the URI is gone.
-	third, err := svc.SaveCIMDClient(doc("Three", inline, ""))
+	third, err := svc.SaveCIMDClient(doc("Three", inline, ""), time.Now())
 	require.NoError(t, err)
 	require.JSONEq(t, string(inline), third.JWKS)
 	require.Empty(t, third.JWKSURI)
@@ -51,7 +52,7 @@ func TestSaveCIMDClient_RefreshReplacesTheDocument(t *testing.T) {
 	require.NoError(t, db.Delete(third).Error)
 	_, err = svc.GetClient(id)
 	require.Error(t, err)
-	revived, err := svc.SaveCIMDClient(doc("Four", nil, "https://client.example.com/jwks2.json"))
+	revived, err := svc.SaveCIMDClient(doc("Four", nil, "https://client.example.com/jwks2.json"), time.Now())
 	require.NoError(t, err)
 	require.Equal(t, first.ID, revived.ID)
 	require.False(t, revived.DeletedAt.Valid)
@@ -61,4 +62,19 @@ func TestSaveCIMDClient_RefreshReplacesTheDocument(t *testing.T) {
 	var rows int64
 	require.NoError(t, db.Unscoped().Model(&models.OAuthClient{}).Where("client_id = ?", id).Count(&rows).Error)
 	require.EqualValues(t, 1, rows)
+}
+
+func TestCIMDClientFresh(t *testing.T) {
+	now := time.Now()
+	at := func(d time.Duration) *models.OAuthClient {
+		c := &models.OAuthClient{}
+		c.UpdatedAt = now.Add(d)
+		return c
+	}
+	require.False(t, services.CIMDClientFresh(nil, now))
+	require.False(t, services.CIMDClientFresh(&models.OAuthClient{}, now), "never stored")
+	require.True(t, services.CIMDClientFresh(at(0), now))
+	require.True(t, services.CIMDClientFresh(at(time.Second-services.CIMDClientTTL), now))
+	require.False(t, services.CIMDClientFresh(at(-services.CIMDClientTTL), now))
+	require.False(t, services.CIMDClientFresh(at(time.Minute), now), "stored in the future")
 }

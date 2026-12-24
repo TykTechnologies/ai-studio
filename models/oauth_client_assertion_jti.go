@@ -25,12 +25,17 @@ type OAuthClientAssertionJTI struct {
 // MaxAssertionJTILength is the jti column: a longer jti is refused.
 const MaxAssertionJTILength = 255
 
+// assertionJTIGrace is how long a record outlives its assertion. A replica
+// whose clock runs ahead must not delete a record while another replica
+// still accepts the assertion.
+const assertionJTIGrace = 10 * time.Minute
+
 // ConsumeClientAssertionJTI marks jti used by clientID until expiresAt. It
-// returns ErrAssertionReplayed when the client used it already (and it has
-// not expired). Expired records are deleted first, so the table holds only
-// assertions still within their lifetime.
+// returns ErrAssertionReplayed when the client used it already. Records
+// that expired more than assertionJTIGrace ago are deleted first, so the
+// table holds only recent assertions.
 func ConsumeClientAssertionJTI(db *gorm.DB, clientID, jti string, expiresAt, now time.Time) error {
-	if err := db.Where("expires_at < ?", now).Delete(&OAuthClientAssertionJTI{}).Error; err != nil {
+	if err := db.Where("expires_at < ?", now.Add(-assertionJTIGrace)).Delete(&OAuthClientAssertionJTI{}).Error; err != nil {
 		return err
 	}
 	res := db.Create(&OAuthClientAssertionJTI{ClientID: clientID, JTI: jti, ExpiresAt: expiresAt})

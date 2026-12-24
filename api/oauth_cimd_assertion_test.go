@@ -60,7 +60,7 @@ func pkJWTClient(t *testing.T, f *tokenFixture) *models.OAuthClient {
 		ClientID: pkClientID, ClientName: "PK Agent", RedirectURIs: []string{fixtureRedirect},
 		GrantTypes: []string{"authorization_code", "refresh_token"}, TokenEndpointAuthMethod: oauthcimd.AuthMethodPrivateKeyJWT,
 		JWKSURI: "https://agent.example.com/jwks.json",
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	require.Empty(t, client.ClientSecret)
 	return client

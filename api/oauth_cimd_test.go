@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ type cimdServer struct {
 	mu       sync.Mutex
 	redirect string   // the redirect URI documents list
 	grants   []string // grant_types of the documents; none: left out
+	template string   // a document file served instead, under the path's URL
 	fail     bool     // answer 500
 }
 
@@ -48,6 +50,14 @@ func newCIMDServer(t *testing.T, a *API) *cimdServer {
 		}
 		if s.grants != nil {
 			doc["grant_types"] = s.grants
+		}
+		if s.template != "" {
+			doc = map[string]any{}
+			b, err := os.ReadFile(s.template)
+			if err != nil || json.Unmarshal(b, &doc) != nil {
+				t.Errorf("document %s: %v", s.template, err)
+			}
+			doc["client_id"] = s.srv.URL + r.URL.Path
 		}
 		_ = json.NewEncoder(w).Encode(doc)
 	}))
@@ -163,19 +173,26 @@ func TestOAuthAuthorize_CIMDClientNamingTheDeviceGrant(t *testing.T) {
 	apiInstance, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
 	mockAuthSvc.SimulateAuthenticatedUser = ensureUserInDB(t, apiInstance.config.DB, testUserGlobal)
 	docs := newCIMDServer(t, apiInstance)
-	docs.grants = []string{"authorization_code", "refresh_token", services.DeviceCodeGrantType}
-	clientID := docs.srv.URL + "/client.json"
+	docs.template = "../pkg/oauthcimd/testdata/vscode.json"
+	clientID := docs.srv.URL + "/oauth/client-metadata.json"
 
-	w := performOAuthRequest(router, "GET", cimdAuthorizeURL(clientID, "https://agent.example.com/cb"), nil, nil)
-	require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+	// Both redirects of the document, the loopback one on any port.
+	for _, redirect := range []string{"https://vscode.dev/redirect", "http://127.0.0.1:33418/", "http://127.0.0.1:51234/"} {
+		w := performOAuthRequest(router, "GET", cimdAuthorizeURL(clientID, redirect), nil, nil)
+		require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+	}
 	client, err := services.NewOAuthClientService(apiInstance.config.DB).GetClient(clientID)
 	require.NoError(t, err)
 	require.Equal(t, "authorization_code refresh_token", client.GrantTypes)
 
-	w = performOAuthRequest(router, "POST", "/oauth/device_authorization", url.Values{"client_id": {clientID}}.Encode(),
-		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
-	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-	require.Equal(t, "unauthorized_client", oauthErr(t, w.Body.Bytes())["error"])
+	for path, form := range map[string]url.Values{
+		"/oauth/device_authorization": {"client_id": {clientID}},
+		"/oauth/token":                {"client_id": {clientID}, "grant_type": {services.DeviceCodeGrantType}, "device_code": {"x"}},
+	} {
+		w := performOAuthRequest(router, "POST", path, form.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+		require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", path, w.Body.String())
+		require.Equal(t, "unauthorized_client", oauthErr(t, w.Body.Bytes())["error"], path)
+	}
 }
 
 // Refusals before any fetch: a client_id URL the draft does not allow.

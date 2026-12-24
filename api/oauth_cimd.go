@@ -39,13 +39,14 @@ func (a *API) resolveCIMDClient(c *gin.Context, svc *services.OAuthClientService
 		return stored
 	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
 		log.Printf("Error fetching client %s: %v", clientID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error", "error_description": "Could not load the client."})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable", "error_description": "Could not load the client; try again."})
 		return nil
 	}
 
 	if !a.authThrottle.allow(c, throttleCheck{limitCIMDFetchUser, fmt.Sprintf("u:%d", user.ID)}) {
 		return nil
 	}
+	fetchedAt := time.Now()
 	body, err := a.cimdFetcher.Fetch(c.Request.Context(), clientID)
 	if err != nil {
 		// The detail can describe the network behind Studio (an internal
@@ -60,10 +61,10 @@ func (a *API) resolveCIMDClient(c *gin.Context, svc *services.OAuthClientService
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_client", "error_description": err.Error()})
 		return nil
 	}
-	client, err := svc.SaveCIMDClient(doc)
+	client, err := svc.SaveCIMDClient(doc, fetchedAt)
 	if err != nil {
 		log.Printf("Error storing client %s: %v", clientID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error", "error_description": "Could not store the client."})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable", "error_description": "Could not store the client; try again."})
 		return nil
 	}
 	return client
@@ -137,7 +138,7 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 		return false
 	case err != nil:
 		log.Printf("%s: recording the client assertion of %s: %v", where, client.ClientID, err)
-		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Could not record the client assertion."})
+		c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "Could not record the client assertion; try again."})
 		return false
 	}
 	return true
