@@ -39,6 +39,9 @@ const (
 const (
 	RuleResentResult = "resent_tool_result"
 	RuleLoop         = "tool_call_loop"
+	RuleCacheMiss    = "cache_miss"
+	RuleMCPTools     = "mcp_tool_definitions"
+	RuleTopModel     = "top_model_small_turns"
 )
 
 type rule struct {
@@ -50,6 +53,9 @@ type rule struct {
 var rules = []rule{
 	{RuleResentResult, 1, resentResults},
 	{RuleLoop, 1, loops},
+	{RuleCacheMiss, 1, cacheMisses},
+	{RuleMCPTools, 1, mcpDefinitions},
+	{RuleTopModel, 1, topModel},
 }
 
 // finding is an insight of a rule on a session.
@@ -68,6 +74,9 @@ type finding struct {
 type judged struct {
 	sessionLedger
 	turnIDs []string // by record
+	// cheaper reports whether the vendor has a much cheaper model than the one with
+	// this price.
+	cheaper func(models.ModelPrice) bool
 	until   time.Time
 }
 
@@ -82,8 +91,8 @@ func (s *judged) check() {
 }
 
 // judge applies the rules to a session with calls.
-func judge(l sessionLedger, rules []rule) (out []models.LedgerInsight) {
-	s := &judged{sessionLedger: l}
+func judge(l sessionLedger, cheaper func(models.ModelPrice) bool, rules []rule) (out []models.LedgerInsight) {
+	s := &judged{sessionLedger: l, cheaper: cheaper}
 	for _, r := range rules {
 		s.until = time.Now().Add(ruleTime)
 		found, err := s.apply(r)
@@ -140,6 +149,19 @@ func (f *finding) insight(r rule) models.LedgerInsight {
 		out.Currency, out.WastedCostNanos = costs[0].Currency, costs[0].First+costs[0].Carried
 	}
 	return out
+}
+
+// call adds a call that the insight is about.
+func (f *finding) call(r *models.LLMChatRecord) {
+	at := moment(r.TimeStamp)
+	if f.calls == 0 {
+		f.firstAt = at
+	}
+	f.calls++
+	f.lastAt = at
+	if len(f.evidence) < maxEvidence {
+		f.evidence = append(f.evidence, r.ID)
+	}
 }
 
 // addCost adds a cost to those of its currency.

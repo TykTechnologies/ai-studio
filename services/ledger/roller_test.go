@@ -596,7 +596,7 @@ func TestRoller_Panic_Postgres(t *testing.T) {
 			}
 			return testPrice
 		})
-		h.r.prices.Store(&price)
+		h.r.prices.Store(&priceList{of: price})
 		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:panic", func(tx *gorm.DB) {
 			if rows, ok := tx.Statement.Dest.([]models.LedgerTurnRollup); ok && writing.Load() && rows[0].SessionID == "b" {
 				panic("writing")

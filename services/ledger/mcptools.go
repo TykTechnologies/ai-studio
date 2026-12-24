@@ -27,8 +27,9 @@ type mcpTool struct {
 var vendorRun = map[string]bool{"mcp": true, "toolset": true}
 
 // mcpTools are the MCP tools defined in the covered calls of a session, by name.
-// A namespace is one too, called when any of its tools is.
-func (l sessionLedger) mcpTools() []mcpTool {
+// A namespace is one too, called when any of its tools is. each, when it is not
+// nil, is called for every definition in every call.
+func (l sessionLedger) mcpTools(each func(r *models.LLMChatRecord, b *block, server string)) []mcpTool {
 	found := mcpTools{}
 	for _, r := range l.records {
 		c := l.of[r]
@@ -43,6 +44,9 @@ func (l sessionLedger) mcpTools() []mcpTool {
 			server := contextledger.MCPServer(b.Name)
 			if server == "" || vendorRun[server] {
 				continue
+			}
+			if each != nil {
+				each(r, b, server)
 			}
 			u := models.LedgerUsage{CategoryID: b.CategoryID, Tool: server, LLMID: r.LLMID, Model: models.BoundTraceIdentity(r.Name), Currency: currencyOf(r)}
 			addInput(&u.LedgerAmounts, b, c, split[i], costs[i])

@@ -37,7 +37,7 @@ func TestMCPTools(t *testing.T) {
 
 	called := map[string]bool{}
 	var cost int64
-	for _, m := range rawLedger(g.arrived()).mcpTools() {
+	for _, m := range rawLedger(g.arrived()).mcpTools(nil) {
 		called[m.Name] = m.Called
 		for _, u := range m.Defs {
 			cost += u.CostNanos

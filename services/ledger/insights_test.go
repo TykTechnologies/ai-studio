@@ -47,7 +47,11 @@ func (k *talk) say(text string) uint {
 	return call
 }
 
-func insightsOf(g *gateway) []models.LedgerInsight { return judge(rawLedger(g.arrived()), rules) }
+func noCheaper(models.ModelPrice) bool { return false }
+
+func insightsOf(g *gateway) []models.LedgerInsight {
+	return judge(rawLedger(g.arrived()), noCheaper, rules)
+}
 
 func TestResentResults(t *testing.T) {
 	result := func(tokens int) string { return strings.Repeat("x", tokens-3) }
@@ -235,7 +239,7 @@ func TestJudge_Failures(t *testing.T) {
 		}
 		return out
 	}
-	got := judge(rawLedger(k.arrived()), append([]rule{
+	got := judge(rawLedger(k.arrived()), noCheaper, append([]rule{
 		{"panics", 1, func(*judged) []finding { panic("content") }},
 		{"slow", 1, func(s *judged) []finding { s.until = s.until.Add(-ruleTime); s.check(); return many(s) }},
 		{"many", 1, many},
