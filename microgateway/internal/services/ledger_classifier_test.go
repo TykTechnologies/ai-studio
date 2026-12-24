@@ -100,6 +100,13 @@ func TestLedgerAsker(t *testing.T) {
 	require.Len(t, records.got, 2)
 	assert.Equal(t, []any{"m", 0, 1}, []any{records.got[1].Name, records.got[1].Choices, records.got[1].DecisionRefusals})
 
+	answer = `{"detail":"overloaded"}`
+	got, err = ask(ctx, 5, req)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+	require.Len(t, records.got, 3)
+	assert.Zero(t, records.got[2].DecisionRefusals, "no answer is no refusal")
+
 	status = http.StatusBadGateway
 	_, err = ask(ctx, 5, req)
 	assert.Error(t, err)
@@ -111,6 +118,6 @@ func TestLedgerAsker(t *testing.T) {
 	assert.Error(t, err)
 	_, err = ask(ctx, 6, req)
 	assert.Error(t, err)
-	assert.Equal(t, 3, calls)
-	assert.Len(t, records.got, 2)
+	assert.Equal(t, 4, calls)
+	assert.Len(t, records.got, 3)
 }

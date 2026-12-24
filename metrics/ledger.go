@@ -30,7 +30,7 @@ func initLedger(meter failSoftMeter) {
 		otelmetric.WithExplicitBucketBoundaries(0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3),
 	)
 	ledgerClassifierCost, _ = meter.Float64Counter("aistudio_ledger_classifier_cost_total",
-		otelmetric.WithDescription("Estimated cost of the calls to the context ledger's classifier model, by currency. It is part of aistudio_llm_cost_total"),
+		otelmetric.WithDescription("Estimated cost of the calls to the context ledger's classifier model, in units of the currency. aistudio_llm_cost_total has it too, in units of 1/10,000"),
 	)
 	_, _ = meter.Int64ObservableGauge("aistudio_ledger_classifier_queue_depth",
 		otelmetric.WithDescription("Calls to the context ledger's classifier model waiting to be made on this gateway"),

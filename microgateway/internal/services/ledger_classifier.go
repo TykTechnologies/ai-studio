@@ -80,13 +80,17 @@ func recordClassifierUsage(svc ledgerClassifierLLMs, llm *models.LLM, asked stri
 		model = asked
 	}
 	prompt := models.PromptTokensExcludingCache(vendor, use.PromptTokens, use.CacheWritePromptTokens, use.CacheReadPromptTokens)
+	refused := 0
+	if got.Response != nil && use.Choices == 0 { // without one the model answered nothing
+		refused = 1
+	}
 	rec := &models.LLMChatRecord{
 		LLMID: llm.ID, Name: model, RequestedModel: asked, Vendor: vendor,
 		PromptTokens: prompt, ResponseTokens: use.CompletionTokens,
 		CacheWritePromptTokens: use.CacheWritePromptTokens, CacheReadPromptTokens: use.CacheReadPromptTokens,
 		TotalTokens: prompt + use.CompletionTokens + use.CacheWritePromptTokens + use.CacheReadPromptTokens,
 		TotalTimeMS: int(took.Milliseconds()), TimeStamp: time.Now(), Currency: "USD",
-		Choices: use.Choices, RequestKind: models.DecisionRequest, DecisionQuestions: 1, DecisionRefusals: 1 - min(use.Choices, 1),
+		Choices: use.Choices, RequestKind: models.DecisionRequest, DecisionQuestions: 1, DecisionRefusals: refused,
 		InteractionType: models.ContextClassifierInteraction,
 	}
 	// A vendor may answer with the model an alias stands for.
