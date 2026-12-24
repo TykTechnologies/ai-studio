@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -75,6 +76,37 @@ func setArchive(t *testing.T, db *gorm.DB, a models.LedgerArchive) models.Ledger
 		return models.LedgerArchive{}
 	}
 	return *got
+}
+
+// The endpoint is under the same policy as an LLM's.
+func TestCheckArchiveEndpoint(t *testing.T) {
+	t.Setenv(netguard.EnvAllowInternal, "")
+	t.Setenv(netguard.EnvAllowedInternalHosts, "")
+	t.Setenv(netguard.EnvAllowedHosts, "")
+	check := func(endpoint string) error {
+		a := testArchive()
+		a.Prefix, a.Endpoint = "raw", endpoint
+		return checkArchive(a)
+	}
+	internal := []string{"http://169.254.169.254", "http://127.0.0.1:9000", "https://10.0.0.5", "http://192.168.1.2:9000", "http://[::1]:9000"}
+	for _, e := range internal {
+		assert.ErrorContains(t, check(e), "internal address", e)
+	}
+	require.NoError(t, check("https://s3.example.com"))
+
+	t.Setenv(netguard.EnvAllowedInternalHosts, "10.0.0.5")
+	require.NoError(t, check("https://10.0.0.5"))
+	require.Error(t, check("http://127.0.0.1:9000"), "only the host that is named")
+
+	t.Setenv(netguard.EnvAllowInternal, "true")
+	for _, e := range internal {
+		assert.NoError(t, check(e), e)
+	}
+
+	t.Setenv(netguard.EnvAllowedInternalHosts, "")
+	t.Setenv(netguard.EnvAllowedHosts, "s3.example.com")
+	require.NoError(t, check("https://s3.example.com"))
+	require.ErrorContains(t, check("https://s3.example.org"), netguard.EnvAllowedHosts)
 }
 
 func TestSettingsArchive_Postgres(t *testing.T) {

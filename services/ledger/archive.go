@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -247,6 +248,10 @@ func checkArchive(a models.LedgerArchive) error {
 	u, err := url.Parse(a.Endpoint)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("endpoint must be a URL such as https://s3.example.com, without a path")
+	}
+	// The address behind a name is checked when the archive connects.
+	if err := netguard.ValidateUpstreamURL(u); err != nil {
+		return fmt.Errorf("endpoint: %w", err)
 	}
 	return nil
 }
