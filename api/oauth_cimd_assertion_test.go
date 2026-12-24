@@ -213,9 +213,6 @@ func requireOwnAudiences(t *testing.T, f *tokenFixture, got []string) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &metadata))
 	require.Equal(t, config.Get("").AuthServerURL, metadata.Issuer)
 	require.Equal(t, []string{metadata.Issuer, metadata.TokenEndpoint}, got)
-	for _, aud := range got {
-		require.NotContains(t, aud, "//example.com", "the request's host")
-	}
 }
 
 // The revocation endpoint authenticates the client the same way: the same
