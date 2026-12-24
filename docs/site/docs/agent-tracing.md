@@ -763,13 +763,20 @@ A session can have calls for more than one end user.
 - **A session that names the person and nobody else** is deleted whole.
 - **Calls that name nobody**, such as an agent's calls for itself, are deleted when they belong to one of the person's calls or are in the same turn. In any other session the rest of them stay, and can lose their content like other people's calls.
 - **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
-- **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, the captured content of everybody's calls is deleted. Calls before it keep theirs.
+- **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, everybody's calls lose their captured content, their error messages and the reasons of their gateway events. Calls before it keep theirs. If older calls of the session have already expired, this goes for all its calls, as one of the expired ones can have been the person's. The session also loses its name.
+- **The same goes for sessions connected to it.** A session that continues it loses the content of all its calls. A session with a call that ran a tool for one of these calls or returned the result, declared one of them as its parent or is in the same client trace loses the content from that call on. This is followed from session to session, for example to a sub-agent's sub-agent.
 - **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
+
+**The audit trail has two entries.** `started` is written before anything is deleted and lists the sessions found. `completed` has what was changed: the sessions, the deleted rows and the number of other people's calls that lost content. If an erasure stops part-way, the second entry says `incomplete`, or is missing when AI Studio itself stopped. In both cases run the erasure again, and check the sessions that `started` lists: after a partial erasure, one can be left that the second run can no longer find.
 
 **What an erasure doesn't cover:**
 
-- **Calls that arrive after it.** The erasure deletes what is there when it runs. If the person's agents keep calling, stop them first or run the erasure again.
-- **Some calls that name nobody and are still waiting to be assembled.** Such a call goes when it says which of the person's calls it belongs to. If it doesn't say so, it can stay, without its captured content, session name and agent name.
+- **Calls that arrive after it.** The erasure covers what AI Studio holds when it starts. Calls that a Microgateway still buffers come later, and so do new requests that repeat the conversation. If the person's agents keep calling, stop them first, or run the erasure again.
+- **A session whose calls by the person have all expired**, when the session doesn't name the person. Other people's calls in it can still repeat the person's text until they expire too.
+- **A conversation that goes on in a session with no connection to the first**, for example when a client sends the same history under a new session id.
+- **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool.
+- **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
+- **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
