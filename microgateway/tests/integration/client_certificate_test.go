@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,16 +25,43 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// Tokens of issuer 7: alice's, and one of a client with no user.
+const (
+	idpURL      = "https://idp.example.org"
+	aliceToken  = "eyJhbGciOiJFUzI1NiJ9.alice.sig"
+	clientToken = "eyJhbGciOiJFUzI1NiJ9.client.sig"
+)
+
 // certificateValidator accepts any certificate of ca as the X.509-SVID of its
-// URI SAN, and any token as workloadValidator does.
+// URI SAN, and any token but those above as workloadValidator does.
 type certificateValidator struct {
 	workloadValidator
 	ca *x509.CertPool
+}
+
+func (v certificateValidator) Validate(ctx context.Context, credential string, issuers []uint) (*tokenauth.Result, error) {
+	id := &authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT, Client: &authidentity.Client{ID: "web"}}
+	verified := func(who string) *authidentity.Principal {
+		return &authidentity.Principal{Issuer: idpURL, ID: who, Verification: authidentity.VerificationVerified}
+	}
+	switch tokenauth.BearerToken(credential) {
+	case "":
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonMalformedToken}
+	case aliceToken:
+		id.Subject = verified("alice")
+	case clientToken:
+		id.Actor = verified("web")
+	default:
+		return v.workloadValidator.Validate(ctx, credential, issuers)
+	}
+	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", ClientID: "web", Identity: id}, nil
 }
 
 func (v certificateValidator) ValidateCertificate(_ context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
@@ -41,10 +69,53 @@ func (v certificateValidator) ValidateCertificate(_ context.Context, chain []*x5
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, SPIFFE: true, Err: err}
 	}
 	id := chain[0].URIs[0].String()
-	return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: &authidentity.IdentityContext{
+	res := &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: &authidentity.IdentityContext{
 		CredentialType: authidentity.CredentialSVIDX509,
 		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: id, Verification: authidentity.VerificationVerified},
-	}}, nil
+	}}
+	if id == nestedWorkloadID {
+		res.Identity.PriorActors = []authidentity.Principal{{ID: "orchestrator"}}
+	}
+	return res, nil
+}
+
+// nestedWorkloadID is a workload certificateValidator puts another actor
+// before: an SVID alone meets every minimum assurance, so its depth is what a
+// requirement can refuse.
+const nestedWorkloadID = "spiffe://example.org/nested"
+
+// denials collects what a gateway reports for the audit trail
+// (ServiceContainer.IdentityDenied).
+type denials struct {
+	mu  sync.Mutex
+	got []identityaudit.Denial
+}
+
+func (d *denials) add(one identityaudit.Denial) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.got = append(d.got, one)
+}
+
+func (d *denials) take() []identityaudit.Denial {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	got := d.got
+	d.got = nil
+	return got
+}
+
+// nestedWorkloadRefusal is what is reported for nestedWorkloadID, agent App
+// 21, on LLM llm that takes one delegation at most.
+func (d *denials) nestedWorkloadRefusal(t *testing.T, llm uint) {
+	t.Helper()
+	got := d.take()
+	require.Len(t, got, 1)
+	assert.NotEmpty(t, got[0].RequestID)
+	got[0].RequestID, got[0].Detail = "", ""
+	assert.Equal(t, identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 21, AgentID: 21,
+		ActorID: nestedWorkloadID, ActorVerification: authidentity.VerificationVerified,
+		ResourceType: proxy.AuthTargetLLM, ResourceID: llm}, got[0])
 }
 
 func TestEdge_ClientCertificates(t *testing.T) {
@@ -58,7 +129,8 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	certFile, keyFile := ca.serverPair(t)
 	var db *gorm.DB
 	var store *services.TokenBindingStore
-	sync := func(snap *pb.ConfigurationSnapshot) {
+	var denied denials
+	apply := func(snap *pb.ConfigurationSnapshot) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
 		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
 	}
@@ -78,7 +150,8 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		store, err = services.NewTokenBindingStore(d)
 		require.NoError(t, err)
 		c.TokenBindings = store
-		bind(workloadID)
+		c.IdentityDenied = denied.add
+		bind(workloadID, nestedWorkloadID)
 		created := timestamppb.New(time.Now().Add(-time.Hour))
 		endpoint := func(id uint32, slug string, auth *pb.EndpointTokenAuthConfig, reqs *pb.IdentityRequirements) *pb.LLMConfig {
 			return &pb.LLMConfig{Id: id, Name: slug, Slug: slug, Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",
@@ -86,22 +159,25 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		}
 		attested := &pb.IdentityRequirements{MinAssurance: "attested"}
 		keys := &pb.EndpointTokenAuthConfig{Enabled: true, AllowAppKeys: true}
-		sync(&pb.ConfigurationSnapshot{
+		apply(&pb.ConfigurationSnapshot{
+			TokenIssuers: []*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: idpURL, Enabled: true}},
 			Llms: []*pb.LLMConfig{
 				endpoint(11, "open", &pb.EndpointTokenAuthConfig{Enabled: true}, nil),
 				endpoint(12, "restricted", &pb.EndpointTokenAuthConfig{Enabled: true, IssuerIds: []uint32{7}}, nil),
 				endpoint(13, "keys", keys, nil),
 				endpoint(14, "attested", keys, attested),
 				endpoint(15, "off", nil, nil),
+				endpoint(16, "alices", keys, nil), // not the agent's
+				endpoint(17, "shallow", &pb.EndpointTokenAuthConfig{Enabled: true}, &pb.IdentityRequirements{MaxDelegationDepth: 1}),
 			},
-			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 12, 13, 14, 15}, CreatedAt: created, UpdatedAt: created},
+			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 12, 13, 14, 15, 17}, CreatedAt: created, UpdatedAt: created},
 				// The App of the harness's key, which the sync would remove.
 				{Id: uint32(app.ID), Name: app.Name, IsActive: true, LlmIds: []uint32{13, 14, 15}, CreatedAt: created, UpdatedAt: created}},
 			AgentApps: []*pb.AgentAppConfig{{AppId: 21, Status: models.AgentStatusActive,
-				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}}}},
+				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}, {Kind: models.AppBindingSPIFFE, Value: nestedWorkloadID}}}},
 		})
 	})
-	t.Cleanup(func() { sync(&pb.ConfigurationSnapshot{}) })
+	t.Cleanup(func() { apply(&pb.ConfigurationSnapshot{}) })
 
 	url := func(route, slug string) string { return baseURL + fmt.Sprintf(route, slug) }
 	const call, ai = "/llm/call/%s/v1/chat/completions", "/ai/%s/v1/chat/completions"
@@ -130,10 +206,40 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	require.NotNil(t, ev.AgentID)
 	assert.EqualValues(t, 21, *ev.AgentID)
 
+	t.Run("a refused workload is reported for the audit trail", func(t *testing.T) {
+		assert.Empty(t, denied.take(), "nothing refused by a requirement yet")
+		nested := newMTLSClient(t, ca.svid(t, nestedWorkloadID, time.Hour), false)
+		for _, route := range []string{call, ai} {
+			refused(t, nested, url(route, "shallow"), "", authidentity.ErrDelegationDepthExceeded, http.StatusForbidden)
+			denied.nestedWorkloadRefusal(t, 17)
+		}
+	})
 	t.Run("an app key decides where app keys are accepted", func(t *testing.T) {
 		status, body := bot.post(t, url(call, "keys"), trafficTestToken)
 		assert.Equal(t, http.StatusOK, status, body)
 		refused(t, bot, url(call, "attested"), trafficTestToken, authidentity.ErrInsufficientIdentityAssurance, http.StatusForbidden)
+		got := denied.take()
+		require.Len(t, got, 1)
+		assert.Equal(t, []any{uint(0), "", uint(14)}, []any{got[0].AgentID, got[0].ActorID, got[0].ResourceID}, "the key's App, not the certificate's agent")
+	})
+	// Beside a token the workload acts for the token's user: only what the
+	// agent and the user may both use.
+	t.Run("with a user's token", func(t *testing.T) {
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 7, IssuerKey: models.TokenIssuerLinkKey(idpURL, "", ""), Subject: "alice", UserId: 42,
+			Entitlements: &pb.UserEntitlements{LlmIds: []uint32{14, 16}}}}))
+		for _, route := range []string{call, ai} {
+			status, body := bot.post(t, url(route, "attested"), aliceToken)
+			assert.Equal(t, http.StatusOK, status, "%s: %s", route, body)
+			refused(t, bot, url(route, "open"), aliceToken, authidentity.ErrSubjectNotEntitled, http.StatusForbidden)
+			refused(t, bot, url(route, "alices"), aliceToken, "", http.StatusForbidden)
+			refused(t, bot, url(route, "attested"), clientToken, authidentity.ErrInvalidToken, http.StatusUnauthorized)
+			status, body = bot.post(t, url(route, "attested"), "eyJhbGciOiJFUzI1NiJ9.svid.sig")
+			assert.Equal(t, http.StatusOK, status, "%s, its own JWT-SVID: %s", route, body)
+		}
+		var ev mgwdb.AnalyticsEvent
+		require.Eventually(t, func() bool { return db.Where("app_id = ? AND on_behalf_of = ?", 21, "alice").First(&ev).Error == nil }, 10*time.Second, 50*time.Millisecond)
+		assert.Equal(t, workloadID, ev.ActingAgent)
+		assert.EqualValues(t, authidentity.AssuranceAttested, ev.Assurance)
 	})
 	t.Run("token auth off: the certificate counts for nothing", func(t *testing.T) {
 		status, _ := bot.post(t, url(call, "off"), "")
@@ -143,7 +249,9 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	})
 	t.Run("without a certificate", func(t *testing.T) {
 		plain := newMTLSClient(t, nil, false)
-		status, body := plain.post(t, url(call, "keys"), trafficTestToken)
+		status, _ := plain.post(t, url(call, "open"), "")
+		assert.Equal(t, http.StatusUnauthorized, status, "no credential at all")
+		status, body := plain.post(t, url(call, "keys"), trafficTestToken) // an App key
 		assert.Equal(t, http.StatusOK, status, body)
 		status, body = plain.post(t, url(call, "open"), "svid")
 		assert.Equal(t, http.StatusOK, status, "a JWT-SVID: %s", body)

@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import SpendAnomalies from "./SpendAnomalies";
 import AnomalyLinkRedirect from "../components/spend-anomalies/AnomalyLinkRedirect";
@@ -98,7 +98,12 @@ const settings = (overrides = {}) => ({
 
 const Location = () => {
   const loc = useLocation();
-  return <div data-testid="location">{loc.search}</div>;
+  const navigation = useNavigationType();
+  return (
+    <div data-testid="location" data-navigation={navigation}>
+      {loc.search}
+    </div>
+  );
 };
 
 const renderPage = (url = "/admin/spend-anomalies") =>
@@ -220,6 +225,52 @@ describe("list and URL filters", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(search().get("status")).toBeNull());
+  });
+
+  it("filters by project and agent type, by name", async () => {
+    apiClient.get.mockImplementation(async (path) => ({
+      data: { data: path === "/projects" ? [{ id: "8", attributes: { name: "Apollo" } }] : [{ id: "codex", name: "Codex" }] },
+    }));
+    renderPage();
+    await userEvent.click(await screen.findByLabelText("Project"));
+    await userEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Apollo" }));
+    await waitFor(() => expect(search().get("project_id")).toBe("8"));
+    await userEvent.click(screen.getByLabelText("Agent type"));
+    await userEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Codex" }));
+    await waitFor(() =>
+      expect(spendAnomalyService.list).toHaveBeenLastCalledWith(expect.objectContaining({ project_id: 8, agent_type_id: "codex" })),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(search().toString()).toBe(""));
+  });
+
+  it("clears only the filters, in the same history entry", async () => {
+    renderPage(
+      "/admin/spend-anomalies?status=open&severity=high&type=daily&scope_type=app&scope_id=3&project_id=8&agent_type_id=codex&from=2026-12-01&to=2026-12-02&sort=-excess&page=2&anomaly=7",
+    );
+    // The open drawer hides the page behind it from assistive technology.
+    await userEvent.click(await screen.findByRole("button", { name: "Clear filters", hidden: true }));
+    await waitFor(() => expect(search().toString()).toBe("sort=-excess&anomaly=7"));
+    expect(screen.getByTestId("location")).toHaveAttribute("data-navigation", "REPLACE");
+  });
+
+  it("asks for no names it may not read, and shows the ids of a link", async () => {
+    mockGranted = (p) => !/^(projects|agent-types):/.test(p);
+    renderPage("/admin/spend-anomalies?project_id=8&agent_type_id=codex");
+    expect(await screen.findByText("Project 8")).toBeInTheDocument();
+    expect(screen.getByText("Agent type codex")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Agent type")).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+    expect(spendAnomalyService.list).toHaveBeenLastCalledWith(expect.objectContaining({ project_id: 8, agent_type_id: "codex" }));
+  });
+
+  it("Community Edition: does not list projects", async () => {
+    mockEnterprise = false;
+    renderPage();
+    expect(await screen.findByLabelText("Agent type")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalledWith("/projects", expect.anything());
   });
 
   it("drops a slower response for earlier filters (.122)", async () => {

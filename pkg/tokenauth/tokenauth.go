@@ -192,6 +192,9 @@ const (
 	// configured trust domain, and one whose ID no Agent is bound to.
 	ReasonUntrustedDomain Reason = "untrusted_trust_domain"
 	ReasonUnboundSPIFFEID Reason = "unbound_spiffe_id"
+	// ReasonAgentMismatch: a token beside an X.509-SVID that is not for the
+	// certificate's agent.
+	ReasonAgentMismatch Reason = "agent_mismatch"
 
 	ReasonUnknownClient   Reason = "unknown_client"
 	ReasonPendingApproval Reason = "pending_approval"

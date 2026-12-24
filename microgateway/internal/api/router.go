@@ -25,6 +25,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
@@ -310,6 +311,11 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.Header("WWW-Authenticate", ch)
 	}
 	capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
+	if config.Services != nil && config.Services.IdentityDenied != nil && identityaudit.Audited(ie.Code) {
+		d := identityaudit.New(c.Request.Context(), ie, res.Identity)
+		d.ResourceType, d.ResourceID = proxy.AuthTargetPlugin, pluginID
+		config.Services.IdentityDenied(d)
+	}
 	// A refused JWT-SVID has a token refusal's reason too, and counts as one.
 	if res.Reason != "" {
 		metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)

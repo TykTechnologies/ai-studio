@@ -234,7 +234,7 @@ func (a *API) assignSignInPolicy(c *gin.Context) {
 		respondSignInError(c, err)
 		return
 	}
-	reportPolicyChange(c, change)
+	reportPolicyChange(c, change, in.Confirmed)
 	a.respondSignInClient(c, t)
 }
 
@@ -271,7 +271,7 @@ func (a *API) removeSignInPolicy(c *gin.Context) {
 		jsonError(c, http.StatusNotFound, "Not Found", "No such assignment")
 		return
 	}
-	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed}, nil)
 	c.Status(http.StatusNoContent)
 }
 

@@ -12,6 +12,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog/log"
 )
 
 // installedProjectSettings is the projects settings of the snapshot last
@@ -68,7 +69,9 @@ func (e *EdgeProjects) ProjectForApp(appID uint) (projects.AppProject, bool) {
 func agentTypeRule(a *database.App) projects.AgentTypeRule {
 	rule := projects.AgentTypeRule{Action: a.AgentTypeMismatchAction}
 	if len(a.ExpectedAgentTypes) > 0 {
-		_ = json.Unmarshal(a.ExpectedAgentTypes, &rule.Expected) // this edge marshalled it
+		if err := json.Unmarshal(a.ExpectedAgentTypes, &rule.Expected); err != nil {
+			log.Warn().Err(err).Uint("app_id", a.ID).Msg("The stored list of expected agent types of the App's project cannot be read")
+		}
 	}
 	return rule
 }

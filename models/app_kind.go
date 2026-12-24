@@ -156,26 +156,48 @@ func ValidateAgentStatus(s string) error {
 // ErrAgentRevoked refuses any status change of a revoked agent.
 var ErrAgentRevoked = errors.New("this agent is revoked: create a new agent instead")
 
-// SetAgentStatus moves an agent App to status: active and suspended swap,
-// and revoked is final. It writes agent_status and updated_at.
+// SetAgentStatus moves an agent App to status (ChangeAgentStatus).
 func SetAgentStatus(db *gorm.DB, appID uint, status string) error {
+	_, err := ChangeAgentStatus(db, appID, status)
+	return err
+}
+
+// agentStatusAttempts bounds ChangeAgentStatus's retries when other writers
+// keep changing the status under it.
+const agentStatusAttempts = 5
+
+// ChangeAgentStatus moves an agent App to status: active and suspended swap,
+// and revoked is final. It writes agent_status and updated_at, and returns
+// the status it replaced, which equals status when nothing changed. The
+// write matches the status it read, so of two concurrent callers only one
+// is told it made the change.
+func ChangeAgentStatus(db *gorm.DB, appID uint, status string) (previous string, err error) {
 	if err := ValidateAgentStatus(status); err != nil {
-		return err
+		return "", err
 	}
-	var app App
-	if err := db.Select("id", "kind", "agent_status").First(&app, appID).Error; err != nil {
-		return err
+	for range agentStatusAttempts {
+		var app App
+		if err := db.Select("id", "kind", "agent_status").First(&app, appID).Error; err != nil {
+			return "", err
+		}
+		if !app.IsAgent() {
+			return "", fmt.Errorf("%w: App %d is not an agent", ErrInvalidAppKind, appID)
+		}
+		if app.AgentStatus == AgentStatusRevoked && status != AgentStatusRevoked {
+			return "", ErrAgentRevoked
+		}
+		// updated_at moves with the status (e3gb): the edges' incremental
+		// credential sync reads Apps changed since its watermark.
+		res := db.Model(&App{}).Where("id = ? AND agent_status = ?", appID, app.AgentStatus).
+			UpdateColumns(map[string]interface{}{"agent_status": status, "updated_at": time.Now()})
+		if res.Error != nil {
+			return "", res.Error
+		}
+		if res.RowsAffected == 1 {
+			return app.AgentStatus, nil
+		}
 	}
-	if !app.IsAgent() {
-		return fmt.Errorf("%w: App %d is not an agent", ErrInvalidAppKind, appID)
-	}
-	if app.AgentStatus == AgentStatusRevoked && status != AgentStatusRevoked {
-		return ErrAgentRevoked
-	}
-	// updated_at moves with the status (e3gb): the edges' incremental
-	// credential sync reads Apps changed since its watermark.
-	return db.Model(&App{}).Where("id = ?", appID).
-		UpdateColumns(map[string]interface{}{"agent_status": status, "updated_at": time.Now()}).Error
+	return "", fmt.Errorf("the status of agent App %d kept changing; try again", appID)
 }
 
 // BackfillAppKinds gives the Apps written before kinds existed theirs:

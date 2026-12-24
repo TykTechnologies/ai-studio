@@ -169,6 +169,8 @@ func TestPolicyConfirmation(t *testing.T) {
 		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
 		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
+		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 	} {
@@ -259,7 +261,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
 		},
-		// With an allowlist, another name does not help the user.
+		// With an allowlist, another name only gets the user what the list allows.
 		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"name":"a"}]}`: {
 			"claude_code": {},
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},

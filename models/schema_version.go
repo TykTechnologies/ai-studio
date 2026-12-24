@@ -410,7 +410,14 @@ const (
 	//     models.ConcurrentIndexes); native_resources.identity (nullable
 	//     text). Additive. Older code ignores them and sends
 	//     edges no identity budgets: edges keep the last ones synced.
-	SchemaVersion          = 85
+	// 86: audit_records gains actor_type, on_behalf_of and how each was
+	//     established (actor_verification, subject_verification) (nullable;
+	//     TAS-119, midsommar-clean-znqr.18), with idx_audit_actor_type_time
+	//     and idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes);
+	//     proxy_logs, llm_chat_records and tool_call_records gain
+	//     prior_actors (nullable, no default; znqr.310). Additive: older
+	//     code ignores them.
+	SchemaVersion          = 86
 	MinReaderSchemaVersion = 77
 )
 

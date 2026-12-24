@@ -94,6 +94,27 @@ func TestAnomalyURL(t *testing.T) {
 	}
 }
 
+// The event's schema allows 3 contributors: the largest project and agent type,
+// which follow the top 3 on the anomaly, stay out of it.
+func TestPayloadLeavesOutProjectAndAgentType(t *testing.T) {
+	s := &Store{edition: EditionCommunity, siteURL: func() string { return "" }}
+	a := &models.SpendAnomaly{
+		ID: 1, ScopeType: "llm", ScopeID: 2, ScopeName: "OpenAI", Currency: "USD", Metric: "cost",
+		Type: "hourly", Granularity: "hour", WindowStart: t0, WindowEnd: t0.Add(time.Hour),
+		Status: "open", Severity: "high", Confidence: "normal", Driver: "volume",
+		Contributors: []Contributor{
+			{Dimension: DimApp, Value: "a", Actual: 30000}, {Dimension: DimModel, Value: "m", Actual: 20000}, {Dimension: DimUser, Value: "17", Actual: 10000},
+			{Dimension: DimProject, Value: "Apollo", ID: "5", Actual: 30000}, {Dimension: DimAgentType, Value: "Codex", ID: "codex", Actual: 30000},
+		},
+	}
+	ev := s.payload(a, "id-1", TopicOpened, nil, t0)
+	assert.Equal(t, []EventContributor{{Dimension: DimApp, Value: "a", Actual: 3}, {Dimension: DimModel, Value: "m", Actual: 2}, {Dimension: DimUser, Value: "17", Actual: 1}}, ev.Contributors)
+	body, err := json.Marshal(ev)
+	require.NoError(t, err)
+	res := validate(t, body)
+	assert.True(t, res.Valid(), "%v", res.Errors())
+}
+
 // An anomaly without contributors, related scopes or budget still carries
 // arrays and an object, and new activity has a null deviation.
 func TestPayloadEmptyParts(t *testing.T) {
@@ -108,7 +129,7 @@ func TestPayloadEmptyParts(t *testing.T) {
 	require.True(t, res.Valid(), "%v", res.Errors())
 	assert.True(t, ev.NewActivity)
 	assert.Nil(t, ev.DeviationPct)
-	assert.Equal(t, []Contributor{}, ev.Contributors)
+	assert.Equal(t, []EventContributor{}, ev.Contributors)
 	assert.Equal(t, []RelatedScope{}, ev.RelatedScopes)
 	assert.Equal(t, 120000.0, ev.Excess, "token counts are not scaled")
 	assert.Empty(t, ev.URL)

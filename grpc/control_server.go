@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
@@ -100,6 +101,12 @@ type EdgeInstanceConnection struct {
 
 	// tokenBindings is the token binding table last sent (token_bindings.go).
 	tokenBindings edgeTokenBindings
+
+	// identityDenials records the refusals the edge reports
+	// (identity_denial.go).
+	identityDenials *identityaudit.Reporter
+	// denialIntake limits what the edge's reports cost before that.
+	denialIntake denialIntake
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
@@ -196,6 +203,9 @@ type ControlServer struct {
 	// tokenUserProvision provisions the users edges ask for for verified
 	// token subjects (TAS-84 znqr.27); nil drops their requests.
 	tokenUserProvision atomic.Pointer[tokenUserProvisioner]
+	// identityDenialRecorder audits the refusals edges report
+	// (SetIdentityDenialRecorder).
+	identityDenialRecorder atomic.Pointer[IdentityDenialRecorder]
 
 	// Budget sync service for multi-edge budget synchronization
 	budgetSyncService *BudgetSyncService
@@ -820,6 +830,15 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	s.receivers.Add(1)
 	go func() {
 		defer s.receivers.Done()
+		defer func() {
+			// Only this loop reports refusals. It waits for those being
+			// recorded, which Stop does through receivers, but the cleanup
+			// of the stream (recvDone) does not.
+			if c := registered.Load(); c != nil {
+				c.denialIntake.logHeld(c.EdgeID)
+				c.identityDenials.Close()
+			}
+		}()
 		defer close(recvDone)
 		handling := false // a message, possibly since before ended was set
 		defer func() {
@@ -934,6 +953,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						eventBridge:   bridge,
 						bridgeCtx:     bridgeCtx,
 						bridgeCancel:  bridgeCancel,
+
+						identityDenials: s.edgeIdentityDenials(edgeID, normalizedNamespace),
 					}
 					s.edgeConnections[edgeID] = edgeConnection
 					registered.Store(edgeConnection)
@@ -1148,9 +1169,13 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					// A request to provision a user carries a bearer token:
 					// it is handled here and never reaches the event bus
 					// (its plugins, webhooks and the other replicas).
-					if m.Event.Topic == tokenauth.UserProvisionTopic {
+					switch m.Event.Topic {
+					case tokenauth.UserProvisionTopic:
 						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
-					} else {
+					case eventbridge.IdentityDenialTopic:
+						// For the audit trail only, as this connection's edge.
+						s.handleIdentityDenialFrame(edgeConnection, m.Event.Payload)
+					default:
 						// Enqueue the event for the bridge to process
 						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
 					}
@@ -3655,6 +3680,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Context ledger settings: the ledger is in the snapshot while it is on
+	// (snapshot_context_ledger.go).
+	topicLedgerSettingsChanged = services.TopicLedgerSettingsChanged
+
 	// Agent types: how the custom ones are recognised is in the snapshot
 	// (snapshot_agent_types.go).
 	topicAgentTypesChanged = services.TopicAgentTypesChanged
@@ -3747,6 +3776,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicLedgerSettingsChanged,
 		topicAgentTypesChanged,
 	}
 
@@ -3781,6 +3811,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
 	s.configCoalesce.recomputes.Add(1)
+	defer s.configCoalesce.finished.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).
