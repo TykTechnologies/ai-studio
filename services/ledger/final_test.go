@@ -2,9 +2,11 @@ package ledger
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -202,6 +204,52 @@ func TestFinal_OtherSessions_Postgres(t *testing.T) {
 	})
 }
 
+// Finding the sessions of a day reads all its calls, so that is done once for a
+// pass and not for each batch.
+func TestFinal_Batches_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := newHub(t, db)
+		one := only(conversation(h, "s").rows, 0, 1)
+		many := func(kind string, n int) (rows sessionRows) {
+			for i := range n {
+				record, call := one.records[0], one.calls[0]
+				record.SessionID = fmt.Sprint(kind, i)
+				record.RequestID = record.SessionID
+				call.SessionID, call.RequestID = record.SessionID, record.RequestID
+				id := sha256.Sum256([]byte(record.SessionID))
+				call.CallID = id[:16]
+				call.StaticCallID = call.CallID
+				rows.records, rows.calls = append(rows.records, record), append(rows.calls, call)
+				block := one.blocks[0]
+				block.CallID = call.CallID
+				rows.blocks = append(rows.blocks, block)
+			}
+			return rows
+		}
+		computed, waiting, unknown := finalBatch+20, 10, 10
+		h.put(many("computed", computed))
+		h.work()
+		h.put(many("unknown", unknown))
+		// These have a request, so they are computed again.
+		for i := range waiting {
+			require.NoError(t, models.RequestLedgerRoll(db, models.SessionKey{AppID: 1, UserID: 2, SessionID: fmt.Sprint("computed", i)}, yesterday(), h.at))
+		}
+
+		reads := 0
+		require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:reads", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "SELECT DISTINCT app_id") {
+				reads++
+			}
+		}))
+		h.expire()
+		assert.Equal(t, 2, reads, "one that finds them all, and one that finds none")
+		var final int64
+		require.NoError(t, db.Model(&models.LedgerSessionRollup{}).Where("raw_expired_on IS NOT NULL AND covered_calls = 1").Count(&final).Error)
+		assert.Equal(t, int64(computed+unknown), final)
+		assert.Empty(t, h.requests())
+	})
+}
+
 // The harness names no turns. Later calls belong to the last one.
 func TestFinal_Turns_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
@@ -365,9 +413,10 @@ func TestFinal_GiveUp_Postgres(t *testing.T) {
 		h.put(only(conversation(h, "never").rows, 0, 2))
 		h.put(only(conversation(h, "good").rows, 0, 2))
 		h.work()
-		open := func() (n int64) {
-			require.NoError(t, openSessions(db, yesterday()).Distinct("c.session_id").Count(&n).Error)
-			return n
+		open := func() int64 {
+			sessions, err := openSessions(db, yesterday())
+			require.NoError(t, err)
+			return int64(len(sessions))
 		}
 		attempt := func(at time.Time) error {
 			h.at = at
