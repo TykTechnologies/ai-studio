@@ -490,16 +490,63 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		assert.True(t, app.Credential.Active)
 	})
 
+	t.Run("suspended or revoked while it awaits approval: 409, and it still awaits it", func(t *testing.T) {
+		code, reg, raw := f.register(t, f.alice, idpAgent("Suspended", iss.ID, "suspended-client", nil))
+		require.Equal(t, http.StatusCreated, code, raw)
+		approve := func() (int, string) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(reg.Data.ID)}}
+			f.a.approveAppTokenBinding(c)
+			return w.Code, w.Body.String()
+		}
+		stillAwaits := func() {
+			t.Helper()
+			app, err := f.a.service.GetAppByID(reg.Data.ID)
+			require.NoError(t, err)
+			assert.False(t, app.IsActive)
+			assert.False(t, app.Credential.Active)
+			var b models.AppTokenBinding
+			require.NoError(t, db.Where("app_id = ?", app.ID).First(&b).Error)
+			assert.Equal(t, models.TokenBindingPending, b.ApprovalStatus)
+		}
+		code, _, raw = f.setStatus(t, f.alice, reg.Data.ID, "suspend")
+		require.Equal(t, http.StatusOK, code, raw)
+		code, raw = approve()
+		assert.Equal(t, http.StatusConflict, code, raw)
+		assert.Contains(t, raw, "Resume it, then approve it")
+		stillAwaits()
+
+		_, err := f.a.service.SetAgentStatus(reg.Data.ID, models.AgentStatusActive, 1)
+		require.NoError(t, err)
+		app, err := f.a.service.ApproveTokenBinding(reg.Data.ID, 1)
+		require.NoError(t, err)
+		assert.True(t, app.IsActive && app.Credential.Active, "approved once it is resumed")
+
+		code, reg, raw = f.register(t, f.alice, idpAgent("Revoked", iss.ID, "revoked-client", nil))
+		require.Equal(t, http.StatusCreated, code, raw)
+		_, err = f.a.service.SetAgentStatus(reg.Data.ID, models.AgentStatusRevoked, 1)
+		require.NoError(t, err)
+		code, raw = approve()
+		assert.Equal(t, http.StatusConflict, code, raw)
+		assert.Contains(t, raw, "Reject it instead")
+		stillAwaits()
+		require.NoError(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), "what the answer says to do works")
+	})
+
 	t.Run("a client already bound elsewhere", func(t *testing.T) {
 		require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: f.bobAgent.ID, Kind: models.AppBindingTokenClient,
 			IssuerID: iss.ID, TenantID: "tenant-1", ClientID: "bobs-client", ApprovalStatus: models.TokenBindingApproved}))
+		code, _, raw := f.register(t, f.alice, idpAgent("First", iss.ID, "alice-second-client", nil))
+		require.Equal(t, http.StatusCreated, code, raw)
 		before := f.appCount(t)
-		code, _, raw := f.register(t, f.alice, idpAgent("Claim", iss.ID, "bobs-client", nil))
+		code, _, raw = f.register(t, f.alice, idpAgent("Claim", iss.ID, "bobs-client", nil))
 		assert.Equal(t, http.StatusConflict, code, raw)
 		assert.NotContains(t, raw, f.bobAgent.Name)
 		assert.NotContains(t, raw, fmt.Sprint(f.bobAgent.ID))
 		// Alice's own pending client is taken too.
-		code, _, raw = f.register(t, f.alice, idpAgent("Again", iss.ID, "alice-client", nil))
+		code, _, raw = f.register(t, f.alice, idpAgent("Again", iss.ID, "alice-second-client", nil))
 		assert.Equal(t, http.StatusConflict, code, raw)
 		assert.Equal(t, before, f.appCount(t), "no App is left behind")
 		var b models.AppTokenBinding

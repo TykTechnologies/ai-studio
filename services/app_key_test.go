@@ -97,6 +97,50 @@ func agentStatusOp(t *testing.T, name string) agentKeyOp {
 	return agentKeyOp{}
 }
 
+// agentKeyStarts are the states a change starts from, by the operation that
+// makes them of an active agent whose key is on.
+func agentKeyStarts(t *testing.T) map[string][]agentKeyOp {
+	return map[string][]agentKeyOp{"active": nil, "suspended by its owner": {agentStatusOp(t, "owner suspends")}, "held": {agentStatusOp(t, "admin suspends")}}
+}
+
+// wantAgentKey is what the operation op makes of a start of agentKeyStarts,
+// and how it is refused.
+func wantAgentKey(t *testing.T, start, op string) (agentKeyState, error) {
+	t.Helper()
+	active := agentKeyState{models.AgentStatusActive, false, true, ""}
+	suspended := agentKeyState{models.AgentStatusSuspended, false, false, models.CredentialSuspendedAgent}
+	held := agentKeyState{models.AgentStatusSuspended, true, false, models.CredentialSuspendedAgent}
+	from := map[string]agentKeyState{"active": active, "suspended by its owner": suspended, "held": held}[start]
+	switch op {
+	case "admin suspends":
+		return held, nil
+	case "admin resumes":
+		return active, nil
+	case "owner suspends":
+		if start == "held" {
+			return held, nil
+		}
+		return suspended, nil
+	case "owner resumes":
+		if start == "held" {
+			return held, ErrAgentAdminHold
+		}
+		return active, nil
+	case "revoke":
+		return agentKeyState{models.AgentStatusRevoked, false, false, models.CredentialSuspendedAgent}, nil
+	case "key on", "credential on":
+		if start != "active" {
+			return from, ErrAgentSuspended
+		}
+		return active, nil
+	case "key off": // by hand, so resuming does not switch it on
+		from.Active, from.Reason = false, ""
+		return from, nil
+	}
+	t.Fatalf("no expectation for %q", op)
+	return agentKeyState{}, nil
+}
+
 // Whichever statement of a change fails, the status, the hold, the key and
 // its reason are all as before or all changed, and repeating the change
 // completes it.
@@ -105,11 +149,10 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 	user := &models.User{Email: "all-or-nothing@example.com", Name: "Owner"}
 	require.NoError(t, user.Create(s.DB))
 	ops := agentStatusOps()
-	starts := map[string][]agentKeyOp{"active": nil, "suspended by its owner": {agentStatusOp(t, "owner suspends")}, "held": {agentStatusOp(t, "admin suspends")}}
-	for start, setup := range starts {
+	for start, setup := range agentKeyStarts(t) {
 		for _, op := range ops {
 			t.Run(start+"/"+op.name, func(t *testing.T) {
-				var want *agentKeyState
+				want, refused := wantAgentKey(t, start, op.name)
 				undone := 0
 				for n := 0; ; n++ { // 0: nothing fails
 					app, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
@@ -124,26 +167,27 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 					reached := stop()
 					after := readAgentKeyState(t, s, app.ID)
 					if n == 0 {
-						want = &after
+						require.ErrorIs(t, err, refused)
+						require.Equal(t, want, after)
 						continue
 					}
 					if !reached { // every statement has failed once
-						if *want != before {
+						if want != before {
 							require.Positive(t, undone, "no failure undid the change")
 						}
 						return
 					}
 					if err == nil {
 						// Only a step after the commit may fail unsaid.
-						require.Equal(t, *want, after, "statement %d failed without an error", n)
+						require.Equal(t, want, after, "statement %d failed without an error", n)
 					}
 					if after != before {
-						require.Equal(t, *want, after, "statement %d (%v)", n, err)
-					} else if *want != before {
+						require.Equal(t, want, after, "statement %d (%v)", n, err)
+					} else if want != before {
 						undone++
 					}
 					_ = op.run(s, app)
-					require.Equal(t, *want, readAgentKeyState(t, s, app.ID), "repeated after statement %d failed", n)
+					require.Equal(t, want, readAgentKeyState(t, s, app.ID), "repeated after statement %d failed", n)
 				}
 			})
 		}
@@ -527,7 +571,8 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 	refusal := func(err error) bool {
 		return err == nil || errors.Is(err, ErrAgentAdminHold) || errors.Is(err, ErrAgentSuspended) || errors.Is(err, models.ErrAgentRevoked)
 	}
-	starts := [][]agentKeyOp{nil, {agentStatusOp(t, "owner suspends")}, {agentStatusOp(t, "admin suspends")}}
+	starts := agentKeyStarts(t)
+	names := []string{"active", "suspended by its owner", "held"}
 	for i, a := range ops {
 		for _, b := range ops[i:] {
 			t.Run(a.name+" and "+b.name, func(t *testing.T) {
@@ -535,7 +580,7 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 					app, err := s.CreateApp("pair", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 					require.NoError(t, err)
 					require.NoError(t, s.ActivateAppCredential(app.ID))
-					for _, before := range starts[round%3] {
+					for _, before := range starts[names[round%3]] {
 						require.NoError(t, before.run(s, app))
 					}
 					pair := []agentKeyOp{a, b}
@@ -549,7 +594,7 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 					}
 					if got.Status != models.AgentStatusSuspended {
 						require.False(t, got.Held)
-					} else if a.name == "admin suspends" || b.name == "admin suspends" {
+					} else if names[round%3] == "held" || a.name == "admin suspends" || b.name == "admin suspends" {
 						if a.name != "admin resumes" && b.name != "admin resumes" {
 							require.True(t, got.Held)
 						}
