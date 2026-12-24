@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
@@ -29,6 +30,9 @@ type rollups struct {
 	session *models.LedgerSessionRollup // nil without a call
 	turns   []models.LedgerTurnRollup
 	days    []models.LedgerDailyRollup
+	// insights replace the stored ones when judged is set.
+	insights []models.LedgerInsight
+	judged   bool
 }
 
 // listPrice returns the list price a record was priced by; the zero value when
@@ -42,7 +46,12 @@ func roll(rows sessionRows, price listPrice) rollups {
 	if len(records) == 0 {
 		return rollups{}
 	}
-	l := newLedger(rows, records)
+	return sessionLedger{newLedger(rows, records), records, price}.roll()
+}
+
+// roll computes the rollups of a session with calls.
+func (l sessionLedger) roll() rollups {
+	records, price := l.records, l.price
 	turnIDs := l.turns(records)
 
 	first, last := records[0], records[len(records)-1]
@@ -145,13 +154,17 @@ type ledger struct {
 	of      map[*models.LLMChatRecord]*call // the covered call of a record
 	// prompts are the calls that brought something new from the user.
 	prompts map[*call]bool
-	kinds   []kind
+	// called are the names in all tool calls, also of calls that are not covered,
+	// and the namespaces of those names.
+	called map[string]bool
+	kinds  []kind
 	// Reused by usage, for each call.
-	context, static []*block
-	tokens          []int64
-	weights         []float64
-	costs           []int64
-	amounts         []models.LedgerAmounts // by block.kind
+	context, static, blocks []*block
+	tokens                  []int64
+	split                   []contextledger.CacheSplit
+	weights                 []float64
+	costs                   []int64
+	amounts                 []models.LedgerAmounts // by block.kind
 }
 
 // kind is what the blocks of a call are added up by.
@@ -172,6 +185,7 @@ type call struct {
 
 type block struct {
 	*models.LedgerBlock
+	of    *call
 	kind  int  // in ledger.kinds
 	first bool // the row that counts of its content (models.CountedLedgerBlocks)
 	// tool is the tool a result is of, "" when unknown and for other blocks.
@@ -180,7 +194,7 @@ type block struct {
 
 // newLedger links the rows up. records are the ones that count, in order.
 func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
-	l := &ledger{covered: map[string]*call{}, of: map[*models.LLMChatRecord]*call{}, prompts: map[*call]bool{}}
+	l := &ledger{covered: map[string]*call{}, of: map[*models.LLMChatRecord]*call{}, prompts: map[*call]bool{}, called: map[string]bool{}}
 	calls := models.CoveredLedgerCalls(rows.calls)
 	for id, c := range calls {
 		l.covered[id] = &call{LedgerCall: c}
@@ -215,8 +229,14 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 	for i := range blocks {
 		row := &blocks[i]
 		ref := toolRef{threads[callKey{string(row.CallID), row.CalledAt.UnixNano()}], string(row.ToolRef)}
-		if row.Kind == contextledger.KindToolCall && ref.ref != "" {
-			tools[ref] = row.Name
+		if row.Kind == contextledger.KindToolCall {
+			if ref.ref != "" {
+				tools[ref] = row.Name
+			}
+			l.called[row.Name] = true
+			if space, _, ok := strings.Cut(row.Name, "/"); ok {
+				l.called[space] = true
+			}
 		}
 		c := l.covered[string(row.CallID)]
 		if c == nil || !row.CalledAt.Equal(c.CalledAt) {
@@ -228,7 +248,7 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 			n = len(l.kinds)
 			kinds[k], l.kinds = n, append(l.kinds, k)
 		}
-		b := &block{LedgerBlock: row, kind: n, first: first[row]}
+		b := &block{LedgerBlock: row, of: c, kind: n, first: first[row]}
 		if row.Kind == contextledger.KindToolResult {
 			b.tool = cmp.Or(row.Name, tools[ref])
 		}
@@ -402,7 +422,8 @@ func (l *ledger) blocksOf(c *call) []*block {
 		}
 	}
 	slices.Reverse(l.context)
-	return append(l.static, l.context...)
+	l.blocks = append(append(l.blocks[:0], l.static...), l.context...)
+	return l.blocks
 }
 
 // metaOf is the call whose client metadata c sent: its own when that is new or
@@ -439,7 +460,8 @@ func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPric
 	for _, b := range blocks {
 		l.tokens = append(l.tokens, int64(b.Tokens))
 	}
-	split = contextledger.SplitCache(l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
+	l.split = contextledger.SplitCache(l.split, l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
+	split = l.split
 
 	// The price today divides what the call cost then.
 	weigh := func(p rates) (sum float64) {
@@ -475,28 +497,14 @@ func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPric
 }
 
 // isFirst reports whether a call is the one that brought a block of it.
-func (b *block) isFirst(c *call) bool { return b.first && string(b.CallID) == string(c.CallID) }
+func (b *block) isFirst(c *call) bool { return b.first && b.of == c }
 
 // usage is what the call of a record spent on each kind of content.
 func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice) []models.LedgerUsage {
 	blocks, split, costs := l.divide(c, r, price)
 	clear(l.amounts)
 	for i, b := range blocks {
-		a, s, cost := &l.amounts[b.kind], split[i], costs[i]
-		a.CacheReadTokens += s.Read
-		a.CacheWriteTokens += s.Write
-		a.UncachedTokens += s.Uncached
-		a.CostNanos += cost
-		if b.isFirst(c) {
-			a.Blocks++
-			a.Bytes += int64(b.Bytes)
-		} else {
-			a.CarriedTokens += int64(b.Tokens)
-			a.CarriedCostNanos += cost
-		}
-		if b.Apportioned {
-			a.ApportionedTokens += int64(b.Tokens)
-		}
+		addInput(&l.amounts[b.kind], b, c, split[i], costs[i])
 	}
 	for i, b := range c.output {
 		a := &l.amounts[b.kind]
@@ -516,6 +524,24 @@ func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice
 		}
 	}
 	return out
+}
+
+// addInput adds what a block of a call's request took.
+func addInput(a *models.LedgerAmounts, b *block, c *call, s contextledger.CacheSplit, cost int64) {
+	a.CacheReadTokens += s.Read
+	a.CacheWriteTokens += s.Write
+	a.UncachedTokens += s.Uncached
+	a.CostNanos += cost
+	if b.isFirst(c) {
+		a.Blocks++
+		a.Bytes += int64(b.Bytes)
+	} else {
+		a.CarriedTokens += int64(b.Tokens)
+		a.CarriedCostNanos += cost
+	}
+	if b.Apportioned {
+		a.ApportionedTokens += int64(b.Tokens)
+	}
 }
 
 // rates are prices per token. Only how they relate matters.
@@ -689,7 +715,8 @@ func mergeDay(days map[dayKey]*models.LedgerDailyRollup, row models.LedgerDailyR
 	k := dayKeyOf(&row)
 	have := days[k]
 	if have == nil {
-		days[k] = &row
+		kept := row // so that only a new one is allocated
+		days[k] = &kept
 		return
 	}
 	have.Calls += row.Calls

@@ -314,16 +314,28 @@ describe("CodingSessionDetail with the context ledger", () => {
     ...over,
   });
   const toolCalls = (over = {}) => ({ data: [toolCall()], meta: { total_count: 30 }, calls: 5, covered_calls: 5, raw_expired_on: null, ...over });
+  const turn = (over = {}) => ({
+    turn_id: "t1",
+    started_at: "2026-12-22T10:00:00Z",
+    ended_at: "2026-12-22T10:01:00Z",
+    calls: 2,
+    covered_calls: 2,
+    reasoning_tokens: 0,
+    usage: [part({ tool: "", cost: 1 }), part({ category_id: 61, category_name: "Answers", tool: "", bytes: 0, cost: 0.5 })],
+    ...over,
+  });
+  const turns = (over = {}) => ({ data: [turn()], meta: { total_count: 1 }, calls: 5, covered_calls: 5, kept_from: null, ...over });
   let ledger;
   const open = async (name) => {
     renderAt("/admin/coding-sessions/5");
     fireEvent.click(await screen.findByRole("tab", { name }));
+    expect(screen.getByRole("tabpanel", { name })).toBeInTheDocument();
   };
   const cells = (row) => within(row).getAllByRole("cell").map((c) => c.textContent);
 
   beforeEach(() => {
     mockEnterprise = true;
-    ledger = { breakdown: () => Promise.resolve({ data: { data: breakdown() } }), "tool-calls": () => Promise.resolve({ data: toolCalls() }) };
+    ledger = { breakdown: () => Promise.resolve({ data: { data: breakdown() } }), "tool-calls": () => Promise.resolve({ data: toolCalls() }), turns: () => Promise.resolve({ data: turns() }) };
     const answer = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url) => {
       const path = url.startsWith(`${LIST}/5/`) && ledger[url.slice(`${LIST}/5/`.length)];
@@ -333,9 +345,12 @@ describe("CodingSessionDetail with the context ledger", () => {
 
   it("has no tabs in the Community Edition", async () => {
     mockEnterprise = false;
-    renderAt("/admin/coding-sessions/5");
+    renderAt("/admin/coding-sessions/5?call=1");
     expect(await screen.findByRole("table", { name: "Calls" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "$0.50" })).not.toBeInTheDocument();
   });
 
   it("reads the ledger only when a tab is opened", async () => {
@@ -343,6 +358,8 @@ describe("CodingSessionDetail with the context ledger", () => {
     await screen.findByRole("tab", { name: "Context cost" });
     expect(requests(`${LIST}/5/breakdown`)).toHaveLength(0);
     expect(requests(`${LIST}/5/tool-calls`)).toHaveLength(0);
+    expect(requests(`${LIST}/5/turns`)).toHaveLength(0);
+    expect(requests(`${LIST}/5/calls/1/breakdown`)).toHaveLength(0);
   });
 
   it("shows the cost by category, and by tool, with estimates marked", async () => {
@@ -423,5 +440,209 @@ describe("CodingSessionDetail with the context ledger", () => {
     ledger["tool-calls"] = busy;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("4 calls")).toBeInTheDocument();
+  });
+
+  it("lists the turns, and a turn opens its categories", async () => {
+    ledger.turns = () =>
+      Promise.resolve({ data: turns({ data: [turn(), turn({ turn_id: "t2", calls: 3, covered_calls: 1 })], meta: { total_count: 30 } }) });
+    await open("Context cost");
+    const first = await screen.findByRole("button", { name: /^Turn 1 .*2 calls.*\$1\.50$/ });
+    expect(screen.queryByRole("table", { name: "Context of the turn" })).not.toBeInTheDocument();
+    fireEvent.click(first);
+    const rows = within(screen.getByRole("table", { name: "Context of the turn" })).getAllByRole("row").slice(1);
+    expect(rows.map((r) => cells(r).slice(0, 2))).toEqual([["File contents", "2.0 KB"], ["Answers", "–"]]);
+    expect(screen.getByText("Turn ID t1")).toBeInTheDocument();
+    fireEvent.click(first);
+    fireEvent.click(screen.getByRole("button", { name: /^Turn 2 .*3 calls.*\$1\.50 for 1 of them$/ }));
+    expect(screen.getByText(/covers 1 of 3 calls/)).toBeInTheDocument();
+    ledger.turns = () => new Promise(() => {});
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    expect(screen.getByLabelText("Loading the turns")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "page 2" })).toBeInTheDocument();
+    await waitFor(() => expect(lastRequest(`${LIST}/5/turns`)).toEqual({ page: 2, page_size: 25 }));
+  });
+
+  it("shows no cost for a turn that is not covered", async () => {
+    ledger.turns = () => Promise.resolve({ data: turns({ data: [turn({ covered_calls: 0, usage: [] })] }) });
+    await open("Context cost");
+    fireEvent.click(await screen.findByRole("button", { name: /^Turn 1 .*Cost not known$/ }));
+    expect(screen.getByText(/covers none of this turn's calls/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Context of the turn" })).not.toBeInTheDocument();
+  });
+
+  it("does not number the turns when the first ones are gone", async () => {
+    ledger.turns = () => Promise.resolve({ data: turns({ kept_from: "2026-09-25" }) });
+    await open("Context cost");
+    expect(await screen.findByText(/Turns are kept from 2026-09-25 on/)).toBeInTheDocument();
+    expect(screen.queryByText("Turn 1")).not.toBeInTheDocument();
+  });
+
+  describe("insights", () => {
+    const insight = (over = {}) => ({
+      id: 1,
+      rule: "resent_tool_result",
+      rule_version: 2,
+      calls: 45,
+      call_ids: [1, 12],
+      details: { tool: "Read", result_tokens: 6000 },
+      wasted_tokens: 9000,
+      wasted_cost: 1.25,
+      currency: "USD",
+      first_call_at: "2026-12-22T10:00:00Z",
+      last_call_at: "2026-12-22T10:04:00Z",
+      ...over,
+    });
+    const insights = (over = {}) => ({ data: [insight()], calls: 5, covered_calls: 5, updated_at: "2026-12-22T10:06:00Z", ...over });
+
+    it("shows any rule with its version, details and calls", async () => {
+      const other = insight({ id: 2, rule: "some_new_rule", rule_version: 1, calls: 1, call_ids: [7], details: { is_big: true }, wasted_cost: null, currency: "" });
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [insight(), other] }) });
+      await open("Insights");
+      const rows = within(await screen.findByRole("table", { name: "Insights" })).getAllByRole("row").slice(1);
+      const shown = rows.map(cells).map((r) => [...r.slice(0, 3), ...r.slice(4)]);
+      expect(shown).toEqual([
+        ["Resent tool resultVersion 2", "Tool: ReadResult tokens: 6,000", "1, 12The first 2 of 45 calls", "~9,000", "~$1.25"],
+        ["Some new ruleVersion 1", "Is big: yes", "71 call", "~9,000", "Not known"],
+      ]);
+      expect(within(rows[0]).getByRole("link", { name: "12" })).toHaveAttribute("href", "/admin/coding-sessions/5?call=12");
+    });
+
+    it("shows a hint without wasted tokens as no waste, and lists and costs in words", async () => {
+      const none = { wasted_tokens: 0, wasted_cost: null, currency: "" };
+      const data = [
+        insight({ rule: "cache_miss", details: { cause: "prefix_changed", caused_by: "harness", changed: ["tools_or_system", "messages"] } }),
+        insight({ id: 2, rule: "mcp_tool_definitions", details: { server: "my_server", unused_tools: ["a_b", "c"], changed: [] }, ...none }),
+        insight({ id: 3, rule: "top_model_small_turns", details: { model: "m", cost: 1.5, currency: "USD" }, ...none }),
+      ];
+      ledger.insights = () => Promise.resolve({ data: insights({ data }) });
+      await open("Insights");
+      const rows = within(await screen.findByRole("table", { name: "Insights" })).getAllByRole("row").slice(1);
+      expect(rows.map(cells).map((r) => [r[1], ...r.slice(4)])).toEqual([
+        ["Cause: prefix changedCaused by: harnessChanged: tools or system, messages", "~9,000", "~$1.25"],
+        ["Server: my_serverUnused tools: a_b, c", "–", "–"],
+        ["Model: mCost: $1.50", "–", "–"],
+      ]);
+    });
+
+    it("opens a call that a link names, and drops it from the URL when closed", async () => {
+      ledger["calls/12/breakdown"] = () => Promise.resolve({ data: { data: { covered: true, usage: [part()], raw_expired_on: null } } });
+      renderAt("/admin/coding-sessions/5?call=12");
+      const dialog = await screen.findByRole("dialog", { name: "Context cost of call 12" });
+      expect(await within(dialog).findByRole("table", { name: "Context of the call" })).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/admin\/coding-sessions\/5$/));
+      expect(requests(`${LIST}/5`)).toHaveLength(1);
+    });
+
+    it("says when the session was not looked at, is not covered, or has no insight", async () => {
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 0, updated_at: null }) });
+      await open("Insights");
+      expect(await screen.findByText(/was not looked at/)).toBeInTheDocument();
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 0 }) });
+      fireEvent.click(screen.getByRole("tab", { name: "Calls" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      expect(await screen.findByText(/covers none of this session's calls/)).toBeInTheDocument();
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 3 }) });
+      fireEvent.click(screen.getByRole("tab", { name: "Calls" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      expect(await screen.findByText(/^The rules found nothing/)).toBeInTheDocument();
+      expect(screen.getByText(/covers 3 of 5 calls/)).toBeInTheDocument();
+    });
+  });
+
+  describe("screening hits", () => {
+    const hit = (over = {}) => ({
+      filter: "Injection guard",
+      event_type: "guardrail.prompt_attack",
+      severity: "critical",
+      action: "redact",
+      requests: 3,
+      first_at: "2026-12-22T10:00:00Z",
+      last_at: "2026-12-22T10:04:00Z",
+      event_id: 91,
+      tool: "WebFetch",
+      tool_call: { call_id: 1, time: "2026-12-22T10:00:00Z", turn_id: "t1", sub_agent: true, mcp_server: "" },
+      ...over,
+    });
+    const hits = (over = {}) => ({ data: [hit()], meta: { total_count: 1 }, truncated: false, raw_expired_on: null, ...over });
+
+    it("lists them with their tool call and a link to the event", async () => {
+      ledger["screening-hits"] = () =>
+        Promise.resolve({
+          data: hits({ data: [hit(), hit({ event_id: 92, filter: "Words", event_type: "words", severity: "", action: "", requests: 1, tool: "", tool_call: null })] }),
+        });
+      await open("Screening hits");
+      await screen.findByText("Injection guard");
+      const rows = within(screen.getByRole("table", { name: "Screening hits" })).getAllByRole("row").slice(1);
+      expect(cells(rows[0]).slice(1, 4)).toEqual(["Injection guardguardrail.prompt_attack", "critical", "redact"]);
+      expect(cells(rows[0])[4]).toMatch(/^WebFetchSub-agent · Result sent /);
+      expect(cells(rows[1]).slice(1, 6)).toEqual(["Wordswords", "–", "–", "–", "1"]);
+      expect(within(rows[0]).getByRole("link", { name: "View event" })).toHaveAttribute("href", "/admin/compliance?event=91");
+      expect(requests(`${LIST}/5/screening-hits`)).toEqual([{ page: 1, page_size: 25 }]);
+    });
+
+    it("says what is left out", async () => {
+      ledger["screening-hits"] = () => Promise.resolve({ data: hits({ truncated: true, raw_expired_on: "2026-12-29" }) });
+      await open("Screening hits");
+      expect(await screen.findByText(/the oldest are left out/)).toBeInTheDocument();
+      expect(screen.getByText(/deleted from 2026-12-29 on, so the tool call/)).toBeInTheDocument();
+    });
+
+    it("needs the permission to read compliance events", async () => {
+      mockGranted = (p) => p !== "compliance:read";
+      ledger["tool-calls"] = () => Promise.resolve({ data: toolCalls({ data: [toolCall({ screening_hits: null })] }) });
+      await open("Tool calls");
+      expect(await screen.findByText("4 calls")).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Screening hits" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Flagged")).not.toBeInTheDocument();
+    });
+
+    it("counts them per tool call", async () => {
+      ledger["tool-calls"] = () =>
+        Promise.resolve({ data: toolCalls({ data: [toolCall({ screening_hits: 2 }), toolCall({ call_id: 2, screening_hits: 0 })] }) });
+      await open("Tool calls");
+      expect(await screen.findByText("2 hits")).toBeInTheDocument();
+      const rows = within(screen.getByRole("table", { name: "Tool calls" })).getAllByRole("row");
+      expect(cells(rows[2]).pop()).toBe("–");
+    });
+  });
+
+  describe("of one call", () => {
+    const one = (over = {}) => ({ covered: true, reasoning_tokens: 0, usage: [part()], raw_expired_on: null, ...over });
+    const openCall = async (answer) => {
+      ledger["calls/1/breakdown"] = answer;
+      renderAt("/admin/coding-sessions/5");
+      const row = within(await screen.findByRole("table", { name: "Calls" })).getAllByRole("button", { name: "$0.50" })[0];
+      fireEvent.click(row);
+      return screen.findByRole("dialog");
+    };
+
+    it("shows what its context was made of", async () => {
+      const dialog = await openCall(() => Promise.resolve({ data: { data: one() } }));
+      const table = await within(dialog).findByRole("table", { name: "Context of the call" });
+      expect(cells(within(table).getAllByRole("row")[1]).slice(0, 2)).toEqual(["File contents", "Read"]);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("says when the call is not covered, and when its details have expired", async () => {
+      let dialog = await openCall(() => Promise.resolve({ data: { data: one({ covered: false, usage: [] }) } }));
+      expect(await within(dialog).findByText(/does not cover this call/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      ledger["calls/1/breakdown"] = () => Promise.resolve({ data: { data: one({ covered: false, usage: [], raw_expired_on: "2026-12-29" }) } });
+      fireEvent.click(screen.getAllByRole("button", { name: "$0.50" })[0]);
+      dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(/deleted from 2026-12-29 on/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/does not cover/)).not.toBeInTheDocument();
+    });
+
+    it("offers another try when the server is busy", async () => {
+      const dialog = await openCall(() => Promise.reject({ response: { status: 503, data: { errors: [{ detail: "Try again in a few seconds." }] } } }));
+      expect(await within(dialog).findByText("Try again in a few seconds.")).toBeInTheDocument();
+      ledger["calls/1/breakdown"] = () => Promise.resolve({ data: { data: one() } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+      expect(await within(dialog).findByRole("table", { name: "Context of the call" })).toBeInTheDocument();
+    });
   });
 });

@@ -20,3 +20,9 @@ func TestRBAC_TaxonomiesNeedFullAdmin(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1/taxonomies", nil, f.owner).Code)
 }
+
+func TestRBAC_LedgerClassifierNeedsFullAdmin(t *testing.T) {
+	f := setupRBACFixture(t)
+	assert.Equal(t, http.StatusForbidden, f.do("GET", "/api/v1/ledger-classifier", nil, f.editor).Code)
+	assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1/ledger-classifier", nil, f.owner).Code)
+}

@@ -1232,6 +1232,7 @@ func (a *API) setupRoutes() error {
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/ledger-classifier", authz.FullAdmin, a.getLedgerClassifier)
 	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
 	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
 	v1.PUT("/taxonomies/:id", authz.FullAdmin, a.updateTaxonomy)
@@ -1481,6 +1482,9 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/coding-sessions/:id/turns", authz.Read("analytics"), a.listCodingSessionTurns)
 	v1.GET("/analytics/coding-sessions/:id/calls/:call_id/breakdown", authz.Read("analytics"), a.getCodingSessionCallBreakdown)
 	v1.GET("/analytics/coding-sessions/:id/tool-calls", authz.Read("analytics"), a.listCodingSessionToolCalls)
+	v1.GET("/analytics/coding-sessions/:id/screening-hits", authz.Read("analytics"), a.listCodingSessionScreeningHits)
+	v1.GET("/analytics/coding-sessions/:id/insights", authz.Read("analytics"), a.listCodingSessionInsights)
+	v1.GET("/analytics/insights", authz.Read("analytics"), a.listInsights)
 	v1.GET("/analytics/ledger", authz.Read("analytics"), a.getLedgerTotals)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)

@@ -3,6 +3,7 @@ import { Alert, CircularProgress, FormControlLabel, Switch, Typography } from "@
 import { useLoaded } from "../agent-policies/useAgentPolicies";
 import { codingSessionService } from "../../services/codingSessionService";
 import { ESTIMATED_TEXT, coverageText, groupUsage } from "./ledgerUsage";
+import SessionTurns from "./SessionTurns";
 import UsageTable from "./UsageTable";
 import { apiError, formatTime } from "./format";
 
@@ -53,6 +54,7 @@ const SessionBreakdown = ({ id }) => {
         sx={{ mb: 1 }}
       />
       <UsageTable rows={rows} byTool={byTool} />
+      <SessionTurns id={id} />
     </>
   );
 };

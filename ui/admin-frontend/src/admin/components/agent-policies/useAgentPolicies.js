@@ -22,17 +22,23 @@ export const fetchProjects = async () => {
 
 /**
  * All projects, once wanted and if the user may read them. Empty while they
- * load and if they cannot be loaded.
+ * load and if they cannot be loaded. They are read once, also when wanted
+ * changes, as it does each time the list that names them loads again.
  */
 export const useProjects = (wanted) => {
   const [projects, setProjects] = useState([]);
+  const loaded = useRef(false);
   const { canAnywhere } = usePermissions();
   const needed = canAnywhere(P.PROJECTS_READ) && wanted;
   useEffect(() => {
-    if (!needed) return undefined;
+    if (!needed || loaded.current) return undefined;
     let current = true;
     fetchProjects()
-      .then((all) => current && setProjects(all))
+      .then((all) => {
+        if (!current) return;
+        loaded.current = true;
+        setProjects(all);
+      })
       .catch(() => {});
     return () => {
       current = false;

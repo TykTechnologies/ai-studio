@@ -647,10 +647,10 @@ func (g *guardrailRunner) dispatchJudge(input *ScriptInput, w *judgeWork) {
 				safe.ReportRedacted("guardrail_judge", r)
 			}
 		}()
-		g.recordEvents(record, detached, &ScriptOutput{ComplianceEvents: w.run(detached)})
+		g.recordEvents(record, detached, w.requestID, &ScriptOutput{ComplianceEvents: w.run(detached)})
 	}
 	if reason := currentShadowPool().enqueue(job); reason != "" {
 		slog.Warn("guardrail judge dropped: shadow pool full", "provider", w.provider, "reason", reason)
-		g.recordEvents(record, detached, &ScriptOutput{ComplianceEvents: w.dropped()})
+		g.recordEvents(record, detached, w.requestID, &ScriptOutput{ComplianceEvents: w.dropped()})
 	}
 }

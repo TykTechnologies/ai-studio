@@ -140,14 +140,21 @@ func (o Optional) classifier(db *gorm.DB, now models.LedgerSettings, set map[str
 // nil. It has to be in no namespace, so that every edge has it.
 func Classifier(db *gorm.DB, id uint) (*models.LLM, error) {
 	var found []models.LLM
-	if err := db.Where("id = ? AND active = ? AND namespace = ''", id, true).Find(&found).Error; err != nil || len(found) == 0 {
+	if err := db.Where("id = ?", id).Find(&found).Error; err != nil || len(found) == 0 {
 		return nil, err
 	}
-	llm := &found[0]
-	if llm.DefaultModel == "" || !slices.Contains(switches.ModelCapabilities(llm.Vendor, llm.DefaultModel), "decisions") {
+	if !canClassify(&found[0]) {
 		return nil, nil
 	}
-	return llm, nil
+	return &found[0], nil
+}
+
+func canClassify(llm *models.LLM) bool {
+	return llm.Active && llm.Namespace == "" && hasDecisionModel(llm)
+}
+
+func hasDecisionModel(llm *models.LLM) bool {
+	return llm.DefaultModel != "" && slices.Contains(switches.ModelCapabilities(llm.Vendor, llm.DefaultModel), "decisions")
 }
 
 // publishedVersion refuses a taxonomy version edges can't classify by. A

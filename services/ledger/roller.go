@@ -25,8 +25,8 @@ const (
 	rollInterval = 15 * time.Second
 	keepInterval = time.Minute // prices, the lag, and whether something is to be pruned
 	// rollWorkers sessions are computed at a time, so a long one does not hold up
-	// the others. SQLite has one writer.
-	rollWorkers = 4
+	// the others. See workersFor.
+	rollWorkers = 8
 	rollFetch   = 500
 	// A worker writes up to groupSize sessions of an App and user together, so
 	// their days are written once. It does not collect them for longer than
@@ -51,7 +51,7 @@ type roller struct {
 	now    func() time.Time // time.Now, except in tests
 	limit  sizeLimit
 
-	prices   atomic.Pointer[listPrice]
+	prices   atomic.Pointer[priceList]
 	repriced atomic.Bool // stored costs changed
 
 	mu      sync.Mutex
@@ -101,11 +101,7 @@ func StartRoller(db *gorm.DB, leader partition.Leader) (stop func()) {
 		}()
 	}
 	every("upkeep", keepInterval, r.keep)
-	workers := rollWorkers
-	if isSQLite(db) {
-		workers = 1
-	}
-	for range workers {
+	for range workersFor(db) {
 		every("rollups", rollInterval, r.work)
 	}
 	return func() {
@@ -120,6 +116,24 @@ func StartRoller(db *gorm.DB, leader partition.Leader) (stop func()) {
 	}
 }
 
+// workersFor is how many sessions are computed at a time. SQLite has one writer.
+// Each worker takes a connection, and a pool with a limit
+// (DATABASE_MAX_OPEN_CONNS) has at least half of them left for the rest of
+// Studio.
+func workersFor(db *gorm.DB) int {
+	if isSQLite(db) {
+		return 1
+	}
+	pool, err := db.DB()
+	if err != nil {
+		return 1
+	}
+	if limit := pool.Stats().MaxOpenConnections; limit > 0 {
+		return max(min(rollWorkers, limit/2), 1)
+	}
+	return rollWorkers
+}
+
 // keep does what is due once in a while.
 func (r *roller) keep(ctx context.Context) error {
 	if !r.leader.IsLeader() {
@@ -127,7 +141,7 @@ func (r *roller) keep(ctx context.Context) error {
 		return nil
 	}
 	db, now := r.db.WithContext(ctx), r.now().UTC().Truncate(time.Microsecond)
-	prices, err := loadPrices(ctx, db)
+	prices, err := loadPriceList(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -246,6 +260,7 @@ type rolled struct {
 	from time.Time // days before it were not computed
 	// expiredOn is the stored RawExpiredOn it was computed for.
 	expiredOn *time.Time
+	replaces  uint // the id of the session's rollup before, 0 for none
 }
 
 // roll computes and writes a group. The rows are read and computed outside of a
@@ -347,14 +362,18 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 	}
 	prices := r.prices.Load()
 	if prices == nil {
-		p, err := loadPrices(ctx, db)
+		p, err := loadPriceList(ctx, db)
 		if err != nil {
 			return rollups{}, err
 		}
 		prices = &p
 		r.prices.Store(prices)
 	}
-	got = roll(rows, *prices)
+	if records := agentCalls(rows); len(records) > 0 {
+		l := sessionLedger{newLedger(rows, records), records, prices.of}
+		got = l.roll()
+		got.insights, got.judged = judge(l, prices.cheaper, rules), true
+	}
 	if over && got.session != nil {
 		r.isOver(req)
 		err = addLater(db, req, rows.records, &got)
@@ -394,7 +413,8 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 	now := r.now().UTC().Truncate(time.Microsecond)
 	// Requests are locked in the order RequestLedgerRolls takes them.
 	slices.SortFunc(sessions, func(a, b rolled) int { return cmp.Compare(a.request.SessionID, b.request.SessionID) })
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var judged []rolled
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockUser(tx, appID, userID); err != nil {
 			return err
 		}
@@ -423,6 +443,12 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 				if err := writeSession(tx, d.request, stored, d.rollups, now); err != nil {
 					return err
 				}
+				if d.judged {
+					if stored != nil {
+						d.replaces = stored.ID
+					}
+					judged = append(judged, d)
+				}
 			}
 			if err := writeShares(tx, d.request, d.days, d.from, changed); err != nil {
 				return err
@@ -435,6 +461,10 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 		}
 		return nil
 	})
+	if err == nil {
+		r.writeInsights(ctx, judged, now)
+	}
+	return err
 }
 
 func sameDay(a, b *time.Time) bool {

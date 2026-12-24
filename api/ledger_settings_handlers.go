@@ -76,6 +76,32 @@ func (a *API) writeLedgerSettings(c *gin.Context, s models.LedgerSettings) {
 	c.JSON(http.StatusOK, LedgerSettingsResponse{Data: out})
 }
 
+// LedgerClassifierResponse is the answer of GET /ledger-classifier.
+type LedgerClassifierResponse struct {
+	Data ledger.ClassifierReport `json:"data"`
+}
+
+// @Summary Get what the context ledger's classifier costs and leaves out
+// @Description For the last 7 UTC days, today included: the LLMs that can be the classifier, each with an estimate of what it would cost without sampling; the calls and cost of the one in the settings; and the blocks it did not get. The estimate is the price of the input of one call for each recorded block it would be asked about. cost is null without a model price. Full administrators only (Enterprise).
+// @Tags ledger
+// @Produce json
+// @Success 200 {object} LedgerClassifierResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /ledger-classifier [get]
+// @Security BearerAuth
+func (a *API) getLedgerClassifier(c *gin.Context) {
+	if !ledgerSettingsEnterprise(c) {
+		return
+	}
+	report, err := ledger.ReportClassifier(a.service.DB.WithContext(c.Request.Context()), time.Now())
+	if err != nil {
+		ledgerSettingsError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, LedgerClassifierResponse{Data: report})
+}
+
 // ledgerSettingsEnterprise answers 402 and false in Community Edition.
 func ledgerSettingsEnterprise(c *gin.Context) bool {
 	if !config.IsEnterprise() {
