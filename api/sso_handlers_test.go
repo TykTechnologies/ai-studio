@@ -333,6 +333,15 @@ func TestSSO_ReturnsToThePage(t *testing.T) {
 				// Signed in already: the start link leads there at once.
 				w = b.open(http.MethodGet, "/auth/okta/p?next="+url.QueryEscape(page))
 				require.Equal(t, base+page, w.Header().Get("Location"))
+
+				if tc.callback == http.MethodGet {
+					// Two tabs: the other one was signed in first. (A POST from
+					// the identity provider comes without the session.)
+					b.jar[ssoReturnCookie] = c
+					w = b.open(tc.callback, "/auth/okta/p/callback")
+					require.Equal(t, base+page, w.Header().Get("Location"))
+					require.NotContains(t, b.jar, ssoReturnCookie, "used once")
+				}
 			})
 		}
 	}

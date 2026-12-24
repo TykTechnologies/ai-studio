@@ -48,7 +48,6 @@ export const RETURN_PARAM = 'next';
 const climbsAboveRoot = (path) => {
   let depth = 0;
   return path
-    .split(/[?#]/)[0]
     .split('/')
     .slice(1)
     .some((segment) => {
@@ -64,23 +63,27 @@ const climbsAboveRoot = (path) => {
 
 // safeReturnPath accepts a return address only when it is a console route on
 // this origin (the server has the same rules in api/return_path.go; change
-// both together): a single leading slash (no "//host" or "/\host", which
-// browsers treat as another origin), no control characters, not above the
-// base path, and not a sign-in or password page. Anything else yields null, so /login?next= can
-// never send a user off-site.
+// both together): one leading slash (no "//host" or "/\host", which browsers
+// treat as another origin), no "//" further on in the path (servers and
+// proxies differ in merging it), no control characters, not above the base
+// path, and not a sign-in or password page. Anything else yields null, so
+// /login?next= can never send a user off-site.
 export const safeReturnPath = (raw) => {
   if (typeof raw !== 'string' || raw.length > 2048) {
     return null;
   }
   // eslint-disable-next-line no-control-regex
-  if (!raw.startsWith('/') || raw.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(raw)) {
+  if (!raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) {
+    return null;
+  }
+  const path = raw.split(/[?#]/)[0];
+  if (path.includes('//') || climbsAboveRoot(path)) {
     return null;
   }
   // Compare the path the browser will actually open: "/admin/../login" is
-  // /login once dot segments are resolved, and "/.//host" is "//host" (still
-  // this origin when assigned as is, but refused rather than relied upon).
+  // /login once dot segments are resolved.
   const pathOnly = new URL(raw, 'http://studio.invalid').pathname;
-  if (climbsAboveRoot(raw) || pathOnly === '/' || pathOnly.startsWith('//') || isPublicPath(pathOnly)) {
+  if (pathOnly === '/' || isPublicPath(pathOnly)) {
     return null;
   }
   return raw;

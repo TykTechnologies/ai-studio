@@ -23,9 +23,10 @@ var publicPages = []string{"/login", "/register", "/forgot-password", "/reset-pa
 // safeReturnPath reports whether raw, a path without the base path, may be
 // opened after signing in: only a page of this Studio, never another host.
 // The rules are those of safeReturnPath in authRedirect.js; change both
-// together. Browsers read "//host" and "/\host" as another host.
+// together. Browsers read "//host" and "/\host" as another host; "//" is
+// refused anywhere in the path, as servers and proxies differ in merging it.
 func safeReturnPath(raw string) bool {
-	if len(raw) > maxReturnPath || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+	if len(raw) > maxReturnPath || !strings.HasPrefix(raw, "/") {
 		return false
 	}
 	if strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' }) {
@@ -35,16 +36,19 @@ func safeReturnPath(raw string) bool {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		page = raw[:i]
 	}
+	if strings.Contains(page, "//") {
+		return false
+	}
 	page, ok := resolveDotSegments(page)
-	if !ok || page == "/" || strings.HasPrefix(page, "//") {
+	if !ok || page == "/" {
 		return false
 	}
 	return !slices.ContainsFunc(publicPages, func(p string) bool { return page == p || strings.HasPrefix(page, p+"/") })
 }
 
 // resolveDotSegments resolves "." and ".." as a browser does, also written
-// with %2e, and keeps empty segments ("/.//host" is "//host"). A path that
-// climbs above its root is not ok: under a base path that is outside Studio.
+// with %2e. A path that climbs above its root is not ok: under a base path
+// that is outside Studio.
 func resolveDotSegments(path string) (resolved string, ok bool) {
 	var out []string
 	segments := strings.Split(path, "/")[1:]

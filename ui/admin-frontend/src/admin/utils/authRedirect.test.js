@@ -75,6 +75,7 @@ describe('Studio sign-in return address (?next=)', () => {
     '/chat/7?continue_id=abc',
     '/admin/a/../../portal/apps',
     '/portal/x?a=/../../y',
+    '/portal/x?a=https://b//c#//d',
   ])('accepts the console route %s', (path) => {
     expect(safeReturnPath(path)).toBe(path);
   });
@@ -99,6 +100,8 @@ describe('Studio sign-in return address (?next=)', () => {
     ['a path above the base path', '/../x'],
     ['a path above the base path, encoded', '/%2E./x'],
     ['a path above the base path further on', '/admin/../../x'],
+    ['a path above the base path behind an empty segment', '/a//../../x'],
+    ['an empty segment in the path', '/admin//apps'],
     ['a password page', '/reset-password?token=x'],
     ['an oversized value', `/admin/${'a'.repeat(2100)}`],
   ])('rejects %s', (_, raw) => {

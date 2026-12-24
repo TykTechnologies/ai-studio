@@ -27,6 +27,7 @@ func TestSafeReturnPath(t *testing.T) {
 		"/admin/../portal/apps",
 		"/admin/a/../../portal/apps",
 		"/portal/x?a=/../../y",
+		"/portal/x?a=https://b//c#//d",
 		"/loginhelp",
 		"/admin/" + strings.Repeat("a", maxReturnPath-len("/admin/")),
 	} {
@@ -62,6 +63,8 @@ func TestSafeReturnPath(t *testing.T) {
 		"/..",
 		"/%2E./x",
 		"/admin/../../x",
+		"/a//../../x",
+		"/admin//apps",
 		"/../ai-studio/admin",
 		"/reset-password?token=x",
 		"/auth/reset-password?token=x",
