@@ -306,39 +306,41 @@ func TestOnBehalfOfHint_ToolRoute(t *testing.T) {
 		{"not permitted, ignore", authidentity.HintIgnore, false, authidentity.VerificationDeclared, false},
 		{"permitted", authidentity.HintReject, true, authidentity.VerificationAsserted, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var denied []identityaudit.Denial
-			f.proxy.credValidator.SetAuthHooks(&AuthHooks{OnBehalfOfHint: tc.mode,
-				IdentityDenied: func(d identityaudit.Denial) { denied = append(denied, d) },
-				ResolveAgent: func(_ *http.Request, id *AuthIdentity) error {
-					id.AgentID, id.AgentMayAssertSubject = strconv.FormatUint(uint64(id.AppID), 10), tc.may
-					return nil
-				}})
-			var got *AuthIdentity
-			r := mcpRequest(t, f.toolA.Slug, "", initializePayloadForTest())
-			r.Header.Set("Authorization", f.appA.Credential.Secret)
-			r.Header.Set("X-Tyk-User-Id", "bob")
-			w := httptest.NewRecorder()
-			f.proxy.credValidator.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				got = AuthIdentityFromContext(r.Context())
-			})).ServeHTTP(w, r)
-			if !tc.may {
-				require.Len(t, denied, 1)
-				assert.Equal(t, AuthTargetTool, denied[0].ResourceType)
-				assert.Equal(t, !tc.refused, denied[0].Ignored)
-			} else {
-				assert.Empty(t, denied)
-			}
-			if tc.refused {
-				assert.Nil(t, got)
-				assert.Equal(t, http.StatusForbidden, w.Code)
-				assert.Contains(t, w.Body.String(), authidentity.ErrOnBehalfOfNotPermitted)
-				return
-			}
-			require.NotNil(t, got, w.Body.String())
-			assert.Equal(t, "bob", got.OnBehalfOf())
-			assert.Equal(t, tc.how, got.Subject.Verification)
-			assert.Zero(t, got.UserID)
-		})
+		for form, credential := range map[string]string{"Bearer": "Bearer " + f.appA.Credential.Secret, "plain": f.appA.Credential.Secret} {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				var denied []identityaudit.Denial
+				f.proxy.credValidator.SetAuthHooks(&AuthHooks{OnBehalfOfHint: tc.mode,
+					IdentityDenied: func(d identityaudit.Denial) { denied = append(denied, d) },
+					ResolveAgent: func(_ *http.Request, id *AuthIdentity) error {
+						id.AgentID, id.AgentMayAssertSubject = strconv.FormatUint(uint64(id.AppID), 10), tc.may
+						return nil
+					}})
+				var got *AuthIdentity
+				r := mcpRequest(t, f.toolA.Slug, "", initializePayloadForTest())
+				r.Header.Set("Authorization", credential)
+				r.Header.Set("X-Tyk-User-Id", "bob")
+				w := httptest.NewRecorder()
+				f.proxy.credValidator.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					got = AuthIdentityFromContext(r.Context())
+				})).ServeHTTP(w, r)
+				if !tc.may {
+					require.Len(t, denied, 1)
+					assert.Equal(t, AuthTargetTool, denied[0].ResourceType)
+					assert.Equal(t, !tc.refused, denied[0].Ignored)
+				} else {
+					assert.Empty(t, denied)
+				}
+				if tc.refused {
+					assert.Nil(t, got)
+					assert.Equal(t, http.StatusForbidden, w.Code)
+					assert.Contains(t, w.Body.String(), authidentity.ErrOnBehalfOfNotPermitted)
+					return
+				}
+				require.NotNil(t, got, w.Body.String())
+				assert.Equal(t, "bob", got.OnBehalfOf())
+				assert.Equal(t, tc.how, got.Subject.Verification)
+				assert.Zero(t, got.UserID)
+			})
+		}
 	}
 }
