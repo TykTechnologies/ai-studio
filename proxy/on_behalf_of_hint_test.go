@@ -230,7 +230,7 @@ func TestOnBehalfOfHint_VendorEndUserAndPlugins(t *testing.T) {
 	id.Actor = &authidentity.Principal{ID: "bot"}
 	assert.Equal(t, "actor\x00|bot", vendorEndUserInput(id), "as without the hint")
 	id.Subject.Verification = authidentity.VerificationAsserted
-	assert.Equal(t, "|bob", vendorEndUserInput(id))
+	assert.Equal(t, "asserted\x00|bob", vendorEndUserInput(id))
 	assert.Empty(t, id.VouchedSubject())
 	id.SubjectFromHint, id.Subject.Verification = false, authidentity.VerificationDeclared
 	assert.Equal(t, "|bob", vendorEndUserInput(id), "an auth plugin's subject counts")

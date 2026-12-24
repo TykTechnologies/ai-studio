@@ -115,18 +115,22 @@ func TestVendorEndUser_Input(t *testing.T) {
 	assert.Empty(t, appKey(models.AppKindApp), "a shared App key has none")
 }
 
-// Users, agent Apps and OAuth clients have ids of their own: the same id is
-// three end users to the vendor. A user's value is the one it always was.
+// Users, agent Apps, OAuth clients and the names agents assert are kept apart:
+// the same id is four end users to the vendor. A user's value is the one it
+// always was.
 func TestVendorEndUser_SameIDOfEachKind(t *testing.T) {
 	uid := uint(5)
 	user := appKeyIdentity(&models.App{ID: 8}, &models.Credential{ID: 1, Kind: models.CredentialKindPersonal, UserID: &uid})
 	agent := appKeyIdentity(&models.App{ID: 5, Kind: models.AppKindAgent}, &models.Credential{ID: 2})
 	client := &authidentity.Identity{}
 	client.Client = &authidentity.Client{ID: "5"}
+	asserted := appKeyIdentity(&models.App{ID: 9, Kind: models.AppKindAgent}, &models.Credential{ID: 3})
+	asserted.SubjectFromHint = true
+	asserted.Subject = &authidentity.Principal{ID: "5", Verification: authidentity.VerificationAsserted}
 
 	p := &Proxy{endUser: newEndUserHasher(testEndUserKey)}
 	seen := map[string]string{}
-	for kind, id := range map[string]*authidentity.Identity{"user": user, "agent": agent, "client": client} {
+	for kind, id := range map[string]*authidentity.Identity{"user": user, "agent": agent, "client": client, "asserted": asserted} {
 		v := p.vendorEndUserValue(endUserRequest("/v1/messages", "{}", id))
 		assert.Regexp(t, hex64, v, kind)
 		assert.Empty(t, seen[v], "%s has another kind's value", kind)
