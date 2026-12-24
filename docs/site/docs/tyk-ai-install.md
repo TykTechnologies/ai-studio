@@ -56,9 +56,9 @@ Install `tyk-ai` where only an administrator can change it:
 | Linux, macOS | `/opt/tyk-ai/tyk-ai` |
 | Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
 
-**Use this full path in the settings files of managed machines**, not just `tyk-ai`. Otherwise a user can put another program of that name first.
+**The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, because one file serves all systems. So `tyk-ai` must be in the `PATH`, for the agent as well as in a terminal. The commands below do that, and none of their steps is optional.
 
-The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file.
+The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
 ### Linux
 
@@ -68,6 +68,8 @@ sudo install -d -o root -g root -m 0755 /opt/tyk-ai
 sudo install -o root -g root -m 0755 tyk-ai /opt/tyk-ai/tyk-ai
 sudo ln -sf /opt/tyk-ai/tyk-ai /usr/local/bin/tyk-ai
 ```
+
+The last command makes a link that belongs to root. The agent finds `tyk-ai` through it.
 
 ### macOS
 
@@ -79,6 +81,8 @@ sudo mkdir -p /usr/local/bin
 sudo ln -sf /opt/tyk-ai/tyk-ai /usr/local/bin/tyk-ai
 ```
 
+The link must belong to root, and so should the folder `/usr/local/bin`. Check with `ls -ld /usr/local/bin`. On Intel Macs with Homebrew the folder often belongs to a user, and that user can then replace the link with another program.
+
 ### Windows
 
 In PowerShell, opened with **Run as administrator**:
@@ -89,22 +93,74 @@ Expand-Archive .\tyk-ai_windows_amd64.zip -DestinationPath .\tyk-ai -Force
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item .\tyk-ai\tyk-ai.exe $dir -Force
 
-# Once per machine: add the folder to the PATH
+# Add the folder to the PATH of the machine, if it is not there yet
 $path = [Environment]::GetEnvironmentVariable("Path", "Machine")
 if ($path -notlike "*$dir*") {
   [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "Machine")
 }
 ```
 
-Then open a new terminal.
+Then restart open terminals and running agents. They only see the new `PATH` after that.
 
-In a settings file, the path needs quotes because it contains a space, and in JSON also doubled backslashes. For Claude Code (not tried on Windows yet):
+### Use the full path in your own settings file
+
+If you write and deploy a settings file yourself, you can name the full path in it instead of `tyk-ai`. Then nobody can put another program of that name first in the `PATH`. You need one file for Linux and macOS and another one for Windows.
+
+On Windows, the path needs quotes because it contains a space, and in JSON also doubled backslashes. For Claude Code (not tried on Windows):
 
 ```json
 {
   "apiKeyHelper": "\"C:\\Program Files\\tyk-ai\\tyk-ai.exe\" token --agent claude-code --studio \"https://studio.example.com\""
 }
 ```
+
+### Optional: Claude Code's policy helper
+
+> **In review** (#1894). This works only with a `tyk-ai` that contains that change.
+
+Claude Code can run a [policy helper](https://code.claude.com/docs/en/settings-reference#policyhelper) at each start, which gets it the settings of the user's policy. `tyk-ai` does this when it runs under the name `tyk-ai-policy`. As an administrator:
+
+1. Put a second copy of the same program in the same folder:
+
+   | System | Path |
+   |---|---|
+   | Linux, macOS | `/opt/tyk-ai/tyk-ai-policy` |
+   | Windows | `C:\Program Files\tyk-ai\tyk-ai-policy.exe` |
+
+2. Put a file `tyk-ai-policy.json` next to it, with the address of AI Studio:
+
+   ```json
+   {"studio": "https://studio.example.com"}
+   ```
+
+   Both files must belong to root or an administrator, and users must not be able to change them. The helper takes the address only from this file.
+
+3. Name the helper in Claude Code's [managed settings file](./coding-agent-policies.md#set-up-claude-code), with its absolute path. AI Studio does not write this setting:
+
+   ```json
+   {
+     "policyHelper": {
+       "path": "/opt/tyk-ai/tyk-ai-policy",
+       "timeoutMs": 30000
+     }
+   }
+   ```
+
+   Keep the 30 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token. If the helper fails or takes too long, Claude Code does not start.
+
+On Linux:
+
+```bash
+sudo install -o root -g root -m 0755 tyk-ai /opt/tyk-ai/tyk-ai-policy
+echo '{"studio": "https://studio.example.com"}' | sudo tee /opt/tyk-ai/tyk-ai-policy.json
+sudo chmod 0644 /opt/tyk-ai/tyk-ai-policy.json
+```
+
+The user must be signed in with `tyk-ai login --agent claude-code`, see [Sign in for the first time](#sign-in-for-the-first-time).
+
+**When you update `tyk-ai`, replace both copies.**
+
+The path on Windows contains a space. Whether Claude Code runs the helper from there has not been tried.
 
 ## Warnings on macOS and Windows
 

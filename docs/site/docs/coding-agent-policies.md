@@ -258,13 +258,13 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
    tyk-ai login --agent claude-code --studio https://studio.example.com
    ```
 
-2. Name the helper in the machine file, with its full path. On Windows that is [another one](./tyk-ai-install.md#install). For Claude Code:
+2. Name the helper in the machine file. The agent finds `tyk-ai` through the `PATH`. In a file you write yourself you can also use [the full path](./tyk-ai-install.md#use-the-full-path-in-your-own-settings-file). For Claude Code:
 
    ```json
    {
      "allowManagedHooksOnly": true,
      "allowedProviders": ["customEndpoint"],
-     "apiKeyHelper": "/opt/tyk-ai/tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
+     "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
      "env": {
        "ANTHROPIC_BASE_URL": "https://gateway.example.com/llm/call/anthropic",
        "NODE_TLS_REJECT_UNAUTHORIZED": "1"
@@ -276,7 +276,7 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
    ```toml
    [model_providers.tyk.auth]
-   command = '/opt/tyk-ai/tyk-ai'
+   command = 'tyk-ai'
    args = ['token', '--agent', 'codex', '--studio', 'https://studio.example.com']
    ```
 
