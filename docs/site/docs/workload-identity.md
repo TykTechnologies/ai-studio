@@ -159,7 +159,7 @@ aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" \
   --mutual-authentication Mode=passthrough
 ```
 
-For `verify`, create a trust store from SPIRE's CA certificates (`spire-server bundle show -format pem`) in an S3 bucket, and use it in the listener's last option:
+For `verify`, create a trust store from SPIRE's CA certificates (`spire-server bundle show -format pem`) in an S3 bucket, and use it in the listener's last option. AWS accepts no blank lines in that file:
 
 ```bash
 aws elbv2 create-trust-store --name spire \
