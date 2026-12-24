@@ -373,12 +373,13 @@ A resumed key gets the access it should have now, not what it had before. If
 no access policy is left, or the new one waits for approval, the key stays off
 and comes back by itself once it has access.
 
-**If Tyk is slow or refuses.** When you take an App's access away, its AI Studio
-key and OAuth tokens are off before AI Studio waits for Tyk. It waits for up to
-30 seconds: once for all of a user's own Apps, and once for each project
-membership when a user is disabled or deleted, or a project is archived.
-What is not done by then, or is refused, is tried again at every sync, and
-until that succeeds the key may still work. This is how you see it:
+**If Tyk is slow or refuses.** When you take access away, the AI Studio keys and
+OAuth tokens of all the Apps concerned are off before AI Studio waits for Tyk.
+Disabling or deleting a user, or archiving a project, waits for up to 30 seconds
+in total, however many Apps it switches off. What is not done by then, or is
+refused, is tried again at every sync: every 5 minutes by default, and after a
+failed sync in twice the connection's interval, at most 30 minutes. Until that
+succeeds the key may still work. This is how you see it:
 
 - **A key that should follow its App** but could not be switched off is still
   shown as active, with the error.
