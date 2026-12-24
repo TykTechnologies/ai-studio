@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -54,4 +56,24 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	assert.Contains(t, log, `"/auth/validate-reset-token?token=REDACTED"`)
 	assert.Contains(t, log, "page=3", "non-secret keys next to secret ones are kept")
 	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")
+}
+
+// Every level of a page inside a page would be encoded again, so a short
+// address could take seconds and gigabytes.
+func TestRedactQuery_NestedReturnPages(t *testing.T) {
+	assert.Equal(t, "/login?next="+url.QueryEscape("/a?next=REDACTED&state=REDACTED"),
+		redactQuery("/login?next="+url.QueryEscape("/a?state=s&next="+url.QueryEscape("/b?state=t"))))
+
+	const levels = 30000
+	for _, path := range []string{
+		"/a" + strings.Repeat("?next=/a", levels) + "?state=the-state",
+		"/a?x=1" + strings.Repeat("&next=/a?next=/b?state=the-state", levels),
+	} {
+		start := time.Now()
+		out := redactQuery(path)
+		assert.NotContains(t, out, "the-state")
+		assert.Less(t, len(out), 2*len(path))
+		assert.Less(t, time.Since(start), 5*time.Second)
+	}
+	assert.Less(t, len(redactQuery("/a"+strings.Repeat("?next=/a", levels)+"?state=s")), 100)
 }

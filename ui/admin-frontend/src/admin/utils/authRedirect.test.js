@@ -73,6 +73,8 @@ describe('Studio sign-in return address (?next=)', () => {
     '/portal/catalog/tools/3?tab=docs',
     '/admin/llms/3#models',
     '/chat/7?continue_id=abc',
+    '/admin/a/../../portal/apps',
+    '/portal/x?a=/../../y',
   ])('accepts the console route %s', (path) => {
     expect(safeReturnPath(path)).toBe(path);
   });
@@ -94,6 +96,9 @@ describe('Studio sign-in return address (?next=)', () => {
     ['a protocol-relative URL behind a dot segment', '/.//evil.example'],
     ['a protocol-relative URL behind dot-dot', '/a/..//evil.example/x'],
     ['the root behind dot segments', '/admin/..'],
+    ['a path above the base path', '/../x'],
+    ['a path above the base path, encoded', '/%2E./x'],
+    ['a path above the base path further on', '/admin/../../x'],
     ['a password page', '/reset-password?token=x'],
     ['an oversized value', `/admin/${'a'.repeat(2100)}`],
   ])('rejects %s', (_, raw) => {

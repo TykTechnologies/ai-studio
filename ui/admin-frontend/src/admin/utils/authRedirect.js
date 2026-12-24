@@ -43,11 +43,30 @@ export const hostSignInURL = (loc = window.location) => {
 // to open after signing in.
 export const RETURN_PARAM = 'next';
 
+// climbsAboveRoot reports whether path's dot segments (also written with %2e)
+// lead above its root: under a base path that is outside Studio.
+const climbsAboveRoot = (path) => {
+  let depth = 0;
+  return path
+    .split(/[?#]/)[0]
+    .split('/')
+    .slice(1)
+    .some((segment) => {
+      const dots = segment.replace(/%2e/gi, '.');
+      if (dots === '..') {
+        depth -= 1;
+      } else if (dots !== '.') {
+        depth += 1;
+      }
+      return depth < 0;
+    });
+};
+
 // safeReturnPath accepts a return address only when it is a console route on
 // this origin (the server has the same rules in api/return_path.go; change
 // both together): a single leading slash (no "//host" or "/\host", which
-// browsers treat as another origin), no control characters, and not a
-// sign-in or password page. Anything else yields null, so /login?next= can
+// browsers treat as another origin), no control characters, not above the
+// base path, and not a sign-in or password page. Anything else yields null, so /login?next= can
 // never send a user off-site.
 export const safeReturnPath = (raw) => {
   if (typeof raw !== 'string' || raw.length > 2048) {
@@ -61,7 +80,7 @@ export const safeReturnPath = (raw) => {
   // /login once dot segments are resolved, and "/.//host" is "//host" (still
   // this origin when assigned as is, but refused rather than relied upon).
   const pathOnly = new URL(raw, 'http://studio.invalid').pathname;
-  if (pathOnly === '/' || pathOnly.startsWith('//') || isPublicPath(pathOnly)) {
+  if (climbsAboveRoot(raw) || pathOnly === '/' || pathOnly.startsWith('//') || isPublicPath(pathOnly)) {
     return null;
   }
   return raw;

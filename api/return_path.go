@@ -35,16 +35,17 @@ func safeReturnPath(raw string) bool {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		page = raw[:i]
 	}
-	page = resolveDotSegments(page)
-	if page == "/" || strings.HasPrefix(page, "//") {
+	page, ok := resolveDotSegments(page)
+	if !ok || page == "/" || strings.HasPrefix(page, "//") {
 		return false
 	}
 	return !slices.ContainsFunc(publicPages, func(p string) bool { return page == p || strings.HasPrefix(page, p+"/") })
 }
 
 // resolveDotSegments resolves "." and ".." as a browser does, also written
-// with %2e, and keeps empty segments ("/.//host" is "//host").
-func resolveDotSegments(path string) string {
+// with %2e, and keeps empty segments ("/.//host" is "//host"). A path that
+// climbs above its root is not ok: under a base path that is outside Studio.
+func resolveDotSegments(path string) (resolved string, ok bool) {
 	var out []string
 	segments := strings.Split(path, "/")[1:]
 	for i, s := range segments {
@@ -52,9 +53,10 @@ func resolveDotSegments(path string) string {
 		switch strings.ReplaceAll(strings.ToLower(s), "%2e", ".") {
 		case ".":
 		case "..":
-			if len(out) > 0 {
-				out = out[:len(out)-1]
+			if len(out) == 0 {
+				return "", false
 			}
+			out = out[:len(out)-1]
 		default:
 			out = append(out, s)
 			continue
@@ -63,7 +65,7 @@ func resolveDotSegments(path string) string {
 			out = append(out, "")
 		}
 	}
-	return "/" + strings.Join(out, "/")
+	return "/" + strings.Join(out, "/"), true
 }
 
 // sendToLogin sends a signed-out browser that opened a page of the server to
