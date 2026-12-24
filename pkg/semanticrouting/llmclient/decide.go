@@ -3,10 +3,12 @@ package llmclient
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 
@@ -81,12 +83,12 @@ func Decide(ctx context.Context, llm *models.LLM, req *decisions.Request) (*Deci
 	// endpoint and nowhere else, so no redirect is followed. ctx ends the call.
 	resp, err := exempt.HTTPTransport().RoundTrip(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("the decision model was not reached: %w", err)
+		return nil, fmt.Errorf("the decision model was not reached: %w", transportCause(err))
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxDecisionBytes))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the decision model's answer was cut off: %w", transportCause(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the decision model answered with status %d", resp.StatusCode)
@@ -99,4 +101,25 @@ func Decide(ctx context.Context, llm *models.LLM, req *decisions.Request) (*Deci
 		out.Response = parsed
 	}
 	return out, nil
+}
+
+// transportCause is why a call failed, when that is ours or the connection's.
+// Other errors can quote what the server sent.
+func transportCause(err error) error {
+	var connection *net.OpError
+	var certificate *tls.CertificateVerificationError
+	_, refused := netguard.Refusal(err)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case refused:
+		return err
+	case errors.As(err, &connection):
+		return connection
+	case errors.As(err, &certificate):
+		return certificate
+	}
+	return errors.New("the connection ended or what came is not HTTP")
 }

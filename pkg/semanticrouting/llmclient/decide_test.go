@@ -149,12 +149,40 @@ func TestDecide_ErrorsWithoutURL(t *testing.T) {
 		for _, part := range []string{"http://", "user", "a-password", "a-path", "key", "elsewhere"} {
 			assert.NotContains(t, err.Error(), part, name)
 		}
-		if name == "canceled" {
+		switch name {
+		case "canceled":
 			assert.ErrorIs(t, err, context.Canceled)
+		case "refused connection":
+			assert.ErrorContains(t, err, "connection refused")
 		}
 	}
 	llm := &models.LLM{Vendor: models.OPENAI, APIEndpoint: "http://user:a-password@%zz/a-path?key=a-key", APIKey: "sk"}
 	_, err := Decide(context.Background(), llm, decisionRequest())
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "a-")
+}
+
+// Nor what a server sends that is not HTTP.
+func TestDecide_ErrorsWithoutAnswer(t *testing.T) {
+	for _, answer := range []string{
+		"HTTP/1.1 the-input\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nthe-input\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: the-input\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: the-input\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nthe-input\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nthe-input",
+		"the-input",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if assert.NoError(t, err) {
+				_, _ = io.WriteString(conn, answer)
+				conn.Close()
+			}
+		}))
+		_, err := Decide(context.Background(), &models.LLM{Vendor: models.OPENAI, APIEndpoint: srv.URL, APIKey: "sk"}, decisionRequest())
+		srv.Close()
+		require.ErrorContains(t, err, "not HTTP", answer)
+		assert.NotContains(t, err.Error(), "the-input")
+	}
 }
