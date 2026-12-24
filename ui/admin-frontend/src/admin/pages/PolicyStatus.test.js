@@ -19,6 +19,7 @@ const seen = "2026-12-01T10:00:00Z";
 const clients = [
   { id: "a", user_id: 1, user_name: "Ada", user_email: "ada@example.com", agent_type: "claude_code", project_id: 7, state: "behind", assigned: ref("2"), served: ref("1"), served_at: seen, last_seen_at: seen },
   { id: "b", user_id: 2, user_name: "Bo", user_email: "bo@example.com", agent_type: "codex", state: "unknown", note: "Has not asked.", assigned: ref("2"), last_seen_at: seen },
+  { id: "d", user_id: 4, user_name: "Di", user_email: "di@example.com", agent_type: "codex", state: "pending", note: "Codex does not report back.", assigned: ref("2"), served: ref("1"), served_at: seen, last_seen_at: seen },
   { id: "c", user_id: 3, user_name: "Cy", user_email: "cy@example.com", agent_type: "codex", state: "none", served_at: seen, last_seen_at: seen },
 ];
 let answer;
@@ -60,6 +61,11 @@ describe("PolicyStatus", () => {
     const bo = await row("Bo");
     expect(within(bo).getByText("Never")).toBeInTheDocument();
     expect(within(bo).getByText("Has not asked.")).toBeInTheDocument();
+    expect(within(bo).queryByText(/is not known/)).not.toBeInTheDocument();
+    const di = await row("Di");
+    expect(within(di).getByText("Codex does not report back.")).toBeInTheDocument();
+    expect(within(di).getByText(/can be expected to ask/)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "State" })).toHaveTextContent("All");
     const cy = await row("Cy");
     expect(within(cy).getAllByText("None")).toHaveLength(2);
     expect(within(cy).queryByText("Never")).not.toBeInTheDocument();

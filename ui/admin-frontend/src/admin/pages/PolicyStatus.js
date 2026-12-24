@@ -97,7 +97,9 @@ const PolicyStatusList = () => {
       renderCell: (c) => (
         <>
           <Chip size="small" variant="outlined" color={STATES[c.state]?.color || "default"} label={STATES[c.state]?.label || c.state} />
-          <Details>{c.note || STATES[c.state]?.hint}</Details>
+          {/* The note says it better for unknown; for the others it adds to the hint. */}
+          {!(c.note && c.state === "unknown") && <Details>{STATES[c.state]?.hint}</Details>}
+          {c.note && <Details>{c.note}</Details>}
         </>
       ),
     },
@@ -117,7 +119,7 @@ const PolicyStatusList = () => {
           client enforces. Clients that do not sign in to Studio are not listed.
         </Typography>
         <Stack direction="row" spacing={2} useFlexGap sx={{ mb: 2, flexWrap: "wrap", alignItems: "center" }}>
-          <TextField select size="small" label="State" value={state} onChange={(e) => update({ state: e.target.value })} sx={{ minWidth: 180 }}>
+          <TextField select size="small" label="State" value={state} onChange={(e) => update({ state: e.target.value })} sx={{ minWidth: 180 }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
             <MenuItem value="">All</MenuItem>
             {Object.entries(STATES).map(([value, { label }]) => (
               <MenuItem key={value} value={value}>
