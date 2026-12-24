@@ -151,7 +151,7 @@ func (a *API) getUserAppMCP(c *gin.Context) {
 	}
 	summary, err := a.tykMCPService().AppMCPSummary(c.Request.Context(), app.ID)
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to load MCP access")
+		portalMCPErrorResponse(c, err, "Failed to load MCP access")
 		return
 	}
 	for i := range summary.Credentials {

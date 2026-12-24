@@ -351,7 +351,7 @@ func (a *API) mintUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	minted, err := a.tykMCPService().MintCredential(c.Request.Context(), actor, tykmcp.MintInput{AppID: app.ID, ConnectionID: in.ConnectionID})
 	if err != nil {
-		tykMCPErrorResponse(c, portalMCPError(err), "Failed to mint credential")
+		portalMCPErrorResponse(c, err, "Failed to mint credential")
 		return
 	}
 	minted.Credential = portalCredential(minted.Credential)
@@ -400,7 +400,7 @@ func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	view, err := a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, app.ID, uint(connectionID), *in.Enabled)
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to update the MCP aggregator")
+		portalMCPErrorResponse(c, err, "Failed to update the MCP aggregator")
 		return
 	}
 	if view == nil {
@@ -441,7 +441,7 @@ func (a *API) rotateUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	minted, err := a.tykMCPService().RotateCredential(c.Request.Context(), actor, cid)
 	if err != nil {
-		tykMCPErrorResponse(c, portalMCPError(err), "Failed to rotate credential")
+		portalMCPErrorResponse(c, err, "Failed to rotate credential")
 		return
 	}
 	minted.Credential = portalCredential(minted.Credential)
@@ -469,7 +469,7 @@ func (a *API) revokeUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	view, err := a.tykMCPService().RevokeCredential(c.Request.Context(), actor, cid, "revoked by the app owner")
 	if err != nil {
-		tykMCPErrorResponse(c, portalMCPError(err), "Failed to revoke credential")
+		portalMCPErrorResponse(c, err, "Failed to revoke credential")
 		return
 	}
 	c.JSON(http.StatusOK, portalCredential(*view))

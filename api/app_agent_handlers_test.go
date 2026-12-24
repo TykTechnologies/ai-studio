@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -331,4 +333,43 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	var resumed models.Credential
 	require.NoError(t, db.First(&resumed, other.CredentialID).Error)
 	assert.True(t, resumed.Active)
+}
+
+// unconfirmedKey has one key of every App, which Tyk has not confirmed to be
+// off.
+type unconfirmedKey struct{ tykmcp.Service }
+
+func (unconfirmedKey) SyncAppGrants(context.Context, uint) error { return nil }
+
+func (unconfirmedKey) ListCredentials(context.Context, tykmcp.CredentialFilter) (*tykmcp.CredentialList, error) {
+	return &tykmcp.CredentialList{Total: 1, Credentials: []models.MCPCredentialResponse{{
+		Status: models.MCPCredentialSuspended, TykConfirmed: new(bool), KeyHint: "wxyz", ConnectionName: "Prod", LastError: "no answer",
+	}}}, nil
+}
+
+// Suspending and revoking an agent name the keys that may still be on;
+// reactivating does not.
+func TestAgentStatus_NamesTheUnconfirmedKeys(t *testing.T) {
+	api, admin, _ := setupAuthzAPI(t)
+	agent, err := api.service.CreateApp("bot", "", admin.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	api.service.TykMCP = unconfirmedKey{}
+	for _, step := range []struct {
+		action string
+		named  bool
+	}{{"suspend", true}, {"reactivate", false}, {"revoke", true}} {
+		w := apitest.PerformAuthRequest(api.router, http.MethodPost, fmt.Sprintf("/api/v1/apps/%d/%s", agent.ID, step.action), nil, admin.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out struct {
+			Warnings []string `json:"warnings"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		if !step.named {
+			assert.Empty(t, out.Warnings, step.action)
+			continue
+		}
+		require.Len(t, out.Warnings, 1, step.action)
+		assert.Contains(t, out.Warnings[0], "wxyz on Prod")
+		assert.Contains(t, out.Warnings[0], "no answer", "a full administrator reads why")
+	}
 }

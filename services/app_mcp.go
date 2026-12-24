@@ -196,16 +196,23 @@ func (s *Service) MCPKeyWarnings(ctx context.Context, appID uint, cause bool) []
 	if s.TykMCP == nil {
 		return nil
 	}
-	list, err := s.TykMCP.ListCredentials(ctx, tykmcp.CredentialFilter{AppID: appID, PageSize: 100})
-	if errors.Is(err, tykmcp.ErrEnterpriseFeature) {
-		return nil
-	}
-	if err != nil {
-		logger.Warnf("mcp keys of app %d not checked after it was switched off: %v", appID, err)
-		return []string{"AI Studio could not check whether the App's Tyk keys are switched off. Look at them under MCP credentials."}
+	var keys []models.MCPCredentialResponse
+	for page := 1; ; page++ {
+		list, err := s.TykMCP.ListCredentials(ctx, tykmcp.CredentialFilter{AppID: appID, Page: page, PageSize: tykmcp.MaxPageSize})
+		if errors.Is(err, tykmcp.ErrEnterpriseFeature) {
+			return nil
+		}
+		if err != nil {
+			logger.Warnf("mcp keys of app %d not checked after it was switched off: %v", appID, err)
+			return []string{"AI Studio could not check whether the App's Tyk keys are switched off. Look at them under MCP credentials."}
+		}
+		keys = append(keys, list.Credentials...)
+		if len(list.Credentials) == 0 || int64(len(keys)) >= list.Total {
+			break
+		}
 	}
 	var out []string
-	for _, c := range list.Credentials {
+	for _, c := range keys {
 		switch c.Status {
 		case models.MCPCredentialSuspended, models.MCPCredentialRevoked:
 			if c.TykConfirmed == nil || *c.TykConfirmed {

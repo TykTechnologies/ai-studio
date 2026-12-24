@@ -75,30 +75,27 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	assert.Equal(t, []bool{false, false}, syncs.usable, "both of the owner's apps")
 }
 
-// The last sync of a change finds the App as the change leaves it. An agent
-// member's key goes on before its status, so its reactivation syncs twice.
+// Each change syncs once, and finds the App as the change leaves it: an agent
+// member's key goes on before its status, and the sync waits for both.
 func TestMemberAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	ctx := context.Background()
-	for name, tc := range map[string]struct {
-		app  func(t *testing.T) (*Service, *models.App)
-		want []bool
-	}{
-		"a person": {func(t *testing.T) (*Service, *models.App) {
+	for name, member := range map[string]func(t *testing.T) (*Service, *models.App){
+		"a person": func(t *testing.T) (*Service, *models.App) {
 			s, app, _, _ := memberAppFixture(t)
 			return s, app
-		}, []bool{false, true}},
-		"an agent": {func(t *testing.T) (*Service, *models.App) {
+		},
+		"an agent": func(t *testing.T) (*Service, *models.App) {
 			s, _ := setupAppTest(t)
 			return s, agentMemberApp(t, s, "agent-lead@example.test", "FLT-MCP")
-		}, []bool{false, false, true}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, app := tc.app(t)
+			s, app := member(t)
 			syncs := &grantSyncs{s: s}
 			s.TykMCP = syncs
 			require.NoError(t, s.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
 			require.NoError(t, s.SetMemberAppActive(ctx, app.ID, true, ""))
-			assert.Equal(t, tc.want, syncs.usable)
+			assert.Equal(t, []bool{false, true}, syncs.usable)
 		})
 	}
 

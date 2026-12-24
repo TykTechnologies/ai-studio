@@ -405,6 +405,9 @@ func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active boo
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
 			return err
 		}
+		// Once the agent status is set too: a suspended agent gets no MCP
+		// access.
+		defer s.syncAppMCPGrants(appID)
 		if err := s.resumeAppCredential(app, true); err != nil {
 			return err
 		}
@@ -429,9 +432,6 @@ func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active boo
 		}
 		s.auditAgentStatus(ctx, appID, previous, models.AgentStatusActive, 0, true)
 		s.agentStatusChanged(appID)
-		// The sync at the key switch still found a suspended agent, which
-		// gets no MCP access.
-		s.syncAppMCPGrants(appID)
 		return nil
 	}
 	// Suspending: the agent status first (fail closed: token-bound calls

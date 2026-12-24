@@ -38,11 +38,21 @@ func TestPortalKeyText(t *testing.T) {
 		}
 	}
 	assert.Empty(t, portalCredential(models.MCPCredentialResponse{}).LastError)
+	assert.Equal(t, models.MCPCredentialResponse{Drift: models.MCPDriftError},
+		portalCredential(models.MCPCredentialResponse{Drift: models.MCPDriftError, DriftDetail: "detail"}))
 
-	own := fmt.Errorf("%w: credential is suspended; resume it first", tykmcp.ErrInvalidState)
-	assert.Equal(t, own, portalMCPError(own))
+	for _, own := range []error{
+		fmt.Errorf("%w: credential is suspended; resume it first", tykmcp.ErrInvalidState),
+		fmt.Errorf("%w: none of the app's MCP servers on this connection can be in an aggregator", tykmcp.ErrValidation),
+		fmt.Errorf("%w: a per_api policy is pinned on one of the app's servers", tykmcp.ErrInvalidBundle),
+	} {
+		assert.Equal(t, own, portalMCPError(own))
+	}
 	refused := keyRefused{fmt.Errorf("%w: the Tyk Dashboard refused to create a key: tyk dashboard POST /api/keys: 403 dash.internal", tykmcp.ErrCapabilityUnavailable)}
-	for _, err := range []error{refused, fmt.Errorf("%w: dash.internal resolves to 10.0.0.5", tykmcp.ErrURLPolicy), errors.New("dial tcp 10.0.0.5:3000")} {
+	for _, err := range []error{refused,
+		fmt.Errorf("%w: the Dashboard user may not do this (tyk dashboard POST /api/portal/policies: 403 dash.internal)", tykmcp.ErrCapabilityUnavailable),
+		fmt.Errorf("%w: the Tyk Gateway rejected the request: tyk gateway POST /tyk/mcps: 400 dash.internal", tykmcp.ErrValidation),
+		fmt.Errorf("%w: dash.internal resolves to 10.0.0.5", tykmcp.ErrURLPolicy), errors.New("dial tcp 10.0.0.5:3000")} {
 		for _, s := range secrets {
 			assert.NotContains(t, portalMCPError(err).Error(), s)
 		}

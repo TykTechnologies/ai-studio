@@ -23,7 +23,8 @@ func (l listedKeys) ListCredentials(_ context.Context, f tykmcp.CredentialFilter
 	if f.AppID != 7 {
 		return &tykmcp.CredentialList{}, nil
 	}
-	return &tykmcp.CredentialList{Credentials: l.keys}, nil
+	from := min((f.Page-1)*f.PageSize, len(l.keys))
+	return &tykmcp.CredentialList{Credentials: l.keys[from:min(from+f.PageSize, len(l.keys))], Total: int64(len(l.keys))}, nil
 }
 
 func TestMCPKeyWarnings(t *testing.T) {
@@ -65,6 +66,12 @@ func TestMCPKeyWarnings(t *testing.T) {
 			}
 		})
 	}
+	many := make([]models.MCPCredentialResponse, tykmcp.MaxPageSize, tykmcp.MaxPageSize+1)
+	for i := range many {
+		many[i] = key(models.MCPCredentialRevoked, "")
+	}
+	many = append(many, key(models.MCPCredentialRevoked, "no answer"))
+	assert.Len(t, (&Service{TykMCP: listedKeys{keys: many}}).MCPKeyWarnings(context.Background(), 7, true), 1, "a key on the second page")
 	assert.Empty(t, (&Service{}).MCPKeyWarnings(context.Background(), 7, true))
 	assert.Empty(t, (&Service{TykMCP: listedKeys{err: tykmcp.ErrEnterpriseFeature}}).MCPKeyWarnings(context.Background(), 7, true))
 	assert.Len(t, (&Service{TykMCP: listedKeys{err: errors.New("db down")}}).MCPKeyWarnings(context.Background(), 7, true), 1)

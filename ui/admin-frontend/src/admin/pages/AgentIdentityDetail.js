@@ -197,8 +197,8 @@ const AgentIdentityDetail = () => {
           </Alert>
         )}
         <ManagedByProjectBanner attributes={at} />
-        {warnings.map((w) => (
-          <Alert key={w} severity="warning" sx={{ mb: 2 }} data-testid="agent-key-warning">
+        {warnings.map((w, i) => (
+          <Alert key={i} severity="warning" sx={{ mb: 2 }} data-testid="agent-key-warning">
             {w}
           </Alert>
         ))}

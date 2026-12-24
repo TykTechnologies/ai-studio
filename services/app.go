@@ -887,6 +887,16 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 // activateApp switches a loaded App's key on. A revoked agent's key stays
 // off (models.ErrAgentRevoked): revoked is final.
 func (s *Service) activateApp(app *models.App, projectHost bool) error {
+	if err := s.switchAppKeyOn(app, projectHost); err != nil {
+		return err
+	}
+	s.syncAppMCPGrants(app.ID)
+	return nil
+}
+
+// switchAppKeyOn is activateApp, except that it leaves the sync of the MCP
+// grants to the caller.
+func (s *Service) switchAppKeyOn(app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return errMemberAppKey
 	}
@@ -902,7 +912,6 @@ func (s *Service) activateApp(app *models.App, projectHost bool) error {
 	if err := app.ActivateCredential(s.DB); err != nil {
 		return err
 	}
-	defer s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 
 	// Emit app approved event (credential activated)
@@ -961,9 +970,9 @@ func (s *Service) suspendAppCredential(app *models.App, reason string, projectHo
 
 // resumeAppCredential switches an App's key back on and then clears its
 // suspension reason, so a refused activation keeps the reason and can be
-// retried.
+// retried. The caller syncs the MCP grants.
 func (s *Service) resumeAppCredential(app *models.App, projectHost bool) error {
-	if err := s.activateApp(app, projectHost); err != nil {
+	if err := s.switchAppKeyOn(app, projectHost); err != nil {
 		return err
 	}
 	return s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).

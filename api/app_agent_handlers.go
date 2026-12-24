@@ -231,7 +231,7 @@ func (a *API) setAgentStatus(status string) gin.HandlerFunc {
 		}
 		out := AgentStatusResponse{Data: serializeApp(app)}
 		if status != models.AgentStatusActive {
-			out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, true)
+			out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, authz.Can(c, authz.FullAdmin))
 		}
 		c.JSON(http.StatusOK, out)
 	}

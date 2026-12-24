@@ -189,6 +189,7 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 		}
 		switched = true
 	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
+		defer s.syncAppMCPGrants(appID)
 		if err := s.resumeAppCredential(app, false); err != nil {
 			return nil, err
 		}

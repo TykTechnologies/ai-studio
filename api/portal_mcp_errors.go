@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
+	"github.com/gin-gonic/gin"
 )
 
 // What Tyk or the network says about a key can name hosts, addresses and
@@ -49,6 +50,17 @@ type shownError struct {
 func (e shownError) Error() string { return e.text }
 func (e shownError) Unwrap() error { return e.error }
 
+// quotesTyk reports whether a text repeats an answer of Tyk: those start with
+// the product, the method and the path (client.StatusError in tykmcp).
+func quotesTyk(text string) bool {
+	return strings.Contains(text, "tyk dashboard ") || strings.Contains(text, "tyk gateway ")
+}
+
+// portalMCPErrorResponse is tykMCPErrorResponse for every /common route.
+func portalMCPErrorResponse(c *gin.Context, err error, fallback string) {
+	tykMCPErrorResponse(c, portalMCPError(err), fallback)
+}
+
 // portalMCPError keeps the errors whose text AI Studio wrote itself. An error
 // with KeyRefused quotes Tyk (tykmcp.keyRefusedError).
 func portalMCPError(err error) error {
@@ -59,15 +71,19 @@ func portalMCPError(err error) error {
 	for _, own := range []error{
 		tykmcp.ErrEnterpriseFeature, tykmcp.ErrDisabled, tykmcp.ErrNotFound, tykmcp.ErrNotVisible, tykmcp.ErrConflict,
 		tykmcp.ErrInvalidState, tykmcp.ErrInUse, tykmcp.ErrNotBrokerable, tykmcp.ErrCapabilityUnavailable,
+		tykmcp.ErrValidation, tykmcp.ErrInvalidBundle,
 	} {
-		if errors.Is(err, own) {
+		if errors.Is(err, own) && !quotesTyk(err.Error()) {
 			return err
 		}
 	}
 	return shownError{err, portalKeyText(err.Error())}
 }
 
+// portalCredential is a credential as the portal shows it: drift without its
+// detail, which is for administrators.
 func portalCredential(c models.MCPCredentialResponse) models.MCPCredentialResponse {
 	c.LastError = portalKeyText(c.LastError)
+	c.DriftDetail = ""
 	return c
 }
