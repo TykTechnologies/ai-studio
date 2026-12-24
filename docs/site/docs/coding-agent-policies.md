@@ -164,13 +164,17 @@ With the API, this is `POST /policy-packs/{id}/versions/{version}/mdm-pack`. The
 
 ### How long a change takes
 
-| Agent | A new version, another assignment or a removed one arrives |
-|---|---|
-| Claude Code | At the next start, and in a running session about once an hour |
-| Codex, with a valid copy of its settings | When the copy expires, up to one hour after it was fetched |
-| Codex, without a copy | At the next start |
+This applies to a new version, another assignment and a removed one:
 
-So allow for an hour before you expect a published change on every machine. Codex does not check for a newer version while its copy is valid, not even at a start.
+| Agent | New session | Open session |
+|---|---|---|
+| Claude Code | Has the change | Checks about once an hour, and applies the change without a restart |
+| Codex | Has the change, unless its copy of the settings is still valid. A copy is valid for one hour | Fetches the settings every 15 minutes, but keeps the rules it started with |
+
+- **Codex: restart open sessions to apply a change, but not at once.** A new session uses the copy on the machine. That can be up to an hour old, or 15 minutes if a session is open. An hour after you publish, a restart applies the change on every machine.
+- **Claude Code: an idle session can take longer.** If its token has expired when it checks, it gets the change at a later check. In our test, that took about two hours.
+
+Open sessions were tested with a changed deny rule, in Claude Code 2.1.358 and Codex 0.180.0. Other settings may behave differently, so restart the session if you need to be sure.
 
 ### See which version each developer has
 
@@ -185,14 +189,14 @@ So allow for an hour before you expect a published change on every machine. Code
 | Unknown | A policy is assigned, but what the client has is not known. For example, it has never asked AI Studio because its settings are all in a file on the machine, or the assigned policy has no published version |
 | No policy | No policy is assigned, and the client was served none |
 
-The page shows what AI Studio served, not what a client enforces. It does not list clients that don't sign in to AI Studio, and an entry goes when its sign-in ends. With the API, this is `GET /policy-clients`.
+The page shows what AI Studio served, not what a client enforces. For example, an open Codex session can be **Current** and still use the rules it started with. It does not list clients that don't sign in to AI Studio, and an entry goes when its sign-in ends. With the API, this is `GET /policy-clients`.
 
 ### When AI Studio cannot be reached
 
 Agents that get their settings from AI Studio depend on it. Run several AI Studio replicas. Microgateways do not serve settings.
 
 - **Claude Code:** a new session does not start, whether or not it has a copy of its settings. An open session keeps its policy and works until its token expires. It can recover by itself once AI Studio is back; otherwise the user runs `/login`.
-- **Codex:** while its copy is valid, it does not ask AI Studio for settings. Without one it does not start.
+- **Codex:** a new session starts as long as its copy of the settings is valid. Without one it does not start. An open session kept working in our test. Its token can't be renewed without AI Studio, and the Microgateway refuses it once it has expired.
 
 If AI Studio cannot translate or load the assigned policy, agents see the same as in an outage, on purpose: an agent must not run ungoverned because of a mistake.
 
@@ -235,7 +239,7 @@ Also set your company's proxy and certificate settings, such as `HTTPS_PROXY` an
 
 The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Sign in from a folder you trust. Requests use the company's LLM credentials, not the developer's own subscription.
 
-The gateway lock and the certificate setting were tested with Claude Code 2.1.355 on Linux. On Windows, managed settings were tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+The sign-in and the settings from AI Studio were tested with Claude Code 2.1.358 on Linux, the gateway lock and the certificate setting with 2.1.355. On Windows, managed settings were tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
 
 ## Set up Codex
 
@@ -274,7 +278,7 @@ device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_auth
 
 In the model provider's `base_url`, `openai` is the slug of the LLM. The user then runs `codex login`.
 
-Settings from a server were tested with Codex 0.179.0 and 0.173.0 on Linux. On Windows, this file was tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+Settings from a server were tested with Codex 0.180.0, 0.179.0 and 0.173.0 on Linux. On Windows, this file was tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
 
 ### AI Studio under a base path
 
