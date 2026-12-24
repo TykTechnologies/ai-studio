@@ -74,12 +74,12 @@ func TestPolicyPackAPI_ConfirmsWhatAnAgentDoesNotEnforce(t *testing.T) {
 		var out PolicyConfirmationResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 		require.Len(t, out.Errors, 1)
-		assert.Contains(t, out.Errors[0].Detail, "opencode")
+		assert.Contains(t, out.Errors[0].Detail, "codex")
 		require.Len(t, out.NeedsConfirmation, 1)
-		assert.Equal(t, "opencode", out.NeedsConfirmation[0].AgentType)
+		assert.Equal(t, "codex", out.NeedsConfirmation[0].AgentType)
 		require.NotEmpty(t, out.NeedsConfirmation[0].NotEnforced)
 		assert.EqualValues(t, "sandbox.mode", out.NeedsConfirmation[0].NotEnforced[0].Field)
-		body["confirmed_agent_types"] = []string{"opencode"}
+		body["confirmed_agent_types"] = []string{"codex"}
 		w = apitest.PerformAuthRequest(f.router, method, "/api/v1"+path, body, f.admin.APIKey)
 		require.Equal(t, ok, w.Code, "%s %s: %s", method, path, w.Body.String())
 	}
@@ -91,8 +91,8 @@ func TestPolicyPackAPI_ConfirmsWhatAnAgentDoesNotEnforce(t *testing.T) {
 		w := apitest.PerformAuthRequest(f.router, "POST", "/api/v1"+step.path, step.body, f.admin.APIKey)
 		require.Equal(t, http.StatusCreated, w.Code, "assigned nowhere: %s", w.Body.String())
 	}
-	call("PUT", "/policy-assignments", map[string]any{"agent_type": "opencode", "pack_id": "eng"}, http.StatusOK)
-	call("PUT", "/sign-in-clients/opencode/policies", map[string]any{"pack_id": "eng", "pack_version": "1"}, http.StatusOK)
+	call("PUT", "/policy-assignments", map[string]any{"agent_type": "codex", "pack_id": "eng"}, http.StatusOK)
+	call("PUT", "/sign-in-clients/codex/policies", map[string]any{"pack_id": "eng", "pack_version": "1"}, http.StatusOK)
 	call("POST", "/policy-packs/eng/versions", sandbox, http.StatusCreated)
 	call("POST", "/policy-packs/eng/rollback", map[string]any{"version": "1"}, http.StatusOK)
 }

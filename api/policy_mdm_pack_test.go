@@ -85,6 +85,8 @@ func TestPolicyMDMPackAPI(t *testing.T) {
 	assert.Contains(t, post("1", `{"agent_type":"codex","platform":"macos","delivery":"machine"}`, http.StatusInternalServerError).Body.String(), "MDM_SIGNING_CERT_PATH")
 	fake.err = nil
 
+	assert.Contains(t, post("1", `{"agent_type":"opencode","platform":"linux"}`, http.StatusBadRequest).Body.String(), "not offered yet")
+
 	if !config.IsEnterprise() {
 		return // only the Enterprise Edition publishes locked policies
 	}
@@ -92,9 +94,9 @@ func TestPolicyMDMPackAPI(t *testing.T) {
 	require.NoError(t, err)
 	built := len(fake.got)
 	var out PolicyConfirmationResponse
-	require.NoError(t, json.Unmarshal(post("2", `{"agent_type":"opencode","platform":"linux"}`, http.StatusConflict).Body.Bytes(), &out))
+	require.NoError(t, json.Unmarshal(post("2", `{"agent_type":"codex","platform":"linux","delivery":"machine"}`, http.StatusConflict).Body.Bytes(), &out))
 	require.Len(t, out.NeedsConfirmation, 1)
-	assert.Equal(t, "opencode", out.NeedsConfirmation[0].AgentType)
+	assert.Equal(t, "codex", out.NeedsConfirmation[0].AgentType)
 	assert.Len(t, fake.got, built, "nothing was built")
-	post("2", `{"agent_type":"opencode","platform":"linux","confirmed_agent_types":["opencode"]}`, http.StatusOK)
+	post("2", `{"agent_type":"codex","platform":"linux","delivery":"machine","confirmed_agent_types":["codex"]}`, http.StatusOK)
 }

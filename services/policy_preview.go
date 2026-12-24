@@ -23,8 +23,17 @@ var policyEmitters = func() *emit.Registry {
 	return r
 }()
 
-// policyAgentTypes are the agent types that policyEmitters has settings for.
-var policyAgentTypes = policyEmitters.AgentTypes()
+// policyOffered says whether policies are offered for agentType. OpenCode is
+// not offered yet: no policy can be assigned to it, no preview or machine pack
+// shows it, and an assignment that it has needs no confirmation.
+func policyOffered(agentType string) bool { return agentType != models.AgentTypeOpenCode }
+
+func policyNotOffered(agentType string) error {
+	return policyPackInvalid("policies for agent type %q are not offered yet", agentType)
+}
+
+// policyAgentTypes are the agent types that get settings from a policy.
+var policyAgentTypes = slices.DeleteFunc(policyEmitters.AgentTypes(), func(t string) bool { return !policyOffered(t) })
 
 // policyDelivery is how agentType gets the policy that is assigned to it.
 func policyDelivery(agentType string) emit.Delivery {
@@ -123,13 +132,13 @@ var WholeProjectNote = "The pack is assigned to all agent types of a project, bu
 
 // assignedAgentTypes are the agent types that assignments put a policy in
 // force for. One for a whole project stands for those with settings; for the
-// others there is WholeProjectNote.
+// others there is WholeProjectNote. One that is not offered is left out.
 func assignedAgentTypes(assignments []models.AgentPolicyAssignment) []string {
 	var out []string
 	for _, a := range assignments {
 		if a.AgentType == "" {
 			out = append(out, policyAgentTypes...)
-		} else {
+		} else if policyOffered(a.AgentType) {
 			out = append(out, a.AgentType)
 		}
 	}
@@ -286,6 +295,9 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	types = slices.Clone(types)
 	slices.Sort(types)
 	for _, t := range slices.Compact(types) {
+		if !policyOffered(t) {
+			return nil, policyNotOffered(t)
+		}
 		if err := requireRow(s.db, &models.CatalogAgentType{}, t, "agent type %q does not exist"); err != nil {
 			return nil, err
 		}
