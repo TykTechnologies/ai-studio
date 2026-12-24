@@ -58,11 +58,20 @@ func (h *endUserHasher) hash(input string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// What an actor's and a client's input start with. Their ids are numbered on
+// their own: user 5, agent App 5 and client "5" are three end users. No
+// subject's input starts like this, as no issuer holds a NUL.
+const (
+	vendorEndUserActor  = "actor\x00"
+	vendorEndUserClient = "client\x00"
+)
+
 // vendorEndUserInput is what the value is made from: the subject
-// ("iss|id"), else the actor ("iss|id"), else the OAuth client ("|id");
-// empty when the request has none of them (a shared App secret). A subject
-// from an on-behalf-of hint counts only when the Agent may assert it: the
-// value is not the caller's to choose.
+// ("iss|id"), else the actor (vendorEndUserActor and "iss|id"), else the
+// OAuth client (vendorEndUserClient and its id); empty when the request has
+// none of them (a shared App secret). A subject from an on-behalf-of hint
+// counts only when the Agent may assert it: the value is not the caller's to
+// choose.
 func vendorEndUserInput(id *authidentity.Identity) string {
 	if id == nil {
 		return ""
@@ -71,13 +80,13 @@ func vendorEndUserInput(id *authidentity.Identity) string {
 	if id.SubjectFromHint && !id.SubjectAsserted() {
 		subject = nil
 	}
-	for _, p := range []*authidentity.Principal{subject, id.Actor} {
-		if p != nil && p.ID != "" {
-			return p.Issuer + "|" + p.ID
-		}
-	}
-	if id.Client != nil && id.Client.ID != "" {
-		return "|" + id.Client.ID
+	switch {
+	case subject != nil && subject.ID != "":
+		return subject.Issuer + "|" + subject.ID
+	case id.Actor != nil && id.Actor.ID != "":
+		return vendorEndUserActor + id.Actor.Issuer + "|" + id.Actor.ID
+	case id.Client != nil && id.Client.ID != "":
+		return vendorEndUserClient + id.Client.ID
 	}
 	return ""
 }

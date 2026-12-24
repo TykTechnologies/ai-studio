@@ -99,11 +99,11 @@ func TestVendorEndUser_Input(t *testing.T) {
 	actorOnly := &authidentity.Identity{}
 	actorOnly.Actor = &authidentity.Principal{Issuer: "https://idp", ID: "agent-7"}
 	actorOnly.Client = &authidentity.Client{ID: "client-1"}
-	assert.Equal(t, "https://idp|agent-7", vendorEndUserInput(actorOnly), "no subject: the actor")
+	assert.Equal(t, "actor\x00https://idp|agent-7", vendorEndUserInput(actorOnly), "no subject: the actor")
 
 	clientOnly := &authidentity.Identity{}
 	clientOnly.Client = &authidentity.Client{ID: "client-1"}
-	assert.Equal(t, "|client-1", vendorEndUserInput(clientOnly), "no subject or actor: the client")
+	assert.Equal(t, "client\x00client-1", vendorEndUserInput(clientOnly), "no subject or actor: the client")
 
 	appKey := func(kind string) string {
 		return vendorEndUserInput(appKeyIdentity(&models.App{ID: 7, Kind: kind, UserID: 118}, &models.Credential{ID: 1}))
@@ -111,8 +111,28 @@ func TestVendorEndUser_Input(t *testing.T) {
 	uid := uint(118)
 	personal := vendorEndUserInput(appKeyIdentity(&models.App{ID: 8}, &models.Credential{ID: 2, Kind: models.CredentialKindPersonal, UserID: &uid}))
 	assert.Equal(t, personal, appKey(models.AppKindProjectMember), "a member App's key is the same end user as the member's personal key")
-	assert.Equal(t, "|7", appKey(models.AppKindAgent), "an agent's key: the agent")
+	assert.Equal(t, "actor\x00|7", appKey(models.AppKindAgent), "an agent's key: the agent")
 	assert.Empty(t, appKey(models.AppKindApp), "a shared App key has none")
+}
+
+// Users, agent Apps and OAuth clients have ids of their own: the same id is
+// three end users to the vendor. A user's value is the one it always was.
+func TestVendorEndUser_SameIDOfEachKind(t *testing.T) {
+	uid := uint(5)
+	user := appKeyIdentity(&models.App{ID: 8}, &models.Credential{ID: 1, Kind: models.CredentialKindPersonal, UserID: &uid})
+	agent := appKeyIdentity(&models.App{ID: 5, Kind: models.AppKindAgent}, &models.Credential{ID: 2})
+	client := &authidentity.Identity{}
+	client.Client = &authidentity.Client{ID: "5"}
+
+	p := &Proxy{endUser: newEndUserHasher(testEndUserKey)}
+	seen := map[string]string{}
+	for kind, id := range map[string]*authidentity.Identity{"user": user, "agent": agent, "client": client} {
+		v := p.vendorEndUserValue(endUserRequest("/v1/messages", "{}", id))
+		assert.Regexp(t, hex64, v, kind)
+		assert.Empty(t, seen[v], "%s has another kind's value", kind)
+		seen[v] = kind
+	}
+	assert.Equal(t, "user", seen["fdc72dc3df06343317727ed76e4ceaa5fbc50628e0f711e971ec5d0dd9410e2e"], "the user's value has not changed")
 }
 
 func TestVendorEndUser_Body(t *testing.T) {
