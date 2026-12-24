@@ -29,8 +29,9 @@ func (r *pulseRecords) empty() bool {
 
 // ledgerCallsOf reads the context ledger rows of a pulse: none while the ledger
 // is off, and never in Community Edition. A call the ledger does not take is
-// left out; the rest of the pulse is stored.
-func (s *ControlServer) ledgerCallsOf(ctx context.Context, req *pb.AnalyticsPulse) ([]*models.LedgerCallRows, error) {
+// left out; the rest of the pulse is stored. namespace is the one the edge's
+// credential is for.
+func (s *ControlServer) ledgerCallsOf(ctx context.Context, namespace string, req *pb.AnalyticsPulse) ([]*models.LedgerCallRows, error) {
 	if len(req.LedgerCalls) == 0 || !config.IsEnterprise() {
 		return nil, nil
 	}
@@ -42,6 +43,7 @@ func (s *ControlServer) ledgerCallsOf(ctx context.Context, req *pb.AnalyticsPuls
 		return nil, nil
 	}
 	calls := make([]*models.LedgerCallRows, 0, len(req.LedgerCalls))
+	namespace = models.CanonicalNamespace(namespace)
 	var why error
 	for _, p := range req.LedgerCalls {
 		c, err := wire.FromProto(p, req.EdgeId)
@@ -49,6 +51,7 @@ func (s *ControlServer) ledgerCallsOf(ctx context.Context, req *pb.AnalyticsPuls
 			why = err
 			continue
 		}
+		c.Call.EdgeNamespace = &namespace
 		calls = append(calls, c)
 	}
 	if n := len(req.LedgerCalls) - len(calls); n > 0 {

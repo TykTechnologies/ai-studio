@@ -117,15 +117,6 @@ func TestSnapshot_ContextLedger(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, on.Checksum, again.Checksum, "building it again keeps edges in sync")
 
-	// The dictionary stays on the hub.
-	entry := models.LedgerFingerprint{FPVersion: contextledger.FPVersion, KeyID: 1, Fingerprint: bytes.Repeat([]byte{1}, 16), Kind: contextledger.KindOther}
-	require.NoError(t, db.Create(&entry).Error)
-	require.NoError(t, db.Create(&models.LedgerFingerprintCategory{
-		FingerprintID: entry.ID, TaxonomyVersionID: *starter.CurrentVersionID, CategoryID: 1000, Source: contextledger.SourceModel}).Error)
-	again, err = server.getConfigurationSnapshot("default")
-	require.NoError(t, err)
-	assert.Empty(t, again.ContextLedger.KnownFingerprints)
-
 	// Without a published starter taxonomy, and without the taxonomy at all.
 	for _, change := range []func() error{
 		func() error { return db.Model(&starter).Update("current_version_id", nil).Error },
@@ -219,6 +210,48 @@ func TestSnapshot_ContextLedgerClassifier(t *testing.T) {
 	for _, c := range got.Categories {
 		assert.True(t, c.ParentId == 0 || ids[c.ParentId], c.Key)
 	}
+
+	// Its earlier answers go out with it, to the edges of the namespace they are
+	// from, and change nothing that makes edges pending.
+	assert.Empty(t, with.ContextLedger.KnownFingerprints)
+	for i, of := range []struct {
+		namespace string
+		llm       uint
+	}{{"default", classifier.ID}, {"other", classifier.ID}, {"default", classifier.ID}, {"default", lower.ID}} {
+		entry := models.LedgerFingerprint{Namespace: of.namespace, FPVersion: contextledger.FPVersion, KeyID: 1, Fingerprint: bytes.Repeat([]byte{byte(i)}, 16), Kind: contextledger.KindToolDef}
+		require.NoError(t, db.Create(&entry).Error)
+		require.NoError(t, db.Create(&models.LedgerFingerprintCategory{FingerprintID: entry.ID, TaxonomyVersionID: uint(with.ContextLedger.TaxonomyVersionId),
+			CategoryID: contextledger.CategoryID(1000 + i), Source: contextledger.SourceModel, ClassifierLLMID: &of.llm}).Error)
+	}
+	for namespace, want := range map[string][]uint32{"": {1000, 1002}, "default": {1000, 1002}, "other": {1001}, "third": nil} {
+		out, err := server.getConfigurationSnapshot(namespace)
+		require.NoError(t, err)
+		var got []uint32
+		for _, k := range out.ContextLedger.KnownFingerprints {
+			assert.Equal(t, bytes.Repeat([]byte{byte(k.CategoryId - 1000)}, 16), k.Fingerprint)
+			got = append(got, k.CategoryId)
+		}
+		assert.Equal(t, want, got, namespace)
+	}
+	require.Equal(t, with.Checksum, snapshot().Checksum)
+	summed, err := server.checksummedSnapshot("default")
+	require.NoError(t, err)
+	assert.Equal(t, with.Checksum, summed.Checksum)
+	assert.Empty(t, summed.ContextLedger.KnownFingerprints, "not read for the checksum")
+
+	// When they can't be read, the rest goes out.
+	const table = "ledger_fingerprint_categories"
+	require.NoError(t, db.Migrator().RenameTable(table, "gone"))
+	unread := snapshot()
+	assert.NotNil(t, unread.ContextLedger.Classifier)
+	assert.Empty(t, unread.ContextLedger.KnownFingerprints)
+	assert.Equal(t, with.Checksum, unread.Checksum)
+	require.NoError(t, db.Migrator().RenameTable("gone", table))
+	require.Len(t, snapshot().ContextLedger.KnownFingerprints, 2)
+
+	set("classifier_llm_id", nil)
+	assert.Empty(t, snapshot().ContextLedger.KnownFingerprints)
+	set("classifier_llm_id", classifier.ID)
 
 	set("classifier_sample", 0.5)
 	assert.NotEqual(t, with.Checksum, snapshot().Checksum, "so does another share")

@@ -78,8 +78,7 @@ func applyContextLedger() {
 		ledgerClassifier.SetConfig(ledgerClassifierConfig(appliedContextLedger))
 	}
 	if r := capture.Installed(); r != nil {
-		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()),
-			knownCategories(appliedContextLedger.GetKnownFingerprints()))
+		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()))
 	}
 }
 

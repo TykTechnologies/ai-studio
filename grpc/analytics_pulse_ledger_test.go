@@ -140,6 +140,31 @@ func TestSendAnalyticsPulse_ContextLedger_Postgres(t *testing.T) {
 	})
 }
 
+// A call counts for the dictionary of the edge's namespace, also one of a global
+// App to a global LLM.
+func TestSendAnalyticsPulse_ContextLedgerNamespace_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the ledger is Enterprise only")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		hub, _ := ledgerReplicas(t, e, db)
+		for i, namespace := range []string{models.DefaultNamespace, "test"} {
+			p := &pb.AnalyticsPulse{EdgeId: "edge-" + namespace, EdgeNamespace: namespace, BootId: "boot-1", SequenceNumber: uint64(i + 1),
+				LedgerCalls: []*pb.LedgerCallProto{wireCall(namespace, time.Now().UTC().Truncate(time.Microsecond), 1)}}
+			_, err := hub.SendAnalyticsPulse(requestCtx(namespace), p)
+			require.NoError(t, err)
+			var row models.LedgerCall
+			require.NoError(t, db.Take(&row, "request_id = ?", namespace).Error)
+			var global int64
+			require.NoError(t, db.Raw(`SELECT (SELECT COUNT(*) FROM apps WHERE id = ? AND namespace = '') + (SELECT COUNT(*) FROM llms WHERE id = ? AND namespace = '')`,
+				row.AppID, row.LLMID).Scan(&global).Error)
+			require.EqualValues(t, 2, global)
+			require.NotNil(t, row.EdgeNamespace)
+			assert.Equal(t, namespace, *row.EdgeNamespace)
+		}
+	})
+}
+
 // A block keeps its decision model when that is global or in the edge's
 // namespace. Otherwise the model is cleared, and the call is stored.
 func TestSendAnalyticsPulse_ContextLedgerDecisionModel_Postgres(t *testing.T) {

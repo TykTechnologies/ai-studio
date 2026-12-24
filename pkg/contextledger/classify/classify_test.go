@@ -242,7 +242,7 @@ func TestNeverAsked(t *testing.T) {
 			block(contextledger.KindClientMeta, contextledger.RoleSystem, contextledger.CategoryUserInput, "metadata"),
 			block(contextledger.KindOther, contextledger.RoleUser, contextledger.CategoryAttachment, "an image"),
 			block(contextledger.KindText, contextledger.RoleSystem, contextledger.CategorySystemPrompt, "nothing added below"),
-			with(said("known to the hub"), func(b *capture.Block) { b.Source = contextledger.SourceCache }),
+			with(said("placed already"), func(b *capture.Block) { b.Source = contextledger.SourceCache }),
 		}
 		var want []row
 		for _, b := range blocks {
@@ -250,6 +250,43 @@ func TestNeverAsked(t *testing.T) {
 		}
 		assert.Equal(t, want, h.rows(t, blocks...))
 		assert.Zero(t, h.calls.Load())
+	})
+}
+
+// What the hub knows of a block is not asked again, also of a call that the
+// classifier may not read, unless it is no choice for that block.
+func TestKnownToTheHub(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := start(t, always("specs"))
+		cfg := config()
+		known := func(b capture.Block, category contextledger.CategoryID) {
+			cfg.Known[contextledger.Hash(b.Fingerprint)] = category
+		}
+		cfg.Known, cfg.Sample = map[contextledger.Hash]contextledger.CategoryID{}, 0.000001
+		known(said("a"), ticket)
+		known(said("the rule's"), contextledger.CategoryUserInput)
+		known(open("b"), contextledger.CategoryToolResult)
+		known(said("no choice"), contextledger.CategoryToolResult)
+		known(open("not in the taxonomy"), 1500)
+		h.SetConfig(cfg)
+		blocks := []capture.Block{said("a"), said("the rule's"), open("b"), said("no choice"), open("not in the taxonomy")}
+		want := []row{{ticket, contextledger.SourceCache, 0}, userInput, {contextledger.CategoryToolResult, contextledger.SourceCache, 0}, userInput, notAttempted}
+		assert.Equal(t, want, h.rows(t, blocks...))
+		id := h.takeFrom(2, blocks[:3]...)
+		synctest.Wait()
+		assert.Equal(t, want[:3], h.out.get(id))
+		assert.Zero(t, h.calls.Load())
+
+		// What this edge was told itself counts first, and stays when the hub's
+		// pairs change.
+		all := config()
+		h.SetConfig(all)
+		require.Equal(t, row{specs, contextledger.SourceModel, 5}, h.rows(t, said("a"))[0])
+		all = config()
+		all.Known = cfg.Known
+		h.SetConfig(all)
+		assert.Equal(t, row{specs, contextledger.SourceCache, 0}, h.rows(t, said("a"))[0])
+		assert.EqualValues(t, 1, h.calls.Load())
 	})
 }
 
@@ -504,6 +541,16 @@ func TestSetConfig(t *testing.T) {
 			assert.Equal(t, unclassified, h.rows(t, open("b")), "as without a classifier")
 		}
 		assert.EqualValues(t, 4, h.calls.Load())
+
+		// Another taxonomy version starts over, with the same categories too.
+		h.SetConfig(config())
+		h.rows(t, open("a"))
+		h.SetConfig(other)
+		next := &capture.Entry{Call: models.LedgerCall{RequestID: "next", LLMID: 1, TaxonomyVersionID: version + 1}, Blocks: []capture.Block{open("a")}}
+		require.True(t, h.Take(next))
+		synctest.Wait()
+		assert.Equal(t, []row{{contextledger.CategoryToolResult, contextledger.SourceModel, 5}}, h.out.get("next"))
+		assert.EqualValues(t, 6, h.calls.Load())
 	})
 }
 
