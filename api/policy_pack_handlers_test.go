@@ -302,7 +302,7 @@ func TestPolicyPackAPI_ReportsTheConfirmation(t *testing.T) {
 	r.POST("/policy-packs/:id/rollback", f.api.rollbackPolicyPack)
 	r.PUT("/policy-assignments", f.api.assignPolicyPack)
 	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
-	const confirmed = `"confirmed_agent_types":["codex","opencode"]`
+	const confirmed = `"confirmed_agent_types":["codex","generic"]`
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
@@ -319,7 +319,7 @@ func TestPolicyPackAPI_ReportsTheConfirmation(t *testing.T) {
 		require.Equal(t, tc.status, w.Code, "%s %s: %s", tc.path, tc.body, w.Body.String())
 		require.Equal(t, tc.status < 400, reported, "%s %s", tc.path, tc.body)
 		if reported {
-			assert.Equal(t, []string{"codex", "opencode"}, change.Confirmed, tc.path)
+			assert.Equal(t, []string{"codex", "generic"}, change.Confirmed, tc.path)
 		}
 	}
 }
@@ -341,7 +341,7 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 
 	var p services.PolicyPreview
 	call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft}, http.StatusOK, &p)
-	require.Len(t, p.Agents, 3)
+	require.Len(t, p.Agents, 2)
 	assert.Equal(t, models.AgentTypeClaudeCode, p.Agents[0].AgentType)
 	assert.NotEmpty(t, p.Agents[0].Files)
 	assert.NotEmpty(t, p.Agents[0].Changes)
@@ -349,6 +349,8 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Contains(t, body, `"needs_confirmation":false`)
 	assert.Contains(t, body, `"not_enforced":[]`, "never null")
 	call("POST", "/policy-packs/eng/preview", map[string]any{}, http.StatusBadRequest, nil)
+	body = call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft, "agent_types": []string{"opencode"}}, http.StatusBadRequest, nil)
+	assert.Contains(t, body, "not offered yet")
 	call("POST", "/policy-packs/eng/preview", policyDoc(`{"schema_version":1,"permissions":{"deny":["nope"]}}`), http.StatusBadRequest, nil)
 	call("POST", "/policy-packs/nope/preview", map[string]any{"policy": draft}, http.StatusNotFound, nil)
 
@@ -356,10 +358,11 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	var v PolicyPackVersionResponse
 	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
 	assert.Empty(t, v.Agents)
-	call("PUT", "/policy-assignments", map[string]any{"agent_type": "opencode", "pack_id": "eng"}, http.StatusOK, nil)
+	assert.Contains(t, call("PUT", "/policy-assignments", map[string]any{"agent_type": "opencode", "pack_id": "eng"}, http.StatusBadRequest, nil), "not offered yet")
+	call("PUT", "/policy-assignments", map[string]any{"agent_type": "claude_code", "pack_id": "eng"}, http.StatusOK, nil)
 	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"sandbox":{"mode":"workspace_write"}}`), http.StatusCreated, &v)
 	require.Len(t, v.Agents, 1)
-	assert.Equal(t, "opencode", v.Agents[0].AgentType)
+	assert.Equal(t, "claude_code", v.Agents[0].AgentType)
 	assert.NotEmpty(t, v.Agents[0].Warnings)
 	assert.False(t, v.Agents[0].NeedsConfirmation, "a default")
 	assert.Empty(t, v.Note)
@@ -371,6 +374,6 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Contains(t, body, `"note":"The pack is assigned to all agent types of a project`)
 	assert.Contains(t, body, `"pack_id":"eng"`)
 	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
-	assert.Len(t, v.Agents, 3)
+	assert.Len(t, v.Agents, 2)
 	assert.Equal(t, services.WholeProjectNote, v.Note)
 }

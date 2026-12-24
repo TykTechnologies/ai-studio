@@ -81,6 +81,9 @@ func TestPolicyMDMPack(t *testing.T) {
 		_, err = build(bad)
 		require.ErrorAs(t, err, &input, "%+v", bad)
 	}
+	_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux})
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "not offered yet")
 	assert.Len(t, b.got, 4, "nothing was built")
 }
 
@@ -97,23 +100,23 @@ func TestPolicyMDMPack_Confirmation(t *testing.T) {
 	b := &packBuilder{}
 	build := func(confirmed ...string) error {
 		_, err := s.MDMPack(b, "eng", PolicyMDMPackInput{
-			Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux,
+			Version: "1", AgentType: models.AgentTypeCodex, Delivery: emit.Machine, Platform: mdmpack.Linux,
 			StudioURL: exampleStudio, SignInURL: exampleSignIn, Confirmed: confirmed,
 		})
 		return err
 	}
-	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build()))
-	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build(models.AgentTypeCodex)))
+	assert.Equal(t, []string{models.AgentTypeCodex}, needed(t, build()))
+	assert.Equal(t, []string{models.AgentTypeCodex}, needed(t, build(models.AgentTypeClaudeCode)))
 	assert.Empty(t, b.got)
-	require.NoError(t, build(models.AgentTypeOpenCode))
+	require.NoError(t, build(models.AgentTypeCodex))
 	assert.Len(t, b.got, 1)
 
 	// An assignment to all agent types of a project changes nothing here.
 	_, err = s.Assign("", &project.ID, "eng", policyAgentTypes...)
 	require.NoError(t, err)
-	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build()))
+	assert.Equal(t, []string{models.AgentTypeCodex}, needed(t, build()))
 	assert.Len(t, b.got, 1)
-	require.NoError(t, build(models.AgentTypeOpenCode))
+	require.NoError(t, build(models.AgentTypeCodex))
 	assert.Len(t, b.got, 2)
 	generic := PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeGeneric, Platform: mdmpack.Linux, StudioURL: exampleStudio, SignInURL: exampleSignIn}
 	var input *PolicyPackInputError
