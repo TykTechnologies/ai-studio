@@ -105,6 +105,30 @@ func TestAgentSubjectAssertion_Admin(t *testing.T) {
 	last()
 }
 
+// A full administrator may set it on a project's member agent too, and that
+// is recorded as any other change is.
+func TestAgentSubjectAssertion_MemberAgent(t *testing.T) {
+	api, do := agentGateAPI(t, false)
+	path, stored := storedAgent(t, api, do(http.MethodPost, "/api/v1/apps", nil))
+	p := models.Project{Name: "A", BudgetCode: "PROJ-A"}
+	require.NoError(t, api.service.DB.Create(&p).Error)
+	require.NoError(t, api.service.DB.Exec("UPDATE apps SET managed_by_project = ?, owner_type = ?, project_id = ? WHERE id = ?",
+		true, models.AppOwnerProject, p.ID, stored().ID).Error)
+	trail := &auditSpy{}
+	api.service.SetAuditService(trail)
+
+	w := do(http.MethodPatch, path, map[string]any{"may_assert_subject": true, "assert_subject_pattern": "*@acme.com"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.True(t, stored().ManagedByProject)
+	assert.True(t, stored().MayAssertSubject)
+	require.Len(t, trail.recs, 1)
+	rec := trail.recs[0]
+	assert.Equal(t, "Agent subject assertion changed", rec.Action)
+	assert.Equal(t, uintStr(stored().ID), rec.ResourceID)
+	assert.Equal(t, "owner@tyk.io", rec.UserEmail)
+	assert.JSONEq(t, `{"may_assert_subject":{"old":false,"new":true},"assert_subject_pattern":{"old":"","new":"*@acme.com"}}`, string(rec.Diff))
+}
+
 // An agent's owner cannot set it: not through the admin API, not when they
 // may write the App (a role with apps:write), and not through the portal.
 func TestAgentSubjectAssertion_NotTheOwner(t *testing.T) {
