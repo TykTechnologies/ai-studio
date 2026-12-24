@@ -216,7 +216,8 @@ func TestTokenUserLinksNotForUnlicensedNamespaces(t *testing.T) {
 	e, err = server.namespaceTokenState("team-b")
 	require.NoError(t, err)
 	assert.Empty(t, e.links)
-	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.userLinksHash("team-b"))
+	assert.Zero(t, e.linksReadAt, "so an edge uses the empty list, whatever it was answered")
+	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.heartbeatTokenState("team-b").linkHash)
 	assert.Empty(t, e.agentApps)
 	assert.Equal(t, tokenbinding.AgentStatusHash(nil), e.agentAppsHash, "the hash of the list sent, not the withheld one")
 

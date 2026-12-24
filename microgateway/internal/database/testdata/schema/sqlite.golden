@@ -629,9 +629,11 @@ TABLE token_user_links
   column `has_member_app` numeric NOT NULL DEFAULT false
   column `entitlements` text NOT NULL DEFAULT ""
   column `entitlements_set` numeric NOT NULL DEFAULT false
+  column `groups` text NOT NULL DEFAULT ""
   column `disabled` numeric NOT NULL DEFAULT false
   constraint PRIMARY KEY (`issuer_id`,`subject`)
   autoindex origin=pk unique=1 (issuer_id, subject)
+  index CREATE INDEX `idx_token_user_links_user_id` ON `token_user_links`(`user_id`)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer

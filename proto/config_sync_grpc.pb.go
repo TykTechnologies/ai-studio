@@ -31,6 +31,7 @@ const (
 	ConfigurationSyncService_SyncCredentials_FullMethodName        = "/microgateway.ConfigurationSyncService/SyncCredentials"
 	ConfigurationSyncService_ProvisionTokenClient_FullMethodName   = "/microgateway.ConfigurationSyncService/ProvisionTokenClient"
 	ConfigurationSyncService_ValidateAccessToken_FullMethodName    = "/microgateway.ConfigurationSyncService/ValidateAccessToken"
+	ConfigurationSyncService_SyncTokenUser_FullMethodName          = "/microgateway.ConfigurationSyncService/SyncTokenUser"
 )
 
 // ConfigurationSyncServiceClient is the client API for ConfigurationSyncService service.
@@ -75,6 +76,14 @@ type ConfigurationSyncServiceClient interface {
 	// edge sends the token's SHA-256, never the token. An older control plane
 	// answers Unimplemented.
 	ValidateAccessToken(ctx context.Context, in *AccessTokenValidationRequest, opts ...grpc.CallOption) (*AccessTokenValidationResponse, error)
+	// SyncTokenUser gives a linked user the groups of a token whose groups
+	// claim differs from the groups the user was last given (TAS-84 znqr.312),
+	// and answers with the user's links, which carry the entitlements that
+	// follow. The edge waits for it before it serves the token. The control
+	// plane validates the token itself. An error means that it could not
+	// decide: the edge answers a retryable 503. An older control plane answers
+	// Unimplemented, and the user's groups stay as they are.
+	SyncTokenUser(ctx context.Context, in *SyncTokenUserRequest, opts ...grpc.CallOption) (*SyncTokenUserResponse, error)
 }
 
 type configurationSyncServiceClient struct {
@@ -207,6 +216,16 @@ func (c *configurationSyncServiceClient) ValidateAccessToken(ctx context.Context
 	return out, nil
 }
 
+func (c *configurationSyncServiceClient) SyncTokenUser(ctx context.Context, in *SyncTokenUserRequest, opts ...grpc.CallOption) (*SyncTokenUserResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncTokenUserResponse)
+	err := c.cc.Invoke(ctx, ConfigurationSyncService_SyncTokenUser_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ConfigurationSyncServiceServer is the server API for ConfigurationSyncService service.
 // All implementations must embed UnimplementedConfigurationSyncServiceServer
 // for forward compatibility.
@@ -249,6 +268,14 @@ type ConfigurationSyncServiceServer interface {
 	// edge sends the token's SHA-256, never the token. An older control plane
 	// answers Unimplemented.
 	ValidateAccessToken(context.Context, *AccessTokenValidationRequest) (*AccessTokenValidationResponse, error)
+	// SyncTokenUser gives a linked user the groups of a token whose groups
+	// claim differs from the groups the user was last given (TAS-84 znqr.312),
+	// and answers with the user's links, which carry the entitlements that
+	// follow. The edge waits for it before it serves the token. The control
+	// plane validates the token itself. An error means that it could not
+	// decide: the edge answers a retryable 503. An older control plane answers
+	// Unimplemented, and the user's groups stay as they are.
+	SyncTokenUser(context.Context, *SyncTokenUserRequest) (*SyncTokenUserResponse, error)
 	mustEmbedUnimplementedConfigurationSyncServiceServer()
 }
 
@@ -291,6 +318,9 @@ func (UnimplementedConfigurationSyncServiceServer) ProvisionTokenClient(context.
 }
 func (UnimplementedConfigurationSyncServiceServer) ValidateAccessToken(context.Context, *AccessTokenValidationRequest) (*AccessTokenValidationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ValidateAccessToken not implemented")
+}
+func (UnimplementedConfigurationSyncServiceServer) SyncTokenUser(context.Context, *SyncTokenUserRequest) (*SyncTokenUserResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SyncTokenUser not implemented")
 }
 func (UnimplementedConfigurationSyncServiceServer) mustEmbedUnimplementedConfigurationSyncServiceServer() {
 }
@@ -494,6 +524,24 @@ func _ConfigurationSyncService_ValidateAccessToken_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ConfigurationSyncService_SyncTokenUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncTokenUserRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigurationSyncServiceServer).SyncTokenUser(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigurationSyncService_SyncTokenUser_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigurationSyncServiceServer).SyncTokenUser(ctx, req.(*SyncTokenUserRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ConfigurationSyncService_ServiceDesc is the grpc.ServiceDesc for ConfigurationSyncService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -536,6 +584,10 @@ var ConfigurationSyncService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ValidateAccessToken",
 			Handler:    _ConfigurationSyncService_ValidateAccessToken_Handler,
+		},
+		{
+			MethodName: "SyncTokenUser",
+			Handler:    _ConfigurationSyncService_SyncTokenUser_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

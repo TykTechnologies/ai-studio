@@ -50814,7 +50814,7 @@
                     }
                 },
                 "groups_claim": {
-                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
+                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups; UserTokenGroups\nkeeps an older token from undoing a newer one): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
                     "type": "string"
                 },
                 "id": {

@@ -110,6 +110,10 @@ func TestEdgeNamespaceIsolation_EveryRPC_Postgres(t *testing.T) {
 				_, err := client.ProvisionTokenClient(ctx, &pb.ProvisionTokenClientRequest{IssuerId: 1, ClientId: "c", EdgeId: edgeID, EdgeNamespace: ns})
 				return err
 			},
+			"SyncTokenUser": func(ctx context.Context, edgeID, ns string) error {
+				_, err := client.SyncTokenUser(ctx, &pb.SyncTokenUserRequest{IssuerId: 1, Token: "t", EdgeId: edgeID, EdgeNamespace: ns})
+				return err
+			},
 			"SyncCredentials": func(ctx context.Context, edgeID, ns string) error {
 				stream, err := client.SyncCredentials(ctx, &pb.CredentialSyncRequest{EdgeId: edgeID, EdgeNamespace: ns, HashVersion: "v1"})
 				if err != nil {

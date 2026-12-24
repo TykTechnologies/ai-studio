@@ -154,7 +154,7 @@ func (a *TokenAuthenticator) AuthenticateCertificateAndToken(ctx context.Context
 	} else if named != agent {
 		return nil, mismatch("the SPIFFE ID is also bound to another agent under the token's issuer")
 	}
-	return a.bound(&acting, appID, client.user, credential)
+	return a.boundWithActor(ctx, &acting, res, appID, client.user, credential)
 }
 
 // authenticateWorkload resolves an SVID's agent App.

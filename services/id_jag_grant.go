@@ -108,15 +108,21 @@ func (s *Service) IssueIDJAGToken(ctx context.Context, tokens *OAuthTokenService
 	if err := s.DB.First(&issuer, a.IssuerID).Error; err != nil {
 		return nil, nil, fmt.Errorf("token issuer %d of a validated ID-JAG: %w", a.IssuerID, err)
 	}
+	groups := ta.GroupsOf(&ta.Result{Claims: a.Claims, Identity: a.Identity}, issuer.GroupsClaim)
 	resolved, err := s.ResolveTokenUser(ctx, TokenUserRequest{
 		IssuerID: issuer.ID,
 		Subject:  a.Identity.Subject.ID,
 		Email:    ta.ClaimText(a.Claims, firstNonEmpty(issuer.EmailClaim, models.DefaultTokenEmailClaim)),
 		Name:     ta.ClaimText(a.Claims, firstNonEmpty(issuer.NameClaim, models.DefaultTokenNameClaim)),
-		Groups:   ta.ClaimTexts(a.Claims, issuer.GroupsClaim),
+		Groups:   groups.Values, KeepGroups: groups.Keep, IssuedAt: groups.IssuedAt,
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if resolved.Status == TokenUserTokenRefused {
+		return nil, &IDJAGRefusal{Status: 400, Code: "invalid_grant",
+			Description: "The assertion has no valid iat claim.",
+			Reason:      resolved.Reason}, nil
 	}
 	if resolved.Status != TokenUserResolved {
 		return nil, &IDJAGRefusal{Status: 400, Code: "invalid_grant",
