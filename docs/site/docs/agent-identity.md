@@ -102,7 +102,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 | `entra_agent` | A Microsoft Entra agent identity's object ID | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
 
-An agent's own key works without a `key` binding: a request made with it is always that agent's.
+An agent's own key works without a `key` binding: a request made with it is always that agent's. The agent is the verified actor, and no user is named.
 
 For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). A `cimd` binding names an MCP client by its [client metadata URL](./mcp-oauth.md#client-metadata-urls). It says which agent the client is. It does not give the client access: the user still approves an App on the consent page.
 
@@ -135,7 +135,7 @@ Every authenticated request gets one level, from weakest to strongest:
 | `delegated` | A token that proves both a person and the client or agent acting for them. |
 | `attested` | A workload identity: a [SPIFFE SVID](./workload-identity.md). |
 
-A personal key names its owner as a verified subject, but its level is still `key`.
+A personal key names its owner as a verified subject, and a project member's key names the member, so both meet a `require_subject` of `verified`. Their level is still `key`. Any other App's key names no user.
 
 ## Identity requirements (Enterprise)
 
@@ -270,7 +270,7 @@ The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.ide
 
 OpenAI and Anthropic accept an end-user ID so that they can act on one abusive user instead of your whole account. Turn on **Send a hashed end-user ID to the vendor** on the LLM (`vendor_end_user_id` in the API). It is off by default.
 
-The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with a shared App key. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
 
 ## See also
 

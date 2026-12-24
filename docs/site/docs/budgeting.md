@@ -171,13 +171,14 @@ On the **Identity budgets** page, an administrator can limit what one signed-in 
 | A registered agent with its own key, through a hub-managed Microgateway | Does not count: the key names no user | Counts |
 | A token from your identity provider, through a hub-managed Microgateway | Counts if it belongs to an AI Studio user, also when an agent acts for them | Counts if its client or agent is a registered agent |
 | A coding agent with a personal key | Counts for the key's owner | Does not count |
-| A coding agent with the key of a project, or of an App that is not an agent | Does not count | Does not count |
-| Through AI Studio's own gateway | Counts with a personal key, but is not refused | Does not count |
+| A coding agent with a project member's key | Counts for that member | Does not count |
+| A coding agent with the key of another App that is not an agent | Does not count | Does not count |
+| Through AI Studio's own gateway | Counts with a personal key or a project member's key, but is not refused | Does not count |
 | Chat in AI Studio | Does not count | Does not count |
 
 A request that does not count is not refused by that budget either.
 
-**To limit a coding agent that uses such a key,** set the budget of its App. A personal key and a project key spend their owner's [allocation in the project](#project-budgets-enterprise).
+**To limit a coding agent that uses such a key,** set the budget of its App. A personal key and a project key spend their owner's [allocation in the project](#project-budgets-enterprise), and count towards that user's own budget too. A Microgateway's refusal says which one is spent: `user monthly budget exceeded` (or weekly, or daily) for the user's budget, `project allocation exceeded` for the allocation.
 
 As with other budgets, requests that run at the same time can pass the limit, and what other gateways spend counts only after the next [budget pulse](#distributed-budget-control-multi-gateway). Microgateways from before AI Studio 2.4 don't enforce these budgets. The page warns when one is connected. There are no alerts at 80% and 100%. If the spend of a period is in more than one currency, it cannot be compared with the budget, and requests are refused until the next period.
 

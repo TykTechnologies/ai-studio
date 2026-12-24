@@ -222,7 +222,7 @@ What to know before you start:
 | One person in a project | Their allocation | AI Studio's gateway and Microgateways |
 | A team, over all its projects and coding agents | A [team budget](./budgeting.md#team-budgets-enterprise) that blocks requests | AI Studio's gateway and Microgateways |
 | A coding agent over all projects, if people sign in from it | An [identity budget](#identity-budgets) for the agent type | Hub-managed Microgateways |
-| One person over all projects, if they sign in or use a personal key | An [identity budget](#identity-budgets) for the user | Hub-managed Microgateways |
+| One person over all projects, if they sign in or use a personal key or project key | An [identity budget](#identity-budgets) for the user | Hub-managed Microgateways |
 
 You can combine them. They don't know of each other: the first one that is used up refuses the call.
 
@@ -239,8 +239,9 @@ You set these on the **Identity budgets** page (Enterprise). They count only ide
 | From a coding agent [signed in](./coding-agent-sign-in.md) to AI Studio | Counts | Counts |
 | From a [registered agent](./agent-identity.md#agents) with that agent type, through a Microgateway | Counts | Only if it acts for a verified user |
 | From a coding agent with a [personal key](./projects-members.md#personal-key) | **Doesn't count** | Counts for the key's owner |
-| From a coding agent with a person's App key or project key | **Doesn't count** | **Doesn't count** |
-| Through AI Studio's own gateway | **Doesn't count** | Counts if the user is verified, for example by a personal key, but is never refused |
+| From a coding agent with a project key | **Doesn't count** | Counts for the project member |
+| From a coding agent with the key of another App that is not an agent | **Doesn't count** | **Doesn't count** |
+| Through AI Studio's own gateway | **Doesn't count** | Counts if the user is verified, for example by a personal key or a project key, but is never refused |
 | Chat in AI Studio | Doesn't count | Doesn't count |
 
 A call that doesn't count is not refused either. With a person's key, AI Studio only recognizes the coding agent by its headers, and that is not enough for a budget.
