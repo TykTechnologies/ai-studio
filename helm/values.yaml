@@ -385,6 +385,14 @@ extraEnv:
   # - name: EXTRA_VAR
   #   value: "extra-value"
 
+# An emptyDir at /tmp for the temporary files of AI Studio. It is left out when
+# extraVolumeMounts has a mount at /tmp.
+# Kubernetes evicts a pod that writes more than sizeLimit, such as 2Gi; empty is
+# no limit.
+tmp:
+  enabled: true
+  sizeLimit: ""
+
 # Extra volumes and volume mounts
 extraVolumes: []
 extraVolumeMounts: []
