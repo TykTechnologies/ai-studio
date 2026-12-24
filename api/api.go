@@ -1234,6 +1234,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
 	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
 	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.PUT("/taxonomies/:id", authz.FullAdmin, a.updateTaxonomy)
 	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
 	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
 	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
