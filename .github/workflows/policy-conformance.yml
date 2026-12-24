@@ -1,0 +1,85 @@
+name: Coding Agent Policies
+
+# make test-policy-conformance: the current releases of Claude Code and Codex
+# get a policy from an Enterprise Studio and obey it (TAS-102;
+# tests/signinconformance/doc.go). The model vendor is a mock. The job summary
+# has the versions and the results.
+#
+# It installs the newest npm releases of the agents, unpinned, so nothing of
+# value may be within their reach. They are installed (docker build) and run
+# only in containers. Those get neither the license nor the checkout, and their
+# network has no internet access. The checkout keeps no token.
+#
+# Nothing requires this workflow. It fails when a new release of an agent, or a
+# change of ours, breaks the policies.
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      claude_version:
+        description: Claude Code version (default is the current release)
+        type: string
+      codex_version:
+        description: Codex version (default is the current release)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOPRIVATE: github.com/TykTechnologies/ai-studio-enterprise
+
+jobs:
+  policies:
+    name: Policies of Claude Code and Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          token: ${{ secrets.CI_SUBMODULE_PAT }}
+          persist-credentials: false
+
+      # persist-credentials: false is all it takes; this fails if a later
+      # version of the action or a change here leaves the token behind.
+      - name: Check that the checkout kept no token
+        run: |
+          for dir in . enterprise; do
+            if git -C "$dir" config --includes --name-only --get-regexp '^http\..*extraheader$|^includeif\.|^credential\.|^url\..*insteadof$'; then
+              echo "::error::$dir has git credentials after the checkout"
+              exit 1
+            fi
+          done
+          if compgen -G "$RUNNER_TEMP/git-credentials-*" >/dev/null; then
+            echo "::error::A git credentials file is left after the checkout"
+            exit 1
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux
+
+      - name: Run the conformance test
+        env:
+          # The test hands it to Studio and the Microgateway only.
+          TYK_AI_LICENSE: ${{ secrets.TYK_AI_LICENSE_V2 }}
+          SIGNIN_CLAUDE_VERSION: ${{ inputs.claude_version }}
+          SIGNIN_CODEX_VERSION: ${{ inputs.codex_version }}
+          SIGNIN_REPORT: ${{ runner.temp }}/policies.md
+        run: make test-policy-conformance
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/policies.md" >> "$GITHUB_STEP_SUMMARY" || echo "The test did not start; see the log." >> "$GITHUB_STEP_SUMMARY"
