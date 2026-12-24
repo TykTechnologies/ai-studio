@@ -256,6 +256,7 @@ func TestBudgetSpend_OneRowCounts(t *testing.T) {
 	}{
 		"two time zones":             {mid, budgetPeriodConfig{}, []database.BudgetSpend{row(mid, nil, 0, 0.9), row(mid, nil, -8, 0.2)}, 0.9},
 		"two time zones, the other":  {mid, budgetPeriodConfig{}, []database.BudgetSpend{row(mid, nil, 0, 0.2), row(mid, nil, -8, 0.9)}, 0.9},
+		"the zones furthest apart":   {mid, budgetPeriodConfig{}, []database.BudgetSpend{row(mid, nil, 14, 0.9), row(mid, nil, -12, 0.2)}, 0.9},
 		"last month, open elsewhere": {firstHour, budgetPeriodConfig{}, []database.BudgetSpend{row(firstHour, nil, 0, 0.2), row(firstHour, nil, -8, 0.9)}, 0.2},
 		"a reset in the month":       {mid, budgetPeriodConfig{start: &reset}, []database.BudgetSpend{row(mid, nil, 0, 0.9), row(mid, &reset, 0, 0.2)}, 0.2},
 		"the reset taken back":       {mid, budgetPeriodConfig{}, []database.BudgetSpend{row(mid, nil, 0, 0.9), row(mid, &reset, 0, 0.2)}, 0.9},
@@ -289,26 +290,47 @@ func TestBudgetSpend_RecalculationTimes(t *testing.T) {
 			{at.Add(time.Microsecond), 0.9},
 			{time.Now().UTC().Add(time.Hour), 0.3},
 			{time.Time{}.Add(time.Second), 0.3},
+			// An ordinary figure never replaces a higher one.
+			{at, 0.9},
+			{time.Now().UTC().Add(time.Hour), 0.9},
 		} {
 			key := strconv.Itoa(i)
-			old, r := newSpendRow(budgetSpendLLM, key, start, end, 0.9, time.Time{}), newSpendRow(budgetSpendLLM, key, start, end, 0.3, at)
+			recalculated := at
+			if i >= 5 {
+				recalculated = time.Time{}
+			}
+			old, r := newSpendRow(budgetSpendLLM, key, start, end, 0.9, time.Time{}), newSpendRow(budgetSpendLLM, key, start, end, 0.3, recalculated)
 			old.UpdatedAt = tc.stored
 			for _, w := range []spendRow{old, r} {
 				require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return writeSpend(tx, []spendRow{w}) }))
 			}
 			var got database.BudgetSpend
 			require.NoError(t, db.Where("spend_key = ?", key).First(&got).Error)
-			assert.InDelta(t, tc.want, got.Spent, 1e-9, "stored at %s, recalculated at %s", tc.stored, at)
+			assert.InDelta(t, tc.want, got.Spent, 1e-9, "stored at %s, recalculated at %s", tc.stored, recalculated)
 		}
 	})
+}
+
+// A refused figure that is put back does not undo the mark of a recalculation
+// that came meanwhile.
+func TestSpendMarks_NewerRecalculationStays(t *testing.T) {
+	at := time.Now()
+	newer := spendMark{at, 20, 30}
+	m := spendMarks[uint]{}
+	m.addFigure(5, at, 20, 30)
+	m.addFigure(5, at.Add(-time.Second), 10, 20)
+	m.addFigure(5, time.Time{}, 10, 20)
+	m.add(5)
+	assert.Equal(t, spendMarks[uint]{5: newer}, m)
 }
 
 // The gateway's clock is set back between a spend and a recalculation: its
 // times still have their order.
 func TestSpendClock_SetBack(t *testing.T) {
-	wall := time.Now()
+	wall := time.Now().In(time.FixedZone("", 5*3600))
 	c := &monotonicClock{wall: func() time.Time { return wall }}
 	first := c.now()
+	assert.Equal(t, time.UTC, first.Location(), "SQLite compares times as text")
 	same := c.now()
 	wall = wall.Add(-time.Hour)
 	back := c.now()
