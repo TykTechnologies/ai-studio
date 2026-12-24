@@ -313,19 +313,11 @@ func TestInsights_Postgres(t *testing.T) {
 		s, _ = h.stored("s")
 		require.NotNil(t, s.RawExpiredOn)
 		again()
-		assert.Len(t, h.insights(), 2)
 		require.NoError(t, h.r.prune(t.Context(), h.at))
-		require.Len(t, h.insights(), 1)
-		assert.Equal(t, s.ID, mustID(t, h.insights()[0]))
+		assert.Len(t, h.insights(), 2)
 		require.NoError(t, h.r.prune(t.Context(), h.at.AddDate(0, sessionMonths+1, 0)))
 		assert.Empty(t, h.insights())
 	})
-}
-
-func mustID(t *testing.T, i models.LedgerInsight) uint {
-	id, err := strconv.Atoi(i.ScopeID)
-	require.NoError(t, err)
-	return uint(id)
 }
 
 // Rollups are written whether or not the insights can be.

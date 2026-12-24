@@ -29,18 +29,12 @@ func (r *roller) prune(ctx context.Context, now time.Time) error {
 	}{
 		{"ledger_turn_rollups", "started_at", today.AddDate(0, 0, -turnDays)},
 		{"ledger_session_rollups", "started_at", today.AddDate(0, -sessionMonths, 0)},
+		{"ledger_insights", "last_call_at", today.AddDate(0, -sessionMonths, 0)}, // their sessions have gone
 		{"ledger_daily_rollups", "day", today.AddDate(0, -dailyMonths, 0)},
 	} {
 		if err := r.deleteBefore(ctx, t.table, t.column, t.before); err != nil {
 			return err
 		}
-	}
-	// The insights go with their sessions.
-	if err := r.db.WithContext(ctx).Exec(`DELETE FROM ledger_insights WHERE scope_type = ? AND id IN (
-		SELECT i.id FROM ledger_insights i LEFT JOIN ledger_session_rollups s
-			ON s.id = CASE WHEN i.scope_type = ? THEN CAST(i.scope_id AS BIGINT) END
-		WHERE s.id IS NULL)`, models.LedgerInsightSession, models.LedgerInsightSession).Error; err != nil {
-		return err
 	}
 	return r.pruneShares(ctx, today)
 }

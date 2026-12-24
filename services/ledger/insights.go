@@ -331,7 +331,21 @@ func writeInsights(tx *gorm.DB, d rolled, now time.Time) error {
 		}
 		ids = append(ids, row.ID)
 	}
-	return tx.Where("scope_type = ? AND scope_id = ? AND id NOT IN ?", models.LedgerInsightSession, scope, ids).Delete(&models.LedgerInsight{}).Error
+	return insightsOn(tx, stored).Where("id NOT IN ?", ids).Delete(&models.LedgerInsight{}).Error
+}
+
+// insightsOn selects the insights on a session. The index starts with the rule
+// and its version.
+func insightsOn(db *gorm.DB, s *models.LedgerSessionRollup) *gorm.DB {
+	var names []string
+	var versions []int
+	for _, r := range rules {
+		names = append(names, r.name)
+		for v := len(versions) + 1; v <= r.version; v++ {
+			versions = append(versions, v)
+		}
+	}
+	return db.Where("rule IN ? AND rule_version IN ? AND scope_type = ? AND scope_id = ?", names, versions, models.LedgerInsightSession, strconv.FormatUint(uint64(s.ID), 10))
 }
 
 // InsightFilter selects insights. AppID and the others are those of the session,
@@ -359,15 +373,25 @@ type InsightTotal struct {
 	Insights, WastedTokens, WastedCostNanos int64
 }
 
+// isID is the condition for an id, 0 for none. Only that for another one can use
+// an index.
+func isID(column string, id uint) string {
+	if id == 0 {
+		return "COALESCE(" + column + ", 0) = ?"
+	}
+	return column + " = ?"
+}
+
 func (f InsightFilter) rows(db *gorm.DB) *gorm.DB {
 	q := db.Model(&models.LedgerInsight{}).Where("scope_type = ? AND last_call_at >= ? AND last_call_at < ?", models.LedgerInsightSession, f.From, f.To)
 	for column, id := range map[string]*uint{"app_id": f.AppID, "project_id": f.ProjectID, "user_id": f.UserID} {
 		if id != nil {
-			q = q.Where("COALESCE("+column+", 0) = ?", *id)
+			q = q.Where(isID(column, *id), *id)
 		}
 	}
 	if f.TeamID != nil {
-		q = q.Where("scope_id IN (?)", db.Model(&models.LedgerSessionRollup{}).Select("CAST(id AS VARCHAR(64))").Where("COALESCE(team_id, 0) = ?", *f.TeamID))
+		q = q.Where("scope_id IN (?)", db.Model(&models.LedgerSessionRollup{}).Select("CAST(id AS VARCHAR(64))").
+			Where(isID("team_id", *f.TeamID), *f.TeamID).Where("started_at < ?", f.To))
 	}
 	if f.AgentType != nil {
 		q = q.Where("agent_type = ?", *f.AgentType)
@@ -418,7 +442,6 @@ func ReadSessionInsights(ctx context.Context, db *gorm.DB, key models.SessionKey
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	err = db.Where("scope_type = ? AND scope_id = ?", models.LedgerInsightSession, strconv.FormatUint(uint64(stored.ID), 10)).
-		Order("wasted_tokens DESC, id").Find(&out).Error
+	err = insightsOn(db, stored).Order("wasted_tokens DESC, id").Find(&out).Error
 	return out, err
 }
