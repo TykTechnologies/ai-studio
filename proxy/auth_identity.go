@@ -65,12 +65,17 @@ func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 
 // SetAgentKeyActor makes the App the verified actor of a request
 // authenticated with the App's own secret, for an App that is an agent (rule
-// R7). An agent's key has no subject. It does nothing for other credentials.
+// R7). An agent's key proves no user, so a verified subject (a member's, of an
+// App stored with the wrong kind) goes. One the agent itself stated stays: the
+// agent is resolved more than once per request. It does nothing for other
+// credentials.
 func SetAgentKeyActor(id *AuthIdentity) {
 	if id.Method != AuthMethodAppKey || id.CredentialType != authidentity.CredentialAppSecret {
 		return
 	}
-	id.UserID, id.Subject = 0, nil
+	if id.Subject.Verified() {
+		id.UserID, id.Subject = 0, nil
+	}
 	id.Actor = &authidentity.Principal{ID: strconv.FormatUint(uint64(id.AppID), 10), Verification: authidentity.VerificationVerified}
 }
 

@@ -15,8 +15,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityvectors"
 )
 
-// Each credential the validator accepts builds its identity context by the
-// contract's rules.
 // The contract's App key vectors (R7), against the proxy's own derivation.
 func TestAppKeyVectors(t *testing.T) {
 	all, err := identityvectors.Contract()
@@ -37,6 +35,8 @@ func TestAppKeyVectors(t *testing.T) {
 	})
 }
 
+// Each credential the validator accepts builds its identity context by the
+// contract's rules.
 func TestIdentityBuilders(t *testing.T) {
 	app := &models.App{ID: 9}
 
@@ -95,6 +95,15 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Nil(t, id.Subject, "the agent registry wins over the App's kind")
 		assert.Zero(t, id.UserID)
 		assert.Equal(t, &authidentity.Principal{ID: "9", Verification: authidentity.VerificationVerified}, id.Actor)
+
+		// The agent is resolved again after a hint recorded whom it says it
+		// acts for.
+		for _, v := range []authidentity.Verification{authidentity.VerificationAsserted, authidentity.VerificationDeclared} {
+			id.Subject = &authidentity.Principal{ID: "alice", Verification: v}
+			SetAgentKeyActor(id)
+			assert.Equal(t, &authidentity.Principal{ID: "alice", Verification: v}, id.Subject)
+			assert.Equal(t, "9", id.Actor.ID)
+		}
 
 		token, err := oauthIdentity(app, 118, "mcp-client", nil)
 		require.NoError(t, err)
