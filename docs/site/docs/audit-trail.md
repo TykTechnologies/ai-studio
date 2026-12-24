@@ -47,14 +47,14 @@ Recording happens after the handler completes, off the request path: records are
 
 An action in the admin UI, the portal or the management API is made by a signed-in user or a service account. Its `actor_type` is `user` or `service_account`, `actor_verification` is `verified`, and `on_behalf_of` is empty.
 
-An [agent](./agent-identity.md) can act for someone else. Its records are the [refused gateway requests](#refused-gateway-requests) below. They have `actor_type` `agent`, the agent's name in `user_name`, and in `on_behalf_of` the subject it acted for, if there was one.
+An [agent](./agent-identity.md) can act for someone else. Its records are the [refused gateway requests](#refused-gateway-requests) and [on-behalf-of hints](#on-behalf-of-hints) below. They have `actor_type` `agent`, the agent's name in `user_name`, and in `on_behalf_of` the subject it acted for, if there was one.
 
 The two verification fields say how far to trust the names:
 
 | Value | Meaning |
 |---|---|
 | `verified` | Checked: a signed-in user, a validated token or a key. |
-| `asserted` | Named by an agent that is allowed to name its user. |
+| `asserted` | Named by an agent that is [allowed to name its user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for). |
 | `declared` | The caller's own word, which nothing checked. The email typed at a failed login is recorded like this. Don't treat it as a fact. |
 | `none` | The record names nobody. |
 
@@ -62,7 +62,7 @@ An empty value means that the record doesn't say.
 
 ### Refused gateway requests
 
-Requests to the gateway are not part of the audit trail, with one exception. These refusals under your [identity requirements](./agent-identity.md#identity-requirements-enterprise) are recorded:
+Requests to the gateway are not part of the audit trail, with two exceptions: the [on-behalf-of hints](#on-behalf-of-hints) below, and these refusals under your [identity requirements](./agent-identity.md#identity-requirements-enterprise):
 
 | Action | When | Error code |
 |---|---|---|
@@ -85,6 +85,21 @@ Such a record has method `SYSTEM`, status `403`, and the error code with the rea
 A client that keeps retrying doesn't fill the trail. Each gateway reports the same agent (or App), resource and error code at most about once a minute, and the next record counts the refusals in between. If none follows, those are not counted.
 
 Microgateways send their refusals to AI Studio, which must be reachable. While it isn't, a refusal is counted in the next like report after the connection is back. Refusals still waiting when a gateway stops are not recorded, and neither are reports lost with a broken connection. The Microgateway logs a warning with their number.
+
+### On-behalf-of hints
+
+Microgateways also report an `X-Tyk-User-Id` header that names a user the caller [may not name](./agent-identity.md#let-an-agent-name-the-user-it-acts-for):
+
+| Action | Status | When | How often, at most |
+|---|---|---|---|
+| **On-behalf-of hint ignored** | `200` | The name was ignored (`GATEWAY_ON_BEHALF_OF_HINT=ignore`). A later check may still have refused the request. | About once an hour |
+| **On-behalf-of hint rejected** | `403` | The request was refused (`reject`). | About once a minute |
+
+The rate is per agent (or App) and resource, on each Microgateway. The fields are those of a refused request, with the code `on_behalf_of_not_permitted`, and `suppressed_since_last_record` counts the ones in between. The name is in `on_behalf_of` as `declared`, unless the request has a subject of its own. An invalid header, or one sent twice, is recorded without the name.
+
+A client that already sends the header for tracing therefore causes up to 24 records a day per App and resource on each Microgateway, and more after restarts.
+
+**Agent subject assertion changed** records a change of who an agent may name, also when the agent is created with it. The `diff` has the fields that changed, `may_assert_subject` and `assert_subject_pattern`, and `subjects_allowed` is `any value` when the agent may name anyone.
 
 ### Diffs
 

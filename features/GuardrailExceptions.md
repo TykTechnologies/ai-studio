@@ -38,7 +38,7 @@ The attestation describes the app's bindings. When anyone other than a full admi
 
 The reset fails closed: if clearing the attestation cannot be written (after one retry), the call returns an error (`ErrGuardrailCapabilityReset`, a 500 on the API) even though the resource change itself may have been saved. Attesting again (`PUT .../guardrail-capability`) clears the reset record. Known limitation (out of scope): an attested `read_tools` app can still gain acting ability through an edit to a bound tool's OpenAPI spec or an MCP server's primitives, which do not change the app's bindings.
 
-The capability columns (`AppGuardedColumns`) are written only by the capability service and the reset, never by a save of the whole app, which could write back a value loaded before an administrator changed it.
+The capability columns are written only by the capability service and the reset. Like the other `AppGuardedColumns` (`may_assert_subject` and `assert_subject_pattern`, which only `models.SetAppSubjectAssertion` writes), they are never written by a save of the whole app, which could write back a value loaded before an administrator changed it.
 
 ### API
 

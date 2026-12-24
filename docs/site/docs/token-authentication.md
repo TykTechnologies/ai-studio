@@ -175,6 +175,8 @@ A person linked to a **disabled** user is refused in all three cases, with 403 `
 
 A client whose App is switched off counts as bound: its tokens are refused, and do not fall back to the user's own access.
 
+A service token names no person. The agent it belongs to can name one in the `X-Tyk-User-Id` header, if an administrator allows it. That name is recorded as `asserted` and gives no access: see [Let an agent name the user it acts for](./agent-identity.md#let-an-agent-name-the-user-it-acts-for).
+
 ### Acting as the user
 
 A token through an unbound client works like the user's [personal key](./projects-members.md#personal-key). It is charged to the project named in the `X-Tyk-Project` header, or to the user's default project. It needs:
@@ -318,6 +320,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
 | 403 | `subject_not_entitled` | The user may not reach this resource, so the agent acting for them may not either. |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
+| 403 | `on_behalf_of_not_permitted` | Leave out `X-Tyk-User-Id`, or have an administrator [allow the agent to name its users](./agent-identity.md#let-an-agent-name-the-user-it-acts-for). |
 | 403 | `project_not_allowed` | The user is not a member of the named project, or personal keys are switched off. |
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |

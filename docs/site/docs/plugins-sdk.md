@@ -544,7 +544,18 @@ func (p *MyPlugin) HandlePostAuth(ctx plugin_sdk.Context, req *pb.EnrichedReques
 | `AgentType`, `ManagedPolicy`, `SessionID` | What the client runs as. `AgentType.Verified()` says whether to trust the type. A session ID is always the client's own claim. |
 | `Assurance()`, `DelegationMode()`, `DelegationDepth()` | Derived from the fields above. |
 
-**Decide access only on verified values.** Anything marked `declared` is a claim nobody checked.
+**Decide access only on verified values.** Anything marked `declared` is a claim nobody checked, and `asserted` is the word of an agent that [may name its user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for).
+
+**Never decide on the `X-Tyk-User-Id` header itself.** It is the client's word, and plugins get it as it came, also when the gateway ignored it. Read `ctx.Identity.Subject` and its `Verification`.
+
+**`ctx.Identity.Subject` is who the request is for.** Other fields can have another value, or none:
+
+- `req.UserId` in a post-auth plugin is the user the credential or an auth plugin named.
+- `req.Subject` on a custom endpoint is set only by an auth plugin or a token. With a personal key or a project member's key it is empty, and the user is only in `ctx.Identity`.
+
+The `X-Tyk-User-Id` header never fills or changes these two. When an agent may name its user, that name is only in `ctx.Identity.Subject`, as `asserted`.
+
+`ctx.Identity` is also set on the Microgateway's custom endpoints that have `require_auth`. Endpoints without it have no identity.
 
 **Auth plugins** return the subject and actor on the response:
 

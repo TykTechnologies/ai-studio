@@ -34,11 +34,18 @@ One identity context per authenticated gateway request: the subject it is for, t
 | Identity provider JWT (R2 to R4; Enterprise adapters) | from the issuer's adapter | from the adapter | `jwt` |
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
 
-A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt` or `svid_x509`, also when it acts for the user of a token beside it ([TokenAuth.md](TokenAuth.md)). The contract's `session` and `mtls` types are defined, but nothing sets them yet. Likewise nothing produces an `asserted` subject.
+A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt` or `svid_x509`, also when it acts for the user of a token beside it ([TokenAuth.md](TokenAuth.md)). The contract's `session` and `mtls` types are defined, but nothing sets them yet. An `asserted` subject comes only from the on-behalf-of hint (below).
 
 **App keys on a Microgateway.** The hub sends each App's kind (`AppConfig.kind`), stored in the edge's `apps.kind`. Only `project_member` is acted on (`database.App.MemberKey`): agents are the registry's to know (`SetAgentKeyActor`). An App stored without a kind names nobody. An empty kind means unknown (an older hub replica) and never clears a stored one. A plugin's `StoreApp` keeps the kind too, unless it changes the App's user: the kind is then cleared until the hub sends the App again, so a plugin cannot make a key count as a user it picked.
 
 **Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored. Detection and sessions: [CodingAgents.md](CodingAgents.md).
+
+**On-behalf-of hint** (R9, `proxy/on_behalf_of_hint.go`, `pkg/authidentity/assert_subject.go`). `ApplyOnBehalfOfHint` reads `X-Tyk-User-Id` once the agent is resolved, and once per request, on the LLM, tool and data source routes and on plugin endpoints with `require_auth`.
+
+- **Permitted** (`apps.may_assert_subject`, and `assert_subject_pattern` matches; empty is any value): the subject, `asserted`. It replaces a declared subject, never a verified one, and never resolves to a user, so it changes no access, budget or limit. `HintReplaced` keeps the subject it replaced: `VouchedSubject` is what post-auth plugins get as the user ID.
+- **Any other**, a malformed or repeated one included: `GATEWAY_ON_BEHALF_OF_HINT` is `ignore` (default; recorded as `declared` when the request has no subject) or `reject` (403 `on_behalf_of_not_permitted`, before any post-auth plugin runs). Both are reported to the audit trail ([AuditTrail.md](AuditTrail.md)). An ignored hint is never used for the vendor's end-user field.
+- **Only a full administrator** changes the two columns. The service refuses it too (`ErrSubjectAssertionAdmin`), and `models.SetAppSubjectAssertion` is their only writer after the create: they are `AppGuardedColumns`, so a save of the whole App leaves them alone. They reach edges in the agents list.
+- **The embedded gateway** leaves `AuthHooks.OnBehalfOfHint` empty, so the header is for agent tracing only there.
 
 **Loopback.** The `/ai/` hop hands the identity to the inner hop in `X-Tyk-Auth-*` headers, trusted only with the process's own token and stripped from everything else.
 
@@ -46,7 +53,7 @@ A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt`
 
 ## Agent Apps
 
-- **Model** (`models/app_kind.go`): `apps.kind` (`app`, `project_member`, `agent`), `owner_type` (`user`, `project`), `agent_type`, `agent_status` (`active`, `suspended`, `revoked`), `min_assurance`. Kind and owner are set on create. Use `App.OwnerUserID`, `OwnedBy` or the `UserOwnedApps` scope for ownership, never `UserID`: on a project-owned App that is only the creator.
+- **Model** (`models/app_kind.go`): `apps.kind` (`app`, `project_member`, `agent`), `owner_type` (`user`, `project`), `agent_type`, `agent_status` (`active`, `suspended`, `revoked`), `min_assurance`, `may_assert_subject`, `assert_subject_pattern`. Kind and owner are set on create. Use `App.OwnerUserID`, `OwnedBy` or the `UserOwnedApps` scope for ownership, never `UserID`: on a project-owned App that is only the creator.
 - **Bindings** (`models/app_binding.go`): `app_token_bindings` rows with a kind. An identity resolves to one App. An App has at most one `token_client`, which keeps its own route and approval flow (`/apps/{id}/token-binding`).
 - **Status** (`services/app_agent.go`): `SetAgentStatus` writes the status first, then switches the key (`suspended_reason` `agent_suspended`), so a failed key switch still refuses the agent. Reactivating turns on only a key that the suspension turned off.
 - **Project members (Enterprise):** `project_members.kind` `agent`, `user_id` 0. The membership owns the status, so `/apps/{id}/suspend` answers 409 for them. A token mapping that names a project adds an unknown client as a `pending` member (`services/projects/agent_members.go`).
@@ -69,7 +76,7 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 - **Older edges** have no registry. The hub sends them a suspended agent as an inactive App.
 - **Resolution** (`pkg/agentregistry`): the verified actor's binding, else the client's, else the App itself when it is an agent. A subject that is bound as an agent is refused with `invalid_token`.
 
-**Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
+**Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, on-behalf-of hint, identity requirements, delegation.
 
 **Plugin endpoints** (`/plugins/{slug}/...`, `microgateway/internal/api/router.go`) use the same checks (`proxy.ResolveRequestAgent`, `proxy.CheckAgent`), in the same order. A personal key continues as the user's member App. A token that acts as or for a user is refused with `subject_not_entitled`, since entitlements name no plugin endpoints. When the acting agent's App is another than the authenticated one, the plugin gets only the plugin resource instances both hold; the management API still shows the authenticated App's own. A check that can't run is answered with 503.
 
@@ -107,7 +114,7 @@ Effective access is the App's grants intersected with the user's group entitleme
 
 ## Errors
 
-`pkg/authidentity/errors.go` has the codes and their HTTP statuses. `respondIdentityError` sends the code only, logs nothing itself (the caller logs the detail, except for the embedded gateway's `agent_suspended` refusals), adds `WWW-Authenticate` to a 401, and marks the span. `on_behalf_of_not_permitted` is defined, but nothing returns it yet.
+`pkg/authidentity/errors.go` has the codes and their HTTP statuses. `respondIdentityError` sends the code only, logs nothing itself (the caller logs the detail, except for the embedded gateway's `agent_suspended` refusals), adds `WWW-Authenticate` to a 401, and marks the span.
 
 ## Telemetry
 
@@ -120,8 +127,8 @@ Effective access is the App's grants intersected with the user's group entitleme
 
 ## Plugin SDK
 
-`Context.Identity` in `post_auth` and the response hooks. Auth plugins return typed `Subject` and `Actor` on `AuthResponse`. `authidentity.FromPlugin` lowers anything unproven, `asserted` included, to `declared`.
+`Context.Identity` in `post_auth` and the response hooks, and in custom endpoints with `require_auth`. Auth plugins return typed `Subject` and `Actor` on `AuthResponse`. `authidentity.FromPlugin` lowers anything unproven, `asserted` included, to `declared`.
 
 ## Schema versions
 
-66 agent Apps and bindings (minimum reader 66), 67 vendor end-user field, 72 identity requirements, 76 analytics identity, 77 agent members (minimum reader 77), 78 project token mappings.
+66 agent Apps and bindings (minimum reader 66), 67 vendor end-user field, 72 identity requirements, 76 analytics identity, 77 agent members (minimum reader 77), 78 project token mappings, 93 the subjects an agent may assert.
