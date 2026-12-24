@@ -123,6 +123,9 @@ type API struct {
 	authThrottle *authThrottle
 	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
 	cimdFetcher *oauthcimd.Fetcher
+	// cimdKeyReads is what was last read from the documents of clients that
+	// list their keys themselves (oauth_cimd_keys.go).
+	cimdKeyReads *cimdKeyReads
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -237,6 +240,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	api := &API{
 		authThrottle:     newAuthThrottle(),
 		cimdFetcher:      oauthcimd.NewFetcher(),
+		cimdKeyReads:     newCIMDKeyReads(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,
@@ -1230,6 +1234,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
 	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
 	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.PUT("/taxonomies/:id", authz.FullAdmin, a.updateTaxonomy)
 	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
 	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
 	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
@@ -1285,6 +1290,8 @@ func (a *API) setupRoutes() error {
 	// A pack puts the policy in force on the machines that get it.
 	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	// It names users, so its handler needs users read too.
+	v1.GET("/policy-clients", authz.Read("policy-packs"), sic, a.listPolicyClients)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
 	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
 	v1.GET("/agent-types/:id", authz.Read("agent-types"), a.getAgentType)

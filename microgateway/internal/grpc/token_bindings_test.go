@@ -76,6 +76,7 @@ func edgeWithTokenBindingsDB(t *testing.T) (*SimpleEdgeClient, *services.TokenBi
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	c := NewSimpleEdgeClient(&config.Config{HubSpoke: config.HubSpokeConfig{EdgeID: "edge-1", EdgeNamespace: "ns"}}, "test", "h", "t")
 	c.SetTokenBindings(store)
 	stream := &recordingStream{}

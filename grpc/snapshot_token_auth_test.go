@@ -23,6 +23,7 @@ func tokenAuthServer(t *testing.T, db *gorm.DB) *ControlServer {
 	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", testEncryptionKey)
 	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server
 }
 
@@ -405,6 +406,7 @@ func tokenBindingReadsServer(t *testing.T) (*ControlServer, *gorm.DB, *tokenBind
 	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:token_binding_reads", hook))
 	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server, db, reads
 }
 

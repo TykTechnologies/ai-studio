@@ -97,12 +97,13 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 		return s
 	}
 	waitStored(t, store.lists)
-	refused(auth(restart()), authidentity.ErrInvalidToken, "the empty list is stored too")
-	holdSPIFFE(t, store, live)
-	waitStored(t, store.lists)
+	first := restart() // ForgetAgents has closed store
+	refused(auth(first), authidentity.ErrInvalidToken, "the empty list is stored too")
+	holdSPIFFE(t, first, live)
+	waitStored(t, first.lists)
 	again := restart()
 	require.NoError(t, auth(again))
-	assert.Equal(t, store.SPIFFEBindingsHash(), again.SPIFFEBindingsHash())
+	assert.Equal(t, first.SPIFFEBindingsHash(), again.SPIFFEBindingsHash())
 
 	// A list that cannot be read: nobody knows who is live, until the next.
 	require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", hubListSPIFFEBindings).Update("data", []byte("x")).Error)

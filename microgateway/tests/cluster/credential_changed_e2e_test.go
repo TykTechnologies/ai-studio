@@ -56,7 +56,7 @@ func studioService(r *replica) *coresvc.Service {
 // cmd/microgateway wires it, credential.changed included.
 func onDemandEdge(t *testing.T, id string, fwd *forwarder) *services.HybridGatewayService {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	t.Cleanup(func() { database.Close(db) })

@@ -31,12 +31,20 @@ import (
 //
 // Gateway processes that share an edge database each store what they
 // receive, and the last writer wins. They receive the same lists, so the
-// row ends up the same; one that is behind replaces a newer list only until
-// it receives that list itself.
+// row ends up the same; one that is behind replaces a newer list until it
+// receives that list itself or, if it stops before that, until another
+// process receives a list that is not the one it stored last.
 //
 // What the same messages say that has tables of its own (the token binding
 // table, the token user links, which Apps are agents) is stored the same
-// way, by functions that write what is current when they run (write).
+// way, by functions that write what is current when they run (write). Of the
+// first two only the rows that change are written. After a delta these are
+// told from what this process stored last, so a row that another process
+// wrote and did not live to change stays. A full table, whether or not it is
+// the one held, is compared with the rows themselves and corrects such a row,
+// unless it is written between that comparison and the write that follows:
+// then the next full table does. One comes at every connect, and when a delta
+// or the hashes of a heartbeat are not of what this process holds.
 
 // The kinds of list.
 const (
@@ -89,7 +97,10 @@ type hubLists struct {
 	stored   map[string]string
 	tables   []*hubTable           // in the order of their first store
 	last     func(context.Context) // whenStored
-	retrying bool
+	retrying bool                  // the background writer runs
+	writer   sync.WaitGroup        // it, so that close can wait for its end
+	closing  sync.Once
+	closed   bool          // the last write is over: nothing is written any more
 	wake     chan struct{} // ends the wait between background writes
 	retryMin time.Duration
 }
@@ -117,17 +128,54 @@ func newHubLists(db *gorm.DB, namespace string) *hubLists {
 
 // close ends the background writes, after a last one of what is not stored
 // yet, so that an edge that is stopped starts again from the latest lists.
+// Nothing is written once it has returned: what comes later is used but not
+// stored, which the log says.
 func (l *hubLists) close() {
 	if l == nil {
 		return
 	}
-	l.cancelStop()
-	// Waits for a write in progress, which may be of an older list. It is not
-	// cancelled at once: what it writes would then have to be written again.
-	finish := time.AfterFunc(hubTableFinishTimeout, l.cancelWrites)
-	defer finish.Stop()
-	if err := l.flush(context.Background(), hubTableStopTimeout); err != nil {
-		log.Error().Err(err).Msg("The control plane's latest lists are not stored: a start without the control plane goes by older ones")
+	l.closing.Do(func() {
+		l.mu.Lock() // no writer is started from here on
+		l.cancelStop()
+		l.mu.Unlock()
+		// Waits for a write in progress, which may be of an older list. It is not
+		// cancelled at once: what it writes would then have to be written again.
+		finish := time.AfterFunc(hubTableFinishTimeout, l.cancelWrites)
+		defer finish.Stop()
+		l.writer.Wait()
+		err := l.flush(context.Background(), hubTableStopTimeout)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.closed = true
+		if err != nil {
+			log.Error().Err(err).Msg(notStoredAtStop)
+		} else if !l.settledLocked() || l.last != nil {
+			l.dropLocked()
+		}
+	})
+}
+
+const notStoredAtStop = "The control plane's latest lists are not stored: a start without the control plane goes by older ones"
+
+// dropLocked is for what comes too late for the last write.
+func (l *hubLists) dropLocked() {
+	l.last = nil
+	log.Warn().Str("reason", "they came while the edge was stopping").Msg(notStoredAtStop)
+}
+
+// startWriterLocked has the background writer run, unless l is being closed:
+// then close does the last write.
+func (l *hubLists) startWriterLocked() {
+	switch {
+	case l.closed:
+		l.dropLocked()
+	case l.stop.Err() == nil && !l.retrying:
+		l.retrying = true
+		l.writer.Add(1)
+		go func() {
+			defer l.writer.Done()
+			l.write()
+		}()
 	}
 }
 
@@ -179,10 +227,7 @@ func (l *hubLists) whenStored(write func(context.Context)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.last = write
-	if !l.retrying {
-		l.retrying = true
-		go l.write()
-	}
+	l.startWriterLocked()
 }
 
 // startLocked has what is not stored written; changed: there is something
@@ -191,8 +236,7 @@ func (l *hubLists) startLocked(changed bool) {
 	switch {
 	case l.settledLocked():
 	case !l.retrying:
-		l.retrying = true
-		go l.write()
+		l.startWriterLocked()
 	case changed:
 		select {
 		case l.wake <- struct{}{}:
@@ -298,20 +342,13 @@ func (l *hubLists) flushTables(ctx context.Context, timeout time.Duration) error
 // write writes until every row is the latest, or l is closed.
 func (l *hubLists) write() {
 	wait := l.retryMin
-	for {
+	for l.stop.Err() == nil { // after that, close writes what is left
 		err := l.flush(l.writes, hubTableWriteTimeout)
 		if l.settled(err) {
 			return
 		}
-		if l.stop.Err() != nil {
-			// close writes what is left; what comes after it has one try.
-			l.mu.Lock()
-			l.retrying = false
-			l.mu.Unlock()
-			return
-		}
-		if err == nil {
-			continue // a newer list came meanwhile
+		if err == nil || l.stop.Err() != nil {
+			continue // a newer list came meanwhile, or the stop
 		}
 		log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
 		select {
@@ -325,6 +362,9 @@ func (l *hubLists) write() {
 			wait = hubListRetryMax
 		}
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.retrying = false
 }
 
 // settled ends the background writes when nothing is left to write.

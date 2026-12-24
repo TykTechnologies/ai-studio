@@ -117,7 +117,7 @@ func (a *API) getLedgerSettings(c *gin.Context) {
 }
 
 // @Summary Replace the context ledger's settings
-// @Description Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).
+// @Description Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).
 // @Tags ledger
 // @Accept json
 // @Produce json

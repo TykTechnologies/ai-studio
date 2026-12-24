@@ -26,10 +26,11 @@ type cimdServer struct {
 	srv      *httptest.Server
 	fetches  atomic.Int32
 	mu       sync.Mutex
-	redirect string   // the redirect URI documents list
-	grants   []string // grant_types of the documents; none: left out
-	template string   // a document file served instead, under the path's URL
-	fail     bool     // answer 500
+	redirect string         // the redirect URI documents list
+	grants   []string       // grant_types of the documents; none: left out
+	template string         // a document file served instead, under the path's URL
+	fail     bool           // answer 500
+	keys     map[string]any // members of a private_key_jwt document; none: a public client
 }
 
 func newCIMDServer(t *testing.T, a *API) *cimdServer {
@@ -50,6 +51,12 @@ func newCIMDServer(t *testing.T, a *API) *cimdServer {
 		}
 		if s.grants != nil {
 			doc["grant_types"] = s.grants
+		}
+		if s.keys != nil {
+			doc["token_endpoint_auth_method"] = oauthcimd.AuthMethodPrivateKeyJWT
+			for k, v := range s.keys {
+				doc[k] = v
+			}
 		}
 		if s.template != "" {
 			doc = map[string]any{}

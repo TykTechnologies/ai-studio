@@ -90,6 +90,8 @@ import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirec
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import SignInClientsSettings from "./pages/SignInClientsSettings";
 import ContextLedgerSettings from "./pages/ContextLedgerSettings";
+import Taxonomies from "./pages/Taxonomies";
+import TaxonomyDetail from "./pages/TaxonomyDetail";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -314,6 +316,8 @@ const tokenAuthRoutes = [
   { path: "sign-in-clients", element: <SignInClientsSettings />, permission: FULL_ADMIN },
   // The context ledger (TAS-103), also Enterprise and full administrators.
   { path: "context-ledger", element: <ContextLedgerSettings />, permission: FULL_ADMIN },
+  { path: "context-ledger/taxonomies", element: <Taxonomies />, permission: FULL_ADMIN },
+  { path: "context-ledger/taxonomies/:id", element: <TaxonomyDetail />, permission: FULL_ADMIN },
 ];
 
 // Group routes that will be conditionally rendered based on features.feature_groups (ENT only)

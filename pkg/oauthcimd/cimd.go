@@ -187,6 +187,9 @@ func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*
 		if ClientAssertionVerifierOf() == nil {
 			return nil, fmt.Errorf("%w: token_endpoint_auth_method private_key_jwt needs the Enterprise Edition; use none (a public client with PKCE)", ErrInvalidDocument)
 		}
+		if string(doc.JWKS) == "null" {
+			doc.JWKS = nil // the same as none
+		}
 		if err := checkKeys(doc.JWKS, doc.JWKSURI); err != nil {
 			return nil, err
 		}

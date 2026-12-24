@@ -37,8 +37,8 @@ const (
 // sets flags.agent_type_conflict. managed_policy is verified only from a
 // gateway-issued token's binding (R13); the X-Tyk-Policy header alone is
 // declared, and one that differs from the binding sets
-// flags.managed_policy_conflict. The flags are information only, never
-// policy inputs.
+// flags.managed_policy_conflict: another id, or a version or checksum that both
+// have and that differs. The flags are information only, never policy inputs.
 type Sources struct {
 	// Registry is the Agent's type from the registry (the agent App).
 	Registry *AgentType

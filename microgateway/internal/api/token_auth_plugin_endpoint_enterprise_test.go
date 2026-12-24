@@ -112,6 +112,7 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	require.NoError(t, db.Create(&database.EndpointTokenAuth{ObjectType: proxy.AuthTargetPlugin, ObjectID: 34}).Error)
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.FromProto([]*pb.TokenBinding{
 		{IssuerId: 4, TenantId: "t", ClientId: "client-a", AppId: 7301},
 		{IssuerId: 4, TenantId: "t", ClientId: "client-off", AppId: 7302},

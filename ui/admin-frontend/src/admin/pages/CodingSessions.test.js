@@ -13,6 +13,9 @@ let mockGranted = () => true;
 let mockGrantedAnywhere; // with roles in Workspaces; like mockGranted when not set
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => (mockGrantedAnywhere || mockGranted)(p) }) }));
 
+let mockEnterprise = false;
+jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
+
 const usd = (over = {}) => ({ currency: "USD", calls: 3, total_tokens: 1200, prompt_tokens: 1000, response_tokens: 200, cost: 1.5, ...over });
 const session = (over = {}) => ({
   id: 5,
@@ -77,6 +80,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockGranted = () => true;
   mockGrantedAnywhere = undefined;
+  mockEnterprise = false;
   sessions = [session()];
   calls = [call()];
   apiClient.get.mockImplementation((url) => {
@@ -256,5 +260,168 @@ describe("CodingSessionDetail", () => {
   it("shows not found for a session that is not there", async () => {
     renderAt("/admin/coding-sessions/404");
     expect(await screen.findByTestId("admin-not-found")).toBeInTheDocument();
+  });
+});
+
+describe("CodingSessionDetail with the context ledger", () => {
+  const part = (over = {}) => ({
+    category_id: 41,
+    category: "tool_result.file_read",
+    category_name: "File contents",
+    tool: "Read",
+    currency: "USD",
+    blocks: 1,
+    bytes: 2048,
+    uncached_tokens: 100,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    output_tokens: 0,
+    carried_tokens: 0,
+    apportioned_tokens: 0,
+    cost: 1,
+    carried_cost: 0,
+    ...over,
+  });
+  const breakdown = (over = {}) => ({
+    calls: 5,
+    covered_calls: 5,
+    turns: 2,
+    reasoning_tokens: 0,
+    usage: [
+      part(),
+      part({ tool: "Glob", uncached_tokens: 50, cache_read_tokens: 1000, carried_tokens: 1000, apportioned_tokens: 1, cost: 2, carried_cost: 0.5 }),
+      part({ category_id: 61, category_name: "Answers", tool: "", uncached_tokens: 0, output_tokens: 40, cost: 1 }),
+    ],
+    updated_at: "2026-12-22T10:06:00Z",
+    raw_expired_on: null,
+    ...over,
+  });
+  const toolCall = (over = {}) => ({
+    call_id: 1,
+    time: "2026-12-22T10:00:00Z",
+    turn_id: "t1",
+    sub_agent: false,
+    tool: "Read",
+    mcp_server: "",
+    category_id: 41,
+    category_name: "File contents",
+    bytes: 1024,
+    tokens: 300,
+    tokens_estimated: false,
+    carried_calls: 4,
+    carried_tokens: 1200,
+    costs: [{ currency: "USD", first_cost: 0.25, carried_cost: 0.75 }],
+    ...over,
+  });
+  const toolCalls = (over = {}) => ({ data: [toolCall()], meta: { total_count: 30 }, calls: 5, covered_calls: 5, raw_expired_on: null, ...over });
+  let ledger;
+  const open = async (name) => {
+    renderAt("/admin/coding-sessions/5");
+    fireEvent.click(await screen.findByRole("tab", { name }));
+  };
+  const cells = (row) => within(row).getAllByRole("cell").map((c) => c.textContent);
+
+  beforeEach(() => {
+    mockEnterprise = true;
+    ledger = { breakdown: () => Promise.resolve({ data: { data: breakdown() } }), "tool-calls": () => Promise.resolve({ data: toolCalls() }) };
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => {
+      const path = url.startsWith(`${LIST}/5/`) && ledger[url.slice(`${LIST}/5/`.length)];
+      return path ? path() : answer(url);
+    });
+  });
+
+  it("has no tabs in the Community Edition", async () => {
+    mockEnterprise = false;
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByRole("table", { name: "Calls" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
+  it("reads the ledger only when a tab is opened", async () => {
+    renderAt("/admin/coding-sessions/5");
+    await screen.findByRole("tab", { name: "Context cost" });
+    expect(requests(`${LIST}/5/breakdown`)).toHaveLength(0);
+    expect(requests(`${LIST}/5/tool-calls`)).toHaveLength(0);
+  });
+
+  it("shows the cost by category, and by tool, with estimates marked", async () => {
+    await open("Context cost");
+    const table = await screen.findByRole("table", { name: "Context by category" });
+    let rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map(cells)).toEqual([
+      ["File contents", "4.0 KB", "~1,150", "~1,000", "–", "~$3.00", "~$0.50", "75%"],
+      ["Answers", "2.0 KB", "–", "–", "40", "$1.00", "–", "25%"],
+    ]);
+    expect(screen.getByText(/~ marks numbers that are partly estimated/)).toBeInTheDocument();
+    expect(screen.queryByText(/The context ledger covers/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Show tools"));
+    rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => cells(r).slice(0, 2))).toEqual([["File contents", "Glob"], ["File contents", "Read"], ["Answers", "–"]]);
+  });
+
+  it("keeps currencies apart", async () => {
+    ledger.breakdown = () => Promise.resolve({ data: { data: breakdown({ usage: [part(), part({ currency: "EUR", cost: 4 })] }) } });
+    await open("Context cost");
+    const table = await screen.findByRole("table", { name: "Context by category" });
+    expect(within(table).getByText("€4.00")).toBeInTheDocument();
+    expect(within(table).getByText("$1.00")).toBeInTheDocument();
+    expect(within(table).getAllByText("100%")).toHaveLength(2);
+  });
+
+  it("says how many calls are not covered, and shows no numbers for none", async () => {
+    ledger.breakdown = () => Promise.resolve({ data: { data: breakdown({ covered_calls: 3 }) } });
+    ledger["tool-calls"] = () => Promise.resolve({ data: toolCalls({ data: [], covered_calls: 0 }) });
+    await open("Context cost");
+    expect(await screen.findByText(/covers 3 of 5 calls\. What the context of the other 2 was made of is not known/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Tool calls" }));
+    expect(await screen.findByText(/covers none of this session's calls/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Tool calls" })).not.toBeInTheDocument();
+  });
+
+  it("says when there is no breakdown", async () => {
+    ledger.breakdown = () => Promise.resolve({ data: { data: breakdown({ covered_calls: 0, usage: [], updated_at: null }) } });
+    await open("Context cost");
+    expect(await screen.findByText(/^There is no breakdown of this session/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Context by category" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the breakdown when the details have expired, and says why tool calls are gone", async () => {
+    ledger.breakdown = () => Promise.resolve({ data: { data: breakdown({ raw_expired_on: "2026-12-29" }) } });
+    ledger["tool-calls"] = () => Promise.resolve({ data: toolCalls({ data: [], raw_expired_on: "2026-12-29" }) });
+    await open("Context cost");
+    expect(await screen.findByRole("table", { name: "Context by category" })).toBeInTheDocument();
+    expect(screen.getByText(/deleted from 2026-12-29 on\. This breakdown is kept/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Tool calls" }));
+    expect(await screen.findByText(/can no longer be listed/)).toBeInTheDocument();
+  });
+
+  it("lists the tool calls by page", async () => {
+    ledger["tool-calls"] = () =>
+      Promise.resolve({
+        data: toolCalls({
+          data: [
+            toolCall(),
+            toolCall({ call_id: null, tool: "mcp__jira__search", mcp_server: "jira", sub_agent: true, tokens_estimated: true, carried_calls: 1 }),
+          ],
+        }),
+      });
+    await open("Tool calls");
+    await screen.findByText("MCP server jira · Sub-agent");
+    const rows = within(screen.getByRole("table", { name: "Tool calls" })).getAllByRole("row").slice(1);
+    expect(cells(rows[0]).slice(1)).toEqual(["Read", "File contents", "1.0 KB", "300", "$0.25", "4 calls", "$0.75"]);
+    expect(cells(rows[1]).slice(3)).toEqual(["1.0 KB", "~300", "Not known", "1 call", "~$0.75"]);
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    await waitFor(() => expect(lastRequest(`${LIST}/5/tool-calls`)).toEqual({ page: 2, page_size: 25 }));
+  });
+
+  it("offers another try when the server is busy", async () => {
+    const busy = ledger["tool-calls"];
+    ledger["tool-calls"] = () => Promise.reject({ response: { status: 503, data: { errors: [{ detail: "Try again in a few seconds." }] } } });
+    await open("Tool calls");
+    expect(await screen.findByText("Try again in a few seconds.")).toBeInTheDocument();
+    ledger["tool-calls"] = busy;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("4 calls")).toBeInTheDocument();
   });
 });

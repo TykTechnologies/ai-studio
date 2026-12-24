@@ -103,6 +103,7 @@ func pulseReplicas(t *testing.T, db *gorm.DB) (a, b *ControlServer) {
 	var err error
 	b, err = NewControlServer(&Config{GRPCPort: 8081, GRPCHost: "localhost", AuthToken: "test-token", NodeID: "replica-b"}, db)
 	require.NoError(t, err)
+	t.Cleanup(b.Stop)
 	t.Cleanup(analytics.ResetHandler)
 	return a, b
 }

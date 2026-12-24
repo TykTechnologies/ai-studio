@@ -56,13 +56,16 @@ type TokenBindingStore struct {
 	// lists stores the agent lists (agentState), the SPIFFE bindings and the
 	// tables.
 	lists *hubLists
-	// stored is the table as the database has it, nil when that is not
-	// known (read again then), and storedAgents the Apps flagged in it;
-	// storedUsers is the same of users. Used only by storeTable and
-	// storeUserLinks, whose calls lists makes one at a time.
+	// stored is the table as this process last wrote or read it, nil when
+	// that is not known (the rows are read then), and storedAgents the Apps
+	// flagged in it; storedUsers is the same of users. Used only by storeTable
+	// and storeUserLinks, whose calls lists makes one at a time.
 	stored       tokenbinding.Table
 	storedAgents map[uint32]bool
 	storedUsers  *userLinks
+	// checkTable and checkUsers: a full table came, so the next write goes by
+	// the rows, which another process may have written (hub_lists.go).
+	checkTable, checkUsers atomic.Bool
 
 	// maxAge and confirmed: token_bindings_age.go. confirmedSaved is used
 	// only by storeConfirmed, whose calls lists makes one at a time.
@@ -169,7 +172,9 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 }
 
 // Apply applies a table or delta from the control plane and has the result
-// stored in the background, when it is another one than before.
+// stored in the background, when it is another one than before. A full table
+// also has the rows of it and of the token user links checked: they are made
+// those held, whoever wrote them.
 // tokenbinding.ErrNeedFull: the delta is for another table; the caller asks
 // for the full table, and the table held is kept. A table that cannot be
 // stored is used anyway (a revocation must not wait for disk space), and
@@ -216,7 +221,12 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	// Of this message only now that it is accepted, and in use at once too.
 	s.ApplySPIFFEBindings(msg)
 
-	if changed {
+	if msg.Full { // after the table and links it is about
+		s.checkTable.Store(true)
+		s.checkUsers.Store(true)
+		s.lists.store("the token user links", s.storeUserLinks)
+	}
+	if changed || msg.Full {
 		s.lists.store("the token binding table", s.storeTable)
 	}
 	return nil
@@ -227,24 +237,30 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 // an edge that is stopped is as small as what is not stored.
 func (s *TokenBindingStore) storeTable(ctx context.Context) error {
 	db := s.db.WithContext(ctx)
-	if s.stored == nil {
-		var err error
-		if s.stored, s.storedAgents, err = loadBindingRows(db); err != nil {
-			return err
-		}
+	if s.checkTable.Swap(false) {
+		s.stored = nil
 	}
 	s.mu.RLock()
 	// Apply replaces both and changes neither.
 	table, agents := s.table, s.agentApps
 	s.mu.RUnlock()
-	change := changeOf(s.stored, table, nil,
-		func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
+	is := func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
+		return bindingRow(k, b, agents)
+	}
+	var change tableChange[tokenbinding.Key, database.TokenBinding]
+	if s.stored == nil {
+		var err error
+		if change, err = changeOfRows(db, table, func(r *database.TokenBinding) tokenbinding.Key {
+			return tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}
+		}, is); err != nil {
+			return fmt.Errorf("read the token binding table: %w", err)
+		}
+	} else {
+		change = changeOf(s.stored, table, nil, func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
 			return bindingRow(k, b, s.storedAgents)
-		},
-		func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
-			return bindingRow(k, b, agents)
-		})
-	unknown, err := inTransaction(db, func(tx *gorm.DB) error {
+		}, is)
+	}
+	unknown, err := change.store(db, func(tx *gorm.DB) error {
 		return change.write(tx, []string{"issuer_id", "tenant_id", "client_id"}, func(k tokenbinding.Key) []interface{} {
 			return []interface{}{k.IssuerID, k.TenantID, k.ClientID}
 		}, []string{"app_id", "agent", "app_off"})
@@ -313,6 +329,53 @@ func changeOf[K comparable, V any, R comparable](stored, next map[K]V, same func
 		c.rows = append(c.rows, row)
 	}
 	return c
+}
+
+// changeOfRows is changeOf against the rows the database has.
+func changeOfRows[K comparable, V any, R comparable](db *gorm.DB, next map[K]V, keyOf func(*R) K, is func(K, V) R) (tableChange[K, R], error) {
+	var c tableChange[K, R]
+	rows, err := db.Model(new(R)).Rows()
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	seen := make(map[K]struct{}, len(next))
+	for rows.Next() {
+		var was R
+		if err := db.ScanRows(rows, &was); err != nil {
+			return c, err
+		}
+		k := keyOf(&was)
+		v, ok := next[k]
+		if !ok {
+			c.removed = append(c.removed, k)
+			continue
+		}
+		seen[k] = struct{}{}
+		if row := is(k, v); row != was {
+			c.rows = append(c.rows, row)
+		} else {
+			c.kept++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return c, err
+	}
+	for k, v := range next {
+		if _, ok := seen[k]; !ok {
+			c.rows = append(c.rows, is(k, v))
+		}
+	}
+	return c, nil
+}
+
+// store runs write, which writes the change, inTransaction; not when there is
+// none.
+func (c tableChange[K, R]) store(db *gorm.DB, write func(*gorm.DB) error) (unknown bool, err error) {
+	if len(c.removed)+len(c.rows) == 0 {
+		return false, nil
+	}
+	return inTransaction(db, write)
 }
 
 // write writes the change. keys are the key columns, whose values valuesOf

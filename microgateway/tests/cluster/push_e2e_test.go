@@ -51,6 +51,11 @@ type studioDB struct {
 	postgres bool
 }
 
+// edgeDBOptions are the options the microgateway gives its own SQLite
+// database. Without _txlock=immediate a transaction that reads before it
+// writes fails at once with "database is locked" while another one writes.
+const edgeDBOptions = "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
+
 func forEachStudioDB(t *testing.T, body func(t *testing.T, sdb studioDB)) {
 	t.Run("sqlite", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "studio.db")
@@ -298,7 +303,7 @@ type edgeOptions struct {
 
 func startEdgeWith(t *testing.T, id, namespace string, fwd *forwarder, opts edgeOptions) *edge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 

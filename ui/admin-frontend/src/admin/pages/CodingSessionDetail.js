@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router-dom";
-import { Alert, Box, CircularProgress, Grid, Link, Typography } from "@mui/material";
+import { Alert, Box, CircularProgress, Grid, Link, Tab, Tabs, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
 import Section from "../components/common/Section";
+import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
+import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { SOURCE_LABELS, agentTypeName, apiError, formatMoney, formatTime, usageCost, usageSum } from "../components/coding-agents/format";
@@ -10,11 +12,14 @@ import { formatDuration, formatTokens } from "../components/agent-tracing/sessio
 import { codingSessionService } from "../services/codingSessionService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
+import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
 import NotFound from "./NotFound";
 
 // One coding session (TAS-83): its totals, and its calls in order. A call's
-// content is in the App's proxy logs, for those who may read them.
+// content is in the App's proxy logs, for those who may read them. Enterprise
+// also has what the context cost and the tool calls, from the context ledger;
+// they are read when their tab is opened.
 
 const CLASS_LABELS = { main: "Main", subagent: "Sub-agent", compaction: "Compaction", auxiliary: "Auxiliary" };
 const FLAG_LABELS = { below_min: "Version too old", blocked: "Version blocked" };
@@ -29,6 +34,8 @@ const Fact = ({ label, children }) => (
     </Typography>
   </Grid>
 );
+
+const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls" };
 
 const HOUR = 60 * 60 * 1000;
 
@@ -48,6 +55,9 @@ const CodingSessionDetail = () => {
   const { can, canAnywhere = can } = usePermissions();
   // The log is a dialog on the App's page, which a role in a Workspace opens too.
   const canOpenLogs = can(P.PROXY_LOGS_READ) && canAnywhere(P.APPS_READ);
+  const isEnterprise = useIsEnterprise();
+  const [chosenTab, setTab] = useState("calls");
+  const tab = isEnterprise ? chosenTab : "calls";
   const catalog = useAgentTypeCatalog();
   const [session, setSession] = useState(null);
   const [notFound, setNotFound] = useState(false);
@@ -243,26 +253,39 @@ const CodingSessionDetail = () => {
             <Fact label="Cache write tokens">{formatTokens(usageSum(usage, "cache_write_tokens"))}</Fact>
           </Grid>
         </Section>
-        <Section title="Calls">
-          {callsError && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {callsError}
-            </Alert>
+        <Section title={isEnterprise ? undefined : "Calls"}>
+          {isEnterprise && (
+            <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
+              {Object.entries(TABS).map(([value, label]) => (
+                <Tab key={value} value={value} label={label} />
+              ))}
+            </Tabs>
           )}
-          <DataTable
-            ariaLabel="Calls"
-            columns={columns}
-            data={calls.data}
-            loading={loading}
-            emptyMessage="No calls are stored for this session"
-            pagination={{
-              page,
-              pageSize: size,
-              totalPages: Math.ceil(calls.total / size),
-              onPageChange: (_, p) => setPaging({ id, page: p, size }),
-              onPageSizeChange: (e) => setPaging({ id, page: 1, size: e.target.value }),
-            }}
-          />
+          {tab === "context" && <SessionBreakdown key={id} id={id} />}
+          {tab === "tools" && <SessionToolCalls key={id} id={id} />}
+          {tab === "calls" && (
+            <>
+              {callsError && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {callsError}
+                </Alert>
+              )}
+              <DataTable
+                ariaLabel="Calls"
+                columns={columns}
+                data={calls.data}
+                loading={loading}
+                emptyMessage="No calls are stored for this session"
+                pagination={{
+                  page,
+                  pageSize: size,
+                  totalPages: Math.ceil(calls.total / size),
+                  onPageChange: (_, p) => setPaging({ id, page: p, size }),
+                  onPageSizeChange: (e) => setPaging({ id, page: 1, size: e.target.value }),
+                }}
+              />
+            </>
+          )}
         </Section>
       </ContentBox>
     </>

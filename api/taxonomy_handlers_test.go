@@ -33,7 +33,7 @@ func TestTaxonomies(t *testing.T) {
 	}
 	var list TaxonomyListResponse
 	if !config.IsEnterprise() {
-		for _, r := range [][2]string{{"GET", ""}, {"POST", ""}, {"GET", "/1/versions/1"}, {"POST", "/1/draft"}, {"PUT", "/1/draft"},
+		for _, r := range [][2]string{{"GET", ""}, {"POST", ""}, {"PUT", "/1"}, {"GET", "/1/versions/1"}, {"POST", "/1/draft"}, {"PUT", "/1/draft"},
 			{"DELETE", "/1/draft"}, {"POST", "/1/publish"}} {
 			call(http.StatusPaymentRequired, r[0], "/taxonomies"+r[1], nil, nil)
 		}
@@ -61,6 +61,25 @@ func TestTaxonomies(t *testing.T) {
 	var draft TaxonomyVersionResponse
 	call(http.StatusOK, "GET", path+"/versions/1", nil, &draft)
 	assert.Nil(t, draft.Data.PublishedAt)
+
+	call(http.StatusBadRequest, "PUT", path, gin.H{"description": "no name"}, nil)
+	call(http.StatusBadRequest, "PUT", path, gin.H{"name": "  "}, nil)
+	call(http.StatusNotFound, "PUT", "/taxonomies/999", gin.H{"name": "Ours"}, nil)
+	call(http.StatusConflict, "PUT", fmt.Sprintf("/taxonomies/%d", starter.ID), gin.H{"name": "Ours"}, nil)
+	require.Empty(t, trail.changes)
+	call(http.StatusOK, "PUT", path, gin.H{"name": " Our own ", "description": "For us"}, &forked)
+	assert.Equal(t, "Our own", forked.Data.Name)
+	assert.Equal(t, "For us", forked.Data.Description)
+	assert.Equal(t, "ours", forked.Data.Slug)
+	assert.Len(t, forked.Data.Versions, 1)
+	require.Len(t, trail.changes, 1)
+	assert.Equal(t, fmt.Sprint(forked.Data.ID), trail.changes[0].ID)
+	assert.Equal(t, "Ours", trail.changes[0].Old.(*models.Taxonomy).Name)
+	assert.Equal(t, "Our own", trail.changes[0].New.(*models.Taxonomy).Name)
+	trail.changes = nil
+	call(http.StatusOK, "GET", "/taxonomies", nil, &list)
+	require.Len(t, list.Data, 2)
+	assert.Equal(t, "Our own", list.Data[1].Name)
 
 	settings := gin.H{"enabled": true, "retention_days": 1, "taxonomy_version_id": draft.Data.ID}
 	assert.Contains(t, call(http.StatusBadRequest, "PUT", "/ledger-settings", settings, nil), "not a published version")

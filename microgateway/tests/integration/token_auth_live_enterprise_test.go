@@ -222,6 +222,7 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	app := uint32(liveAppID)
 	if o.inactive {
 		app = liveInactiveID

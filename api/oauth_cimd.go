@@ -135,6 +135,23 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 		invalidClient(c, "Client authentication failed (invalid client assertion).")
 		return false
 	}
+	if client.JWKS != "" {
+		keys, err := a.currentCIMDKeys(c.Request.Context(), services.NewOAuthClientService(a.config.DB), client)
+		if err != nil {
+			log.Printf("%s: client assertion of %s not checked: %v", where, client.ClientID, err)
+			c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The client's current keys could not be checked; try again."})
+			return false
+		}
+		if string(keys) != client.JWKS {
+			// Some are gone: was it signed with one of those?
+			in.JWKS = keys
+			if _, err := verifier.Verify(c.Request.Context(), in); err != nil {
+				log.Printf("%s: client assertion of %s refused: signed with a key its document no longer lists: %v", where, client.ClientID, err)
+				invalidClient(c, "Client authentication failed (invalid client assertion).")
+				return false
+			}
+		}
+	}
 	switch err := models.ConsumeClientAssertionJTI(a.config.DB, client.ClientID, verified.JTI, verified.ExpiresAt, now); {
 	case errors.Is(err, models.ErrAssertionReplayed):
 		log.Printf("%s: client assertion of %s replayed", where, client.ClientID)

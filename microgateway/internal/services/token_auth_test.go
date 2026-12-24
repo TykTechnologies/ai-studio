@@ -184,6 +184,7 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	store, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	assert.Equal(t, tokenbinding.Table{}.Hash(), store.Hash(), "an empty table to start")
 
 	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: {AppID: 10}, {IssuerID: 2, ClientID: "c2"}: {AppID: 20}}
@@ -201,6 +202,7 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	assert.Equal(t, revoked.Hash(), restarted.Hash())
 	_, ok = restarted.Lookup(1, "t", "c1")
 	assert.False(t, ok, "the revocation survives the restart")
@@ -214,6 +216,7 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	require.NoError(t, store.Apply(tokenbinding.Full(held)))
 
@@ -234,6 +237,7 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	stored := func() tokenbinding.Table {
 		var rows []database.TokenBinding
 		require.NoError(t, db.Find(&rows).Error)
@@ -267,10 +271,14 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	require.NoError(t, db.Callback().Create().Remove("test:count_creates"))
 	require.NoError(t, db.Callback().Delete().Remove("test:count_deletes"))
 
-	// The same again, and an empty delta, write nothing.
-	require.NoError(t, store.Apply(tokenbinding.Full(t2)))
+	// An empty delta has nothing written, nor the same table in full, which is
+	// compared with the rows.
 	require.NoError(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t2)))
 	assert.True(t, settledNow(store.lists))
+	writes := countRows(t, db)
+	require.NoError(t, store.Apply(tokenbinding.Full(t2)))
+	waitStored(t, store.lists)
+	assert.Zero(t, writes())
 
 	// A delta that cannot be stored is used anyway, and tried again: then
 	// what changed since the last write is stored, with what came later.
@@ -379,6 +387,7 @@ func TestTokenAuthenticator(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 
 	t.Run("endpoints follow the database", func(t *testing.T) {
@@ -477,6 +486,7 @@ func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
 func TestTokenBindingStore_HashOfAFullTableWithoutOne(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.Hash = ""

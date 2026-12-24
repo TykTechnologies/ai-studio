@@ -84,9 +84,12 @@ cluster|.||||./pkg/cluster/ ./pkg/pglisten/ ./pkg/partition/ ./services/pushes/ 
 # one database, the budget usage tracker's queries and the pricing
 # regression suite's hub budget periods.
 grpc|.||TestPushCluster_|TestRelay_|_Postgres|TestPricingRegression|BUDGET_TEST_POSTGRES_DSN=own|./grpc/
-# Analytics writer, budget ledger and budget sync against Postgres (ON
-# CONFLICT, GREATEST, enforced foreign keys), and the edge schema snapshot.
-mgw|microgateway||Postgres|TestPricingRegression|MGW_TEST_POSTGRES_DSN=own|./internal/services/ ./internal/database/
+# The edge's own database: its services and its schema. Most of these tests
+# run on SQLite and Postgres through a helper that skips the Postgres case
+# without the DSN, whatever the test is called, so the packages run whole: a
+# pattern of names missed them. Both editions, as each has tests of its own.
+mgw|microgateway|||MGW_TEST_POSTGRES_DSN=own|./internal/services/ ./internal/database/
+ent-mgw|microgateway|enterprise||MGW_TEST_POSTGRES_DSN=own|./internal/services/
 # Real edges against several Studio replicas sharing DATABASE_URL (a schema
 # per test): pushes land whatever happens to the connections.
 mgw-cluster|microgateway||||./tests/cluster/
@@ -185,6 +188,14 @@ ent_suite() { [ "$1" = enterprise ] || has_ent_tag "$2"; }
 root_ent() { [ "$1" = . ] && has_ent_tag "$2"; }
 ROOT_GOWORK=$ROOT/enterprise.work
 
+# Left out of every suite. The full sync of 50,000 credentials is a
+# measurement: it takes minutes with -race, and asserts response times.
+SKIP='^TestCredentialSync_FullSyncOf50000WhileValidating$'
+
+# For one package. go test's own limit is 10 minutes, which ./models/ comes
+# close to with four packages sharing the server; the job ends after 40.
+TIMEOUT=20m
+
 # --- Expand the suites into one run per package. ---------------------------
 linked=false
 labels=() dirs=() tags=() runs=() vars=() pkgs=()
@@ -242,7 +253,7 @@ run_one() {
 	[ -z "${runs[i]}" ] || runflag=(-run "${runs[i]}")
 	! root_ent "${dirs[i]}" "${tags[i]}" || env+=(GOWORK="$ROOT_GOWORK")
 	cd "${dirs[i]}" &&
-		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 "${runflag[@]}" "${pkgs[i]}" 2>&1 |
+		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 -timeout "$TIMEOUT" -skip "$SKIP" "${runflag[@]}" "${pkgs[i]}" 2>&1 |
 		"$TEE" tee "$OUT/run$i.json" >"$OUT/run$i.log"
 }
 
@@ -270,6 +281,7 @@ SLOW=(
 	midsommar/v2/pkg/cluster
 	ai-studio-enterprise/v2/features/agenttracing/assembler
 	midsommar/v2/grpc
+	microgateway/internal/services
 )
 declare -A running=() started=() queued=()
 failed=() queue=()

@@ -128,6 +128,7 @@ func newGroupsFixture(t *testing.T) *groupsFixture {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	f := &groupsFixture{a: NewTokenAuthenticator(db, tokenFakeDecrypt, store), store: store}
 	f.hub = &fakeHub{answer: func(string) (*pb.SyncTokenUserResponse, error) { return nil, errors.New("not expected") }}
 	f.a.SetCredentialSync(currentCredentialList(t, db))
@@ -307,6 +308,7 @@ func TestTokenBindingStore_ListAgainstAnswer(t *testing.T) {
 		start := func(t *testing.T) *TokenBindingStore {
 			s, err := NewTokenBindingStore(db)
 			require.NoError(t, err)
+			t.Cleanup(s.Close)
 			require.NoError(t, s.ApplyUserLinks(true, []*pb.TokenUserLink{list, bob}))
 			replaceAt(t, s, 5, answer)
 			return s
@@ -383,6 +385,7 @@ func reopened(t *testing.T, running *TokenBindingStore) *TokenBindingStore {
 	waitStored(t, running.lists)
 	s, err := NewTokenBindingStore(running.db)
 	require.NoError(t, err)
+	t.Cleanup(s.Close)
 	checkUserLinkIndex(t, s)
 	return s
 }
@@ -393,6 +396,7 @@ func TestTokenBindingStore_OlderListDisables(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		s, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(s.Close)
 		alice := linkWithGroups(200, groupOps)
 		alice.DefaultProjectId, alice.HasMemberApp = 1, true
 		replaceAt(t, s, 5, alice)
@@ -436,6 +440,7 @@ func TestTokenBindingStore_OlderListOfAMovedSubject(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		s, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(s.Close)
 		link := tokenUserLink
 		before := []*pb.TokenUserLink{link("a", 42, 0), link("s", 43, 0), link("c", 44, 0)}
 		listAt(t, s, 1, before...)
@@ -554,6 +559,7 @@ func TestFollowGroups_ClockSetBackAfterTheAnswer(t *testing.T) {
 		f.store.Close()
 		store, err := NewTokenBindingStore(f.store.db)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		f.store, f.a = store, NewTokenAuthenticator(store.db, tokenFakeDecrypt, store)
 		f.a.SetCredentialSync(currentCredentialList(t, store.db))
 		f.a.SetTokenUserSyncer(f.hub)
@@ -635,6 +641,7 @@ func TestTokenBindingStore_ReplaceUserDuringWrites(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		s, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(s.Close)
 		link := func(user uint32, issued int64, group uint32) *pb.TokenUserLink {
 			l := linkWithGroups(issued, group)
 			l.Subject, l.UserId = fmt.Sprint("u", user), user
@@ -1158,6 +1165,7 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	store, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	old := linkWithGroups(100, groupEng)
 	gone := linkWithGroups(100, groupEng)
 	gone.Subject = "alice-old"
@@ -1186,6 +1194,7 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	check(restarted)
 	assert.Equal(t, tokenbinding.UserGroupsHash([]*pb.TokenUserLink{next, bob}), restarted.UserGroupsHash())
 }
@@ -1201,6 +1210,7 @@ func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
 		}
 		store, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{link("s", 42, 0), link("a", 42, 0), link("b", 43, 0)}))
 		asked := store.UserLinksSeq()
 		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("s", 43, 0), link("b", 43, 0)}, time.Now()))
@@ -1223,6 +1233,7 @@ func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
 		waitStored(t, store.lists)
 		restarted, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(restarted.Close)
 		assert.Zero(t, holder(restarted, "s"))
 		assert.EqualValues(t, 42, holder(restarted, "a"))
 	})
@@ -1234,6 +1245,7 @@ func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		store, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}, time.Time{}))
 		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}, time.Now()))
 		assert.False(t, store.EntitlementsKnown(), "bob's are not known")
@@ -1278,6 +1290,7 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		store, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		link := tokenUserLink
 		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{link("a1", 42, 0), link("a2", 42, 0), link("b1", 43, 0)}))
 		checkUserLinkIndex(t, store)
@@ -1297,6 +1310,7 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 		waitStored(t, store.lists)
 		restarted, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(restarted.Close)
 		for _, s := range []*TokenBindingStore{store, restarted} {
 			got := map[string]uint{}
 			for k, l := range s.users.links {
