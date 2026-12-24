@@ -417,7 +417,11 @@ const (
 	//     proxy_logs, llm_chat_records and tool_call_records gain
 	//     prior_actors (nullable, no default; znqr.310). Additive: older
 	//     code ignores them.
-	SchemaVersion          = 86
+	// 87: the context ledger's rollups (midsommar-clean-d5wx.40, new tables):
+	//     ledger_roll_requests, the sessions to compute again, and
+	//     ledger_session_days, a session's share of a day;
+	//     ledger_settings.session_days_from (nullable). Additive.
+	SchemaVersion          = 87
 	MinReaderSchemaVersion = 77
 )
 

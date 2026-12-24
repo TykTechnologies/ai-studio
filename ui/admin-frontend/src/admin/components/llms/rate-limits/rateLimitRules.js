@@ -49,7 +49,7 @@ export const identityNotes = (rule) => {
   }
   if (used.includes("agent_type")) {
     notes.push(
-      "Agent type: applies only where the agent type is verified, by a registered agent or a sign-in token. Requests with the key of an App that is not an agent, and agent types a client only declares in a header, are not limited by this rule.",
+      "Agent type: applies only where the agent type is verified, by a registered agent or a sign-in token. Requests with a personal key or the key of an App that is not an agent, and agent types a client only declares in a header, are not limited by this rule.",
     );
   }
   return notes;

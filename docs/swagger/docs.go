@@ -18737,7 +18737,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
+                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them, Studio's embedded gateway does not. A user's budget counts requests with a verified user, also those through Studio's embedded gateway: a personal key counts for its owner, an App key names no user. An agent type's budget is not a limit on everything a tool spends: it counts requests through hub-managed Microgateways from registered agents of that type and from coding agents signed in to AI Studio, not those with a personal key or the key of an App that is not an agent, and none through Studio's embedded gateway. Studio chat is neither counted nor refused. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
                 "produces": [
                     "application/json"
                 ],
@@ -18774,7 +18774,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "description": "Creates or replaces the budget (Enterprise). An agent type's budget limits signed-in and registered agents only, see GET /identity-budgets. Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
                 "consumes": [
                     "application/json"
                 ],
@@ -41136,6 +41136,77 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/x/{agentType}/setup": {
+            "get": {
+                "description": "The settings files for the user, project and agent type of the sign-in token, as GET /common/projects/{id}/agent-setup returns them (Enterprise). For tyk-ai setup. A sign-in without a project is refused.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Set up the signed-in coding agent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code or codex",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.AgentSetup"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }

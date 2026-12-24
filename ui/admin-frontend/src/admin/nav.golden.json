@@ -118,6 +118,12 @@
           "text": "Agent types",
           "path": "/admin/agent-types",
           "permission": "agent-types:read"
+        },
+        {
+          "id": "agent-policies",
+          "text": "Agent policies",
+          "path": "/admin/agent-policies",
+          "permission": "policy-packs:read"
         }
       ]
     },

@@ -61,7 +61,8 @@ func (a *API) redeemIDJAG(c *gin.Context, tokens *services.OAuthTokenService, cl
 	result, err := validator.ValidateIDJAG(c.Request.Context(), assertion, audience)
 	if err != nil {
 		var re *tokenauthpkg.RefusalError
-		if !errors.As(err, &re) {
+		// A refusal for want of the issuer's keys says nothing about the assertion.
+		if !errors.As(err, &re) || errors.Is(err, services.ErrCredentialCheckUnavailable) {
 			log.Printf("Token endpoint: ID-JAG of client %s could not be checked: %v", client.ClientID, err)
 			c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The assertion could not be checked; try again."})
 			return

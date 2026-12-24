@@ -242,6 +242,8 @@ type Studio struct {
 	// stopLedger stops the retention of the raw context ledger, and
 	// stopDictionary its dictionary, which run on the leader.
 	stopLedger, stopDictionary func()
+	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
+	stopLedgerRoller func()
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -844,7 +846,7 @@ func New(opts Options) (_ *Studio, err error) {
 		s.tracingShutdown = shutdown
 	}
 
-	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog())
+	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
 		s.analyticsTee = analytics.NewTee(s.analyticsPrimary, opts.AnalyticsSinks...)
@@ -1039,6 +1041,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
+	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1173,6 +1176,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.spendAnomalies.stop()
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
+	if s.stopLedgerRoller != nil {
+		s.stopLedgerRoller()
+	}
 	if s.stopLedger != nil {
 		s.stopLedger()
 	}

@@ -36,6 +36,9 @@ import (
 // of its rows count. The next first call of the thread is covered again. As
 // rollups are recomputed, so is the call when the missing rows still arrive.
 //
+// A session is computed from its first 10,000 calls at most, and fewer when they
+// have very many blocks. Later calls are not covered and belong to its last turn.
+//
 // A call the gateway makes for itself (InteractionType.OwnCall) is not one of
 // the agent's calls, although a guardrail judge's chat record has the user,
 // agent type and session id of the request it judged. It never gets a ledger
@@ -280,6 +283,9 @@ func CoveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
 	byID := make(map[string]*LedgerCall, len(calls))
 	for i := range calls {
 		c := &calls[i]
+		if len(c.CallID) == 0 { // "" in ParentCallID is no call
+			continue
+		}
 		if have := byID[string(c.CallID)]; have == nil || c.CalledAt.Before(have.CalledAt) {
 			byID[string(c.CallID)] = c
 		}
@@ -463,6 +469,10 @@ func (LedgerSessionRollup) TableName() string { return "ledger_session_rollups" 
 // day. A day is recomputed as a whole for an App and user, and its old rows
 // deleted, until it is final (see above).
 //
+// Tool names come from the clients. A day has rows for the LedgerToolLimit that
+// cost most; the others are added up as LedgerOtherTools. So has the usage of a
+// session or a turn.
+//
 // The rows with contextledger.CategoryNone hold the calls: Calls and
 // CoveredCalls, with no tool and no amounts. In all other rows those two are 0,
 // so sums over any rows are right.
@@ -488,6 +498,33 @@ type LedgerDailyRollup struct {
 // TableName pins the table name.
 func (LedgerDailyRollup) TableName() string { return "ledger_daily_rollups" }
 
+// LedgerSessionDay is a session's share of a daily rollup, or, with SessionID
+// "", that of the App and user's calls without a session. A day is the sum of
+// its shares, so a session can be computed without the others of its days. It
+// is internal: no API reads it. Shares go some days after the raw rows, and from
+// then on their days are never written again (LedgerSettings.SessionDaysFrom).
+type LedgerSessionDay struct {
+	AppID      uint                     `gorm:"primaryKey;autoIncrement:false"`
+	UserID     uint                     `gorm:"primaryKey;autoIncrement:false"`
+	Day        time.Time                `gorm:"primaryKey;type:date;index:idx_ledger_session_days_day"`
+	SessionID  string                   `gorm:"primaryKey;type:varchar(255)"`
+	ProjectID  uint                     `gorm:"primaryKey;autoIncrement:false"`
+	TeamID     uint                     `gorm:"primaryKey;autoIncrement:false"`
+	AgentType  string                   `gorm:"primaryKey;type:varchar(64)"`
+	LLMID      uint                     `gorm:"primaryKey;autoIncrement:false"`
+	Model      string                   `gorm:"primaryKey;type:varchar(255)"`
+	CategoryID contextledger.CategoryID `gorm:"primaryKey;autoIncrement:false;type:smallint"`
+	Tool       string                   `gorm:"primaryKey;type:varchar(255)"`
+	Currency   string                   `gorm:"primaryKey;type:varchar(8)"`
+
+	Calls        int64 `gorm:"not null;default:0"`
+	CoveredCalls int64 `gorm:"not null;default:0"`
+	LedgerAmounts
+}
+
+// TableName pins the table name.
+func (LedgerSessionDay) TableName() string { return "ledger_session_days" }
+
 // LedgerSettings are the ledger's settings, one row with id 1; without it
 // the ledger is off.
 type LedgerSettings struct {
@@ -502,6 +539,9 @@ type LedgerSettings struct {
 	// asked about, 0 to 1.
 	ClassifierLLMID  *uint
 	ClassifierSample float64 `gorm:"not null"`
+	// SessionDaysFrom is the first day LedgerSessionDay still has all rows of.
+	// Daily rollups before it are never written again. NULL until some went.
+	SessionDaysFrom *time.Time `gorm:"type:date"`
 	// Archive is the configuration of the archive sink, "" for none.
 	// Credentials in it are secret references, never values.
 	Archive   string `gorm:"type:text;not null;default:''"`
@@ -671,6 +711,7 @@ func ledgerModels() []any {
 	return []any{
 		&LedgerKey{}, &LedgerFingerprint{}, &LedgerFingerprintCategory{},
 		&LedgerTurnRollup{}, &LedgerSessionRollup{}, &LedgerDailyRollup{},
+		&LedgerRollRequest{}, &LedgerSessionDay{},
 		&LedgerSettings{}, &LedgerCategory{}, &Taxonomy{}, &TaxonomyVersion{}, &TaxonomyCategory{},
 		&LedgerInsight{}, &WhatIfResult{},
 	}
