@@ -5,7 +5,7 @@ import Section from "../common/Section";
 import { useEdition } from "../../context/EditionContext";
 import { SECTIONS, SERVER_KINDS, fits, lookup, sectionFits, serverKind, setIn, toLines, unknownKeys } from "./policyDocument";
 
-const Select = ({ options, value, onChange, ...props }) => (
+const Choice = ({ options, value, onChange, ...props }) => (
   <TextField select size="small" value={value} onChange={(e) => onChange(e.target.value)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }} {...props}>
     {options.map(([id, name, disabled]) => (
       <option key={id} value={id} disabled={disabled}>
@@ -68,7 +68,7 @@ const ServerValue = ({ server, kinds, onChange }) => {
   const { [kind]: value, ...rest } = server;
   return (
     <>
-      <Select
+      <Choice
         label="By"
         options={kinds.map((k) => [k, KIND_LABELS[k]])}
         value={kind}
@@ -107,7 +107,7 @@ const INPUTS = {
     />
   ),
   select: ({ field, value, onChange }) => (
-    <Select
+    <Choice
       label={field.label}
       options={value === undefined ? [["", ""], ...field.options] : field.options}
       value={value ?? ""}
@@ -155,7 +155,7 @@ const INPUTS = {
     >
       {(hook, change) => (
         <>
-          <Select
+          <Choice
             label="Event"
             options={field.events}
             value={hook.event}
@@ -242,7 +242,7 @@ const PolicySection = ({ def, section, onChange }) => {
       description={def.description}
       data-testid={`section-${def.key}`}
       actions={
-        <Select
+        <Choice
           aria-label={def.title}
           slotProps={{ select: { native: true }, htmlInput: { "aria-label": `${def.title}: enforcement` } }}
           options={[
