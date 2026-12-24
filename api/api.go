@@ -123,6 +123,9 @@ type API struct {
 	authThrottle *authThrottle
 	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
 	cimdFetcher *oauthcimd.Fetcher
+	// cimdKeyReads is what was last read from the documents of clients that
+	// list their keys themselves (oauth_cimd_keys.go).
+	cimdKeyReads *cimdKeyReads
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -237,6 +240,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	api := &API{
 		authThrottle:     newAuthThrottle(),
 		cimdFetcher:      oauthcimd.NewFetcher(),
+		cimdKeyReads:     newCIMDKeyReads(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,

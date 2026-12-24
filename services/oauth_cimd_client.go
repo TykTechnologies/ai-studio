@@ -68,3 +68,12 @@ func (s *OAuthClientService) SaveCIMDClient(doc *oauthcimd.Document, fetchedAt t
 	}
 	return s.GetClient(doc.ClientID)
 }
+
+// RemoveCIMDClientKeys replaces the stored jwks of a document client with
+// kept, what is left of it after its document dropped a key. It does nothing
+// when the stored jwks is no longer stored: an authorization has saved the
+// document since. updated_at stays: it says how old the rest is.
+func (s *OAuthClientService) RemoveCIMDClientKeys(clientID, stored, kept string) error {
+	return s.db.Model(&models.OAuthClient{}).Where("client_id = ? AND jwks = ?", clientID, stored).
+		UpdateColumn("jwks", kept).Error
+}
