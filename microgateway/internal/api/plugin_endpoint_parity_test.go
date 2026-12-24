@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -65,15 +66,17 @@ func llmAndPluginRoutes(t *testing.T, db *gorm.DB) func(t *testing.T, tokenAuth 
 
 	return func(t *testing.T, tokenAuth func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult, project string, status int, code string) {
 		t.Helper()
+		var denied []identityaudit.Denial
+		identityDenied := func(d identityaudit.Denial) { denied = append(denied, d) }
 		cv := proxy.NewCredentialValidator(adapter, p)
-		cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: tokenAuth,
+		cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: tokenAuth, IdentityDenied: identityDenied,
 			// A Microgateway always has the policy point.
 			PostAuth:     func(http.ResponseWriter, *http.Request, uint) bool { return false },
 			ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID)})
 		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 43, PluginName: "parity-ep", RequireAuth: true}}
 		router := gin.New()
 		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, TokenAuth: tokenAuth, AppProjects: adapter,
-			Services: &services.ServiceContainer{DB: db, GatewayService: gateway, Management: management}}))
+			Services: &services.ServiceContainer{DB: db, GatewayService: gateway, Management: management, IdentityDenied: identityDenied}}))
 
 		for route, h := range map[string]http.Handler{
 			"/llm/rest/mock/v1/chat/completions": cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })),
@@ -90,6 +93,22 @@ func llmAndPluginRoutes(t *testing.T, db *gorm.DB) func(t *testing.T, tokenAuth 
 			if status != http.StatusOK {
 				assert.Equal(t, code, refusalText(rr.Body.Bytes()), "%s: %s", route, rr.Body.String())
 			}
+		}
+		if identityaudit.Audited(code) {
+			// Both tell the audit trail the same, but for what was called.
+			require.Len(t, denied, 2)
+			resources := map[string]uint{}
+			for i := range denied {
+				resources[denied[i].ResourceType] = denied[i].ResourceID
+				denied[i].ResourceType, denied[i].ResourceID, denied[i].RequestID = "", 0, ""
+			}
+			assert.Equal(t, denied[0], denied[1])
+			assert.Equal(t, code, denied[0].Code)
+			assert.NotZero(t, denied[0].AppID)
+			assert.Equal(t, uint(43), resources[proxy.AuthTargetPlugin])
+			assert.NotZero(t, resources[proxy.AuthTargetLLM])
+		} else {
+			assert.Empty(t, denied)
 		}
 		assert.Equal(t, status == http.StatusOK, pm.got != nil, "the plugin is called only for a served request")
 	}

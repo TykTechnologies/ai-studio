@@ -139,6 +139,9 @@ func TestTokenBindingStore_SPIFFEBindingsOfATableNotStored(t *testing.T) {
 	live := []*pb.SPIFFEBinding{{SpiffeId: "spiffe://example.org/bot", AppId: 1}}
 	holdSPIFFE(t, store, live...)
 	require.NoError(t, db.Migrator().DropTable(&database.TokenBinding{}))
-	require.Error(t, store.Apply(&pb.TokenBindingTable{Full: true, SpiffeBindings: &pb.SPIFFEBindings{}}))
+	require.NoError(t, store.Apply(&pb.TokenBindingTable{Full: true, Bindings: []*pb.TokenBinding{{IssuerId: 1, ClientId: "c", AppId: 1}}, SpiffeBindings: &pb.SPIFFEBindings{}}))
+	_, ok := store.Lookup(1, "", "c")
+	assert.True(t, ok)
+	assert.False(t, settledNow(store.lists))
 	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), store.SPIFFEBindingsHash())
 }

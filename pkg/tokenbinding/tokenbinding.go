@@ -117,9 +117,6 @@ func Delta(old Table, oldHash string, updated Table) *pb.TokenBindingTable {
 // result does not have its hash); the edge asks for the full table.
 var ErrNeedFull = errors.New("token binding delta does not apply; the full table is needed")
 
-// ErrNotStored: a table was accepted and is in use, but could not be stored.
-var ErrNotStored = errors.New("the token binding table is used but not stored")
-
 // Apply returns the table msg makes of current (whose hash is
 // currentHash); current is not changed. A full table replaces it. A delta
 // applies only onto the table it was made from, and only if the result
@@ -275,6 +272,24 @@ func UserLinksHash(links []*pb.TokenUserLink) string {
 		fmt.Fprintf(h, "%d %q %q %d %d %t %t", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId, l.HasMemberApp, l.Disabled)
 		e := Entitlements(l.Entitlements)
 		fmt.Fprintf(h, " %t %v %v %v %v %v\n", e.Unrestricted, e.LLMs, e.Datasources, e.Tools, e.ModelRouters, e.SemanticRouters)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// UserGroupsHash is the hash of the groups a token user link list carries
+// (HeartbeatResponse.user_groups_hash, TAS-84 znqr.312), in any order. Like
+// UserLinksHash it is never empty; that one leaves the groups out, as edges
+// and control planes that predate them do. When the token was issued is left
+// out too: it moves with every newer token that has the same groups, and an
+// edge that holds an older time only asks the control plane more often. With
+// the time in it, every edge would fetch the whole list for each such token.
+func UserGroupsHash(links []*pb.TokenUserLink) string {
+	h := sha256.New()
+	h.Write([]byte("user-groups\n"))
+	for _, l := range UserLinks(links) {
+		if g := l.Groups; g != nil {
+			fmt.Fprintf(h, "%d %q %d %v\n", l.IssuerId, l.Subject, g.IssuerId, g.GroupIds)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

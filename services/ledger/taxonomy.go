@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -330,12 +332,7 @@ func categoryIDs(tx *gorm.DB, categories []TaxonomyCategory) (map[string]context
 // outcome reports whether key is one of the categories of content nothing
 // placed. The edge sets them; they are not a choice of the classifier.
 func outcome(key string) bool {
-	for _, c := range contextledger.StarterCategories {
-		if c.Key == key {
-			return c.ID == contextledger.CategoryUnclassified || c.Parent == contextledger.CategoryUnclassified
-		}
-	}
-	return false
+	return slices.ContainsFunc(contextledger.Unplaced, func(c contextledger.Category) bool { return c.Key == key })
 }
 
 // checkCategories returns the categories with trimmed texts, or what is wrong
@@ -424,7 +421,7 @@ func checkPublish(categories []TaxonomyCategory) error {
 	if len(missing) > 0 {
 		return invalidTaxonomy("the edges' rules need these categories; they can be renamed, but not left out: %s", strings.Join(missing, ", "))
 	}
-	question := &decisions.Request{Model: "m", Input: []byte(`"x"`), Questions: []decisions.Question{Question(categories)}}
+	question := &decisions.Request{Model: "m", Input: []byte(`"x"`), Questions: []decisions.Question{question(categories)}}
 	for _, format := range []decisions.Format{decisions.FormatOpenAI, decisions.FormatSystemOne} {
 		if err := decisions.Validate(question, format); err != nil {
 			return invalidTaxonomy("%v", err)
@@ -454,31 +451,36 @@ func DiscardDraft(db *gorm.DB, taxonomyID uint, read time.Time) error {
 	})
 }
 
-// QuestionName is the name of the question Question returns.
-const QuestionName = "category"
+// Choice is a category a classifier can choose.
+type Choice struct {
+	models.TaxonomyCategory
+	Key string
+}
 
-// Question is what a decision model is asked about a block of content: which
-// of the categories it is. The answer is a category's key.
-func Question(categories []TaxonomyCategory) decisions.Question {
-	q := decisions.Question{Type: decisions.TypeChoice, Name: QuestionName,
-		Instructions: "The input is one piece of the context a coding agent sent to a model. Choose the category that describes it best. " +
-			"When a category and a part of it both fit, choose the part."}
-	names := map[string]string{}
-	for _, c := range categories {
-		names[c.Key] = c.Name
+// Choices are the categories of a taxonomy version that a classifier can
+// choose, in their order: all but those of content nothing placed.
+func Choices(db *gorm.DB, version uint) ([]Choice, error) {
+	var all []Choice
+	if err := db.Table("taxonomy_categories AS c").Select("c.*, k.key AS key").
+		Joins("JOIN ledger_categories AS k ON k.id = c.category_id").
+		Where("c.taxonomy_version_id = ?", version).Order("c.position").Scan(&all).Error; err != nil {
+		return nil, err
 	}
-	for _, c := range categories {
-		if outcome(c.Key) {
-			continue
-		}
-		text := c.Name
-		if c.Parent != "" {
-			text += " (part of " + names[c.Parent] + ")"
-		}
-		if c.Description != "" {
-			text += ": " + c.Description
-		}
-		q.Choices = append(q.Choices, decisions.Choice{Value: c.Key, Description: text})
+	return slices.DeleteFunc(all, func(c Choice) bool { return outcome(c.Key) }), nil
+}
+
+// question is what a decision model is asked about a block of content with these
+// categories. Those of content nothing placed are no choices.
+func question(categories []TaxonomyCategory) decisions.Question {
+	ids := map[string]contextledger.CategoryID{}
+	for i, c := range categories {
+		ids[c.Key] = contextledger.CategoryID(i + 1) // new ones have no number yet
 	}
-	return q
+	var choices []contextledger.Category
+	for _, c := range categories {
+		if !outcome(c.Key) {
+			choices = append(choices, contextledger.Category{ID: ids[c.Key], Key: c.Key, Name: c.Name, Description: c.Description, Parent: ids[c.Parent]})
+		}
+	}
+	return classify.Question(choices)
 }

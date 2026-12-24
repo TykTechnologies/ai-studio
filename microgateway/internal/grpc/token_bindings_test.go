@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"context"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	grpclib "google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // recordingStream records what the edge sends.
@@ -55,9 +58,22 @@ func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBind
 
 func edgeWithTokenBindingsDB(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream, *gorm.DB) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// A file: writes run in the background, and one that is cancelled ends its
+	// connection, and a :memory: database with it.
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		// The one connection: a write in progress is over then.
+		if conn, err := sqlDB.Conn(context.Background()); err == nil {
+			_ = sqlDB.Close()
+			_ = conn.Close()
+		}
+	})
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	c := NewSimpleEdgeClient(&config.Config{HubSpoke: config.HubSpokeConfig{EdgeID: "edge-1", EdgeNamespace: "ns"}}, "test", "h", "t")
@@ -374,6 +390,12 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	assert.Empty(t, stream.tableRequests(), "the same links: no request")
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: tokenbinding.UserLinksHash(nil)}))
 	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "other links: the full table is asked for")
+	// The groups the links carry are announced apart (znqr.312).
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held, UserGroupsHash: store.UserGroupsHash()}))
+	assert.Len(t, stream.tableRequests(), 1, "the same groups: no request")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held,
+		UserGroupsHash: tokenbinding.UserGroupsHash([]*pb.TokenUserLink{{IssuerId: 1, Subject: "alice", Groups: &pb.TokenUserGroups{IssuedAt: 5}}})}))
+	assert.Len(t, stream.tableRequests(), 2, "other groups")
 
 	// A control plane from before delegation sends links without
 	// entitlements: they are held as legacy links, under the old hash.
@@ -388,6 +410,44 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	_, ok = store.LookupUser(1, "alice")
 	assert.False(t, ok)
 	assert.Empty(t, store.UserLinksHash())
+}
+
+// A control plane whose cache repeats a list from before its answer about a
+// user is asked for the full table once per heartbeat, however often the
+// list and the answers come. A newer list ends it.
+func TestEdgeClient_OlderUserLinksAskOncePerHeartbeat(t *testing.T) {
+	c, store, stream := edgeWithTokenBindings(t)
+	at := func(n int64) time.Time { return time.Unix(1_700_000_000+n, 0) }
+	alice := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1}}}
+	now := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{2}}}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
+	message := func(full bool, l *pb.TokenUserLink, readAt time.Time) *pb.ControlMessage {
+		msg := tokenbinding.Delta(table, table.Hash(), table)
+		if full {
+			msg = tokenbinding.Full(table)
+		}
+		msg.UserLinks, msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinksReadAt = []*pb.TokenUserLink{l}, true, true, timestamppb.New(readAt)
+		return bindingsMessage(msg)
+	}
+	heartbeat := func(l *pb.TokenUserLink) {
+		require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: table.Hash(), UserLinksHash: tokenbinding.UserLinksHash([]*pb.TokenUserLink{l})}))
+	}
+	require.NoError(t, c.processControlMessage(message(true, alice, at(1))))
+	for beat := 1; beat <= 3; beat++ {
+		for range 5 {
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{now}, at(3)))
+			require.NoError(t, c.processControlMessage(message(false, alice, at(2))))
+		}
+		assert.Len(t, stream.tableRequests(), beat-1, "neither asks")
+		heartbeat(alice)
+		assert.Len(t, stream.tableRequests(), beat)
+		require.NoError(t, c.processControlMessage(message(true, alice, at(2)))) // from the cache
+	}
+	e, _ := store.EntitlementsOf(42)
+	assert.Equal(t, []uint{2}, e.LLMs)
+	require.NoError(t, c.processControlMessage(message(true, now, at(4))))
+	heartbeat(now)
+	assert.Len(t, stream.tableRequests(), 3)
 }
 
 // confirmingSink counts the confirmations of a store.
@@ -435,6 +495,7 @@ func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
 		{"heartbeat without a hash", beat(func(r *pb.HeartbeatResponse) { r.TokenBindingHash = "" }), 0},
 		{"another table", beat(func(r *pb.HeartbeatResponse) { r.TokenBindingHash = "x" }), 0},
 		{"other links", beat(func(r *pb.HeartbeatResponse) { r.UserLinksHash = "x" }), 0},
+		{"other user groups", beat(func(r *pb.HeartbeatResponse) { r.UserGroupsHash = "x" }), 0},
 		{"other agents", beat(func(r *pb.HeartbeatResponse) { r.AgentsHash = "x" }), 0},
 		{"other SPIFFE bindings", beat(func(r *pb.HeartbeatResponse) { r.SpiffeBindingsHash = "x" }), 0},
 		{"other suspended agents", beat(func(r *pb.HeartbeatResponse) { r.AgentStatusHash = "x" }), 0},

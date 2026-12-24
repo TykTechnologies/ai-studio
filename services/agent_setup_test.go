@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,12 @@ func warningText(s AgentSetup) string {
 
 func TestAgentSetupWithoutPolicy(t *testing.T) {
 	f := newSetupFixture(t)
+	// One that the project may not use.
+	require.NoError(t, f.db.Create(&models.LLM{Name: "Other", Vendor: models.ANTHROPIC, Active: true}).Error)
 	claude, codex := f.setups(t)
+	assert.Empty(t, claude.Files)
+	assert.Empty(t, claude.Providers)
+	assert.Empty(t, claude.SetupCommand)
 	assert.Contains(t, claude.Unavailable, "Anthropic format")
 	assert.Contains(t, codex.Unavailable, "OpenAI format")
 
@@ -86,8 +92,6 @@ func TestAgentSetupWithoutPolicy(t *testing.T) {
 	f.provider(t, "GPT", models.OPENAI)
 	inactive := f.provider(t, "Off", models.ANTHROPIC)
 	require.NoError(t, f.db.Model(&models.LLM{}).Where("id = ?", inactive).Update("active", false).Error)
-	// One that the project may not use.
-	require.NoError(t, f.db.Create(&models.LLM{Name: "Other", Vendor: models.ANTHROPIC, Active: true}).Error)
 
 	claude, codex = f.setups(t)
 	require.Len(t, claude.Files, 1)
@@ -95,6 +99,7 @@ func TestAgentSetupWithoutPolicy(t *testing.T) {
 	assert.Nil(t, claude.Policy)
 	assert.Equal(t, anthropic, claude.ProviderID)
 	assert.Equal(t, `tyk-ai login --agent claude-code --studio "https://studio.example.com"`, claude.SignInCommand)
+	assert.Equal(t, `tyk-ai setup claude-code --studio "https://studio.example.com" --project ALPHA`, claude.SetupCommand)
 	assert.JSONEq(t, `{
 		"apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
 		"env": {
@@ -130,6 +135,8 @@ func TestAgentSetupPicksProvider(t *testing.T) {
 	claude, codex = f.setups(t)
 	require.Len(t, claude.Files, 1)
 	assert.Contains(t, claude.Files[0].Content, `"https://gw.example.com/anthropic/b"`)
+	assert.Contains(t, claude.SetupCommand, fmt.Sprintf(" --project ALPHA --provider %d", bedrock))
+	assert.NotContains(t, codex.SetupCommand, "--provider")
 	assert.Equal(t, openAI, codex.ProviderID)
 
 	f.in.GatewayURL = ""
@@ -227,12 +234,24 @@ func TestAgentSetupUnavailable(t *testing.T) {
 	assert.Contains(t, codex.Files[0].Content, "env_key = 'TYK_API_KEY'")
 	assert.NotContains(t, codex.Files[0].Content, "tyk-ai")
 	assert.Empty(t, codex.SignInCommand)
+	assert.Empty(t, codex.SetupCommand, "tyk-ai setup signs in")
 	assert.NotContains(t, warningText(codex), "environment variable", "KeyEnv says it")
 	assert.NotContains(t, warningText(codex), "Microgateway")
 	assert.NotContains(t, warningText(codex), "long-lived")
 	f.assign(t, `{"schema_version":1,"credential":{"mode":"helper"}}`)
 	_, codex = f.setups(t)
 	assert.Contains(t, codex.Unavailable, "The policy needs sign-in")
+	require.NoError(t, f.db.Where("1 = 1").Delete(&models.AgentPolicyAssignment{}).Error)
+
+	// With a key the files do not need Studio's address, but the command does.
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"static"}}`)
+	claude, _ = f.setups(t)
+	assert.NotEmpty(t, claude.SetupCommand)
+	f.in.StudioURL = "http://studio.example.com"
+	claude, _ = f.setups(t)
+	assert.Len(t, claude.Files, 1, claude.Unavailable)
+	assert.Empty(t, claude.SetupCommand)
+	f.in.StudioURL = "https://studio.example.com"
 	require.NoError(t, f.db.Where("1 = 1").Delete(&models.AgentPolicyAssignment{}).Error)
 
 	// A policy that cannot be read is an error, not "no policy".

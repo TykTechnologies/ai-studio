@@ -180,6 +180,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 		assert.Zero(t, got.ForUserID, "%s: an ordinary App keeps its access", what)
 	}
 	check(store, "applied")
+	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	check(reloaded, "after a restart")
@@ -192,6 +193,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	})
 	delta.AgentApps, delta.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(delta))
+	waitStored(t, reloaded.lists)
 	var flagged int64
 	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
 	assert.EqualValues(t, 2, flagged, "both agent bindings stored as the agent's")
@@ -206,6 +208,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	})
 	rebind.AgentApps, rebind.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(rebind))
+	waitStored(t, reloaded.lists)
 	var row database.TokenBinding
 	require.NoError(t, db.Where("client_id = ?", "app-cli").First(&row).Error)
 	assert.True(t, row.Agent, "the rebound row is stored as the agent's")
@@ -220,6 +223,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	same := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
 	same.AgentApps, same.AgentAppsSet = nil, true
 	require.NoError(t, restarted.Apply(same))
+	waitStored(t, restarted.lists)
 	assert.False(t, restarted.AgentApp(20), "no longer listed: no longer an agent")
 
 	// A message whose only change is the list is stored too: a restart
@@ -231,6 +235,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	promote := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
 	promote.AgentApps, promote.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, restarted.Apply(promote))
+	waitStored(t, restarted.lists)
 	assert.True(t, mustReload(t, db).AgentApp(20), "after a restart: an agent again")
 	// app-cli back to App 21 first, so both Apps have rows.
 	back := tokenbinding.Delta(restarted.table, restarted.Hash(), tokenbinding.Table{
@@ -240,9 +245,11 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	})
 	back.AgentApps, back.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, restarted.Apply(back))
+	waitStored(t, restarted.lists)
 	swap := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
 	swap.AgentApps, swap.AgentAppsSet = []uint32{21}, true
 	require.NoError(t, restarted.Apply(swap))
+	waitStored(t, restarted.lists)
 	swapped := mustReload(t, db)
 	assert.False(t, swapped.AgentApp(20), "one agent demoted")
 	assert.True(t, swapped.AgentApp(21), "another made one")
@@ -301,6 +308,7 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 
 	// Read back from the database: the unrestricted user stays so, and
 	// alice's corrupt entitlements entitle her to nothing.
+	waitStored(t, store.lists)
 	require.NoError(t, db.Model(&database.TokenUserLink{}).Where("user_id = ?", 42).Update("entitlements", "{not json").Error)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
@@ -427,15 +435,14 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 }
 
 // The agent flags are stored only when the list changes, for the Apps it
-// changed, in batches: a delta whose list is the one held writes no flag,
-// and a list of more than a batch of Apps is stored whole.
+// changed: a delta whose list is the one held writes no row, and a list of
+// more than a batch of Apps is stored whole.
 func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
-	var updates, widest int // flag updates, and the most values one named
-	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:count_agent_flag_updates", func(tx *gorm.DB) {
+	var written int64 // rows of the table written
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:count_token_binding_rows", func(tx *gorm.DB) {
 		if tx.Statement.Table == "token_bindings" {
-			updates++
-			widest = max(widest, len(tx.Statement.Vars))
+			written += tx.RowsAffected
 		}
 	}))
 	const apps = 2*agentFlagBatch + 100
@@ -450,19 +457,21 @@ func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 	full := tokenbinding.Full(table)
 	full.AgentAppsSet = true // none are agents yet
 	require.NoError(t, store.Apply(full))
+	waitStored(t, store.lists)
 
 	same := tokenbinding.Delta(store.table, store.Hash(), store.table)
 	same.AgentAppsSet = true
-	updates = 0
+	written = 0
 	require.NoError(t, store.Apply(same))
-	assert.Zero(t, updates, "the list held: no flag written")
+	waitStored(t, store.lists)
+	assert.Zero(t, written, "the list held: no row written")
 
 	promote := tokenbinding.Delta(store.table, store.Hash(), store.table)
 	promote.AgentApps, promote.AgentAppsSet = list, true
-	updates = 0
+	written = 0
 	require.NoError(t, store.Apply(promote))
-	assert.Equal(t, 3, updates, "promoted in batches of %d", agentFlagBatch)
-	assert.LessOrEqual(t, widest, agentFlagBatch+1, "no update names more than a batch of Apps (plus the flag)")
+	waitStored(t, store.lists)
+	assert.EqualValues(t, apps, written, "one row for each App")
 	var flagged int64
 	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
 	assert.EqualValues(t, apps, flagged, "every App's rows, past one batch")
@@ -472,13 +481,17 @@ func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 
 	again := tokenbinding.Delta(store.table, store.Hash(), store.table)
 	again.AgentApps, again.AgentAppsSet = list, true
-	updates = 0
+	written = 0
 	require.NoError(t, store.Apply(again))
-	assert.Zero(t, updates, "the same list again: no flag written")
+	waitStored(t, store.lists)
+	assert.Zero(t, written, "the same list again: no row written")
 
 	demote := tokenbinding.Delta(store.table, store.Hash(), store.table)
 	demote.AgentApps, demote.AgentAppsSet = list[:1], true
+	written = 0
 	require.NoError(t, store.Apply(demote))
+	waitStored(t, store.lists)
 	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
 	assert.EqualValues(t, 1, flagged, "all but App 1 demoted, past one batch")
+	assert.EqualValues(t, apps-1, written)
 }

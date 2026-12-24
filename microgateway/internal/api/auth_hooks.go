@@ -42,6 +42,9 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if hybrid, ok := serviceContainer.GatewayService.(*services.HybridGatewayService); ok && hybrid != nil {
 		tokens.SetCredentialSync(hybrid.CredentialSync())
 	}
+	if serviceContainer.TokenUsers != nil {
+		tokens.SetTokenUserSyncer(serviceContainer.TokenUsers)
+	}
 	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
@@ -61,6 +64,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		AgentApp: newAgentAppHook(services.InstalledAgents),
 		// The custom agent types of the hub's catalog (TAS-83).
 		AgentMatcher: services.InstalledAgentMatcher,
+		// Identity refusals go to the control plane's audit trail (TAS-119).
+		IdentityDenied: serviceContainer.IdentityDenied,
 	}
 }
 

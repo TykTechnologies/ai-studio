@@ -63,6 +63,9 @@ type TokenAuthenticator struct {
 	// it is not asked. userAsks rate-limits it per subject.
 	requestUser func(tokenauth.UserProvisionRequest)
 	userAsks    userProvisionAsks
+	// userSyncs brings a user's groups up to date with a token
+	// (token_user_groups.go).
+	userSyncs userSyncs
 
 	// credentials is the edge's synced credential list, which says whether
 	// a user's membership is active (token_users.go); nil on an edge
@@ -196,7 +199,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return nil, err
 		}
 		if held {
-			return a.bound(res, appID, user, credential)
+			return a.bound(ctx, res, appID, user, credential)
 		}
 	}
 	// Not bound: the token's verified actor may be an agent of its own, which
@@ -207,7 +210,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return nil, err
 		}
 		if agentID != 0 {
-			return a.bound(res, agentID, user, credential)
+			return a.bound(ctx, res, agentID, user, credential)
 		}
 	}
 	// Else a token whose verified subject is linked to a user with a
@@ -216,7 +219,11 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// client may still be auto-provisioned an App, else the subject is not
 	// provisioned here.
 	if !ok && user.linked && user.link.HasMemberApp {
-		return a.authenticateUser(ctx, res, user.link, project)
+		link, err := a.followGroups(ctx, res, user.link, credential)
+		if err != nil {
+			return nil, refusedToken(res, 0, err)
+		}
+		return a.authenticateUser(ctx, res, link, project)
 	}
 	// Not bound here (auto-provisioning), or bound to an App this edge
 	// does not hold yet: the control plane resolves it.
@@ -232,7 +239,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		}
 		return nil, err
 	}
-	return a.bound(res, appID, user, credential)
+	return a.bound(ctx, res, appID, user, credential)
 }
 
 // tokenClient is a validated token's client, with the App the binding table

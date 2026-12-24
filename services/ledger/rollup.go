@@ -2,6 +2,9 @@ package ledger
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -14,8 +17,6 @@ import (
 )
 
 // sessionRows are all rows of one session: its chat records and its raw ledger.
-// Without ledger rows they can also be an App and user's calls that have no
-// session; only the days of the result mean anything then.
 type sessionRows struct {
 	records []models.LLMChatRecord
 	calls   []models.LedgerCall
@@ -39,7 +40,7 @@ type listPrice func(*models.LLMChatRecord) models.ModelPrice
 func roll(rows sessionRows, price listPrice) rollups {
 	records := make([]*models.LLMChatRecord, 0, len(rows.records))
 	for i := range rows.records {
-		if r := &rows.records[i]; r.InteractionType != models.GuardrailJudgeInteraction {
+		if r := &rows.records[i]; !r.InteractionType.OwnCall() {
 			records = append(records, r)
 		}
 	}
@@ -122,7 +123,15 @@ func agentTypeOf(r *models.LLMChatRecord) string {
 	return id
 }
 
-func currencyOf(r *models.LLMChatRecord) string { return cmp.Or(r.Currency, "USD") }
+// currencyOf is a record's currency. A price's can be any text; one that does
+// not fit the column gets a short name of its own, so that it stays apart.
+func currencyOf(r *models.LLMChatRecord) string {
+	if len(r.Currency) <= 8 {
+		return cmp.Or(r.Currency, "USD")
+	}
+	sum := sha256.Sum256([]byte(r.Currency))
+	return "~" + hex.EncodeToString(sum[:])[:7]
+}
 
 // ledger is a session's raw ledger, linked up.
 type ledger struct {
@@ -184,15 +193,19 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 	// have the same one.
 	type toolRef struct{ thread, ref string }
 	tools := map[toolRef]string{}
-	threads := map[string]string{} // by CallID, of calls that are not covered too
-	for i := range rows.calls {
-		threads[string(rows.calls[i].CallID)] = rows.calls[i].ThreadID
+	type callKey struct {
+		id string
+		at int64
+	}
+	threads := map[callKey]string{} // of calls that are not covered too
+	for _, c := range rows.calls {
+		threads[callKey{string(c.CallID), c.CalledAt.UnixNano()}] = c.ThreadID
 	}
 	kinds := map[kind]int{}
 	said := map[string]bool{} // what the user said, by thread and fingerprint
 	for i := range blocks {
 		row := &blocks[i]
-		ref := toolRef{threads[string(row.CallID)], string(row.ToolRef)}
+		ref := toolRef{threads[callKey{string(row.CallID), row.CalledAt.UnixNano()}], string(row.ToolRef)}
 		if row.Kind == contextledger.KindToolCall && ref.ref != "" {
 			tools[ref] = row.Name
 		}
@@ -285,7 +298,38 @@ func toolOf(b *models.LedgerBlock, called string) string {
 	case contextledger.KindToolResult:
 		name = cmp.Or(b.Name, called)
 	}
-	return cmp.Or(contextledger.MCPServer(name), name)
+	name = cmp.Or(contextledger.MCPServer(name), name)
+	if name == models.LedgerOtherTools { // a client's tool can have any name
+		name += "_"
+	}
+	return name
+}
+
+// keptTools are the tool names a rollup keeps apart, given what each took; nil
+// for all of them. It does not depend on the order things are added up in.
+func keptTools(tools map[string]models.LedgerAmounts) map[string]bool {
+	delete(tools, "") // no tool
+	if len(tools) <= models.LedgerToolLimit {
+		return nil
+	}
+	tokens := func(a models.LedgerAmounts) int64 {
+		return a.UncachedTokens + a.CacheReadTokens + a.CacheWriteTokens + a.OutputTokens
+	}
+	names := slices.SortedFunc(maps.Keys(tools), func(a, b string) int {
+		return cmp.Or(cmp.Compare(tools[b].CostNanos, tools[a].CostNanos), cmp.Compare(tokens(tools[b]), tokens(tools[a])), cmp.Compare(a, b))
+	})
+	kept := map[string]bool{"": true}
+	for _, name := range names[:models.LedgerToolLimit] {
+		kept[name] = true
+	}
+	return kept
+}
+
+// addTool adds what a tool took, in whatever currency.
+func addTool(tools map[string]models.LedgerAmounts, tool string, a models.LedgerAmounts) {
+	sum := tools[tool]
+	addAmounts(&sum, a)
+	tools[tool] = sum
 }
 
 // turns are the turns the records belong to, which are in order of time. When
@@ -466,7 +510,7 @@ func ratesOf(vendor string, p models.ModelPrice, c *models.LedgerCall) rates {
 		hour := min(float64(c.CacheWrite1hTokens)/float64(c.CacheWriteTokens), 1)
 		write += hour * (models.CacheWrite1hPriceFor(write, p.CacheWrite1hPT) - write)
 	}
-	return rates{input: p.CPIT, read: read, write: write, output: p.CPT}
+	return rates{input: max(p.CPIT, 0), read: max(read, 0), write: max(write, 0), output: max(p.CPT, 0)}
 }
 
 // nanosPerCost is LLMChatRecord.Cost's unit, a 10000th of the currency's.
@@ -517,10 +561,33 @@ func (b *breakdown) add(c *call, usage []models.LedgerUsage) {
 	}
 }
 
+// limited is the usage with at most LedgerToolLimit tools.
+func (b *breakdown) limited() map[usageKey]*models.LedgerAmounts {
+	tools := map[string]models.LedgerAmounts{}
+	for k, a := range b.usage {
+		addTool(tools, k.tool, *a)
+	}
+	kept := keptTools(tools)
+	if kept == nil {
+		return b.usage
+	}
+	out := map[usageKey]*models.LedgerAmounts{}
+	for k, a := range b.usage {
+		if !kept[k.tool] {
+			k.tool = models.LedgerOtherTools
+		}
+		if out[k] == nil {
+			out[k] = &models.LedgerAmounts{}
+		}
+		addAmounts(out[k], *a)
+	}
+	return out
+}
+
 func (b *breakdown) totals() models.LedgerTotals {
 	t := models.LedgerTotals{Calls: b.calls, CoveredCalls: b.covered, ReasoningTokens: b.reasoning, Usage: []models.LedgerUsage{}}
 	priced, all := map[string]bool{}, map[string]bool{}
-	for k, a := range b.usage {
+	for k, a := range b.limited() {
 		t.Usage = append(t.Usage, models.LedgerUsage{CategoryID: k.category, Tool: k.tool, LLMID: k.llm, Model: k.model, Currency: k.currency, LedgerAmounts: *a})
 		addAmounts(&t.LedgerAmounts, *a)
 		all[k.currency] = true
@@ -573,11 +640,7 @@ func dayKeyOf(d *models.LedgerDailyRollup) dayKey {
 // addToDay adds a call to its day: one row counts it and others, one for each
 // kind of content, have its amounts.
 func addToDay(days map[dayKey]*models.LedgerDailyRollup, r *models.LLMChatRecord, c *call, usage []models.LedgerUsage) {
-	base := models.LedgerDailyRollup{
-		Day: r.TimeStamp.UTC().Truncate(24 * time.Hour), UserID: userOf(r), AppID: r.AppID,
-		ProjectID: valueOf(r.ProjectID), TeamID: valueOf(r.TeamID), AgentType: agentTypeOf(r),
-		LLMID: r.LLMID, Model: models.BoundTraceIdentity(r.Name), Currency: currencyOf(r),
-	}
+	base := dayOf(r)
 	count := base
 	count.CategoryID, count.Calls = contextledger.CategoryNone, 1
 	if c != nil {
@@ -588,6 +651,15 @@ func addToDay(days map[dayKey]*models.LedgerDailyRollup, r *models.LLMChatRecord
 		row := base
 		row.CategoryID, row.Tool, row.LedgerAmounts = u.CategoryID, u.Tool, u.LedgerAmounts
 		mergeDay(days, row)
+	}
+}
+
+// dayOf is the daily rollup of a record's day, without figures.
+func dayOf(r *models.LLMChatRecord) models.LedgerDailyRollup {
+	return models.LedgerDailyRollup{
+		Day: r.TimeStamp.UTC().Truncate(24 * time.Hour), UserID: userOf(r), AppID: r.AppID,
+		ProjectID: valueOf(r.ProjectID), TeamID: valueOf(r.TeamID), AgentType: agentTypeOf(r),
+		LLMID: r.LLMID, Model: models.BoundTraceIdentity(r.Name), Currency: currencyOf(r),
 	}
 }
 
@@ -603,15 +675,24 @@ func mergeDay(days map[dayKey]*models.LedgerDailyRollup, row models.LedgerDailyR
 	addAmounts(&have.LedgerAmounts, row.LedgerAmounts)
 }
 
-// mergeDays adds up the days of several sessions.
-func mergeDays(sessions ...[]models.LedgerDailyRollup) []models.LedgerDailyRollup {
-	days := map[dayKey]*models.LedgerDailyRollup{}
-	for _, rows := range sessions {
-		for _, row := range rows {
-			mergeDay(days, row)
-		}
+// limitTools leaves the rows of a day at most LedgerToolLimit tools.
+func limitTools(rows []models.LedgerDailyRollup) []models.LedgerDailyRollup {
+	tools := map[string]models.LedgerAmounts{}
+	for _, row := range rows {
+		addTool(tools, row.Tool, row.LedgerAmounts)
 	}
-	return sortedDays(days)
+	kept := keptTools(tools)
+	if kept == nil {
+		return rows
+	}
+	out := map[dayKey]*models.LedgerDailyRollup{}
+	for _, row := range rows {
+		if !kept[row.Tool] {
+			row.Tool = models.LedgerOtherTools
+		}
+		mergeDay(out, row)
+	}
+	return sortedDays(out)
 }
 
 func sortedDays(days map[dayKey]*models.LedgerDailyRollup) []models.LedgerDailyRollup {

@@ -103,6 +103,7 @@ type tokenEdge struct {
 	client *edgegrpc.SimpleEdgeClient
 	auth   *services.TokenAuthenticator
 	db     *gorm.DB
+	store  *services.TokenBindingStore
 }
 
 func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
@@ -131,7 +132,7 @@ func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 	// database does in the microgateway, and the client writes to it.
 	auth := services.NewTokenAuthenticator(db, services.NewCryptoService(encryptionKey).Decrypt, store)
 	require.NoError(t, client.Start())
-	e := &tokenEdge{id: id, path: path, client: client, db: db, auth: auth}
+	e := &tokenEdge{id: id, path: path, client: client, db: db, auth: auth, store: store}
 	t.Cleanup(e.stop)
 	return e
 }
@@ -140,6 +141,7 @@ func (e *tokenEdge) stop() {
 	if e.client != nil {
 		_ = e.client.Stop()
 		e.client = nil
+		e.store.Close()
 		_ = database.Close(e.db)
 	}
 }

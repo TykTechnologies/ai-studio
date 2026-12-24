@@ -20,8 +20,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	grpclib "google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	grpcmetadata "google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/config"
@@ -192,6 +194,13 @@ func TestControlPlaneNextToAFullStudio_Postgres(t *testing.T) {
 	require.True(t, reg.Success, reg.Message)
 	require.NotNil(t, reg.InitialConfig, "the edge gets its configuration snapshot")
 	assert.NotEmpty(t, reg.InitialConfig.Checksum)
+
+	// It cannot update a token user's groups, and says so: an edge would
+	// take Unimplemented for an older control plane, and serve the token
+	// with the groups it holds.
+	_, err = client.SyncTokenUser(edgeContext(context.Background()), &pb.SyncTokenUserRequest{EdgeId: edgeID, IssuerId: 1, Token: "t"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.ErrorContains(t, err, "headless control plane")
 
 	edge := openEdgeStream(t, client, edgeID)
 	require.Eventually(t, func() bool {

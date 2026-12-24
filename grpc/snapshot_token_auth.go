@@ -67,6 +67,21 @@ func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) 
 		if i.JITProvisioning {
 			out[len(out)-1].JitProvisioning = true
 		}
+		// The issuer's tokens decide their users' groups (znqr.312); set
+		// only when they do, for the same reason.
+		if i.ManagesGroups() {
+			is := out[len(out)-1]
+			is.GroupsClaim = i.GroupsClaim
+			for value, id := range i.GroupMapping {
+				if is.GroupMapping == nil {
+					is.GroupMapping = make(map[string]uint32, len(i.GroupMapping))
+				}
+				is.GroupMapping[value] = uint32(id)
+			}
+			if i.DefaultGroupID != nil {
+				is.DefaultGroupId = uint32(*i.DefaultGroupID)
+			}
+		}
 	}
 	return out, nil
 }

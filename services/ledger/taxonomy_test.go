@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -262,8 +263,8 @@ func TestCategoryNumbersAtOnce_Postgres(t *testing.T) {
 func TestQuestion(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	_, v := starter(t, db)
-	q := Question(append(v.Categories, TaxonomyCategory{Key: "legal", Name: "Legal"}, TaxonomyCategory{Key: "legal.nda", Name: "NDAs", Description: "Signed ones.", Parent: "legal"}))
-	assert.Equal(t, []string{decisions.TypeChoice, QuestionName}, []string{q.Type, q.Name})
+	q := question(append(v.Categories, TaxonomyCategory{Key: "legal", Name: "Legal"}, TaxonomyCategory{Key: "legal.nda", Name: "NDAs", Description: "Signed ones.", Parent: "legal"}))
+	assert.Equal(t, []string{decisions.TypeChoice, classify.QuestionName}, []string{q.Type, q.Name})
 	choices := map[string]string{}
 	for _, c := range q.Choices {
 		choices[c.Value] = c.Description
@@ -281,7 +282,7 @@ func TestSettingsTaxonomyVersion_Postgres(t *testing.T) {
 		f, draft := fork(t, db, "ours")
 		missing := draft.ID + 1000
 		for _, id := range []uint{draft.ID, missing} {
-			_, _, err := Save(db, true, 1, &id)
+			_, _, err := Save(db, true, 1, Optional{TaxonomyVersionID: &id})
 			require.ErrorIs(t, err, ErrInvalidSettings)
 			assert.ErrorContains(t, err, "not a published version")
 		}
@@ -294,14 +295,14 @@ func TestSettingsTaxonomyVersion_Postgres(t *testing.T) {
 		s, err = Settings(db)
 		require.NoError(t, err)
 		assert.Zero(t, s.TaxonomyVersionID, "publishing does not put a version in use")
-		_, after, err := Save(db, true, 1, &v.ID)
+		_, after, err := Save(db, true, 1, Optional{TaxonomyVersionID: &v.ID})
 		require.NoError(t, err)
 		assert.Equal(t, v.ID, after.TaxonomyVersionID)
-		_, after, err = Save(db, true, 1, nil)
+		_, after, err = Save(db, true, 1, Optional{})
 		require.NoError(t, err)
 		assert.Equal(t, v.ID, after.TaxonomyVersionID, "kept when not named")
 		var zero uint
-		before, after, err := Save(db, true, 1, &zero)
+		before, after, err := Save(db, true, 1, Optional{TaxonomyVersionID: &zero})
 		require.NoError(t, err)
 		assert.Equal(t, []uint{v.ID, 0}, []uint{before.TaxonomyVersionID, after.TaxonomyVersionID})
 	})

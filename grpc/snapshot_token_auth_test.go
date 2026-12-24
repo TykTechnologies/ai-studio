@@ -472,17 +472,17 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	a := liveTestApp(t, db)
 	reads.n.Store(0)
 
-	empty := server.tokenBindingHash("default")
-	assert.Equal(t, empty, server.tokenBindingHash("default"))
+	empty := server.heartbeatTokenState("default").hash
+	assert.Equal(t, empty, server.heartbeatTokenState("default").hash)
 	assert.EqualValues(t, 1, reads.n.Load(), "the second heartbeat reads the cache")
 
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
-	assert.Equal(t, empty, server.tokenBindingHash("default"), "no event yet: the cached hash")
+	assert.Equal(t, empty, server.heartbeatTokenState("default").hash, "no event yet: the cached hash")
 	ev, err := eventbridge.NewEvent(topicTokenBindingsChanged, "control", eventbridge.DirLocal, map[string]any{})
 	require.NoError(t, err)
 	server.eventBus.Publish(ev)
 	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}.Hash()
-	require.Eventually(t, func() bool { return server.tokenBindingHash("default") == want }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return server.heartbeatTokenState("default").hash == want }, 5*time.Second, 10*time.Millisecond)
 
 	// A change while the table is read: what was read is not cached over
 	// it, so the next heartbeat reads again.
@@ -490,9 +490,9 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	change := server.tokenBindingTables.invalidate
 	reads.during.Store(&change)
 	before := reads.n.Load()
-	server.tokenBindingHash("default")
+	server.heartbeatTokenState("default")
 	reads.during.Store(nil)
-	server.tokenBindingHash("default")
+	server.heartbeatTokenState("default")
 	assert.EqualValues(t, before+2, reads.n.Load(), "the read that met a change was not cached")
 }
 
@@ -510,8 +510,8 @@ func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	require.True(t, admitted)
 
 	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}
-	assert.Equal(t, want.Hash(), server.tokenBindingHash("team-a"))
-	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: the empty table's hash")
+	assert.Equal(t, want.Hash(), server.heartbeatTokenState("team-a").hash)
+	assert.Equal(t, tokenbinding.Table{}.Hash(), server.heartbeatTokenState("team-b").hash, "unlicensed: the empty table's hash")
 
 	licensed, unlicensed := newFakeEdgeStream(), newFakeEdgeStream()
 	server.edgeMutex.Lock()
@@ -592,7 +592,7 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	require.Len(t, got, 2, "the push in flight, then one catch-up for both changes")
 	assert.True(t, got[0].Full)
 	assert.False(t, got[1].Full, "the catch-up is the delta from what it holds")
-	assert.Equal(t, server.tokenBindingHash("default"), got[1].Hash, "current without a heartbeat or another push")
+	assert.Equal(t, server.heartbeatTokenState("default").hash, got[1].Hash, "current without a heartbeat or another push")
 	assert.False(t, server.edgeConnections["slow"].tokenBindings.pushing.Load(), "its sender has ended")
 
 	// Free again: the next change reaches it as before.
@@ -601,7 +601,7 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	server.tokenBindingTables.invalidate()
 	<-server.pushTokenBindings()
 	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 3)
-	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
+	assert.Equal(t, server.heartbeatTokenState("default").hash, tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
 }
 
 // A sender whose edge reconnected while it was sending sends its catch-up

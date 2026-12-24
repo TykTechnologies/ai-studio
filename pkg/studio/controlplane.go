@@ -24,6 +24,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -116,6 +118,7 @@ type ControlPlane struct {
 	licensing licensing.Service
 	control   *grpc.ControlServer
 	pushes    *pushes.Coordinator
+	audit     audit.Service
 
 	cancelBackground context.CancelFunc
 	analyticsTee     *analytics.Tee
@@ -179,7 +182,7 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		return nil, err
 	}
 
-	c.licensing = licensing.NewService(licensing.Config{
+	c.licensing = newLicensingService(licensing.Config{
 		LicenseKey:          conf.LicenseKey,
 		LicenseSource:       opts.License,
 		TelemetryDisabled:   true,
@@ -218,14 +221,16 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		tracing.Use(opts.TracerProvider, opts.Propagator)
 	}
 
-	analytics.StartRecording(backgroundCtx, c.db, analytics.WithAgentTypeCatalog())
+	analytics.StartRecording(backgroundCtx, c.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		c.analyticsPrimary = analytics.GetHandler()
 		c.analyticsTee = analytics.NewTee(c.analyticsPrimary, opts.AnalyticsSinks...)
 		analytics.SetHandler(c.analyticsTee)
 	}
 
-	c.control, err = grpc.NewControlServer(controlServerConfig(conf, nodeID, opts.TLSConfig), c.db)
+	serverConfig := controlServerConfig(conf, nodeID, opts.TLSConfig)
+	serverConfig.Headless = true
+	c.control, err = grpc.NewControlServer(serverConfig, c.db)
 	if err != nil {
 		return nil, fmt.Errorf("studio: create gRPC control server: %w", err)
 	}
@@ -235,6 +240,10 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	// Read-only too: the projects settings and each App's project for
 	// edges (TAS-78/79).
 	c.control.SetProjects(projects.NewService(projects.Deps{DB: c.db}))
+
+	// Identity refusals edges report go to the audit trail (TAS-119).
+	c.audit = headlessAudit(c.db, conf.Audit)
+	c.control.SetIdentityDenialRecorder(&services.IdentityDenialRecorder{DB: c.db, Audit: func() audit.Service { return c.audit }})
 
 	// Licensed namespaces (Enterprise licence slots) gate edge config.
 	ent := entitlements.NewService(entitlements.Deps{DB: c.db, Licensing: func() licensing.Service { return c.licensing }})
@@ -254,6 +263,24 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	c.startRelay(c.control.GetEventBus(), cluster.RelayOptions{Filter: headlessRelayFilter})
 	logger.Infof("Headless control plane ready as replica %s", nodeID)
 	return c, nil
+}
+
+// headlessAudit is a headless control plane's audit trail (Enterprise),
+// written to the shared database. It never deletes records: only the full
+// Studio applies the retention, so this replica's AUDIT_RETENTION_DAYS
+// cannot shorten it. Records that will not be in the shared database are
+// said so once, here.
+func headlessAudit(db *gorm.DB, conf config.AuditConfig) audit.Service {
+	conf.RetentionDays = 0
+	if audit.IsEnterpriseAvailable() {
+		switch {
+		case !conf.Enabled:
+			logger.Warn("Audit trail: off on this control plane (AUDIT_ENABLED=false); identity refusals its edges report are not recorded")
+		case !conf.StoresToDB():
+			logger.Warnf("Audit trail: identity refusals this control plane's edges report go only to the file %s on this host (AUDIT_STORE_TYPE=%s), not to the shared database, so AI Studio does not list them", conf.FilePath, conf.StoreType)
+		}
+	}
+	return audit.NewService(db, conf)
 }
 
 // defaultControlPlaneLogger logs JSON to stderr at level (info when empty or
@@ -297,6 +324,10 @@ func (c *ControlPlane) stop(ctx context.Context) error {
 	}
 	if c.pushes != nil {
 		c.pushes.Stop()
+	}
+	if c.audit != nil {
+		// After the edge streams: writes what their reports queued.
+		c.audit.Stop()
 	}
 	c.stopCluster(ctx)
 	if c.analyticsTee != nil {

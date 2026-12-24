@@ -73,6 +73,8 @@ type record struct {
 	Studio string `json:"studio"`
 	Agent  string `json:"agent"`
 	Store  string `json:"store"`
+	// ID names this login: signing in again gives another one.
+	ID string `json:"id,omitempty"`
 	// RefreshSent identifies the refresh token last sent to Studio. While it
 	// is still the stored one, no answer came: Studio may have used it up.
 	RefreshSent string `json:"refresh_sent,omitempty"`
@@ -193,6 +195,17 @@ func (m *Manager) find(t cliflags.Target) (record, error) {
 	return record{}, fmt.Errorf("%s is signed in to more than one AI Studio; add --studio with one of: %s", t.Agent, strings.Join(urls, ", "))
 }
 
+// Login returns the stored login for t, with its Studio, and the ID that keeps
+// it apart from an earlier or later one. ID is "" for a login that was stored
+// before there were IDs and not refreshed since.
+func (m *Manager) Login(t cliflags.Target) (login cliflags.Target, id string, err error) {
+	rec, err := m.find(t)
+	if err != nil {
+		return t, "", err
+	}
+	return rec.target(), rec.ID, nil
+}
+
 func (m *Manager) file() secret.Store { return secret.File{Dir: m.Dir.Logins()} }
 
 func (m *Manager) store(rec record) (secret.Store, error) {
@@ -228,7 +241,8 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 }
 
 // save keeps tok and the record of its login, in the store rec names or, when
-// that fails, in a file, which it says. It sets rec.Store.
+// that fails, in a file, which it says. It sets rec.Store, and rec.ID if it
+// has none.
 func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
 	b, err := json.Marshal(tok)
 	if err != nil {
@@ -236,6 +250,9 @@ func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
 	}
 	if err := userdir.MakeDir(m.Dir.Logins()); err != nil {
 		return err
+	}
+	if rec.ID == "" {
+		rec.ID = random()
 	}
 	if rec.Store != secret.FileName {
 		s, err := m.store(*rec)

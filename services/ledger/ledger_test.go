@@ -86,15 +86,15 @@ func TestSettings_Postgres(t *testing.T) {
 		assert.False(t, s.Enabled, "off until saved")
 		assert.Equal(t, usual, s.RetentionDays)
 
-		before, after, err := Save(db, true, 2, nil)
+		before, after, err := Save(db, true, 2, Optional{})
 		require.NoError(t, err)
 		assert.Equal(t, []any{false, usual, true, 2}, []any{before.Enabled, before.RetentionDays, after.Enabled, after.RetentionDays})
-		before, after, err = Save(db, false, limit, nil)
+		before, after, err = Save(db, false, limit, Optional{})
 		require.NoError(t, err)
 		assert.Equal(t, []any{true, 2, false, limit}, []any{before.Enabled, before.RetentionDays, after.Enabled, after.RetentionDays})
 
 		for _, days := range []int{-1, 0, limit + 1} {
-			_, _, err := Save(db, true, days, nil)
+			_, _, err := Save(db, true, days, Optional{})
 			require.ErrorIs(t, err, ErrInvalidSettings)
 			assert.ErrorContains(t, err, "between 1 and "+map[bool]string{true: "30", false: "3 on SQLite"}[e == pgtest.Postgres])
 		}
@@ -104,7 +104,7 @@ func TestSettings_Postgres(t *testing.T) {
 
 		// Saving keeps the settings it does not name.
 		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Updates(map[string]any{"taxonomy_version_id": 9, "classifier_sample": 0.5}).Error)
-		_, after, err = Save(db, true, 1, nil)
+		_, after, err = Save(db, true, 1, Optional{})
 		require.NoError(t, err)
 		assert.Equal(t, uint(9), after.TaxonomyVersionID)
 		assert.Equal(t, 0.5, after.ClassifierSample)
@@ -117,6 +117,67 @@ func TestSettings_Postgres(t *testing.T) {
 	})
 }
 
+func TestSettingsClassifier_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		add := func(name string, vendor models.Vendor, model, namespace string, active bool) *models.LLM {
+			llm := &models.LLM{Name: name, Vendor: vendor, DefaultModel: model, Namespace: namespace, Active: active}
+			require.NoError(t, db.Create(llm).Error)
+			require.NoError(t, db.Model(llm).Update("active", active).Error)
+			return llm
+		}
+		llm := add("classifier", models.OPENAI, "gpt-6-luna", "", true)
+		half, all, none := 0.5, 1.0, uint(0)
+
+		refused := func(name, why string, more Optional) {
+			t.Helper()
+			_, _, err := Save(db, true, 1, more)
+			require.ErrorIs(t, err, ErrInvalidSettings, name)
+			assert.ErrorContains(t, err, why, name)
+		}
+		missing := llm.ID + 1000
+		refused("missing", "classifier_llm_id", Optional{ClassifierLLMID: &missing, ClassifierSample: &half})
+		for _, bad := range []*models.LLM{
+			add("inactive", models.OPENAI, "gpt-6-luna", "", false),
+			add("in a namespace", models.OPENAI, "gpt-6-luna", "eu", true),
+			add("chat model", models.OPENAI, "gpt-4o", "", true),
+			add("no default model", models.SYSTEMONE, "", "", true),
+		} {
+			refused(bad.Name, "classifier_llm_id", Optional{ClassifierLLMID: &bad.ID, ClassifierSample: &half})
+		}
+		refused("no sample yet", "classifier_sample", Optional{ClassifierLLMID: &llm.ID})
+		for _, sample := range []float64{-0.1, 0, 1.1} {
+			refused("sample", "classifier_sample", Optional{ClassifierLLMID: &llm.ID, ClassifierSample: &sample})
+		}
+		s, err := Settings(db)
+		require.NoError(t, err)
+		assert.False(t, s.Enabled, "a refused save changes nothing")
+
+		saved := func(more Optional) (*uint, float64) {
+			t.Helper()
+			_, after, err := Save(db, true, 1, more)
+			require.NoError(t, err)
+			return after.ClassifierLLMID, after.ClassifierSample
+		}
+		id, sample := saved(Optional{ClassifierLLMID: &llm.ID, ClassifierSample: &half})
+		require.NotNil(t, id)
+		assert.Equal(t, []any{llm.ID, 0.5}, []any{*id, sample})
+		id, sample = saved(Optional{ClassifierSample: &all})
+		require.NotNil(t, id)
+		assert.Equal(t, []any{llm.ID, 1.0}, []any{*id, sample})
+		zero := 0.0
+		refused("no sample for the chosen one", "classifier_sample", Optional{ClassifierSample: &zero})
+
+		// One that can't be used any more is no reason to refuse the rest.
+		require.NoError(t, db.Model(llm).Update("active", false).Error)
+		id, _ = saved(Optional{})
+		require.NotNil(t, id, "kept when not named")
+		assert.Equal(t, llm.ID, *id)
+		id, sample = saved(Optional{ClassifierLLMID: &none})
+		assert.Nil(t, id)
+		assert.Equal(t, 1.0, sample)
+	})
+}
+
 // Each of several saves at once reports what it replaced: their changes form a
 // chain without a gap.
 func TestSaveAtOnce_Postgres(t *testing.T) {
@@ -124,7 +185,7 @@ func TestSaveAtOnce_Postgres(t *testing.T) {
 	type change struct{ before, after int }
 	changes := make([]change, 8)
 	for _, err := range pgtest.Concurrently(8, func(i int) error {
-		before, after, err := Save(db, true, 10+i, nil)
+		before, after, err := Save(db, true, 10+i, Optional{})
 		changes[i] = change{before.RetentionDays, after.RetentionDays}
 		return err
 	}) {
@@ -188,7 +249,7 @@ func TestRetention_Postgres(t *testing.T) {
 	}
 	store(t, db, callAt(time.Now().UTC(), 1))
 
-	_, _, err = Save(db, true, 2, nil)
+	_, _, err = Save(db, true, 2, Optional{})
 	require.NoError(t, err)
 	require.NoError(t, m.Pass(t.Context()))
 	for _, table := range rawTables {
@@ -297,7 +358,7 @@ func TestSweep_SQLite(t *testing.T) {
 	all(-3, "three days are kept")
 	assert.Equal(t, daysBefore(now, -6, -4), ran, "oldest first, each day once")
 
-	_, _, err := Save(db, false, 1, nil)
+	_, _, err := Save(db, false, 1, Optional{})
 	require.NoError(t, err)
 	require.NoError(t, s.sweep(t.Context()))
 	all(-1, "a lower retention, with the ledger off")
@@ -318,13 +379,13 @@ func TestSweepRechecks_SQLite(t *testing.T) {
 		during  func(db *gorm.DB, l *leader, cancel func())
 		wantErr error
 	}{
-		"retention raised": {during: func(db *gorm.DB, _ *leader, _ func()) { _, _, _ = Save(db, true, 3, nil) }},
+		"retention raised": {during: func(db *gorm.DB, _ *leader, _ func()) { _, _, _ = Save(db, true, 3, Optional{}) }},
 		"lease lost":       {during: func(_ *gorm.DB, l *leader, _ func()) { l.leads.Store(false) }},
 		"canceled":         {during: func(_ *gorm.DB, _ *leader, cancel func()) { cancel() }, wantErr: context.Canceled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := pgtest.OpenSQLite(t)
-			_, _, err := Save(db, true, 1, nil)
+			_, _, err := Save(db, true, 1, Optional{})
 			require.NoError(t, err)
 			store(t, db, callAt(today().AddDate(0, 0, -3).Add(12*time.Hour), 1))
 			l := leading()
