@@ -769,6 +769,7 @@ A session can have calls for more than one end user.
 **What an erasure doesn't cover:**
 
 - **Calls that arrive after it.** The erasure deletes what is there when it runs. If the person's agents keep calling, stop them first or run the erasure again.
+- **Some calls that name nobody and are still waiting to be assembled.** Such a call goes when it says which of the person's calls it belongs to. If it doesn't say so, it can stay, without its captured content, session name and agent name.
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
