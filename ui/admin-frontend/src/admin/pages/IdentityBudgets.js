@@ -45,6 +45,15 @@ import { PERIOD_OPTIONS, formatApiPeriod, periodLabel } from "../utils/budgetFor
 // (TAS-121, Enterprise), enforced by Microgateways. An agent's own budget is
 // its App's: the Agents page shows it.
 
+// What an agent type's budget does not cover, shown in its section and where
+// one is created or edited.
+const AGENT_TYPE_LIMITS =
+  "Use it to limit signed-in and registered agents. It is not a limit on everything a tool spends. " +
+  "It covers requests through hub-managed Microgateways, from agents registered with that type and from coding agents " +
+  "signed in to AI Studio. A coding agent that uses a personal key, or the key of an App that is not an agent, does not " +
+  "count and is not refused. Requests through Studio's own gateway do not count and are not refused either. To limit a " +
+  "tool that uses a key, set the budget of its App. A personal key spends its owner's project allocation and counts towards the user's budget.";
+
 const SCOPES = [
   {
     scope: SCOPE_USER,
@@ -59,6 +68,7 @@ const SCOPES = [
     title: "Agent types",
     noun: "agent type",
     empty: "No agent type has a budget.",
+    limits: AGENT_TYPE_LIMITS,
     read: P.AGENT_TYPES_READ,
     write: P.AGENT_TYPES_WRITE,
   },
@@ -136,6 +146,7 @@ const BudgetDialog = ({ budget, noun, users, taken, onClose, onSaved }) => {
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
+          {!isUser && <Alert severity="info">{AGENT_TYPE_LIMITS}</Alert>}
           {isNew && isUser && (
             <Autocomplete
               options={users.filter((u) => !taken.has(u.id))}
@@ -306,10 +317,10 @@ const IdentityBudgets = () => {
       </TitleBox>
       <Box sx={{ p: 3 }}>
         <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
-          A user&apos;s budget covers the LLM requests they make signed in through a gateway, across Apps and projects. An
-          agent type&apos;s budget covers every agent of that type. Microgateways enforce them. Studio&apos;s own gateway
-          doesn&apos;t, but its spend counts. Studio chat is not counted and not refused. Only requests with a verified user
-          or agent type count: a personal key counts for its owner, an App key names no user. An agent&apos;s own budget is on the{" "}
+          A user&apos;s budget covers the LLM requests they make signed in through a gateway, across Apps and projects.
+          Microgateways enforce it. Studio&apos;s own gateway doesn&apos;t, but its spend counts. A personal key counts for
+          its owner. The key of an App or project names no user, so requests with it don&apos;t count. Studio chat is not
+          counted and not refused. An agent&apos;s own budget is on the{" "}
           <Link component={RouterLink} to="/admin/agent-identities">
             Agents
           </Link>{" "}
@@ -326,8 +337,8 @@ const IdentityBudgets = () => {
           )}
           {!budgets && !error && <CircularProgress size={24} />}
           {budgets &&
-            SCOPES.filter((s) => can(s.read)).map(({ scope, title, noun, empty, write }) => (
-              <Section key={scope} title={title}>
+            SCOPES.filter((s) => can(s.read)).map(({ scope, title, noun, empty, limits, write }) => (
+              <Section key={scope} title={title} description={limits}>
                 <BudgetTable
                   budgets={ofScope(scope)}
                   canWrite={can(write)}
