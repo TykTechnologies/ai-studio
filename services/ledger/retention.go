@@ -24,22 +24,12 @@ const (
 	// that SQLite's other writers get their turn.
 	deleteBatch = 1000
 	deletePause = 20 * time.Millisecond
+	stopWait    = 10 * time.Second
 )
 
 // rawTables hold the raw ledger, blocks first: what is deleted of a day never
 // leaves blocks without their call.
 var rawTables = []string{"ledger_blocks", "ledger_calls"}
-
-// beforeDayGoes runs before the raw rows of a UTC day are removed, on Postgres
-// and on SQLite; an error keeps them, and it is tried again. It runs once for
-// each raw table on Postgres and once for both on SQLite, and again when a
-// removal failed or another replica took over, so running it twice must do no
-// harm. When it runs again, some of the day's rows can already be gone: those
-// of the other table or, on SQLite, a part of them (models/ledger.go, "When
-// rollups become final"). It must return when ctx is done.
-//
-// Nothing needs the rows yet.
-func beforeDayGoes(ctx context.Context, _ *gorm.DB, _ time.Time) error { return ctx.Err() }
 
 // beforeDayFunc is beforeDayGoes, except in tests.
 type beforeDayFunc func(ctx context.Context, db *gorm.DB, day time.Time) error
@@ -137,7 +127,17 @@ func repeat(leader partition.Leader, name string, interval time.Duration, fn fun
 	return func() {
 		stopLeading()
 		cancel()
-		<-done
+		waitFor(done, "the retention")
+	}
+}
+
+// waitFor waits for a loop that was told to stop, as long as
+// partition.Maintainer.Stop does.
+func waitFor(done <-chan struct{}, what string) {
+	select {
+	case <-done:
+	case <-time.After(stopWait):
+		logger.Warnf("Context ledger: stopping %s timed out", what)
 	}
 }
 
@@ -190,8 +190,9 @@ func (s *sweeper) expired(ctx context.Context, day time.Time) (bool, error) {
 	return !day.AddDate(0, 0, 1).After(s.now().UTC().AddDate(0, 0, -days).Add(-expiryGrace)), nil
 }
 
-// deleteDay deletes the rows up to the end of day in batches. It reports false
-// when it had to stop because this replica no longer leads.
+// deleteDay deletes the rows of day in batches. A row of an earlier day that came
+// since the step before has its own turn. It reports false when it had to stop
+// because this replica no longer leads.
 func (s *sweeper) deleteDay(ctx context.Context, day time.Time) (done bool, err error) {
 	var total int64
 	for _, table := range rawTables {
@@ -200,7 +201,7 @@ func (s *sweeper) deleteDay(ctx context.Context, day time.Time) (done bool, err 
 				return false, ctx.Err()
 			}
 			res := s.db.WithContext(ctx).Exec("DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+
-				" WHERE called_at < ? LIMIT ?)", day.AddDate(0, 0, 1), deleteBatch)
+				" WHERE called_at >= ? AND called_at < ? LIMIT ?)", day, day.AddDate(0, 0, 1), deleteBatch)
 			if res.Error != nil {
 				return false, res.Error
 			}

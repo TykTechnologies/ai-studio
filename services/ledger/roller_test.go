@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,16 +32,26 @@ type hub struct {
 func newHub(t testing.TB, db *gorm.DB) *hub {
 	h := &hub{t: t, db: db, at: today().Add(12 * time.Hour)}
 	h.r = h.replica()
-	_, _, err := Save(db, true, 1, Optional{})
-	require.NoError(t, err)
-	require.NoError(t, db.Create(&models.ModelPrice{ModelName: "m", Vendor: "anthropic", CPIT: testPrice.CPIT, CPT: testPrice.CPT,
-		CacheReadPT: testPrice.CacheReadPT, CacheWritePT: testPrice.CacheWritePT}).Error)
-	if !isSQLite(db) {
-		m, err := newMaintainer(db, leading(), beforeDayGoes)
-		require.NoError(t, err)
-		require.NoError(t, m.Pass(t.Context()))
-	}
+	require.NoError(t, prepareHub(db))
 	return h
+}
+
+func prepareHub(db *gorm.DB) error {
+	if _, _, err := Save(db, true, 1, Optional{}); err != nil {
+		return err
+	}
+	if err := db.Unscoped().Where("1 = 1").Delete(&models.ModelPrice{}).Error; err != nil {
+		return err
+	}
+	if err := db.Create(&models.ModelPrice{ModelName: "m", Vendor: "anthropic", CPIT: testPrice.CPIT, CPT: testPrice.CPT,
+		CacheReadPT: testPrice.CacheReadPT, CacheWritePT: testPrice.CacheWritePT}).Error; err != nil || isSQLite(db) {
+		return err
+	}
+	m, err := newMaintainer(db, leading(), beforeDayGoes)
+	if err != nil {
+		return err
+	}
+	return m.Pass(context.Background())
 }
 
 func (h *hub) replica() *roller {
@@ -329,6 +340,9 @@ func TestRoller_ChangesMeanwhile_Postgres(t *testing.T) {
 		s, _ = h.stored("s")
 		assert.Equal(t, int64(4), s.Calls)
 		h.put(only(g.rows, 4, 6))
+		waiting = h.requests()
+		late.later(t.Context(), old.request, errors.New("late"))
+		assert.Equal(t, waiting, h.requests(), "a newer request is not put off")
 		require.NoError(t, late.write(t.Context(), []rolled{old}), "with a newer request")
 		s, _ = h.stored("s")
 		assert.Equal(t, int64(4), s.Calls)
@@ -443,15 +457,35 @@ func TestRoller_NewCosts_Postgres(t *testing.T) {
 		h.work()
 		assert.Equal(t, 2*was, cost("open"))
 
-		// Nor does a late call change a final session.
-		before := h.dump()
+		// A late call is counted, at no cost.
+		before, _ := h.stored("final")
 		late := h.session("final").rows
 		late.records = append(late.records, models.LLMChatRecord{AppID: 1, TimeStamp: today().Add(time.Hour)})
 		two := uint(2)
 		late.records[0].SessionID, late.records[0].IdentityUserID = "final", &two
 		h.put(late)
 		h.work()
-		assert.Equal(t, before, h.dump())
+		after, _ := h.stored("final")
+		assert.Equal(t, before.Calls+1, after.Calls)
+		assert.Equal(t, before.LedgerAmounts, after.LedgerAmounts)
+		assert.Empty(t, h.requests())
+
+		// A session's first rollup is being computed when the costs change.
+		h.put(conversation(h, "first").rows)
+		h.at = h.at.Add(models.LedgerRollDelay)
+		group, err := h.r.next(t.Context())
+		require.NoError(t, err)
+		require.Len(t, group, 1)
+		d, err := h.r.compute(t.Context(), &group[0])
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("session_id = ?", "first").Update("cost", gorm.Expr("cost * 2")).Error)
+		h.r.repriced.Store(true)
+		require.NoError(t, h.r.keep(t.Context()))
+		require.NoError(t, h.r.write(t.Context(), []rolled{d}))
+		assert.Equal(t, was, cost("first"))
+		h.r = h.replica()
+		h.work()
+		assert.Equal(t, 2*was, cost("first"))
 		assert.Empty(t, h.requests())
 	})
 }

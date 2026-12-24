@@ -99,6 +99,16 @@ func RequestLedgerRolls(tx *gorm.DB, records []*LLMChatRecord, calls []*LedgerCa
 			add(SessionKey{c.Call.AppID, c.Call.UserID, c.Call.SessionID}, c.Call.CalledAt)
 		}
 	}
+	return requestRolls(tx, days, now)
+}
+
+// RequestLedgerRoll requests the rollups of one session, as if it had got
+// something new on day.
+func RequestLedgerRoll(tx *gorm.DB, key SessionKey, day, now time.Time) error {
+	return requestRolls(tx, map[SessionKey]time.Time{key: day}, now)
+}
+
+func requestRolls(tx *gorm.DB, days map[SessionKey]time.Time, now time.Time) error {
 	if len(days) == 0 {
 		return nil
 	}
