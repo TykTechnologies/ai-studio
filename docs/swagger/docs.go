@@ -9540,6 +9540,76 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/apps/{id}/agent-setup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they only send the agent to the App's model provider. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Set up coding agents with one of my Apps",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSetupsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/apps/{id}/analytics/interactions": {
             "get": {
                 "description": "Get interaction analytics for a user's app",
@@ -58455,7 +58525,7 @@ const docTemplate = `{
                     ]
                 },
                 "project": {
-                    "description": "Project is the budget code of the project that the setup is for.",
+                    "description": "Project is the budget code of the project that the setup is for, \"\" for\nan App.",
                     "type": "string"
                 },
                 "provider_id": {

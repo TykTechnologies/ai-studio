@@ -66,10 +66,11 @@ var setupAgents = []setupAgent{
 
 // AgentSetupInput says for whom and where a setup is.
 type AgentSetupInput struct {
-	// ProjectID and ProjectCode (what X-Tyk-Project carries) are the project's.
+	// ProjectID and ProjectCode (what X-Tyk-Project carries) are the
+	// project's, and empty for the setup of an App.
 	ProjectID   uint
 	ProjectCode string
-	// ProviderIDs are the model providers that the project may use.
+	// ProviderIDs are the model providers that the project or the App may use.
 	ProviderIDs []uint
 	// ProviderID is the one the user picked, 0 for none.
 	ProviderID uint
@@ -77,6 +78,8 @@ type AgentSetupInput struct {
 	GatewayURL string
 	StudioURL  string
 	SignInURL  func(agentType string) string
+	// NoSignIn is for a Studio that offers no sign-in: the user sets a key.
+	NoSignIn bool
 }
 
 // SetupProvider is a model provider that an agent can be set up with.
@@ -100,12 +103,13 @@ type SetupPolicy struct {
 	Locked []string `json:"locked"`
 }
 
-// AgentSetup is how one coding agent is set up for a project, in the user's
-// own settings. It never holds a key.
+// AgentSetup is how one coding agent is set up for a project or an App, in the
+// user's own settings. It never holds a key.
 type AgentSetup struct {
 	AgentType string `json:"agent_type"`
 	Name      string `json:"name"`
-	// Project is the budget code of the project that the setup is for.
+	// Project is the budget code of the project that the setup is for, "" for
+	// an App.
 	Project string `json:"project"`
 	// Unavailable is why there are no files, "" if there are.
 	Unavailable string `json:"unavailable,omitempty"`
@@ -176,7 +180,7 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 	out.Policy = assigned
 
 	_, err = NewSignInClientService(db).Get(a.agentType)
-	signIn := err == nil
+	signIn := err == nil && !in.NoSignIn
 	if err != nil && !errors.Is(err, ErrSignInClientNotFound) {
 		return nil, err
 	}
@@ -295,7 +299,11 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 	}
 	switch {
 	case len(out.Providers) == 0:
-		return fmt.Sprintf("%s needs a model provider with the %s format, and this project has none.", out.Name, a.formatName)
+		owner := "project"
+		if in.ProjectID == 0 {
+			owner = "App"
+		}
+		return fmt.Sprintf("%s needs a model provider with the %s format, and this %s has none.", out.Name, a.formatName, owner)
 	case len(out.Providers) == 1:
 		out.ProviderID = out.Providers[0].ID
 	case slices.ContainsFunc(out.Providers, func(p SetupProvider) bool { return p.ID == in.ProviderID }):
@@ -304,13 +312,18 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 	return ""
 }
 
-// setupPolicy returns the policy in force for agentType in the project.
-// Without one it is the headers that name the project and the agent.
+// setupPolicy returns the policy in force for agentType in the project, or
+// Studio-wide if projectID is 0. Without one it is the headers that name the
+// project, if there is one, and the agent.
 func setupPolicy(db *gorm.DB, agentType string, projectID uint) (*agentpolicy.Policy, *SetupPolicy, error) {
-	a, err := models.ResolveAgentPolicy(db, agentType, &projectID)
+	var project *uint
+	if projectID != 0 {
+		project = &projectID
+	}
+	a, err := models.ResolveAgentPolicy(db, agentType, project)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		return &agentpolicy.Policy{SchemaVersion: 1, Headers: &agentpolicy.Headers{
-			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: true, AgentType: true,
+			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: project != nil, AgentType: true,
 		}}, nil, nil
 	}
 	if err != nil {

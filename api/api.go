@@ -703,6 +703,7 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps", a.createUserApp)
 	authed.GET("/accessible-llms", a.getUserAccessibleLLMs)
 	authed.GET("/apps/:id", a.getUserAppDetails)
+	authed.GET("/apps/:id/agent-setup", a.getMyAppAgentSetup)
 	authed.DELETE("/apps/:id", a.deleteUserApp)
 	authed.GET("/apps/:id/plugin-resources", a.getAppPluginResources)
 	authed.GET("/apps/:id/mcp", a.getUserAppMCP)
