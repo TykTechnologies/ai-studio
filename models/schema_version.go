@@ -435,12 +435,12 @@ const (
 	// 90: policy_clients (new table): the policy version each sign-in of a
 	//     coding agent was issued with and served (midsommar-clean-d5wx.33,
 	//     TAS-102). Additive; older code ignores it.
-	// 94: PLACEHOLDER, the lead gives the number at the final merge.
+	// 93: (91 and 92 are taken by changes that merge first)
 	//     apps gains may_assert_subject and assert_subject_pattern
 	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
 	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores
 	//     them, and its edges take no subject from the header.
-	SchemaVersion          = 94
+	SchemaVersion          = 93
 	MinReaderSchemaVersion = 89
 )
 
