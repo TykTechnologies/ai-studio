@@ -3,6 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"runtime/debug"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,26 +34,37 @@ func readAgentKeyState(t *testing.T, s *Service, appID uint) agentKeyState {
 }
 
 // failStatement makes the nth statement from now on fail, and reports
-// whether it was reached. Call stop before reading the outcome.
-func failStatement(t *testing.T, db *gorm.DB, n int) (stop func() (reached bool)) {
+// whether it was reached and whether the change must answer with the error:
+// all but two steps that follow the commit and are logged at most, the
+// event that tells the edges at once and the removal of the ended sign-ins
+// from the policy status. Call stop before reading the outcome.
+func failStatement(t *testing.T, db *gorm.DB, n int) (stop func() (reached, mustFail bool)) {
 	t.Helper()
 	boom := errors.New("injected")
-	seen, hit := 0, false
+	seen, hit, bestEffort := 0, false, false
 	inject := func(tx *gorm.DB) {
 		if seen++; seen == n {
 			hit = true
+			_, policy := tx.Statement.Model.(*models.PolicyClient)
+			// Its delete reads the family ids in a subquery.
+			policy = policy || slices.Equal(tx.Statement.Selects, []string{"family_id"})
+			bestEffort = policy || strings.Contains(string(debug.Stack()), ".appCredentialChanged(")
 			_ = tx.AddError(boom)
 		}
 	}
 	cb := db.Callback()
+	require.NoError(t, cb.Create().Before("gorm:create").Register("test:fail", inject))
 	require.NoError(t, cb.Update().Before("gorm:update").Register("test:fail", inject))
+	require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:fail", inject))
 	require.NoError(t, cb.Query().Before("gorm:query").Register("test:fail", inject))
 	require.NoError(t, cb.Raw().Before("gorm:raw").Register("test:fail", inject))
-	return func() bool {
+	return func() (bool, bool) {
+		require.NoError(t, cb.Create().Remove("test:fail"))
 		require.NoError(t, cb.Update().Remove("test:fail"))
+		require.NoError(t, cb.Delete().Remove("test:fail"))
 		require.NoError(t, cb.Query().Remove("test:fail"))
 		require.NoError(t, cb.Raw().Remove("test:fail"))
-		return hit
+		return hit, hit && !bestEffort
 	}
 }
 
@@ -88,6 +102,7 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 		for _, op := range ops {
 			t.Run(start+"/"+op.name, func(t *testing.T) {
 				var want *agentKeyState
+				undone := 0
 				for n := 0; ; n++ { // 0: nothing fails
 					app, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 					require.NoError(t, err)
@@ -98,18 +113,26 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 					before := readAgentKeyState(t, s, app.ID)
 					stop := failStatement(t, s.DB, n)
 					err = op.run(s, app)
-					reached := stop()
+					reached, mustFail := stop()
 					after := readAgentKeyState(t, s, app.ID)
 					if n == 0 {
 						want = &after
 						continue
 					}
-					if !reached {
-						require.Greater(t, n, 3)
+					if !reached { // every statement has failed once
+						if *want != before {
+							require.Positive(t, undone, "no failure undid the change")
+						}
 						return
+					}
+					if mustFail {
+						require.Error(t, err, "statement %d", n)
 					}
 					if after != before {
 						require.Equal(t, *want, after, "statement %d (%v)", n, err)
+					} else if *want != before {
+						undone++
+						require.Error(t, err, "statement %d undid the change", n)
 					}
 					_ = op.run(s, app)
 					require.Equal(t, *want, readAgentKeyState(t, s, app.ID), "repeated after statement %d failed", n)
@@ -140,6 +163,7 @@ func TestAppKey_AFailedMemberChangeIsAllOrNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var want agentKeyState
+			undone := 0
 			for n := 0; ; n++ {
 				app, err := s.CreateMemberApp(ctx, projects.MemberAppSpec{Name: "m", OwnerID: user.ID, ProjectID: 1, Agent: &projects.MemberAgent{}})
 				require.NoError(t, err)
@@ -149,25 +173,92 @@ func TestAppKey_AFailedMemberChangeIsAllOrNothing(t *testing.T) {
 				before := readAgentKeyState(t, s, app.ID)
 				stop := failStatement(t, s.DB, n)
 				err = c.op.run(s, app)
-				reached := stop()
+				reached, mustFail := stop()
 				after := readAgentKeyState(t, s, app.ID)
 				if n == 0 {
 					require.NoError(t, err)
 					want = after
 					continue
 				}
-				if !reached {
-					require.Greater(t, n, 3)
+				if !reached { // every statement has failed once
+					require.Positive(t, undone, "no failure undid the change")
 					return
+				}
+				if mustFail {
+					require.Error(t, err, "statement %d", n)
 				}
 				if after != before {
 					require.Equal(t, want, after, "statement %d", n)
+				} else {
+					undone++
+					require.Error(t, err, "statement %d undid the change", n)
 				}
 				require.NoError(t, c.op.run(s, app))
 				require.Equal(t, want, readAgentKeyState(t, s, app.ID))
 			}
 		})
 	}
+}
+
+// An agent's owner suspends and resumes it; nothing else, and an
+// administrator's hold stays.
+func TestSetOwnAgentStatus_SuspendAndResumeOnly(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	want := readAgentKeyState(t, s, agent.ID)
+	for _, status := range []string{models.AgentStatusRevoked, "", "paused"} {
+		_, err := s.SetOwnAgentStatus(agent.ID, status, agent.UserID)
+		assert.ErrorIs(t, err, models.ErrInvalidAppKind, status)
+	}
+	assert.Equal(t, want, readAgentKeyState(t, s, agent.ID))
+}
+
+// A key rotated or saved from a read made before it was switched off stays
+// off, for the reason it was switched off for.
+func TestCredentialSave_KeepsALaterSwitchOff(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	member, err := s.CreateMemberApp(context.Background(), projects.MemberAppSpec{Name: "m", OwnerID: agent.UserID, ProjectID: 1})
+	require.NoError(t, err)
+	stored := func(id uint) models.Credential {
+		t.Helper()
+		c, err := s.GetCredentialByID(id)
+		require.NoError(t, err)
+		return *c
+	}
+	for _, tc := range []struct {
+		name, reason string
+		id           uint
+		off          func() error
+	}{
+		{"agent", models.CredentialSuspendedAgent, agent.CredentialID, func() error {
+			_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+			return err
+		}},
+		{"member", models.CredentialSuspendedMembership, member.CredentialID, func() error {
+			return s.SetMemberAppActive(context.Background(), member.ID, false, models.CredentialSuspendedMembership)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := stored(tc.id)
+			require.True(t, stale.Active)
+			require.NoError(t, tc.off())
+			stale.Secret = "rotated-" + tc.name + "-0123456789abcdef"
+			require.NoError(t, s.rotateCredential(&stale))
+			got := stored(tc.id)
+			assert.Equal(t, stale.Secret, got.Secret)
+			assert.False(t, got.Active)
+			assert.Equal(t, tc.reason, got.SuspendedReason)
+		})
+	}
+	// Saved as off, without a reason: the stored one stays, so resuming the
+	// agent switches its key on.
+	off := stored(agent.CredentialID)
+	off.SuspendedReason = ""
+	require.NoError(t, s.UpdateCredential(&off))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+	require.NoError(t, err)
+	assert.True(t, stored(agent.CredentialID).Active)
 }
 
 // Saving a key read while the agent was active does not switch it back on
@@ -180,7 +271,7 @@ func TestAppKey_StaleCredentialSave(t *testing.T) {
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
 	require.NoError(t, err)
 	want := readAgentKeyState(t, s, agent.ID)
-	assert.ErrorIs(t, s.updateCredential(stale), ErrAgentSuspended)
+	assert.ErrorIs(t, s.UpdateCredential(stale), ErrAgentSuspended)
 	assert.Equal(t, want, readAgentKeyState(t, s, agent.ID))
 }
 
@@ -206,13 +297,14 @@ func TestAgentStatus_FailureSaysWhatItLeft(t *testing.T) {
 		s, agent := adminHoldAgent(t)
 		stop := failStatement(t, s.DB, n)
 		_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
-		reached := stop()
+		reached, mustFail := stop()
 		if !reached {
 			require.NoError(t, err)
 			break
 		}
 		if err == nil {
-			continue // a best-effort read after the commit
+			require.False(t, mustFail, "statement %d", n)
+			continue // a best-effort step after the commit
 		}
 		var failure *AgentStatusError
 		if !errors.As(err, &failure) {
@@ -390,7 +482,7 @@ func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
 
 				stop := failStatement(t, s.DB, n)
 				_, err = s.SetAgentStatus(agent.ID, tc.to, 0)
-				if !stop() {
+				if reached, _ := stop(); !reached {
 					require.NoError(t, err)
 					break
 				}

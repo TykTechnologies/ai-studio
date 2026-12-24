@@ -54,6 +54,11 @@ func (s *Service) GetCredentialBySecret(secret string) (*models.Credential, erro
 // one transaction, with the row locked on PostgreSQL, so the old key the
 // event names is the one this write replaced.
 //
+// credential.Active is the switch the caller wants, set by hand; the reason
+// a key is off is the stored one's. A caller that has nothing to say about
+// the switch rotates the secret instead (rotateCredential), and one that
+// only switches uses ActivateCredential or DeactivateCredential.
+//
 // A member App's key follows its membership and is rotated by its member:
 // refused (projects.ErrManagedByProject) here. The key of an agent that is
 // not active is not switched on (ErrAgentSuspended, models.ErrAgentRevoked).
@@ -61,32 +66,53 @@ func (s *Service) UpdateCredential(credential *models.Credential) error {
 	if err := s.refuseMemberCredential(credential.ID); err != nil {
 		return err
 	}
-	if credential.Active && credential.SuspendedReason == models.CredentialSuspendedAgent {
-		credential.SuspendedReason = ""
-	}
-	return s.updateCredential(credential)
-}
-
-// updateCredential saves the whole row, its switch included, so a caller
-// that read the key before its agent was suspended must not switch it back
-// on: refused with the App's row locked.
-func (s *Service) updateCredential(credential *models.Credential) error {
-	var replaced *eventbridge.CredentialChanged
-	rotated := false
-	err := s.DB.Transaction(func(tx *gorm.DB) error {
+	return s.saveCredential(credential, func(app *models.App, stored *models.Credential) error {
 		if credential.Active {
-			app, err := lockCredentialApp(tx, credential.ID)
-			if err != nil {
-				return err
-			}
 			if err := refuseInactiveAgentKey(app); err != nil {
 				return err
 			}
 		}
-		old := &models.Credential{}
-		if err := lockCredential(tx).First(old, credential.ID).Error; err == nil && old.Secret != credential.Secret {
+		if credential.Active != stored.Active {
+			credential.SuspendedReason = switchedByHand(stored, credential.Active).reason
+		} else {
+			credential.SuspendedReason = stored.SuspendedReason
+		}
+		return nil
+	})
+}
+
+// rotateCredential saves a credential with a new secret and leaves its
+// switch as it is stored: the key may have been switched off since the
+// caller read it.
+func (s *Service) rotateCredential(credential *models.Credential) error {
+	return s.saveCredential(credential, func(_ *models.App, stored *models.Credential) error {
+		credential.Active, credential.SuspendedReason = stored.Active, stored.SuspendedReason
+		return nil
+	})
+}
+
+// saveCredential saves the whole row, with the App's row and then the
+// credential's locked, as every change of a key takes them. reconcile sets
+// the switch and its reason from the stored row, so a save never undoes a
+// change made since the caller read the credential.
+func (s *Service) saveCredential(credential *models.Credential, reconcile func(app *models.App, stored *models.Credential) error) error {
+	var replaced *eventbridge.CredentialChanged
+	rotated := false
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockCredentialApp(tx, credential.ID)
+		if err != nil {
+			return err
+		}
+		stored := &models.Credential{}
+		if err := lockCredential(tx).First(stored, credential.ID).Error; err != nil {
+			return err
+		}
+		if err := reconcile(app, stored); err != nil {
+			return err
+		}
+		if stored.Secret != credential.Secret {
 			rotated = true
-			if change, ok := credentialChange(old); ok {
+			if change, ok := credentialChange(stored); ok {
 				replaced = &change
 			}
 		}

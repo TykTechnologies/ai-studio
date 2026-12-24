@@ -282,8 +282,7 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 
 // znqr.121, znqr.132: POST /apps/{id}/activate-credential, POST
 // /credentials/{id}/activate and PATCH /credentials/{id} with active=true
-// answer 409 for a revoked agent App; a suspended agent's key may still be
-// switched on.
+// answer 409 for a revoked or suspended agent App.
 func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	api, db := setupTestAPI(t)
 	owner := &models.User{Email: "revoked-api@tyk.io", Name: "Owner", IsAdmin: true}
@@ -330,6 +329,24 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "resume the agent instead")
 	var suspended models.Credential
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.False(t, suspended.Active)
+
+	// PATCH writes the switch only: one that leaves a suspended agent's key
+	// off keeps the reason, so resuming the agent switches it on.
+	require.NoError(t, db.Model(&suspended).UpdateColumn("suspended_reason", models.CredentialSuspendedAgent).Error)
+	for _, attrs := range []string{`{"active":false}`, `{}`} {
+		w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":`+attrs+`}}`, api.updateCredential)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusActive, owner.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.True(t, suspended.Active)
+	w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":{"active":false}}}`, api.updateCredential)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"active":false`)
+	suspended = models.Credential{}
 	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
 	assert.False(t, suspended.Active)
 }

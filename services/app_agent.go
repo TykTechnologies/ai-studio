@@ -107,8 +107,12 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 // SetOwnAgentStatus is SetAgentStatus for the agent's owner or its
 // project's Lead (the portal; the caller checks which): it never places or
 // clears an administrator's hold, and refuses to resume an agent under one
-// (ErrAgentAdminHold).
+// (ErrAgentAdminHold). They suspend and resume; only an administrator
+// revokes.
 func (s *Service) SetOwnAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	if status != models.AgentStatusSuspended && status != models.AgentStatusActive {
+		return nil, fmt.Errorf("%w: an agent's owner can suspend or resume it, not make it %q", models.ErrInvalidAppKind, status)
+	}
 	return s.setAgentStatus(appID, status, userID, false)
 }
 

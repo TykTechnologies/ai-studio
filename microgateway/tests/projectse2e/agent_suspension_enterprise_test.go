@@ -70,8 +70,8 @@ func (p *jwtIssuer) token(t *testing.T, azp string) string {
 // A suspended or revoked agent App's own credentials are refused with 403
 // agent_suspended on an edge with the agent registry (TAS-84 znqr.135),
 // through the hub's real snapshot, binding table and on-demand key
-// validation: the key switched off by the suspension, the key switched back
-// on by hand, and the agent's token client (revoked).
+// validation: the key switched off by the suspension, a key that is on
+// although its agent is suspended, and the agent's token client (revoked).
 func TestE2E_SuspendedAgentOwnCredentials(t *testing.T) {
 	s := startStudio(t, studioDB(t))
 	up := newUpstream(t)
@@ -118,7 +118,10 @@ func TestE2E_SuspendedAgentOwnCredentials(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.svc.SetAgentStatus(keyOn.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.svc.ActivateAppCredential(keyOn.ID), "a suspended agent's key may be switched on by hand")
+	// Studio refuses to switch the key on by hand; a row an earlier release
+	// left switched on is still refused at the edge.
+	require.ErrorIs(t, s.svc.ActivateAppCredential(keyOn.ID), coresvc.ErrAgentSuspended)
+	require.NoError(t, s.db.Model(&models.Credential{}).Where("id = ?", keyOn.CredentialID).UpdateColumn("active", true).Error)
 	_, err = s.svc.SetAgentStatus(client.ID, models.AgentStatusRevoked, owner.ID)
 	require.NoError(t, err)
 	s.push(t, e.id)
@@ -135,6 +138,6 @@ func TestE2E_SuspendedAgentOwnCredentials(t *testing.T) {
 		assert.Contains(t, body, `"agent_suspended"`, "%s: %s", what, body)
 	}
 	refused(keyOff.Credential.Secret, "the key the suspension switched off (hub on-demand validation)")
-	refused(keyOn.Credential.Secret, "the key switched back on by hand (hub on-demand validation)")
+	refused(keyOn.Credential.Secret, "the key that is on although its agent is suspended (hub on-demand validation)")
 	refused(token, "the revoked agent's token client (edge agent registry)")
 }

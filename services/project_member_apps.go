@@ -479,7 +479,7 @@ func (s *Service) agentStatusChanged(appID uint) {
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old
-// key stops working at once (UpdateCredential tells the edges).
+// key stops working at once (rotateCredential tells the edges).
 func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Credential, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -497,7 +497,7 @@ func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Cre
 		return nil, err
 	}
 	cred.Secret = fresh.Secret
-	if err := s.updateCredential(cred); err != nil {
+	if err := s.rotateCredential(cred); err != nil {
 		return nil, err
 	}
 	return s.GetCredentialByID(cred.ID)
