@@ -279,7 +279,7 @@ The assertion must:
 
 - **A removed key** can go on working for up to an hour. It can be up to two hours if the document or the `jwks_uri` can't be read at that time. A key list without a usable key counts as unreadable.
 - **After two hours without a good read**, the token and revocation endpoints answer `503 temporarily_unavailable` until the keys can be read again.
-- **A new key** behind a `jwks_uri` is found when the client first signs with it. AI Studio looks at most once every 5 minutes, and until then the answer can be 503. A new key in the document's own `jwks` is picked up at the client's next authorization request, once the stored document is an hour old. So publish a new key before you use it, and keep the old one for a while.
+- **A new key** behind a `jwks_uri` is found when the client first signs with it. AI Studio looks at most once every 5 minutes, and until then the answer can be 503. A new key in the document's own `jwks` is picked up at the client's next authorization request, once the stored document is an hour old. So publish a new key before you use it, and keep the old one for a while. To change keys without a new sign-in, use a `jwks_uri`.
 
 The signing keys of your identity providers are not affected. They keep the [cache time](./token-authentication.md) of their issuer.
 

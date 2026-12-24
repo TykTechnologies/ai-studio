@@ -218,13 +218,14 @@ Both also end every other sign-in with that project or App, and the old key stop
 | Edit the App and switch **Credentials active (approved)** off | All sign-ins with that App, on every machine and tool, and everything that uses the App's key |
 | Rotate the key of a project App, in the project | All sign-ins with that App. The old key stops working |
 | Deactivate or delete the App | The same, and the App stops |
+| Suspend or remove a member, in the project | All of that user's sign-ins with this project. Their project key stops working too |
 | Disable or delete the user | All of the user's sign-ins, their keys and their access to AI Studio |
 
 To end the sign-ins but keep the App, switch its key off, save, and switch it on again. The key stays the same, and requests that use it fail in between. The sign-ins don't come back: the users sign in again.
 
-Removing a user from a project ends a sign-in for that project when the tool next renews its token.
+The App pages cannot switch off, deactivate or delete the App of a project member. Suspend or remove the member instead.
 
-Microgateways refuse the tokens within a second or two. A Microgateway that is cut off from AI Studio accepts a token until it expires, one hour by default, or until the connection is back.
+AI Studio ends the sign-ins right away, so the tools cannot renew their tokens. Connected Microgateways refuse the tokens within a few seconds. A Microgateway that is cut off from AI Studio accepts a token until it expires, one hour by default, or until the connection is back.
 
 ## When AI Studio cannot be reached
 
