@@ -46,7 +46,8 @@ const (
 // lever is a change to recorded calls.
 type lever interface {
 	contextledger.Lever
-	// apply fills in out. One for LevelLedger gets a scope with sessions.
+	// apply fills in out, or has eachRaw do it. One for LevelLedger gets a scope
+	// with sessions.
 	apply(ctx context.Context, db *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error
 }
 
@@ -157,6 +158,9 @@ func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error
 			}
 		}
 	}
+	if err := s.readRaw(ctx, db); err != nil {
+		return err
+	}
 	run.Levers, run.Baseline, run.Currency = levers, s.baseline, s.currency
 	run.Prices = slices.SortedFunc(maps.Values(s.prices), func(a, b models.ModelPrice) int { return cmp.Compare(a.ID, b.ID) })
 	return nil
@@ -173,6 +177,19 @@ type whatIfScope struct {
 	// of its currency.
 	elsewhere map[string]bool
 	prices    map[uint]models.ModelPrice // those that divided a cost
+	raw       []rawLever
+}
+
+// rawLever is what a lever does with the raw ledgers of the sessions. All levers
+// of a run get them from one read.
+type rawLever struct {
+	each func(sessionLedger)
+	done func(baseline models.WhatIfTotals) // what the calls took that each had
+}
+
+// eachRaw has each called with the raw ledger of each session, and then done.
+func (s *whatIfScope) eachRaw(each func(sessionLedger), done func(baseline models.WhatIfTotals)) {
+	s.raw = append(s.raw, rawLever{each, done})
 }
 
 func newWhatIfScope(currencies map[string]int64) *whatIfScope {
@@ -230,11 +247,11 @@ func loadPeriod(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 	if err := f.days(db).Select(by + ", " + daySums).Group(by).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	calls := map[string]int64{}
+	covered := map[string]int64{}
 	for _, d := range rows {
-		calls[d.Currency] += d.Calls
+		covered[d.Currency] += d.CoveredCalls
 	}
-	s := newWhatIfScope(calls)
+	s := newWhatIfScope(covered)
 	var leftOut int64
 	var others []models.LedgerUsage
 	for _, d := range rows {
@@ -266,9 +283,12 @@ func addWhatIf(t *models.WhatIfTotals, a models.LedgerAmounts) {
 	t.CostNanos += a.CostNanos
 }
 
-// eachRaw calls fn with the raw ledger of each session, and returns what their
-// calls took. A session that has not all its raw rows is left out.
-func (s *whatIfScope) eachRaw(ctx context.Context, db *gorm.DB, fn func(sessionLedger)) (models.WhatIfTotals, error) {
+// readRaw calls what eachRaw was given. A session that has not all its raw rows
+// is left out.
+func (s *whatIfScope) readRaw(ctx context.Context, db *gorm.DB) error {
+	if len(s.raw) == 0 {
+		return nil
+	}
 	t := models.WhatIfTotals{LeftOut: slices.Clone(s.baseline.LeftOut)}
 	for i := range s.sessions {
 		one := &s.sessions[i]
@@ -291,11 +311,13 @@ func (s *whatIfScope) eachRaw(ctx context.Context, db *gorm.DB, fn func(sessionL
 						addWhatIf(&t, u.LedgerAmounts)
 					}
 				}
-				fn(l)
+				for _, r := range s.raw {
+					r.each(l)
+				}
 			})
 		}
 		if err != nil {
-			return t, err
+			return err
 		}
 		if gone != nil {
 			t.LeftOut = append(t.LeftOut, models.WhatIfLeftOut{SessionRollupID: one.ID, Calls: one.Calls, Reason: models.WhatIfRawExpired})
@@ -303,11 +325,14 @@ func (s *whatIfScope) eachRaw(ctx context.Context, db *gorm.DB, fn func(sessionL
 		}
 		var calls int64
 		if err := requestOf(key).Records(db).Count(&calls).Error; err != nil {
-			return t, err
+			return err
 		}
 		t.Calls += calls
 	}
-	return t, nil
+	for _, r := range s.raw {
+		r.done(t)
+	}
+	return nil
 }
 
 // saved is what a lever saves, by tool or server.
@@ -348,9 +373,9 @@ type truncate struct {
 func (truncate) ID() string                 { return LeverTruncate }
 func (truncate) Level() contextledger.Level { return contextledger.LevelLedger }
 
-func (t truncate) apply(ctx context.Context, db *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
+func (t truncate) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
 	cut := saved{}
-	baseline, err := s.eachRaw(ctx, db, func(l sessionLedger) {
+	s.eachRaw(func(l sessionLedger) {
 		for _, r := range l.records {
 			c := l.of[r]
 			if c == nil || currencyOf(r) != s.currency {
@@ -372,15 +397,13 @@ func (t truncate) apply(ctx context.Context, db *gorm.DB, s *whatIfScope, out *m
 				cut.add(b.tool, a)
 			}
 		}
+	}, func(baseline models.WhatIfTotals) {
+		if baseline.CoveredCalls == 0 {
+			out.Skipped = models.WhatIfRawExpired
+			return
+		}
+		cut.from(baseline, out)
 	})
-	if err != nil {
-		return err
-	}
-	if baseline.CoveredCalls == 0 {
-		out.Skipped = models.WhatIfRawExpired
-		return nil
-	}
-	cut.from(baseline, out)
 	return nil
 }
 
@@ -390,37 +413,39 @@ type unusedMCP struct{}
 func (unusedMCP) ID() string                 { return LeverUnusedMCP }
 func (unusedMCP) Level() contextledger.Level { return contextledger.LevelRollup }
 
-func (unusedMCP) apply(ctx context.Context, db *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
+func (unusedMCP) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
 	if s.elsewhere[models.LedgerOtherTools] {
 		out.Skipped = models.WhatIfTooManyTools
 		return nil
 	}
-	raw := s.sessions != nil && !slices.ContainsFunc(s.sessions, func(r models.LedgerSessionRollup) bool { return r.RawExpiredOn != nil })
-	if raw {
-		tools := map[string]mcpTool{} // over all sessions
-		baseline, err := s.eachRaw(ctx, db, func(l sessionLedger) {
-			for _, t := range l.mcpTools(nil) {
-				have := tools[t.Name]
-				t.Called = t.Called || have.Called
-				t.Defs = append(have.Defs, t.Defs...)
-				tools[t.Name] = t
-			}
-		})
-		if err != nil {
-			return err
+	byServer := func() {
+		servers, known := mcpServers(s.usage)
+		if !known {
+			out.Skipped = models.WhatIfTooManyTools
+			return
 		}
-		if len(baseline.LeftOut) == len(s.baseline.LeftOut) { // else rows went meanwhile
-			out.Level = contextledger.LevelLedger
-			s.unused(slices.Collect(maps.Values(tools))).from(baseline, out)
-			return nil
-		}
+		s.unused(servers).from(s.baseline, out)
 	}
-	servers, known := mcpServers(s.usage)
-	if !known {
-		out.Skipped = models.WhatIfTooManyTools
+	if s.sessions == nil || slices.ContainsFunc(s.sessions, func(r models.LedgerSessionRollup) bool { return r.RawExpiredOn != nil }) {
+		byServer()
 		return nil
 	}
-	s.unused(servers).from(s.baseline, out)
+	tools := map[string]mcpTool{} // over all sessions
+	s.eachRaw(func(l sessionLedger) {
+		for _, t := range l.mcpTools(nil) {
+			have := tools[t.Name]
+			t.Called = t.Called || have.Called
+			t.Defs = append(have.Defs, t.Defs...)
+			tools[t.Name] = t
+		}
+	}, func(baseline models.WhatIfTotals) {
+		if baseline.CoveredCalls == 0 || len(baseline.LeftOut) > len(s.baseline.LeftOut) { // rows went meanwhile
+			byServer()
+			return
+		}
+		out.Level = contextledger.LevelLedger
+		s.unused(slices.Collect(maps.Values(tools))).from(baseline, out)
+	})
 	return nil
 }
 

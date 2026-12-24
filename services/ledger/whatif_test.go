@@ -210,6 +210,45 @@ func TestWhatIf_CalledInAnotherCurrency(t *testing.T) {
 	assert.Equal(t, models.WhatIfNoCalls, run.Levers[0].Skipped)
 }
 
+// Calls that the ledger does not cover do not choose the currency of a period.
+func TestWhatIf_CurrencyOfCoveredCalls(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := newHub(t, db)
+	h.put(agentSession(h, "a", "Read", "mcp__wiki__page").arrived())
+	h.work()
+	require.NoError(t, db.Create(&models.LedgerDailyRollup{Day: today(), AppID: 1, UserID: 2, Currency: "EUR", Calls: 100}).Error)
+	run := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverUnusedMCP})
+	assert.Equal(t, "USD", run.Currency)
+	assert.Equal(t, int64(3), run.Baseline.CoveredCalls)
+	assert.Equal(t, []models.WhatIfLeftOut{{Calls: 100, Reason: models.WhatIfCurrency}}, run.Baseline.LeftOut)
+	assert.Equal(t, []string{"wiki"}, itemNames(run.Levers[0]))
+}
+
+// The raw rows of a session are read once for all levers.
+func TestWhatIf_ReadsRawOnce(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := newHub(t, db)
+	h.put(agentSession(h, "a", "Read", "mcp__wiki__page").arrived())
+	h.work()
+	rollup, _ := h.stored("a")
+	reads := 0
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("count_ledger_calls", func(tx *gorm.DB) {
+		if tx.Statement.Table == "ledger_calls" {
+			reads++
+		}
+	}))
+	scope := models.WhatIfScope{SessionRollupIDs: []uint{rollup.ID}}
+	whatIf(t, db, scope, truncateTo100)
+	one := reads
+	require.Positive(t, one)
+	reads = 0
+	to200 := models.WhatIfLever{ID: LeverTruncate, Params: map[string]any{"max_tokens": 200}}
+	run := whatIf(t, db, scope, truncateTo100, to200, models.WhatIfLever{ID: LeverUnusedMCP})
+	assert.Equal(t, one, reads)
+	assert.Equal(t, []int64{1800, 1600}, []int64{run.Levers[0].Items[0].Tokens, run.Levers[1].Items[0].Tokens})
+	assert.Equal(t, []string{"mcp__wiki__page"}, itemNames(run.Levers[2]))
+}
+
 func TestCheckWhatIf(t *testing.T) {
 	ok := []models.WhatIfLever{truncateTo100, {ID: LeverUnusedMCP}, {ID: LeverCompression}}
 	require.NoError(t, CheckWhatIf(theDay(), ok))
