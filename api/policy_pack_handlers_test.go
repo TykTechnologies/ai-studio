@@ -349,7 +349,8 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Contains(t, body, `"needs_confirmation":false`)
 	assert.Contains(t, body, `"not_enforced":[]`, "never null")
 	call("POST", "/policy-packs/eng/preview", map[string]any{}, http.StatusBadRequest, nil)
-	call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft, "agent_types": []string{"opencode"}}, http.StatusBadRequest, nil)
+	body = call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft, "agent_types": []string{"opencode"}}, http.StatusBadRequest, nil)
+	assert.Contains(t, body, "not offered yet")
 	call("POST", "/policy-packs/eng/preview", policyDoc(`{"schema_version":1,"permissions":{"deny":["nope"]}}`), http.StatusBadRequest, nil)
 	call("POST", "/policy-packs/nope/preview", map[string]any{"policy": draft}, http.StatusNotFound, nil)
 

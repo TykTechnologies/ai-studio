@@ -76,12 +76,14 @@ func TestPolicyMDMPack(t *testing.T) {
 		{Version: "1", Platform: mdmpack.Linux},
 		{Version: "1", AgentType: models.AgentTypeCodex, Platform: "beos"},
 		{AgentType: models.AgentTypeCodex, Platform: mdmpack.Linux},
-		{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux}, // not offered yet
 		{Version: "1", AgentType: models.AgentTypeCodex, Platform: mdmpack.Linux, Delivery: emit.User},
 	} {
 		_, err = build(bad)
 		require.ErrorAs(t, err, &input, "%+v", bad)
 	}
+	_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux})
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "not offered yet")
 	assert.Len(t, b.got, 4, "nothing was built")
 }
 
