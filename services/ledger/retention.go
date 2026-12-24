@@ -101,10 +101,16 @@ type sweeper struct {
 }
 
 func startSweeper(s *sweeper) (stop func()) {
+	return repeat(s.leader, "context ledger retention", sweepInterval, s.sweep)
+}
+
+// repeat runs fn now, every interval and when this replica starts to lead,
+// until stop, which waits for it.
+func repeat(leader partition.Leader, name string, interval time.Duration, fn func(context.Context) error) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	wake := make(chan struct{}, 1)
-	stopLeading := s.leader.OnLeading(func() {
+	stopLeading := leader.OnLeading(func() {
 		select {
 		case wake <- struct{}{}:
 		default:
@@ -112,12 +118,12 @@ func startSweeper(s *sweeper) (stop func()) {
 	})
 	go func() {
 		defer close(done)
-		safe.Loop("context ledger retention", ctx.Done(), func() {
-			ticker := time.NewTicker(sweepInterval)
+		safe.Loop(name, ctx.Done(), func() {
+			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
-				if err := s.sweep(ctx); err != nil && ctx.Err() == nil {
-					logger.Errorf("Context ledger: expired rows not removed, next attempt in %s at the latest: %v", sweepInterval, err)
+				if err := fn(ctx); err != nil && ctx.Err() == nil {
+					logger.Errorf("%s failed, next attempt in %s at the latest: %v", name, interval, err)
 				}
 				select {
 				case <-ctx.Done():

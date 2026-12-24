@@ -252,6 +252,9 @@ type tokenClient struct {
 // disabled user, whichever App or agent carries the token.
 func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, error) {
 	c := tokenClient{key: tokenbinding.Key{IssuerID: uint32(res.IssuerID), TenantID: res.TenantID, ClientID: res.ClientID}}
+	if err := a.bindingsReady(); err != nil {
+		return c, err
+	}
 	// A client bound to a suspended or revoked agent App is refused as the
 	// agent (TAS-84 znqr.135), also when the registry has it before the
 	// binding table marks the client's App off.

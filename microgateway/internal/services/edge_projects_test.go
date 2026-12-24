@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -354,4 +357,20 @@ func TestEdgeProjects_AgentTypes(t *testing.T) {
 			check(projects.AgentTypeRule{}, how+": dropped")
 		}
 	})
+}
+
+// A stored list that cannot be read is logged with its App; an unset one is not.
+func TestAgentTypeRule_UnreadableList(t *testing.T) {
+	var logs bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs).Level(zerolog.InfoLevel)
+	t.Cleanup(func() { log.Logger = prev })
+
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}})
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}, ExpectedAgentTypes: database.JSONList([]string{"codex"})})
+	assert.Empty(t, logs.String())
+
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}, ExpectedAgentTypes: database.JSON(`{"codex"`)})
+	assert.Contains(t, logs.String(), `"level":"warn"`)
+	assert.Contains(t, logs.String(), `"app_id":7`)
 }

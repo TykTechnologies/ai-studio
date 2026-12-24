@@ -84,15 +84,21 @@ export const previewProjectAssets = (id, assets) =>
   call(async () => (await apiClient.post(`/projects/${id}/assets/impact`, { data: toAssetInput(assets) })).data.data);
 
 /**
- * Edges serving the project's Apps that refuse personal project keys:
- * { older, withoutPersonalKeys }, each [{ edge_id, namespace, version,
- * status }]. older have not reported projects_v1 (released before it);
- * withoutPersonalKeys report projects_v1 but run without full credential sync.
+ * Edges serving the project's Apps that lack support for a part of projects:
+ * { older, withoutPersonalKeys, withoutAgentTypes }, each [{ edge_id,
+ * namespace, version, status }]. older have not reported projects_v1 (released
+ * before it); withoutPersonalKeys report projects_v1 but run without full
+ * credential sync; both refuse personal project keys. withoutAgentTypes ignore
+ * the project's expected agent types.
  */
 export const getProjectOlderEdges = (id) =>
   call(async () => {
     const body = (await apiClient.get(`/projects/${id}/older-edges`)).data || {};
-    return { older: body.data || [], withoutPersonalKeys: body.without_personal_keys || [] };
+    return {
+      older: body.data || [],
+      withoutPersonalKeys: body.without_personal_keys || [],
+      withoutAgentTypes: body.without_agent_types || [],
+    };
   });
 
 /** The project's Apps waiting for a push: { workspace_id, apps, namespaces }. */

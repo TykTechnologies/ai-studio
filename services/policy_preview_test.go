@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,31 @@ func needed(t *testing.T, err error) (out []string) {
 		out = append(out, r.AgentType)
 	}
 	return out
+}
+
+// Served settings do with it, so it can be published, but the policy helper's
+// do not, and the preview says so.
+func TestPolicyPreview_LockedGatewayWithoutURL(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
+	db := pgtest.OpenSQLite(t)
+	s, _ := policyFixture(t, db)
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{
+		Policy: []byte(`{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"openai_responses":"https://gw.example.com/v1"}}}`)}))
+	require.NoError(t, err)
+	about := func(a AgentPolicyPreview) bool {
+		return slices.ContainsFunc(a.Warnings, func(w emit.Warning) bool {
+			return w.Code == emit.WarnRequires && strings.Contains(w.Message, "tyk-ai-policy, Claude Code does not start")
+		})
+	}
+	for _, a := range p.Agents {
+		assert.Equal(t, a.AgentType == models.AgentTypeClaudeCode, about(a), a.AgentType)
+	}
+	assert.Empty(t, p.Agents[0].Refused)
+	assert.False(t, p.Agents[0].NeedsConfirmation)
 }
 
 // Without the edition's check of locks, for both editions.

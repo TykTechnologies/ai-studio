@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/base64"
+	"math"
 	"sync"
 
 	"github.com/rs/zerolog/log"
@@ -48,8 +49,21 @@ func refreshContextLedger() {
 
 func applyContextLedger() {
 	if r := capture.Installed(); r != nil {
-		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()))
+		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()),
+			knownCategories(appliedContextLedger.GetKnownFingerprints()))
 	}
+}
+
+// knownCategories are the categories the hub knows of blocks, without those
+// this edge cannot use.
+func knownCategories(known []*pb.KnownFingerprintConfig) map[contextledger.Hash]contextledger.CategoryID {
+	out := make(map[contextledger.Hash]contextledger.CategoryID, len(known))
+	for _, k := range known {
+		if len(k.Fingerprint) == len(contextledger.Hash{}) && k.CategoryId > 0 && k.CategoryId <= math.MaxInt16 {
+			out[contextledger.Hash(k.Fingerprint)] = contextledger.CategoryID(k.CategoryId)
+		}
+	}
+	return out
 }
 
 func contextLedgerKey(c *pb.ContextLedgerConfig) *contextledger.Key {

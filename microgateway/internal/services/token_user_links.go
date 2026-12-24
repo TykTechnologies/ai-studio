@@ -159,6 +159,7 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
+	s.linksUnstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store the token user links (they are used, but a restart before the next change loads the previous ones): %w", err)
 	}

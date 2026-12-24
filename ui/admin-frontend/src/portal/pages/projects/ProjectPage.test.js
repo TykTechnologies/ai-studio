@@ -23,11 +23,25 @@ const pubClient = require("../../../admin/utils/pubClient").default;
 
 const KEY = { credential_id: 3, key_id: "key-42", secret: "s3cret-42", active: true, last_used_at: null };
 
+const AGENT_SETUPS = [
+  {
+    agent_type: "claude_code",
+    name: "Claude Code",
+    providers: [],
+    policy: { pack_id: "eng", pack_version: "1", locked: ["credential"] },
+    files: [{ path: "~/.claude/settings.json", content: "{}" }],
+    sign_in_command: "tyk-ai login",
+    notice: "This setup is not enforced.",
+    warnings: [],
+  },
+];
+
 const routes = (over = {}) => {
   const table = {
     "/common/projects/42": myProject(42, "Apollo", "APL-1"),
     "/common/projects/42/key": KEY,
     "/common/projects/42/usage": usage(42),
+    "/common/projects/42/agent-setup": AGENT_SETUPS,
     ...over,
   };
   pubClient.get.mockImplementation((url) => {
@@ -94,6 +108,14 @@ describe("ProjectPage", () => {
     expect(within(qs).getByTestId("quick-start-snippet")).toHaveTextContent("https://gw.example/llm/call/openai-prod");
   });
 
+  it("sets up a coding agent for the project", async () => {
+    routes();
+    renderPage();
+    const setup = await screen.findByTestId("agent-setup");
+    expect(await within(setup).findByText("tyk-ai login")).toBeInTheDocument();
+    expect(within(setup).getByTestId("agent-setup-notice")).toHaveTextContent("not enforced");
+  });
+
   it("lists what the member can use, by type", async () => {
     routes();
     renderPage();
@@ -120,6 +142,7 @@ describe("ProjectPage", () => {
     renderPage();
     expect(await screen.findByText(/Your membership is suspended/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Rotate" })).toBeDisabled();
+    expect(screen.queryByTestId("agent-setup")).not.toBeInTheDocument();
   });
 
   it("leaves after confirming", async () => {
@@ -141,7 +164,7 @@ describe("ProjectPage", () => {
   it("never says App or credential", async () => {
     routes();
     renderPage();
-    await screen.findByTestId("my-usage");
+    await screen.findByTestId("agent-setup-policy");
     expect(document.body.textContent).not.toMatch(/\bApps?\b|credential/i);
   });
 });
