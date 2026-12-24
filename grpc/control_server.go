@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
@@ -100,6 +102,12 @@ type EdgeInstanceConnection struct {
 
 	// tokenBindings is the token binding table last sent (token_bindings.go).
 	tokenBindings edgeTokenBindings
+
+	// identityDenials records the refusals the edge reports
+	// (identity_denial.go).
+	identityDenials *identityaudit.Reporter
+	// denialIntake limits what the edge's reports cost before that.
+	denialIntake denialIntake
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
@@ -196,6 +204,9 @@ type ControlServer struct {
 	// tokenUserProvision provisions the users edges ask for for verified
 	// token subjects (TAS-84 znqr.27); nil drops their requests.
 	tokenUserProvision atomic.Pointer[tokenUserProvisioner]
+	// identityDenialRecorder audits the refusals edges report
+	// (SetIdentityDenialRecorder).
+	identityDenialRecorder atomic.Pointer[IdentityDenialRecorder]
 
 	// Budget sync service for multi-edge budget synchronization
 	budgetSyncService *BudgetSyncService
@@ -229,6 +240,10 @@ type Config struct {
 	// the owner of every edge stream this server holds. Empty means
 	// "control", for a single replica.
 	NodeID string
+	// Headless: this server belongs to a headless control plane
+	// (studio.NewControlPlane), which has no Studio service to update users
+	// with. Edges are told so, instead of taking it for an older version.
+	Headless bool
 	// BudgetSyncInterval is how often budget usage is synced to edges.
 	// Zero means BUDGET_SYNC_INTERVAL, or 30s.
 	BudgetSyncInterval time.Duration
@@ -820,6 +835,15 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	s.receivers.Add(1)
 	go func() {
 		defer s.receivers.Done()
+		defer func() {
+			// Only this loop reports refusals. It waits for those being
+			// recorded, which Stop does through receivers, but the cleanup
+			// of the stream (recvDone) does not.
+			if c := registered.Load(); c != nil {
+				c.denialIntake.logHeld(c.EdgeID)
+				c.identityDenials.Close()
+			}
+		}()
 		defer close(recvDone)
 		handling := false // a message, possibly since before ended was set
 		defer func() {
@@ -934,6 +958,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						eventBridge:   bridge,
 						bridgeCtx:     bridgeCtx,
 						bridgeCancel:  bridgeCancel,
+
+						identityDenials: s.edgeIdentityDenials(edgeID, normalizedNamespace),
 					}
 					s.edgeConnections[edgeID] = edgeConnection
 					registered.Store(edgeConnection)
@@ -1068,6 +1094,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					}
 
 					// Send heartbeat response with sync info
+					tokens := s.heartbeatTokenState(edgeConnection.Namespace)
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
@@ -1076,11 +1103,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								ExpectedChecksum:   expectedChecksum,
 								IsInSync:           isInSync,
 								RequestFullSync:    requestFullSync,
-								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
-								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
+								TokenBindingHash:   tokens.hash,
+								AgentStatusHash:    tokens.agentHash,
+								UserLinksHash:      tokens.linkHash,
+								AgentsHash:         tokens.agentCfgsHash,
+								SpiffeBindingsHash: tokens.spiffeHash,
+								UserGroupsHash:     tokens.groupsHash,
 							},
 						},
 					}
@@ -1148,9 +1176,13 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					// A request to provision a user carries a bearer token:
 					// it is handled here and never reaches the event bus
 					// (its plugins, webhooks and the other replicas).
-					if m.Event.Topic == tokenauth.UserProvisionTopic {
+					switch m.Event.Topic {
+					case tokenauth.UserProvisionTopic:
 						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
-					} else {
+					case eventbridge.IdentityDenialTopic:
+						// For the audit trail only, as this connection's edge.
+						s.handleIdentityDenialFrame(edgeConnection, m.Event.Payload)
+					default:
 						// Enqueue the event for the bridge to process
 						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
 					}
@@ -1567,7 +1599,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				UserID:                 uint(event.UserId),      // User ID synced from edge (via config sync)
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
-				ToolCalls:              0,                       // Default for proxy
+				ToolCalls:              int(event.ToolCalls),
 				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
 				ActingAgent:            proxyLogs[i].ActingAgent,
 				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
@@ -1730,6 +1762,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			Msg("Proxy summary from edge - processed")
 		processedRecords++
 	}
+
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+		return nil, err
+	}
+	processedRecords += uint64(len(records.ledgerCalls))
 
 	// Store what was built above. A batch this hub (any replica) has stored
 	// before is acknowledged without being stored again: the edge sent it
@@ -2237,28 +2274,35 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	}
 
 	// Get Apps for namespace with relationships
-	var apps []models.App
+	var apps, appBatch []models.App
 	appQuery := snapshotApps(s.db.Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters"), namespace)
 
-	if err := appQuery.Order("id ASC").Find(&apps).Error; err != nil {
+	// In batches, ordered by id: each Preload lists the IDs of its Apps.
+	if err := appQuery.FindInBatches(&appBatch, models.IDsPerQuery, func(*gorm.DB, int) error {
+		apps = append(apps, appBatch...)
+		return nil
+	}).Error; err != nil {
 		return nil, fmt.Errorf("failed to get Apps: %w", err)
 	}
 
 	// Batch-fetch all plugin resource associations for snapshot apps (avoids N+1)
-	var allAppPluginResources []models.AppPluginResource
-	if len(apps) > 0 {
-		appIDs := make([]uint, len(apps))
-		for i, a := range apps {
+	// and group them by app ID for O(1) lookup
+	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
+	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
+		appIDs := make([]uint, len(chunk))
+		for i, a := range chunk {
 			appIDs[i] = a.ID
 		}
-		s.db.Where("app_id IN ?", appIDs).
+		var resources []models.AppPluginResource
+		if err := s.db.Where("app_id IN ?", appIDs).
 			Preload("PluginResourceType").
-			Find(&allAppPluginResources)
-	}
-	// Group by app ID for O(1) lookup
-	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
-	for _, apr := range allAppPluginResources {
-		pluginResourcesByApp[apr.AppID] = append(pluginResourcesByApp[apr.AppID], apr)
+			Find(&resources).Error; err != nil {
+			// Apps would go out without their plugin resources.
+			return nil, fmt.Errorf("failed to read the Apps' plugin resources: %w", err)
+		}
+		for _, apr := range resources {
+			pluginResourcesByApp[apr.AppID] = append(pluginResourcesByApp[apr.AppID], apr)
+		}
 	}
 
 	// Convert Apps to protobuf with LLM associations
@@ -2409,7 +2453,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
 	}
-	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(llms); err != nil {
 		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
 	}
 
@@ -2866,7 +2910,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Select("tool_id, app_id").
 			Where("tool_id IN ?", toolIDs).
 			Find(&appToolAssociations).Error; err != nil {
-			logger.Log.Warn().Err(err).Msg("Failed to query app_tools associations")
+			return nil, fmt.Errorf("failed to read the Apps' tools: %w", err)
 		}
 	}
 
@@ -2958,7 +3002,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Select("datasource_id, app_id").
 			Where("datasource_id IN ?", dsIDs).
 			Find(&appDsAssociations).Error; err != nil {
-			logger.Log.Warn().Err(err).Msg("Failed to query app_datasources associations")
+			return nil, fmt.Errorf("failed to read the Apps' datasources: %w", err)
 		}
 	}
 
@@ -3106,6 +3150,11 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	for i := range apps {
 		snapshotAppsByID[apps[i].ID] = &apps[i]
 	}
+	bindings := make([]models.SignInBinding, len(accessTokens))
+	for i := range accessTokens {
+		bindings[i] = accessTokens[i].SignInBinding
+	}
+	checksums := policyChecksums(s.db, bindings...)
 	for _, token := range accessTokens {
 		// A sign-in token the edge would refuse for its App (znqr.171) is
 		// not sent: the same check as ValidateAccessToken's
@@ -3151,7 +3200,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			UpdatedAt:      timestamppb.New(token.UpdatedAt),
 			Grant:          token.Grant,
 			Identity:       token.Identity,
-			SignIn:         signInBindingPB(token.SignInBinding),
+			SignIn:         signInBindingPB(token.SignInBinding, checksums),
 		}
 		snapshot.AccessTokens = append(snapshot.AccessTokens, pbToken)
 	}
@@ -3650,6 +3699,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Context ledger settings: the ledger is in the snapshot while it is on
+	// (snapshot_context_ledger.go).
+	topicLedgerSettingsChanged = services.TopicLedgerSettingsChanged
+
 	// Agent types: how the custom ones are recognised is in the snapshot
 	// (snapshot_agent_types.go).
 	topicAgentTypesChanged = services.TopicAgentTypesChanged
@@ -3742,6 +3795,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicLedgerSettingsChanged,
 		topicAgentTypesChanged,
 	}
 
@@ -3776,6 +3830,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
 	s.configCoalesce.recomputes.Add(1)
+	defer s.configCoalesce.finished.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).
@@ -3972,12 +4027,12 @@ func (s *ControlServer) governedMetadataJSON(objectType string, rec *models.Obje
 }
 
 // edgeInteractionType is the interaction type of a chat record ingested from
-// an edge: proxy, or guardrail_judge for a guardrail's judge call, which an
-// edge records with no App. Edge values are untrusted, so nothing else is
-// kept.
+// an edge: proxy, or the type of one of the edge's own calls (a guardrail's
+// judge, the ledger's classifier), which it records with no App. Edge values
+// are untrusted, so nothing else is kept.
 func edgeInteractionType(t string) models.InteractionType {
-	if t == string(models.GuardrailJudgeInteraction) {
-		return models.GuardrailJudgeInteraction
+	if own := models.InteractionType(t); own.OwnCall() {
+		return own
 	}
 	return models.ProxyInteraction
 }

@@ -110,6 +110,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	store, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	assert.Empty(t, store.UserLinksHash(), "none sent yet")
 
 	links := []*pb.TokenUserLink{tokenUserLink("bob", 43, 0), tokenUserLink("alice", 42, 1)}
@@ -121,8 +122,10 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	_, ok = store.LookupUser(8, "alice")
 	assert.False(t, ok, "another issuer's subject")
 
+	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	assert.Equal(t, store.UserLinksHash(), restarted.UserLinksHash(), "stored and loaded")
 	_, ok = restarted.LookupUser(7, "bob")
 	assert.True(t, ok)
@@ -130,10 +133,33 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	require.NoError(t, restarted.ApplyUserLinks(false, nil))
 	_, ok = restarted.LookupUser(7, "alice")
 	assert.False(t, ok)
+	waitStored(t, restarted.lists)
 	again, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(again.Close)
 	_, ok = again.LookupUser(7, "alice")
 	assert.False(t, ok, "dropped from the store too")
+}
+
+// Each answer about a user is stored, not only the first.
+func TestTokenBindingStore_LaterAnswerAboutAUserIsStored(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		store, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		t.Cleanup(store.Close)
+		for _, disabled := range []bool{false, true, false} {
+			link := tokenUserLink("alice", 42, 1)
+			link.Disabled = disabled
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link}, time.Now()))
+			waitStored(t, store.lists)
+			restarted, err := NewTokenBindingStore(db)
+			require.NoError(t, err)
+			t.Cleanup(restarted.Close)
+			l, ok := restarted.LookupUser(7, "alice")
+			require.True(t, ok)
+			assert.Equal(t, disabled, l.Disabled)
+		}
+	})
 }
 
 // provisionRequests records the requests to provision users.
@@ -176,6 +202,7 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: {AppID: 5}, {IssuerID: 7, TenantID: "t", ClientID: "pending-cli"}: {AppID: 99}})))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		tokenUserLink("alice", edgeUser, 1),
@@ -342,6 +369,7 @@ func tokenUsersGateway(t *testing.T, links func(*TokenBindingStore)) *tokenUsers
 	require.NoError(t, db.Create(&database.AppLLM{AppID: 20, LLMID: llm.ID, IsActive: true}).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	bindings := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	bindings.AgentApps, bindings.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(bindings))
@@ -538,6 +566,7 @@ func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
 	var hs config.HubSpokeConfig
 	require.NoError(t, env.Parse(&hs))
@@ -545,12 +574,14 @@ func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
 
 	lastSync := time.Now().UTC().Truncate(time.Second)
 	require.NoError(t, db.Create(&database.SyncState{Topic: credentialSyncTopic, SequenceNumber: 1, LastSyncAt: lastSync}).Error)
+	waitStored(t, store.lists)
 	// start is an edge process started on db: everything it knows is there.
 	start := func() *TokenAuthenticator {
 		list, err := NewCredentialSync(db, hs.CredentialSyncMaxAge)
 		require.NoError(t, err)
 		bindings, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(bindings.Close)
 		a := NewTokenAuthenticator(db, tokenFakeDecrypt, bindings)
 		a.SetCredentialSync(list)
 		return a
@@ -597,13 +628,14 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	require.NoError(t, db.Create(agent).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	msg := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(msg))
 	old := tokenUserLink("alice", edgeUser, 1)
 	old.HasMemberApp, old.Entitlements = false, nil // as that hub sends it
 	legacy := []*pb.TokenUserLink{old}
-	require.NoError(t, store.ApplyUserLinksFrom(true, false, legacy))
+	require.NoError(t, store.ApplyUserLinksFrom(true, false, legacy, time.Time{}))
 	assert.Equal(t, tokenbinding.LegacyUserLinksHash(legacy), store.UserLinksHash(), "the hub's own hash: no full table at every heartbeat")
 
 	adapter := &GatewayServiceAdapter{}
@@ -624,14 +656,15 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 		require.ErrorIs(t, err, errEntitlementsNotSent, "%s: no entitlements to check: 503, fail closed", what)
 	}
 	check(store, "applied")
+	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(reloaded.Close)
 	check(reloaded, "after a restart")
 
 	current := tokenUserLink("alice", edgeUser, 1)
 	current.Entitlements = &pb.UserEntitlements{LlmIds: []uint32{3}}
-	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
-	assert.True(t, reloaded.EntitlementsKnown(), "a current hub's links")
+	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}, time.Time{}))
 	adapter.SetUserEntitlements(reloaded)
 	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
 	require.NoError(t, err)
@@ -646,7 +679,7 @@ func TestEdgeGateway_TokenUsersFromAHubBeforeDelegation(t *testing.T) {
 	legacy := tokenUserLink("alice", edgeUser, 1)
 	legacy.HasMemberApp, legacy.Entitlements = false, nil // as that hub sends it
 	g := tokenUsersGateway(t, func(store *TokenBindingStore) {
-		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{legacy}))
+		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{legacy}, time.Time{}))
 	})
 
 	status, _, _ := g.call("user:alice:cli-x", "")
@@ -660,7 +693,7 @@ func TestEdgeGateway_TokenUsersFromAHubBeforeDelegation(t *testing.T) {
 	// A current hub's links: both are narrowed, here to nothing.
 	current := tokenUserLink("alice", edgeUser, 1)
 	current.Entitlements = &pb.UserEntitlements{}
-	require.NoError(t, g.store.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
+	require.NoError(t, g.store.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}, time.Time{}))
 	status, errCode, _ := g.call("user:alice:cli-x", "")
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, authidentity.ErrSubjectNotEntitled, errCode)

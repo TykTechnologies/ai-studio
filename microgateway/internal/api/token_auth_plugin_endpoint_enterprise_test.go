@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -39,12 +40,22 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 
 	// The token validator, as the enterprise microgateway main registers it.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
 )
+
+// groupsHubDown is a control plane that cannot update a user's groups. It
+// takes the reports that follow: a failed one is logged in the background,
+// while the test replaces the logger.
+type groupsHubDown struct{}
+
+func (groupsHubDown) SyncTokenUser(_ context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	if req.Report {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}, nil
+	}
+	return nil, errors.New("not connected")
+}
 
 // A custom endpoint whose plugin has token auth on, with real JWTs (TAS-51
 // [12/14]): the enterprise validator against an IdP's JWKS over TLS, the
@@ -84,12 +95,7 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 		return "Bearer " + input + "." + b64(sig)
 	}
 
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_token_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
-	require.NoError(t, database.Migrate(db))
+	db := openEdgeDB(t)
 	created := timestamppb.New(time.Now().Add(-time.Hour))
 	issuer := &pb.TokenIssuerConfig{Id: 4, Slug: "idp", Name: "IdP", IssuerUrl: issuerURL, JwksUri: idp.URL + "/keys", Audience: audience,
 		CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})), Enabled: true}
@@ -106,6 +112,7 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	require.NoError(t, db.Create(&database.EndpointTokenAuth{ObjectType: proxy.AuthTargetPlugin, ObjectID: 34}).Error)
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.FromProto([]*pb.TokenBinding{
 		{IssuerId: 4, TenantId: "t", ClientId: "client-a", AppId: 7301},
 		{IssuerId: 4, TenantId: "t", ClientId: "client-off", AppId: 7302},
@@ -182,21 +189,25 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	// Microgateway builds (CreateAuthHooks): the edge's credential list
 	// says whether it can serve one. The user's entitlements name no plugin
 	// endpoints, so a user it can serve is refused as such.
-	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
-		Version: "2", Checksum: "plugin-endpoint-user-tokens", SnapshotTime: timestamppb.Now(),
-		Apps: []*pb.AppConfig{{Id: 7303, Name: "member", IsActive: true, CreatedAt: created, UpdatedAt: created,
-			UserId: 42, ProjectId: 1, ProjectCode: "PROJ-A", ManagedByProject: true}},
-		ProjectSettings: &pb.ProjectSettingsConfig{PersonalKeysEnabled: true},
-		TokenIssuers:    []*pb.TokenIssuerConfig{issuer},
-	}))
+	syncUser := func(version string) {
+		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
+			Version: version, Checksum: "plugin-endpoint-user-tokens-" + version, SnapshotTime: timestamppb.Now(),
+			Apps: []*pb.AppConfig{{Id: 7303, Name: "member", IsActive: true, CreatedAt: created, UpdatedAt: created,
+				UserId: 42, ProjectId: 1, ProjectCode: "PROJ-A", ManagedByProject: true}},
+			ProjectSettings: &pb.ProjectSettingsConfig{PersonalKeysEnabled: true},
+			TokenIssuers:    []*pb.TokenIssuerConfig{issuer},
+		}))
+	}
+	syncUser("2")
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, Subject: "alice@example.test", UserId: 42, DefaultProjectId: 1, HasMemberApp: true,
 		IssuerKey: models.TokenIssuerLinkKey(issuerURL, issuer.SubjectClaim, issuer.Adapter), Entitlements: &pb.UserEntitlements{}}}))
 	hasher, err := credhash.New("0123456789abcdef0123456789abcdef")
 	require.NoError(t, err)
 	hybrid := services.NewHybridGatewayService(db, database.NewRepository(db), "", config.HubSpokeConfig{}, hasher)
 	t.Cleanup(hybrid.Stop)
+	var users services.TokenUserSyncer
 	asUser := func() *httptest.ResponseRecorder {
-		hook = CreateAuthHooks(&services.ServiceContainer{DB: db, TokenBindings: store, GatewayService: hybrid}, nil).TokenAuth
+		hook = CreateAuthHooks(&services.ServiceContainer{DB: db, TokenBindings: store, GatewayService: hybrid, TokenUsers: users}, nil).TokenAuth
 		rr, pm := serve(token(map[string]any{"azp": "client-z"}))
 		assert.Nil(t, pm.got)
 		return rr
@@ -217,6 +228,25 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	rr = asUser()
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String(), "a current list: the user is served, narrowed")
+
+	// An issuer that decides the groups: the control plane is asked, and
+	// while it cannot say, the client is told to retry (TAS-84 znqr.312).
+	// The reason is logged where it is known, not with the warning that other
+	// failing checks share.
+	users, issuer.GroupsClaim = groupsHubDown{}, "groups"
+	syncUser("2-groups")
+	var groupsLog bytes.Buffer
+	unlogged := log.Logger
+	log.Logger = zerolog.New(&groupsLog)
+	rr = asUser()
+	log.Logger = unlogged
+	assert.Contains(t, groupsLog.String(), "not connected")
+	assert.NotContains(t, groupsLog.String(), "answering 503")
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	assert.Equal(t, "5", rr.Header().Get("Retry-After"))
+	assert.Contains(t, rr.Body.String(), `"code":"credential_check_unavailable"`)
+	users, issuer.GroupsClaim = nil, ""
+	syncUser("2-again")
 
 	// Every project refusal keeps its status and code, as on the other
 	// routes, and a refusal every request repeats is logged once.

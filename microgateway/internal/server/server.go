@@ -34,7 +34,9 @@ type Server struct {
 	config        *config.Config
 	services      *services.ServiceContainer
 	gateway       aigateway.Gateway
-	pluginManager *plugins.PluginManager
+	// gatewayServices is what the gateway reads its LLMs, prices and budgets from.
+	gatewayServices aiservices.ServiceInterface
+	pluginManager   *plugins.PluginManager
 	router        *gin.Engine
 	server        *http.Server
 	traceShutdown tracing.Shutdown
@@ -144,6 +146,11 @@ func attachUserEntitlements(adapter aiservices.ServiceInterface, sc *services.Se
 
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
+	if err := checkClientCertificates(cfg); err != nil {
+		return nil, err
+	}
+	logTrustedHeader(cfg.Server)
+
 	// Set gin mode based on log level
 	if cfg.IsDevelopment() {
 		gin.SetMode(gin.DebugMode)
@@ -370,6 +377,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		config:          cfg,
 		services:        serviceContainer,
 		gateway:         gateway,
+		gatewayServices: gatewayServiceAdapter,
 		pluginManager:   pluginManager,
 		router:          router,
 		server:          server,
@@ -387,6 +395,9 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	return srv, nil
 }
 
+// GatewayServices is what the gateway reads its LLMs, prices and budgets from.
+func (s *Server) GatewayServices() aiservices.ServiceInterface { return s.gatewayServices }
+
 // SetReloadCoordinator sets the reload coordinator for hub-and-spoke operations (control mode only)
 func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordinator) {
 	// Since router is already created, we need to recreate it with the reload coordinator
@@ -400,7 +411,7 @@ func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordina
 
 	// Recreate router with reload coordinator
 	s.router = api.SetupRouter(s.routerConfig)
-	s.server.Handler = s.router
+	s.server.Handler = withClientCertificates(s.config, s.router)
 	
 	log.Debug().Msg("Router recreated with reload coordinator - hub-and-spoke endpoints now available")
 }
@@ -452,6 +463,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if err := w.WaitForAnalytics(ctx); err != nil {
 			log.Warn().Err(err).Msg("Stopped waiting for response analysis to finish")
 		}
+	}
+
+	// The context ledger reads the calls just analysed; its rows go out with
+	// the last analytics pulse.
+	if err := services.CloseContextLedger(ctx); err != nil {
+		log.Warn().Err(err).Msg("Context ledger: stopped waiting for the last calls")
 	}
 
 	// No request is left to count: close the rate limiter's store (the
@@ -549,7 +566,8 @@ func rateLimitDecrypter(crypto services.CryptoServiceInterface) func(string) (st
 func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		Handler:           handler,
+		Handler:           withClientCertificates(cfg, handler),
+		TLSConfig:         clientCertificateTLS(cfg),
 		ReadHeaderTimeout: proxy.ReadHeaderTimeout(cfg.Server.ReadTimeout),
 		ReadTimeout:       cfg.Server.ReadTimeout,
 		WriteTimeout:      cfg.Server.WriteTimeout,

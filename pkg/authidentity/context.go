@@ -47,6 +47,12 @@ const (
 	CredentialMTLS        CredentialType = "mtls"         // a client certificate bound to a registered identity
 )
 
+// SVID reports whether t is a SPIFFE identity document (R10), whose SPIFFE ID
+// is the actor.
+func (t CredentialType) SVID() bool {
+	return t == CredentialSVIDJWT || t == CredentialSVIDX509
+}
+
 // Assurance is how strongly a request's identity is established (contract
 // section 6). It is derived from the context, never read from a claim.
 type Assurance string
@@ -197,8 +203,9 @@ type IdentityContext struct {
 	// SessionID is the harness's session id; always declared.
 	SessionID string
 	// AgentTypeConflict and ManagedPolicyConflict: a declared value
-	// differed from the verified one, which won (ApplySources). Information
-	// only, never policy inputs.
+	// differed from the verified one, which won (ApplySources). A policy's
+	// version or checksum that one of the two lacks is no difference.
+	// Information only, never policy inputs.
 	AgentTypeConflict     bool
 	ManagedPolicyConflict bool
 

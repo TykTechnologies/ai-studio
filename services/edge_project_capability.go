@@ -35,16 +35,58 @@ func (s *EdgeService) OlderProjectEdges(projectID uint) ([]OlderProjectEdge, err
 // personal_keys_unavailable while App keys and X-Tyk-Project work.
 func (s *EdgeService) ProjectEdgesRefusingPersonalKeys(projectID uint) (older, withoutPersonalKeys []OlderProjectEdge, err error) {
 	older, withoutPersonalKeys = []OlderProjectEdge{}, []OlderProjectEdge{}
+	found, err := s.projectEdges(projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range found {
+		switch {
+		case !e.HasCapability(models.EdgeCapabilityProjects):
+			older = append(older, olderProjectEdge(e))
+		case !e.HasCapability(models.EdgeCapabilityPersonalKeys):
+			withoutPersonalKeys = append(withoutPersonalKeys, olderProjectEdge(e))
+		}
+	}
+	sortProjectEdges(older)
+	sortProjectEdges(withoutPersonalKeys)
+	return older, withoutPersonalKeys, nil
+}
+
+// ProjectEdgesWithoutAgentTypes lists the edges serving a project's Apps (as
+// OlderProjectEdges does) that ignore its expected agent types: those without
+// models.EdgeCapabilityExpectedAgentTypes.
+func (s *EdgeService) ProjectEdgesWithoutAgentTypes(projectID uint) ([]OlderProjectEdge, error) {
+	found, err := s.projectEdges(projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := []OlderProjectEdge{}
+	for _, e := range found {
+		if !e.HasCapability(models.EdgeCapabilityExpectedAgentTypes) {
+			out = append(out, olderProjectEdge(e))
+		}
+	}
+	sortProjectEdges(out)
+	return out, nil
+}
+
+func olderProjectEdge(e models.EdgeInstance) OlderProjectEdge {
+	return OlderProjectEdge{EdgeID: e.EdgeID, Namespace: e.Namespace, Version: e.Version, Status: e.Status}
+}
+
+// projectEdges are the edges, other than disconnected ones, that serve an App
+// charged to the project (0: any project).
+func (s *EdgeService) projectEdges(projectID uint) ([]models.EdgeInstance, error) {
 	q := s.db.Model(&models.App{}).Where("project_id IS NOT NULL")
 	if projectID != 0 {
 		q = q.Where("project_id = ?", projectID)
 	}
 	var namespaces []string
 	if err := q.Distinct().Pluck("namespace", &namespaces).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(namespaces) == 0 {
-		return older, withoutPersonalKeys, nil
+		return nil, nil
 	}
 	edges := s.db.Where("status <> ?", models.EdgeStatusDisconnected)
 	global := false
@@ -56,20 +98,9 @@ func (s *EdgeService) ProjectEdgesRefusingPersonalKeys(projectID uint) (older, w
 	}
 	var found []models.EdgeInstance
 	if err := edges.Find(&found).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for _, e := range found {
-		entry := OlderProjectEdge{EdgeID: e.EdgeID, Namespace: e.Namespace, Version: e.Version, Status: e.Status}
-		switch {
-		case !e.HasCapability(models.EdgeCapabilityProjects):
-			older = append(older, entry)
-		case !e.HasCapability(models.EdgeCapabilityPersonalKeys):
-			withoutPersonalKeys = append(withoutPersonalKeys, entry)
-		}
-	}
-	sortProjectEdges(older)
-	sortProjectEdges(withoutPersonalKeys)
-	return older, withoutPersonalKeys, nil
+	return found, nil
 }
 
 func sortProjectEdges(out []OlderProjectEdge) {

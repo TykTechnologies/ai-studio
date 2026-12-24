@@ -89,6 +89,9 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	var store *services.TokenBindingStore
 	restart := func() {
 		t.Helper()
+		if store != nil {
+			store.Close() // stores the latest lists, as an edge that stops
+		}
 		services.ForgetAgents()
 		// Another version: a process applies a snapshot once.
 		snapshot := proto.Clone(edge.snapshot).(*pb.ConfigurationSnapshot)
@@ -106,6 +109,7 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	}))))
 	require.NoError(t, edge.store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, IssuerKey: models.TokenIssuerLinkKey(tokenAuthIssuerURL, "", ""),
 		Subject: "alice@example.test", UserId: 5, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}, ToolIds: []uint32{62}}}}))
+	edge.store.Close() // both are stored now, for the stores restart opens
 
 	act := func(id string) string { return idp.token(t, map[string]any{"act": map[string]any{"sub": id}}) }
 	// The client is bound to no App: the actor's agent serves the request.

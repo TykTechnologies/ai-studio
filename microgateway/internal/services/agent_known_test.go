@@ -177,6 +177,7 @@ func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
 			require.NoError(t, store.ApplyAgentLists(agentsList()))
 			require.NotNil(t, InstalledAgents().Agent(10))
 			assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance)
+			waitStored(t, store.lists)
 			assert.True(t, agentFlag(t, db, 10))
 		}
 
@@ -190,6 +191,7 @@ func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
 		assert.NotNil(t, InstalledAgents().Agent(10), "a control plane that sends no list says nothing about it")
 		require.NoError(t, store.ApplyAgentLists(agentsList()))
 		assert.False(t, InstalledAgents().IsAgent(10))
+		waitStored(t, store.lists)
 		assert.False(t, agentFlag(t, db, 10))
 	})
 }
@@ -277,6 +279,7 @@ func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
 					assert.EqualValues(t, 11, boundAgent("moved").AppID)
 					assert.EqualValues(t, 11, boundAgent("taken").AppID)
 					assert.EqualValues(t, 10, boundAgent("kept").AppID)
+					waitStored(t, store.lists)
 					assert.True(t, agentFlag(t, db, 13), "a list from before it was an agent")
 
 					// The next list is the newer again.
@@ -414,6 +417,7 @@ func TestAgentFlagOutlivesARestart(t *testing.T) {
 		r = InstalledAgents()
 		assert.NotNil(t, r.Agent(10))
 		assert.False(t, r.IsAgent(11), "it says App 11 is no agent")
+		waitStored(t, store.lists)
 		assert.True(t, agentFlag(t, db, 10))
 		assert.False(t, agentFlag(t, db, 11))
 		assert.True(t, agentFlag(t, db, 13))
@@ -471,6 +475,7 @@ func TestAgentFlagSetOnRowsFromBeforeTheUpgrade(t *testing.T) {
 		before := seed()
 		store := restartEdge(t, db)
 		require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, ""))))
+		waitStored(t, store.lists)
 		assert.True(t, agentFlag(t, db, 10), "the first table")
 		assert.False(t, agentFlag(t, db, 11))
 		assert.True(t, before.Equal(readApp(t, db, 10).UpdatedAt))
@@ -540,18 +545,19 @@ func TestStoreAgentAppFlags_Batches(t *testing.T) {
 	require.NoError(t, db.CreateInBatches(apps, 100).Error)
 	store := restartEdge(t, db)
 	require.NoError(t, store.ApplyAgentLists(agentsList(cfgs...)))
+	waitStored(t, store.lists)
 	flagged, err := loadAgentFlags(db)
 	require.NoError(t, err)
 	assert.Len(t, flagged, n)
 	require.NoError(t, store.ApplyAgentLists(agentsList(cfgs[:2]...)))
+	waitStored(t, store.lists)
 	flagged, err = loadAgentFlags(db)
 	require.NoError(t, err)
 	slices.Sort(flagged)
 	assert.Equal(t, []uint32{1, 2}, flagged)
 }
 
-// A list that cannot be stored is used all the same, and the failure
-// reported.
+// A list that cannot be stored is used all the same.
 func TestApplyAgents_UsedWhenNotStored(t *testing.T) {
 	resetAgents(t)
 	db := setupEdgeSyncTestDB(t)
@@ -559,6 +565,6 @@ func TestApplyAgents_UsedWhenNotStored(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
-	require.Error(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusSuspended, ""))))
+	require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusSuspended, ""))))
 	assert.NotNil(t, suspendedAgentApp(10))
 }

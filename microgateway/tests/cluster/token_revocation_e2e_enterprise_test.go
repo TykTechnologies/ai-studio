@@ -103,15 +103,18 @@ type tokenEdge struct {
 	client *edgegrpc.SimpleEdgeClient
 	auth   *services.TokenAuthenticator
 	db     *gorm.DB
+	store  *services.TokenBindingStore
 }
 
 func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(path+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	cfg := &config.Config{HubSpoke: config.HubSpokeConfig{
 		Mode: "edge", ControlEndpoint: fwd.addr(), EdgeID: id,
 		// The production heartbeat: a revocation reaches the edges by the
@@ -127,9 +130,11 @@ func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 		}
 	})
 	client.SetTokenBindings(store)
+	// Before the client starts: it registers callbacks on db, as opening the
+	// database does in the microgateway, and the client writes to it.
+	auth := services.NewTokenAuthenticator(db, services.NewCryptoService(encryptionKey).Decrypt, store)
 	require.NoError(t, client.Start())
-	e := &tokenEdge{id: id, path: path, client: client, db: db,
-		auth: services.NewTokenAuthenticator(db, services.NewCryptoService(encryptionKey).Decrypt, store)}
+	e := &tokenEdge{id: id, path: path, client: client, db: db, auth: auth, store: store}
 	t.Cleanup(e.stop)
 	return e
 }
@@ -138,6 +143,7 @@ func (e *tokenEdge) stop() {
 	if e.client != nil {
 		_ = e.client.Stop()
 		e.client = nil
+		e.store.Close()
 		_ = database.Close(e.db)
 	}
 }

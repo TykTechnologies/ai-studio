@@ -212,7 +212,8 @@ func TestSignInURL(t *testing.T) {
 }
 
 // With Served delivery, both files together have what the machine file alone
-// would have, and nothing the client ignores or asks the user about is served.
+// would have. Nothing the client ignores is served, and nothing it asks the
+// user about but the telemetry endpoint.
 func TestServedSplit(t *testing.T) {
 	const sections = `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"` + signIn + `"},"internal_networks":["11.0.0.0/8"]},
 		"credential":{"enforcement":"lock","mode":"gateway_login"},
@@ -224,6 +225,13 @@ func TestServedSplit(t *testing.T) {
 	whole := mustCompile(t, emit.Machine, sections).files[ManagedFile]
 	r := mustCompile(t, emit.Served, sections)
 	served, machine := r.files[ServedFile], r.files[ManagedFile]
+	// The machine file alone has no telemetry (TestTelemetryAfterGatewayLogin).
+	for name, value := range map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp", "OTEL_LOGS_EXPORTER": "otlp",
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel", "OTEL_LOG_USER_PROMPTS": "0"} {
+		env := served["env"].(map[string]any)
+		assert.Equal(t, value, env[name], name)
+		delete(env, name)
+	}
 	assert.Equal(t, "merge", served["managedSourcesBehavior"])
 	delete(served, "managedSourcesBehavior")
 	for _, k := range []string{"forceLoginMethod", "forceLoginGatewayUrl", "gatewayInternalNetworks", "allowedProviders", "hooks", "allowManagedHooksOnly"} {
@@ -467,8 +475,6 @@ func TestPartialValues(t *testing.T) {
 		{"denied prefix of an allowed model", `"models":{"enforcement":"lock","allow":["claude-opus-5-6"],"deny":["claude-opus-5"]}`, "claude-opus-5-6", "models.deny", false},
 		{"shortest denied prefix only", `"models":{"enforcement":"lock","allow":["a-b-c"],"deny":["a-b","a"]}`, `"a"`, "models.deny", false},
 		{"model URL that the login replaces", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}},"credential":{"enforcement":"lock","mode":"gateway_login"}`, "not to this one", "gateway.base_urls.anthropic", true},
-		{"names next to URLs", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"}]}`, "ignores the names", "mcp.allow", false},
-		{"names alone", `"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`, "any server", "mcp.allow", false},
 		{"dotted name", `"mcp":{"enforcement":"lock","allow":[{"name":"a.b"},{"url":"https://a"},{"command":["x"]}]}`, "no dot", "mcp.allow", false},
 		{"variable in a URL", `"mcp":{"enforcement":"lock","allow":[],"deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
@@ -506,6 +512,24 @@ func TestPartialValues(t *testing.T) {
 	assert.ErrorContains(t, err, "header")
 }
 
+// A name in the allowlist holds nobody back, unless the list also has both
+// URLs and commands.
+func TestAllowedNames(t *testing.T) {
+	for more, want := range map[string]struct {
+		code    emit.WarningCode
+		message string
+	}{
+		``:                                       {emit.WarnNotEnforced, "can give any server an allowed name"},
+		`,{"url":"https://a"}`:                   {emit.WarnNotEnforced, "can give any local server an allowed name"},
+		`,{"command":["x"]}`:                     {emit.WarnNotEnforced, "can give any remote server an allowed name"},
+		`,{"url":"https://a"},{"command":["x"]}`: {emit.WarnPartial, "ignores the names"},
+	} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"name":"a"}`+more+`]}`)
+		assert.Equal(t, []emit.WarningCode{want.code}, r.warnings["mcp.allow"], more)
+		assert.Contains(t, r.messages, want.message, more)
+	}
+}
+
 // A locked list or gateway that Claude Code could not enforce is refused.
 func TestRefusesWhatWouldNotLock(t *testing.T) {
 	const openAI = `"gateway":{"enforcement":"%s","base_urls":{"openai":"https://gw/o"}}`
@@ -520,7 +544,7 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 		{`"models":{"enforcement":"%s","deny":["best","m"]}`, `models.deny: Claude Code ignores the entry "best"`, true,
 			map[emit.Field][]emit.WarningCode{"models.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
 		{`"mcp":{"enforcement":"%s","deny":[{"url":"https://a/${HOME}"},{"name":"a"}]}`, "mcp.deny: https://a/${HOME} is left out", true,
-			map[emit.Field][]emit.WarningCode{"mcp.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
+			map[emit.Field][]emit.WarningCode{"mcp.deny": {emit.WarnPartial, emit.WarnNotEnforced, emit.WarnAlwaysLocked}}},
 		{`"permissions":{"enforcement":"%s","deny":["shell:rm *","shell:a:b"]}`, "permissions.deny: shell:a:b: left out", true,
 			map[emit.Field][]emit.WarningCode{"permissions.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
 		{`"permissions":{"enforcement":"%s","ask":["shell:)"]}`, "permissions.ask: shell:): left out", true,
@@ -533,10 +557,13 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 		locked := fmt.Sprintf(tc.sections, "lock")
 		_, err := compile(t, emit.Machine, locked)
 		assert.ErrorContains(t, err, tc.message, locked)
-		if _, err = compile(t, emit.Served, locked); tc.served {
+		if tc.served {
+			_, err = compile(t, emit.Served, locked)
 			assert.ErrorContains(t, err, tc.message, locked)
 		} else {
-			assert.NoError(t, err, locked)
+			// Served settings work, but a policy helper gets the machine's.
+			assert.Contains(t, mustCompile(t, emit.Served, locked).warnings[""], emit.WarnRequires, locked)
+			assert.NotContains(t, mustCompile(t, emit.Served, fmt.Sprintf(tc.sections, "default")).warnings[""], emit.WarnRequires, tc.sections)
 		}
 		r := mustCompile(t, emit.Machine, fmt.Sprintf(tc.sections, "default"))
 		for f, codes := range tc.warnings {
@@ -547,6 +574,8 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 	// With the gateway login, the sign-in URL is the gateway's.
 	r := mustCompile(t, emit.Machine, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
 	assert.Equal(t, []any{"gateway"}, r.files[ManagedFile]["allowedProviders"])
+	r = mustCompile(t, emit.Served, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
+	assert.NotContains(t, r.warnings[""], emit.WarnRequires)
 	// What an allowlist blocks anyway need not be denied.
 	for f, sections := range map[emit.Field]string{
 		"models.deny": `"models":{"enforcement":"lock","allow":["m"],"deny":["best"]}`,
@@ -610,7 +639,7 @@ func TestRequiredAndDenied(t *testing.T) {
 
 func TestDeniedNames(t *testing.T) {
 	r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"name":"claude.ai"},{"name":"a"},{"url":"https://a/*"},{"command":["x","y"]}]}`)
-	assert.Empty(t, r.warnings["mcp.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["mcp.deny"], "the user picks the name")
 	assert.Equal(t, []any{
 		map[string]any{"serverName": "claude.ai"}, map[string]any{"serverName": "a"},
 		map[string]any{"serverUrl": "https://a/*"}, map[string]any{"serverCommand": []any{"x", "y"}},
@@ -641,13 +670,13 @@ func TestLockedSandbox(t *testing.T) {
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off"}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.mode"])
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off","network":{"allow":[]}}`)
-	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["sandbox.network.allow"])
 	assert.Contains(t, r.messages, "sandbox is off")
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"workspace_write"}`)
 	assert.Equal(t, map[string]any{"enabled": true}, r.files[ManagedFile]["sandbox"])
 	assert.Equal(t, []emit.WarningCode{emit.WarnAlwaysLocked}, r.warnings["sandbox.mode"])
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"read_only"}`)
-	assert.Contains(t, r.warnings["sandbox.mode"], emit.WarnPartial)
+	assert.Contains(t, r.warnings["sandbox.mode"], emit.WarnNotEnforced)
 
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"workspace_write","network":{"deny":["a.com"]}}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["sandbox.network.deny"])
@@ -681,6 +710,53 @@ func TestTelemetry(t *testing.T) {
 	assert.NotContains(t, r.files[ManagedFile]["env"], "OTEL_EXPORTER_OTLP_ENDPOINT")
 	assert.Equal(t, "0", env(`"enabled":true,"endpoint":"https://o"`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
 	assert.Equal(t, "1", env(`"enabled":true,"endpoint":"https://o","log_prompts":true`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
+}
+
+// After the gateway login, telemetry only leaves the client for an endpoint
+// that Studio serves and that the client accepts. Anything else is left out,
+// with a warning.
+func TestTelemetryAfterGatewayLogin(t *testing.T) {
+	const login = `"credential":{"enforcement":"lock","mode":"gateway_login"},"telemetry":{"enforcement":"lock","log_prompts":true,`
+	own := strings.TrimSuffix(signIn, "/x/claude-code")
+	for _, tc := range []struct {
+		delivery        emit.Delivery
+		telemetry, says string
+	}{
+		{emit.Served, `"enabled":true,"endpoint":"https://otel:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"https://otel/a/b"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://localhost:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://127.0.0.1:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://otel:4318"`, "has to use https"},
+		{emit.Served, `"enabled":true,"endpoint":"` + own + `/otel"`, "on another host than the gateway"},
+		{emit.Served, `"enabled":true,"endpoint":"` + own + `:4318"`, "on another host than the gateway"},
+		{emit.Served, `"enabled":true`, "Add an endpoint"},
+		{emit.Machine, `"enabled":true,"endpoint":"https://otel:4318"`, "where the policy is assigned"},
+		{emit.User, `"enabled":true,"endpoint":"https://otel:4318"`, "where the policy is assigned"},
+		{emit.Machine, `"enabled":true,"endpoint":"http://otel:4318"`, "has to use https"},
+	} {
+		t.Run(string(tc.delivery)+" "+tc.telemetry, func(t *testing.T) {
+			r := mustCompile(t, tc.delivery, login+tc.telemetry+`}`)
+			var with []string
+			for name, file := range r.files {
+				if env, _ := file["env"].(map[string]any); env["CLAUDE_CODE_ENABLE_TELEMETRY"] != nil || env["OTEL_EXPORTER_OTLP_ENDPOINT"] != nil {
+					with = append(with, name)
+				}
+			}
+			if tc.says == "" {
+				assert.Equal(t, []string{ServedFile}, with)
+				assert.Contains(t, r.warnings["telemetry.endpoint"], emit.WarnRequires, "the developer's approval")
+				assert.NotContains(t, r.warnings, emit.Field("telemetry.enabled"))
+				return
+			}
+			assert.Empty(t, with)
+			assert.Contains(t, r.messages, tc.says)
+			for _, f := range []emit.Field{"telemetry.enabled", "telemetry.log_prompts"} {
+				assert.Contains(t, r.warnings[f], emit.WarnNotWritten, f)
+			}
+		})
+	}
+	r := mustCompile(t, emit.Served, `"telemetry":{"enforcement":"lock","enabled":false}`)
+	assert.Equal(t, "0", r.files[ServedFile]["env"].(map[string]any)["CLAUDE_CODE_ENABLE_TELEMETRY"])
 }
 
 // Our own checks of the settings the vendor's schema does not cover.

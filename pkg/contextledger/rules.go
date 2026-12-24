@@ -49,6 +49,25 @@ func isMCP(name string) bool {
 	return name == "mcp" || strings.HasPrefix(name, "mcp_") || strings.Index(name, "__") > 0
 }
 
+// MCPServer is the MCP server in a tool's name, "" for a tool that is none's.
+func MCPServer(tool string) string {
+	if !isMCP(tool) {
+		return ""
+	}
+	name, end := tool, "__"
+	if rest, ok := strings.CutPrefix(tool, "mcp__"); ok {
+		name = rest
+	} else if rest, ok := strings.CutPrefix(tool, "mcp_"); ok {
+		name, end = rest, "_"
+	}
+	server, _, _ := strings.Cut(name, end)
+	server, _, _ = strings.Cut(server, "/") // a namespace: mcp__<server>/<tool>
+	if server == "" {
+		return tool
+	}
+	return server
+}
+
 func toolRule(tool string) (CategoryID, bool) {
 	if tool == "" {
 		return 0, false

@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -443,9 +444,12 @@ func classifyHeldCalls(llm *models.LLM, svc services.ServiceInterface, calls []*
 // unscannedHeldCalls applies the scanning guardrails' tool-call action to
 // calls that could not be scanned, and records it.
 func unscannedHeldCalls(llm *models.LLM, calls []*heldCall, reason string, r *http.Request) (bool, string, error) {
-	var names []string
+	var names, refs []string
 	for _, c := range calls {
 		names = append(names, c.name)
+		if ref := ledgercapture.Installed().ToolRef(c.id); ref != "" {
+			refs = append(refs, ref)
+		}
 	}
 	for _, f := range llm.Filters {
 		if !f.ResponseFilter || !f.IsGuardrail() || !guardrails.ConfigScansToolCalls(f.Config) {
@@ -467,10 +471,13 @@ func unscannedHeldCalls(llm *models.LLM, calls []*heldCall, reason string, r *ht
 			Metadata: map[string]interface{}{
 				"provider": cfg.Provider, "detector": "unscanned", "reason": "held_call_" + reason, "count": len(calls),
 				"action": action, "kinds": []string{guardrails.KindToolCall}, "tool_names": names,
-				scripting.FilterIDKey: f.ID,
+				scripting.FilterIDKey: f.ID, "request_id": filterRequestID(r),
 			},
 		}}}
-		scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", 0, 0, llm.ID, string(llm.Vendor), "")
+		if len(refs) > 0 {
+			out.ComplianceEvents[0].Metadata[models.ComplianceToolRefsKey] = refs
+		}
+		scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 		recordFilterOutcome(r.Context(), f, out)
 		if action == guardrails.ActionBlock {
 			return true, cfg.BlockMessage, nil

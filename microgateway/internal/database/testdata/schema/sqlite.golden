@@ -16,6 +16,7 @@ TABLE access_tokens
   column `sign_in_project_id` integer NOT NULL DEFAULT 0
   column `sign_in_policy_id` varchar(255) NOT NULL DEFAULT ""
   column `sign_in_policy_version` varchar(64) NOT NULL DEFAULT ""
+  column `sign_in_policy_checksum` varchar(128) NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_access_tokens_token_hash` ON `access_tokens`(`token_hash`)
@@ -78,6 +79,7 @@ TABLE analytics_events
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `failover_from_llm_id` integer
   column `failover_attempt` integer DEFAULT 0
   column `request_kind` text DEFAULT ""
@@ -182,6 +184,8 @@ TABLE apps
   column `project_code` text NOT NULL DEFAULT ""
   column `project_archived` numeric NOT NULL DEFAULT false
   column `managed_by_project` numeric NOT NULL DEFAULT false
+  column `expected_agent_types` JSON
+  column `agent_type_mismatch_action` text NOT NULL DEFAULT ""
   column `agent` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
@@ -193,6 +197,15 @@ TABLE budget_blocks
   column `reason` text
   column `updated_at` datetime
   constraint PRIMARY KEY (`app_id`)
+TABLE budget_spends
+  column `scope` text
+  column `spend_key` text
+  column `period_start` integer
+  column `period_end` integer
+  column `spent` real NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope`,`spend_key`,`period_start`,`period_end`)
+  autoindex origin=pk unique=1 (scope, spend_key, period_start, period_end)
 TABLE budget_usage
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `app_id` integer NOT NULL
@@ -617,9 +630,11 @@ TABLE token_user_links
   column `has_member_app` numeric NOT NULL DEFAULT false
   column `entitlements` text NOT NULL DEFAULT ""
   column `entitlements_set` numeric NOT NULL DEFAULT false
+  column `groups` text NOT NULL DEFAULT ""
   column `disabled` numeric NOT NULL DEFAULT false
   constraint PRIMARY KEY (`issuer_id`,`subject`)
   autoindex origin=pk unique=1 (issuer_id, subject)
+  index CREATE INDEX `idx_token_user_links_user_id` ON `token_user_links`(`user_id`)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer

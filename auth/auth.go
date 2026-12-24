@@ -401,6 +401,13 @@ func (a *AuthService) touchAPIKey(userID uint) {
 }
 
 func (a *AuthService) AuthMiddleware() gin.HandlerFunc {
+	return a.AuthMiddlewareOr(nil)
+}
+
+// AuthMiddlewareOr is AuthMiddleware for pages a browser opens: signedOut may
+// answer a request without a sign-in itself, for example with a redirect to
+// the login page, and reports whether it did. Otherwise the answer is the 401.
+func (a *AuthService) AuthMiddlewareOr(signedOut func(c *gin.Context) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := a.GetAuthenticatedUser(c)
 		if user != nil {
@@ -434,6 +441,10 @@ func (a *AuthService) AuthMiddleware() gin.HandlerFunc {
 		}
 
 		// No valid authentication found
+		if signedOut != nil && signedOut(c) {
+			c.Abort()
+			return
+		}
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 	}
 }

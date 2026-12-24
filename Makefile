@@ -339,6 +339,7 @@ build-enterprise: build-prod-ent
 #   make package                    Build all packages (auto-detect edition)
 #   make package-studio             Build AI Studio packages only
 #   make package-microgateway       Build Microgateway packages only
+#   make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)
 #   make package-ce                 Build CE packages for both components
 #   make package-ent                Build ENT packages for both components
 # ============================================================================
@@ -414,6 +415,15 @@ package-microgateway:
 	$(call run_goreleaser,ci/goreleaser/goreleaser-microgateway.yml,$(BUILD_TAGS))
 	@echo "✅ Microgateway packages:"
 	@ls -la dist/tyk-microgateway*.deb dist/tyk-microgateway*.rpm 2>/dev/null
+
+# Build tyk-ai, the sign-in helper for coding agents, for Linux, macOS and
+# Windows. Both editions ship the same one. A local build is not signed.
+.PHONY: package-tyk-ai
+package-tyk-ai:
+	@echo "📦 Building tyk-ai archives..."
+	$(call run_goreleaser,ci/goreleaser/goreleaser-tyk-ai.yml,)
+	@echo "✅ tyk-ai archives:"
+	@ls -la dist/tyk-ai/*.tar.gz dist/tyk-ai/*.zip dist/tyk-ai/tyk-ai_checksums.txt
 
 # CE variants
 # GoReleaser uses --clean which wipes dist/ each run. For combined builds,
@@ -496,6 +506,7 @@ package-help:
 	@echo "  make package                    Build all packages (auto-detect edition)"
 	@echo "  make package-studio             Build AI Studio packages"
 	@echo "  make package-microgateway       Build Microgateway packages"
+	@echo "  make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)"
 	@echo "  make package-ce                 Build all CE packages"
 	@echo "  make package-ent                Build all ENT packages"
 	@echo "  make package-studio-ce          Build AI Studio CE packages"
@@ -891,6 +902,17 @@ test-vendors: ## Run live vendor conformance tests (needs test-secrets/vendors.e
 		VENDOR_TESTS_SCENARIOS="$(SCENARIOS)" \
 		go test -tags vendorlive -v -count=1 \
 		-timeout $(VENDOR_TEST_TIMEOUT) ./tests/vendorconformance/...
+
+.PHONY: test-vendors-cache
+test-vendors-cache: ## Live check that prompt caches hit through the gateway as they do directly (needs test-secrets/vendors.env)
+	@if [ ! -f "$${VENDOR_TESTS_ENV_FILE:-test-secrets/vendors.env}" ]; then \
+		echo "test-secrets/vendors.env not found."; \
+		echo "  cp test-secrets/vendors.env.example test-secrets/vendors.env"; \
+		exit 1; \
+	fi
+	cd microgateway && VENDOR_TESTS_VENDORS="$(VENDORS)" \
+		go test -tags vendorlive -v -count=1 -timeout $(VENDOR_TEST_TIMEOUT) \
+		-run TestPromptCacheLive ./tests/vendorconformance/
 
 .PHONY: test-vendors-preflight
 test-vendors-ratelimit: ## Live token-rule checks of the built-in rate limiter on every vendor and endpoint (TAS-50; needs test-secrets/vendors.env)

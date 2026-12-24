@@ -520,6 +520,7 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	bindings := []*pb.TokenBinding{{IssuerId: confIssuerMain, TenantId: "tenant-1", ClientId: "client-off", AppId: confInactiveApp}}
 	for _, id := range []uint32{confIssuerMain, confIssuerRotation, confIssuerOutage, confIssuerDown, confIssuerUnusable} {
 		bindings = append(bindings, &pb.TokenBinding{IssuerId: id, TenantId: "tenant-1", ClientId: "client-a", AppId: confAppID})
@@ -628,6 +629,15 @@ func (e *confEdge) refusalLogged(t *testing.T, before int, reason string) map[st
 	return line
 }
 
+// notChecked asserts the answer to a token whose issuer's keys were never
+// fetched or are too old.
+func (e *confEdge) notChecked(t *testing.T, status int, body []byte) {
+	t.Helper()
+	assert.Equal(t, http.StatusServiceUnavailable, status, "%s", body)
+	assert.Contains(t, string(body), `"code":"credential_check_unavailable"`)
+	assert.NotContains(t, string(body), "keys", "no detail beyond this")
+}
+
 // authSpan waits for an ended auth span with reason (after the spans
 // ended before the request) and returns its attributes.
 func (e *confEdge) authSpan(t *testing.T, before int, reason string) map[string]string {
@@ -666,7 +676,7 @@ func TestTokenAuthConformance(t *testing.T) {
 	valid := main.token(nil)
 	var tokens sentTokens // every token sent, none may be logged
 
-	t.Run("criterion 2: every refusal is a 401 with its reason logged", func(t *testing.T) {
+	t.Run("criterion 2: every refusal is a 401 with its reason logged, a 503 without the issuer's keys", func(t *testing.T) {
 		main.addEC("ec1") // a key the JWKS does not serve
 		tampered := valid[:len(valid)-6] + "AAAAAA"
 		cases := []struct {
@@ -697,6 +707,12 @@ func TestTokenAuthConformance(t *testing.T) {
 				spans := len(e.spans.Ended())
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
+				if tc.reason == "jwks_unavailable" { // not checked, so not refused
+					e.notChecked(t, status, body)
+					assert.Equal(t, upstream, e.backend.GetRequestCount(), "nothing went upstream")
+					assert.Equal(t, "token", e.authSpan(t, spans, tc.reason)["aistudio.auth.method"])
+					return
+				}
 				require.Equal(t, http.StatusUnauthorized, status, "%s", body)
 				want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
 				if tc.reason == "missing_credential" || tc.reason == "malformed_token" { // not a JWT
@@ -872,13 +888,13 @@ func TestTokenAuthConformance(t *testing.T) {
 			require.Equal(t, http.StatusOK, status, "stale keys serve after the TTL")
 			assert.NotEmpty(t, e.logs.lines("token auth: JWKS refresh failed"), "the failed refresh is logged")
 			assert.NotEmpty(t, e.logs.lines("token auth: using a stale JWKS key, the JWKS could not be refreshed"), "each stale use is logged")
-			refused := len(e.logs.lines("Token auth refused the request"))
-			require.Eventually(t, func() bool { s, _ := e.chat(t, out.token(nil)); return s == http.StatusUnauthorized },
-				70*time.Second, 500*time.Millisecond, "refused once TTL + max staleness has passed")
+			spans := len(e.spans.Ended())
+			require.Eventually(t, func() bool { status, body = e.chat(t, out.token(nil)); return status != http.StatusOK },
+				70*time.Second, 500*time.Millisecond, "not served once TTL + max staleness has passed")
+			e.notChecked(t, status, body)
 			t.Logf("outage: cached keys served for %s after the last fetch (TTL 60 s + max stale 60 s)", time.Since(fetched).Round(time.Second))
 			assert.GreaterOrEqual(t, time.Since(fetched), 119*time.Second)
-			line := e.refusalLogged(t, refused, "jwks_unavailable")
-			assert.Equal(t, "outage", line["issuer"])
+			assert.Equal(t, "outage", e.authSpan(t, spans, "jwks_unavailable")["aistudio.auth.issuer"])
 
 			// Back up: discovery and the JWKS are retried on the refresh
 			// schedule (no sooner than 5 minutes after a failure); not waited

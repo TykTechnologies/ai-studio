@@ -380,7 +380,7 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 // suspension reason) or off with reason. An agent member's status changes
 // with it, in one transaction (changeAppKey); a revoked agent stays
 // revoked.
-func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool, reason string) error {
+func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -392,22 +392,25 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
 			return err
 		}
-		if err := s.switchMemberApp(app, models.AgentStatusActive, appKeyState{active: true}); err != nil {
+		if err := s.switchMemberApp(ctx, app, models.AgentStatusActive, appKeyState{active: true}, true); err != nil {
 			return err
 		}
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
 			// Off again, with the reason it had before.
 			prev := cmp.Or(app.Credential.SuspendedReason, models.CredentialSuspendedMembershipRemoved)
-			return errors.Join(err, s.switchMemberApp(app, models.AgentStatusSuspended, appKeyState{reason: prev}))
+			return errors.Join(err, s.switchMemberApp(ctx, app, models.AgentStatusSuspended, appKeyState{reason: prev}, true))
 		}
 		return nil
 	}
-	return s.switchMemberApp(app, models.AgentStatusSuspended, appKeyState{reason: reason})
+	// A new member waiting for approval was never in use: the membership's
+	// own pending record says so.
+	audited := reason != models.CredentialSuspendedPendingApproval
+	return s.switchMemberApp(ctx, app, models.AgentStatusSuspended, appKeyState{reason: reason}, audited)
 }
 
 // RevokeMemberAgent revokes an agent member's App (agent_status revoked,
 // final) and switches its credential off (membership_removed).
-func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
+func (s *Service) RevokeMemberAgent(ctx context.Context, appID uint) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -415,14 +418,14 @@ func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
 	if !app.ManagedByProject || !app.IsAgent() {
 		return fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
 	}
-	return s.switchMemberApp(app, models.AgentStatusRevoked, appKeyState{reason: models.CredentialSuspendedMembershipRemoved})
+	return s.switchMemberApp(ctx, app, models.AgentStatusRevoked, appKeyState{reason: models.CredentialSuspendedMembershipRemoved}, true)
 }
 
 // switchMemberApp stores a member App's key state and, for an agent, its
-// status, and tells the edges.
-func (s *Service) switchMemberApp(app *models.App, status string, next appKeyState) error {
-	statusChanged := false
-	err := s.changeAppKey(app.ID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
+// status, and tells the edges. audited records the status change.
+func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status string, next appKeyState, audited bool) error {
+	statusChanged, previous := false, ""
+	err := s.changeAppKey(app.ID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
 		if key == nil {
 			return nil, errNoAppCredential
 		}
@@ -433,7 +436,7 @@ func (s *Service) switchMemberApp(app *models.App, status string, next appKeySta
 			// A revoked agent's key keeps its final reason.
 			return &appKeyState{reason: models.CredentialSuspendedMembershipRemoved}, nil
 		}
-		if err := models.SetAgentStatus(tx, app.ID, status); err != nil {
+		if previous, err = models.ChangeAgentStatus(tx, app.ID, status); err != nil {
 			return nil, err
 		}
 		app.AgentStatus = status
@@ -442,6 +445,9 @@ func (s *Service) switchMemberApp(app *models.App, status string, next appKeySta
 	})
 	if err != nil {
 		return err
+	}
+	if statusChanged && audited {
+		s.auditAgentStatus(ctx, app.ID, previous, status, 0, true)
 	}
 	defer s.syncAppMCPGrants(app.ID)
 	if next.active {

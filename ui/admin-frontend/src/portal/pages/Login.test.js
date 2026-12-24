@@ -226,6 +226,22 @@ describe('Login Component', () => {
       await waitFor(() => expect(window.location.href).not.toBe(''));
     };
 
+    test('the SSO button carries the requested page', async () => {
+      window.location.search = '?next=%2Foauth%2Fdevice%3Fuser_code%3DAB-CD';
+      pubClient.get.mockImplementation((url) =>
+        Promise.resolve(
+          url === '/login-sso-profile'
+            ? { data: { data: { attributes: { login_url: 'https://studio.example/auth/kc/saml' } } } }
+            : { data: { tibEnabled: true } },
+        ),
+      );
+      render(<Login />, { wrapper: Wrapper });
+      expect(await screen.findByRole('link', { name: 'Log in with SSO' })).toHaveAttribute(
+        'href',
+        'https://studio.example/auth/kc/saml?next=%2Foauth%2Fdevice%3Fuser_code%3DAB-CD',
+      );
+    });
+
     test('an account with no features gets the error, not the requested route', async () => {
       window.location.search = '?next=%2Fadmin%2Fapps%2F222';
       pubClient.get.mockImplementation((url) =>

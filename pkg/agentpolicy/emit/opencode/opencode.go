@@ -205,8 +205,16 @@ func (c *compiler) add(name string, s settings) error {
 		return fmt.Errorf("OpenCode would replace a part of %q with another value", text)
 	}
 	s["$schema"] = schemaURL
-	c.out.Add(emit.Document{Name: name, Settings: s, Schema: vendorschema.OpenCode})
+	c.out.Add(emit.Document{Name: name, Settings: s, Schema: vendorschema.OpenCode, Lists: lists})
 	return nil
+}
+
+// lists: the last rule that matches decides, in policies and in permissions.
+var lists = map[string]emit.ListMerge{
+	"permissions":           emit.LastWins,
+	"policies":              emit.LastWins,
+	"identities.*.command":  emit.Ordered,
+	"mcp.servers.*.command": emit.Ordered,
 }
 
 // placeholder returns a string in v that has one of OpenCode's variables, or

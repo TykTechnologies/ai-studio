@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -314,4 +317,60 @@ func TestEdgeSync_StoresManagedByProject(t *testing.T) {
 	require.NoError(t, storeApps(db, []*pb.AppConfig{synced}))
 	require.NoError(t, db.First(&stored, 9).Error)
 	assert.False(t, stored.ManagedByProject)
+}
+
+// The agent types a project expects arrive with the App from the snapshot, the
+// credential sync and the hub's answer for one key alike, reach the request's resolution for an App key
+// and a personal key, and go when the project drops them.
+func TestEdgeProjects_AgentTypes(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		f := newEdgeProjectsFixture(t, db, 1)
+		ctx := context.Background()
+		now := timestamppb.New(time.Now())
+		pb1 := &pb.AppConfig{Id: 1, Name: "PROJ-A", UserId: edgeUser, IsActive: true, ProjectId: 1, ProjectCode: "PROJ-A",
+			ManagedByProject: true, CreatedAt: now, UpdatedAt: now}
+		pid := uint(1)
+		check := func(want projects.AgentTypeRule, how string) {
+			t.Helper()
+			byApp, err := f.e.ResolveRequest(ctx, nil, &models.App{ID: 1, ProjectID: &pid}, "")
+			require.NoError(t, err, how)
+			assert.Equal(t, want, byApp.AgentTypes, how)
+			byUser, err := f.e.ResolveRequest(ctx, f.personal, nil, "PROJ-A")
+			require.NoError(t, err, how)
+			assert.Equal(t, want, byUser.AgentTypes, how)
+		}
+		check(projects.AgentTypeRule{}, "an App from before the setting")
+
+		snapshot := func() {
+			require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{Version: "1",
+				SnapshotTime: timestamppb.Now(), Apps: []*pb.AppConfig{pb1},
+				ProjectSettings: &pb.ProjectSettingsConfig{PersonalKeysEnabled: true}}))
+		}
+		credentials := func() { require.NoError(t, storeApps(db, []*pb.AppConfig{pb1})) }
+		onDemand := func() { require.NoError(t, storePulledApp(db, pb1)) }
+		for how, sync := range map[string]func(){"snapshot": snapshot, "credential sync": credentials, "on demand": onDemand} {
+			pb1.ExpectedAgentTypes, pb1.AgentTypeMismatchAction = []string{"claude_code", "codex"}, "refuse"
+			sync()
+			check(projects.AgentTypeRule{Expected: []string{"claude_code", "codex"}, Action: "refuse"}, how)
+			pb1.ExpectedAgentTypes, pb1.AgentTypeMismatchAction = nil, ""
+			sync()
+			check(projects.AgentTypeRule{}, how+": dropped")
+		}
+	})
+}
+
+// A stored list that cannot be read is logged with its App; an unset one is not.
+func TestAgentTypeRule_UnreadableList(t *testing.T) {
+	var logs bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs).Level(zerolog.InfoLevel)
+	t.Cleanup(func() { log.Logger = prev })
+
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}})
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}, ExpectedAgentTypes: database.JSONList([]string{"codex"})})
+	assert.Empty(t, logs.String())
+
+	agentTypeRule(&database.App{Model: gorm.Model{ID: 7}, ExpectedAgentTypes: database.JSON(`{"codex"`)})
+	assert.Contains(t, logs.String(), `"level":"warn"`)
+	assert.Contains(t, logs.String(), `"app_id":7`)
 }

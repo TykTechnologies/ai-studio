@@ -1014,6 +1014,7 @@ func unscannedEvents(filterName string, cfg guardrails.Config, segs []guardrails
 		roles    map[string]bool
 		kinds    map[string]bool
 		segments []map[string]any
+		units    []int
 	}
 	groups := map[string]*group{}
 	for _, i := range slices.Sorted(maps.Keys(unscanned)) {
@@ -1028,6 +1029,7 @@ func unscannedEvents(filterName string, cfg guardrails.Config, segs []guardrails
 		g.maxChars = max(g.maxChars, chars)
 		g.roles[segs[i].Role] = true
 		g.kinds[segmentKind(segs[i])] = true
+		g.units = append(g.units, i)
 		// Which messages or tool results were not checked: never their text.
 		if len(g.segments) < maxEvidenceSegments {
 			ref := map[string]any{"index": i, "role": segs[i].Role, "kind": segmentKind(segs[i]), "chars": chars,
@@ -1089,12 +1091,12 @@ func unscannedEvents(filterName string, cfg guardrails.Config, segs []guardrails
 				meta["fail_mode_skipped"] = res.notSmall
 			}
 		}
-		events = append(events, ComplianceEventOutput{
+		events = append(events, withToolRefs(segs, g.units, ComplianceEventOutput{
 			EventType:   "guardrail." + unscannedDetector,
 			Severity:    severity,
 			Description: fmt.Sprintf("guardrail %q (%s): %d segment(s) in %s not scanned in full (%s); action %s", filterName, cfg.Provider, g.count, strings.Join(roles, ","), reason, action),
 			Metadata:    meta,
-		})
+		}))
 	}
 	return events
 }
@@ -1294,7 +1296,7 @@ func failedToolsEvent(filterName string, cfg guardrails.Config, segs []guardrail
 		}
 	}
 	class := guardrails.ErrorClass(err)
-	return ComplianceEventOutput{
+	return withToolRefs(segs, slices.Sorted(maps.Keys(failed)), ComplianceEventOutput{
 		EventType:   "guardrail.error",
 		Severity:    "warning",
 		Description: fmt.Sprintf("guardrail %q (%s) could not evaluate %d tool result(s): %s; fail mode %s; the tool results were quarantined", filterName, cfg.Provider, len(failed), class, cfg.FailMode),
@@ -1307,7 +1309,7 @@ func failedToolsEvent(filterName string, cfg guardrails.Config, segs []guardrail
 			"count":       len(failed),
 			"tool_names":  sortedKeys(tools),
 		},
-	}
+	})
 }
 
 // runeTotal is the characters of text in pieces.

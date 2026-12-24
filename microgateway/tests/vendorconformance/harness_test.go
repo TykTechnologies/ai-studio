@@ -682,6 +682,9 @@ func (h *harness) postOnce(ctx context.Context, url string, body []byte, extraHe
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
 	}
+	if v, ok := extraHeaders["Authorization"]; ok && v == "" { // a vendor's own API, with a key in another header
+		req.Header.Del("Authorization")
+	}
 
 	resp, err := h.client.Do(req)
 	if err != nil {

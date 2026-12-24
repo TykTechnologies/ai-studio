@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/go-mail/mail"
 	"github.com/rs/zerolog"
@@ -60,6 +61,7 @@ import (
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/log_export"
+	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
@@ -237,6 +239,11 @@ type Studio struct {
 	// performance keeps the hourly LLM performance rollups (TAS-135): the
 	// leader rolls chat records and proxy logs up; every replica prunes.
 	performance *performance.Roller
+	// stopLedger stops the retention of the raw context ledger, and
+	// stopDictionary its dictionary, which run on the leader.
+	stopLedger, stopDictionary func()
+	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
+	stopLedgerRoller func()
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -265,6 +272,9 @@ type Studio struct {
 	// stopNative stops the native resource reconciler (message batches
 	// nobody downloaded), which runs on the leader replica.
 	stopNative func()
+	// identityDenials audits the requests the embedded gateway refuses for
+	// an identity requirement.
+	identityDenials *identityaudit.Reporter
 
 	stopOnce sync.Once
 	stopErr  error
@@ -836,7 +846,7 @@ func New(opts Options) (_ *Studio, err error) {
 		s.tracingShutdown = shutdown
 	}
 
-	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog())
+	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
 		s.analyticsTee = analytics.NewTee(s.analyticsPrimary, opts.AnalyticsSinks...)
@@ -880,6 +890,12 @@ func New(opts Options) (_ *Studio, err error) {
 
 		VendorEndUserKey: conf.MicrogatewayEncryptionKey,
 	}, service.Budget)
+	// Requests the embedded gateway refuses for an identity requirement go to
+	// the audit trail (TAS-119).
+	s.identityDenials = identityaudit.NewReporter(identityaudit.Interval, func(d identityaudit.Denial) error {
+		return service.RecordIdentityDenial(context.Background(), d, nil)
+	})
+	s.proxy.SetAuthHooks(&proxy.AuthHooks{IdentityDenied: s.identityDenials.Report})
 	// Account native batches whose results nobody downloads. The ledger is
 	// shared by the replicas; only the leader polls the vendor.
 	s.stopNative = startNativeWorkers(s.proxy, backgroundCtx, s.leadership.IsLeader)
@@ -964,6 +980,9 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 		return fmt.Errorf("studio: start edge push delivery: %w", err)
 	}
 
+	// Identity refusals edges report go to the audit trail (TAS-119).
+	control.SetIdentityDenialRecorder(service)
+
 	// Token clients an edge cannot resolve are auto-provisioned an App
 	// here (Enterprise, TAS-51).
 	if ta := tokenauth.NewService(tokenauth.DepsFor(service)); ta != nil {
@@ -1017,6 +1036,12 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	})
 	s.performance = performance.NewRoller(s.db, s.conf.Performance)
 	s.performance.Start()
+	var err error
+	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
+		logger.Errorf("Context ledger: retention not started: %v", err)
+	}
+	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
+	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1124,6 +1149,9 @@ func (s *Studio) stop(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("stop gateway: %w", err))
 		}
 	}
+	if s.identityDenials != nil {
+		s.identityDenials.Close()
+	}
 	if s.stopNative != nil {
 		// Before the cluster (the leader lease gates it) and the analytics
 		// recorder: what it accounted is analysed before the recorder stops.
@@ -1137,6 +1165,10 @@ func (s *Studio) stop(ctx context.Context) error {
 		// back to pending for the replica each edge reconnects to.
 		s.control.Stop()
 	}
+	if s.api != nil {
+		// After the gateway and the edges' streams, which write to it.
+		s.api.StopAuditTrail()
+	}
 	if s.pushes != nil {
 		s.pushes.Stop()
 	}
@@ -1144,6 +1176,15 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.spendAnomalies.stop()
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
+	if s.stopLedgerRoller != nil {
+		s.stopLedgerRoller()
+	}
+	if s.stopLedger != nil {
+		s.stopLedger()
+	}
+	if s.stopDictionary != nil {
+		s.stopDictionary()
+	}
 	if s.service != nil {
 		// Before the bus's subscriptions go: no entitlement event is
 		// published while they are taken down.

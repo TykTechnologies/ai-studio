@@ -50,6 +50,13 @@ func TestManagedSettingsService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, got, again, "from the cache")
 
+	helper, err := s.ForClaudeCodeHelper(nil, studio, signIn)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(helper.Settings), "the machine's settings, cached apart from the served ones")
+	got, err = s.ForClaudeCode(nil, studio, signIn)
+	require.NoError(t, err)
+	assert.Same(t, again, got)
+
 	// Another sign-in URL is another result, and a bad one is an error.
 	_, err = s.ForClaudeCode(nil, "http://studio.example.com", "http://studio.example.com/x/claude-code")
 	require.Error(t, err)
@@ -147,19 +154,19 @@ func TestUnservablePolicyIsNotPutInForce(t *testing.T) {
 	}
 
 	// Without the edition's check of locks, for both editions.
-	require.NoError(t, makeCurrent(db, bad), "assigned nowhere")
+	require.NoError(t, makeCurrent(db, bad, nil), "assigned nowhere")
 	for name, a := range map[string]*models.AgentPolicyAssignment{
 		"Studio-wide": {AgentType: models.AgentTypeClaudeCode}, "in a project": {AgentType: models.AgentTypeClaudeCode, ProjectID: &project.ID},
 		"a project, for every agent type": {ProjectID: &project.ID},
 	} {
 		a.PackID, a.PackVersion = "eng", "1"
 		require.NoError(t, db.Create(a).Error)
-		refused(makeCurrent(db, bad), name)
+		refused(makeCurrent(db, bad, nil), name)
 		require.NoError(t, db.Delete(a).Error)
 	}
 	other := &models.AgentPolicyAssignment{AgentType: models.AgentTypeOpenCode, PackID: "eng", PackVersion: "1"}
 	require.NoError(t, db.Create(other).Error)
-	require.NoError(t, makeCurrent(db, bad), "another agent type")
+	require.NoError(t, makeCurrent(db, bad, []string{models.AgentTypeOpenCode}), "another agent type")
 	require.NoError(t, db.Delete(other).Error)
 
 	// The error says which assignments are in the way.

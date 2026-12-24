@@ -43,9 +43,19 @@ func requestLogger() gin.HandlerFunc {
 	}})
 }
 
-// redactQuery replaces the values of secret-like keys in path's query.
+// redactQuery replaces the values of secret-like keys in path's query, also
+// in that of the page in ?next=, which can be /oauth/authorize?state=...
 // A query that cannot be parsed is dropped whole.
 func redactQuery(path string) string {
+	return redactQueryValues(path, func(v string) string {
+		// A page inside that page is dropped whole: anybody can send any depth
+		// of them.
+		return redactQueryValues(v, func(string) string { return "REDACTED" })
+	})
+}
+
+// redactQueryValues is redactQuery with redactReturn for the values of ?next=.
+func redactQueryValues(path string, redactReturn func(string) string) string {
 	base, rawQuery, ok := strings.Cut(path, "?")
 	if !ok {
 		return path
@@ -56,9 +66,16 @@ func redactQuery(path string) string {
 	}
 	changed := false
 	for k := range q {
-		if secretQueryKey(k) {
+		switch {
+		case secretQueryKey(k):
 			q[k] = []string{"REDACTED"}
 			changed = true
+		case k == returnParam:
+			for i, v := range q[k] {
+				if safe := redactReturn(v); safe != v {
+					q[k][i], changed = safe, true
+				}
+			}
 		}
 	}
 	if !changed {

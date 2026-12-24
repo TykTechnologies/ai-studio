@@ -57,4 +57,13 @@ func TestProjectEdgesRefusingPersonalKeys(t *testing.T) {
 	o, err := s.OlderProjectEdges(project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"eu-old"}, ids(o), "OlderProjectEdges is unchanged")
+
+	edge("eu-types", "eu", models.EdgeStatusConnected, both+","+models.EdgeCapabilityExpectedAgentTypes)
+	noTypes, err := s.ProjectEdgesWithoutAgentTypes(project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"eu-full", "eu-old", "eu-ondemand"}, ids(noTypes))
+	noTypes, err = s.ProjectEdgesWithoutAgentTypes(project.ID + 1)
+	require.NoError(t, err)
+	assert.Empty(t, noTypes)
+	assert.NotNil(t, noTypes, "an empty list, not null")
 }

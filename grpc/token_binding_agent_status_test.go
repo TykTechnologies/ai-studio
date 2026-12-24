@@ -26,6 +26,9 @@ func TestLiveTokenBindingsFollowTheAgentStatus(t *testing.T) {
 	require.NoError(t, svc.ActivateAppCredential(agent.ID))
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenClient, IssuerID: 1,
 		ClientID: "bot-client", ApprovalStatus: models.TokenBindingApproved}).Error)
+	// Its other approved bindings are no token clients: the table never has them.
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenSubject, IssuerID: 1,
+		ClientID: "bot-subject", ApprovalStatus: models.TokenBindingApproved}).Error)
 	live := func() bool {
 		table, err := liveTokenBindings(db, models.DefaultNamespace)
 		require.NoError(t, err)

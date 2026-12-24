@@ -263,6 +263,8 @@ func TestRollupLogModelSkipsJudgeTakesLatest_Postgres(t *testing.T) {
 			{Name: "newer", LLMID: 1, RequestID: "req-a", TimeStamp: at},
 			{Name: "judge-model", LLMID: 1, RequestID: "req-a", TimeStamp: at, InteractionType: judge},
 			{Name: "judge-model", LLMID: 1, RequestID: "req-b", TimeStamp: at, InteractionType: judge},
+			{Name: "classifier-model", LLMID: 1, RequestID: "req-a", TimeStamp: at, InteractionType: models.ContextClassifierInteraction},
+			{Name: "classifier-model", LLMID: 1, RequestID: "req-b", TimeStamp: at, InteractionType: models.ContextClassifierInteraction},
 		}
 		for i := range recs {
 			require.NoError(t, db.Create(&recs[i]).Error)

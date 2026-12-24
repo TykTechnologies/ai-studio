@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -44,6 +45,8 @@ func (m *tracedAppManagement) GetApp(id uint) (*database.App, error) {
 	app.ID = id
 	return app, nil
 }
+
+func (m *tracedAppManagement) GetAppGrants(id uint) (*database.App, error) { return m.GetApp(id) }
 
 // An identity refusal on a custom endpoint carries the refusal on its span,
 // unless its App switched tracing off or cannot be read (znqr.320).
@@ -203,6 +206,59 @@ func TestPluginEndpoint_TokenIdentityRefusal(t *testing.T) {
 			require.Len(t, series, 1)
 			assert.Contains(t, series[0], `reason="`+string(tc.reason)+`"`)
 			assert.True(t, strings.HasSuffix(series[0], " 1"), series[0])
+		})
+	}
+
+	// Not an identity refusal: the token of an issuer without usable keys.
+	t.Run("no keys", func(t *testing.T) {
+		const issuer = "ep-refusal-no-keys"
+		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 37, PluginName: "tok-ref", RequireAuth: true}}
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+			PluginManager: pm,
+			Services:      &services.ServiceContainer{Management: &tracedAppManagement{}},
+			TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+				return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, IssuerSlug: issuer,
+					Reason: tokenauth.ReasonJWKSUnavailable, Err: coresvc.ErrCredentialCheckUnavailable}
+			},
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ref/things", nil)
+		req.Header.Set("Authorization", "Bearer "+testJWT)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+		assert.Nil(t, pm.got)
+		series := counted(issuer)
+		require.Len(t, series, 1)
+		assert.Contains(t, series[0], `reason="jwks_unavailable"`)
+		assert.True(t, strings.HasSuffix(series[0], " 1"), series[0])
+	})
+}
+
+// A refusal the audit trail records is answered as such by a gateway
+// without services or without a reporter too.
+func TestPluginEndpoint_AuditedRefusalWithoutReporter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	code := authidentity.ErrInsufficientIdentityAssurance
+	require.True(t, identityaudit.Audited(code))
+	for name, svcs := range map[string]*services.ServiceContainer{"no services": nil, "no reporter": {}} {
+		t.Run(name, func(t *testing.T) {
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 38, PluginName: "no-rep", RequireAuth: true}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+				PluginManager: pm,
+				Services:      svcs,
+				TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+					return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, AppID: 7151, Err: authidentity.NewError(code, "test")}
+				},
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/plugins/no-rep/things", nil)
+			req.Header.Set("Authorization", "Bearer "+testJWT)
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			assert.Equal(t, authidentity.NewError(code, "").Status(), rr.Code)
+			assert.JSONEq(t, `{"error":"`+code+`"}`, rr.Body.String())
+			assert.Nil(t, pm.got, "the plugin is not called")
 		})
 	}
 }

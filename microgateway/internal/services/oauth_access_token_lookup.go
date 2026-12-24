@@ -247,5 +247,6 @@ func signInBindingEdge(b *pb.SignInBinding) database.SignInBindingEdge {
 	if b == nil {
 		return database.SignInBindingEdge{}
 	}
-	return database.SignInBindingEdge{AgentType: b.AgentType, ProjectID: uint(b.ProjectId), PolicyID: b.PolicyId, PolicyVersion: b.PolicyVersion}
+	return database.SignInBindingEdge{AgentType: b.AgentType, ProjectID: uint(b.ProjectId), PolicyID: b.PolicyId, PolicyVersion: b.PolicyVersion,
+		PolicyChecksum: b.PolicyChecksum}
 }

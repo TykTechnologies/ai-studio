@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -134,30 +135,30 @@ func AgentUnderAdminHold(app *models.App) bool {
 // writeAgentStatus writes the status and the administrator's hold in tx, on
 // an App read with its row locked (lockApp), so an owner's resume and an
 // administrator's suspension are ordered: whichever is second sees the
-// first.
-func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) error {
+// first. It returns the status it replaced.
+func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) (previous string, err error) {
 	if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
-		return ErrAgentAdminHold
+		return "", ErrAgentAdminHold
 	}
-	if err := models.SetAgentStatus(tx, app.ID, status); err != nil {
-		return err
+	if previous, err = models.ChangeAgentStatus(tx, app.ID, status); err != nil {
+		return "", err
 	}
 	app.AgentStatus = status
 	// Only an administrator places or lifts a hold; revoking ends it,
 	// since a revoked agent is never resumed.
 	if !admin && status != models.AgentStatusRevoked {
-		return nil
+		return previous, nil
 	}
 	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
 	if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
-		return nil
+		return previous, nil
 	}
 	hold := "" // reactivated or revoked: cleared
 	if status == models.AgentStatusSuspended {
 		hold = agentAdminHoldValue
 	}
 	writeGovernanceFlag(app, AgentAdminHoldFlag, hold, "Suspended by an administrator; only an administrator can resume it", agentAdminHoldSetter)
-	return saveGovernanceFlags(tx, app)
+	return previous, saveGovernanceFlags(tx, app)
 }
 
 // AgentStatusError is a status change that failed for a reason other than a
@@ -207,9 +208,9 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 	}
 	// Read before the transaction: it asks the projects service.
 	pinErr := s.requireAppProject(app)
-	resumed, keyOn := false, false
-	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
-		if err := writeAgentStatus(tx, app, status, admin); err != nil {
+	resumed, keyOn, previous := false, false, ""
+	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
+		if previous, err = writeAgentStatus(tx, app, status, admin); err != nil {
 			return nil, err
 		}
 		switch {
@@ -233,6 +234,7 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 	if err != nil {
 		return nil, s.agentStatusFailure(appID, status, err)
 	}
+	s.auditAgentStatus(context.Background(), appID, previous, status, userID, false)
 	defer s.syncAppMCPGrants(appID)
 	switch {
 	case resumed:

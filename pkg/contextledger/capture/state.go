@@ -38,6 +38,7 @@ type head struct {
 	messageTokens            []int64
 	staticTokens, metaTokens int64
 	output                   []outputBlock
+	shares                   bool // chain and messageTokens are a later call's
 }
 
 // outputBlock is a block of a response, to know it when it comes back as input.
@@ -47,10 +48,25 @@ type outputBlock struct {
 	optional bool // it need not come back: reasoning, or tokens without a block
 }
 
+// size leaves out what the call shares with a later one.
 func (h *head) size() int64 {
-	return int64(unsafe.Sizeof(*h)) + int64(len(h.vendor)+len(h.model)) +
-		int64(cap(h.chain)+cap(h.meta))*int64(unsafe.Sizeof(contextledger.Hash{})) +
-		int64(cap(h.messageTokens))*8 + int64(cap(h.output))*int64(unsafe.Sizeof(outputBlock{}))
+	n := int64(unsafe.Sizeof(*h)) + int64(len(h.vendor)+len(h.model)) +
+		int64(cap(h.meta))*int64(unsafe.Sizeof(contextledger.Hash{})) + int64(cap(h.output))*int64(unsafe.Sizeof(outputBlock{}))
+	if !h.shares {
+		n += int64(cap(h.chain))*int64(unsafe.Sizeof(contextledger.Hash{})) + int64(cap(h.messageTokens))*8
+	}
+	return n
+}
+
+// share lets h use the hashes and tokens of next, a later call of its thread,
+// when that has the same for all of h's messages. A thread's calls mostly do, and
+// h is forgotten before next.
+func (h *head) share(next *head) {
+	n := len(h.chain)
+	if n == 0 || n > len(next.chain) || h.chain[n-1] != next.chain[n-1] || !slices.Equal(h.messageTokens, next.messageTokens[:n]) {
+		return
+	}
+	h.chain, h.messageTokens, h.shares = next.chain[:n:n], next.messageTokens[:n:n], true
 }
 
 // keptTokens is what the first n messages of the call take.
@@ -113,6 +129,9 @@ func (s *state) add(t thread, h *head) {
 		s.order.MoveToFront(e)
 	}
 	r := e.Value.(*remembered)
+	for _, old := range r.heads {
+		old.share(h)
+	}
 	r.heads = slices.Insert(r.heads, 0, h)
 	if len(r.heads) > maxHeads {
 		r.heads = slices.Delete(r.heads, maxHeads, len(r.heads))

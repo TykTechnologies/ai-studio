@@ -20,7 +20,26 @@ const (
 	// App, so it counts toward the judge LLM's budget and analytics, never
 	// toward the budget of the App whose request was judged.
 	GuardrailJudgeInteraction InteractionType = "guardrail_judge"
+	// ContextClassifierInteraction is the context ledger's call to its
+	// classifier LLM. Recorded against that LLM with no App, user, session or
+	// agent type.
+	ContextClassifierInteraction InteractionType = "context_classifier"
 )
+
+// OwnCall reports whether the gateway makes such calls for itself. They cost
+// their LLM's budget, and are never usage of the user, agent or session whose
+// request led to them. NotOwnCallSQL is for queries.
+func (t InteractionType) OwnCall() bool {
+	return t == GuardrailJudgeInteraction || t == ContextClassifierInteraction
+}
+
+// NotOwnCallSQL is the condition that leaves out the gateway's own calls
+// (InteractionType.OwnCall). table is the alias of llm_chat_records with a dot,
+// or "".
+func NotOwnCallSQL(table string) string {
+	column := table + "interaction_type"
+	return "(" + column + " IS NULL OR " + column + " NOT IN ('" + string(GuardrailJudgeInteraction) + "', '" + string(ContextClassifierInteraction) + "'))"
+}
 
 // RequestKind is the model class a call was made to. It is orthogonal to
 // InteractionType, which says where the call came from (chat UI or proxy).
@@ -231,8 +250,11 @@ type MCPCallRecord struct {
 	MCPServerID *uint  `gorm:"index:idx_mcp_calls_server_time,priority:1" json:"mcp_server_id"`
 	TykAPIID    string `gorm:"size:64" json:"tyk_api_id"`
 	OrgID       string `gorm:"size:64" json:"org_id"`
-	// AppID and CredentialID are set when the call's key is a brokered
-	// credential (or its alias names the App); nil otherwise.
+	// AppID is set when the call's key is a brokered credential (or its
+	// alias names the App), or when its token was issued to a client bound to
+	// the App; nil otherwise. An agent is an App, so for an App of kind agent
+	// it is the identity contract's agent_id. CredentialID is set for a
+	// brokered credential only.
 	AppID        *uint   `gorm:"index:idx_mcp_calls_app_time,priority:1" json:"app_id"`
 	CredentialID *string `gorm:"size:36" json:"credential_id"`
 

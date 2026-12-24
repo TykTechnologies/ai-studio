@@ -235,11 +235,13 @@ func refusedToken(res *tokenauth.Result, appID uint, err error) *BoundRefusal {
 func (e *BoundRefusal) Error() string { return e.Err.Error() }
 func (e *BoundRefusal) Unwrap() error { return e.Err }
 
+const userDisabledDetail = "the user linked to the subject is disabled"
+
 // userDisabled is the refusal of a token whose verified subject is linked to
 // a disabled user: the answer for a subject with no user, and the hub is not
 // asked to provision one. appID is the App its client is bound to, if any.
 func userDisabled(res *tokenauth.Result, appID uint32) error {
-	return refusedToken(res, uint(appID), authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the user linked to the subject is disabled"))
+	return refusedToken(res, uint(appID), authidentity.NewError(authidentity.ErrSubjectNotProvisioned, userDisabledDetail))
 }
 
 // notProvisioned is the refusal of a verified subject this edge has no user
@@ -365,7 +367,16 @@ func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
 // subject (the agent's own, or one whose subject is only asserted, R12), or
 // one through an ordinary App's client with no agent acting, whose person is
 // recorded only.
-func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
+func (a *TokenAuthenticator) bound(ctx context.Context, res *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
+	return a.boundWithActor(ctx, res, res, appID, user, credential)
+}
+
+// boundWithActor is bound for a request whose actor another credential proves
+// (AuthenticateCertificateAndToken): res is the token's result with that actor
+// in it, and token the result as validated. The user's groups follow token:
+// its own actor, not the request's, says whether it is a delegated one, which
+// says nothing about them (tokenauth.GroupsOf).
+func (a *TokenAuthenticator) boundWithActor(ctx context.Context, res, token *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
 	var acting uint32
 	if user.subject != "" || res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.ID != res.ClientID {
@@ -380,6 +391,10 @@ func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, user tok
 	if !user.linked {
 		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, user.subject, credential))
 	}
-	auth.ForUserID = user.link.UserID
+	link, err := a.followGroups(ctx, token, user.link, credential)
+	if err != nil {
+		return nil, refusedToken(res, uint(appID), err)
+	}
+	auth.ForUserID = link.UserID
 	return auth, nil
 }

@@ -114,6 +114,10 @@ const (
 	SourceModel Source = 3 // the classifier model
 )
 
+// MaxBlocks is the most rows the hub takes for one call. A client's request
+// with more is not covered.
+const MaxBlocks = 20000
+
 // MaxCacheMarkers bounds the cache markers kept of a call; the rest are left
 // out. The vendors allow four.
 const MaxCacheMarkers = 8
@@ -133,23 +137,6 @@ type CacheMarker struct {
 	Part       MarkerPart `json:"part"`
 	Block      int        `json:"block"`
 	TTLSeconds int        `json:"ttl_seconds"`
-}
-
-// Classification is the category of a block and what decided it.
-type Classification struct {
-	Category          CategoryID
-	TaxonomyVersionID uint
-	Source            Source
-	// LLMID and Confidence (0 to 1) are set for SourceModel.
-	LLMID      uint
-	Confidence float32
-}
-
-// Classifier is a tier of classification after the structural rules (Rule):
-// the dictionary, or the classifier model. Tiers are asked in that order until
-// one answers. ok is false when this tier cannot place the block.
-type Classifier interface {
-	Classify(ctx context.Context, b Block, fp Hash) (c Classification, ok bool, err error)
 }
 
 // Partition is a daily partition of a raw ledger table: the rows with

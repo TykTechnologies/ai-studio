@@ -1,7 +1,9 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"sync"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"github.com/rs/zerolog/log"
 )
 
@@ -102,13 +105,16 @@ type BudgetSyncHandler struct {
 	// blocks receives budget blocks; nil means the shared edge set.
 	blocks *BudgetBlocks
 	// blocksUnsaved is set when persisting the blocks failed, so the next
-	// sync writes them even if the set is unchanged.
+	// sync writes them even if the set is unchanged, and while the stored
+	// ones were not read. blocksSynced is set once a sync has brought them.
 	blocksUnsaved bool
+	blocksSynced  bool
 	// llmBlocks and llmSpend receive the LLM budgets; nil means the shared
 	// edge sets.
 	llmBlocks        *BudgetBlocks
 	llmSpend         *LLMBudgetSpend
 	llmBlocksUnsaved bool
+	llmSynced        bool
 	// identity receives the user and agent type budgets; nil means the
 	// shared edge set. identityUnsaved is as blocksUnsaved.
 	// identitySynced is set once a sync has brought the set.
@@ -118,9 +124,16 @@ type BudgetSyncHandler struct {
 	identityUnsaved      bool
 	identitySynced       bool
 	identityRecalculated bool
+	// identityRead is set once the stored set was read. Only restoreBudgets
+	// uses it.
+	identityRead bool
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
+	// stopRestore ends the tries of restoreBudgets; restoreDone is closed
+	// when they have ended.
+	stopRestore context.CancelFunc
+	restoreDone chan struct{}
 }
 
 func (h *BudgetSyncHandler) budgetBlocks() *BudgetBlocks {
@@ -160,10 +173,141 @@ func NewBudgetSyncHandler(db *gorm.DB) *BudgetSyncHandler {
 	// Load persisted sequence number from database
 	handler.loadSequenceNumber()
 	// A restarted edge keeps refusing what it was last told to refuse.
-	loadBudgetBlocks(db, handler.budgetBlocks())
-	loadLLMBudgetBlocks(db, handler.llmBudgetBlocks())
-	handler.restoreIdentityBudgets(identityBudgetRetry)
+	handler.restoreBudgets(budgetRestoreRetry)
 	return handler
+}
+
+// budgetRestoreRetry is how often a failed read of what the gateway stored of
+// the budgets is tried again.
+const budgetRestoreRetry = 5 * time.Second
+
+// restoreBudgets reads the stored blocks and budgets, and then the spend: the
+// blocks and limits hold without it. What cannot be read is tried again every
+// interval in the background, until it can be or a sync has brought it, or
+// Stop: with the control plane away, it would otherwise stay unenforced.
+// Requests are served and syncs applied meanwhile, so h.mu is not held while
+// the database is read. Then the spend of ended periods is deleted.
+func (h *BudgetSyncHandler) restoreBudgets(every time.Duration) {
+	// Until the stored sets were read, a sync's are written even if they equal
+	// the empty ones here: the stored ones may hold what is gone.
+	h.mu.Lock()
+	h.blocksUnsaved, h.llmBlocksUnsaved, h.identityUnsaved = !h.blocksSynced, !h.llmSynced, !h.identitySynced
+	h.mu.Unlock()
+	h.llmBudgetSpend().notRead()
+	h.identityBudgets().notRead()
+	pending := []func(*gorm.DB) error{h.loadAppBlocks, h.loadLLMBlocks, h.loadIdentityBudgets, h.loadLLMSpend, h.loadIdentitySpend}
+	// A failure is logged once here; gorm would log every try.
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stopRestore, h.restoreDone = cancel, make(chan struct{})
+	db := h.db.Session(&gorm.Session{Logger: gormlogger.Discard, Context: ctx})
+	load := func() error {
+		var errs []error
+		left := pending[:0:0]
+		for _, f := range pending {
+			if err := f(db); err != nil {
+				errs, left = append(errs, err), append(left, f)
+			}
+		}
+		pending = left
+		if len(errs) > 0 {
+			return errors.Join(errs...)
+		}
+		if err := deleteEndedBudgetSpend(db, h.identityBudgets().now()); err != nil && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("Failed to delete the stored budget spend of ended periods")
+		}
+		return nil
+	}
+	err := load()
+	if err == nil {
+		cancel()
+		close(h.restoreDone)
+		return
+	}
+	log.Error().Err(err).Msg("Failed to read some of the stored budgets, blocks or spend: trying again. What is missing does not count until it is read or the control plane sends it")
+	go func() {
+		defer close(h.restoreDone)
+		defer cancel()
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				err = load()
+			}
+		}
+	}()
+}
+
+// budgetStopWait bounds how long Stop waits for a read to end.
+const budgetStopWait = time.Second
+
+// Stop ends the tries to read the stored budgets, with the read that is
+// running. Call it before the database is closed.
+func (h *BudgetSyncHandler) Stop() {
+	if h.stopRestore == nil {
+		return
+	}
+	h.stopRestore()
+	select {
+	case <-h.restoreDone:
+	case <-time.After(budgetStopWait):
+		log.Warn().Msg("Stopped waiting for a read of the stored budgets to end")
+	}
+}
+
+// loadAppBlocks fills the App blocks from the stored ones, unless a sync has
+// brought them, also while they were read.
+func (h *BudgetSyncHandler) loadAppBlocks(db *gorm.DB) error {
+	blocks, err := readBudgetBlocks(db)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.blocksSynced {
+		return nil
+	}
+	if err == nil {
+		h.budgetBlocks().Replace(blocks)
+		h.blocksUnsaved = false
+	}
+	return err
+}
+
+// loadLLMBlocks is loadAppBlocks for the LLM blocks.
+func (h *BudgetSyncHandler) loadLLMBlocks(db *gorm.DB) error {
+	blocks, err := readLLMBudgetBlocks(db)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.llmSynced {
+		return nil
+	}
+	if err == nil {
+		h.llmBudgetBlocks().Replace(blocks)
+		h.llmBlocksUnsaved = false
+	}
+	return err
+}
+
+// loadLLMSpend restores the LLMs' stored spend, unless a sync has brought the
+// control plane's.
+func (h *BudgetSyncHandler) loadLLMSpend(db *gorm.DB) error {
+	s := h.llmBudgetSpend()
+	if !s.notRead() {
+		return nil
+	}
+	rows, err := readBudgetSpend(db, s.now(), budgetSpendLLM)
+	var configured map[uint]budgetPeriodConfig
+	if err == nil {
+		configured, err = configuredLLMPeriods(db, rows)
+	}
+	if err != nil {
+		if !s.notRead() {
+			return nil // a sync came meanwhile
+		}
+		return err
+	}
+	s.restore(rows, configured)
+	return nil
 }
 
 // loadSequenceNumber loads the last processed sequence number from the database.
@@ -248,6 +392,7 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 	h.lastSequenceNumber = payload.SequenceNumber
 
 	if payload.BlocksIncluded {
+		h.blocksSynced = true
 		blocks := make(map[uint]string, len(payload.Blocks))
 		for appID, reason := range payload.Blocks {
 			blocks[uint(appID)] = reason
@@ -271,6 +416,7 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 	}
 
 	if payload.LLMIncluded {
+		h.llmSynced = true
 		llmBlocks := make(map[uint]string, len(payload.LLMBlocks))
 		for llmID, reason := range payload.LLMBlocks {
 			llmBlocks[uint(llmID)] = reason

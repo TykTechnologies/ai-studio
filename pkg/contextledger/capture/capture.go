@@ -9,6 +9,7 @@ package capture
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"hash/maphash"
 	"slices"
@@ -41,7 +42,8 @@ type Call struct {
 func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.ResponseBytes) }
 
 // Entry is a call with the rows of its blocks, as the structural rules classify
-// them (contextledger.Rule). What those can't place is CategoryUnclassified.
+// them (contextledger.Rule), or the hub's dictionary where those can't. What
+// neither places is CategoryUnclassified.
 type Entry struct {
 	Call   models.LedgerCall
 	Blocks []Block
@@ -52,6 +54,7 @@ type Entry struct {
 type Block struct {
 	models.LedgerBlock
 	Content contextledger.Block
+	Tool    string // of a tool result, "" when it is not known
 }
 
 // Sink takes an entry. It returns false when it had to drop it: later calls
@@ -64,7 +67,7 @@ type Options struct {
 	// QueueBytes bounds the bodies waiting to be read (64 MiB) and BodyBytes
 	// those of one call (16 MiB).
 	QueueBytes, BodyBytes int64
-	// StateBytes bounds what is remembered of the sessions' last calls (256 MiB).
+	// StateBytes bounds what is remembered of the sessions' last calls (128 MiB).
 	// A session that does not fit writes all its blocks again with its next call.
 	StateBytes int64
 }
@@ -88,6 +91,7 @@ type Recorder struct {
 type config struct {
 	key      *contextledger.Key
 	taxonomy uint
+	known    map[contextledger.Hash]contextledger.CategoryID
 }
 
 // shard is a worker with the threads it alone looks after, so that the calls of
@@ -110,7 +114,7 @@ func New(sink Sink, opts Options) *Recorder {
 	}
 	def(&opts.QueueBytes, 64<<20)
 	def(&opts.BodyBytes, 16<<20)
-	def(&opts.StateBytes, 256<<20)
+	def(&opts.StateBytes, 128<<20)
 	r := &Recorder{opts: opts, sink: sink, seed: maphash.MakeSeed()}
 	for range opts.Workers {
 		s := &shard{queue: make(chan *Call, queuedCalls), state: newState(opts.StateBytes / int64(opts.Workers))}
@@ -129,18 +133,33 @@ func Install(r *Recorder) { installed.Store(r) }
 // Installed is the gateway's recorder, nil when it has none.
 func Installed() *Recorder { return installed.Load() }
 
-// SetKey sets the fingerprint key and the taxonomy version stamped on calls. A
+// SetKey sets the fingerprint key, the taxonomy version stamped on calls and the
+// categories in it of blocks the hub knows, which must not change any more. A
 // nil key turns the ledger off.
-func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint) {
+func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint, known map[contextledger.Hash]contextledger.CategoryID) {
 	if key == nil {
 		r.config.Store(nil)
 		return
 	}
-	r.config.Store(&config{key, taxonomyVersionID})
+	r.config.Store(&config{key, taxonomyVersionID, known})
 }
 
 // On reports whether calls are recorded.
 func (r *Recorder) On() bool { return r != nil && r.config.Load() != nil }
+
+// ToolRef is the reference the rows have for a vendor's tool call id
+// (contextledger.Key.ToolRef), in hex. It is "" while the ledger is off.
+func (r *Recorder) ToolRef(id string) string {
+	if r == nil || id == "" {
+		return ""
+	}
+	cfg := r.config.Load()
+	if cfg == nil {
+		return ""
+	}
+	ref := cfg.key.ToolRef(id)
+	return hex.EncodeToString(ref[:])
+}
 
 // Record queues a call. It never blocks.
 func (r *Recorder) Record(c *Call) {
@@ -225,6 +244,8 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:
 		metrics.RecordLedgerCall("error")
+	case len(entry.Blocks) > contextledger.MaxBlocks:
+		metrics.RecordLedgerCall("too_large")
 	case !r.sink(entry):
 		metrics.RecordLedgerCall("sink_full")
 	default:
@@ -318,13 +339,18 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 			tool = tools[b.ToolID]
 		}
 		category, ok := contextledger.Rule(part, b, tool)
+		source := contextledger.SourceRule
 		if !ok {
-			category = contextledger.CategoryUnclassified
+			if category, ok = cfg.known[fp]; ok {
+				source = contextledger.SourceCache
+			} else {
+				category = contextledger.CategoryUnclassified
+			}
 		}
-		e.Blocks = append(e.Blocks, Block{Content: b, LedgerBlock: models.LedgerBlock{
+		e.Blocks = append(e.Blocks, Block{Content: b, Tool: tool, LedgerBlock: models.LedgerBlock{
 			CallID: call.CallID, CalledAt: call.CalledAt, Part: part, Ordinal: i,
 			Kind: b.Kind, Role: b.Role, Name: b.Name, Fingerprint: raw(fp), Bytes: len(b.Body),
-			CategoryID: category, Source: contextledger.SourceRule,
+			CategoryID: category, Source: source,
 		}})
 		out := &e.Blocks[len(e.Blocks)-1].LedgerBlock
 		if b.ToolID != "" {

@@ -29,6 +29,7 @@ import (
 type switchedOffEdge struct {
 	db    *gorm.DB
 	store *TokenBindingStore
+	a     *TokenAuthenticator
 	auth  func(token string) (*TokenAuthentication, error)
 	asks  *provisionRequests
 	bot   uint32
@@ -71,6 +72,7 @@ func (e *switchedOffEdge) restart(t *testing.T) {
 		a.SetCredentialSync(currentCredentialList(t, e.db))
 	}
 	a.SetUserProvisionRequester(e.asks.publish)
+	e.a = a
 	e.auth = func(token string) (*TokenAuthentication, error) {
 		if token == "svid" {
 			return a.authenticateWorkload(&tokenauth.Result{SPIFFEID: switchedOffSPIFFE, Identity: attestedWorkload(switchedOffSPIFFE)})
@@ -429,6 +431,7 @@ func TestTokenBindingStore_SwitchedOffIsStored(t *testing.T) {
 	db := openFileDB(t, path)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	on, off := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "on"}, tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "off"}
 	table := tokenbinding.Table{on: {AppID: 5}, off: {AppID: 6}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
@@ -440,6 +443,7 @@ func TestTokenBindingStore_SwitchedOffIsStored(t *testing.T) {
 
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	assert.Equal(t, updated.Hash(), restarted.Hash())
 	assert.Equal(t, store.UserLinksHash(), restarted.UserLinksHash())
 	b, _ := restarted.Lookup(7, "t", "off")
@@ -451,6 +455,7 @@ func TestTokenBindingStore_SwitchedOffIsStored(t *testing.T) {
 	require.NoError(t, db.Migrator().DropColumn(&database.TokenUserLink{}, "disabled"))
 	upgraded, err := NewTokenBindingStore(openFileDB(t, path)) // migrates
 	require.NoError(t, err)
+	t.Cleanup(upgraded.Close)
 	assert.Equal(t, table.Hash(), upgraded.Hash(), "loaded; the hub's heartbeat hash then has it fetch the current table")
 	_, ok := upgraded.LookupUser(7, "alice")
 	assert.True(t, ok)

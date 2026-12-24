@@ -392,7 +392,7 @@ var credentialCheckWarnings = &warnlimit.Limiter{}
 // in the OpenAI error shape, like the gateway's overload refusal. A 401 here
 // would tell the client its key is wrong; SDKs do not retry those.
 func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
-	if credentialCheckWarnings.Allow("unavailable") {
+	if !errors.Is(err, services.ErrTokenUserUnavailable) && credentialCheckWarnings.Allow("unavailable") {
 		log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
 	}
 	WriteCredentialCheckUnavailable(w)
@@ -473,6 +473,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if r, refused = cv.enforceDelegation(w, r); refused {
+			return
+		}
+		if r, refused = cv.checkAgentType(w, r); refused {
 			return
 		}
 		next.ServeHTTP(leaveAuthPhase(w, r))
@@ -752,14 +755,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 
 					// For tool requests, validate the app has access to the tool
 					if toolSlug := toolSlugFromPath(r.URL.Path); toolSlug != "" {
-						toolCtx, ok := cv.authorizeToolAccess(w, r, app, toolSlug)
+						// On top of ctx: the checks after authentication need the
+						// identity.
+						toolCtx, ok := cv.authorizeToolAccess(w, r.WithContext(ctx), app, toolSlug)
 						if !ok {
 							return
 						}
-						ctx = context.WithValue(toolCtx, "app", app)
-
-						captureApp(ctx, app)
-						next.ServeHTTP(w, r.WithContext(ctx))
+						next.ServeHTTP(w, r.WithContext(toolCtx))
 						return
 					}
 

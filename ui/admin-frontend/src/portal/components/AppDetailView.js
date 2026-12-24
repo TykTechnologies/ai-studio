@@ -3,6 +3,9 @@ import { formatCurrencySpend } from "../utils/currency";
 import AppMCPConnect from "./AppMCPConnect";
 import AppToolAccess from "./AppToolAccess";
 import AppGuardrailBlocks from "./AppGuardrailBlocks";
+import AgentSetup from "./connect/AgentSetup";
+import { getAppAgentSetup } from "../services/appAgentSetupService";
+import { useEditionOptional } from "../../admin/context/EditionContext";
 import { toolMcpEnabled } from "../utils/toolEndpoints";
 import { useParams, useNavigate, Link as RouterLink } from "react-router-dom";
 import {
@@ -121,6 +124,10 @@ const AppDetailView = () => {
 
   const { id } = useParams();
   const navigate = useNavigate();
+  // The Enterprise Edition has this on the Project page instead.
+  const edition = useEditionOptional();
+  const offersAgentSetup = Boolean(edition && !edition.loading && !edition.isEnterprise);
+  const loadAgentSetup = useCallback((providerId) => getAppAgentSetup(id, providerId), [id]);
 
   const fetchAnalyticsData = useCallback(async (start, end) => {
     try {
@@ -813,6 +820,13 @@ const AppDetailView = () => {
           </DangerButton>
         </Box>
       </Paper>
+
+      {offersAgentSetup && app.attributes.is_active !== false && app.attributes.credential.active && (
+        <Paper sx={{ p: 3, mb: 3 }} data-testid="agent-setup">
+          <SectionTitle>Set up a coding agent</SectionTitle>
+          <AgentSetup load={loadAgentSetup} keyName="this App's secret" />
+        </Paper>
+      )}
 
       <Paper sx={{ p: 3 }}>
         <SectionTitle>Model Provider Access Details</SectionTitle>

@@ -97,12 +97,13 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 		return s
 	}
 	waitStored(t, store.lists)
-	refused(auth(restart()), authidentity.ErrInvalidToken, "the empty list is stored too")
-	holdSPIFFE(t, store, live)
-	waitStored(t, store.lists)
+	first := restart() // ForgetAgents has closed store
+	refused(auth(first), authidentity.ErrInvalidToken, "the empty list is stored too")
+	holdSPIFFE(t, first, live)
+	waitStored(t, first.lists)
 	again := restart()
 	require.NoError(t, auth(again))
-	assert.Equal(t, store.SPIFFEBindingsHash(), again.SPIFFEBindingsHash())
+	assert.Equal(t, first.SPIFFEBindingsHash(), again.SPIFFEBindingsHash())
 
 	// A list that cannot be read: nobody knows who is live, until the next.
 	require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", hubListSPIFFEBindings).Update("data", []byte("x")).Error)
@@ -139,6 +140,9 @@ func TestTokenBindingStore_SPIFFEBindingsOfATableNotStored(t *testing.T) {
 	live := []*pb.SPIFFEBinding{{SpiffeId: "spiffe://example.org/bot", AppId: 1}}
 	holdSPIFFE(t, store, live...)
 	require.NoError(t, db.Migrator().DropTable(&database.TokenBinding{}))
-	require.Error(t, store.Apply(&pb.TokenBindingTable{Full: true, SpiffeBindings: &pb.SPIFFEBindings{}}))
+	require.NoError(t, store.Apply(&pb.TokenBindingTable{Full: true, Bindings: []*pb.TokenBinding{{IssuerId: 1, ClientId: "c", AppId: 1}}, SpiffeBindings: &pb.SPIFFEBindings{}}))
+	_, ok := store.Lookup(1, "", "c")
+	assert.True(t, ok)
+	assert.False(t, settledNow(store.lists))
 	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), store.SPIFFEBindingsHash())
 }

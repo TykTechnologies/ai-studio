@@ -68,7 +68,7 @@ func (x ConfigurationChange_ChangeType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConfigurationChange_ChangeType.Descriptor instead.
 func (ConfigurationChange_ChangeType) EnumDescriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{37, 0}
+	return file_proto_common_proto_rawDescGZIP(), []int{39, 0}
 }
 
 type ConfigurationChange_EntityType int32
@@ -144,7 +144,7 @@ func (x ConfigurationChange_EntityType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConfigurationChange_EntityType.Descriptor instead.
 func (ConfigurationChange_EntityType) EnumDescriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{37, 1}
+	return file_proto_common_proto_rawDescGZIP(), []int{39, 1}
 }
 
 type HealthStatus_Status int32
@@ -193,7 +193,7 @@ func (x HealthStatus_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HealthStatus_Status.Descriptor instead.
 func (HealthStatus_Status) EnumDescriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{38, 0}
+	return file_proto_common_proto_rawDescGZIP(), []int{40, 0}
 }
 
 // LLMConfig represents an LLM configuration with embedded relationships
@@ -943,9 +943,14 @@ type AppConfig struct {
 	// TokenBindingTable.agents lists it enforces its min_assurance and status
 	// from the first request. Unset in the snapshot, whose agent_apps lists
 	// them. An older control plane never sets it.
-	Agent         *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Agent *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
+	// The agent types (CatalogAgentType.ID) the App's project expects its LLM
+	// requests to come from, and what happens to a request of another type
+	// ("flag" or "refuse"). Both empty when the project expects none.
+	ExpectedAgentTypes      []string `protobuf:"bytes,34,rep,name=expected_agent_types,json=expectedAgentTypes,proto3" json:"expected_agent_types,omitempty"`
+	AgentTypeMismatchAction string   `protobuf:"bytes,35,opt,name=agent_type_mismatch_action,json=agentTypeMismatchAction,proto3" json:"agent_type_mismatch_action,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1200,6 +1205,20 @@ func (x *AppConfig) GetAgent() *AgentAppConfig {
 		return x.Agent
 	}
 	return nil
+}
+
+func (x *AppConfig) GetExpectedAgentTypes() []string {
+	if x != nil {
+		return x.ExpectedAgentTypes
+	}
+	return nil
+}
+
+func (x *AppConfig) GetAgentTypeMismatchAction() string {
+	if x != nil {
+		return x.AgentTypeMismatchAction
+	}
+	return ""
 }
 
 // TokenConfig represents an API token configuration
@@ -3050,13 +3069,14 @@ func (x *AccessTokenConfig) GetSignIn() *SignInBinding {
 
 // SignInBinding is models.SignInBinding: what a sign-in token is bound to.
 type SignInBinding struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AgentType     string                 `protobuf:"bytes,1,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`  // the sign-in client's agent type, e.g. claude_code
-	ProjectId     uint32                 `protobuf:"varint,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // the project chosen at approval; 0 = none
-	PolicyId      string                 `protobuf:"bytes,3,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`     // the policy pack assigned when it was issued; "" = none
-	PolicyVersion string                 `protobuf:"bytes,4,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AgentType      string                 `protobuf:"bytes,1,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`  // the sign-in client's agent type, e.g. claude_code
+	ProjectId      uint32                 `protobuf:"varint,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // the project chosen at approval; 0 = none
+	PolicyId       string                 `protobuf:"bytes,3,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`     // the policy pack assigned when it was issued; "" = none
+	PolicyVersion  string                 `protobuf:"bytes,4,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
+	PolicyChecksum string                 `protobuf:"bytes,5,opt,name=policy_checksum,json=policyChecksum,proto3" json:"policy_checksum,omitempty"` // of that version (PolicyPackVersion.Checksum); "" when not known
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SignInBinding) Reset() {
@@ -3113,6 +3133,13 @@ func (x *SignInBinding) GetPolicyId() string {
 func (x *SignInBinding) GetPolicyVersion() string {
 	if x != nil {
 		return x.PolicyVersion
+	}
+	return ""
+}
+
+func (x *SignInBinding) GetPolicyChecksum() string {
+	if x != nil {
+		return x.PolicyChecksum
 	}
 	return ""
 }
@@ -3632,8 +3659,11 @@ type ContextLedgerConfig struct {
 	TaxonomyVersionId uint32                 `protobuf:"varint,4,opt,name=taxonomy_version_id,json=taxonomyVersionId,proto3" json:"taxonomy_version_id,omitempty"` // stamped on every call
 	// Categories of known static blocks, sorted by fingerprint, bounded.
 	KnownFingerprints []*KnownFingerprintConfig `protobuf:"bytes,5,rep,name=known_fingerprints,json=knownFingerprints,proto3" json:"known_fingerprints,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The decision model for blocks the rules and known_fingerprints leave open.
+	// Absent: none is asked. Edges released before it ignore it.
+	Classifier    *LedgerClassifierConfig `protobuf:"bytes,6,opt,name=classifier,proto3" json:"classifier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ContextLedgerConfig) Reset() {
@@ -3701,6 +3731,171 @@ func (x *ContextLedgerConfig) GetKnownFingerprints() []*KnownFingerprintConfig {
 	return nil
 }
 
+func (x *ContextLedgerConfig) GetClassifier() *LedgerClassifierConfig {
+	if x != nil {
+		return x.Classifier
+	}
+	return nil
+}
+
+// LedgerClassifierConfig is the decision model an edge asks for the category of
+// a block, and what it may ask about.
+type LedgerClassifierConfig struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	LlmId  uint32                 `protobuf:"varint,1,opt,name=llm_id,json=llmId,proto3" json:"llm_id,omitempty"` // in the snapshot's llms
+	Model  string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	Sample float64                `protobuf:"fixed64,3,opt,name=sample,proto3" json:"sample,omitempty"` // share of the blocks it is asked about, above 0, up to 1
+	// The LLMs whose calls' content it may read, by the privacy scores; sorted.
+	// Content of any other call is not sent to it.
+	ReadableLlmIds []uint32 `protobuf:"varint,4,rep,packed,name=readable_llm_ids,json=readableLlmIds,proto3" json:"readable_llm_ids,omitempty"`
+	// The categories of taxonomy_version_id it can choose from, in their order.
+	Categories    []*LedgerCategoryConfig `protobuf:"bytes,5,rep,name=categories,proto3" json:"categories,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LedgerClassifierConfig) Reset() {
+	*x = LedgerClassifierConfig{}
+	mi := &file_proto_common_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LedgerClassifierConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LedgerClassifierConfig) ProtoMessage() {}
+
+func (x *LedgerClassifierConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_common_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LedgerClassifierConfig.ProtoReflect.Descriptor instead.
+func (*LedgerClassifierConfig) Descriptor() ([]byte, []int) {
+	return file_proto_common_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *LedgerClassifierConfig) GetLlmId() uint32 {
+	if x != nil {
+		return x.LlmId
+	}
+	return 0
+}
+
+func (x *LedgerClassifierConfig) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *LedgerClassifierConfig) GetSample() float64 {
+	if x != nil {
+		return x.Sample
+	}
+	return 0
+}
+
+func (x *LedgerClassifierConfig) GetReadableLlmIds() []uint32 {
+	if x != nil {
+		return x.ReadableLlmIds
+	}
+	return nil
+}
+
+func (x *LedgerClassifierConfig) GetCategories() []*LedgerCategoryConfig {
+	if x != nil {
+		return x.Categories
+	}
+	return nil
+}
+
+// LedgerCategoryConfig is a category as a taxonomy version describes it.
+type LedgerCategoryConfig struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	ParentId      uint32                 `protobuf:"varint,5,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"` // 0 for none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LedgerCategoryConfig) Reset() {
+	*x = LedgerCategoryConfig{}
+	mi := &file_proto_common_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LedgerCategoryConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LedgerCategoryConfig) ProtoMessage() {}
+
+func (x *LedgerCategoryConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_common_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LedgerCategoryConfig.ProtoReflect.Descriptor instead.
+func (*LedgerCategoryConfig) Descriptor() ([]byte, []int) {
+	return file_proto_common_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LedgerCategoryConfig) GetId() uint32 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *LedgerCategoryConfig) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *LedgerCategoryConfig) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *LedgerCategoryConfig) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *LedgerCategoryConfig) GetParentId() uint32 {
+	if x != nil {
+		return x.ParentId
+	}
+	return 0
+}
+
 // KnownFingerprintConfig is the category of a block many sessions share.
 type KnownFingerprintConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3712,7 +3907,7 @@ type KnownFingerprintConfig struct {
 
 func (x *KnownFingerprintConfig) Reset() {
 	*x = KnownFingerprintConfig{}
-	mi := &file_proto_common_proto_msgTypes[23]
+	mi := &file_proto_common_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3724,7 +3919,7 @@ func (x *KnownFingerprintConfig) String() string {
 func (*KnownFingerprintConfig) ProtoMessage() {}
 
 func (x *KnownFingerprintConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[23]
+	mi := &file_proto_common_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3737,7 +3932,7 @@ func (x *KnownFingerprintConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KnownFingerprintConfig.ProtoReflect.Descriptor instead.
 func (*KnownFingerprintConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{23}
+	return file_proto_common_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *KnownFingerprintConfig) GetFingerprint() []byte {
@@ -3771,7 +3966,7 @@ type AgentAppConfig struct {
 
 func (x *AgentAppConfig) Reset() {
 	*x = AgentAppConfig{}
-	mi := &file_proto_common_proto_msgTypes[24]
+	mi := &file_proto_common_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3783,7 +3978,7 @@ func (x *AgentAppConfig) String() string {
 func (*AgentAppConfig) ProtoMessage() {}
 
 func (x *AgentAppConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[24]
+	mi := &file_proto_common_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3796,7 +3991,7 @@ func (x *AgentAppConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentAppConfig.ProtoReflect.Descriptor instead.
 func (*AgentAppConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{24}
+	return file_proto_common_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AgentAppConfig) GetAppId() uint32 {
@@ -3855,7 +4050,7 @@ type AgentBindingConfig struct {
 
 func (x *AgentBindingConfig) Reset() {
 	*x = AgentBindingConfig{}
-	mi := &file_proto_common_proto_msgTypes[25]
+	mi := &file_proto_common_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3867,7 +4062,7 @@ func (x *AgentBindingConfig) String() string {
 func (*AgentBindingConfig) ProtoMessage() {}
 
 func (x *AgentBindingConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[25]
+	mi := &file_proto_common_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3880,7 +4075,7 @@ func (x *AgentBindingConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentBindingConfig.ProtoReflect.Descriptor instead.
 func (*AgentBindingConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{25}
+	return file_proto_common_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AgentBindingConfig) GetKind() string {
@@ -3922,7 +4117,7 @@ type ProjectSettingsConfig struct {
 
 func (x *ProjectSettingsConfig) Reset() {
 	*x = ProjectSettingsConfig{}
-	mi := &file_proto_common_proto_msgTypes[26]
+	mi := &file_proto_common_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3934,7 +4129,7 @@ func (x *ProjectSettingsConfig) String() string {
 func (*ProjectSettingsConfig) ProtoMessage() {}
 
 func (x *ProjectSettingsConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[26]
+	mi := &file_proto_common_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3947,7 +4142,7 @@ func (x *ProjectSettingsConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectSettingsConfig.ProtoReflect.Descriptor instead.
 func (*ProjectSettingsConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{26}
+	return file_proto_common_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ProjectSettingsConfig) GetRequireProject() bool {
@@ -3994,13 +4189,23 @@ type TokenIssuerConfig struct {
 	// which the hub validates itself). Set only while it is on, so an issuer
 	// without it keeps its checksum.
 	JitProvisioning bool `protobuf:"varint,17,opt,name=jit_provisioning,json=jitProvisioning,proto3" json:"jit_provisioning,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The groups of the issuer's users follow its tokens' groups claim
+	// (identity contract R12, TAS-84 znqr.312): the claim, the Studio group of
+	// each value, and the group of a user with no mapped value (0: none). An
+	// edge compares a token's groups with the ones its user was last given
+	// (TokenUserLink.groups) and has the hub apply newer ones (SyncTokenUser).
+	// Set only with a groups claim, so an issuer without one keeps its
+	// checksum.
+	GroupsClaim    string            `protobuf:"bytes,18,opt,name=groups_claim,json=groupsClaim,proto3" json:"groups_claim,omitempty"`
+	GroupMapping   map[string]uint32 `protobuf:"bytes,19,rep,name=group_mapping,json=groupMapping,proto3" json:"group_mapping,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	DefaultGroupId uint32            `protobuf:"varint,20,opt,name=default_group_id,json=defaultGroupId,proto3" json:"default_group_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TokenIssuerConfig) Reset() {
 	*x = TokenIssuerConfig{}
-	mi := &file_proto_common_proto_msgTypes[27]
+	mi := &file_proto_common_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4012,7 +4217,7 @@ func (x *TokenIssuerConfig) String() string {
 func (*TokenIssuerConfig) ProtoMessage() {}
 
 func (x *TokenIssuerConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[27]
+	mi := &file_proto_common_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4025,7 +4230,7 @@ func (x *TokenIssuerConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenIssuerConfig.ProtoReflect.Descriptor instead.
 func (*TokenIssuerConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{27}
+	return file_proto_common_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TokenIssuerConfig) GetId() uint32 {
@@ -4147,6 +4352,27 @@ func (x *TokenIssuerConfig) GetJitProvisioning() bool {
 	return false
 }
 
+func (x *TokenIssuerConfig) GetGroupsClaim() string {
+	if x != nil {
+		return x.GroupsClaim
+	}
+	return ""
+}
+
+func (x *TokenIssuerConfig) GetGroupMapping() map[string]uint32 {
+	if x != nil {
+		return x.GroupMapping
+	}
+	return nil
+}
+
+func (x *TokenIssuerConfig) GetDefaultGroupId() uint32 {
+	if x != nil {
+		return x.DefaultGroupId
+	}
+	return 0
+}
+
 // TokenAuthSettingsConfig is the validation and provisioning settings
 // (TAS-51).
 type TokenAuthSettingsConfig struct {
@@ -4163,7 +4389,7 @@ type TokenAuthSettingsConfig struct {
 
 func (x *TokenAuthSettingsConfig) Reset() {
 	*x = TokenAuthSettingsConfig{}
-	mi := &file_proto_common_proto_msgTypes[28]
+	mi := &file_proto_common_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4175,7 +4401,7 @@ func (x *TokenAuthSettingsConfig) String() string {
 func (*TokenAuthSettingsConfig) ProtoMessage() {}
 
 func (x *TokenAuthSettingsConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[28]
+	mi := &file_proto_common_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4188,7 +4414,7 @@ func (x *TokenAuthSettingsConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenAuthSettingsConfig.ProtoReflect.Descriptor instead.
 func (*TokenAuthSettingsConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{28}
+	return file_proto_common_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TokenAuthSettingsConfig) GetJwksCacheTtlSeconds() int32 {
@@ -4246,7 +4472,7 @@ type EndpointTokenAuthConfig struct {
 
 func (x *EndpointTokenAuthConfig) Reset() {
 	*x = EndpointTokenAuthConfig{}
-	mi := &file_proto_common_proto_msgTypes[29]
+	mi := &file_proto_common_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4258,7 +4484,7 @@ func (x *EndpointTokenAuthConfig) String() string {
 func (*EndpointTokenAuthConfig) ProtoMessage() {}
 
 func (x *EndpointTokenAuthConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[29]
+	mi := &file_proto_common_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4271,7 +4497,7 @@ func (x *EndpointTokenAuthConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndpointTokenAuthConfig.ProtoReflect.Descriptor instead.
 func (*EndpointTokenAuthConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{29}
+	return file_proto_common_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *EndpointTokenAuthConfig) GetEnabled() bool {
@@ -4306,7 +4532,7 @@ type AppGuardrailCapabilityConfig struct {
 
 func (x *AppGuardrailCapabilityConfig) Reset() {
 	*x = AppGuardrailCapabilityConfig{}
-	mi := &file_proto_common_proto_msgTypes[30]
+	mi := &file_proto_common_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4318,7 +4544,7 @@ func (x *AppGuardrailCapabilityConfig) String() string {
 func (*AppGuardrailCapabilityConfig) ProtoMessage() {}
 
 func (x *AppGuardrailCapabilityConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[30]
+	mi := &file_proto_common_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4331,7 +4557,7 @@ func (x *AppGuardrailCapabilityConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppGuardrailCapabilityConfig.ProtoReflect.Descriptor instead.
 func (*AppGuardrailCapabilityConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{30}
+	return file_proto_common_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AppGuardrailCapabilityConfig) GetAppId() uint32 {
@@ -4370,7 +4596,7 @@ type GuardrailExceptionConfig struct {
 
 func (x *GuardrailExceptionConfig) Reset() {
 	*x = GuardrailExceptionConfig{}
-	mi := &file_proto_common_proto_msgTypes[31]
+	mi := &file_proto_common_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4382,7 +4608,7 @@ func (x *GuardrailExceptionConfig) String() string {
 func (*GuardrailExceptionConfig) ProtoMessage() {}
 
 func (x *GuardrailExceptionConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[31]
+	mi := &file_proto_common_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4395,7 +4621,7 @@ func (x *GuardrailExceptionConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GuardrailExceptionConfig.ProtoReflect.Descriptor instead.
 func (*GuardrailExceptionConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{31}
+	return file_proto_common_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GuardrailExceptionConfig) GetId() uint32 {
@@ -4479,7 +4705,7 @@ type PromptTemplateConfig struct {
 
 func (x *PromptTemplateConfig) Reset() {
 	*x = PromptTemplateConfig{}
-	mi := &file_proto_common_proto_msgTypes[32]
+	mi := &file_proto_common_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4491,7 +4717,7 @@ func (x *PromptTemplateConfig) String() string {
 func (*PromptTemplateConfig) ProtoMessage() {}
 
 func (x *PromptTemplateConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[32]
+	mi := &file_proto_common_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4504,7 +4730,7 @@ func (x *PromptTemplateConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptTemplateConfig.ProtoReflect.Descriptor instead.
 func (*PromptTemplateConfig) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{32}
+	return file_proto_common_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PromptTemplateConfig) GetId() uint32 {
@@ -4575,7 +4801,7 @@ type PromptTemplatePart struct {
 
 func (x *PromptTemplatePart) Reset() {
 	*x = PromptTemplatePart{}
-	mi := &file_proto_common_proto_msgTypes[33]
+	mi := &file_proto_common_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4587,7 +4813,7 @@ func (x *PromptTemplatePart) String() string {
 func (*PromptTemplatePart) ProtoMessage() {}
 
 func (x *PromptTemplatePart) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[33]
+	mi := &file_proto_common_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4600,7 +4826,7 @@ func (x *PromptTemplatePart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptTemplatePart.ProtoReflect.Descriptor instead.
 func (*PromptTemplatePart) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{33}
+	return file_proto_common_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PromptTemplatePart) GetConstant() string {
@@ -4641,7 +4867,7 @@ type AgentTracingContentPolicy struct {
 
 func (x *AgentTracingContentPolicy) Reset() {
 	*x = AgentTracingContentPolicy{}
-	mi := &file_proto_common_proto_msgTypes[34]
+	mi := &file_proto_common_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4653,7 +4879,7 @@ func (x *AgentTracingContentPolicy) String() string {
 func (*AgentTracingContentPolicy) ProtoMessage() {}
 
 func (x *AgentTracingContentPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[34]
+	mi := &file_proto_common_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4666,7 +4892,7 @@ func (x *AgentTracingContentPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTracingContentPolicy.ProtoReflect.Descriptor instead.
 func (*AgentTracingContentPolicy) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{34}
+	return file_proto_common_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AgentTracingContentPolicy) GetDefaultMode() string {
@@ -4749,7 +4975,7 @@ type SpanUserIDPolicy struct {
 
 func (x *SpanUserIDPolicy) Reset() {
 	*x = SpanUserIDPolicy{}
-	mi := &file_proto_common_proto_msgTypes[35]
+	mi := &file_proto_common_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4761,7 +4987,7 @@ func (x *SpanUserIDPolicy) String() string {
 func (*SpanUserIDPolicy) ProtoMessage() {}
 
 func (x *SpanUserIDPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[35]
+	mi := &file_proto_common_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4774,7 +5000,7 @@ func (x *SpanUserIDPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpanUserIDPolicy.ProtoReflect.Descriptor instead.
 func (*SpanUserIDPolicy) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{35}
+	return file_proto_common_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SpanUserIDPolicy) GetMode() string {
@@ -4805,7 +5031,7 @@ type AgentTracingKeys struct {
 
 func (x *AgentTracingKeys) Reset() {
 	*x = AgentTracingKeys{}
-	mi := &file_proto_common_proto_msgTypes[36]
+	mi := &file_proto_common_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4817,7 +5043,7 @@ func (x *AgentTracingKeys) String() string {
 func (*AgentTracingKeys) ProtoMessage() {}
 
 func (x *AgentTracingKeys) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[36]
+	mi := &file_proto_common_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4830,7 +5056,7 @@ func (x *AgentTracingKeys) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTracingKeys.ProtoReflect.Descriptor instead.
 func (*AgentTracingKeys) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{36}
+	return file_proto_common_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AgentTracingKeys) GetKeyId() uint32 {
@@ -4862,7 +5088,7 @@ type ConfigurationChange struct {
 
 func (x *ConfigurationChange) Reset() {
 	*x = ConfigurationChange{}
-	mi := &file_proto_common_proto_msgTypes[37]
+	mi := &file_proto_common_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4874,7 +5100,7 @@ func (x *ConfigurationChange) String() string {
 func (*ConfigurationChange) ProtoMessage() {}
 
 func (x *ConfigurationChange) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[37]
+	mi := &file_proto_common_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4887,7 +5113,7 @@ func (x *ConfigurationChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationChange.ProtoReflect.Descriptor instead.
 func (*ConfigurationChange) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{37}
+	return file_proto_common_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ConfigurationChange) GetChangeType() ConfigurationChange_ChangeType {
@@ -4945,7 +5171,7 @@ type HealthStatus struct {
 
 func (x *HealthStatus) Reset() {
 	*x = HealthStatus{}
-	mi := &file_proto_common_proto_msgTypes[38]
+	mi := &file_proto_common_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4957,7 +5183,7 @@ func (x *HealthStatus) String() string {
 func (*HealthStatus) ProtoMessage() {}
 
 func (x *HealthStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[38]
+	mi := &file_proto_common_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4970,7 +5196,7 @@ func (x *HealthStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthStatus.ProtoReflect.Descriptor instead.
 func (*HealthStatus) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{38}
+	return file_proto_common_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *HealthStatus) GetStatus() HealthStatus_Status {
@@ -5015,7 +5241,7 @@ type PluginResourceAssociation struct {
 
 func (x *PluginResourceAssociation) Reset() {
 	*x = PluginResourceAssociation{}
-	mi := &file_proto_common_proto_msgTypes[39]
+	mi := &file_proto_common_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5027,7 +5253,7 @@ func (x *PluginResourceAssociation) String() string {
 func (*PluginResourceAssociation) ProtoMessage() {}
 
 func (x *PluginResourceAssociation) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[39]
+	mi := &file_proto_common_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5040,7 +5266,7 @@ func (x *PluginResourceAssociation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginResourceAssociation.ProtoReflect.Descriptor instead.
 func (*PluginResourceAssociation) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{39}
+	return file_proto_common_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *PluginResourceAssociation) GetPluginId() uint32 {
@@ -5085,7 +5311,7 @@ type ResourceInstanceSnapshot struct {
 
 func (x *ResourceInstanceSnapshot) Reset() {
 	*x = ResourceInstanceSnapshot{}
-	mi := &file_proto_common_proto_msgTypes[40]
+	mi := &file_proto_common_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5097,7 +5323,7 @@ func (x *ResourceInstanceSnapshot) String() string {
 func (*ResourceInstanceSnapshot) ProtoMessage() {}
 
 func (x *ResourceInstanceSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_common_proto_msgTypes[40]
+	mi := &file_proto_common_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5110,7 +5336,7 @@ func (x *ResourceInstanceSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceInstanceSnapshot.ProtoReflect.Descriptor instead.
 func (*ResourceInstanceSnapshot) Descriptor() ([]byte, []int) {
-	return file_proto_common_proto_rawDescGZIP(), []int{40}
+	return file_proto_common_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ResourceInstanceSnapshot) GetId() string {
@@ -5232,7 +5458,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdc\t\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xcb\n" +
+	"\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5271,7 +5498,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
 	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
 	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\x122\n" +
-	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\"\xe8\x02\n" +
+	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x120\n" +
+	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
+	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
@@ -5499,14 +5728,15 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\rR\x05appId\x12\x14\n" +
 	"\x05grant\x18\v \x01(\tR\x05grant\x12\x1a\n" +
 	"\bidentity\x18\f \x01(\tR\bidentity\x124\n" +
-	"\asign_in\x18\r \x01(\v2\x1b.microgateway.SignInBindingR\x06signIn\"\x91\x01\n" +
+	"\asign_in\x18\r \x01(\v2\x1b.microgateway.SignInBindingR\x06signIn\"\xba\x01\n" +
 	"\rSignInBinding\x12\x1d\n" +
 	"\n" +
 	"agent_type\x18\x01 \x01(\tR\tagentType\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x02 \x01(\rR\tprojectId\x12\x1b\n" +
 	"\tpolicy_id\x18\x03 \x01(\tR\bpolicyId\x12%\n" +
-	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xa7\x10\n" +
+	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\x12'\n" +
+	"\x0fpolicy_checksum\x18\x05 \x01(\tR\x0epolicyChecksum\"\xa7\x10\n" +
 	"\x15ConfigurationSnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12+\n" +
 	"\x04llms\x18\x02 \x03(\v2\x17.microgateway.LLMConfigR\x04llms\x12+\n" +
@@ -5554,14 +5784,31 @@ const file_proto_common_proto_rawDesc = "" +
 	"\rbundle_source\x18\x05 \x01(\tR\fbundleSource\x12#\n" +
 	"\rstatic_bundle\x18\x06 \x01(\tR\fstaticBundle\x12.\n" +
 	"\x13bundle_endpoint_url\x18\a \x01(\tR\x11bundleEndpointUrl\x12\x1b\n" +
-	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xf5\x01\n" +
+	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xbb\x02\n" +
 	"\x13ContextLedgerConfig\x12\x1d\n" +
 	"\n" +
 	"fp_version\x18\x01 \x01(\rR\tfpVersion\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\rR\x05keyId\x12#\n" +
 	"\rkey_encrypted\x18\x03 \x01(\tR\fkeyEncrypted\x12.\n" +
 	"\x13taxonomy_version_id\x18\x04 \x01(\rR\x11taxonomyVersionId\x12S\n" +
-	"\x12known_fingerprints\x18\x05 \x03(\v2$.microgateway.KnownFingerprintConfigR\x11knownFingerprints\"[\n" +
+	"\x12known_fingerprints\x18\x05 \x03(\v2$.microgateway.KnownFingerprintConfigR\x11knownFingerprints\x12D\n" +
+	"\n" +
+	"classifier\x18\x06 \x01(\v2$.microgateway.LedgerClassifierConfigR\n" +
+	"classifier\"\xcb\x01\n" +
+	"\x16LedgerClassifierConfig\x12\x15\n" +
+	"\x06llm_id\x18\x01 \x01(\rR\x05llmId\x12\x14\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x16\n" +
+	"\x06sample\x18\x03 \x01(\x01R\x06sample\x12(\n" +
+	"\x10readable_llm_ids\x18\x04 \x03(\rR\x0ereadableLlmIds\x12B\n" +
+	"\n" +
+	"categories\x18\x05 \x03(\v2\".microgateway.LedgerCategoryConfigR\n" +
+	"categories\"\x8b\x01\n" +
+	"\x14LedgerCategoryConfig\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\rR\x02id\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x1b\n" +
+	"\tparent_id\x18\x05 \x01(\rR\bparentId\"[\n" +
 	"\x16KnownFingerprintConfig\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\fR\vfingerprint\x12\x1f\n" +
 	"\vcategory_id\x18\x02 \x01(\rR\n" +
@@ -5581,7 +5828,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x05value\x18\x04 \x01(\tR\x05value\"t\n" +
 	"\x15ProjectSettingsConfig\x12'\n" +
 	"\x0frequire_project\x18\x01 \x01(\bR\x0erequireProject\x122\n" +
-	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xcc\x06\n" +
+	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xb2\b\n" +
 	"\x11TokenIssuerConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -5601,13 +5848,19 @@ const file_proto_common_proto_rawDesc = "" +
 	"\aenabled\x18\x0e \x01(\bR\aenabled\x12\x18\n" +
 	"\aadapter\x18\x0f \x01(\tR\aadapter\x12!\n" +
 	"\fsubject_mode\x18\x10 \x01(\tR\vsubjectMode\x12)\n" +
-	"\x10jit_provisioning\x18\x11 \x01(\bR\x0fjitProvisioning\x1aC\n" +
+	"\x10jit_provisioning\x18\x11 \x01(\bR\x0fjitProvisioning\x12!\n" +
+	"\fgroups_claim\x18\x12 \x01(\tR\vgroupsClaim\x12V\n" +
+	"\rgroup_mapping\x18\x13 \x03(\v21.microgateway.TokenIssuerConfig.GroupMappingEntryR\fgroupMapping\x12(\n" +
+	"\x10default_group_id\x18\x14 \x01(\rR\x0edefaultGroupId\x1aC\n" +
 	"\x15AdditionalClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aJ\n" +
 	"\x1cRequestHeadersEncryptedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd2\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
+	"\x11GroupMappingEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xd2\x02\n" +
 	"\x17TokenAuthSettingsConfig\x123\n" +
 	"\x16jwks_cache_ttl_seconds\x18\x01 \x01(\x05R\x13jwksCacheTtlSeconds\x123\n" +
 	"\x16jwks_max_stale_seconds\x18\x02 \x01(\x05R\x13jwksMaxStaleSeconds\x120\n" +
@@ -5736,7 +5989,7 @@ func file_proto_common_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_common_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_proto_common_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_proto_common_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_proto_common_proto_goTypes = []any{
 	(ConfigurationChange_ChangeType)(0),  // 0: microgateway.ConfigurationChange.ChangeType
 	(ConfigurationChange_EntityType)(0),  // 1: microgateway.ConfigurationChange.EntityType
@@ -5764,121 +6017,127 @@ var file_proto_common_proto_goTypes = []any{
 	(*CustomAgentTypeConfig)(nil),        // 23: microgateway.CustomAgentTypeConfig
 	(*SPIFFETrustDomainConfig)(nil),      // 24: microgateway.SPIFFETrustDomainConfig
 	(*ContextLedgerConfig)(nil),          // 25: microgateway.ContextLedgerConfig
-	(*KnownFingerprintConfig)(nil),       // 26: microgateway.KnownFingerprintConfig
-	(*AgentAppConfig)(nil),               // 27: microgateway.AgentAppConfig
-	(*AgentBindingConfig)(nil),           // 28: microgateway.AgentBindingConfig
-	(*ProjectSettingsConfig)(nil),        // 29: microgateway.ProjectSettingsConfig
-	(*TokenIssuerConfig)(nil),            // 30: microgateway.TokenIssuerConfig
-	(*TokenAuthSettingsConfig)(nil),      // 31: microgateway.TokenAuthSettingsConfig
-	(*EndpointTokenAuthConfig)(nil),      // 32: microgateway.EndpointTokenAuthConfig
-	(*AppGuardrailCapabilityConfig)(nil), // 33: microgateway.AppGuardrailCapabilityConfig
-	(*GuardrailExceptionConfig)(nil),     // 34: microgateway.GuardrailExceptionConfig
-	(*PromptTemplateConfig)(nil),         // 35: microgateway.PromptTemplateConfig
-	(*PromptTemplatePart)(nil),           // 36: microgateway.PromptTemplatePart
-	(*AgentTracingContentPolicy)(nil),    // 37: microgateway.AgentTracingContentPolicy
-	(*SpanUserIDPolicy)(nil),             // 38: microgateway.SpanUserIDPolicy
-	(*AgentTracingKeys)(nil),             // 39: microgateway.AgentTracingKeys
-	(*ConfigurationChange)(nil),          // 40: microgateway.ConfigurationChange
-	(*HealthStatus)(nil),                 // 41: microgateway.HealthStatus
-	(*PluginResourceAssociation)(nil),    // 42: microgateway.PluginResourceAssociation
-	(*ResourceInstanceSnapshot)(nil),     // 43: microgateway.ResourceInstanceSnapshot
-	nil,                                  // 44: microgateway.LLMConfig.MetadataSecretsEncryptedEntry
-	nil,                                  // 45: microgateway.RateLimitRule.MatchEntry
-	nil,                                  // 46: microgateway.PluginConfig.ConfigSecretsEncryptedEntry
-	nil,                                  // 47: microgateway.TokenIssuerConfig.AdditionalClaimsEntry
-	nil,                                  // 48: microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	nil,                                  // 49: microgateway.HealthStatus.MetricsEntry
-	(*timestamppb.Timestamp)(nil),        // 50: google.protobuf.Timestamp
+	(*LedgerClassifierConfig)(nil),       // 26: microgateway.LedgerClassifierConfig
+	(*LedgerCategoryConfig)(nil),         // 27: microgateway.LedgerCategoryConfig
+	(*KnownFingerprintConfig)(nil),       // 28: microgateway.KnownFingerprintConfig
+	(*AgentAppConfig)(nil),               // 29: microgateway.AgentAppConfig
+	(*AgentBindingConfig)(nil),           // 30: microgateway.AgentBindingConfig
+	(*ProjectSettingsConfig)(nil),        // 31: microgateway.ProjectSettingsConfig
+	(*TokenIssuerConfig)(nil),            // 32: microgateway.TokenIssuerConfig
+	(*TokenAuthSettingsConfig)(nil),      // 33: microgateway.TokenAuthSettingsConfig
+	(*EndpointTokenAuthConfig)(nil),      // 34: microgateway.EndpointTokenAuthConfig
+	(*AppGuardrailCapabilityConfig)(nil), // 35: microgateway.AppGuardrailCapabilityConfig
+	(*GuardrailExceptionConfig)(nil),     // 36: microgateway.GuardrailExceptionConfig
+	(*PromptTemplateConfig)(nil),         // 37: microgateway.PromptTemplateConfig
+	(*PromptTemplatePart)(nil),           // 38: microgateway.PromptTemplatePart
+	(*AgentTracingContentPolicy)(nil),    // 39: microgateway.AgentTracingContentPolicy
+	(*SpanUserIDPolicy)(nil),             // 40: microgateway.SpanUserIDPolicy
+	(*AgentTracingKeys)(nil),             // 41: microgateway.AgentTracingKeys
+	(*ConfigurationChange)(nil),          // 42: microgateway.ConfigurationChange
+	(*HealthStatus)(nil),                 // 43: microgateway.HealthStatus
+	(*PluginResourceAssociation)(nil),    // 44: microgateway.PluginResourceAssociation
+	(*ResourceInstanceSnapshot)(nil),     // 45: microgateway.ResourceInstanceSnapshot
+	nil,                                  // 46: microgateway.LLMConfig.MetadataSecretsEncryptedEntry
+	nil,                                  // 47: microgateway.RateLimitRule.MatchEntry
+	nil,                                  // 48: microgateway.PluginConfig.ConfigSecretsEncryptedEntry
+	nil,                                  // 49: microgateway.TokenIssuerConfig.AdditionalClaimsEntry
+	nil,                                  // 50: microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
+	nil,                                  // 51: microgateway.TokenIssuerConfig.GroupMappingEntry
+	nil,                                  // 52: microgateway.HealthStatus.MetricsEntry
+	(*timestamppb.Timestamp)(nil),        // 53: google.protobuf.Timestamp
 }
 var file_proto_common_proto_depIdxs = []int32{
-	50, // 0: microgateway.LLMConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 1: microgateway.LLMConfig.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 2: microgateway.LLMConfig.resource_signing_prev_expires_at:type_name -> google.protobuf.Timestamp
-	44, // 3: microgateway.LLMConfig.metadata_secrets_encrypted:type_name -> microgateway.LLMConfig.MetadataSecretsEncryptedEntry
+	53, // 0: microgateway.LLMConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 1: microgateway.LLMConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 2: microgateway.LLMConfig.resource_signing_prev_expires_at:type_name -> google.protobuf.Timestamp
+	46, // 3: microgateway.LLMConfig.metadata_secrets_encrypted:type_name -> microgateway.LLMConfig.MetadataSecretsEncryptedEntry
 	5,  // 4: microgateway.LLMConfig.rate_limit_rules:type_name -> microgateway.RateLimitRule
-	32, // 5: microgateway.LLMConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	34, // 5: microgateway.LLMConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	4,  // 6: microgateway.LLMConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
-	45, // 7: microgateway.RateLimitRule.match:type_name -> microgateway.RateLimitRule.MatchEntry
-	50, // 8: microgateway.AppConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 9: microgateway.AppConfig.updated_at:type_name -> google.protobuf.Timestamp
-	42, // 10: microgateway.AppConfig.plugin_resources:type_name -> microgateway.PluginResourceAssociation
-	27, // 11: microgateway.AppConfig.agent:type_name -> microgateway.AgentAppConfig
-	50, // 12: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 13: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 14: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 15: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 16: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 17: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 18: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 19: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
-	46, // 20: microgateway.PluginConfig.config_secrets_encrypted:type_name -> microgateway.PluginConfig.ConfigSecretsEncryptedEntry
-	32, // 21: microgateway.PluginConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	47, // 7: microgateway.RateLimitRule.match:type_name -> microgateway.RateLimitRule.MatchEntry
+	53, // 8: microgateway.AppConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 9: microgateway.AppConfig.updated_at:type_name -> google.protobuf.Timestamp
+	44, // 10: microgateway.AppConfig.plugin_resources:type_name -> microgateway.PluginResourceAssociation
+	29, // 11: microgateway.AppConfig.agent:type_name -> microgateway.AgentAppConfig
+	53, // 12: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 13: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 14: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 15: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 16: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 17: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 18: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 19: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
+	48, // 20: microgateway.PluginConfig.config_secrets_encrypted:type_name -> microgateway.PluginConfig.ConfigSecretsEncryptedEntry
+	34, // 21: microgateway.PluginConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	14, // 22: microgateway.ModelRouterConfig.pools:type_name -> microgateway.ModelPoolConfig
-	50, // 23: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 24: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	32, // 25: microgateway.ModelRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	50, // 26: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 27: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	32, // 28: microgateway.SemanticRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	53, // 23: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 24: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 25: microgateway.ModelRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	53, // 26: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 27: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 28: microgateway.SemanticRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	15, // 29: microgateway.ModelPoolConfig.vendors:type_name -> microgateway.PoolVendorConfig
 	16, // 30: microgateway.PoolVendorConfig.mappings:type_name -> microgateway.ModelMappingConfig
-	50, // 31: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 32: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
-	32, // 33: microgateway.ToolConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	50, // 34: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 35: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
-	32, // 36: microgateway.DatasourceConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	53, // 31: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 32: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 33: microgateway.ToolConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	53, // 34: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 35: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 36: microgateway.DatasourceConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	4,  // 37: microgateway.DatasourceConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
-	50, // 38: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 39: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 40: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
-	50, // 41: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	50, // 42: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 38: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 39: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 40: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
+	53, // 41: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 42: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
 	21, // 43: microgateway.AccessTokenConfig.sign_in:type_name -> microgateway.SignInBinding
 	3,  // 44: microgateway.ConfigurationSnapshot.llms:type_name -> microgateway.LLMConfig
 	7,  // 45: microgateway.ConfigurationSnapshot.apps:type_name -> microgateway.AppConfig
 	9,  // 46: microgateway.ConfigurationSnapshot.model_prices:type_name -> microgateway.ModelPriceConfig
 	10, // 47: microgateway.ConfigurationSnapshot.filters:type_name -> microgateway.FilterConfig
 	11, // 48: microgateway.ConfigurationSnapshot.plugins:type_name -> microgateway.PluginConfig
-	50, // 49: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
+	53, // 49: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
 	12, // 50: microgateway.ConfigurationSnapshot.model_routers:type_name -> microgateway.ModelRouterConfig
 	17, // 51: microgateway.ConfigurationSnapshot.tools:type_name -> microgateway.ToolConfig
 	18, // 52: microgateway.ConfigurationSnapshot.datasources:type_name -> microgateway.DatasourceConfig
 	19, // 53: microgateway.ConfigurationSnapshot.oauth_clients:type_name -> microgateway.OAuthClientConfig
 	20, // 54: microgateway.ConfigurationSnapshot.access_tokens:type_name -> microgateway.AccessTokenConfig
 	13, // 55: microgateway.ConfigurationSnapshot.semantic_routers:type_name -> microgateway.SemanticRouterConfig
-	39, // 56: microgateway.ConfigurationSnapshot.agent_tracing_keys:type_name -> microgateway.AgentTracingKeys
-	37, // 57: microgateway.ConfigurationSnapshot.agent_tracing_content_policy:type_name -> microgateway.AgentTracingContentPolicy
-	35, // 58: microgateway.ConfigurationSnapshot.prompt_templates:type_name -> microgateway.PromptTemplateConfig
-	34, // 59: microgateway.ConfigurationSnapshot.guardrail_exceptions:type_name -> microgateway.GuardrailExceptionConfig
-	33, // 60: microgateway.ConfigurationSnapshot.guardrail_capabilities:type_name -> microgateway.AppGuardrailCapabilityConfig
+	41, // 56: microgateway.ConfigurationSnapshot.agent_tracing_keys:type_name -> microgateway.AgentTracingKeys
+	39, // 57: microgateway.ConfigurationSnapshot.agent_tracing_content_policy:type_name -> microgateway.AgentTracingContentPolicy
+	37, // 58: microgateway.ConfigurationSnapshot.prompt_templates:type_name -> microgateway.PromptTemplateConfig
+	36, // 59: microgateway.ConfigurationSnapshot.guardrail_exceptions:type_name -> microgateway.GuardrailExceptionConfig
+	35, // 60: microgateway.ConfigurationSnapshot.guardrail_capabilities:type_name -> microgateway.AppGuardrailCapabilityConfig
 	6,  // 61: microgateway.ConfigurationSnapshot.rate_limit_settings:type_name -> microgateway.RateLimitSettings
-	30, // 62: microgateway.ConfigurationSnapshot.token_issuers:type_name -> microgateway.TokenIssuerConfig
-	31, // 63: microgateway.ConfigurationSnapshot.token_auth_settings:type_name -> microgateway.TokenAuthSettingsConfig
-	29, // 64: microgateway.ConfigurationSnapshot.project_settings:type_name -> microgateway.ProjectSettingsConfig
-	27, // 65: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
-	38, // 66: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
+	32, // 62: microgateway.ConfigurationSnapshot.token_issuers:type_name -> microgateway.TokenIssuerConfig
+	33, // 63: microgateway.ConfigurationSnapshot.token_auth_settings:type_name -> microgateway.TokenAuthSettingsConfig
+	31, // 64: microgateway.ConfigurationSnapshot.project_settings:type_name -> microgateway.ProjectSettingsConfig
+	29, // 65: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
+	40, // 66: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
 	24, // 67: microgateway.ConfigurationSnapshot.spiffe_trust_domains:type_name -> microgateway.SPIFFETrustDomainConfig
-	50, // 68: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
+	53, // 68: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
 	23, // 69: microgateway.ConfigurationSnapshot.custom_agent_types:type_name -> microgateway.CustomAgentTypeConfig
 	25, // 70: microgateway.ConfigurationSnapshot.context_ledger:type_name -> microgateway.ContextLedgerConfig
-	26, // 71: microgateway.ContextLedgerConfig.known_fingerprints:type_name -> microgateway.KnownFingerprintConfig
-	28, // 72: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
-	47, // 73: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
-	48, // 74: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	36, // 75: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
-	0,  // 76: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
-	1,  // 77: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
-	50, // 78: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
-	2,  // 79: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
-	50, // 80: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
-	49, // 81: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
-	43, // 82: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
-	83, // [83:83] is the sub-list for method output_type
-	83, // [83:83] is the sub-list for method input_type
-	83, // [83:83] is the sub-list for extension type_name
-	83, // [83:83] is the sub-list for extension extendee
-	0,  // [0:83] is the sub-list for field type_name
+	28, // 71: microgateway.ContextLedgerConfig.known_fingerprints:type_name -> microgateway.KnownFingerprintConfig
+	26, // 72: microgateway.ContextLedgerConfig.classifier:type_name -> microgateway.LedgerClassifierConfig
+	27, // 73: microgateway.LedgerClassifierConfig.categories:type_name -> microgateway.LedgerCategoryConfig
+	30, // 74: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
+	49, // 75: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
+	50, // 76: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
+	51, // 77: microgateway.TokenIssuerConfig.group_mapping:type_name -> microgateway.TokenIssuerConfig.GroupMappingEntry
+	38, // 78: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
+	0,  // 79: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
+	1,  // 80: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
+	53, // 81: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
+	2,  // 82: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
+	53, // 83: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
+	52, // 84: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
+	45, // 85: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
+	86, // [86:86] is the sub-list for method output_type
+	86, // [86:86] is the sub-list for method input_type
+	86, // [86:86] is the sub-list for extension type_name
+	86, // [86:86] is the sub-list for extension extendee
+	0,  // [0:86] is the sub-list for field type_name
 }
 
 func init() { file_proto_common_proto_init() }
@@ -5892,7 +6151,7 @@ func file_proto_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_common_proto_rawDesc), len(file_proto_common_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   47,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

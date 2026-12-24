@@ -78,6 +78,9 @@ func startStudio(t *testing.T, db *gorm.DB) *studio {
 	t.Setenv("ALLOW_INTERNAL_NETWORK_ACCESS", "true")
 	coresvc.SetEdgeCredentialHasher(encryptionKey)
 	t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+	// As studio.New does, before anything writes to db: SetEventBus would
+	// otherwise register the callbacks while the control server runs.
+	require.NoError(t, coresvc.WatchEntitlementChanges(db))
 	node, err := cluster.StartNode(db, "studio-1", "e2e")
 	require.NoError(t, err)
 	server, err := studiogrpc.NewControlServer(&studiogrpc.Config{AuthToken: hubAuthToken, MaxConcurrentStreams: 100, NodeID: "studio-1"}, db)
@@ -195,6 +198,7 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "e2e", "e2e")
 	tokenBindings, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(tokenBindings.Close)
 	client.SetTokenBindings(tokenBindings)
 	client.RecordControlContactsIn(db)
 	_, err = client.StartWithLastKnownGood(db)

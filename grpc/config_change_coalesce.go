@@ -23,8 +23,9 @@ type configChangeCoalescer struct {
 	quietFrom time.Time // changes before then join the window's recompute
 	pending   *configChange
 	timer     *time.Timer
-	// recomputes counts onConfigurationChanged runs (tests).
-	recomputes atomic.Int64
+	// recomputes counts onConfigurationChanged runs when they start, and
+	// finished when they end (tests).
+	recomputes, finished atomic.Int64
 }
 
 type configChange struct {

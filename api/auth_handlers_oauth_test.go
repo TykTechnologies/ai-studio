@@ -195,6 +195,8 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 		config:  authConfig,
 		auth:    realAuthService,
 		service: realService,
+
+		cimdKeyReads: newCIMDKeyReads(),
 	}
 
 	// Configure the default behavior for AuthMiddleware() calls during router setup
@@ -228,6 +230,8 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	signIn := router.Group(models.SignInPathPrefix+"/:agentType", apiInstance.resolveSignInClient())
 	signIn.GET("/.well-known/oauth-authorization-server", apiInstance.handleSignInMetadata)
 	signIn.GET("/managed/settings", apiInstance.handleManagedSettings)
+	signIn.GET("/policy", apiInstance.handlePolicyHelper)
+	signIn.GET("/setup", apiInstance.getSignedInAgentSetup)
 	signIn.GET("/codex/config/bundle", apiInstance.handleCodexConfigBundle)
 	signIn.GET("/oauth/authorize", mockAuthSvc.AuthMiddleware(), apiInstance.handleOAuthAuthorize)
 	signIn.POST("/oauth/device_authorization", apiInstance.handleDeviceAuthorization)

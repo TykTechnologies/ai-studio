@@ -29,6 +29,7 @@ import {
   Tooltip as ChartTooltip,
 } from "chart.js";
 import KeyField from "../../components/projects/KeyField";
+import AgentSetup from "../../components/connect/AgentSetup";
 import { CopyableBlock } from "../../components/connect/CopyableCode";
 import CopyableCode from "../../components/connect/CopyableCode";
 import {
@@ -50,6 +51,7 @@ import {
 import { spendVsAllocation } from "./MyProjects";
 import {
   errorText,
+  getAgentSetup,
   getMyProject,
   getMyProjectUsage,
   getProjectKey,
@@ -232,6 +234,8 @@ const ProjectPage = () => {
     load();
   }, [load]);
 
+  const loadAgentSetup = useCallback((providerId) => getAgentSetup(id, providerId), [id]);
+
   const leave = async () => {
     setConfirmLeave(false);
     try {
@@ -324,6 +328,12 @@ const ProjectPage = () => {
       <Section title="Quick start" testId="quick-start">
         <QuickStart assets={mp.assets} />
       </Section>
+
+      {!suspended && !archived && (
+        <Section title="Set up a coding agent" testId="agent-setup">
+          <AgentSetup load={loadAgentSetup} keyName="your project key" />
+        </Section>
+      )}
 
       <Section title="What you can use" testId="project-assets">
         {groupAssets(mp.assets).length === 0 && (

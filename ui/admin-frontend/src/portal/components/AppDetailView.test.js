@@ -18,6 +18,11 @@ jest.mock("../../config", () => ({
   getConfig: () => mockConfig,
 }));
 
+let mockEdition = null;
+jest.mock("../../admin/context/EditionContext", () => ({
+  useEditionOptional: () => mockEdition,
+}));
+
 const pubClient = require("../../admin/utils/pubClient").default;
 
 // The component uses `response.data` directly as the app object, and the
@@ -145,6 +150,59 @@ describe("AppDetailView credential state", () => {
     await waitFor(() => {
       expect(screen.getByTestId("app-status")).toHaveTextContent("Disabled");
     });
+  });
+});
+
+describe("AppDetailView coding agent setup", () => {
+  const community = { isEnterprise: false, loading: false };
+  const show = async (edition, app) => {
+    mockEdition = edition;
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(app);
+      if (url === "/common/apps/1/agent-setup")
+        return Promise.resolve({
+          data: {
+            data: [
+              {
+                agent_type: "claude_code",
+                name: "Claude Code",
+                providers: [],
+                policy: null,
+                files: [{ path: "~/.claude/settings.json", content: "{}" }],
+                key_env: "ANTHROPIC_AUTH_TOKEN",
+                notice: "Not enforced.",
+                warnings: [],
+              },
+            ],
+          },
+        });
+      return Promise.resolve({ data: [] });
+    });
+    renderView();
+    await screen.findByText("Key ID:");
+  };
+
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    mockEdition = null;
+  });
+
+  it("offers it with the App's own key", async () => {
+    await show(community, appFixture(true));
+    expect(await screen.findByTestId("agent-setup-policy")).toHaveTextContent("These are the defaults");
+    expect(screen.getByText(/set to this App's secret.*never in a repository, a \.env file/)).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-setup-needs")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["in the Enterprise Edition", { isEnterprise: true, loading: false }, appFixture(true)],
+    ["before the edition is known", { isEnterprise: false, loading: true }, appFixture(true)],
+    ["while the key waits for approval", community, appFixture(false)],
+    ["for an App that is switched off", community, appFixture(true, [], { is_active: false })],
+  ])("does not offer it %s", async (_, edition, app) => {
+    await show(edition, app);
+    expect(screen.queryByTestId("agent-setup")).not.toBeInTheDocument();
+    expect(pubClient.get).not.toHaveBeenCalledWith("/common/apps/1/agent-setup", expect.anything());
   });
 });
 

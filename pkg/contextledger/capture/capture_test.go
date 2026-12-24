@@ -2,11 +2,13 @@ package capture
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +42,7 @@ func newEdge(t testing.TB, opts Options) *edge {
 		e.entries <- en
 		return !refuse
 	}, opts)
-	e.r.SetKey(testKey(t, 1), 7)
+	e.r.SetKey(testKey(t, 1), 7, nil)
 	t.Cleanup(func() { _ = e.r.Close(context.Background()) })
 	return e
 }
@@ -296,9 +298,9 @@ func TestRecord_Threads(t *testing.T) {
 	assert.Equal(t, contextledger.DeltaFirst, first(func(c *models.LedgerCall) { c.SessionID = "s2" }))
 	assert.Equal(t, contextledger.DeltaFirst, first(func(c *models.LedgerCall) { c.ThreadID = "agent-1" }))
 	assert.Equal(t, contextledger.DeltaAppend, first(func(*models.LedgerCall) {}))
-	e.r.SetKey(testKey(t, 1), 8)
+	e.r.SetKey(testKey(t, 1), 8, nil)
 	assert.Equal(t, contextledger.DeltaAppend, first(func(*models.LedgerCall) {}), "a snapshot brings the same key again")
-	e.r.SetKey(testKey(t, 2), 8)
+	e.r.SetKey(testKey(t, 2), 8, nil)
 	en := e.say("q1", "q2")
 	assert.Equal(t, contextledger.DeltaFirst, en.Call.Delta)
 	assert.EqualValues(t, 2, en.Call.KeyID)
@@ -314,6 +316,8 @@ func TestRecord_NoRows(t *testing.T) {
 		return c
 	}
 	e.nothing(with(func(c *Call) { c.Row.SessionID = "" }))
+	many := newEdge(t, Options{})
+	many.nothing(with(func(c *Call) { c.Request = body(t, say(nil, slices.Repeat([]string{"q"}, contextledger.MaxBlocks)...)) })) // and the answer
 	e.nothing(with(func(c *Call) { c.Request = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Received = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Row.WireFormat = "bedrock" }))
@@ -328,10 +332,10 @@ func TestRecord_NoRows(t *testing.T) {
 	e.nothing(with(func(c *Call) { c.Response = func() ([]contextledger.Block, error) { panic("content") } }))
 	e.nothing(with(func(c *Call) { c.Request = body(t, say(system, strings.Repeat("x", 1000))) }))
 	e.nothing(with(func(c *Call) { c.ResponseBytes = 1000 }))
-	e.r.SetKey(nil, 0)
+	e.r.SetKey(nil, 0, nil)
 	assert.False(t, e.r.On())
 	e.nothing(good())
-	e.r.SetKey(testKey(t, 1), 7)
+	e.r.SetKey(testKey(t, 1), 7, nil)
 
 	// None of them is a parent. Neither is a call whose rows were dropped.
 	e.refuse = true
@@ -446,7 +450,7 @@ func TestRecord_QueueIsBounded(t *testing.T) {
 		recorded++
 		return true
 	}, Options{Workers: 1, QueueBytes: 10_000})
-	r.SetKey(testKey(t, 1), 1)
+	r.SetKey(testKey(t, 1), 1, nil)
 	b := body(t, say(system, strings.Repeat("x", 1000)))
 	start := time.Now()
 	for range 100 {
@@ -467,41 +471,44 @@ func TestRecord_QueueIsBounded(t *testing.T) {
 
 func TestState_Eviction(t *testing.T) {
 	assert.Equal(t, int64(100*8), (&head{messageTokens: make([]int64, 100)}).size()-(&head{}).size())
-	chain := func(n int) []contextledger.Hash { return make([]contextledger.Hash, n) }
+	call := func(n int) *head { return &head{chain: make([]contextledger.Hash, n), messageTokens: make([]int64, n)} }
 	s := newState(10_000)
 	th := func(i int) thread { return thread{app: 1, session: fmt.Sprint(i)} }
 	for i := range 5 {
-		s.add(th(i), &head{chain: chain(50)})
+		s.add(th(i), call(50))
 	}
-	s.add(th(0), &head{chain: chain(50)}) // used again
+	s.add(th(0), call(50)) // used again
 	for i := 5; s.get(th(1)) != nil; i++ {
 		require.Less(t, i, 100)
-		s.add(th(i), &head{chain: chain(50)})
+		s.add(th(i), call(50))
 	}
 	assert.Len(t, s.get(th(0)), 2, "the one used longest ago goes first")
 
 	for range 3 * maxHeads {
-		s.add(th(0), &head{chain: chain(1)})
+		s.add(th(0), call(1))
 	}
 	assert.Len(t, s.get(th(0)), maxHeads)
 
-	s.add(th(0), &head{chain: chain(10_000)})
+	s.add(th(0), call(10_000))
 	assert.Zero(t, s.bytes, "a thread over the limit on its own is not kept")
 	assert.Empty(t, s.threads)
 	assert.Zero(t, s.order.Len())
 }
 
-// By default a busy edge's threads are all remembered. This only counts bytes:
-// the threads share one chain.
+// By default a busy edge's threads are all remembered, each with the longest
+// history of the load test on average.
 func TestState_HoldsABusyEdge(t *testing.T) {
 	r := New(nil, Options{})
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
-	const threads = 6000
-	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1)}
-	for range maxHeads {
+	const threads, blocks = 7000, 480
+	for call := range maxHeads {
+		// This only counts bytes: the threads have one array.
+		n := blocks - maxHeads + call + 1
+		chain, tokens := make([]contextledger.Hash, n), make([]int64, n)
 		for i := range threads {
 			th := thread{app: 1, user: uint(i), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", i), id: "0000000000000a11"}
-			r.shards[maphash.Comparable(r.seed, th)%uint64(len(r.shards))].state.add(th, last)
+			r.shards[maphash.Comparable(r.seed, th)%uint64(len(r.shards))].state.add(th,
+				&head{chain: chain, meta: make([]contextledger.Hash, 1), messageTokens: tokens})
 		}
 	}
 	kept := 0
@@ -512,6 +519,57 @@ func TestState_HoldsABusyEdge(t *testing.T) {
 		}
 	}
 	assert.Equal(t, threads, kept)
+}
+
+// The calls of a thread that go on from each other have their hashes once, and
+// one that branched off keeps its own.
+func TestState_Shares(t *testing.T) {
+	k := testKey(t, 1)
+	call := func(messages string, first int64) *head {
+		h := &head{model: messages}
+		var c contextledger.Hash
+		for i, r := range messages {
+			c = k.Chain(c, k.Fingerprint(contextledger.Block{Body: string(r)}))
+			h.chain, h.messageTokens = append(h.chain, c), append(h.messageTokens, first+int64(i))
+		}
+		h.chain, h.messageTokens = slices.Clip(h.chain), slices.Clip(h.messageTokens)
+		return h
+	}
+	th := thread{app: 1, session: "s"}
+	for name, tt := range map[string]struct {
+		calls []*head
+		own   []string // those with hashes of their own, the last call first
+	}{
+		"one after the other":  {[]*head{call("a", 1), call("ab", 1), call("abc", 1), call("abcd", 1)}, []string{"abcd"}},
+		"more than are kept":   {[]*head{call("a", 1), call("ab", 1), call("abc", 1), call("abcd", 1), call("abcde", 1)}, []string{"abcde"}},
+		"tried again":          {[]*head{call("ab", 1), call("ab", 1)}, []string{"ab"}},
+		"a branch":             {[]*head{call("ab", 1), call("abx", 1), call("abc", 1)}, []string{"abc", "abx"}},
+		"a shorter one later":  {[]*head{call("abc", 1), call("ab", 1)}, []string{"ab", "abc"}},
+		"a compaction":         {[]*head{call("ab", 1), call("abc", 1), call("x", 1)}, []string{"x", "abc"}},
+		"other token counts":   {[]*head{call("ab", 1), call("abc", 2)}, []string{"abc", "ab"}},
+		"nothing but a system": {[]*head{call("", 1), call("a", 1)}, []string{"a", ""}},
+	} {
+		s := newState(1 << 20)
+		for _, h := range tt.calls {
+			s.add(th, h)
+		}
+		var own []string
+		arrays := map[*contextledger.Hash]bool{}
+		for _, h := range s.get(th) {
+			want := call(h.model, 1)
+			assert.Equal(t, want.chain, h.chain, name)
+			assert.Len(t, h.messageTokens, len(h.chain), name)
+			if !h.shares {
+				own = append(own, h.model)
+			}
+			if len(h.chain) > 0 {
+				arrays[&h.chain[0]] = true
+			}
+		}
+		assert.Equal(t, tt.own, own, name)
+		assert.Len(t, arrays, len(slices.DeleteFunc(own, func(m string) bool { return m == "" })), name)
+		assert.Equal(t, s.threads[th].Value.(*remembered).size(), s.bytes, name)
+	}
 }
 
 // A long run with more sessions than fit stays within its limit, in its own
@@ -615,12 +673,48 @@ func session(tb testing.TB, n int) []byte {
 	return body(tb, req)
 }
 
+// The hub's dictionary places what the rules can't, and nothing else.
+func TestRecord_Known(t *testing.T) {
+	e := newEdge(t, Options{})
+	send := func(session string) *Entry {
+		req := say(system, "q")
+		content := req.Messages[0]["content"].([]map[string]any)
+		req.Messages[0]["content"] = append(content, map[string]any{"type": "new_kind", "x": 1}, map[string]any{"type": "new_kind", "x": 2})
+		c := callOf(body(t, req))
+		c.Row.SessionID = session
+		return e.record(c)
+	}
+	got := func(en *Entry) (out []string) {
+		for _, b := range en.Blocks {
+			out = append(out, fmt.Sprintf("%d by %d", b.CategoryID, b.Source))
+		}
+		return out
+	}
+	before := send("a")
+	want := []string{"1 by 1", "20 by 1", "90 by 1", "90 by 1", "61 by 1"} // system prompt, user input, two unknown, answer
+	require.Equal(t, want, got(before))
+
+	known := map[contextledger.Hash]contextledger.CategoryID{}
+	for i, b := range before.Blocks {
+		if i != 3 {
+			known[contextledger.Hash(b.Fingerprint)] = 1000
+		}
+	}
+	e.r.SetKey(testKey(t, 1), 8, known)
+	want[2] = "1000 by 2"
+	after := send("b")
+	assert.Equal(t, want, got(after))
+	assert.EqualValues(t, 8, after.Call.TaxonomyVersionID)
+	e.r.SetKey(testKey(t, 1), 9, nil)
+	assert.Equal(t, got(before), got(send("c")), "another version without it")
+}
+
 // BenchmarkBuild is the CPU time of a call on a worker, after its response.
 func BenchmarkBuild(b *testing.B) {
 	for _, kb := range []int{50, 200, 740, 2000} {
 		b.Run(fmt.Sprintf("%dKB", kb), func(b *testing.B) {
 			c := callOf(session(b, kb<<10))
-			cfg := &config{testKey(b, 1), 1}
+			cfg := &config{key: testKey(b, 1), taxonomy: 1}
 			_, first, err := build(cfg, c, nil)
 			require.NoError(b, err)
 			b.SetBytes(int64(len(c.Request)))
@@ -632,4 +726,18 @@ func BenchmarkBuild(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A compliance event refers to a tool call as its row does.
+func TestToolRef(t *testing.T) {
+	var none *Recorder
+	assert.Empty(t, none.ToolRef("t1"))
+	r := New(func(*Entry) bool { return true }, Options{Workers: 1})
+	defer func() { _ = r.Close(context.Background()) }()
+	assert.Empty(t, r.ToolRef("t1"), "off")
+	key := testKey(t, 1)
+	r.SetKey(key, 1, nil)
+	ref := key.ToolRef("t1")
+	assert.Equal(t, hex.EncodeToString(ref[:]), r.ToolRef("t1"))
+	assert.Empty(t, r.ToolRef(""))
 }

@@ -11,16 +11,18 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// An edge's chat records are proxy traffic, except a guardrail's judge call,
-// which keeps its type so it is charged to the judge LLM alone. Anything
+// An edge's chat records are proxy traffic, except a guardrail's judge call
+// and a classifier's, which keep their type so they are charged to the called
+// LLM alone. Anything
 // else an edge claims is ignored.
 func TestEdgeInteractionType(t *testing.T) {
 	for in, want := range map[string]models.InteractionType{
-		"guardrail_judge": models.GuardrailJudgeInteraction,
-		"":                models.ProxyInteraction,
-		"proxy":           models.ProxyInteraction,
-		"chat":            models.ProxyInteraction,
-		"anything":        models.ProxyInteraction,
+		"guardrail_judge":    models.GuardrailJudgeInteraction,
+		"context_classifier": models.ContextClassifierInteraction,
+		"":                   models.ProxyInteraction,
+		"proxy":              models.ProxyInteraction,
+		"chat":               models.ProxyInteraction,
+		"anything":           models.ProxyInteraction,
 	} {
 		if got := edgeInteractionType(in); got != want {
 			t.Errorf("edgeInteractionType(%q) = %q, want %q", in, got, want)
