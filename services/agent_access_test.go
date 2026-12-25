@@ -9,7 +9,7 @@ import (
 )
 
 // Where an agent is suspended: in Studio as soon as a suspension there
-// stops anything the agent holds, and at the identity provider only when
+// stops anything the agent reaches, and at the identity provider only when
 // that alone governs all of it.
 func TestAgentAccess_SuspendIn(t *testing.T) {
 	jwt := []models.MCPAuthScheme{{Name: "jwt", Type: models.MCPAuthJWT}}
@@ -37,7 +37,19 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		}, AgentSuspendInStudio},
 		"an LLM that is off": {func(a *models.App) {
 			a.MCPServers, a.LLMs = []models.MCPServer{*idp()}, []models.LLM{{Name: "LLM"}}
-		}, AgentSuspendInStudio},
+		}, AgentSuspendInIdP},
+		"an LLM no gateway serves with the agent": {func(a *models.App) {
+			a.Namespace = "eu"
+			a.MCPServers, a.LLMs = []models.MCPServer{*idp()}, []models.LLM{{Name: "LLM", Active: true, Namespace: "us"}}
+		}, AgentSuspendInIdP},
+		"a semantic router whose embedder is gone": {func(a *models.App) {
+			gone := uint(4711)
+			a.MCPServers = []models.MCPServer{*idp()}
+			a.SemanticRouters = []models.SemanticRouter{{Name: "Router", Slug: "router", Active: true, EmbedderID: &gone}}
+		}, AgentSuspendInIdP},
+		"a datasource that is off": {func(a *models.App) {
+			a.MCPServers, a.Datasources = []models.MCPServer{*idp()}, []models.Datasource{{Name: "Docs"}}
+		}, AgentSuspendInIdP},
 		"a tool": {func(a *models.App) {
 			a.MCPServers, a.Tools = []models.MCPServer{*idp()}, []models.Tool{{Name: "Tool", Active: true}}
 		}, AgentSuspendInStudio},
@@ -108,7 +120,7 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn, "no provider to name")
 
 		// Next to one it reaches, whose provider the list names; a server
-		// Studio governs counts gone or not.
+		// Studio governs counts while it is there.
 		require.NoError(t, db.Model(app).Association("MCPServers").Append(server("here", false, jwt...)))
 		got, err = AgentAccessOf(db, app.ID)
 		require.NoError(t, err)
@@ -120,6 +132,11 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		got, err = AgentAccessOf(db, app.ID)
 		require.NoError(t, err)
 		require.Len(t, got.MCPServers, 1)
+		assert.Equal(t, AgentSuspendInIdP, got.SuspendIn)
+		require.NoError(t, db.Model(&models.MCPServer{}).Where("slug = ?", "ours").Update("dashboard_state", models.MCPDashboardActive).Error)
+		got, err = AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.MCPServers, 2)
 		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn)
 	})
 }

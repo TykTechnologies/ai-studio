@@ -151,35 +151,29 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	// MCP servers are served by Tyk Gateways, which have no Studio
 	// namespace: one that is not live there is not reached. Taking one out
 	// of the catalogue (IsActive) does not change the keys that reach it.
+	studioStops := false // a suspension stops the agent at one of them
 	for i := range app.MCPServers {
 		m := &app.MCPServers[i]
 		if m.DashboardState != models.MCPDashboardActive {
 			continue
 		}
-		out.MCPServers = append(out.MCPServers, AgentMCPServer{ID: m.ID, Name: m.Name, Slug: m.Slug, Governance: models.MCPGovernanceMode(m)})
+		governance := models.MCPGovernanceMode(m)
+		out.MCPServers = append(out.MCPServers, AgentMCPServer{ID: m.ID, Name: m.Name, Slug: m.Slug, Governance: governance})
+		// One that takes an identity provider's tokens as well as keys
+		// Studio issues (Brokerable) counts: a suspension switches the
+		// agent's key off.
+		studioStops = studioStops || m.Brokerable || governance.Mode != models.MCPGovernanceIdP
 	}
 	slices.SortFunc(out.Models, func(a, b AgentModelRoute) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.Tools, func(a, b AgentTool) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.Datasources, func(a, b AgentDatasource) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.MCPServers, func(a, b AgentMCPServer) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 
-	// Everything the App holds counts for studio, served at the moment or
-	// not: a suspension also keeps it off what comes back. A chat-only tool
-	// and a plugin resource no App credential opens give the App nothing, so
-	// they don't count. For idp the agent
-	// has to reach a server now, whose provider the list names. A server that takes an
-	// identity provider's tokens as well as keys Studio issues (Brokerable)
-	// counts too: a suspension switches the agent's key off.
+	// Only what is served now counts, as everywhere above: anything but an
+	// MCP server is stopped in Studio, and so is a server Studio issues keys
+	// for.
 	out.SuspendIn = AgentSuspendInStudio
-	held := len(app.LLMs) + len(app.ModelRouters) + len(app.SemanticRouters) + len(app.Datasources) + int(pluginResources)
-	for i := range app.Tools {
-		if app.Tools[i].AppGrantable() {
-			held++
-		}
-	}
-	if held == 0 && len(out.MCPServers) > 0 && !slices.ContainsFunc(app.MCPServers, func(m models.MCPServer) bool {
-		return m.Brokerable || models.MCPGovernanceMode(&m).Mode != models.MCPGovernanceIdP
-	}) {
+	if len(out.MCPServers) > 0 && !studioStops && len(out.Models)+len(out.Tools)+len(out.Datasources)+int(pluginResources) == 0 {
 		out.SuspendIn = AgentSuspendInIdP
 	}
 	return out, nil
