@@ -55,6 +55,8 @@ The tool opens AI Studio in the browser, or shows a code to enter there. The use
 
 The list has only active Apps with an active key. Users without one cannot finish the sign-in.
 
+**The link still works when the user is signed out.** AI Studio shows the login page first. After signing in, with a password or with SSO, the user is back on the approval page and doesn't have to open the link again. An SSO sign-in that takes longer than 30 minutes ends on the home page. Then open the link again.
+
 ## Claude Code
 
 **The host name must resolve to a private address on the developer's machine.** Claude Code refuses to sign in at a public address, and there is no workaround. These work:
