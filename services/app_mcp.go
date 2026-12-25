@@ -256,7 +256,13 @@ func (s *Service) MCPKeyWarnings(ctx context.Context, appID uint, cause bool) []
 		}
 		if err != nil {
 			logger.Warnf("mcp keys of app %d not checked after it was switched off: %v", appID, err)
-			return []string{"AI Studio could not check whether the App's Tyk keys are switched off. Look at them under MCP credentials."}
+			msg := "AI Studio could not check whether the App's Tyk keys are switched off."
+			if cause {
+				msg += " Look at them under MCP credentials."
+			} else {
+				msg += " Ask an administrator to look at them."
+			}
+			return []string{msg}
 		}
 		keys = append(keys, list.Credentials...)
 		if len(list.Credentials) == 0 || int64(len(keys)) >= list.Total {

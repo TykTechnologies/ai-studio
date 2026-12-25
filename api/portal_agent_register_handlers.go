@@ -297,7 +297,7 @@ func portalAgentLeads(c *gin.Context, projectID uint) bool {
 }
 
 // @Summary Suspend one of my agents
-// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.
+// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
@@ -426,5 +426,9 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
 	}
-	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})
+	out := PortalAgentBody{Data: v, SpendTracked: spendTracked}
+	if status != models.AgentStatusActive {
+		out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, false)
+	}
+	c.JSON(http.StatusOK, out)
 }

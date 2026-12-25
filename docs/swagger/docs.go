@@ -4424,7 +4424,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own runs and those that others shared, newest first (Enterprise). The levers have no items here.",
+                "description": "The caller's own runs and those that others shared, newest first (Enterprise). Prices and the items of the levers are empty here.",
                 "produces": [
                     "application/json"
                 ],
@@ -4542,7 +4542,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One of the caller's own runs, or one that is shared (Enterprise).",
+                "description": "One of the caller's own runs, or one that is shared (Enterprise). Its prices are only for callers who may read model prices.",
                 "produces": [
                     "application/json"
                 ],
@@ -10074,7 +10074,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -43521,6 +43521,10 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "agent_status": {
+                            "description": "AgentStatus (active, suspended, revoked) is set for an agent App only.",
+                            "type": "string"
+                        },
                         "budget_period": {
                             "type": "string"
                         },
@@ -50357,6 +50361,13 @@ const docTemplate = `{
                 },
                 "spend_tracked": {
                     "type": "boolean"
+                },
+                "warnings": {
+                    "description": "Warnings, after a suspend, name the agent's Tyk keys that Tyk has not\nconfirmed to be off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -54391,6 +54402,40 @@ const docTemplate = `{
                 }
             }
         },
+        "api.WhatIfPrice": {
+            "type": "object",
+            "properties": {
+                "cache_read_pt": {
+                    "description": "for each token",
+                    "type": "number"
+                },
+                "cache_write_1h_pt": {
+                    "description": "for each token kept for an hour",
+                    "type": "number"
+                },
+                "cache_write_pt": {
+                    "description": "for each token kept for 5 minutes",
+                    "type": "number"
+                },
+                "cpit": {
+                    "description": "for each input token",
+                    "type": "number"
+                },
+                "cpt": {
+                    "description": "for each output token",
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
         "api.WhatIfResultItem": {
             "type": "object",
             "properties": {
@@ -54457,6 +54502,17 @@ const docTemplate = `{
                 },
                 "own": {
                     "description": "Own is true for the caller's own runs, which only they can change.",
+                    "type": "boolean"
+                },
+                "prices": {
+                    "description": "Prices are the model prices the run was calculated with, for callers who may\nread model prices. It is empty when no lever needed one, and until the run is\ndone.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfPrice"
+                    }
+                },
+                "prices_withheld": {
+                    "description": "PricesWithheld says that the run has prices, and that the caller may not read\nmodel prices.",
                     "type": "boolean"
                 },
                 "project_id": {

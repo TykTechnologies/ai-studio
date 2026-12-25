@@ -20,7 +20,7 @@ import SearchInput from "../../admin/components/common/SearchInput";
 import IconBadge from "../../admin/components/common/IconBadge";
 import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton } from "../../admin/styles/sharedStyles";
 import { relativeTime } from "../../admin/components/notifications/notificationPresentation";
-import AppStatusChip, { getAppStatus } from "../components/AppStatusChip";
+import AppStatusChip, { agentStatusOf, getAppStatus } from "../components/AppStatusChip";
 import AssetCard from "../components/catalog/AssetCard";
 import usePortalCatalog from "../hooks/usePortalCatalog";
 import { effectivePeriod, periodUnit } from "../../admin/utils/budgetFormatter";
@@ -222,6 +222,7 @@ const PortalDashboard = () => {
           status={getAppStatus({
             isActive: app.attributes.is_active,
             credentialActive: app.attributes.credential_active ?? app.attributes.credential?.active,
+            agentStatus: agentStatusOf(app.attributes),
           })}
         />
       ),

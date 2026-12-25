@@ -148,6 +148,7 @@ func target(fs *flag.FlagSet, args []string) (cliflags.Target, error) {
 
 func runLogin(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
 	browser := fs.Bool("browser", false, "sign in with a browser on this machine instead of a code")
+	inFile := fs.Bool("in-file", false, "keep the sign-in in a file, not in the system's keychain; programs you run can read it")
 	t, err := target(fs, args)
 	if err != nil {
 		return err
@@ -155,6 +156,7 @@ func runLogin(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 	if t.Studio == "" {
 		return errors.New("--studio is needed to sign in, such as --studio https://studio.example.com")
 	}
+	a.logins.InFile = *inFile
 	signIn := a.logins.LoginDevice
 	if *browser {
 		signIn = a.logins.LoginBrowser

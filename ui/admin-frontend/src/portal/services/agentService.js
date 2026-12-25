@@ -26,7 +26,7 @@ class AgentService {
       return [];
     } catch (error) {
       console.error('Error fetching accessible agents:', error);
-      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to fetch agents');
+      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to fetch managed agents');
     }
   }
 
