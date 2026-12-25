@@ -278,8 +278,8 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
 - exactly one **access policy** whose access rights name the proxy
   (unpartitioned, or carrying the `acl` partition), and
 - any number of **consumption policies** carrying the `rate_limit` and/or
-  `quota` partitions. On Tyk 5.15.1 one MCP request was seen to count as 2
-  against a quota; on 5.17.0 it counts as 1.
+  `quota` partitions. On Tyk 5.15.1 a `tools/call` counts as 3 requests and a
+  `ping` as 2, for rate limits and quotas alike. On 5.17 each counts as 1.
 
 A key minted for an App carries the union of the bundles of every MCP
 server the App uses on that connection. Editing a pinned policy on the
@@ -373,6 +373,12 @@ reads it back to confirm the change.
 A resumed key gets the access it should have now, not what it had before. If
 no access policy is left, or the new one waits for approval, the key stays off
 and comes back by itself once it has access.
+
+**Switch a key on where it was switched off.** A key that AI Studio switched off
+and somebody switches on in the Tyk Dashboard is switched off again at the next
+sync (every 5 minutes by default). Resume the key, App or agent in AI Studio
+instead. A key that was only ever switched off in the Dashboard can be switched
+on there, as long as its App can be used.
 
 **If Tyk is slow or refuses.** When you take access away, the AI Studio keys and
 OAuth tokens of all the Apps concerned are off before AI Studio waits for Tyk.
@@ -1041,6 +1047,10 @@ the `read` action on `analytics`.
   rights, so tools blocked by key access do not appear. Gateway 5.16 records
   them, as errors. Calls refused for a missing or bad key are recorded,
   without an App.
+- Calls that an App's [aggregator](#one-endpoint-for-an-app-s-servers) itself
+  refuses, such as a call to a tool it does not offer, are not in the
+  statistics. The aggregator's own records, also those of calls that succeed,
+  are counted as calls to an unknown API.
 - REST-to-MCP proxies report no upstream latency; use the total.
 - Calls that arrive after their server was deleted are counted as unknown
   APIs and dropped.
