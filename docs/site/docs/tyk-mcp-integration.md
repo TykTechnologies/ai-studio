@@ -681,11 +681,16 @@ then the server's page says *Token validation: not set*.
 `Connection: Authorization` to the proxy, unless it uses
 [token exchange](#upstream-identity). Tyk then checks the token and leaves it
 out of the request to the MCP server. AI Studio sets the header when it
-registers or pushes a proxy, and when a sync adds the token validation to one.
-A sync does not add it to a proxy whose clients are already checked by a
-scheme set up on the Dashboard; push the proxy to add it. The push says when it
-did. If your MCP server needs a credential, give it its own: a static header, or
-basic authentication in the definition's `upstream.authentication`.
+registers or pushes a proxy. On a full-mode connection, a sync also sets it on
+the servers registered or submitted in AI Studio that lack it, up to 50 for
+each connection and sync; the others follow at the next sync. In the same
+write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth 2.1
+calls. It changes nothing else in the definition.
+
+An upstream that relies on the client's token needs a credential of its own: a
+static header, or basic authentication in the definition's
+`upstream.authentication`. After a sync has set the header, administrators get
+a notification that names the servers. Check what their upstreams need.
 
 On such a proxy, AI Studio refuses these header settings, for all calls or for
 a single tool, in the definition, the overrides and the connection's API
@@ -698,10 +703,21 @@ template:
 If a proxy without token validation has such a setting, the sync changes
 nothing and its run says why.
 
-If someone takes the header out on the Dashboard, the next sync notifies the
-administrators. This covers servers registered or submitted in AI Studio, not
-those created on the Dashboard. Push the server's definition from AI Studio to
-put it back.
+A sync leaves a proxy as it is and notifies the administrators with the reason
+if the proxy:
+
+- uses token exchange;
+- takes the client's token from another place than the `Authorization` header;
+- has `Connection` or `Authorization` request headers of its own;
+- has a request header transform that is switched off but has entries;
+- has another sign-in method in use, such as access keys.
+
+Check what the upstream of these servers gets.
+
+To keep sending an upstream the client's token, replace the header on the Tyk
+Dashboard with another `Connection` header, such as `Connection: keep-alive`.
+If you only take the header out, the next sync sets it again. A sync does not
+change proxies created on the Dashboard, unless a submission adopted them.
 
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
