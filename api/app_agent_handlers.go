@@ -191,12 +191,15 @@ func agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
 // AgentStatusResponse is an agent App after a status change.
 type AgentStatusResponse struct {
 	Data AppResponse `json:"data"`
+	// Warnings, after a suspend or revoke, name the agent's Tyk keys that
+	// Tyk has not confirmed to be off.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). 400 for an App that is not an agent.
+// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -227,7 +230,11 @@ func (a *API) setAgentStatus(status string) gin.HandlerFunc {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 			return
 		}
-		c.JSON(http.StatusOK, AgentStatusResponse{Data: serializeApp(app)})
+		out := AgentStatusResponse{Data: serializeApp(app)}
+		if status != models.AgentStatusActive {
+			out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, authz.Can(c, authz.FullAdmin))
+		}
+		c.JSON(http.StatusOK, out)
 	}
 }
 
