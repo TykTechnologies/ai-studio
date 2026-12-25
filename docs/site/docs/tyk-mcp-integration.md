@@ -456,6 +456,13 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   aggregator's limit is at least as strict as each.
   Calls through the aggregator count separately from direct calls, so an App
   can use its allowance once directly and once through the aggregator.
+  On a Dashboard connection, the first time you turn the aggregator on for an
+  App with one server can also start a second count for direct calls.
+  On a Tyk Gateway, the aggregator has a separate quota count for each rate. If
+  a change to an App's servers changes the aggregator's rate, calls through it
+  start a new count; going back to the earlier rate continues the earlier
+  count. If the connection is being synced when the rate changes, the App's key
+  can be without the aggregator until a sync adds it again.
 - **Allowed and blocked tools** of the servers' access policies apply in the
   aggregator as well. So do the limits and tool rules of policies you add to
   the key on the Tyk Dashboard, from the next sync.
