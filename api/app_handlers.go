@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -285,7 +286,7 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 
 	if input.Data.Attributes.MCPServerIDs != nil {
 		var ok bool
-		if app, ok = a.applyAppMCPServers(c, app, *input.Data.Attributes.MCPServerIDs); !ok {
+		if app, ok = a.applyAppMCPServers(c.Request.Context(), c, app, *input.Data.Attributes.MCPServerIDs); !ok {
 			return nil, false
 		}
 	}
@@ -636,9 +637,21 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	}
 	updated = true
 
+	// Both change what the App's Tyk keys may do: Tyk is asked once, last.
+	_ = a.service.SyncMCPGrantsOnce(c.Request.Context(), func(ctx context.Context) error {
+		app, ok = a.applyAppSwitchAndServers(ctx, c, app, input)
+		return nil // answered already
+	})
+	return app, ok
+}
+
+// applyAppSwitchAndServers sets the App's is_active and MCP servers, if input
+// has them, and returns the App reloaded. It writes the error response itself.
+func (a *API) applyAppSwitchAndServers(ctx context.Context, c *gin.Context, app *models.App, input *AppInput) (*models.App, bool) {
+	var err error
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
-		if app, err = a.service.SetAppActive(app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
+		if app, err = a.service.SetAppActiveIn(ctx, app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
 			if writeProjectRefusal(c, err) {
 				return nil, false
 			}
@@ -657,7 +670,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 
 	if input.Data.Attributes.MCPServerIDs != nil {
 		var ok bool
-		if app, ok = a.applyAppMCPServers(c, app, *input.Data.Attributes.MCPServerIDs); !ok {
+		if app, ok = a.applyAppMCPServers(ctx, c, app, *input.Data.Attributes.MCPServerIDs); !ok {
 			return nil, false
 		}
 	}

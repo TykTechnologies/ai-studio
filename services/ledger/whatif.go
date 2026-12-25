@@ -96,6 +96,7 @@ func leverOf(id string, params map[string]any) (lever, error) {
 		}
 		l = b
 	case LeverCompression:
+		err = readParams(params, &struct{}{})
 		l = compression{}
 	default:
 		return nil, fmt.Errorf("%w: no lever %q", ErrInvalidWhatIf, id)

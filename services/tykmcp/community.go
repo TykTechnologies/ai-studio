@@ -201,6 +201,10 @@ func (s *communityService) RevokeCredential(ctx context.Context, actor Actor, id
 	return nil, ErrEnterpriseFeature
 }
 
+func (s *communityService) CloseCredential(ctx context.Context, actor Actor, id string, reason string) (*models.MCPCredentialResponse, error) {
+	return nil, ErrEnterpriseFeature
+}
+
 func (s *communityService) ApplyDrift(ctx context.Context, actor Actor, id string) (*models.MCPCredentialResponse, error) {
 	return nil, ErrEnterpriseFeature
 }

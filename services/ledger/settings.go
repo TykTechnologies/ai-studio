@@ -64,6 +64,9 @@ type Optional struct {
 	// and up to 1 with a classifier.
 	ClassifierLLMID  *uint
 	ClassifierSample *float64
+	// Archive is where raw rows are archived before they expire. An empty
+	// one switches it off, whatever is stored. Its ID is ignored.
+	Archive *models.LedgerArchive
 }
 
 // Save switches the ledger on or off and sets its retention and what more is
@@ -95,6 +98,9 @@ func Save(db *gorm.DB, enabled bool, retentionDays int, more Optional) (before, 
 			set["taxonomy_version_id"] = *more.TaxonomyVersionID
 		}
 		if err := more.classifier(tx, before, set); err != nil {
+			return err
+		}
+		if err := more.archive(before, set); err != nil {
 			return err
 		}
 		if err := tx.Model(&models.LedgerSettings{ID: 1}).Updates(set).Error; err != nil {

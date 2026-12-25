@@ -36,6 +36,9 @@ const (
 	// SecretRefObjectTokenIssuer: issuer URL, JWKS URI and request header
 	// values of a TokenIssuer (token_auth.go holds its hooks).
 	SecretRefObjectTokenIssuer = "token_issuer"
+	// SecretRefObjectLedgerArchive: the keys of the context ledger's archive
+	// (ledger_archive.go holds its hook).
+	SecretRefObjectLedgerArchive = "ledger_archive"
 )
 
 // SecretNameFromReference returns the secret name a $SECRET/<name> reference
@@ -314,7 +317,11 @@ func BackfillSecretReferences(db *gorm.DB) error {
 				return err
 			}
 		}
-		return nil
+
+		if !tx.Migrator().HasTable(&LedgerSettings{}) {
+			return nil
+		}
+		return syncLedgerArchiveSecrets(tx)
 	})
 }
 

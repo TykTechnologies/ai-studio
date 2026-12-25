@@ -742,6 +742,10 @@ type Service interface {
 	SuspendCredential(ctx context.Context, actor Actor, id string, reason string) (*models.MCPCredentialResponse, error)
 	ResumeCredential(ctx context.Context, actor Actor, id string) (*models.MCPCredentialResponse, error)
 	RevokeCredential(ctx context.Context, actor Actor, id string, reason string) (*models.MCPCredentialResponse, error)
+	// CloseCredential marks a credential revoked whose stored key id cannot be
+	// decrypted, without asking Tyk: actor confirms that the key was deleted
+	// there. Any other credential is ErrInvalidState.
+	CloseCredential(ctx context.Context, actor Actor, id string, reason string) (*models.MCPCredentialResponse, error)
 	// ApplyDrift applies a pending widening change.
 	ApplyDrift(ctx context.Context, actor Actor, id string) (*models.MCPCredentialResponse, error)
 	AccessReport(ctx context.Context, f ReportFilter) ([]AccessReportRow, error)

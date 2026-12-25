@@ -35,6 +35,34 @@ type LedgerSettingsInput struct {
 	// ClassifierSample is the share of those blocks it is asked about, above 0
 	// and up to 1. Without it the setting stays as it is.
 	ClassifierSample *float64 `json:"classifier_sample"`
+	// Archive is where the raw rows of a day are archived before they expire. An
+	// empty object switches it off: expired days are then removed without being
+	// archived. Without it the setting stays as it is.
+	Archive *LedgerArchiveInput `json:"archive"`
+}
+
+// LedgerArchiveInput is an S3 bucket, or one of a store with the same API.
+type LedgerArchiveInput struct {
+	Bucket string `json:"bucket"`
+	// Prefix comes before the path of every object.
+	Prefix string `json:"prefix"`
+	// Region is required, also for stores that are not AWS.
+	Region string `json:"region"`
+	// Endpoint is the URL of a store that is not AWS, such as
+	// https://s3.example.com.
+	Endpoint string `json:"endpoint"`
+	// PathStyle puts the bucket in the path and not in the host name.
+	PathStyle bool `json:"path_style"`
+	// AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+}
+
+// LedgerArchive is the archive in effect.
+type LedgerArchive struct {
+	// ID is a part of the path of every object, after the prefix.
+	ID string `json:"id"`
+	LedgerArchiveInput
 }
 
 // LedgerSettings are the context ledger's settings in effect.
@@ -51,6 +79,9 @@ type LedgerSettings struct {
 	ClassifierLLMID uint `json:"classifier_llm_id"`
 	// ClassifierSample is the share of those blocks it is asked about.
 	ClassifierSample float64 `json:"classifier_sample"`
+	// Archive is where raw rows are archived before they expire, null for
+	// nowhere.
+	Archive *LedgerArchive `json:"archive"`
 	// Database is "postgres" or "sqlite".
 	Database string `json:"database"`
 	// UpdatedAt is when they were last saved, null for never.
@@ -68,6 +99,17 @@ func (a *API) writeLedgerSettings(c *gin.Context, s models.LedgerSettings) {
 		TaxonomyVersionID: s.TaxonomyVersionID, ClassifierSample: s.ClassifierSample}
 	if s.ClassifierLLMID != nil {
 		out.ClassifierLLMID = *s.ClassifierLLMID
+	}
+	archive, err := models.ParseLedgerArchive(s.Archive)
+	if err != nil {
+		logger.Errorf("Context ledger settings: %v", err)
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "the stored archive setting cannot be read; save an empty archive to switch it off")
+		return
+	}
+	if archive != nil {
+		out.Archive = &LedgerArchive{ID: archive.ID, LedgerArchiveInput: LedgerArchiveInput{
+			Bucket: archive.Bucket, Prefix: archive.Prefix, Region: archive.Region, Endpoint: archive.Endpoint,
+			PathStyle: archive.PathStyle, AccessKeyID: archive.AccessKeyID, SecretAccessKey: archive.SecretAccessKey}}
 	}
 	if !s.UpdatedAt.IsZero() {
 		at := s.UpdatedAt.UTC()
@@ -143,7 +185,7 @@ func (a *API) getLedgerSettings(c *gin.Context) {
 }
 
 // @Summary Replace the context ledger's settings
-// @Description Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).
+// @Description Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. archive is optional: with one, the raw rows of a day are archived before they expire, and stay in the database for as long as that fails. Full administrators only (Enterprise).
 // @Tags ledger
 // @Accept json
 // @Produce json
@@ -163,8 +205,15 @@ func (a *API) updateLedgerSettings(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays,
-		ledger.Optional{TaxonomyVersionID: in.TaxonomyVersionID, ClassifierLLMID: in.ClassifierLLMID, ClassifierSample: in.ClassifierSample})
+	more := ledger.Optional{TaxonomyVersionID: in.TaxonomyVersionID, ClassifierLLMID: in.ClassifierLLMID, ClassifierSample: in.ClassifierSample}
+	if in.Archive != nil {
+		if !a.requireLedgerArchiveSecrets(c, *in.Archive) {
+			return
+		}
+		more.Archive = &models.LedgerArchive{Bucket: in.Archive.Bucket, Prefix: in.Archive.Prefix, Region: in.Archive.Region, Endpoint: in.Archive.Endpoint,
+			PathStyle: in.Archive.PathStyle, AccessKeyID: in.Archive.AccessKeyID, SecretAccessKey: in.Archive.SecretAccessKey}
+	}
+	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays, more)
 	if err != nil {
 		ledgerSettingsError(c, err)
 		return
@@ -174,4 +223,23 @@ func (a *API) updateLedgerSettings(c *gin.Context) {
 		a.service.SystemEvents.EmitLedgerSettingsChanged(currentUserID(c))
 	}
 	a.writeLedgerSettings(c, after)
+}
+
+// requireLedgerArchiveSecrets refuses (403) secrets that the caller may not use.
+// They are checked again when they go to another store.
+func (a *API) requireLedgerArchiveSecrets(c *gin.Context, in LedgerArchiveInput) bool {
+	keys := func(id, secret string) map[string]string {
+		return map[string]string{"access_key_id": id, "secret_access_key": secret}
+	}
+	old := map[string]string{}
+	s, err := ledger.Settings(a.service.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		ledgerSettingsError(c, err)
+		return false
+	}
+	// One that cannot be read has no keys to compare with.
+	if now, err := models.ParseLedgerArchive(s.Archive); err == nil && now != nil && now.Endpoint == ledger.ArchiveEndpoint(in.Endpoint) {
+		old = keys(now.AccessKeyID, now.SecretAccessKey)
+	}
+	return a.requireSecretRefsIn(c, 0, old, keys(in.AccessKeyID, in.SecretAccessKey))
 }

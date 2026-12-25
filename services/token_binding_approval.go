@@ -79,7 +79,7 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	if !moved {
 		return nil, ErrTokenBindingNotPending
 	}
-	app, err = s.activateApprovedTokenClient(appID, true)
+	app, err = s.activateApprovedTokenClient(context.Background(), appID, true)
 	if err != nil {
 		// The binding first, so the client authenticates nothing, then the
 		// App as it was: activation may have stopped after clearing the flag
@@ -101,7 +101,7 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 
 // activateApprovedTokenClient clears the pending flag and activates the
 // App's key and, when activate is set, the App.
-func (s *Service) activateApprovedTokenClient(appID uint, activate bool) (*models.App, error) {
+func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, activate bool) (*models.App, error) {
 	var active *bool
 	if activate {
 		t := true
@@ -112,7 +112,7 @@ func (s *Service) activateApprovedTokenClient(appID uint, activate bool) (*model
 		return nil, err
 	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
-		if err := s.ActivateAppCredential(appID); err != nil {
+		if err := s.activateAppCredential(ctx, appID, false); err != nil {
 			return nil, err
 		}
 		if app, err = s.GetAppByID(appID); err != nil {
@@ -124,7 +124,7 @@ func (s *Service) activateApprovedTokenClient(appID uint, activate bool) (*model
 
 // approveTokenBindingOnActivation is SetAppActive's: an approver may accept
 // an App awaiting approval by activating it in the Apps UI.
-func (s *Service) approveTokenBindingOnActivation(appID, userID uint) {
+func (s *Service) approveTokenBindingOnActivation(ctx context.Context, appID, userID uint) {
 	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
 	if err != nil {
 		logger.Error(fmt.Sprintf("App %d was activated, but its token binding could not be approved: %v", appID, err))
@@ -134,7 +134,7 @@ func (s *Service) approveTokenBindingOnActivation(appID, userID uint) {
 		return
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
-	if _, err := s.activateApprovedTokenClient(appID, false); err != nil {
+	if _, err := s.activateApprovedTokenClient(ctx, appID, false); err != nil {
 		logger.Error(fmt.Sprintf("App %d was approved by activation, but its key could not be activated: %v", appID, err))
 	}
 	s.emitTokenBindingChanged(appID, userID)

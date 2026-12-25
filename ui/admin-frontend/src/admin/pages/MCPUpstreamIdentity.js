@@ -310,7 +310,7 @@ const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client crede
 /** UpstreamIdentitySummary describes a server's upstream identity (detail page). */
 export const UpstreamIdentitySummary = ({ identity }) => {
   if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
-  if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">The gateway sends no credential to the upstream MCP server.</Typography>;
+  if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">No fixed header or token exchange is set for the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
     return (
       <Typography variant="body2" data-testid="upstream-identity">

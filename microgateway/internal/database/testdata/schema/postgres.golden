@@ -681,7 +681,6 @@ TABLE token_user_links
   column default_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column has_member_app boolean(bool) nullable=NO default=false
   column entitlements text(text) nullable=NO default=''::text
-  column entitlements_set boolean(bool) nullable=NO default=false
   column groups text(text) nullable=NO default=''::text
   column disabled boolean(bool) nullable=NO default=false
 TABLE tool_filters

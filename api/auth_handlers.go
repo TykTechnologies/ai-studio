@@ -1253,25 +1253,48 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 		return
 	}
 
-	finalRedirectURL, _ := url.Parse(pendingRequest.RedirectURI)
+	// The client's list may have changed since the authorization began:
+	// neither a code nor an error goes to a URI that is no longer on it, or
+	// that cannot be checked because the client is gone or unreadable.
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	consentClient, err := oauthClientService.GetClient(pendingRequest.ClientID)
+	if err != nil {
+		log.Printf("Error fetching client %s for consent: %v", pendingRequest.ClientID, err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_client", "error_description": "The client is no longer registered."})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error", "error_description": "Could not retrieve client details."})
+		return
+	}
+	if ok, err := oauthClientService.ValidateRedirectURI(consentClient, pendingRequest.RedirectURI); err != nil || !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is no longer valid for this client"})
+		return
+	}
+
+	finalRedirectURL, err := url.Parse(pendingRequest.RedirectURI)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is not a valid URL"})
+		return
+	}
 	qParams := finalRedirectURL.Query()
+	// Every answer to the client carries its state, a refusal too (RFC 6749
+	// 4.1.2.1): without it the client reports a state mismatch instead of
+	// the reason.
+	if pendingRequest.State != "" {
+		qParams.Set("state", pendingRequest.State)
+	}
+	redirectToClient := func() {
+		finalRedirectURL.RawQuery = qParams.Encode()
+		c.Redirect(http.StatusFound, finalRedirectURL.String())
+	}
+	refuse := func(code, description string) {
+		qParams.Set("error", code)
+		qParams.Set("error_description", description)
+		redirectToClient()
+	}
 
 	if input.Decision == "approved" {
-		consentClient, err := services.NewOAuthClientService(a.config.DB).GetClient(pendingRequest.ClientID)
-		if err != nil {
-			log.Printf("Error fetching client %s for consent: %v", pendingRequest.ClientID, err)
-			qParams.Set("error", "server_error")
-			qParams.Set("error_description", "Could not retrieve client details.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
-			return
-		}
-		// The client's list may have changed since the authorization began: a
-		// code never goes to a URI that is no longer on it.
-		if ok, err := services.NewOAuthClientService(a.config.DB).ValidateRedirectURI(consentClient, pendingRequest.RedirectURI); err != nil || !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is no longer valid for this client"})
-			return
-		}
 		signIn := consentClient.IsSignInClient()
 
 		// A coding agent's sign-in is bound to a project: the one chosen,
@@ -1289,26 +1312,17 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 					log.Printf("Error resolving the sign-in project for req %s: %v", input.AuthRequestID, err)
 					err = errors.New("could not resolve the project")
 				}
-				qParams.Set("error", "invalid_request")
-				qParams.Set("error_description", err.Error())
-				finalRedirectURL.RawQuery = qParams.Encode()
-				c.Redirect(http.StatusFound, finalRedirectURL.String())
+				refuse("invalid_request", err.Error())
 				return
 			}
 		} else if input.ProjectID != nil {
-			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "project_id is only for the sign-in of a coding agent.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse("invalid_request", "project_id is only for the sign-in of a coding agent.")
 			return
 		}
 
 		// Always validate selected app for OAuth flows
 		if input.SelectedAppID == 0 {
-			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "App selection is required for OAuth access.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse("invalid_request", "App selection is required for OAuth access.")
 			return
 		}
 
@@ -1316,40 +1330,29 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 		appModel := &models.App{}
 		if err := appModel.Get(a.config.DB, input.SelectedAppID); err != nil {
 			log.Printf("Error fetching selected app %d for consent: %v", input.SelectedAppID, err)
-			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "Selected app not found.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse("invalid_request", "Selected app not found.")
 			return
 		}
 
 		if !appModel.OwnedBy(currentUser.ID) {
 			log.Printf("User %d trying to use app %d owned by user %d", currentUser.ID, input.SelectedAppID, appModel.UserID)
-			qParams.Set("error", "access_denied")
-			qParams.Set("error_description", "You don't have permission to use this app.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse("access_denied", "You don't have permission to use this app.")
 			return
 		}
 
 		// The token endpoint checks the same App rules when the code is
 		// redeemed: refuse here what it would refuse there.
 		if status, oe := a.checkOAuthGrantApp(&input.SelectedAppID, currentUser.ID, pendingRequest.ClientID); oe != nil {
-			qParams.Set("error", "invalid_request")
+			code := "invalid_request"
 			if status >= http.StatusInternalServerError {
-				qParams.Set("error", "server_error")
+				code = "server_error"
 			}
-			qParams.Set("error_description", oe.ErrorDescription)
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse(code, oe.ErrorDescription)
 			return
 		}
 
 		if len(appModel.Tools) == 0 && !signIn {
-			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "Selected app has no tools.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			refuse("invalid_request", "Selected app has no tools.")
 			return
 		}
 
@@ -1370,21 +1373,15 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 		_, codeValue, codeErr := authCodeService.CreateAuthCode(createArgs)
 		if codeErr != nil {
 			log.Printf("Error creating auth code after consent for req %s: %v", input.AuthRequestID, codeErr)
-			qParams.Set("error", "server_error")
-			qParams.Set("error_description", "Could not generate authorization code after consent.")
-		} else {
-			qParams.Set("code", codeValue)
+			refuse("server_error", "Could not generate authorization code after consent.")
+			return
 		}
-	} else {
-		qParams.Set("error", "access_denied")
-		qParams.Set("error_description", "The resource owner or authorization server denied the request.")
+		qParams.Set("code", codeValue)
+		redirectToClient()
+		return
 	}
 
-	if pendingRequest.State != "" {
-		qParams.Set("state", pendingRequest.State)
-	}
-	finalRedirectURL.RawQuery = qParams.Encode()
-	c.Redirect(http.StatusFound, finalRedirectURL.String())
+	refuse("access_denied", "The resource owner or authorization server denied the request.")
 }
 
 // @Summary OAuth Token Endpoint
