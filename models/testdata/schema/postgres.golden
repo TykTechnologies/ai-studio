@@ -1871,6 +1871,7 @@ TABLE mcp_credentials
   column applied_policy_ids text(text) nullable=YES
   column external_policy_ids text(text) nullable=YES
   column desired_policy_ids text(text) nullable=YES
+  column plans_fingerprint text(text) nullable=YES
   column drift character varying(varchar) nullable=NO len=16 default='none'::character varying
   column drift_detail character varying(varchar) nullable=YES len=1024
   column expires_at timestamp with time zone(timestamptz) nullable=YES

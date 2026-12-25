@@ -298,12 +298,18 @@ func (a *API) updateTykConnection(c *gin.Context) {
 	c.JSON(http.StatusOK, view)
 }
 
+// tykConnectionDeleted names what a deleted connection leaves behind.
+type tykConnectionDeleted struct {
+	PoliciesLeftAtTyk []tykmcp.LeftoverPolicy `json:"policies_left_at_tyk"`
+}
+
 // deleteTykConnection godoc
 // @Summary Delete a Tyk Dashboard connection
-// @Description Refuses while live credentials exist unless force=true, which revokes them first.
+// @Description Refuses while live credentials exist unless force=true, which revokes them first. Answers 200 with the policies AI Studio made at Tyk for its keys' limits when it could not delete all of them there.
 // @Tags TykMCP
 // @Param id path int true "Connection ID"
 // @Param force query bool false "Revoke live credentials first"
+// @Success 200 {object} tykConnectionDeleted
 // @Success 204
 // @Failure 409 {object} models.ErrorResponse
 // @Router /tyk-connections/{id} [delete]
@@ -321,8 +327,13 @@ func (a *API) deleteTykConnection(c *gin.Context) {
 		webhookError(c, http.StatusForbidden, "Forbidden", "revoking live credentials needs the execute permission")
 		return
 	}
-	if err := a.tykMCPService().DeleteConnection(c.Request.Context(), actor, id, force); err != nil {
+	left, err := a.tykMCPService().DeleteConnection(c.Request.Context(), actor, id, force)
+	if err != nil {
 		tykMCPErrorResponse(c, err, "Failed to delete connection")
+		return
+	}
+	if len(left) > 0 {
+		c.JSON(http.StatusOK, tykConnectionDeleted{PoliciesLeftAtTyk: left})
 		return
 	}
 	c.Status(http.StatusNoContent)

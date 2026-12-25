@@ -1596,6 +1596,10 @@ func (a *API) setupRoutes() error {
 	// same permission as registering the proxy.
 	v1.InWorkspace().POST("/mcp-servers/discover-tools", authz.Execute("mcp-servers"), a.discoverMCPServerTools)
 	v1.InWorkspace().POST("/mcp-servers/:id/push", authz.Execute("mcp-servers"), a.onObject(&models.MCPServer{}, authz.Execute("mcp-servers")), a.pushMCPServer)
+	// The proxy change an aggregator needs is a push: every App that uses the
+	// server gets it.
+	v1.InWorkspace().GET("/mcp-servers/:id/prepare-aggregator", authz.Read("mcp-servers"), a.getMCPServerAggregatorPreparation)
+	v1.InWorkspace().POST("/mcp-servers/:id/prepare-aggregator", authz.Execute("mcp-servers"), a.onObject(&models.MCPServer{}, authz.Execute("mcp-servers")), a.prepareMCPServerForAggregators)
 	v1.InWorkspace().GET("/mcp-servers/:id/handoff", authz.Read("mcp-servers"), a.getMCPServerHandoff)
 	v1.InWorkspace().POST("/mcp-servers/:id/link", authz.Execute("mcp-servers"), a.onObject(&models.MCPServer{}, authz.Execute("mcp-servers")), a.linkMCPServer)
 	// Minted Tyk keys: minting, rotating, suspending, revoking and applying

@@ -74,8 +74,14 @@ type MCPCredential struct {
 	AppliedPolicyIDsJSON  string `gorm:"column:applied_policy_ids;type:text" json:"-"`
 	ExternalPolicyIDsJSON string `gorm:"column:external_policy_ids;type:text" json:"-"`
 	DesiredPolicyIDsJSON  string `gorm:"column:desired_policy_ids;type:text" json:"-"`
-	Drift                 string `gorm:"size:16;index;not null;default:none" json:"drift"`
-	DriftDetail           string `gorm:"size:1024" json:"drift_detail,omitempty"`
+	// PlansFingerprint is of the plans on the key when Studio last checked
+	// them (Dashboard connections); empty when it never has.
+	PlansFingerprint *string `gorm:"type:text" json:"-"`
+	// PolicyOrder is every policy on the key, in Tyk's order, as last read
+	// from Tyk or written to it. Not stored; nil when not read.
+	PolicyOrder []string `gorm:"-" json:"-"`
+	Drift       string   `gorm:"size:16;index;not null;default:none" json:"drift"`
+	DriftDetail string   `gorm:"size:1024" json:"drift_detail,omitempty"`
 
 	ExpiresAt *time.Time `json:"expires_at"`
 

@@ -400,6 +400,7 @@ type MCPServerResponse struct {
 	ToolCatalogueIDs []uint                   `json:"tool_catalogue_ids,omitempty"`
 	ToolCatalogues   []MCPServerCatalogueView `json:"tool_catalogues,omitempty"`
 	Bundle           []MCPServerPolicyPinView `json:"bundle,omitempty"`
+	BundleWarnings   []string                 `json:"bundle_warnings,omitempty"` // what an administrator should know about the bundle
 
 	// AllowInternalHost is the server's admin-only "Allow internal host"
 	// switch (w4e); this is the administrator API shape.

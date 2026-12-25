@@ -8953,6 +8953,13 @@ definitions:
       workspace_name:
         type: string
     type: object
+  api.tykConnectionDeleted:
+    properties:
+      policies_left_at_tyk:
+        items:
+          $ref: '#/definitions/tykmcp.LeftoverPolicy'
+        type: array
+    type: object
   api.updateWebhookTargetInput:
     properties:
       description:
@@ -11091,6 +11098,11 @@ definitions:
       bundle:
         items:
           $ref: '#/definitions/models.MCPServerPolicyPinView'
+        type: array
+      bundle_warnings:
+        description: what an administrator should know about the bundle
+        items:
+          type: string
         type: array
       community_submitted:
         type: boolean
@@ -14191,6 +14203,19 @@ definitions:
       token_endpoint:
         type: string
     type: object
+  tykmcp.AggregatorPreparation:
+    properties:
+      needed:
+        description: |-
+          Needed says that an administrator has to prepare the server before an
+          App's MCP aggregator can call it.
+        type: boolean
+      reason:
+        description: |-
+          Reason says why aggregators cannot call the server although there is
+          nothing to prepare.
+        type: string
+    type: object
   tykmcp.AppAggregatorView:
     properties:
       connection_id:
@@ -14567,6 +14592,15 @@ definitions:
         type: integer
       unknown_api_24h:
         type: integer
+    type: object
+  tykmcp.LeftoverPolicy:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      reason:
+        type: string
     type: object
   tykmcp.MintInput:
     properties:
@@ -22748,8 +22782,9 @@ paths:
       - application/json
       description: On creates one MCP endpoint on the connection for the App's servers
         there, or saves it again with the App's current servers; off removes it. The
-        App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator
-        capability).
+        App's key on the connection is updated to match. A server whose proxy has
+        to be changed first is left out, unless the caller may push that server. Needs
+        Tyk 5.17 (the mcp_aggregator capability).
       parameters:
       - description: App ID
         in: path
@@ -31001,6 +31036,69 @@ paths:
           schema:
             $ref: '#/definitions/models.MCPServerResponse'
       summary: Link a pending server to the proxy the platform team created
+      tags:
+      - TykMCP
+  /mcp-servers/{id}/prepare-aggregator:
+    get:
+      description: An App's Tyk MCP aggregator can only call a server whose proxy
+        answers at its listen path. needed says that AI Studio can change the proxy;
+        reason says why it cannot.
+      parameters:
+      - description: Server ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/tykmcp.AggregatorPreparation'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      summary: Whether an MCP server has to be prepared for aggregators
+      tags:
+      - TykMCP
+    post:
+      description: Moves the server's MCP endpoint into its proxy's listen path and
+        upstream URL in Tyk. Clients keep their URL; the listen path without /mcp
+        answers 404 afterwards. This affects every App that uses the server and cannot
+        be undone in AI Studio. The server then joins the aggregators that wait for
+        it. Needs the permission to push the server.
+      parameters:
+      - description: Server ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.MCPServerResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      summary: Prepare an MCP server for aggregators
       tags:
       - TykMCP
   /mcp-servers/{id}/push:
@@ -41562,7 +41660,8 @@ paths:
   /tyk-connections/{id}:
     delete:
       description: Refuses while live credentials exist unless force=true, which revokes
-        them first.
+        them first. Answers 200 with the policies AI Studio made at Tyk for its keys'
+        limits when it could not delete all of them there.
       parameters:
       - description: Connection ID
         in: path
@@ -41574,6 +41673,10 @@ paths:
         name: force
         type: boolean
       responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.tykConnectionDeleted'
         "204":
           description: No Content
         "409":

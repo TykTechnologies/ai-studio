@@ -98,4 +98,18 @@ describe("MCPServerDetail governance", () => {
     await screen.findByText("Server information");
     expect(screen.queryByTestId("governance-help")).not.toBeInTheDocument();
   });
+
+  it("shows what a plan has no effect on", async () => {
+    const warning = "The rate limit of the plan Silver has no effect on this server: its access policy Orders sets its own.";
+    mockGets(server({ bundle_warnings: [warning] }));
+    renderDetail();
+    expect(await screen.findByTestId("bundle-warning")).toHaveTextContent(warning);
+  });
+
+  it("shows no such warning without one", async () => {
+    mockGets(server({}));
+    renderDetail();
+    await screen.findByText("Server information");
+    expect(screen.queryByTestId("bundle-warning")).not.toBeInTheDocument();
+  });
 });
