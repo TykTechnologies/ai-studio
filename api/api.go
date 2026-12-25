@@ -1493,6 +1493,12 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/coding-sessions/:id/insights", authz.Read("analytics"), a.listCodingSessionInsights)
 	v1.GET("/analytics/insights", authz.Read("analytics"), a.listInsights)
 	v1.GET("/analytics/ledger", authz.Read("analytics"), a.getLedgerTotals)
+	// A run changes nothing but the caller's own saved results.
+	v1.GET("/analytics/what-if", authz.Read("analytics"), a.listWhatIfRuns)
+	v1.POST("/analytics/what-if", authz.Read("analytics"), a.createWhatIfRun)
+	v1.GET("/analytics/what-if/:id", authz.Read("analytics"), a.getWhatIfRun)
+	v1.PATCH("/analytics/what-if/:id", authz.Read("analytics"), a.updateWhatIfRun)
+	v1.DELETE("/analytics/what-if/:id", authz.Read("analytics"), a.deleteWhatIfRun)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)
 	v1.GET("/analytics/mcp/servers/:id/summary", authz.Read("analytics"), a.getMCPServerSummary)

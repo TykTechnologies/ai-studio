@@ -280,6 +280,7 @@ func TestCheckWhatIf(t *testing.T) {
 		"limit too low": {{ID: LeverTruncate, Params: map[string]any{"max_tokens": 1}}},
 		"not a number":  {{ID: LeverTruncate, Params: map[string]any{"max_tokens": "many"}}},
 		"unknown param": {{ID: LeverUnusedMCP, Params: map[string]any{"max_tokens": 100}}},
+		"no params":     {{ID: LeverCompression, Params: map[string]any{"level": 1}}},
 	} {
 		assert.ErrorIs(t, CheckWhatIf(theDay(), l), ErrInvalidWhatIf, name)
 	}
