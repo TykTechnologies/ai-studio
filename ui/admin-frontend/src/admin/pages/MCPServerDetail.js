@@ -351,6 +351,10 @@ const MCPServerDetail = () => {
   const [handoff, setHandoff] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteForce, setDeleteForce] = useState(false);
+  // What the server still needs before an App's aggregator can call it.
+  const [preparation, setPreparation] = useState(null);
+  const [prepareOpen, setPrepareOpen] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const { can } = usePermissions();
   const canReadAnalytics = can(P.ANALYTICS_READ);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -404,6 +408,37 @@ const MCPServerDetail = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  const proxyId = server?.tyk_api_id;
+  const proxyHash = server?.definition_hash;
+  useEffect(() => {
+    let current = true;
+    setPreparation(null);
+    if (proxyId) {
+      apiClient
+        .get(`/mcp-servers/${id}/prepare-aggregator`)
+        .then((res) => current && setPreparation(res?.data || null))
+        .catch(() => {}); // the section is left out
+    }
+    return () => {
+      current = false;
+    };
+  }, [id, proxyId, proxyHash]);
+
+  const prepare = async () => {
+    setPrepareOpen(false);
+    setPreparing(true);
+    setError(null);
+    try {
+      const res = await apiClient.post(`/mcp-servers/${server.id}/prepare-aggregator`);
+      setServer(res.data);
+      notify("Prepared for aggregators. Aggregators that wait for this server get it now or at the next sync.");
+    } catch (err) {
+      setError(apiErrorDetail(err, "The server could not be prepared for aggregators"));
+    } finally {
+      setPreparing(false);
+    }
+  };
 
   const savePresentation = async () => {
     setError(null);
@@ -923,6 +958,28 @@ const MCPServerDetail = () => {
           </Typography>
         </Section>
 
+        {(preparation?.needed || preparation?.reason) && (
+          <Section
+            title="Aggregators"
+            description="An App's aggregator is one MCP endpoint for all the App's servers."
+            actions={
+              preparation.needed && (
+                <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId}>
+                  <SecondaryOutlineButton size="small" onClick={() => setPrepareOpen(true)} disabled={preparing || !fullMode} data-testid="prepare-aggregator">
+                    Prepare for aggregators
+                  </SecondaryOutlineButton>
+                </Can>
+              )
+            }
+          >
+            <Typography variant="body2" color="text.secondary" data-testid="aggregator-preparation">
+              {preparation.needed
+                ? "Aggregators cannot call this server yet. An administrator has to prepare it once; until then, Apps' aggregators leave it out."
+                : `Aggregators cannot use this server: ${preparation.reason}`}
+            </Typography>
+          </Section>
+        )}
+
         {fullMode && onDashboard && server.origin !== "gateway" ? (
           <Section title="Definition" description={`Edit the Tyk OAS document and push it to the ${isGatewayConn ? "gateway nodes" : "Dashboard"}.`}>
             <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId} fallback={<Box component="pre" sx={{ ...preStyle, maxHeight: 480 }}>{prettyDefinition}</Box>}>
@@ -962,6 +1019,26 @@ const MCPServerDetail = () => {
         )}
       </ContentBox>
 
+      <ConfirmationDialog
+        open={prepareOpen}
+        data-testid="prepare-dialog"
+        title={`Prepare ${server.name} for aggregators?`}
+        message={
+          <>
+            AI Studio moves /mcp into the listen path and the upstream URL of the proxy in Tyk. This affects every App that uses the server.
+            Clients keep the URL that AI Studio shows, but the listen path without /mcp ({server.listen_path}) answers 404 from then on.
+          </>
+        }
+        confirmText="This cannot be undone in AI Studio."
+        buttonLabel="Prepare"
+        onConfirm={prepare}
+        onCancel={() => setPrepareOpen(false)}
+        iconName="hexagon-exclamation"
+        iconColor="background.buttonCritical"
+        titleColor="text.criticalDefault"
+        backgroundColor="background.surfaceCriticalDefault"
+        borderColor="border.criticalDefaultSubdue"
+      />
       <ConfirmationDialog
         open={deleteOpen}
         data-testid="delete-dialog"
