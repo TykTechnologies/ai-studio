@@ -163,6 +163,8 @@ type memory struct {
 	slow  time.Duration // of Set
 	// locked: items are there, but cannot be read or written.
 	locked bool
+	// unreadable is what Get fails with.
+	unreadable error
 }
 
 func (*memory) Name() string { return "memory" }
@@ -175,6 +177,9 @@ func (m *memory) Get(_ context.Context, k string) (string, error) {
 	}
 	if m.locked {
 		return "", secret.ErrLocked
+	}
+	if m.unreadable != nil {
+		return "", m.unreadable
 	}
 	return v, nil
 }
@@ -811,6 +816,20 @@ func TestLockedKeyring(t *testing.T) {
 	f.clock.add(2 * time.Hour)
 	assert.Equal(t, "mcpat_secret-3", f.token(t))
 	assert.Equal(t, "mcpat_secret-3", f.token(t))
+}
+
+// Tokens that cannot be read cannot be ended in Studio: nothing is deleted.
+func TestLogout_Unreadable(t *testing.T) {
+	f := signedIn(t)
+	f.store.unreadable = errors.New("could not check whether the keyring is locked: secret-tool: exit status 1")
+	_, err := f.Logout(t.Context(), f.target)
+	require.ErrorContains(t, err, "not signed out: could not read the saved token: could not check whether the keyring is locked")
+	assert.Empty(t, f.studio.revoked)
+	f.store.unreadable = nil
+	assert.Equal(t, "mcpat_secret-1", f.token(t))
+	_, err = f.Logout(t.Context(), f.target)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mcprt_secret-1"}, f.studio.revoked)
 }
 
 // A login that the user asked to be in a file does not touch the keyring, and

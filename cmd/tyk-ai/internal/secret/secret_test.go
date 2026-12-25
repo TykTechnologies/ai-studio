@@ -41,7 +41,7 @@ esac
 // for a locked GNOME keyring.
 const fakeSecretTool = `
 case "$1" in
-store) [ ! -e "$D/locked" ] || { echo "secret-tool: Cannot create an item in a locked collection" >&2; exit 1; }; cat > "$D/$6.item";;
+store) [ ! -e "$D/locked" ] || { [ "$LC_ALL$LANGUAGE" = C ] && echo "secret-tool: Cannot create an item in a locked collection" >&2 || echo "secret-tool: Element kann nicht erstellt werden" >&2; exit 1; }; cat > "$D/$6.item";;
 lookup) [ -f "$D/$5.item" ] && [ ! -e "$D/locked" ] || exit 1; cat "$D/$5.item";;
 search) [ -f "$D/$5.item" ] || exit 0; echo "[/1]"; echo "label = "; [ ! -e "$D/locked" ] || echo "secret-tool: Cannot get secret of a locked object" >&2;;
 clear) [ -f "$D/$5.item" ] && [ ! -e "$D/locked" ] || exit 1; rm "$D/$5.item";;
@@ -130,6 +130,8 @@ func TestCommandFailures(t *testing.T) {
 }
 
 func TestSecretTool_Locked(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de:fr")
 	bin, log := fakeTool(t, fakeSecretTool)
 	s := NewSecretTool(bin)
 	require.NoError(t, s.Set(t.Context(), "k", "v"))
@@ -169,6 +171,7 @@ func TestSecretTool_SearchFails(t *testing.T) {
 				require.Error(t, err, call)
 				assert.NotErrorIs(t, err, ErrNotFound, call)
 				assert.NotErrorIs(t, err, ErrLocked, call)
+				assert.ErrorContains(t, err, "whether the keyring is locked", call)
 				assert.NotContains(t, err.Error(), "secret-out", call)
 				assert.NotContains(t, err.Error(), "secret-err", call)
 			}

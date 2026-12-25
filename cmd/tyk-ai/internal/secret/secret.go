@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -66,7 +67,8 @@ func (f File) Set(_ context.Context, key, secret string) error {
 
 func (f File) Delete(_ context.Context, key string) error { return userdir.Remove(f.path(key)) }
 
-// runner runs a command with stdin and returns what it wrote.
+// runner runs a command with stdin and returns what it wrote. The command
+// speaks English whatever the user's language: what it says is matched.
 type runner struct {
 	bin string
 }
@@ -74,6 +76,7 @@ type runner struct {
 func (r runner) run(ctx context.Context, stdin string, args ...string) (stdout, stderr string, err error) {
 	cmd := exec.CommandContext(ctx, r.bin, args...)
 	var out, errOut bytes.Buffer
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &out, &errOut
 	// Do not wait for a grandchild that keeps the output open.
 	cmd.WaitDelay = time.Second
@@ -174,7 +177,7 @@ func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 func (s SecretTool) lists(ctx context.Context, key string) (bool, error) {
 	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
 	if err != nil {
-		return false, s.r.failure(err, "")
+		return false, fmt.Errorf("could not check whether the keyring is locked: %w", s.r.failure(err, ""))
 	}
 	return strings.TrimSpace(out) != "", nil
 }

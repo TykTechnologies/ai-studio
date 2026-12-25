@@ -27,9 +27,9 @@ func call(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, httpx.Timeout)
 }
 
-// locked returns an error when t's current login is in a locked store: a new
+// refuseLocked returns an error when t's current login is in a locked store: a new
 // one could not be kept there either. It does not matter with InFile.
-func (m *Manager) locked(ctx context.Context, t cliflags.Target) error {
+func (m *Manager) refuseLocked(ctx context.Context, t cliflags.Target) error {
 	if m.InFile {
 		return nil
 	}
@@ -50,7 +50,7 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 		ExpiresIn  int    `json:"expires_in"`
 		Interval   int    `json:"interval"`
 	}
-	if err := m.locked(ctx, t); err != nil {
+	if err := m.refuseLocked(ctx, t); err != nil {
 		return err
 	}
 	reqCtx, cancel := call(ctx)
@@ -109,7 +109,7 @@ const callbackPath = "/callback"
 func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
 	defer cancel()
-	if err := m.locked(ctx, t); err != nil {
+	if err := m.refuseLocked(ctx, t); err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

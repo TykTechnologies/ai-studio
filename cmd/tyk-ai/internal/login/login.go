@@ -464,7 +464,8 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 }
 
 // Logout revokes the login in Studio and deletes it here. It deletes it here
-// even when Studio cannot be told, and returns an error then.
+// even when Studio cannot be told, and returns an error then. When the tokens
+// cannot be read, it changes nothing.
 func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Target, error) {
 	ctx, cancel := httpx.WithDeadline(ctx)
 	defer cancel()
@@ -482,15 +483,15 @@ func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Targe
 		return t, err
 	}
 	tok, loadErr := m.load(ctx, rec)
-	if errors.Is(loadErr, secret.ErrLocked) {
-		return t, fmt.Errorf("not signed out: %w. Unlock it and try again", secret.ErrLocked) // nor can it be deleted
-	}
 	var revokeErr error
 	switch {
 	case loadErr == nil:
 		revokeErr = m.revoke(ctx, t, tok)
+	case errors.Is(loadErr, secret.ErrLocked):
+		return t, fmt.Errorf("not signed out: %w. Unlock it and try again", secret.ErrLocked)
 	case !errors.Is(loadErr, ErrNotLoggedIn):
-		revokeErr = loadErr
+		// The record is kept, so that logout can be tried again.
+		return t, fmt.Errorf("not signed out: %w", loadErr)
 	}
 	if err := m.forget(ctx, rec); err != nil {
 		return t, fmt.Errorf("the sign-in could not be deleted here: %w", errors.Join(err, revokeErr))
