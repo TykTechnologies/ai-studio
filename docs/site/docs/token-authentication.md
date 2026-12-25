@@ -171,6 +171,8 @@ In the first and last case the person must be [linked to an AI Studio user](#lin
 
 When an [agent](./agent-identity.md#agents) acts for the person (the token's verified actor is an agent), the request also gets no more than the agent and the user may reach, and the person must be linked to a user, through any of these clients. For a client bound to any other App, that means only what the App, the agent and the user may all use.
 
+**Which App pays.** A request through a bound client counts for that client's App: its usage, rate limits and budget. That is also so when an agent with an App of its own acts through the client. The usage record still names the agent, and a suspended agent is refused. Without an agent, a request through a client bound to an App that is not an agent does not count towards the person's own [budget](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise) or rate limits.
+
 A person linked to a **disabled** user is refused in all three cases, with 403 `subject_not_provisioned`. Enabling the user ends that. Disabling a user also ended their project memberships, so add them to their projects again if they need their own access.
 
 A client whose App is switched off counts as bound: its tokens are refused, and do not fall back to the user's own access.
@@ -331,7 +333,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token` and the identity the token gave it: see [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
-A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
+A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, on a Community Edition Microgateway, or when the Microgateway cannot read the client's App.
 
 ## API
 

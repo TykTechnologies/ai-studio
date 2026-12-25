@@ -168,8 +168,9 @@ On the **Identity budgets** page, an administrator can limit what one signed-in 
 | Request | User's budget | Agent type's budget |
 |---|---|---|
 | A coding agent signed in to AI Studio, through a hub-managed Microgateway | Counts | Counts |
-| A registered agent with its own key, through a hub-managed Microgateway | Does not count: the key names no user | Counts |
-| A token from your identity provider, through a hub-managed Microgateway | Counts if it belongs to an AI Studio user, also when an agent acts for them | Counts if its client or agent is a registered agent |
+| A registered agent acting for itself, with its own key, a token or a SPIFFE ID, through a hub-managed Microgateway | Does not count: it names no user | Counts |
+| A token from your identity provider with which a person uses their own access, or an agent acts for them, through a hub-managed Microgateway | Counts for the AI Studio user it belongs to | Counts if its client or agent is a registered agent |
+| A token from your identity provider through a client bound to an App that is not an agent, with no agent acting | Does not count: it counts for the App only | Does not count |
 | A coding agent with a personal key | Counts for the key's owner | Does not count |
 | A coding agent with a project member's key | Counts for that member | Does not count |
 | A coding agent with the key of another App that is not an agent | Does not count | Does not count |

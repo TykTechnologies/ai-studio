@@ -281,6 +281,7 @@ The policies in this test only set the gateway and the token helper. Permissions
 - Windows 10 and 11, Windows on ARM, WSL, and a machine in a Windows domain
 - on Windows: the settings window for the `PATH`, the warning about unsigned files, and `--in-file`
 - on Linux: another keyring than GNOME Keyring, such as KWallet, and `--in-file` in a real SSH session
+- `tyk-ai setup` with a keychain that cannot keep the sign-in
 - the ADMX template
 - OpenCode on Windows
 - the files for Linux on ARM and for Intel Macs, and the macOS and Windows files from a release
