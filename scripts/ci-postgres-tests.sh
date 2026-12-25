@@ -273,15 +273,17 @@ ent_ready=$([ -z "$build_pid" ] && echo true || echo false)
 # The slowest packages start first, so the job does not end on one of them
 # running alone (CI timings, longest first).
 SLOW=(
-	microgateway/tests/cluster
-	ai-studio-enterprise/v2/features/agenttracing
-	midsommar/v2/pkg/studio
-	ai-studio-enterprise/v2/features/agenttracing/correlate
-	midsommar/v2/services
-	midsommar/v2/pkg/cluster
-	ai-studio-enterprise/v2/features/agenttracing/assembler
-	midsommar/v2/grpc
 	microgateway/internal/services
+	midsommar/v2/services/spendanomaly
+	midsommar/v2/services/ledger
+	midsommar/v2/pkg/studio
+	midsommar/v2/services
+	microgateway/tests/cluster
+	midsommar/v2/grpc
+	ai-studio-enterprise/v2/features/agenttracing/assembler
+	ai-studio-enterprise/v2/features/agenttracing
+	ai-studio-enterprise/v2/features/agenttracing/correlate
+	midsommar/v2/pkg/cluster
 )
 declare -A running=() started=() queued=()
 failed=() queue=()
