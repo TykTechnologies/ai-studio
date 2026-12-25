@@ -566,7 +566,7 @@ func TestToken_UnreachableKeepsTheDeadline(t *testing.T) {
 	defer ln.Close()
 	target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
 	rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
-	require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(-time.Hour)}, false))
+	require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(-time.Hour)}))
 	start := time.Now()
 	_, err = f.Token(within(t, 300*time.Millisecond), target, 0)
 	require.ErrorIs(t, err, ErrUnavailable)
@@ -762,14 +762,27 @@ func TestStoreFallback_LeavesNoTokens(t *testing.T) {
 		assert.NoFileExists(t, file)
 		assert.Equal(t, "mcpat_secret-3", f.token(t))
 	})
-	t.Run("a new login in a file", func(t *testing.T) {
-		f := signedIn(t)
-		f.store.fail = errors.New("the keychain is locked")
-		f.said = nil
-		signIn(t, f.Manager, f.target)
-		assert.Contains(t, strings.Join(f.said, "\n"), "an older token")
-		assert.Equal(t, "mcpat_secret-2", f.token(t))
-	})
+}
+
+// Whatever keeps a new login out of the keychain ends that login: only
+// --in-file puts one in a file. The one before it stays.
+func TestLogin_StoreFails(t *testing.T) {
+	f := signedIn(t)
+	for _, agent := range []string{"claude-code", "codex"} {
+		f.store.fail, f.studio.revoked = errors.New("security did not answer in time; is the keychain locked?"), nil
+		target := cliflags.Target{Agent: agent, Studio: f.target.Studio}
+		err := f.LoginDevice(t.Context(), target)
+		require.ErrorIs(t, err, f.store.fail)
+		assert.Equal(t, `the sign-in could not be saved (security did not answer in time; is the keychain locked?). To keep it in a file, run: tyk-ai login --agent `+agent+` --studio "`+f.target.Studio+`" --in-file`, err.Error())
+		assert.Len(t, f.studio.revoked, 1)
+		assert.NotContains(t, f.studio.revoked, "mcprt_secret-1")
+	}
+	files, err := filepath.Glob(filepath.Join(f.Dir.Logins(), "*.secret"))
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	_, err = f.Token(t.Context(), cliflags.Target{Agent: "codex", Studio: f.target.Studio}, 0)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+	assert.Equal(t, "mcpat_secret-1", f.token(t))
 }
 
 // A locked keyring is said to be locked, never taken for a missing sign-in, and
@@ -887,7 +900,7 @@ func TestToken_CancelledStartsNoPause(t *testing.T) {
 			// The TLS handshake never ends, so nothing is sent.
 			target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
 			rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
-			require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(left)}, false))
+			require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(left)}))
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(200*time.Millisecond, cancel)
 			tok, err := f.Token(ctx, target, 0)

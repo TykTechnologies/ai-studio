@@ -154,39 +154,16 @@ func (SecretTool) Name() string { return "secret-service" }
 func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 	out, errOut, err := s.r.run(ctx, "", "lookup", "service", service, "account", key)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && strings.TrimSpace(errOut) == "" {
-			// Exit 1 and no message: no item, or one in a locked keyring.
-			listed, err := s.lists(ctx, key)
-			switch {
-			case err != nil:
-				return "", err
-			case listed:
-				return "", ErrLocked
-			}
-			return "", ErrNotFound
-		}
-		return "", s.r.failure(err, errOut)
+		return "", s.failure(ctx, key, err, errOut)
 	}
 	return strings.TrimSuffix(out, "\n"), nil
-}
-
-// lists reports whether the store has an item for key, which it also says of
-// one that it cannot read. The output is not used for more, nor in the error:
-// it can hold the secret.
-func (s SecretTool) lists(ctx context.Context, key string) (bool, error) {
-	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
-	if err != nil {
-		return false, fmt.Errorf("could not check whether the keyring is locked: %w", s.r.failure(err, ""))
-	}
-	return strings.TrimSpace(out) != "", nil
 }
 
 func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 	_, errOut, err := s.r.run(ctx, secret, "store", "--label=tyk-ai "+key, "service", service, "account", key)
 	if err != nil {
-		if strings.Contains(errOut, "locked collection") {
-			return ErrLocked
+		if e := s.failure(ctx, key, err, errOut); !errors.Is(e, ErrNotFound) {
+			return e
 		}
 		return s.r.failure(err, errOut)
 	}
@@ -195,17 +172,35 @@ func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 
 func (s SecretTool) Delete(ctx context.Context, key string) error {
 	_, errOut, err := s.r.run(ctx, "", "clear", "service", service, "account", key)
-	if err == nil {
-		return nil
+	if err != nil {
+		if e := s.failure(ctx, key, err, errOut); !errors.Is(e, ErrNotFound) {
+			return e
+		}
 	}
-	if strings.TrimSpace(errOut) != "" {
+	return nil
+}
+
+// failure says why a command for key failed: ErrLocked, ErrNotFound, or what
+// the command said. For a locked keyring secret-tool either says so, or says
+// nothing, as it does when there is no item; its search still lists the item.
+func (s SecretTool) failure(ctx context.Context, key string, err error, errOut string) error {
+	var exit *exec.ExitError
+	switch {
+	case strings.Contains(errOut, "locked"):
+		return ErrLocked
+	case !errors.As(err, &exit) || strings.TrimSpace(errOut) != "":
 		return s.r.failure(err, errOut)
 	}
-	listed, err := s.lists(ctx, key)
-	if err == nil && listed {
+	// The output is not used for more than this, nor in the error: it can
+	// hold the secret.
+	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
+	switch {
+	case err != nil:
+		return fmt.Errorf("could not check whether the keyring is locked: %w", s.r.failure(err, ""))
+	case strings.TrimSpace(out) != "":
 		return ErrLocked
 	}
-	return err
+	return ErrNotFound
 }
 
 // verify reads a secret back: a command may report success for an item it did

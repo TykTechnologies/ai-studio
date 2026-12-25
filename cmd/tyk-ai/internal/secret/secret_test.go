@@ -178,3 +178,18 @@ func TestSecretTool_SearchFails(t *testing.T) {
 		})
 	}
 }
+
+// Other versions may say it where this one says nothing, or in other words.
+func TestSecretTool_SaysLocked(t *testing.T) {
+	bin, _ := fakeTool(t, "cat >/dev/null; echo 'secret-tool: Cannot get secret of a locked object' >&2; exit 1\n")
+	s := NewSecretTool(bin)
+	_, err := s.Get(t.Context(), "k")
+	require.ErrorIs(t, err, ErrLocked)
+	require.ErrorIs(t, s.Set(t.Context(), "k", "v"), ErrLocked)
+	require.ErrorIs(t, s.Delete(t.Context(), "k"), ErrLocked)
+	// A store that fails without a word is a failure, not a missing item.
+	bin, _ = fakeTool(t, "cat >/dev/null; [ \"$1\" = search ] || exit 1\n")
+	err = NewSecretTool(bin).Set(t.Context(), "k", "v")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNotFound)
+}

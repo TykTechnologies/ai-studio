@@ -182,7 +182,8 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	return m.keep(ctx, t, tok)
 }
 
-// keep stores a new login and ends the one it replaces.
+// keep stores a new login and ends the one it replaces. A login that cannot be
+// kept in the system's store is ended: only the user puts it in a file (InFile).
 func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTimeout)
 	defer cancel()
@@ -209,11 +210,18 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 	default:
 		m.Message("Warning: there is no keychain here, so the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
 	}
-	if err := m.save(ctx, &rec, tok, true); err != nil {
+	if err := m.put(ctx, &rec, tok); err != nil {
 		revoke(tok)
-		if errors.Is(err, secret.ErrLocked) {
-			err = storeLocked(t)
+		switch {
+		case errors.Is(err, secret.ErrLocked):
+			return fmt.Errorf("the sign-in could not be saved: %w", storeLocked(t))
+		case rec.Store != secret.FileName:
+			return storeFailed(t, err)
 		}
+		return fmt.Errorf("the sign-in could not be saved: %w", err)
+	}
+	if err := m.saveRecord(rec); err != nil {
+		revoke(tok)
 		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}
 	if old.Store != "" {

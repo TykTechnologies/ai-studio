@@ -157,6 +157,12 @@ func storeLocked(t cliflags.Target) error {
 	return fmt.Errorf("%w. Unlock it, or keep the sign-in in a file: %s --in-file", secret.ErrLocked, t.Command("login"))
 }
 
+// storeFailed is storeLocked for any other reason that a new login could not
+// be kept in the system's store.
+func storeFailed(t cliflags.Target, err error) error {
+	return fmt.Errorf("the sign-in could not be saved (%w). To keep it in a file, run: %s --in-file", err, t.Command("login"))
+}
+
 func loginEnded(t cliflags.Target) error {
 	return fmt.Errorf("%w. Run: %s", ErrLoginEnded, t.Command("login"))
 }
@@ -251,10 +257,8 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 	return tok, nil
 }
 
-// save keeps tok and the record of its login, in the store rec names or, when
-// that fails, in a file, which it says; for a new login not when the store is
-// only locked. It sets rec.Store, and rec.ID if it has none.
-func (m *Manager) save(ctx context.Context, rec *record, tok tokens, newLogin bool) error {
+// put writes tok to the store that rec names. It sets rec.ID if it has none.
+func (m *Manager) put(ctx context.Context, rec *record, tok tokens) error {
 	b, err := json.Marshal(tok)
 	if err != nil {
 		return err
@@ -265,25 +269,27 @@ func (m *Manager) save(ctx context.Context, rec *record, tok tokens, newLogin bo
 	if rec.ID == "" {
 		rec.ID = random()
 	}
-	if rec.Store != secret.FileName {
-		s, err := m.store(*rec)
-		if err == nil {
-			err = s.Set(ctx, rec.key(), string(b))
-		}
-		if err == nil {
-			return m.saveRecord(*rec)
-		}
-		if newLogin && errors.Is(err, secret.ErrLocked) {
-			return err
-		}
-		m.Message("Warning: " + err.Error() + ".")
-	}
-	if err := m.file().Set(ctx, rec.key(), string(b)); err != nil {
+	s, err := m.store(*rec)
+	if err != nil {
 		return err
 	}
-	if rec.Store != secret.FileName {
+	return s.Set(ctx, rec.key(), string(b))
+}
+
+// save keeps the tokens of a refresh and the record of the login, in the store
+// rec names or, when that fails, in a file, which it says: the old tokens are
+// used up. It sets rec.Store.
+func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
+	err := m.put(ctx, rec, tok)
+	if err != nil && rec.Store != secret.FileName {
+		m.Message("Warning: " + err.Error() + ".")
 		rec.Store = secret.FileName
-		m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + filepath.Join(m.Dir.Logins(), rec.key()+".secret"))
+		if err = m.put(ctx, rec, tok); err == nil {
+			m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + filepath.Join(m.Dir.Logins(), rec.key()+".secret"))
+		}
+	}
+	if err != nil {
+		return err
 	}
 	return m.saveRecord(*rec)
 }
@@ -457,7 +463,7 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 	rec.RefreshSent, rec.RetryAfter, rec.Silent = "", time.Time{}, false
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
-	if err := m.save(saveCtx, &rec, next, false); err != nil {
+	if err := m.save(saveCtx, &rec, next); err != nil {
 		m.Message(fmt.Sprintf("Warning: the refreshed sign-in could not be saved (%v). When this token expires, run: %s", err, rec.target().Command("login")))
 	}
 	return next.Access, nil
