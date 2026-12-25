@@ -13,7 +13,7 @@ It is off by default. Turn it on to answer questions such as:
 - **Enterprise Edition**, for AI Studio and for the Microgateways.
 - **Calls through a hub-managed Microgateway** that sends its analytics to AI Studio. Calls through AI Studio's own gateway are not recorded.
 - **Microgateways that know the ledger.** Older ones record nothing until you upgrade them.
-- **`TYK_AI_SECRET_KEY`** on AI Studio and the Microgateway encryption key (`MICROGATEWAY_ENCRYPTION_KEY`). The ledger's own key is stored and sent encrypted with them.
+- **`TYK_AI_SECRET_KEY`** on AI Studio and the Microgateway encryption key: `MICROGATEWAY_ENCRYPTION_KEY` on AI Studio and the same value as `ENCRYPTION_KEY` on the Microgateways. The ledger's own key is stored and sent encrypted with them.
 - **Coding agents that send a session ID.** See [Coding Agents](./coding-agents.md#what-is-recognised). A call without one is not recorded.
 - **PostgreSQL** for anything but a trial. See [AI Studio on SQLite](#ai-studio-on-sqlite).
 
@@ -127,9 +127,9 @@ At 500 calls per developer and day:
 
 **30 days is a real cost.** Choose it only if you need the breakdown of single calls for that long; sessions and days are kept much longer anyway.
 
-- We measured the row sizes in a load test with generated sessions on PostgreSQL 16: 682 bytes per call and 203 per block, indexes included. The 500 calls are an assumption. Check your own number of calls first.
+- We measured the row sizes in a load test with generated sessions on PostgreSQL 16: 682 bytes per call and 203 per block, indexes included. 1.9 KB is a call with 6 blocks. The 500 calls are an assumption. Check your own number of calls first.
 - Turns, sessions and days come on top. We estimate 0.25 GB a day for 10,000 developers and have not measured it.
-- More sessions need more space than more calls in the same sessions: in our test, the first call of a session wrote about 240 blocks, a later one 4 to 6.
+- Short sessions need somewhat more space per call, because the first call writes a row for each tool, the system prompt and the prompt. In our test a first call wrote about 240 blocks, but the generated sessions started with a long history; a new session starts with far fewer.
 
 ### On PostgreSQL
 
@@ -205,8 +205,8 @@ Check in this order:
 1. The ledger is on, and you pushed the configuration afterwards.
 2. The Microgateway is Enterprise, up to date, and its analytics arrive in AI Studio.
 3. The agent sends a session ID: its calls are listed under **Coding agents → Coding sessions**.
-4. AI Studio's log has no `Context ledger: leaving it out of the snapshot`. If it does, the encryption keys are missing, or `TYK_AI_SECRET_KEY` is not the one the ledger's key was stored with.
-5. The Microgateway's log has no line that starts with `Context ledger:`.
+4. AI Studio's log has no `Context ledger: leaving it out of the snapshot`. If it does, usually AI Studio has no `TYK_AI_SECRET_KEY` or `MICROGATEWAY_ENCRYPTION_KEY`, or `TYK_AI_SECRET_KEY` is not the one the ledger's key was stored with.
+5. The Microgateway's log has no line that starts with `Context ledger:`. If it can't decrypt the ledger's key, its `ENCRYPTION_KEY` is not the same value as AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`.
 
 ## See also
 

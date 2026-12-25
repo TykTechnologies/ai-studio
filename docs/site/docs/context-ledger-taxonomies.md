@@ -120,7 +120,7 @@ System prompts and tool definitions are the same in many sessions. AI Studio col
 - **A running Microgateway gets new answers only with its next configuration.** They don't mark it as pending. Until then it asks once and remembers the answer. To hand them out sooner, push the configuration.
 - Each namespace learns its own answers, so a block used in several is asked once per namespace.
 - If the classifier leaves a block in its rule's category, that answer is not shared. Each Microgateway asks once.
-- A new taxonomy version or another classifier starts without answers. If you only change the default model of the same provider, the shared answers stay.
+- A new taxonomy version or another classifier LLM starts without answers, also if the LLM is from the same provider. If you keep the same LLM and only change its default model, the shared answers stay.
 
 ### Where the cost shows up
 

@@ -156,11 +156,12 @@ Taxonomies, the classifier and its limits are in [ContextLedgerTaxonomies.md](Co
 | `aistudio_ledger_calls_total` | `outcome`: `recorded`, `not_covered`, `too_large`, `queue_full`, `sink_full`, `error`, `not_delivered` | Edge |
 | `aistudio_ledger_classifier_blocks_total` | `outcome` | Edge |
 | `aistudio_ledger_classifier_call_duration_seconds` | `outcome` | Edge |
-| `aistudio_ledger_classifier_cost_total` | | Edge |
+| `aistudio_ledger_classifier_cost_total` | `currency` | Edge |
 | `aistudio_ledger_classifier_queue_depth` | | Edge |
 | `aistudio_ledger_rollup_lag_seconds` | | Hub, the leader; 0 on others |
 | `aistudio_ledger_sessions_over_limit_total` | | Hub |
 | `aistudio_ledger_sessions_given_up_total` | | Hub |
+| `aistudio_ledger_rule_failures_total` | `rule`, `reason`: `error`, `slow`, `store` | Hub |
 | `aistudio_partitions_created_total`, `aistudio_partitions_dropped_total` | `table` | Hub, PostgreSQL |
 | `aistudio_partition_failures_total` | `table`, `step`: `inspect`, `create`, `retention`, `pre_drop`, `drop` | Hub, PostgreSQL |
 

@@ -194,7 +194,7 @@ These describe the [context ledger](./context-ledger.md) (Enterprise). The Micro
 | `aistudio_ledger_calls_total` | `outcome` | Coding agent calls handed to the ledger: `recorded`, `not_covered`, `too_large`, `queue_full`, `sink_full` or `error`. `not_delivered` counts recorded calls that were given up before AI Studio had them |
 | `aistudio_ledger_classifier_blocks_total` | `outcome` | Blocks the ledger's classifier model could be asked about, by what became of them |
 | `aistudio_ledger_classifier_call_duration_seconds` | `outcome` | Calls to the classifier model (histogram): `answered`, `timeout` or `error` |
-| `aistudio_ledger_classifier_cost_total` | | Estimated cost of these calls, in units of the currency. `aistudio_llm_cost_total` includes it |
+| `aistudio_ledger_classifier_cost_total` | `currency` | Estimated cost of these calls, in units of the currency. `aistudio_llm_cost_total` includes it |
 | `aistudio_ledger_classifier_queue_depth` | | Calls to the classifier model that wait |
 
 | Metric | Labels | Description |
