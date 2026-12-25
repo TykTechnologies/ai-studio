@@ -127,6 +127,8 @@ Then **start `codex` and follow the sign-in it shows**. With this file, don't us
 
 If Codex also gets its settings from AI Studio (`[config_server]`), `codex login` does sign in to AI Studio. See [Set up Codex](./coding-agent-policies.md#set-up-codex).
 
+`codex login status` says `Not logged in` also after a successful sign-in to AI Studio, so don't use it as a check. This was seen with Codex 0.179.0.
+
 - **Choose a model that the App allows**, with `codex -m <model>` or `model` in Codex's settings. Codex's own default may not be one of them.
 - **Sign in once interactively before you use `codex exec`.** Set up for a code, it stops with `Gateway sign-in required` when there is no valid sign-in. Set up for the browser, it can open one and wait until somebody answers, so don't use that for unattended jobs.
 - **`codex logout` and `/logout` do not end the sign-in**, in AI Studio or on the machine. Codex can still make calls. See [End a sign-in](#end-a-sign-in).
