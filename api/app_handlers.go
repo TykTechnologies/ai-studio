@@ -331,7 +331,7 @@ func (a *API) getApp(c *gin.Context) {
 }
 
 // @Summary Update an app
-// @Description Update an existing app's information
+// @Description Update an existing app's information. Setting is_active true on an app that awaits approval approves it; if that approves a SPIFFE ID, an administrator must do it (403 otherwise, and nothing is saved).
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -340,6 +340,7 @@ func (a *API) getApp(c *gin.Context) {
 // @Success 200 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id} [patch]
@@ -460,6 +461,16 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	if input.Data.Attributes.IsActive != nil {
 		if !a.requirePublishIfChangedIn(c, "apps", stored.WorkspaceID, stored.IsActive, *input.Data.Attributes.IsActive) {
 			return nil, false
+		}
+		// Activating it may approve its SPIFFE ID, which needs an
+		// administrator: refused before anything is saved.
+		if *input.Data.Attributes.IsActive {
+			if err := a.service.CheckAppActivation(stored, currentUserID(c)); err != nil {
+				if !writeSPIFFEApprovalRefusal(c, err) {
+					jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+				}
+				return nil, false
+			}
 		}
 	}
 
@@ -652,7 +663,7 @@ func (a *API) applyAppSwitchAndServers(ctx context.Context, c *gin.Context, app 
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActiveIn(ctx, app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
-			if writeProjectRefusal(c, err) {
+			if writeProjectRefusal(c, err) || writeSPIFFEApprovalRefusal(c, err) {
 				return nil, false
 			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -849,6 +860,7 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.OwnerType = app.OwnerType
 	resp.Attributes.AgentType = app.AgentType
 	resp.Attributes.AgentStatus = app.AgentStatus
+	resp.Attributes.AwaitingPortalApproval = services.IsPortalAgentRegistered(app)
 	resp.Attributes.MinAssurance = app.MinAssurance
 	resp.Attributes.MayAssertSubject = app.MayAssertSubject
 	resp.Attributes.AssertSubjectPattern = app.AssertSubjectPattern
@@ -1127,7 +1139,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param page_size query int false "Page size"
 // @Param search query string false "Search term (searches name, description, and user)"
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
-// @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
+// @Param token_approval query string false "pending: only Apps an approver decides about: a token client or a SPIFFE ID awaiting approval, or an agent registered into a project with a generated key"
 // @Param kind query string false "app, project_member or agent: only Apps of this kind"
 // @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
 // @Param agent_type query string false "Only agent Apps of this agent type"
@@ -1174,10 +1186,7 @@ func (a *API) listApps(c *gin.Context) {
 	switch c.Query("token_approval") {
 	case "":
 	case models.TokenBindingPending:
-		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
-			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
-				Select("app_id").Where("kind = ? AND approval_status = ?", models.AppBindingTokenClient, models.TokenBindingPending))
-		})
+		scopes = append(scopes, models.AppsInTokenApprovals(a.service.DB))
 	default:
 		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")
 		return

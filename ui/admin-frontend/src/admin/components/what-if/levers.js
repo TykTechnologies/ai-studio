@@ -70,3 +70,11 @@ const REASONS = {
   currency: "The cost is in another currency.",
 };
 export const reasonText = (reason) => REASONS[reason] || reason;
+
+/** The data a lever is calculated from, or would need. */
+const LEVELS = {
+  rollup: "the summaries of sessions and days",
+  ledger: "the detailed records of each call",
+  payload: "the recorded content of the requests",
+};
+export const levelText = (level) => LEVELS[level] || level;

@@ -15,7 +15,8 @@ import (
 //
 // It is a contract between the registration, which writes it last, and the
 // Enterprise projects service, which reads it (IsPortalAgentRegistered), not
-// text for display. Only MarkPortalAgentRegistered writes it:
+// text for display. Only MarkPortalAgentRegistered and
+// bindStandalonePortalAgent write it:
 // SetAppGovernanceState, which plugins can call, refuses it, and App edits
 // never write governance flags. It goes when TokenClientPendingApprovalFlag
 // is cleared, in the same write.

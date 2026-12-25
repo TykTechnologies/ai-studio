@@ -11,6 +11,9 @@ jest.mock("../../../admin/utils/pubClient", () => ({
   default: { get: jest.fn(), post: jest.fn() },
 }));
 
+jest.mock("../../../admin/context/EditionContext", () => ({ useIsEnterprise: jest.fn() }));
+
+const { useIsEnterprise } = require("../../../admin/context/EditionContext");
 const pubClient = require("../../../admin/utils/pubClient").default;
 
 // The register route's own rule decides these (api: Lead in force, with or
@@ -42,7 +45,10 @@ const choose = async (label, optionText) => {
 };
 
 describe("RegisterAgentDialog", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useIsEnterprise.mockReturnValue(true);
+  });
 
   it("registers a standalone agent with a key and shows the key once", async () => {
     routes();
@@ -79,12 +85,8 @@ describe("RegisterAgentDialog", () => {
     expect(pubClient.get).not.toHaveBeenCalledWith("/common/projects");
     fireEvent.click(screen.getByRole("option", { name: "Project Apollo" }));
 
-    // A key for a project's agent is not available yet: shown, disabled.
-    expect(screen.getByLabelText("Generate a key")).toBeDisabled();
-    expect(screen.getByText(/Not available yet for a project's agent/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Register" })).toBeDisabled();
-
     fireEvent.click(screen.getByLabelText("Identity provider client"));
+    expect(screen.getByRole("button", { name: "Register" })).toBeDisabled();
     await choose(/^Identity provider/, "Entra");
     type("Tenant ID", "contoso");
     type("Client ID", "client-1");
@@ -101,11 +103,54 @@ describe("RegisterAgentDialog", () => {
     });
   });
 
-  it("shows SPIFFE as not available yet, and no IdP client without an identity provider", async () => {
+  it("registers a project's agent with a key and shows the key once", async () => {
+    routes();
+    pubClient.post.mockResolvedValue({
+      data: { data: agent(9, { name: "apollo-bot" }), key: { key_id: "k2", secret: "pr0ject-key" }, awaiting_approval: true },
+    });
+    renderDialog();
+    type("Name", "apollo-bot");
+    await choose("Owner", "Project Apollo");
+    fireEvent.click(screen.getByRole("button", { name: "Register" }));
+    expect(await screen.findByTestId("register-agent-key")).toHaveTextContent("pr0ject-key");
+    expect(screen.getByTestId("register-agent-awaiting")).toBeInTheDocument();
+    expect(pubClient.post).toHaveBeenCalledWith("/common/agent-identities", {
+      name: "apollo-bot",
+      description: "",
+      agent_type: "",
+      project_id: 42,
+      identity: { kind: "key" },
+    });
+  });
+
+  it("registers an agent with a SPIFFE ID", async () => {
+    routes();
+    pubClient.post.mockResolvedValue({ data: { data: agent(10, { name: "worker" }), awaiting_approval: true } });
+    renderDialog();
+    type("Name", "worker");
+    fireEvent.click(screen.getByRole("radio", { name: "SPIFFE ID" }));
+    expect(screen.getByRole("button", { name: "Register" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: /Workload's SPIFFE ID/ }), {
+      target: { value: " spiffe://example.org/worker " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register" }));
+    expect(await screen.findByTestId("register-agent-awaiting")).toBeInTheDocument();
+    expect(screen.queryByTestId("register-agent-key")).not.toBeInTheDocument();
+    expect(pubClient.post).toHaveBeenCalledWith("/common/agent-identities", {
+      name: "worker",
+      description: "",
+      agent_type: "",
+      identity: { kind: "spiffe", spiffe_id: "spiffe://example.org/worker" },
+    });
+  });
+
+  it("offers no SPIFFE ID in the Community Edition, and no IdP client without an identity provider", async () => {
+    useIsEnterprise.mockReturnValue(false);
     routes({ issuers: [], projects: [] });
     renderDialog();
     await waitFor(() => expect(pubClient.get).toHaveBeenCalledWith("/common/agent-identity-issuers"));
     expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
+    expect(screen.getByText("Available in the Enterprise Edition.")).toBeInTheDocument();
     expect(await screen.findByLabelText("Identity provider client")).toBeDisabled();
     expect(screen.getByText("No identity provider is set up for agents.")).toBeInTheDocument();
     expect(screen.queryByTestId("register-agent-project")).not.toBeInTheDocument();
@@ -114,12 +159,12 @@ describe("RegisterAgentDialog", () => {
   it("shows why a registration was refused", async () => {
     routes();
     pubClient.post.mockRejectedValue({
-      response: { status: 409, data: { errors: [{ detail: "this identity provider client is already bound to an App" }] } },
+      response: { status: 409, data: { errors: [{ detail: "this identity is already bound to an App" }] } },
     });
     renderDialog();
     type("Name", "x");
     fireEvent.click(screen.getByRole("button", { name: "Register" }));
-    expect(await screen.findByText("this identity provider client is already bound to an App")).toBeInTheDocument();
+    expect(await screen.findByText("this identity is already bound to an App")).toBeInTheDocument();
     expect(screen.queryByTestId("register-agent-key")).not.toBeInTheDocument();
   });
 });

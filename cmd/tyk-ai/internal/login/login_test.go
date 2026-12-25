@@ -161,6 +161,10 @@ type memory struct {
 	items map[string]string
 	fail  error
 	slow  time.Duration // of Set
+	// locked: items are there, but cannot be read or written.
+	locked bool
+	// unreadable is what Get fails with.
+	unreadable error
 }
 
 func (*memory) Name() string { return "memory" }
@@ -170,6 +174,12 @@ func (m *memory) Get(_ context.Context, k string) (string, error) {
 	v, ok := m.items[k]
 	if !ok {
 		return "", secret.ErrNotFound
+	}
+	if m.locked {
+		return "", secret.ErrLocked
+	}
+	if m.unreadable != nil {
+		return "", m.unreadable
 	}
 	return v, nil
 }
@@ -181,6 +191,9 @@ func (m *memory) Set(ctx context.Context, k, v string) error {
 		return ctx.Err()
 	case <-time.After(m.slow):
 	}
+	if m.locked {
+		return secret.ErrLocked
+	}
 	if m.fail != nil {
 		return m.fail
 	}
@@ -190,6 +203,9 @@ func (m *memory) Set(ctx context.Context, k, v string) error {
 func (m *memory) Delete(_ context.Context, k string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.items[k]; ok && m.locked {
+		return secret.ErrLocked
+	}
 	if m.fail != nil {
 		return m.fail
 	}
@@ -746,14 +762,116 @@ func TestStoreFallback_LeavesNoTokens(t *testing.T) {
 		assert.NoFileExists(t, file)
 		assert.Equal(t, "mcpat_secret-3", f.token(t))
 	})
-	t.Run("a new login in a file", func(t *testing.T) {
-		f := signedIn(t)
-		f.store.fail = errors.New("the keychain is locked")
-		f.said = nil
-		signIn(t, f.Manager, f.target)
-		assert.Contains(t, strings.Join(f.said, "\n"), "an older token")
-		assert.Equal(t, "mcpat_secret-2", f.token(t))
+}
+
+// Whatever keeps a new login out of the keychain ends that login: only
+// --in-file puts one in a file. The one before it stays.
+func TestLogin_StoreFails(t *testing.T) {
+	f := signedIn(t)
+	for _, agent := range []string{"claude-code", "codex"} {
+		f.store.fail, f.studio.revoked = errors.New("security did not answer in time; is the keychain locked?"), nil
+		target := cliflags.Target{Agent: agent, Studio: f.target.Studio}
+		err := f.LoginDevice(t.Context(), target)
+		require.ErrorIs(t, err, f.store.fail)
+		assert.Equal(t, `the sign-in could not be saved (security did not answer in time; is the keychain locked?). To keep it in a file, run: tyk-ai login --agent `+agent+` --studio "`+f.target.Studio+`" --in-file`, err.Error())
+		assert.Len(t, f.studio.revoked, 1)
+		assert.NotContains(t, f.studio.revoked, "mcprt_secret-1")
+	}
+	files, err := filepath.Glob(filepath.Join(f.Dir.Logins(), "*.secret"))
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	_, err = f.Token(t.Context(), cliflags.Target{Agent: "codex", Studio: f.target.Studio}, 0)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+	assert.Equal(t, "mcpat_secret-1", f.token(t))
+}
+
+// A locked keyring is said to be locked, never taken for a missing sign-in, and
+// no new sign-in goes to a file because of it.
+func TestLockedKeyring(t *testing.T) {
+	f := signedIn(t)
+	f.store.locked, f.said = true, nil
+	_, err := f.Token(t.Context(), f.target, 0)
+	require.ErrorIs(t, err, secret.ErrLocked)
+	assert.NotErrorIs(t, err, ErrNotLoggedIn)
+	assert.Equal(t, `the keyring is locked. Unlock it, or keep the sign-in in a file: tyk-ai login --agent claude-code --studio "`+f.target.Studio+`" --in-file`, err.Error())
+	_, err = f.Logout(t.Context(), f.target)
+	require.ErrorIs(t, err, secret.ErrLocked)
+	assert.ErrorContains(t, err, "not signed out")
+	// With a sign-in in it, a new one does not even start.
+	f.OpenBrowser = func(string) error { t.Error("the browser opened"); return nil }
+	require.ErrorIs(t, f.LoginDevice(t.Context(), f.target), secret.ErrLocked)
+	require.ErrorIs(t, f.LoginBrowser(t.Context(), f.target), secret.ErrLocked)
+	assert.Zero(t, f.studio.grants("/x/claude-code/oauth/device_authorization"))
+	assert.Empty(t, f.said)
+
+	// The first one for an agent: it is ended in Studio, and kept nowhere.
+	codex := cliflags.Target{Agent: "codex", Studio: f.target.Studio}
+	err = f.LoginDevice(t.Context(), codex)
+	require.ErrorIs(t, err, secret.ErrLocked)
+	assert.ErrorContains(t, err, "--in-file")
+	assert.Equal(t, []string{"mcprt_secret-2"}, f.studio.revoked)
+	files, err := filepath.Glob(filepath.Join(f.Dir.Logins(), "*.secret"))
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	f.store.locked = false
+	_, err = f.Token(t.Context(), codex, 0)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+	assert.Equal(t, "mcpat_secret-1", f.token(t), "the sign-in was still there")
+
+	// Locked while a refresh was in flight: the new tokens go to a file, as
+	// the old ones are used up.
+	f.studio.setAfter(func(http.ResponseWriter) bool {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		f.store.locked = true
+		return false
 	})
+	f.clock.add(2 * time.Hour)
+	assert.Equal(t, "mcpat_secret-3", f.token(t))
+	assert.Equal(t, "mcpat_secret-3", f.token(t))
+}
+
+// Tokens that cannot be read cannot be ended in Studio: nothing is deleted.
+func TestLogout_Unreadable(t *testing.T) {
+	f := signedIn(t)
+	f.store.unreadable = errors.New("could not check whether the keyring is locked: secret-tool: exit status 1")
+	_, err := f.Logout(t.Context(), f.target)
+	require.ErrorContains(t, err, "not signed out: could not read the saved token: could not check whether the keyring is locked")
+	assert.Empty(t, f.studio.revoked)
+	f.store.unreadable = nil
+	assert.Equal(t, "mcpat_secret-1", f.token(t))
+	_, err = f.Logout(t.Context(), f.target)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mcprt_secret-1"}, f.studio.revoked)
+}
+
+// A login that the user asked to be in a file does not touch the keyring, and
+// no later command needs to be told.
+func TestLogin_InFile(t *testing.T) {
+	f := signedIn(t)
+	file := filepath.Join(f.Dir.Logins(), userdir.Key(f.target.Agent, f.target.Studio)+".secret")
+	f.store.locked, f.said, f.InFile = true, nil, true
+	require.NoError(t, f.LoginDevice(t.Context(), f.target))
+	f.InFile = false
+	said := strings.Join(f.said, "\n")
+	assert.Contains(t, said, "programs you run can read")
+	assert.Contains(t, said, "an older token of this sign-in may still be in the memory store: the keyring is locked")
+	assert.FileExists(t, file)
+	assert.Equal(t, "mcpat_secret-2", f.token(t))
+	f.clock.add(2 * time.Hour)
+	assert.Equal(t, "mcpat_secret-3", f.token(t), "refreshed in the file")
+	_, err := f.Logout(t.Context(), f.target)
+	require.NoError(t, err)
+	assert.NoFileExists(t, file)
+	assert.Equal(t, []string{"mcprt_secret-3"}, f.studio.revoked)
+
+	// With the keyring open, the login it replaces is ended and removed.
+	f = signedIn(t)
+	f.InFile = true
+	signIn(t, f.Manager, f.target)
+	assert.Empty(t, f.store.items)
+	assert.Equal(t, []string{"mcprt_secret-1"}, f.studio.revoked)
+	assert.Equal(t, "mcpat_secret-2", f.token(t))
 }
 
 // Saving has its own time: the caller's is up when the answer comes.

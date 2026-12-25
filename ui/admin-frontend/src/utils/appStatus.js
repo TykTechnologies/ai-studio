@@ -86,4 +86,5 @@ export const getAppStatusFromApp = (app) =>
   getAppStatus({
     isActive: app?.attributes?.is_active,
     credentialActive: app?.attributes?.credential?.active,
+    agentStatus: agentStatusOf(app?.attributes),
   });

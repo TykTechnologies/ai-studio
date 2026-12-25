@@ -100,6 +100,9 @@ type PortalAgentsBody struct {
 type PortalAgentBody struct {
 	Data         PortalAgent `json:"data"`
 	SpendTracked bool        `json:"spend_tracked"`
+	// Warnings, after a suspend, name the agent's Tyk keys that Tyk has not
+	// confirmed to be off.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 const (

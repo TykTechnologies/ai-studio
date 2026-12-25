@@ -538,6 +538,10 @@ definitions:
     properties:
       attributes:
         properties:
+          agent_status:
+            description: AgentStatus (active, suspended, revoked) is set for an agent
+              App only.
+            type: string
           budget_period:
             type: string
           budget_source:
@@ -905,6 +909,12 @@ definitions:
             type: string
           assert_subject_pattern:
             type: string
+          awaiting_portal_approval:
+            description: |-
+              AwaitingPortalApproval: an agent registered in the portal with a
+              SPIFFE ID, or in a project with a generated key, awaits an
+              approver. It is approved and rejected as a token client is.
+            type: boolean
           budget_code:
             type: string
           budget_period:
@@ -5634,6 +5644,13 @@ definitions:
         $ref: '#/definitions/api.PortalAgent'
       spend_tracked:
         type: boolean
+      warnings:
+        description: |-
+          Warnings, after a suspend, name the agent's Tyk keys that Tyk has not
+          confirmed to be off.
+        items:
+          type: string
+        type: array
     type: object
   api.PortalAgentIssuer:
     properties:
@@ -8639,6 +8656,30 @@ definitions:
           is gone.
         type: integer
     type: object
+  api.WhatIfPrice:
+    properties:
+      cache_read_pt:
+        description: for each token
+        type: number
+      cache_write_1h_pt:
+        description: for each token kept for an hour
+        type: number
+      cache_write_pt:
+        description: for each token kept for 5 minutes
+        type: number
+      cpit:
+        description: for each input token
+        type: number
+      cpt:
+        description: for each output token
+        type: number
+      currency:
+        type: string
+      model_name:
+        type: string
+      vendor:
+        type: string
+    type: object
   api.WhatIfResultItem:
     properties:
       blocks:
@@ -8682,6 +8723,19 @@ definitions:
         type: string
       own:
         description: Own is true for the caller's own runs, which only they can change.
+        type: boolean
+      prices:
+        description: |-
+          Prices are the model prices the run was calculated with, for callers who may
+          read model prices. It is empty when no lever needed one, and until the run is
+          done.
+        items:
+          $ref: '#/definitions/api.WhatIfPrice'
+        type: array
+      prices_withheld:
+        description: |-
+          PricesWithheld says that the run has prices, and that the caller may not read
+          model prices.
         type: boolean
       project_id:
         type: integer
@@ -18331,7 +18385,7 @@ paths:
   /analytics/what-if:
     get:
       description: The caller's own runs and those that others shared, newest first
-        (Enterprise). The levers have no items here.
+        (Enterprise). Prices and the items of the levers are empty here.
       parameters:
       - description: Page number (default 1)
         in: query
@@ -18449,6 +18503,7 @@ paths:
       - Analytics
     get:
       description: One of the caller's own runs, or one that is shared (Enterprise).
+        Its prices are only for callers who may read model prices.
       parameters:
       - description: Run ID
         in: path
@@ -18585,7 +18640,9 @@ paths:
         in: query
         name: external_id
         type: string
-      - description: 'pending: only Apps whose token client awaits approval (TAS-51)'
+      - description: 'pending: only Apps an approver decides about: a token client
+          or a SPIFFE ID awaiting approval, or an agent registered into a project
+          with a generated key'
         in: query
         name: token_approval
         type: string
@@ -18750,7 +18807,9 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing app's information
+      description: Update an existing app's information. Setting is_active true on
+        an app that awaits approval approves it; if that approves a SPIFFE ID, an
+        administrator must do it (403 otherwise, and nothing is saved).
       parameters:
       - description: App ID
         in: path
@@ -18778,6 +18837,10 @@ paths:
           description: min_assurance is Enterprise
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: 'min_assurance: Microgateways that would receive the App cannot
             enforce it'
@@ -18795,7 +18858,9 @@ paths:
   /apps/{id}/activate:
     post:
       description: Sets the app active so its credential is accepted by the gateway.
-        Requires apps:publish.
+        An app that awaits approval is approved by it; if that approves a SPIFFE ID,
+        an administrator must do it (403 otherwise, and nothing changes). Requires
+        apps:publish.
       parameters:
       - description: App ID
         in: path
@@ -19811,11 +19876,13 @@ paths:
   /apps/{id}/token-binding/approve:
     post:
       description: 'Accepts an App auto-provisioned for a token client while approval
-        was required: the App and its key are activated and the binding approved,
-        so the client authenticates within the binding push. Activating the App also
-        approves it. 409 when the App is not awaiting approval, or is an agent that
-        was suspended or revoked meanwhile. Needs the publish permission on apps,
-        as activating an App does. Enterprise.'
+        was required, or an agent registered in the portal: the App and its key are
+        activated and its token client or SPIFFE ID approved, so it authenticates
+        within the binding push. data is that binding, null for an agent with a generated
+        key only. Activating the App also approves it. 409 when the App is not awaiting
+        approval, or is an agent that was suspended or revoked meanwhile. Needs the
+        publish permission on apps, as activating an App does, and an administrator
+        to approve a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -19829,6 +19896,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.AppTokenBinding'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -19845,7 +19916,8 @@ paths:
   /apps/{id}/token-binding/reject:
     post:
       description: 'Refuses an App auto-provisioned for a token client while approval
-        was required: the App is deleted. 409 when the App is not awaiting approval.
+        was required, or an agent registered in the portal: the App is deleted, or
+        for a project''s agent revoked. 409 when the App is not awaiting approval.
         Needs the delete permission on apps, as deleting an App does. Enterprise.'
       parameters:
       - description: App ID
@@ -19982,8 +20054,9 @@ paths:
       consumes:
       - application/json
       description: Apply one action to up to 100 apps. Each id is processed independently;
-        the response lists every id with ok or an error. Requires apps:publish for
-        activate/deactivate and apps:delete for delete.
+        the response lists every id with ok or an error. Activating an app whose SPIFFE
+        ID awaits approval needs an administrator. Requires apps:publish for activate/deactivate
+        and apps:delete for delete.
       parameters:
       - description: Action and ids
         in: body
@@ -21986,15 +22059,15 @@ paths:
         an agent member of a project the caller leads (project_id; a Project Lead
         in force, else 403). Its identity is a generated key (identity.kind key: the
         key is in this response once and never returned again) or, in Enterprise,
-        an identity provider client (idp_client: issuer_id, tenant_id, client_id;
-        409 when the client is bound to any App). min_assurance needs Enterprise token
-        authentication (402), and is 409, listing them in edges, while a connected
-        Microgateway cannot enforce it. The agent serves nothing until an administrator
-        approves it: a key agent''s key is switched on, an identity provider client
-        is approved in the token approvals. Not available yet (400): a SPIFFE ID,
-        and a key for a project''s agent. A standalone agent has no LLMs, tools or
-        datasources until an administrator grants them; a project''s agent has the
-        project''s.'
+        an identity provider client (idp_client: issuer_id, tenant_id, client_id)
+        or a workload''s SPIFFE ID (spiffe: spiffe_id); 409 when the client or SPIFFE
+        ID is bound to any App. min_assurance needs Enterprise token authentication
+        (402), and is 409, listing them in edges, while a connected Microgateway cannot
+        enforce it. The agent serves nothing until an administrator approves it: the
+        key of a standalone agent registered with one is switched on, every other
+        agent is approved in the token approvals. A standalone agent has no LLMs,
+        tools or datasources until an administrator grants them; a project''s agent
+        has the project''s.'
       parameters:
       - description: Agent
         in: body
@@ -22126,7 +22199,8 @@ paths:
     post:
       description: 'Suspends an agent the caller owns, or one in a project the caller
         leads: its status becomes suspended and its key stops working. An agent member
-        is suspended through its membership. 403 for an agent the caller only sees;
+        is suspended through its membership. warnings names the agent''s Tyk keys
+        that Tyk has not confirmed to be off. 403 for an agent the caller only sees;
         404 for one they do not; 409 for a revoked agent, and for an agent member
         awaiting approval.'
       parameters:
@@ -35496,10 +35570,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: status suspends (the agent's status becomes suspended and its key
-        stops working) or reactivates an agent member; allocation sets its own allocation
-        and use_default drops it. A member's allocation needs a Project Lead or projects
-        write. Enterprise.
+      description: 'status suspends (the agent''s status becomes suspended and its
+        key stops working) or reactivates an agent member; allocation sets its own
+        allocation and use_default drops it. A member''s allocation needs a Project
+        Lead or projects write. Setting an agent that awaits approval active approves
+        it: this needs the publish permission on apps, and an administrator to approve
+        a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: Project ID
         in: path

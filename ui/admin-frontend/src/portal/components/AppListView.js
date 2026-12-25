@@ -28,7 +28,7 @@ import {
 import DeleteIcon from "@mui/icons-material/Delete";
 import AddIcon from "@mui/icons-material/Add";
 import pubClient from "../../admin/utils/pubClient";
-import AppStatusChip, { getAppStatus } from "./AppStatusChip";
+import AppStatusChip, { agentStatusOf, getAppStatus } from "./AppStatusChip";
 import { listAll } from "../../admin/utils/listAll";
 
 const AppListView = () => {
@@ -95,6 +95,7 @@ const AppListView = () => {
     getAppStatus({
       isActive: app.attributes.is_active,
       credentialActive: credentialActiveById[app.id],
+      agentStatus: agentStatusOf(app.attributes),
     });
 
   const handleRowClick = (appId) => {
