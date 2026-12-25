@@ -308,8 +308,9 @@ key** on the App page, one per connection. Minting:
    and an `mcp-remote` snippet, in a response sent with
    `Cache-Control: no-store`.
 
-An App has at most one live key per connection. An agent is an App, so it has
-its own key, never its owner's. The alias is `app:<app id>` after the prefix in
+An App has at most one live key per connection. Only during a rotation does the
+old key still exist next to the new one, until AI Studio revokes it. An agent is
+an App, so it has its own key, never its owner's. The alias is `app:<app id>` after the prefix in
 the connection's key defaults, and that is how the key appears in Tyk's
 analytics.
 

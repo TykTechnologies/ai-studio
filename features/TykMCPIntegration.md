@@ -216,7 +216,7 @@ The GORM relation on `models.App` is `MCPServers []MCPServer gorm:"many2many:app
 | Column | Notes |
 |---|---|
 | `id` (UUID string PK) | |
-| `app_id`, `connection_id` | partial unique index where `status IN (minting, active, suspended)` — one live key per App per connection |
+| `app_id`, `connection_id`, `purpose` | partial unique index where `status` is not `revoked`, `failed` or `rotating_out`: one live key per App and connection, apart from the old key during a rotation. `purpose` is always `app`; `chat` is reserved |
 | `status` | `minting \| active \| suspended \| rotating_out \| revoked \| failed` |
 | `tyk_key_hash` | stable identifier; plaintext never stored |
 | `tyk_key_plain_token` (`json:"-"`, encrypted) | only when the Dashboard runs unhashed keys (`key_id` equals the plaintext); needed for update/delete |
