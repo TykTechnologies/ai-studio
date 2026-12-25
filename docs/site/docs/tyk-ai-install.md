@@ -21,6 +21,14 @@ Open the [releases page](https://github.com/TykTechnologies/ai-studio/releases) 
 
 The names are the same in every release.
 
+**On macOS, download with `curl` in a terminal, not with Safari.** With its default settings, Safari unpacks the `.tar.gz` file and leaves only a `.tar` file. The commands on this page then don't find the file, and you can't check it any more. Put your AI Studio version in the first line. On an Intel Mac, use `tyk-ai_darwin_amd64.tar.gz`:
+
+```bash
+version=v2.4.0
+curl -fLO "https://github.com/TykTechnologies/ai-studio/releases/download/$version/tyk-ai_darwin_arm64.tar.gz"
+curl -fLO "https://github.com/TykTechnologies/ai-studio/releases/download/$version/tyk-ai_checksums.txt"
+```
+
 ## Check the download
 
 Run this in the folder with both files. Change the file name if you downloaded the one for another processor.
@@ -220,6 +228,12 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 
 **Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0.
 
+**macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
+
+- the commands on this page to check and install the file. The download commands were tried with a file of another release.
+- `tyk-ai login`, `tyk-ai setup` for Claude Code, and one request from Claude Code 2.1.358 with a token from `tyk-ai`
+- the `xattr` command, after macOS had blocked a file downloaded with Safari
+
 **Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
 
 - the installation with the commands on this page, except that a script changed the machine's `PATH`, not the settings window
@@ -235,7 +249,8 @@ The policies in this test only set the gateway and the token helper. Permissions
 - on a Windows desktop: the settings window for the `PATH`, the warning about unsigned files, and `tyk-ai login --browser`
 - the ADMX template
 - OpenCode on Windows
-- the files for macOS and for Linux on ARM, and the commands for macOS
+- the files for Linux on ARM and for Intel Macs, and the macOS files from a release
+- on macOS: **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
 
 ## See also
 
