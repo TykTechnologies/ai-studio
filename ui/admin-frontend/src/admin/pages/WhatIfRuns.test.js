@@ -26,7 +26,7 @@ const lever = (over = {}) => ({
 const run = (over = {}) => ({
   id: 5, name: "December", created_by: 1, created_by_name: "Ana", own: true, shared: false, status: "done", error: "", created_at: "2026-12-24T10:00:00Z",
   finished_at: null, session_ids: [], start_date: "2026-12-01", end_date: "2026-12-02", project_id: null, project_name: "", agent_type_id: "",
-  currency: "USD", baseline: figures(), levers: [lever()], ...over,
+  currency: "USD", baseline: figures(), levers: [lever()], prices: [], prices_withheld: false, ...over,
 });
 let routes;
 const renderAt = (path) =>
@@ -181,6 +181,38 @@ it("shows each change with its coverage, what is left out and why one is skipped
   expect(screen.getByRole("table", { name: "Stop at a budget (Amount: 2, For each: Day): details" })).toHaveTextContent("2026-12-01$1.50");
   expect(screen.getByText("Not calculated. This version cannot calculate it yet.")).toBeInTheDocument();
   expect(screen.getByText(/All figures are estimates/)).toBeInTheDocument();
+});
+
+it("shows the level of each change and the prices", async () => {
+  const price = { model_name: "large", vendor: "anthropic", cpt: 5e-6, cpit: 1e-6, cache_write_pt: 1.25e-6, cache_write_1h_pt: 0, cache_read_pt: 1e-7, currency: "EUR" };
+  routes["/analytics/what-if/5"] = {
+    data: run({
+      levers: [
+        lever({ id: "budget", params: { amount: 2, per: "day" } }),
+        lever({ id: "truncate_tool_results", params: { max_tokens: 2000 }, level: "ledger" }),
+        lever({ id: "compression", level: "payload", skipped: "not_available", baseline: null, projected: null }),
+      ],
+      prices: [price],
+    }),
+  };
+  const { unmount } = renderAt("/admin/what-if/5");
+  expect(await screen.findByText("Calculated from the summaries of sessions and days.")).toBeInTheDocument();
+  expect(screen.getByText("Calculated from the detailed records of each call.")).toBeInTheDocument();
+  expect(screen.getByText("Works with the recorded content of the requests.")).toBeInTheDocument();
+  const cells = within(screen.getByRole("table", { name: "Model prices used" })).getAllByRole("cell").map((c) => c.textContent);
+  expect(cells).toEqual(["large", "anthropic", "1.00 EUR", "5.00 EUR", "0.10 EUR", "1.25 EUR", "Not set"]);
+  unmount();
+  routes["/analytics/what-if/5"] = { data: run({ prices_withheld: true }) };
+  const view = renderAt("/admin/what-if/5");
+  expect(await screen.findByText(/^The model prices are saved with this calculation\. To see them, you need the permission/)).toBeInTheDocument();
+  expect(screen.queryByText("No model prices are saved with this calculation.")).not.toBeInTheDocument();
+  expect(screen.getByText("Calculated from the summaries of sessions and days.")).toBeInTheDocument();
+  view.unmount();
+  const old = run();
+  delete old.prices;
+  routes["/analytics/what-if/5"] = { data: old };
+  renderAt("/admin/what-if/5");
+  expect(await screen.findByText("No model prices are saved with this calculation.")).toBeInTheDocument();
 });
 
 it("reads a run again until it is calculated", async () => {

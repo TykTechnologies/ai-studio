@@ -379,7 +379,7 @@ func (a *API) bulkDatasources(c *gin.Context) {
 }
 
 // @Summary Bulk activate, deactivate or delete apps
-// @Description Apply one action to up to 100 apps. Each id is processed independently; the response lists every id with ok or an error. Requires apps:publish for activate/deactivate and apps:delete for delete.
+// @Description Apply one action to up to 100 apps. Each id is processed independently; the response lists every id with ok or an error. Activating an app whose SPIFFE ID awaits approval needs an administrator. Requires apps:publish for activate/deactivate and apps:delete for delete.
 // @Tags apps
 // @Accept json
 // @Produce json

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -109,6 +110,19 @@ type WhatIfResultItem struct {
 	Cost   float64 `json:"cost"`
 }
 
+// WhatIfPrice is a model price as it was when the run was calculated. 0 is a
+// price that was not set.
+type WhatIfPrice struct {
+	ModelName      string  `json:"model_name"`
+	Vendor         string  `json:"vendor"`
+	CPT            float64 `json:"cpt"`               // for each output token
+	CPIT           float64 `json:"cpit"`              // for each input token
+	CacheWritePT   float64 `json:"cache_write_pt"`    // for each token kept for 5 minutes
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt"` // for each token kept for an hour
+	CacheReadPT    float64 `json:"cache_read_pt"`     // for each token
+	Currency       string  `json:"currency"`
+}
+
 // WhatIfRun is a saved run. All its figures are estimates.
 type WhatIfRun struct {
 	ID            uint   `json:"id"`
@@ -135,6 +149,13 @@ type WhatIfRun struct {
 	// Baseline is null until the run is done.
 	Baseline *WhatIfFigures      `json:"baseline"`
 	Levers   []WhatIfLeverResult `json:"levers"`
+	// Prices are the model prices the run was calculated with, for callers who may
+	// read model prices. It is empty when no lever needed one, and until the run is
+	// done.
+	Prices []WhatIfPrice `json:"prices"`
+	// PricesWithheld says that the run has prices, and that the caller may not read
+	// model prices.
+	PricesWithheld bool `json:"prices_withheld"`
 }
 
 // WhatIfRunResponse is one run.
@@ -142,7 +163,7 @@ type WhatIfRunResponse struct {
 	Data WhatIfRun `json:"data"`
 }
 
-// WhatIfRunList is a page of runs. Their levers have no items.
+// WhatIfRunList is a page of runs, without prices and the items of their levers.
 type WhatIfRunList struct {
 	Data []WhatIfRun           `json:"data"`
 	Meta CodingSessionPageMeta `json:"meta"`
@@ -229,8 +250,9 @@ func (a *API) whatIfScope(c *gin.Context, in WhatIfInput) (scope models.WhatIfSc
 	return scope, true
 }
 
-// whatIfRuns adds names and the ids of sessions to runs.
-func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, items bool) ([]WhatIfRun, error) {
+// whatIfRuns adds names and the ids of sessions to runs. Without details, prices
+// and items are left out.
+func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details bool) ([]WhatIfRun, error) {
 	db := a.service.DB.WithContext(c.Request.Context())
 	var users, projects, rollupIDs []uint
 	for _, r := range runs {
@@ -277,7 +299,7 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, items bool)
 	for i, r := range runs {
 		run := WhatIfRun{ID: r.ID, Name: r.Name, CreatedBy: r.CreatedBy, CreatedByName: userNames[r.CreatedBy], Own: r.CreatedBy == currentUserID(c), Shared: r.Shared,
 			Status: r.Status, Error: r.Error, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, SessionIDs: []uint{}, StartDate: dateOrNull(r.Scope.From),
-			ProjectID: r.Scope.ProjectID, AgentTypeID: r.Scope.AgentType, Currency: r.Currency, Levers: []WhatIfLeverResult{}}
+			ProjectID: r.Scope.ProjectID, AgentTypeID: r.Scope.AgentType, Currency: r.Currency, Levers: []WhatIfLeverResult{}, Prices: []WhatIfPrice{}}
 		if r.Scope.To != nil {
 			last := r.Scope.To.AddDate(0, 0, -1)
 			run.EndDate = dateOrNull(&last)
@@ -293,10 +315,17 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, items bool)
 		if r.Status == models.WhatIfDone {
 			run.Baseline = figures(&runs[i].Baseline)
 		}
+		if details && r.Status == models.WhatIfDone && !authz.Can(c, authz.Read("model-prices")) {
+			run.PricesWithheld = len(r.Prices) > 0
+		} else if details && r.Status == models.WhatIfDone {
+			for _, p := range r.Prices {
+				run.Prices = append(run.Prices, WhatIfPrice{p.ModelName, p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT, cmp.Or(p.Currency, "USD")})
+			}
+		}
 		for _, l := range r.Levers {
 			lever := WhatIfLeverResult{ID: l.ID, Params: l.Params, Level: l.Level, Skipped: l.Skipped, QualityUnknown: l.QualityUnknown,
 				Baseline: figures(l.Baseline), Projected: figures(l.Projected), Items: []WhatIfResultItem{}, ItemCount: l.ItemCount}
-			if items {
+			if details {
 				for _, item := range l.Items {
 					lever.Items = append(lever.Items, WhatIfResultItem{item.Name, item.Blocks, item.Tokens, float64(item.CostNanos) / ledgerNanos})
 				}
@@ -365,7 +394,7 @@ func (a *API) createWhatIfRun(c *gin.Context) {
 }
 
 // @Summary List what-if runs
-// @Description The caller's own runs and those that others shared, newest first (Enterprise). The levers have no items here.
+// @Description The caller's own runs and those that others shared, newest first (Enterprise). Prices and the items of the levers are empty here.
 // @Tags Analytics
 // @Produce json
 // @Param page query int false "Page number (default 1)"
@@ -409,7 +438,7 @@ func (a *API) listWhatIfRuns(c *gin.Context) {
 }
 
 // @Summary Get a what-if run
-// @Description One of the caller's own runs, or one that is shared (Enterprise).
+// @Description One of the caller's own runs, or one that is shared (Enterprise). Its prices are only for callers who may read model prices.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Run ID"

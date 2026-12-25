@@ -4418,7 +4418,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own runs and those that others shared, newest first (Enterprise). The levers have no items here.",
+                "description": "The caller's own runs and those that others shared, newest first (Enterprise). Prices and the items of the levers are empty here.",
                 "produces": [
                     "application/json"
                 ],
@@ -4536,7 +4536,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "One of the caller's own runs, or one that is shared (Enterprise).",
+                "description": "One of the caller's own runs, or one that is shared (Enterprise). Its prices are only for callers who may read model prices.",
                 "produces": [
                     "application/json"
                 ],
@@ -4808,7 +4808,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "pending: only Apps whose token client awaits approval (TAS-51)",
+                        "description": "pending: only Apps an approver decides about: a token client or a SPIFFE ID awaiting approval, or an agent registered into a project with a generated key",
                         "name": "token_approval",
                         "in": "query"
                     },
@@ -4948,7 +4948,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Apply one action to up to 100 apps. Each id is processed independently; the response lists every id with ok or an error. Requires apps:publish for activate/deactivate and apps:delete for delete.",
+                "description": "Apply one action to up to 100 apps. Each id is processed independently; the response lists every id with ok or an error. Activating an app whose SPIFFE ID awaits approval needs an administrator. Requires apps:publish for activate/deactivate and apps:delete for delete.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5440,7 +5440,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing app's information",
+                "description": "Update an existing app's information. Setting is_active true on an app that awaits approval approves it; if that approves a SPIFFE ID, an administrator must do it (403 otherwise, and nothing is saved).",
                 "consumes": [
                     "application/json"
                 ],
@@ -5488,6 +5488,12 @@
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "409": {
                         "description": "min_assurance: Microgateways that would receive the App cannot enforce it",
                         "schema": {
@@ -5510,7 +5516,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets the app active so its credential is accepted by the gateway. Requires apps:publish.",
+                "description": "Sets the app active so its credential is accepted by the gateway. An app that awaits approval is approved by it; if that approves a SPIFFE ID, an administrator must do it (403 otherwise, and nothing changes). Requires apps:publish.",
                 "tags": [
                     "apps"
                 ],
@@ -6993,7 +6999,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.",
+                "description": "Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -7015,6 +7021,12 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.AppTokenBinding"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "404": {
@@ -7039,7 +7051,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.",
+                "description": "Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.",
                 "tags": [
                     "apps"
                 ],
@@ -9865,7 +9877,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.",
+                "description": "Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id) or a workload's SPIFFE ID (spiffe: spiffe_id); 409 when the client or SPIFFE ID is bound to any App. min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: the key of a standalone agent registered with one is switched on, every other agent is approved in the token approvals. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10056,7 +10068,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -30124,7 +30136,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Enterprise.",
+                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -43503,6 +43515,10 @@
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "agent_status": {
+                            "description": "AgentStatus (active, suspended, revoked) is set for an agent App only.",
+                            "type": "string"
+                        },
                         "budget_period": {
                             "type": "string"
                         },
@@ -43965,6 +43981,10 @@
                         },
                         "assert_subject_pattern": {
                             "type": "string"
+                        },
+                        "awaiting_portal_approval": {
+                            "description": "AwaitingPortalApproval: an agent registered in the portal with a\nSPIFFE ID, or in a project with a generated key, awaits an\napprover. It is approved and rejected as a token client is.",
+                            "type": "boolean"
                         },
                         "budget_code": {
                             "type": "string"
@@ -50335,6 +50355,13 @@
                 },
                 "spend_tracked": {
                     "type": "boolean"
+                },
+                "warnings": {
+                    "description": "Warnings, after a suspend, name the agent's Tyk keys that Tyk has not\nconfirmed to be off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -54369,6 +54396,40 @@
                 }
             }
         },
+        "api.WhatIfPrice": {
+            "type": "object",
+            "properties": {
+                "cache_read_pt": {
+                    "description": "for each token",
+                    "type": "number"
+                },
+                "cache_write_1h_pt": {
+                    "description": "for each token kept for an hour",
+                    "type": "number"
+                },
+                "cache_write_pt": {
+                    "description": "for each token kept for 5 minutes",
+                    "type": "number"
+                },
+                "cpit": {
+                    "description": "for each input token",
+                    "type": "number"
+                },
+                "cpt": {
+                    "description": "for each output token",
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
         "api.WhatIfResultItem": {
             "type": "object",
             "properties": {
@@ -54435,6 +54496,17 @@
                 },
                 "own": {
                     "description": "Own is true for the caller's own runs, which only they can change.",
+                    "type": "boolean"
+                },
+                "prices": {
+                    "description": "Prices are the model prices the run was calculated with, for callers who may\nread model prices. It is empty when no lever needed one, and until the run is\ndone.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfPrice"
+                    }
+                },
+                "prices_withheld": {
+                    "description": "PricesWithheld says that the run has prices, and that the caller may not read\nmodel prices.",
                     "type": "boolean"
                 },
                 "project_id": {

@@ -28,9 +28,9 @@ jest.mock("react-router-dom", () => ({
   useNavigate: () => jest.fn(),
 }));
 
-const app = (id, name, tokenClient) => ({
+const app = (id, name, tokenClient, extra = {}) => ({
   id,
-  attributes: { name, description: "", user_id: 1, credential_id: 11, credential_active: false, is_active: false, token_client: tokenClient },
+  attributes: { name, description: "", user_id: 1, credential_id: 11, credential_active: false, is_active: false, token_client: tokenClient, ...extra },
 });
 const all = [
   app("1", "Plain App"),
@@ -77,6 +77,19 @@ it("filters to Apps awaiting approval and badges pending and auto-provisioned Ap
   expect(appCalls().at(-1)[1].params).toEqual(expect.objectContaining({ token_approval: "pending", page: 1 }));
   expect(screen.getByText("Pending App")).toBeInTheDocument();
   expect(screen.queryByText("Bound App")).not.toBeInTheDocument();
+});
+
+it("badges an agent registered in the portal without a client while it awaits approval", async () => {
+  useIsEnterprise.mockReturnValue(true);
+  const agent = app("4", "Portal Agent", undefined, { awaiting_portal_approval: true });
+  apiClient.get.mockImplementation((url) =>
+    Promise.resolve({ data: { data: url === "/apps" ? [all[0], agent] : [] }, headers: { "x-total-count": "2", "x-total-pages": "1" } }),
+  );
+  renderList();
+  const row = await screen.findByRole("row", { name: /Portal Agent/ });
+  expect(within(row).getByText("Pending approval")).toBeInTheDocument();
+  expect(within(row).queryByText("Auto-provisioned")).not.toBeInTheDocument();
+  expect(within(screen.getByRole("row", { name: /Plain App/ })).queryByText("Pending approval")).not.toBeInTheDocument();
 });
 
 it("has no pending filter in the Community Edition", async () => {

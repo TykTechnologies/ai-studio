@@ -94,7 +94,7 @@ describe('ProjectAgentMembersSection', () => {
     expect(screen.queryByTestId('agent-member-reactivate-23')).toBeNull();
     expect(screen.queryByTestId('agent-member-suspend-23')).toBeNull();
     fireEvent.click(screen.getByTestId('agent-member-remove-23'));
-    expect(screen.getByText(/its client is refused from now on/)).toBeInTheDocument();
+    expect(screen.getByText(/its key or client is refused from now on/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
     await waitFor(() => expect(removeProjectAgentMember).toHaveBeenCalledWith('5', 23));
     expect(await screen.findByTestId('agent-members-message')).toHaveTextContent('New client rejected');
