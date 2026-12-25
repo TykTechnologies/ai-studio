@@ -27,6 +27,18 @@ func call(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, httpx.Timeout)
 }
 
+// refuseLocked returns an error when t's current login is in a locked store: a new
+// one could not be kept there either. It does not matter with InFile.
+func (m *Manager) refuseLocked(ctx context.Context, t cliflags.Target) error {
+	if m.InFile {
+		return nil
+	}
+	if _, _, err := m.current(ctx, t); errors.Is(err, secret.ErrLocked) {
+		return err
+	}
+	return nil
+}
+
 // LoginDevice signs t in with a code the user approves in any browser
 // (RFC 8628), and stores the login.
 func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
@@ -37,6 +49,9 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 		Complete   string `json:"verification_uri_complete"`
 		ExpiresIn  int    `json:"expires_in"`
 		Interval   int    `json:"interval"`
+	}
+	if err := m.refuseLocked(ctx, t); err != nil {
+		return err
 	}
 	reqCtx, cancel := call(ctx)
 	err := m.post(reqCtx, t, "/oauth/device_authorization", url.Values{}, &start, false)
@@ -94,6 +109,9 @@ const callbackPath = "/callback"
 func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
 	defer cancel()
+	if err := m.refuseLocked(ctx, t); err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -164,7 +182,8 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	return m.keep(ctx, t, tok)
 }
 
-// keep stores a new login and ends the one it replaces.
+// keep stores a new login and ends the one it replaces. A login that cannot be
+// kept in the system's store is ended: only the user puts it in a file (InFile).
 func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTimeout)
 	defer cancel()
@@ -183,12 +202,25 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 	old, oldTok, oldErr := m.current(ctx, t)
 
 	rec := record{Studio: t.Studio, Agent: t.Agent, Store: secret.FileName}
-	if m.System != nil {
+	switch {
+	case m.InFile:
+		m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
+	case m.System != nil:
 		rec.Store = m.System.Name()
-	} else {
+	default:
 		m.Message("Warning: there is no keychain here, so the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
 	}
-	if err := m.save(ctx, &rec, tok); err != nil {
+	if err := m.put(ctx, &rec, tok); err != nil {
+		revoke(tok)
+		switch {
+		case errors.Is(err, secret.ErrLocked):
+			return fmt.Errorf("the sign-in could not be saved: %w", storeLocked(t))
+		case rec.Store != secret.FileName:
+			return storeFailed(t, err)
+		}
+		return fmt.Errorf("the sign-in could not be saved: %w", err)
+	}
+	if err := m.saveRecord(rec); err != nil {
 		revoke(tok)
 		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}

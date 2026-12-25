@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,10 @@ import (
 
 // ErrNotFound is returned for a key a store does not hold.
 var ErrNotFound = errors.New("not found in the secret store")
+
+// ErrLocked is returned when the store is locked and nobody unlocked it. Only
+// SecretTool can tell; the others wait for the user until the context ends.
+var ErrLocked = errors.New("the keyring is locked")
 
 // service names tyk-ai's items in the operating system's store.
 const service = "tyk-ai"
@@ -62,7 +67,8 @@ func (f File) Set(_ context.Context, key, secret string) error {
 
 func (f File) Delete(_ context.Context, key string) error { return userdir.Remove(f.path(key)) }
 
-// runner runs a command with stdin and returns what it wrote.
+// runner runs a command with stdin and returns what it wrote. The command
+// speaks English whatever the user's language: what it says is matched.
 type runner struct {
 	bin string
 }
@@ -70,6 +76,7 @@ type runner struct {
 func (r runner) run(ctx context.Context, stdin string, args ...string) (stdout, stderr string, err error) {
 	cmd := exec.CommandContext(ctx, r.bin, args...)
 	var out, errOut bytes.Buffer
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &out, &errOut
 	// Do not wait for a grandchild that keeps the output open.
 	cmd.WaitDelay = time.Second
@@ -147,11 +154,7 @@ func (SecretTool) Name() string { return "secret-service" }
 func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 	out, errOut, err := s.r.run(ctx, "", "lookup", "service", service, "account", key)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && strings.TrimSpace(errOut) == "" {
-			return "", ErrNotFound // exit 1 and no message
-		}
-		return "", s.r.failure(err, errOut)
+		return "", s.failure(ctx, key, err, errOut)
 	}
 	return strings.TrimSuffix(out, "\n"), nil
 }
@@ -159,6 +162,9 @@ func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 	_, errOut, err := s.r.run(ctx, secret, "store", "--label=tyk-ai "+key, "service", service, "account", key)
 	if err != nil {
+		if e := s.failure(ctx, key, err, errOut); !errors.Is(e, ErrNotFound) {
+			return e
+		}
 		return s.r.failure(err, errOut)
 	}
 	return verify(ctx, s, key, secret)
@@ -166,10 +172,35 @@ func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 
 func (s SecretTool) Delete(ctx context.Context, key string) error {
 	_, errOut, err := s.r.run(ctx, "", "clear", "service", service, "account", key)
-	if err != nil && strings.TrimSpace(errOut) != "" {
-		return s.r.failure(err, errOut)
+	if err != nil {
+		if e := s.failure(ctx, key, err, errOut); !errors.Is(e, ErrNotFound) {
+			return e
+		}
 	}
 	return nil
+}
+
+// failure says why a command for key failed: ErrLocked, ErrNotFound, or what
+// the command said. For a locked keyring secret-tool either says so, or says
+// nothing, as it does when there is no item; its search still lists the item.
+func (s SecretTool) failure(ctx context.Context, key string, err error, errOut string) error {
+	var exit *exec.ExitError
+	switch {
+	case strings.Contains(errOut, "locked"):
+		return ErrLocked
+	case !errors.As(err, &exit) || strings.TrimSpace(errOut) != "":
+		return s.r.failure(err, errOut)
+	}
+	// The output is not used for more than this, nor in the error: it can
+	// hold the secret.
+	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
+	switch {
+	case err != nil:
+		return fmt.Errorf("could not check whether the keyring is locked: %w", s.r.failure(err, ""))
+	case strings.TrimSpace(out) != "":
+		return ErrLocked
+	}
+	return ErrNotFound
 }
 
 // verify reads a secret back: a command may report success for an item it did

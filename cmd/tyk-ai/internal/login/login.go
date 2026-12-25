@@ -66,6 +66,9 @@ type Manager struct {
 	Message func(string)
 	// OpenBrowser opens a URL for LoginBrowser. Nil only shows it.
 	OpenBrowser func(url string) error
+	// InFile keeps a new login in a file, though there is a System. The
+	// login's record says so to every later call.
+	InFile bool
 }
 
 // record is a login without its tokens.
@@ -147,6 +150,17 @@ func readRecord(path string) (record, error) {
 // notLoggedIn says so, with the command that signs in at the end.
 func notLoggedIn(t cliflags.Target) error {
 	return fmt.Errorf("%w to AI Studio. Run: %s", ErrNotLoggedIn, t.Command("login"))
+}
+
+// storeLocked says so, with the command that does without the store at the end.
+func storeLocked(t cliflags.Target) error {
+	return fmt.Errorf("%w. Unlock it, or keep the sign-in in a file: %s --in-file", secret.ErrLocked, t.Command("login"))
+}
+
+// storeFailed is storeLocked for any other reason that a new login could not
+// be kept in the system's store.
+func storeFailed(t cliflags.Target, err error) error {
+	return fmt.Errorf("the sign-in could not be saved (%w). To keep it in a file, run: %s --in-file", err, t.Command("login"))
 }
 
 func loginEnded(t cliflags.Target) error {
@@ -231,6 +245,9 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 	if errors.Is(err, secret.ErrNotFound) {
 		return tok, notLoggedIn(rec.target())
 	}
+	if errors.Is(err, secret.ErrLocked) {
+		return tok, storeLocked(rec.target())
+	}
 	if err != nil {
 		return tok, fmt.Errorf("could not read the saved token: %w", err)
 	}
@@ -240,10 +257,8 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 	return tok, nil
 }
 
-// save keeps tok and the record of its login, in the store rec names or, when
-// that fails, in a file, which it says. It sets rec.Store, and rec.ID if it
-// has none.
-func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
+// put writes tok to the store that rec names. It sets rec.ID if it has none.
+func (m *Manager) put(ctx context.Context, rec *record, tok tokens) error {
 	b, err := json.Marshal(tok)
 	if err != nil {
 		return err
@@ -254,22 +269,27 @@ func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
 	if rec.ID == "" {
 		rec.ID = random()
 	}
-	if rec.Store != secret.FileName {
-		s, err := m.store(*rec)
-		if err == nil {
-			err = s.Set(ctx, rec.key(), string(b))
-		}
-		if err == nil {
-			return m.saveRecord(*rec)
-		}
-		m.Message("Warning: " + err.Error() + ".")
-	}
-	if err := m.file().Set(ctx, rec.key(), string(b)); err != nil {
+	s, err := m.store(*rec)
+	if err != nil {
 		return err
 	}
-	if rec.Store != secret.FileName {
+	return s.Set(ctx, rec.key(), string(b))
+}
+
+// save keeps the tokens of a refresh and the record of the login, in the store
+// rec names or, when that fails, in a file, which it says: the old tokens are
+// used up. It sets rec.Store.
+func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
+	err := m.put(ctx, rec, tok)
+	if err != nil && rec.Store != secret.FileName {
+		m.Message("Warning: " + err.Error() + ".")
 		rec.Store = secret.FileName
-		m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + filepath.Join(m.Dir.Logins(), rec.key()+".secret"))
+		if err = m.put(ctx, rec, tok); err == nil {
+			m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + filepath.Join(m.Dir.Logins(), rec.key()+".secret"))
+		}
+	}
+	if err != nil {
+		return err
 	}
 	return m.saveRecord(*rec)
 }
@@ -450,7 +470,8 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 }
 
 // Logout revokes the login in Studio and deletes it here. It deletes it here
-// even when Studio cannot be told, and returns an error then.
+// even when Studio cannot be told, and returns an error then. When the tokens
+// cannot be read, it changes nothing.
 func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Target, error) {
 	ctx, cancel := httpx.WithDeadline(ctx)
 	defer cancel()
@@ -472,8 +493,11 @@ func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Targe
 	switch {
 	case loadErr == nil:
 		revokeErr = m.revoke(ctx, t, tok)
+	case errors.Is(loadErr, secret.ErrLocked):
+		return t, fmt.Errorf("not signed out: %w. Unlock it and try again", secret.ErrLocked)
 	case !errors.Is(loadErr, ErrNotLoggedIn):
-		revokeErr = loadErr
+		// The record is kept, so that logout can be tried again.
+		return t, fmt.Errorf("not signed out: %w", loadErr)
 	}
 	if err := m.forget(ctx, rec); err != nil {
 		return t, fmt.Errorf("the sign-in could not be deleted here: %w", errors.Join(err, revokeErr))
