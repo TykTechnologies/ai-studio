@@ -308,6 +308,11 @@ const BundleEditor = ({ server, policies, onSaved, onError }) => {
             .join("; ")}
         </Alert>
       )}
+      {(server.bundle_warnings || []).map((text) => (
+        <Alert key={text} severity="warning" sx={{ mt: 2 }} data-testid="bundle-warning">
+          {text}
+        </Alert>
+      ))}
       <Box sx={{ mt: 3 }}>
         <PrimaryButton variant="contained" onClick={save} disabled={saving} data-testid="save-bundle">
           Save bundle
