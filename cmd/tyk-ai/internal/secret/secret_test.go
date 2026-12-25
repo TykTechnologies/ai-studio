@@ -147,3 +147,31 @@ func TestSecretTool_Locked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "v", got)
 }
+
+// When the search for a locked item fails or takes too long, nobody knows
+// whether there is one: that is neither "not found" nor a success.
+func TestSecretTool_SearchFails(t *testing.T) {
+	for name, search := range map[string]string{
+		"exit 1":  "echo secret-out; echo secret-err >&2; exit 1",
+		"timeout": "exec sleep 30",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin, _ := fakeTool(t, "[ \"$1\" = search ] || exit 1\n"+search+"\n")
+			s := NewSecretTool(bin)
+			get := func(ctx context.Context) error { _, err := s.Get(ctx, "k"); return err }
+			for call, f := range map[string]func(context.Context) error{
+				"get":    get,
+				"delete": func(ctx context.Context) error { return s.Delete(ctx, "k") },
+			} {
+				ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+				err := f(ctx)
+				cancel()
+				require.Error(t, err, call)
+				assert.NotErrorIs(t, err, ErrNotFound, call)
+				assert.NotErrorIs(t, err, ErrLocked, call)
+				assert.NotContains(t, err.Error(), "secret-out", call)
+				assert.NotContains(t, err.Error(), "secret-err", call)
+			}
+		})
+	}
+}

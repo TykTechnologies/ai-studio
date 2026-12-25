@@ -154,7 +154,11 @@ func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && strings.TrimSpace(errOut) == "" {
 			// Exit 1 and no message: no item, or one in a locked keyring.
-			if s.lists(ctx, key) {
+			listed, err := s.lists(ctx, key)
+			switch {
+			case err != nil:
+				return "", err
+			case listed:
 				return "", ErrLocked
 			}
 			return "", ErrNotFound
@@ -165,11 +169,14 @@ func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 }
 
 // lists reports whether the store has an item for key, which it also says of
-// one that it cannot read. The output is not used for more: it can hold the
-// secret.
-func (s SecretTool) lists(ctx context.Context, key string) bool {
+// one that it cannot read. The output is not used for more, nor in the error:
+// it can hold the secret.
+func (s SecretTool) lists(ctx context.Context, key string) (bool, error) {
 	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
-	return err == nil && strings.TrimSpace(out) != ""
+	if err != nil {
+		return false, s.r.failure(err, "")
+	}
+	return strings.TrimSpace(out) != "", nil
 }
 
 func (s SecretTool) Set(ctx context.Context, key, secret string) error {
@@ -185,15 +192,17 @@ func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 
 func (s SecretTool) Delete(ctx context.Context, key string) error {
 	_, errOut, err := s.r.run(ctx, "", "clear", "service", service, "account", key)
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case strings.TrimSpace(errOut) != "":
+	}
+	if strings.TrimSpace(errOut) != "" {
 		return s.r.failure(err, errOut)
-	case s.lists(ctx, key):
+	}
+	listed, err := s.lists(ctx, key)
+	if err == nil && listed {
 		return ErrLocked
 	}
-	return nil // there was none
+	return err
 }
 
 // verify reads a secret back: a command may report success for an item it did
