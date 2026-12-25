@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -951,6 +952,17 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// writeSPIFFEApprovalRefusal answers 403 when an approval, or an activation
+// that is one, was refused because a SPIFFE ID needs an administrator, and
+// reports whether it did.
+func writeSPIFFEApprovalRefusal(c *gin.Context, err error) bool {
+	if !errors.Is(err, services.ErrSPIFFEApprovalNeedsAdmin) {
+		return false
+	}
+	jsonError(c, http.StatusForbidden, "Forbidden", services.ErrSPIFFEApprovalNeedsAdmin.Error())
+	return true
+}
+
 // respondTokenBindingApprovalError maps an approve or reject failure. A
 // project's agent goes through the projects service: its errors keep
 // their status and code (writeProjectError), a refusal included.
@@ -958,22 +970,30 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, services.ErrAgentSuspended):
+		// Suspended while it awaited approval: it still awaits it.
+		jsonError(c, http.StatusConflict, "Conflict", "This agent is suspended. Resume it, then approve it.")
+	case errors.Is(err, models.ErrAgentRevoked):
+		jsonError(c, http.StatusConflict, "Conflict", "This agent is revoked, so it cannot be approved. Reject it instead.")
+	case writeSPIFFEApprovalRefusal(c, err):
 	case writeProjectErrorIfKnown(c, err):
 		// A projects service error (a project agent's approval), answered
 		// as the projects API answers it.
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	default:
+		logger.Errorf("token binding approval: %v", err)
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the approval")
 	}
 }
 
 // @Summary Approve an App awaiting approval for its token client
-// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.
+// @Description Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 200 {object} models.AppTokenBinding
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /apps/{id}/token-binding/approve [post]
@@ -988,6 +1008,10 @@ func (a *API) approveAppTokenBinding(c *gin.Context) {
 		return
 	}
 	b, err := a.tokenAuth.GetBinding(id)
+	if errors.Is(err, tokenauth.ErrNotFound) {
+		// An agent registered in the portal without a token client.
+		b, err = a.approvedSPIFFEBinding(id)
+	}
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
@@ -995,8 +1019,23 @@ func (a *API) approveAppTokenBinding(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": b})
 }
 
+// approvedSPIFFEBinding is the App's approved SPIFFE binding, or nil (an
+// agent with a generated key has none).
+func (a *API) approvedSPIFFEBinding(appID uint) (*models.AppTokenBinding, error) {
+	bs, err := models.ListAppBindings(a.service.DB, appID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range bs {
+		if bs[i].Kind == models.AppBindingSPIFFE && bs[i].ApprovalStatus == models.TokenBindingApproved {
+			return &bs[i], nil
+		}
+	}
+	return nil, nil
+}
+
 // @Summary Reject an App awaiting approval for its token client
-// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 204

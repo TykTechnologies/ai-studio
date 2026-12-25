@@ -1,7 +1,6 @@
 package services
 
 import (
-	"errors"
 	"maps"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -16,7 +15,8 @@ import (
 //
 // It is a contract between the registration, which writes it last, and the
 // Enterprise projects service, which reads it (IsPortalAgentRegistered), not
-// text for display. Only MarkPortalAgentRegistered writes it:
+// text for display. Only MarkPortalAgentRegistered and
+// bindStandalonePortalAgent write it:
 // SetAppGovernanceState, which plugins can call, refuses it, and App edits
 // never write governance flags. It goes when TokenClientPendingApprovalFlag
 // is cleared, in the same write.
@@ -25,10 +25,6 @@ const PortalAgentRegisteredFlag = "portal_agent_registered"
 // portalAgentRegisteredValue is the flag's value. The flag counts, not its
 // value.
 const portalAgentRegisteredValue = "true"
-
-// ErrReservedGovernanceFlag is returned when a caller of
-// SetAppGovernanceState names a flag that only Studio writes.
-var ErrReservedGovernanceFlag = errors.New("flag " + PortalAgentRegisteredFlag + " is set only by Studio, when an agent's registration is complete")
 
 // IsPortalAgentRegistered reports whether the App carries
 // PortalAgentRegisteredFlag.

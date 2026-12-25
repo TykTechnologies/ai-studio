@@ -35,6 +35,7 @@ import { isAgentPlugin } from '../../constants/agentTypes';
 import PluginSchedules from './PluginSchedules';
 import PluginUpgradeDialog from './PluginUpgradeDialog';
 import { usePermissions } from '../../context/PermissionsContext';
+import Can from '../rbac/Can';
 import { P } from '../../rbac/permissions';
 import AuthPluginsSection from '../common/AuthPluginsSection';
 import { EndpointTokenAuthSummary } from '../token-auth/EndpointTokenAuthSection';
@@ -56,11 +57,14 @@ const PluginDetail = () => {
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [agentsLoading, setAgentsLoading] = useState(false);
+  const [agentsError, setAgentsError] = useState(null);
   const [error, setError] = useState(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeNotice, setUpgradeNotice] = useState(null);
-  const { can } = usePermissions();
+  const { can, canAnywhere } = usePermissions();
   const canUpgrade = can(P.PLUGINS_WRITE);
+  // Managed agents live in Workspaces: reading them in one is enough.
+  const canReadAgents = canAnywhere(P.AGENTS_READ);
 
   useEffect(() => {
     fetchPlugin();
@@ -85,7 +89,7 @@ const PluginDetail = () => {
       setPlugin(result);
 
       // If this is an agent plugin, fetch associated agents
-      if (isAgentPlugin(result)) {
+      if (isAgentPlugin(result) && canReadAgents) {
         fetchAgents();
       }
     } catch (err) {
@@ -98,6 +102,7 @@ const PluginDetail = () => {
 
   const fetchAgents = async () => {
     setAgentsLoading(true);
+    setAgentsError(null);
     try {
       // Fetch agents for this plugin
       const result = await agentService.listAgents(1, 100);
@@ -105,6 +110,7 @@ const PluginDetail = () => {
       setAgents(pluginAgents);
     } catch (err) {
       console.error('Error fetching agents:', err);
+      setAgentsError(err.message);
     } finally {
       setAgentsLoading(false);
     }
@@ -133,24 +139,6 @@ const PluginDetail = () => {
       plugin.hookTypes.forEach(h => hookSet.add(h));
     }
     return Array.from(hookSet);
-  };
-
-  const getCapabilityCategory = (plugin) => {
-    const hooks = getAllHookTypes(plugin);
-    const hasGateway = hooks.some(h =>
-      ['pre_auth', 'auth', 'post_auth', 'on_response', 'data_collection'].includes(h)
-    );
-    const hasUI = hooks.includes('studio_ui');
-    const hasAgent = hooks.includes('agent');
-
-    if (hasGateway && hasUI && hasAgent) return 'Full-Stack Plugin';
-    if (hasGateway && hasUI) return 'Gateway + UI';
-    if (hasGateway && hasAgent) return 'Gateway + Agent';
-    if (hasUI && hasAgent) return 'Agent + UI';
-    if (hasGateway) return 'Gateway Plugin';
-    if (hasUI) return 'UI Extension';
-    if (hasAgent) return 'Agent Plugin';
-    return 'Uncategorized';
   };
 
   const formatTimestamp = (timestamp) => {
@@ -251,20 +239,30 @@ const PluginDetail = () => {
       );
     }
 
+    if (agentsError) {
+      return (
+        <Alert severity="error">
+          Could not load the managed agents: {agentsError}
+        </Alert>
+      );
+    }
+
     if (!agents || agents.length === 0) {
       return (
         <Box>
           <Typography variant="body2" color="textSecondary" mb={2}>
             No managed agents using this plugin
           </Typography>
-          <Button
-            variant="contained"
-            color="primary"
-            size="small"
-            onClick={() => navigate('/admin/agents/new')}
-          >
-            Create Managed Agent
-          </Button>
+          <Can permission={P.AGENTS_WRITE} anywhere>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              onClick={() => navigate('/admin/agents/new')}
+            >
+              Create Managed Agent
+            </Button>
+          </Can>
         </Box>
       );
     }
@@ -318,13 +316,15 @@ const PluginDetail = () => {
           </Table>
         </TableContainer>
         <Box mt={2}>
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() => navigate('/admin/agents/new')}
-          >
-            Create Another Managed Agent
-          </Button>
+          <Can permission={P.AGENTS_WRITE} anywhere>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => navigate('/admin/agents/new')}
+            >
+              Create Another Managed Agent
+            </Button>
+          </Can>
         </Box>
       </Box>
     );
@@ -475,8 +475,9 @@ const PluginDetail = () => {
                     <Typography variant="body2" color="textSecondary" gutterBottom>
                       Category
                     </Typography>
+                    {/* The API derives it from all hooks; hookType is only the primary one. */}
                     <Chip
-                      label={getCapabilityCategory(plugin)}
+                      label={plugin.pluginType}
                       color="primary"
                       sx={{ fontWeight: 'bold' }}
                     />
@@ -619,7 +620,7 @@ const PluginDetail = () => {
           </Grid>
 
           {/* Agent Associations (only for agent plugins) */}
-          {isAgentPlugin(plugin) && (
+          {isAgentPlugin(plugin) && canReadAgents && (
             <Grid item xs={12}>
               <Card>
                 <CardContent>

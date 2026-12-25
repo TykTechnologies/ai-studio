@@ -213,3 +213,39 @@ func TestReencryptStoredCredentials_StandardBuildMovesLegacyToV2(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "legacy AES-CFB value is no longer read")
 }
+
+// Key ids that older versions stored as they are get encrypted once, whatever
+// the state of the credential.
+func TestReencryptStoredCredentials_PlainKeyIDs(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
+	db := setupTestDB(t)
+	raw := map[string]string{
+		"live": "org1plain", "revoked": "org1other", "none": "", "lost": secrets.RefusedCredential,
+		"encrypted": secrets.MustEncryptValue(t, "org1secret"),
+	}
+	app := uint(0)
+	for id, v := range raw {
+		app++
+		status := MCPCredentialActive
+		if id == "revoked" {
+			status = MCPCredentialRevoked
+		}
+		require.NoError(t, db.Create(&MCPCredential{ID: id, AppID: app, ConnectionID: 1, Status: status}).Error)
+		require.NoError(t, db.Exec("UPDATE mcp_credentials SET tyk_key_plain_token = ? WHERE id = ?", v, id).Error)
+	}
+	n, err := ReencryptStoredCredentials(db)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	for id, v := range raw {
+		got := rawColumn(t, db, "mcp_credentials", "tyk_key_plain_token", id)
+		if id == "live" || id == "revoked" {
+			assert.True(t, strings.HasPrefix(got, "$ENC/"), id)
+			assert.Equal(t, v, secrets.DecryptValue(got), id)
+		} else {
+			assert.Equal(t, v, got, id)
+		}
+	}
+	n, err = ReencryptStoredCredentials(db)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}

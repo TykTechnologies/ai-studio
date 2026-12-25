@@ -373,6 +373,13 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.AppResponse'
+      warnings:
+        description: |-
+          Warnings, after a suspend or revoke, name the agent's Tyk keys that
+          Tyk has not confirmed to be off.
+        items:
+          type: string
+        type: array
     type: object
   api.AgentTypeCreateInput:
     properties:
@@ -509,6 +516,11 @@ definitions:
         type: integer
       kind:
         type: string
+      switched_off:
+        description: |-
+          SwitchedOff is true for an agent's own key that is switched off (the
+          portal's agent detail only): it identifies no call until it is on.
+        type: boolean
       tenant_id:
         type: string
       value:
@@ -526,6 +538,10 @@ definitions:
     properties:
       attributes:
         properties:
+          agent_status:
+            description: AgentStatus (active, suspended, revoked) is set for an agent
+              App only.
+            type: string
           budget_period:
             type: string
           budget_source:
@@ -893,6 +909,12 @@ definitions:
             type: string
           assert_subject_pattern:
             type: string
+          awaiting_portal_approval:
+            description: |-
+              AwaitingPortalApproval: an agent registered in the portal with a
+              SPIFFE ID, or in a project with a generated key, awaits an
+              approver. It is approved and rejected as a token client is.
+            type: boolean
           budget_code:
             type: string
           budget_period:
@@ -3972,6 +3994,57 @@ definitions:
         description: The tokens and costs are of all calls that sent or produced it.
         type: integer
     type: object
+  api.LedgerArchive:
+    properties:
+      access_key_id:
+        description: AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.
+        type: string
+      bucket:
+        type: string
+      endpoint:
+        description: |-
+          Endpoint is the URL of a store that is not AWS, such as
+          https://s3.example.com.
+        type: string
+      id:
+        description: ID is a part of the path of every object, after the prefix.
+        type: string
+      path_style:
+        description: PathStyle puts the bucket in the path and not in the host name.
+        type: boolean
+      prefix:
+        description: Prefix comes before the path of every object.
+        type: string
+      region:
+        description: Region is required, also for stores that are not AWS.
+        type: string
+      secret_access_key:
+        type: string
+    type: object
+  api.LedgerArchiveInput:
+    properties:
+      access_key_id:
+        description: AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.
+        type: string
+      bucket:
+        type: string
+      endpoint:
+        description: |-
+          Endpoint is the URL of a store that is not AWS, such as
+          https://s3.example.com.
+        type: string
+      path_style:
+        description: PathStyle puts the bucket in the path and not in the host name.
+        type: boolean
+      prefix:
+        description: Prefix comes before the path of every object.
+        type: string
+      region:
+        description: Region is required, also for stores that are not AWS.
+        type: string
+      secret_access_key:
+        type: string
+    type: object
   api.LedgerCallUsageRow:
     properties:
       apportioned_tokens:
@@ -4234,6 +4307,12 @@ definitions:
     type: object
   api.LedgerSettings:
     properties:
+      archive:
+        allOf:
+        - $ref: '#/definitions/api.LedgerArchive'
+        description: |-
+          Archive is where raw rows are archived before they expire, null for
+          nowhere.
       classifier_llm_id:
         description: |-
           ClassifierLLMID is the LLM that is asked for the category of blocks the
@@ -4263,6 +4342,13 @@ definitions:
     type: object
   api.LedgerSettingsInput:
     properties:
+      archive:
+        allOf:
+        - $ref: '#/definitions/api.LedgerArchiveInput'
+        description: |-
+          Archive is where the raw rows of a day are archived before they expire. An
+          empty object switches it off: expired days are then removed without being
+          archived. Without it the setting stays as it is.
       classifier_llm_id:
         description: |-
           ClassifierLLMID is the LLM that is asked for the category of blocks the
@@ -5471,9 +5557,22 @@ definitions:
         type: string
       agent_type:
         type: string
+      app_active:
+        description: |-
+          AppActive is whether the agent's App is switched on (App.IsActive): the
+          gateways refuse every call of an agent whose App is off, whatever
+          identifies it.
+        type: boolean
+      awaiting_approval:
+        description: |-
+          AwaitingApproval: the agent serves nothing until an administrator
+          approves it (models.AgentsAwaitingApproval).
+        type: boolean
       bindings:
-        description: Bindings are the identities that resolve to the agent (detail
-          only).
+        description: |-
+          Bindings are the identities that resolve to the agent (detail only).
+          The agent's own key is one, switched off or not; it has id 0 unless a
+          key binding is stored for it.
         items:
           $ref: '#/definitions/api.AppBindingOutput'
         type: array
@@ -5490,8 +5589,10 @@ definitions:
         type: integer
       key_active:
         description: |-
-          KeyActive is whether the agent's key is switched on (App.IsActive),
-          apart from its status.
+          KeyActive is whether the agent's own key is switched on
+          (Credential.Active); false without a key. While it is off the gateways
+          refuse every call of the agent, by its other identities too. Both
+          switches are apart from its status.
         type: boolean
       last_seen_at:
         description: |-
@@ -5523,8 +5624,13 @@ definitions:
           SuspendIn says where the agent is suspended (detail only): studio, or
           idp when all it reaches is MCP servers whose access an identity
           provider alone governs, so that suspending it in AI Studio would stop
-          nothing. It is studio when that cannot be told.
+          nothing. It is unknown when what it reaches could not be read.
         type: string
+      suspended_by_admin:
+        description: |-
+          SuspendedByAdmin: an administrator suspended the agent, so only an
+          administrator resumes it.
+        type: boolean
       usage:
         allOf:
         - $ref: '#/definitions/api.AppUsageSummary'
@@ -5536,6 +5642,66 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.PortalAgent'
+      spend_tracked:
+        type: boolean
+      warnings:
+        description: |-
+          Warnings, after a suspend, name the agent's Tyk keys that Tyk has not
+          confirmed to be off.
+        items:
+          type: string
+        type: array
+    type: object
+  api.PortalAgentIssuer:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.PortalAgentIssuersBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.PortalAgentIssuer'
+        type: array
+    type: object
+  api.PortalAgentKey:
+    properties:
+      key_id:
+        type: string
+      secret:
+        type: string
+    type: object
+  api.PortalAgentProject:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.PortalAgentProjectsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.PortalAgentProject'
+        type: array
+    type: object
+  api.PortalAgentRegisteredBody:
+    properties:
+      awaiting_approval:
+        description: |-
+          AwaitingApproval: the agent serves nothing until an administrator
+          approves it.
+        type: boolean
+      data:
+        $ref: '#/definitions/api.PortalAgent'
+      key:
+        allOf:
+        - $ref: '#/definitions/api.PortalAgentKey'
+        description: |-
+          Key is the generated key of an agent registered with one: shown
+          once, here; nothing returns it again.
       spend_tracked:
         type: boolean
     type: object
@@ -8375,6 +8541,244 @@ definitions:
             type: string
         type: object
     type: object
+  api.WhatIfFigures:
+    properties:
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      calls:
+        type: integer
+      cost:
+        type: number
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      left_out:
+        description: LeftOut is the part of the scope that is in none of these figures.
+        items:
+          $ref: '#/definitions/api.WhatIfMissing'
+        type: array
+      output_tokens:
+        type: integer
+      uncached_tokens:
+        type: integer
+    type: object
+  api.WhatIfInput:
+    properties:
+      agent_type_id:
+        type: string
+      end_date:
+        type: string
+      levers:
+        items:
+          $ref: '#/definitions/api.WhatIfLeverInput'
+        type: array
+      name:
+        type: string
+      project_id:
+        description: ProjectID and AgentTypeID narrow a period. Project 0 is no project.
+        type: integer
+      session_ids:
+        description: SessionIDs are ids of coding-agent sessions, at most 20.
+        items:
+          type: integer
+        type: array
+      shared:
+        type: boolean
+      start_date:
+        description: StartDate and EndDate are UTC days (YYYY-MM-DD), both included,
+          at most 90.
+        type: string
+    type: object
+  api.WhatIfLeverInput:
+    properties:
+      id:
+        description: |-
+          ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing
+          (from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget
+          (amount, per: day or month) or compression, which is not available yet.
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+    type: object
+  api.WhatIfLeverResult:
+    properties:
+      baseline:
+        allOf:
+        - $ref: '#/definitions/api.WhatIfFigures'
+        description: |-
+          Baseline is what Projected compares with. It can have fewer calls than the
+          run's.
+      id:
+        type: string
+      item_count:
+        type: integer
+      items:
+        description: |-
+          Items are the first 50 of ItemCount tools or MCP servers that would save
+          most, or days on which a budget was reached.
+        items:
+          $ref: '#/definitions/api.WhatIfResultItem'
+        type: array
+      level:
+        description: 'Level is the data it is calculated from: rollup, ledger or payload.'
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+      projected:
+        $ref: '#/definitions/api.WhatIfFigures'
+      quality_unknown:
+        description: QualityUnknown says that nothing here tells whether the answers
+          would do.
+        type: boolean
+      skipped:
+        description: |-
+          Skipped is why it was not applied, "" when it was: not_available,
+          needs_sessions, needs_period, no_calls, no_price, no_cache_lifetime,
+          raw_expired, too_many_tools or currency. It has no figures then.
+        type: string
+    type: object
+  api.WhatIfMissing:
+    properties:
+      calls:
+        type: integer
+      reason:
+        description: Reason is raw_expired, session_gone or currency.
+        type: string
+      session_id:
+        description: |-
+          SessionID is null for calls of a period, and for a session whose breakdown
+          is gone.
+        type: integer
+    type: object
+  api.WhatIfPrice:
+    properties:
+      cache_read_pt:
+        description: for each token
+        type: number
+      cache_write_1h_pt:
+        description: for each token kept for an hour
+        type: number
+      cache_write_pt:
+        description: for each token kept for 5 minutes
+        type: number
+      cpit:
+        description: for each input token
+        type: number
+      cpt:
+        description: for each output token
+        type: number
+      currency:
+        type: string
+      model_name:
+        type: string
+      vendor:
+        type: string
+    type: object
+  api.WhatIfResultItem:
+    properties:
+      blocks:
+        type: integer
+      cost:
+        type: number
+      name:
+        type: string
+      tokens:
+        type: integer
+    type: object
+  api.WhatIfRun:
+    properties:
+      agent_type_id:
+        type: string
+      baseline:
+        allOf:
+        - $ref: '#/definitions/api.WhatIfFigures'
+        description: Baseline is null until the run is done.
+      created_at:
+        type: string
+      created_by:
+        type: integer
+      created_by_name:
+        type: string
+      currency:
+        type: string
+      end_date:
+        type: string
+      error:
+        type: string
+      finished_at:
+        type: string
+      id:
+        type: integer
+      levers:
+        items:
+          $ref: '#/definitions/api.WhatIfLeverResult'
+        type: array
+      name:
+        type: string
+      own:
+        description: Own is true for the caller's own runs, which only they can change.
+        type: boolean
+      prices:
+        description: |-
+          Prices are the model prices the run was calculated with, for callers who may
+          read model prices. It is empty when no lever needed one, and until the run is
+          done.
+        items:
+          $ref: '#/definitions/api.WhatIfPrice'
+        type: array
+      prices_withheld:
+        description: |-
+          PricesWithheld says that the run has prices, and that the caller may not read
+          model prices.
+        type: boolean
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      session_ids:
+        items:
+          type: integer
+        type: array
+      shared:
+        type: boolean
+      start_date:
+        type: string
+      status:
+        description: Status is running, done or failed, and Error why it failed.
+        type: string
+    type: object
+  api.WhatIfRunList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.WhatIfRun'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      retention_days:
+        description: |-
+          RetentionDays is how many days the details of calls are kept that some
+          levers need.
+        type: integer
+    type: object
+  api.WhatIfRunResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.WhatIfRun'
+    type: object
+  api.WhatIfUpdate:
+    properties:
+      name:
+        type: string
+      shared:
+        type: boolean
+    type: object
   api.WorkflowStatusResponse:
     properties:
       attributes:
@@ -8478,6 +8882,14 @@ definitions:
   api.linkMCPServerInput:
     properties:
       tyk_api_id:
+        type: string
+    type: object
+  api.mcpCredentialActionInput:
+    properties:
+      key_deleted_in_tyk:
+        description: 'KeyDeletedInTyk is for a revoke only: see revokeMCPCredential.'
+        type: boolean
+      reason:
         type: string
     type: object
   api.mcpServerCataloguesInput:
@@ -10533,6 +10945,13 @@ definitions:
         type: integer
       status:
         type: string
+      tyk_confirmed:
+        description: |-
+          TykConfirmed is set on suspended and revoked credentials. False means
+          that Tyk has not confirmed that the key is off, so it may still work:
+          AI Studio tries again with every sync. last_error says why, if it is
+          known.
+        type: boolean
       tyk_key_hash:
         type: string
       updated_at:
@@ -12810,6 +13229,11 @@ definitions:
       any_model:
         description: AnyModel is true for an LLM without a list of allowed models.
         type: boolean
+      default_model:
+        description: |-
+          DefaultModel is an LLM's default model, when its allowed models let
+          the gateways accept it.
+        type: string
       id:
         type: integer
       kind:
@@ -12818,8 +13242,7 @@ definitions:
       models:
         description: |-
           Models are the model names the route lists: an LLM's allowed models
-          (patterns included) and its default if they allow it, or what a router
-          advertises.
+          (patterns included), or what a router advertises.
         items:
           type: string
         type: array
@@ -13409,6 +13832,41 @@ definitions:
         type: string
       version:
         type: string
+    type: object
+  services.PortalAgentIdentity:
+    properties:
+      client_id:
+        type: string
+      issuer_id:
+        description: IssuerID, TenantID and ClientID name an IdP client (idp_client).
+        type: integer
+      kind:
+        description: Kind is key, idp_client or spiffe.
+        type: string
+      spiffe_id:
+        description: SPIFFEID is a workload's SPIFFE ID (spiffe).
+        type: string
+      tenant_id:
+        type: string
+    type: object
+  services.PortalAgentRegistration:
+    properties:
+      agent_type:
+        type: string
+      description:
+        type: string
+      identity:
+        $ref: '#/definitions/services.PortalAgentIdentity'
+      min_assurance:
+        type: string
+      name:
+        type: string
+      project_id:
+        description: |-
+          ProjectID makes the agent a member of that project, which the caller
+          leads (the API checks it); nil registers a standalone agent the
+          caller owns.
+        type: integer
     type: object
   services.SetupFile:
     properties:
@@ -17924,6 +18382,211 @@ paths:
       summary: Get usage statistics for a specific vendor
       tags:
       - Analytics
+  /analytics/what-if:
+    get:
+      description: The caller's own runs and those that others shared, newest first
+        (Enterprise). Prices and the items of the levers are empty here.
+      parameters:
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Runs per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List what-if runs
+      tags:
+      - Analytics
+    post:
+      consumes:
+      - application/json
+      description: Calculates each lever on its own from the recorded calls of some
+        sessions or of a period, in the background and without any call to a model
+        (Enterprise). Read the run until its status is no longer running. All figures
+        are estimates, only of the covered calls. A user can have one run calculated
+        at a time.
+      parameters:
+      - description: Scope and levers
+        in: body
+        name: run
+        required: true
+        schema:
+          $ref: '#/definitions/api.WhatIfInput'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "409":
+          description: The caller's last run is not done yet
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Calculate what coding agents' calls would have cost with something
+        changed
+      tags:
+      - Analytics
+  /analytics/what-if/{id}:
+    delete:
+      description: The user who made the run can delete it, and a full administrator
+        a shared one (Enterprise).
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a what-if run
+      tags:
+      - Analytics
+    get:
+      description: One of the caller's own runs, or one that is shared (Enterprise).
+        Its prices are only for callers who may read model prices.
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a what-if run
+      tags:
+      - Analytics
+    patch:
+      consumes:
+      - application/json
+      description: Only the user who made the run can change it (Enterprise). A shared
+        run is visible to everybody who may read the analytics.
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: What to change
+        in: body
+        name: run
+        required: true
+        schema:
+          $ref: '#/definitions/api.WhatIfUpdate'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhatIfRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rename or share a what-if run
+      tags:
+      - Analytics
   /api/sso:
     post:
       consumes:
@@ -17977,7 +18640,9 @@ paths:
         in: query
         name: external_id
         type: string
-      - description: 'pending: only Apps whose token client awaits approval (TAS-51)'
+      - description: 'pending: only Apps an approver decides about: a token client
+          or a SPIFFE ID awaiting approval, or an agent registered into a project
+          with a generated key'
         in: query
         name: token_approval
         type: string
@@ -18142,7 +18807,9 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing app's information
+      description: Update an existing app's information. Setting is_active true on
+        an app that awaits approval approves it; if that approves a SPIFFE ID, an
+        administrator must do it (403 otherwise, and nothing is saved).
       parameters:
       - description: App ID
         in: path
@@ -18170,6 +18837,10 @@ paths:
           description: min_assurance is Enterprise
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: 'min_assurance: Microgateways that would receive the App cannot
             enforce it'
@@ -18187,7 +18858,9 @@ paths:
   /apps/{id}/activate:
     post:
       description: Sets the app active so its credential is accepted by the gateway.
-        Requires apps:publish.
+        An app that awaits approval is approved by it; if that approves a SPIFFE ID,
+        an administrator must do it (403 otherwise, and nothing changes). Requires
+        apps:publish.
       parameters:
       - description: App ID
         in: path
@@ -18216,8 +18889,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate the credential associated with an app. 409 for a revoked
-        agent App (revoked is final).
+      description: Activate the credential associated with an app. 409 for an agent
+        App that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: App ID
         in: path
@@ -18966,11 +19639,14 @@ paths:
       - apps
   /apps/{id}/reactivate:
     post:
-      description: Sets an agent App's status (active, suspended, revoked). Suspend
-        and revoke switch the App's key off (suspended_reason agent_suspended) and
+      description: 'Sets an agent App''s status (active, suspended, revoked). Suspend
+        and revoke switch the App''s key off (suspended_reason agent_suspended) and
         take its token client off the edges; reactivate switches the key back on only
-        if the suspension switched it off (a key deactivated by hand stays off). Revoked
-        is final (409 afterwards). 400 for an App that is not an agent.
+        if the suspension switched it off (a key deactivated by hand stays off). An
+        agent suspended here, its owner''s suspension included, can be resumed only
+        here: the portal''s resume answers 409. Revoked is final (409 afterwards).
+        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
+        not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -19032,11 +19708,14 @@ paths:
       - apps
   /apps/{id}/revoke:
     post:
-      description: Sets an agent App's status (active, suspended, revoked). Suspend
-        and revoke switch the App's key off (suspended_reason agent_suspended) and
+      description: 'Sets an agent App''s status (active, suspended, revoked). Suspend
+        and revoke switch the App''s key off (suspended_reason agent_suspended) and
         take its token client off the edges; reactivate switches the key back on only
-        if the suspension switched it off (a key deactivated by hand stays off). Revoked
-        is final (409 afterwards). 400 for an App that is not an agent.
+        if the suspension switched it off (a key deactivated by hand stays off). An
+        agent suspended here, its owner''s suspension included, can be resumed only
+        here: the portal''s resume answers 409. Revoked is final (409 afterwards).
+        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
+        not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -19069,11 +19748,14 @@ paths:
       - apps
   /apps/{id}/suspend:
     post:
-      description: Sets an agent App's status (active, suspended, revoked). Suspend
-        and revoke switch the App's key off (suspended_reason agent_suspended) and
+      description: 'Sets an agent App''s status (active, suspended, revoked). Suspend
+        and revoke switch the App''s key off (suspended_reason agent_suspended) and
         take its token client off the edges; reactivate switches the key back on only
-        if the suspension switched it off (a key deactivated by hand stays off). Revoked
-        is final (409 afterwards). 400 for an App that is not an agent.
+        if the suspension switched it off (a key deactivated by hand stays off). An
+        agent suspended here, its owner''s suspension included, can be resumed only
+        here: the portal''s resume answers 409. Revoked is final (409 afterwards).
+        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
+        not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -19194,10 +19876,13 @@ paths:
   /apps/{id}/token-binding/approve:
     post:
       description: 'Accepts an App auto-provisioned for a token client while approval
-        was required: the App and its key are activated and the binding approved,
-        so the client authenticates within the binding push. Activating the App also
-        approves it. 409 when the App is not awaiting approval. Needs the publish
-        permission on apps, as activating an App does. Enterprise.'
+        was required, or an agent registered in the portal: the App and its key are
+        activated and its token client or SPIFFE ID approved, so it authenticates
+        within the binding push. data is that binding, null for an agent with a generated
+        key only. Activating the App also approves it. 409 when the App is not awaiting
+        approval, or is an agent that was suspended or revoked meanwhile. Needs the
+        publish permission on apps, as activating an App does, and an administrator
+        to approve a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -19211,6 +19896,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.AppTokenBinding'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -19227,7 +19916,8 @@ paths:
   /apps/{id}/token-binding/reject:
     post:
       description: 'Refuses an App auto-provisioned for a token client while approval
-        was required: the App is deleted. 409 when the App is not awaiting approval.
+        was required, or an agent registered in the portal: the App is deleted, or
+        for a project''s agent revoked. 409 when the App is not awaiting approval.
         Needs the delete permission on apps, as deleting an App does. Enterprise.'
       parameters:
       - description: App ID
@@ -19364,8 +20054,9 @@ paths:
       consumes:
       - application/json
       description: Apply one action to up to 100 apps. Each id is processed independently;
-        the response lists every id with ok or an error. Requires apps:publish for
-        activate/deactivate and apps:delete for delete.
+        the response lists every id with ok or an error. Activating an app whose SPIFFE
+        ID awaits approval needs an administrator. Requires apps:publish for activate/deactivate
+        and apps:delete for delete.
       parameters:
       - description: Action and ids
         in: body
@@ -21361,6 +22052,65 @@ paths:
       summary: My agents
       tags:
       - portal
+    post:
+      consumes:
+      - application/json
+      description: 'Registers an agent the caller owns (no project_id) or, in Enterprise,
+        an agent member of a project the caller leads (project_id; a Project Lead
+        in force, else 403). Its identity is a generated key (identity.kind key: the
+        key is in this response once and never returned again) or, in Enterprise,
+        an identity provider client (idp_client: issuer_id, tenant_id, client_id)
+        or a workload''s SPIFFE ID (spiffe: spiffe_id); 409 when the client or SPIFFE
+        ID is bound to any App. min_assurance needs Enterprise token authentication
+        (402), and is 409, listing them in edges, while a connected Microgateway cannot
+        enforce it. The agent serves nothing until an administrator approves it: the
+        key of a standalone agent registered with one is switched on, every other
+        agent is approved in the token approvals. A standalone agent has no LLMs,
+        tools or datasources until an administrator grants them; a project''s agent
+        has the project''s.'
+      parameters:
+      - description: Agent
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/services.PortalAgentRegistration'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.PortalAgentRegisteredBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Register an agent
+      tags:
+      - portal
   /common/agent-identities/{id}:
     get:
       description: 'An agent the caller can see (as GET /common/agent-identities lists
@@ -21368,7 +22118,8 @@ paths:
         it can reach: the models, tools, datasources and MCP servers the gateways
         serve to its App, each MCP server with who governs access to it. suspend_in
         is idp when an identity provider alone governs everything it reaches, so suspending
-        it in AI Studio would stop nothing. Any other App answers 404.'
+        it in AI Studio would stop nothing, and unknown when what it reaches could
+        not be read (access is then left out). Any other App answers 404.'
       parameters:
       - description: Agent App ID
         in: path
@@ -21401,6 +22152,139 @@ paths:
       security:
       - BearerAuth: []
       summary: One of my agents
+      tags:
+      - portal
+  /common/agent-identities/{id}/resume:
+    post:
+      description: 'Reactivates a suspended agent the caller owns, or one in a project
+        the caller leads; a key an administrator switched off, or one never approved,
+        stays off. 403 for an agent the caller only sees; 404 for one they do not;
+        409 for an agent an administrator suspended (suspended_by_admin: only an administrator
+        resumes it), a revoked one, and an agent member awaiting approval.'
+      parameters:
+      - description: Agent App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Resume one of my agents
+      tags:
+      - portal
+  /common/agent-identities/{id}/suspend:
+    post:
+      description: 'Suspends an agent the caller owns, or one in a project the caller
+        leads: its status becomes suspended and its key stops working. An agent member
+        is suspended through its membership. warnings names the agent''s Tyk keys
+        that Tyk has not confirmed to be off. 403 for an agent the caller only sees;
+        404 for one they do not; 409 for a revoked agent, and for an agent member
+        awaiting approval.'
+      parameters:
+      - description: Agent App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Suspend one of my agents
+      tags:
+      - portal
+  /common/agent-identity-issuers:
+    get:
+      description: 'The enabled token issuers an agent can be registered with (identity.kind
+        idp_client): id and name only. Empty in Community Edition.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentIssuersBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Identity providers for registering an agent
+      tags:
+      - portal
+  /common/agent-identity-projects:
+    get:
+      description: 'The active projects where the caller is a Project Lead in force,
+        the same rule POST /common/agent-identities applies (a Lead by role without
+        a membership row included): id and name only. Empty without projects (Community
+        Edition).'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentProjectsBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Projects I can register an agent in
       tags:
       - portal
   /common/apps:
@@ -24064,7 +24948,8 @@ paths:
       consumes:
       - application/json
       description: Update an existing credential's information. 409 when active is
-        true for a revoked agent App's key (revoked is final).
+        true for the key of an agent App that is suspended (resume the agent instead)
+        or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -24105,8 +24990,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate a credential by its ID. 409 for a revoked agent App's
-        key (revoked is final).
+      description: Activate a credential by its ID. 409 for the key of an agent App
+        that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -28159,7 +29044,9 @@ paths:
         stored calls keep the version they were classified with. classifier_llm_id
         and classifier_sample are optional too: Microgateways send the text of blocks
         the rules leave open to that LLM, only from calls to LLMs whose privacy score
-        is not higher than its own. Full administrators only (Enterprise).'
+        is not higher than its own. archive is optional: with one, the raw rows of
+        a day are archived before they expire, and stay in the database for as long
+        as that fails. Full administrators only (Enterprise).'
       parameters:
       - description: Settings
         in: body
@@ -29773,12 +30660,24 @@ paths:
       - TykMCP
   /mcp-credentials/{id}/revoke:
     post:
+      description: 'tyk_confirmed says whether Tyk has confirmed that the key is off.
+        False means that it may still work: last_error says why, and AI Studio tries
+        again with every sync. If Tyk refuses, the answer is an error and the credential
+        stays live, with revoke_mode requested, until a sync succeeds. key_deleted_in_tyk
+        closes a credential whose stored key id AI Studio can no longer decrypt, without
+        asking Tyk: it confirms that the key was deleted there. For any other credential
+        it is refused with 409.'
       parameters:
       - description: Credential ID
         in: path
         name: id
         required: true
         type: string
+      - description: Reason and confirmation
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/api.mcpCredentialActionInput'
       responses:
         "200":
           description: OK
@@ -29807,6 +30706,9 @@ paths:
       - TykMCP
   /mcp-credentials/{id}/suspend:
     post:
+      description: 'tyk_confirmed says whether Tyk has confirmed that the key is off.
+        False means that it may still work: last_error says why, and AI Studio tries
+        again with every sync.'
       parameters:
       - description: Credential ID
         in: path
@@ -34668,10 +35570,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: status suspends (the agent's status becomes suspended and its key
-        stops working) or reactivates an agent member; allocation sets its own allocation
-        and use_default drops it. A member's allocation needs a Project Lead or projects
-        write. Enterprise.
+      description: 'status suspends (the agent''s status becomes suspended and its
+        key stops working) or reactivates an agent member; allocation sets its own
+        allocation and use_default drops it. A member''s allocation needs a Project
+        Lead or projects write. Setting an agent that awaits approval active approves
+        it: this needs the publish permission on apps, and an administrator to approve
+        a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: Project ID
         in: path

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"reflect"
@@ -512,7 +513,11 @@ func (a *API) setProjectArchived(archived bool) gin.HandlerFunc {
 		if archived {
 			op = svc.Archive
 		}
-		p, err := op(c.Request.Context(), actingUser(c), stored.ID)
+		var p *models.Project
+		err := a.service.SyncMCPGrantsOnce(c.Request.Context(), func(ctx context.Context) (err error) {
+			p, err = op(ctx, actingUser(c), stored.ID)
+			return err
+		})
 		if err != nil {
 			writeProjectError(c, err)
 			return

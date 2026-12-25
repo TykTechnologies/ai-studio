@@ -111,7 +111,7 @@ const AgentDetail = () => {
         // Add system message
         setTestMessages(prev => [...prev, {
           type: 'system',
-          content: `Connected to agent. Session ID: ${data.session_id}`,
+          content: `Connected to the managed agent. Session ID: ${data.session_id}`,
         }]);
       });
       
@@ -220,7 +220,7 @@ const AgentDetail = () => {
     if (!testConnected || !testSessionId) {
       setTestMessages(prev => [...prev, {
         type: 'error',
-        content: 'Not connected to agent. Please wait for connection to establish.',
+        content: 'Not connected to the managed agent. Please wait for connection to establish.',
       }]);
       return;
     }
@@ -572,7 +572,7 @@ const AgentDetail = () => {
                     >
                       {testMessages.length === 0 ? (
                         <Typography variant="bodySmallDefault" color="text.secondary">
-                          Send a message to test the agent
+                          Send a message to test the managed agent
                         </Typography>
                       ) : (
                         testMessages.map((msg, idx) => (

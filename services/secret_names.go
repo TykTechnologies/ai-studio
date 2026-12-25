@@ -142,6 +142,11 @@ func secretHoldersOf(db *gorm.DB, name string) ([]SecretHolder, error) {
 		}
 	}
 
+	// So are the context ledger's settings, which are one row.
+	if len(byType[models.SecretRefObjectLedgerArchive]) > 0 {
+		add(SecretHolder{Type: models.SecretRefObjectLedgerArchive, ID: 1, Name: models.LedgerArchiveName})
+	}
+
 	// Datasource connection strings (an indexed column; a reference is the
 	// whole value). Tables are checked first: test databases that migrate
 	// only some models still save secrets.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -60,9 +61,10 @@ func (a *API) validateAppMCPBindings(c *gin.Context, actorID uint, actorAdmin bo
 }
 
 // applyAppMCPServers replaces the App's bindings and returns the App
-// reloaded with them. It writes the error response itself.
-func (a *API) applyAppMCPServers(c *gin.Context, app *models.App, serverIDs []uint) (*models.App, bool) {
-	reloaded, err := a.service.SetAppMCPServers(app.ID, serverIDs, capabilityActorOption(c))
+// reloaded with them. It writes the error response itself. ctx may come from
+// a SyncMCPGrantsOnce.
+func (a *API) applyAppMCPServers(ctx context.Context, c *gin.Context, app *models.App, serverIDs []uint) (*models.App, bool) {
+	reloaded, err := a.service.SetAppMCPServersIn(ctx, app.ID, serverIDs, capabilityActorOption(c))
 	if writeProjectRefusal(c, err) {
 		return nil, false
 	}

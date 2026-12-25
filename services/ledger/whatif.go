@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
@@ -26,6 +27,7 @@ const (
 	maxWhatIfDays     = 90
 	maxWhatIfLevers   = 10
 	maxWhatIfItems    = 50
+	maxWhatIfParam    = 255 // characters, as many as a model has in the ledger
 )
 
 // ErrInvalidWhatIf is wrapped by what CheckWhatIf returns.
@@ -39,7 +41,14 @@ const (
 	// LeverUnusedMCP leaves out the definitions of MCP tools that no call in the
 	// scope used: single tools when all its sessions have their raw rows, else
 	// whole servers.
-	LeverUnusedMCP   = "unused_mcp_tools"
+	LeverUnusedMCP = "unused_mcp_tools"
+	// LeverRouting sends the calls of the model from to to_model of to_vendor, at
+	// its list price and with the same tokens.
+	LeverRouting = "model_routing"
+	// LeverCacheLifetime gives all cache writes a lifetime of 5 or 60 minutes.
+	LeverCacheLifetime = "cache_lifetime"
+	// LeverBudget stops the calls of a UTC day or month once they cost amount.
+	LeverBudget      = "budget"
 	LeverCompression = "compression"
 )
 
@@ -65,7 +74,31 @@ func leverOf(id string, params map[string]any) (lever, error) {
 	case LeverUnusedMCP:
 		err = readParams(params, &struct{}{})
 		l = unusedMCP{}
+	case LeverRouting:
+		m := routing{}
+		err = readParams(params, &m)
+		if err == nil && (m.From == "" || m.ToModel == "" || m.ToVendor == "") {
+			err = errors.New("from, to_vendor and to_model are required")
+		}
+		l = m
+	case LeverCacheLifetime:
+		c := cacheLifetime{}
+		err = readParams(params, &c)
+		if err == nil && c.Minutes != 5 && c.Minutes != 60 {
+			err = errors.New("minutes must be 5 or 60")
+		}
+		l = c
+	case LeverBudget:
+		b := budget{}
+		err = readParams(params, &b)
+		if err == nil && !(b.Amount > 0 && b.Amount <= 1e9) {
+			err = errors.New("amount must be over 0")
+		} else if err == nil && b.Per != "day" && b.Per != "month" {
+			err = errors.New("per must be day or month")
+		}
+		l = b
 	case LeverCompression:
+		err = readParams(params, &struct{}{})
 		l = compression{}
 	default:
 		return nil, fmt.Errorf("%w: no lever %q", ErrInvalidWhatIf, id)
@@ -79,6 +112,13 @@ func leverOf(id string, params map[string]any) (lever, error) {
 func readParams(params map[string]any, to any) error {
 	if len(params) == 0 {
 		return nil
+	}
+	// Not in what is decoded: params are stored as they came, and two keys can
+	// differ in case alone.
+	for key, v := range params {
+		if s, ok := v.(string); ok && utf8.RuneCountInString(s) > maxWhatIfParam {
+			return fmt.Errorf("%.50q has more than %d characters", key, maxWhatIfParam)
+		}
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -115,9 +155,13 @@ func CheckWhatIf(scope models.WhatIfScope, levers []models.WhatIfLever) error {
 	if len(levers) == 0 || len(levers) > maxWhatIfLevers {
 		return invalid(fmt.Sprintf("a run has 1 to %d levers", maxWhatIfLevers))
 	}
-	for _, l := range levers {
-		if _, err := leverOf(l.ID, l.Params); err != nil {
+	for _, asked := range levers {
+		l, err := leverOf(asked.ID, asked.Params)
+		if err != nil {
 			return err
+		}
+		if b, ok := l.(budget); ok && b.Per == "month" && scope.From != nil && scope.From.UTC().Day() != 1 {
+			return invalid("a monthly budget needs a period that starts on the first of a month")
 		}
 	}
 	return nil
@@ -170,6 +214,7 @@ func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error
 // currency.
 type whatIfScope struct {
 	sessions []models.LedgerSessionRollup // nil for a period
+	period   *TotalsFilter                // nil for sessions
 	currency string
 	usage    []models.LedgerUsage
 	baseline models.WhatIfTotals
@@ -243,7 +288,7 @@ func loadPeriod(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 		f.AgentType = &scope.AgentType
 	}
 	var rows []models.LedgerDailyRollup
-	const by = "category_id, tool, currency"
+	const by = "category_id, tool, model, currency"
 	if err := f.days(db).Select(by + ", " + daySums).Group(by).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -252,10 +297,11 @@ func loadPeriod(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 		covered[d.Currency] += d.CoveredCalls
 	}
 	s := newWhatIfScope(covered)
+	s.period = &f
 	var leftOut int64
 	var others []models.LedgerUsage
 	for _, d := range rows {
-		u := models.LedgerUsage{CategoryID: d.CategoryID, Tool: d.Tool, Currency: d.Currency, LedgerAmounts: d.LedgerAmounts}
+		u := models.LedgerUsage{CategoryID: d.CategoryID, Tool: d.Tool, Model: d.Model, Currency: d.Currency, LedgerAmounts: d.LedgerAmounts}
 		if d.Currency != s.currency {
 			leftOut += d.Calls
 			others = append(others, u)

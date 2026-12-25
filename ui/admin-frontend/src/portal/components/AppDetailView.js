@@ -41,7 +41,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { getConfig } from "../../config";
 import { DangerButton, SecondaryLinkButton } from "../../admin/styles/sharedStyles";
 import pubClient from "../../admin/utils/pubClient";
-import AppStatusChip, { getAppStatusFromApp } from "./AppStatusChip";
+import AppStatusChip, { APP_STATUS, getAppStatusFromApp } from "./AppStatusChip";
 import { Line } from "react-chartjs-2";
 import DateRangePicker from "../../admin/components/common/DateRangePicker";
 import AppMCPUsage from "../../admin/components/mcp-analytics/AppMCPUsage";
@@ -334,6 +334,9 @@ const AppDetailView = () => {
   if (error) return <Typography color="error">{error}</Typography>;
   if (!app) return <Typography>App not found</Typography>;
 
+  // The chip, the notice and the MCP section all go by this one.
+  const status = getAppStatusFromApp(app);
+
   // Where the budget came from. The API does not record it today, and the
   // portal's app builder has no budget field, so any budget on a portal App
   // is the platform default. If the backend starts reporting budget_source,
@@ -610,7 +613,7 @@ const AppDetailView = () => {
           <Grid item xs={9}>
             {/* The one status for the App. It used to say "Inactive" here and
                 "Pending approval" beside the credential for the same App. */}
-            <AppStatusChip status={getAppStatusFromApp(app)} />
+            <AppStatusChip status={status} />
           </Grid>
           <Grid item xs={3}>
             <FieldLabel>Data sources:</FieldLabel>
@@ -754,7 +757,24 @@ const AppDetailView = () => {
             portal said "submitted for approval" once, on the previous screen,
             and then showed a secret you could copy with nothing indicating it
             was not yet live -- so the state was discovered as a 401. */}
-        {!app.attributes.credential.active && (
+        {[APP_STATUS.AGENT_SUSPENDED, APP_STATUS.AGENT_REVOKED].includes(status) && (
+          <Alert severity="warning" sx={{ mb: 2 }} data-testid="agent-stopped">
+            {status === APP_STATUS.AGENT_REVOKED
+              ? "This agent is revoked, which is final. The key below stays off."
+              : "This agent is suspended. The key below stays off at least until the agent is resumed."}{" "}
+            <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
+          </Alert>
+        )}
+        {/* An agent can also be inactive because it waits for its approval;
+            the App does not say which, the agent's page does. */}
+        {status === APP_STATUS.DISABLED && app.attributes.agent_status && (
+          <Alert severity="info" sx={{ mb: 2 }} data-testid="agent-off">
+            This agent is switched off, or it waits for an administrator&apos;s approval.
+            The key below does not work.{" "}
+            <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
+          </Alert>
+        )}
+        {status === APP_STATUS.AWAITING_APPROVAL && (
           <Alert severity="info" sx={{ mb: 2 }}>
             <AlertTitle>Awaiting approval</AlertTitle>
             This credential is not active yet. An administrator has to approve
@@ -782,24 +802,30 @@ const AppDetailView = () => {
             <FieldLabel>Secret:</FieldLabel>
           </Grid>
           <Grid item xs={9}>
-            <Box display="flex" alignItems="center">
-              <FieldValue>
-                {showSecret
-                  ? app.attributes.credential.secret
-                  : "••••••••••••••••"}
-              </FieldValue>
-              <IconButton onClick={toggleSecretVisibility} size="small">
-                {showSecret ? <VisibilityOffIcon /> : <VisibilityIcon />}
-              </IconButton>
-              <IconButton
-                onClick={() =>
-                  copyToClipboard(app.attributes.credential.secret)
-                }
-                size="small"
-              >
-                <ContentCopyIcon />
-              </IconButton>
-            </Box>
+            {/* An agent's key is shown once, when it is registered, and the
+                API never returns it again (znqr.70). */}
+            {!app.attributes.credential.secret ? (
+              <FieldValue>Shown once, when the agent was registered</FieldValue>
+            ) : (
+              <Box display="flex" alignItems="center">
+                <FieldValue>
+                  {showSecret
+                    ? app.attributes.credential.secret
+                    : "••••••••••••••••"}
+                </FieldValue>
+                <IconButton onClick={toggleSecretVisibility} size="small">
+                  {showSecret ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                </IconButton>
+                <IconButton
+                  onClick={() =>
+                    copyToClipboard(app.attributes.credential.secret)
+                  }
+                  size="small"
+                >
+                  <ContentCopyIcon />
+                </IconButton>
+              </Box>
+            )}
           </Grid>
         </Grid>
 
@@ -1648,6 +1674,7 @@ const AppDetailView = () => {
               tools={appTools}
               mcpServers={app.attributes.mcp_servers || []}
               toolBaseUrl={toolDisplayUrl}
+              status={status}
             />
           </>
         )}

@@ -581,6 +581,7 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	}
 	loc := submit(reqID, nil)
 	assert.Equal(t, "invalid_request", loc.Query().Get("error"), "several projects: one must be chosen")
+	assert.Equal(t, "s", loc.Query().Get("state"), "a refusal carries the state too")
 	loc = submit(authorize(), &ids[1])
 	code := loc.Query().Get("code")
 	require.NotEmpty(t, code, loc.String())
@@ -840,6 +841,7 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 		loc := submit(f.appID)
 		assert.Equal(t, "invalid_request", loc.Query().Get("error"))
 		assert.Equal(t, models.ErrSignInAppNotProjects.Error(), loc.Query().Get("error_description"))
+		assert.Equal(t, "s", loc.Query().Get("state"))
 
 		loc = submit(0)
 		code := loc.Query().Get("code")

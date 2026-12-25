@@ -53,6 +53,15 @@ describe("isConfigSave", () => {
     expect(isConfigSave("post", "/filters/test")).toBe(false);
     expect(isConfigSave("post", "/plugins/9/rpc/list_assets")).toBe(false);
   });
+
+  it("does not count an agent's status change, which edges get without a push", () => {
+    ["suspend", "reactivate", "revoke"].forEach((action) => {
+      expect(affectsGatewayConfig("post", `/apps/9/${action}`)).toBe(true);
+      expect(isConfigSave("post", `/apps/9/${action}`)).toBe(false);
+    });
+    expect(isConfigSave("post", "/apps/9/activate-credential")).toBe(true);
+    expect(isConfigSave("patch", "/apps/9")).toBe(true);
+  });
 });
 
 describe("notifyConfigChanged", () => {

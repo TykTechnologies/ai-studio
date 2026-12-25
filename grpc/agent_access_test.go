@@ -47,6 +47,42 @@ func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 		require.NoError(t, db.Model(&models.Tool{}).Where("id = ?", tool.ID).UpdateColumn("active", strings.HasSuffix(tool.Name, "-true")).Error)
 	}
 
+	// Routers by their embedder: its LLM in another namespace, gone, in the
+	// router's own, or none (standalone).
+	embedder := func(name string, llm *models.LLM) *uint {
+		e := &models.Embedder{Name: name, Vendor: models.OPENAI, ModelName: "embed"}
+		if llm != nil {
+			e.LLMID, e.Vendor = &llm.ID, ""
+		}
+		require.NoError(t, db.Omit("LLM").Create(e).Error)
+		return &e.ID
+	}
+	embedLLM := func(ns string) *models.LLM {
+		l := &models.LLM{Name: "embed " + ns, Vendor: models.OPENAI, APIKey: "k", APIEndpoint: "https://api.example.com/v1", Namespace: ns}
+		require.NoError(t, db.Create(l).Error)
+		return l
+	}
+	gone := embedLLM("")
+	goneID := embedder("LLM gone", gone)
+	require.NoError(t, db.Delete(gone).Error)
+	removed := embedder("removed", nil)
+	require.NoError(t, db.Delete(&models.Embedder{}, *removed).Error)
+	for name, r := range map[string]struct {
+		ns       string
+		embedder *uint
+	}{
+		"other-namespace": {"", embedder("us", embedLLM("us"))},
+		"llm-gone":        {"", goneID},
+		"embedder-gone":   {"", removed},
+		"own-namespace":   {"eu", embedder("eu", embedLLM("eu"))},
+		"standalone":      {"eu", embedder("standalone", nil)},
+	} {
+		row := models.SemanticRouter{Name: "SR " + name, Slug: "sr-" + name, Active: true, Namespace: r.ns, EmbedderID: r.embedder}
+		require.NoError(t, db.Omit("Embedder").Create(&row).Error)
+		sems = append(sems, row)
+	}
+	extraRouters := map[string]int{"": 2, "eu": 2}
+
 	// How many of each kind: a row under "global" is sent to no edge.
 	for ns, want := range map[string]int{"": 4, "eu": 2, "default": 2, "global": 0} {
 		t.Run("agent in namespace "+fmt.Sprintf("%q", ns), func(t *testing.T) {
@@ -100,7 +136,11 @@ func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 				said["datasource"] = append(said["datasource"], uint32(o.ID))
 			}
 			for _, kind := range []string{"llm", "tool", "datasource", "model_router", "semantic_router"} {
-				assert.Len(t, served[kind], want, kind)
+				n := want
+				if kind == "semantic_router" {
+					n += extraRouters[ns]
+				}
+				assert.Len(t, served[kind], n, kind)
 				assert.ElementsMatch(t, served[kind], said[kind], kind)
 			}
 		})

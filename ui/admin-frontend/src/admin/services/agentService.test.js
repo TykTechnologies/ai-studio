@@ -96,7 +96,7 @@ describe('AgentService', () => {
     test('should use default error message when none provided', async () => {
       apiClient.get.mockRejectedValueOnce(new Error('Network error'));
 
-      await expect(agentService.listAgents()).rejects.toThrow('Failed to fetch agents');
+      await expect(agentService.listAgents()).rejects.toThrow('Failed to fetch managed agents');
     });
   });
 

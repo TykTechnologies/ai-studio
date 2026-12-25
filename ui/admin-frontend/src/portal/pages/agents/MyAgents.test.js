@@ -10,7 +10,7 @@ import { agent, page, usage } from "./fixtures";
 
 jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
-  default: { get: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn() },
 }));
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
@@ -84,6 +84,30 @@ describe("MyAgents", () => {
     expect(within(theirs).getByText("$7.00 of $20.00 (35%)")).toBeInTheDocument();
     expect(within(theirs).getByText("Not in the last 90 days")).toBeInTheDocument();
     expect(lastParams()).toEqual({ page: 1, page_size: 25 });
+  });
+
+  it("registers an agent and loads the list again", async () => {
+    routes();
+    pubClient.post.mockResolvedValue({
+      data: { data: agent(9, { name: "new-bot" }), key: { key_id: "k", secret: "s" }, awaiting_approval: true },
+    });
+    renderPage();
+    await screen.findByTestId("my-agent-1");
+    const loads = () => pubClient.get.mock.calls.filter(([url]) => url === "/common/agent-identities").length;
+    const before = loads();
+    fireEvent.click(screen.getByTestId("register-agent"));
+    fireEvent.change(await screen.findByLabelText("Name", { exact: false }), { target: { value: "new-bot" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register" }));
+    expect(await screen.findByTestId("register-agent-key")).toBeInTheDocument();
+    await waitFor(() => expect(loads()).toBe(before + 1));
+  });
+
+  it("marks an agent awaiting admin approval in the list", async () => {
+    routes([mine, agent(3, { name: "new-bot", awaiting_approval: true })]);
+    renderPage();
+    const row = await screen.findByTestId("my-agent-3");
+    expect(within(row).getByText("Awaiting admin approval")).toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-1")).queryByText("Awaiting admin approval")).not.toBeInTheDocument();
   });
 
   it("opens an agent", async () => {

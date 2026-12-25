@@ -31,7 +31,7 @@ const (
 // leaves blocks without their call.
 var rawTables = []string{"ledger_blocks", "ledger_calls"}
 
-// beforeDayFunc is beforeDayGoes, except in tests.
+// beforeDayFunc is archiver.beforeDay, except in tests.
 type beforeDayFunc func(ctx context.Context, db *gorm.DB, day time.Time) error
 
 // StartRetention removes raw ledger rows past the retention, on the leading
@@ -40,15 +40,19 @@ type beforeDayFunc func(ctx context.Context, db *gorm.DB, day time.Time) error
 // it is switched on, and those from before it was switched off expire. In
 // Community Edition it does nothing.
 //
+// With an archive set, a day is archived before it is removed. notify tells the
+// administrators when that fails; nil tells nobody.
+//
 // stop has to be called before the lease is released.
-func StartRetention(db *gorm.DB, leader partition.Leader) (stop func(), err error) {
+func StartRetention(db *gorm.DB, leader partition.Leader, notify Notifier) (stop func(), err error) {
 	if !config.IsEnterprise() {
 		return func() {}, nil
 	}
+	a := &archiver{sink: archiveSink, notify: notify, now: time.Now, then: beforeDayGoes}
 	if isSQLite(db) {
-		return startSweeper(&sweeper{db: db, leader: leader, now: time.Now, beforeDay: beforeDayGoes}), nil
+		return startSweeper(&sweeper{db: db, leader: leader, now: time.Now, beforeDay: a.beforeDay}), nil
 	}
-	m, err := newMaintainer(db, leader, beforeDayGoes)
+	m, err := newMaintainer(db, leader, a.beforeDay)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import { CapabilityChips, TYK_517_FEATURES, tykSupports } from "./tykShared";
+import { CapabilityChips, KeySettingsAlert, TYK_517_FEATURES, tykSupports } from "./tykShared";
 
 // TAS-125: the probe reports the Tyk 5.17 MCP features; the UI offers a
 // feature's settings only when the connection's probe found it.
@@ -37,5 +37,20 @@ describe("CapabilityChips", () => {
     expect(screen.getByTestId("capability-mcp_aggregator")).toHaveTextContent("MCP aggregators: no");
     expect(screen.getByTestId("capability-remote_tool_overrides")).toHaveTextContent("Remote tool overrides: ok");
     expect(screen.getByTestId("capability-mcp_2026_07_28")).toHaveTextContent("MCP 2026-07-28: unverified");
+  });
+});
+
+describe("KeySettingsAlert", () => {
+  it("names the settings while the Dashboard refuses key changes", () => {
+    const { rerender } = render(
+      <KeySettingsAlert capabilities={{ key_update_by_hash: { state: "denied", detail: "set enable_update_key_by_hash to true" } }} />
+    );
+    expect(screen.getByTestId("key-settings-alert")).toHaveTextContent("set enable_update_key_by_hash to true");
+    ["ok", "unverified"].forEach((state) => {
+      rerender(<KeySettingsAlert capabilities={{ key_update_by_hash: { state } }} />);
+      expect(screen.queryByTestId("key-settings-alert")).not.toBeInTheDocument();
+    });
+    rerender(<KeySettingsAlert />);
+    expect(screen.queryByTestId("key-settings-alert")).not.toBeInTheDocument();
   });
 });

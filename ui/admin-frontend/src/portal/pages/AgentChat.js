@@ -85,19 +85,19 @@ const AgentChat = () => {
       const data = await agentService.getAgent(agentId);
 
       if (!data) {
-        setError('Agent not found');
+        setError('Managed agent not found');
         return;
       }
 
       if (!data.isActive) {
-        setError('This agent is currently inactive');
+        setError('This managed agent is currently inactive');
         return;
       }
 
       setAgent(data);
     } catch (err) {
       console.error('Error loading agent:', err);
-      setError(err.message);
+      setError(err.status === 404 ? 'Managed agent not found' : err.message);
     } finally {
       setLoading(false);
     }
@@ -177,7 +177,7 @@ const AgentChat = () => {
 
     } catch (err) {
       console.error('Error connecting to agent:', err);
-      setError(`Failed to connect to agent: ${err.message}`);
+      setError(`Failed to connect to the managed agent: ${err.message}`);
     }
   };
 
@@ -257,7 +257,7 @@ const AgentChat = () => {
   if (error || !agent) {
     return (
       <Box sx={{ p: 4 }}>
-        <Alert severity="error">{error || 'Agent not found'}</Alert>
+        <Alert severity="error">{error || 'Managed agent not found'}</Alert>
         <Box sx={{ mt: 2 }}>
           <IconButton onClick={handleBack}>
             <ArrowBackIcon />
@@ -366,7 +366,7 @@ const AgentChat = () => {
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                           <CircularProgress size={20} />
                           <Typography variant="bodySmallDefault" color="text.secondary">
-                            Connecting to agent...
+                            Connecting to the managed agent...
                           </Typography>
                         </Box>
                       ) : (
@@ -424,7 +424,7 @@ const AgentChat = () => {
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, my: 2 }}>
                         <CircularProgress size={20} />
                         <Typography variant="bodySmallDefault" color="text.secondary">
-                          Agent is thinking...
+                          Managed agent is thinking...
                         </Typography>
                       </Box>
                     )}
@@ -449,7 +449,7 @@ const AgentChat = () => {
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                       <CircularProgress size={20} />
                       <Typography variant="bodySmallDefault" color="text.secondary">
-                        Connecting to agent...
+                        Connecting to the managed agent...
                       </Typography>
                     </Box>
                   ) : (

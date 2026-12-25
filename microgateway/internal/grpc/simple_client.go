@@ -599,12 +599,10 @@ type SPIFFEBindingsSink interface {
 // services.TokenBindingStore).
 type UserLinksSink interface {
 	// ApplyUserLinksFrom holds the links of a table message (set false: a
-	// full table from a control plane that sends none). withEntitlements:
-	// the links carry has_member_app and the users'
-	// entitlements (TokenBindingTable.entitlements_set). readAt: when the
+	// full table from a control plane that sends none). readAt: when the
 	// control plane began to read them (user_links_read_at), zero when it
 	// did not say.
-	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error
+	ApplyUserLinksFrom(set bool, links []*pb.TokenUserLink, readAt time.Time) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
 	// UserGroupsHash is the hash of the groups the links carry, "" when no
@@ -654,7 +652,7 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 		if msg.UserLinksReadAt != nil {
 			readAt = msg.UserLinksReadAt.AsTime()
 		}
-		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks, readAt); err != nil {
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.UserLinks, readAt); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}
@@ -1673,22 +1671,53 @@ func (c *SimpleEdgeClient) collectBasicMetrics() *pb.EdgeMetrics {
 // attemptReconnection handles automatic reconnection to control server with exponential backoff
 func (c *SimpleEdgeClient) attemptReconnection() {
 	if !c.reconnecting.CompareAndSwap(false, true) {
-		return // Already attempting reconnection
+		// Whoever holds the guard checks the connection when it lets go.
+		log.Debug().Msg("A reconnection is already under way")
+		return
 	}
-	defer c.reconnecting.Store(false)
 	// The stream whose end asked for this may have been replaced since: a
 	// failback ends the stream itself and opens the next one while it holds
 	// the guard, and the ended stream's request to reconnect can arrive
 	// after the guard is free again. Reconnecting then would drop a
 	// connection that is fine.
-	if c.connected.Load() {
-		return
+	if !c.connected.Load() {
+		c.awaitStreamEnd()
+		if !c.reconnectLoop() {
+			c.reconnecting.Store(false) // stopped, or out of attempts
+			return
+		}
 	}
-	c.reconnectLoop()
+	c.releaseReconnect()
 }
 
-// reconnectLoop reconnects until it succeeds or the client stops. The caller
-// holds c.reconnecting.
+// awaitStreamEnd waits until the receive loop of the last stream has
+// finished. It clears connected first and the rest of its stream's state
+// after that, which the next stream is about to set.
+func (c *SimpleEdgeClient) awaitStreamEnd() {
+	c.streamMu.RLock()
+	done := c.streamDone
+	c.streamMu.RUnlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-c.stopCh:
+	}
+}
+
+// releaseReconnect lets go of the reconnect guard and checks the connection
+// again: a stream that ended while the guard was held found it taken and did
+// not start a reconnection, so start it now.
+func (c *SimpleEdgeClient) releaseReconnect() {
+	c.reconnecting.Store(false)
+	if !c.connected.Load() && !c.stopping() {
+		c.goWork(c.attemptReconnection)
+	}
+}
+
+// reconnectLoop reconnects until it succeeds (true), or until the client
+// stops or is out of attempts (false). The caller holds c.reconnecting.
 //
 // With one control endpoint it waits out a backoff (doubling from
 // EDGE_RECONNECT_INTERVAL, jittered, capped at 30 s) before every attempt.
@@ -1697,7 +1726,7 @@ func (c *SimpleEdgeClient) attemptReconnection() {
 // when all of them have failed does the backoff begin. From then on each
 // backoff is followed by one pass over the whole list from its first entry,
 // so the backoff applies per pass, not per endpoint.
-func (c *SimpleEdgeClient) reconnectLoop() {
+func (c *SimpleEdgeClient) reconnectLoop() bool {
 	c.reconnectAttempts = 0
 
 	log.Debug().Msg("Starting automatic reconnection to control server with exponential backoff")
@@ -1715,10 +1744,10 @@ func (c *SimpleEdgeClient) reconnectLoop() {
 		select {
 		case <-time.After(time.Duration(rand.Float64() * jitterFactor * float64(baseDelay))):
 		case <-c.stopCh:
-			return
+			return false
 		}
 		if c.tryEndpoints(int(c.endpointIdx.Load())+1, others) {
-			return
+			return true
 		}
 	}
 
@@ -1731,7 +1760,7 @@ func (c *SimpleEdgeClient) reconnectLoop() {
 				Int("attempts", c.reconnectAttempts).
 				Int("max_reconnects", c.maxReconnects).
 				Msg("Maximum reconnection attempts reached")
-			return
+			return false
 		}
 
 		// Calculate exponential backoff with jitter
@@ -1748,7 +1777,7 @@ func (c *SimpleEdgeClient) reconnectLoop() {
 			// Continue with reconnection attempt
 		case <-c.stopCh:
 			log.Debug().Msg("Reconnection cancelled due to client shutdown")
-			return
+			return false
 		}
 
 		// Stop() closes stopCh. A nil c.conn is not a stop signal: a failed
@@ -1756,14 +1785,14 @@ func (c *SimpleEdgeClient) reconnectLoop() {
 		// left edges disconnected after any outage longer than one attempt.
 		if c.stopping() {
 			log.Debug().Msg("Client stopped, stopping reconnection attempts")
-			return
+			return false
 		}
 
 		// Attempt to re-establish connection and stream: one pass over the
 		// endpoints, from the first.
 		if !c.tryEndpoints(0, max(len(c.endpoints), 1)) {
 			if c.stopping() {
-				return
+				return false
 			}
 			log.Error().
 				Int("attempt", c.reconnectAttempts).
@@ -1779,7 +1808,7 @@ func (c *SimpleEdgeClient) reconnectLoop() {
 
 		// Reset attempt counter
 		c.reconnectAttempts = 0
-		return
+		return true
 	}
 }
 
@@ -1993,14 +2022,7 @@ func (c *SimpleEdgeClient) tryFailback() {
 	if !c.reconnecting.CompareAndSwap(false, true) {
 		return // a reconnect is under way; it starts from the first endpoint anyway
 	}
-	defer func() {
-		c.reconnecting.Store(false)
-		// A stream that ended while the failback held the guard found it
-		// taken and did not start a reconnection: start it now.
-		if !c.connected.Load() && !c.stopping() {
-			c.goWork(c.attemptReconnection)
-		}
-	}()
+	defer c.releaseReconnect()
 	if c.endpointIdx.Load() == 0 || !c.connected.Load() {
 		return
 	}

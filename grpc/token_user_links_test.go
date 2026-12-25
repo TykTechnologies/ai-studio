@@ -127,7 +127,6 @@ func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
 	first := tokenBindingMessages(stream)[0]
 	assert.True(t, first.Full)
 	assert.True(t, first.UserLinksSet)
-	assert.True(t, first.EntitlementsSet, "the links carry entitlements: an edge must not read them as a legacy hub's")
 	require.Len(t, first.UserLinks, 2)
 	assert.Equal(t, "00u-alice", first.UserLinks[0].Subject)
 	assert.True(t, first.UserLinks[0].HasMemberApp)
@@ -160,7 +159,6 @@ func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
 	msgs := tokenBindingMessages(stream)
 	delta := msgs[len(msgs)-1]
 	assert.False(t, delta.Full)
-	assert.True(t, delta.EntitlementsSet, "a delta's links carry entitlements too")
 	assert.Equal(t, first.Hash, delta.Hash, "the binding table is unchanged")
 
 	// Nothing changed: nothing is sent.

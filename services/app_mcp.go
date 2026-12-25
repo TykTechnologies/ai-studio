@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 )
 
 // ErrMCPServerNotVisible is returned when an App would be bound to an MCP
@@ -93,6 +96,12 @@ func (s *Service) ValidateMCPServerBindings(userID uint, isAdmin bool, llmIDs []
 // clears the App's attested guardrail capability; the returned App's
 // GuardrailCapabilityReset says so.
 func (s *Service) SetAppMCPServers(appID uint, serverIDs []uint, opts ...AppOption) (*models.App, error) {
+	return s.SetAppMCPServersIn(context.Background(), appID, serverIDs, opts...)
+}
+
+// SetAppMCPServersIn is SetAppMCPServers as one part of a request: the wait
+// for Tyk is left to the SyncMCPGrantsOnce that ctx comes from.
+func (s *Service) SetAppMCPServersIn(ctx context.Context, appID uint, serverIDs []uint, opts ...AppOption) (*models.App, error) {
 	var app models.App
 	if err := s.DB.First(&app, appID).Error; err != nil {
 		return nil, err
@@ -118,7 +127,7 @@ func (s *Service) SetAppMCPServers(appID uint, serverIDs []uint, opts ...AppOpti
 	if err != nil {
 		return nil, fmt.Errorf("failed to set app MCP servers: %w", err)
 	}
-	s.syncAppMCPGrants(appID)
+	s.syncAppMCPGrantsIn(ctx, appID)
 	out, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, err
@@ -146,16 +155,145 @@ func (s *Service) GetAppMCPServers(appID uint) ([]models.MCPServer, error) {
 	return app.MCPServers, nil
 }
 
-// syncAppMCPGrants asks the Tyk MCP integration (Enterprise) to reconcile
-// the grant ledger. Best effort: a failure is logged, never surfaced to the
-// App operation that triggered it.
-func (s *Service) syncAppMCPGrants(appID uint) {
-	if s.TykMCP == nil {
+// mcpGrantSyncTimeout bounds what one change waits for Tyk, however many
+// Apps and keys it touches. A variable for tests.
+var mcpGrantSyncTimeout = 30 * time.Second
+
+// syncAppMCPGrants asks the Tyk MCP integration (Enterprise) to bring the
+// grants and Tyk keys of Apps in step with them. Best effort: a failure is
+// logged, never surfaced to the operation that triggered it, and the
+// integration's next scheduled sync tries again.
+//
+// Tyk may be slow or not answer, so callers defer it: ending the App's OAuth
+// tokens and telling the edges never wait for it.
+func (s *Service) syncAppMCPGrants(appIDs ...uint) {
+	if s.TykMCP == nil || len(appIDs) == 0 {
 		return
 	}
-	if err := s.TykMCP.SyncAppGrants(context.Background(), appID); err != nil {
-		logAppMCPGrantSyncFailure(appID, err)
+	ctx, cancel := context.WithTimeout(context.Background(), mcpGrantSyncTimeout)
+	defer cancel()
+	// Every App is visited, also once the time is up: its grants are closed
+	// in Studio's own database, and its keys record why they are not off.
+	for _, appID := range appIDs {
+		if err := s.TykMCP.SyncAppGrants(ctx, appID); err != nil {
+			logAppMCPGrantSyncFailure(appID, err)
+		}
 	}
+}
+
+// mcpGrantBatch collects the Apps of one SyncMCPGrantsOnce.
+type mcpGrantBatch struct {
+	mu     sync.Mutex
+	appIDs []uint
+	closed bool
+}
+
+type mcpGrantBatchKey struct{}
+
+func (b *mcpGrantBatch) add(appIDs []uint) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.closed {
+		b.appIDs = append(b.appIDs, appIDs...)
+	}
+	return !b.closed
+}
+
+func (b *mcpGrantBatch) close() []uint {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	return uniqueUintIDs(b.appIDs)
+}
+
+// SyncMCPGrantsOnce runs a change of several Apps and asks Tyk once, for all
+// of them, when it is over: every App is off in AI Studio before the first
+// wait, and they share one limit. It does so also if the change fails part
+// way. Inside another SyncMCPGrantsOnce that one asks. What still uses the
+// context afterwards asks for itself.
+func (s *Service) SyncMCPGrantsOnce(ctx context.Context, change func(context.Context) error) error {
+	b := &mcpGrantBatch{}
+	defer func() { s.syncAppMCPGrantsIn(ctx, b.close()...) }()
+	return change(context.WithValue(ctx, mcpGrantBatchKey{}, b))
+}
+
+// syncAppMCPGrantsIn is syncAppMCPGrants, left to the SyncMCPGrantsOnce that
+// ctx comes from, if any.
+func (s *Service) syncAppMCPGrantsIn(ctx context.Context, appIDs ...uint) {
+	if b, ok := ctx.Value(mcpGrantBatchKey{}).(*mcpGrantBatch); ok && b.add(appIDs) {
+		return
+	}
+	s.syncAppMCPGrants(appIDs...)
+}
+
+// syncMCPGrantsOfCredential is syncAppMCPGrants for the App a credential
+// belongs to.
+func (s *Service) syncMCPGrantsOfCredential(credentialID uint) {
+	if s.TykMCP == nil || credentialID == 0 {
+		return
+	}
+	var appIDs []uint
+	if err := s.DB.Model(&models.App{}).Where("credential_id = ?", credentialID).Pluck("id", &appIDs).Error; err != nil {
+		logger.Warnf("mcp access grants of credential %d not reconciled: %v", credentialID, err)
+		return
+	}
+	s.syncAppMCPGrants(appIDs...)
+}
+
+// MCPKeyWarnings says which Tyk keys of an App that was just suspended or
+// revoked Tyk has not confirmed to be off, for the person who did it. With
+// cause, each says why (administrators). A key list that cannot be read is
+// a warning too.
+func (s *Service) MCPKeyWarnings(ctx context.Context, appID uint, cause bool) []string {
+	if s.TykMCP == nil {
+		return nil
+	}
+	var keys []models.MCPCredentialResponse
+	for page := 1; ; page++ {
+		list, err := s.TykMCP.ListCredentials(ctx, tykmcp.CredentialFilter{AppID: appID, Page: page, PageSize: tykmcp.MaxPageSize})
+		if errors.Is(err, tykmcp.ErrEnterpriseFeature) {
+			return nil
+		}
+		if err != nil {
+			logger.Warnf("mcp keys of app %d not checked after it was switched off: %v", appID, err)
+			msg := "AI Studio could not check whether the App's Tyk keys are switched off."
+			if cause {
+				msg += " Look at them under MCP credentials."
+			} else {
+				msg += " Ask an administrator to look at them."
+			}
+			return []string{msg}
+		}
+		keys = append(keys, list.Credentials...)
+		if len(list.Credentials) == 0 || int64(len(keys)) >= list.Total {
+			break
+		}
+	}
+	var out []string
+	for _, c := range keys {
+		switch c.Status {
+		case models.MCPCredentialSuspended, models.MCPCredentialRevoked:
+			if c.TykConfirmed == nil || *c.TykConfirmed {
+				continue
+			}
+		case models.MCPCredentialMinting, models.MCPCredentialFailed:
+			continue // no key yet: the mint withdraws it once it sees the App
+		}
+		key := "key"
+		if c.KeyHint != "" {
+			key = "key …" + c.KeyHint
+		} else if len(c.TykKeyHash) >= 8 {
+			key = "key " + c.TykKeyHash[:8]
+		}
+		msg := fmt.Sprintf("The App's Tyk %s on %s may still be on. AI Studio tries again with every sync", key, c.ConnectionName)
+		if cause && c.LastError != "" {
+			msg += ": " + c.LastError
+		} else {
+			msg += "."
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func logAppMCPGrantSyncFailure(appID uint, err error) {
