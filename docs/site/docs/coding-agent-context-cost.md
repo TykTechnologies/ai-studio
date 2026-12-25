@@ -187,6 +187,8 @@ Each change has its own table: **As recorded** next to **With the change (estima
 - **Don't add up the savings.** Each change is calculated on its own.
 - **Use another model compares costs only.** Whether its answers would have been good enough is not known. A model without a price for cached tokens is calculated with its input price for them.
 - **Compare covered calls with all calls** here too: "Estimated from 80 of 100 calls" means that 20 calls are in no figure except the number of calls.
+- **What a change is calculated from** is above its table: the summaries of sessions and days, or the detailed records of each call.
+- **Model prices used** lists the prices as they were when the result was calculated. If you change a [model price](./model-prices.md) later, a saved result stays as it is. Results that needed no price have no list.
 - **A result has one currency,** the one with the most covered calls. Calls in another currency are listed as not included.
 - **Not calculated** comes with the reason, for example a missing model price. It doesn't mean that the change saves nothing.
 - **Very new calls** can be missing in the line **Recorded** although the changes include them. Calculate again after a few minutes.
@@ -220,7 +222,7 @@ All of these need `analytics` read. For sessions, `{id}` and `session_ids` are t
 | `GET /api/v1/analytics/insights` | The insights of a period, with totals for each rule |
 | `POST /api/v1/analytics/what-if` | Starts a [what-if](#what-if) calculation (202) |
 | `GET /api/v1/analytics/what-if` | Your calculations and those shared with you |
-| `GET /api/v1/analytics/what-if/{id}` | One calculation. Read it again until its `status` is `done` or `failed` |
+| `GET /api/v1/analytics/what-if/{id}` | One calculation, with the `prices` it used, per token. Read it again until its `status` is `done` or `failed` |
 | `PATCH /api/v1/analytics/what-if/{id}` | Changes `name` or `shared` |
 | `DELETE /api/v1/analytics/what-if/{id}` | Deletes it |
 

@@ -77,7 +77,8 @@ A run recalculates recorded calls from the database alone. A test runs the engin
 - **Levers are independent.** Each has its own `baseline` and `projected`, as one that needs raw rows can cover fewer calls than the run. Savings must not be added up.
 - **Limits:** 1 to 10 levers, and 255 characters for a text parameter.
 - **`skipped`** says why a lever has no figures. It must never look like a saving of 0.
-- **Levels:** `rollup` works for sessions and periods, `ledger` needs raw rows and so sessions, `payload` needs request bodies.
+- **Prices:** `whatif_results.prices` has the model prices that costs were divided or calculated with, as they were then. Only the answer for one run returns them, to everybody who can read the run. The list leaves them empty.
+- **Levels** are on the result page in words: `rollup` works for sessions and periods, `ledger` needs raw rows and so sessions, `payload` needs request bodies.
 
 | Lever | Level | How |
 |---|---|---|
