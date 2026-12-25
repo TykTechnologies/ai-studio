@@ -442,10 +442,11 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
   only. The tools of a remote server that does not support that version are
   missing.
-- **Servers behind `/mcp`:** an aggregator calls a server at its upstream URL
-  without a path of its own. AI Studio removes a trailing `/mcp` from a remote
-  server's upstream URL when you register it, so the tools of such a server
-  are missing unless it also answers without `/mcp`. Call it directly.
+- **The server's address:** a remote server you register in AI Studio must
+  answer at an address that ends in `/mcp`. If you register
+  `https://host/base`, that is `https://host/base/mcp`. The tools of a server
+  that answers only at `https://host/base` don't work in an aggregator.
+  See [How AI Studio changes a server's proxy](#how-ai-studio-changes-a-server-s-proxy).
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
   On a Dashboard connection a consumption policy limits the whole key in Tyk,
@@ -525,6 +526,48 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **`per_api` policies:** the aggregator cannot be used with a server that has
   a `per_api` policy pinned.
 - **Turning it off**, or deleting the App, removes the aggregator from Tyk.
+
+### How AI Studio changes a server's proxy
+
+Tyk's aggregator calls a server at its listen path. When a remote server joins
+its first aggregator, AI Studio therefore moves `/mcp` from the proxy's
+endpoint into its listen path and upstream URL in Tyk. This applies to servers
+you registered in AI Studio and to servers linked to a submission.
+
+- **Clients:** the URL that AI Studio shows stays the same, and so do the
+  server's tools, limits and credentials. Calls to the listen path without
+  `/mcp` get a 404 from then on.
+- **It stays:** the change applies to all Apps that use the server. AI Studio
+  does not undo it when the server leaves the aggregator or the aggregator is
+  turned off. The audit log has it as **Change MCP proxy for an aggregator**.
+- **The first save can take longer:** AI Studio changes the proxies one after
+  the other, which can take a second or more per server on a Tyk Gateway
+  connection. After 20 seconds the save goes on without the servers that are
+  not done, and the next sync adds them.
+- **If the change cannot be made now:** Tyk refuses it, the proxy was edited in
+  Tyk since the last sync, the proxy or the policies cannot be read, or a sync
+  is running. The server is left out with the reason, and AI Studio tries again
+  at the next sync.
+
+AI Studio does not change a proxy, and leaves the server out, if:
+
+- the proxy was made in Tyk and is not linked to a submission;
+- it has more endpoints than `/mcp`, or `/mcp` takes no POST;
+- another MCP server has the listen path it would get;
+- it has a setting that can change where calls go, such as load balancing,
+  service discovery, a URL rewrite or a rule for the `/mcp` endpoint;
+- a policy on the Tyk Dashboard has rules for single paths of the server.
+
+Direct calls to such a server work as before.
+
+::: warning Keys made outside AI Studio
+AI Studio checks the policies for path rules, but not the keys. If a key that
+was made outside AI Studio has a rule of its own for the path `/mcp` on the
+server, the rule no longer matches after the change. Check such keys before the
+server joins an aggregator.
+:::
+
+### Identity and API
 
 ::: warning The caller's identity stops at the aggregator
 This is a Tyk limitation. The aggregator does not pass the caller's
