@@ -2,4 +2,4 @@
 section: upgrade
 group: Tyk MCP servers
 ---
-- **Give the MCP server behind an OAuth 2.1 proxy its own credential before you push the proxy** (TAS-127). After a push from AI Studio, the MCP server no longer gets the client's token. The push says when it makes this change. If the server needs a credential, use a static header other than `Authorization`, basic authentication or token exchange. See [OAuth 2.1 consumer authentication](docs/site/docs/tyk-mcp-integration.md#oauth-2-1-consumer-authentication).
+- **Check the MCP servers behind your OAuth 2.1 proxies before you push a proxy** (TAS-127). A push from AI Studio sets the proxy up so that the client's token stays at the gateway, and says when it does so. If your MCP server relies on the client's token, give it a credential of its own first: a static header other than `Authorization`, or basic authentication. See [OAuth 2.1 consumer authentication](docs/site/docs/tyk-mcp-integration.md#oauth-2-1-consumer-authentication).
