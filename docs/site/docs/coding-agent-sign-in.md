@@ -203,7 +203,7 @@ For Claude Code, put the gateway's address and the credential in the machine fil
 | Tool | Command | Ends the sign-in in AI Studio |
 |---|---|---|
 | Claude Code | `/logout` | Yes |
-| `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there. If it cannot read the keychain, it stops and changes nothing |
+| `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there. If the sign-in is in a keychain that it cannot read, it stops and changes nothing |
 | Codex | `codex logout`, `/logout` | **No** |
 | OpenCode | `opencode auth logout` | **No**. It only removes the sign-in from the machine |
 
