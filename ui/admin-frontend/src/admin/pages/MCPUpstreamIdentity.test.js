@@ -150,7 +150,7 @@ describe("MCPUpstreamIdentity", () => {
     rerender(<UpstreamIdentitySummary identity={{ mode: "static_header", header_name: "X-Api-Key" }} />);
     expect(screen.getByTestId("upstream-identity")).toHaveTextContent("X-Api-Key");
     rerender(<UpstreamIdentitySummary identity={{ mode: "none" }} />);
-    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("no credential");
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("No fixed header or token exchange is set");
     // An unknown or empty mode shows nothing rather than an empty box.
     rerender(<UpstreamIdentitySummary identity={{ mode: "" }} />);
     expect(screen.queryByTestId("upstream-identity")).not.toBeInTheDocument();
