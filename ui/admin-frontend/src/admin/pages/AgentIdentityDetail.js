@@ -40,11 +40,22 @@ export const actionsFor = (status) =>
     suspended: ["reactivate", "revoke"],
   })[status] || [];
 
+// An agent its owner suspended can still be suspended here, so that only an
+// administrator resumes it. A project's agent follows its membership.
+const ADMIN_HOLD_FLAG = "agent_suspended_by_admin";
+const canHold = (at) =>
+  at.agent_status === "suspended" && !at.managed_by_project && !at.metadata?.governance_flags?.[ADMIN_HOLD_FLAG];
+
 const ACTION_TEXT = {
   suspend: {
     label: "Suspend",
     title: "Suspend agent",
     message: "Calls made as this agent are refused until it is reactivated. Its key is switched off and its token client is taken off the edges.",
+  },
+  hold: {
+    label: "Block resume",
+    title: "Block the owner from resuming this agent",
+    message: "The agent is already suspended. After this, only an administrator can reactivate it.",
   },
   reactivate: {
     label: "Reactivate",
@@ -56,6 +67,14 @@ const ACTION_TEXT = {
     title: "Revoke agent",
     message: "Revoking is final: this agent can never be reactivated. Create a new agent to replace it.",
   },
+};
+
+// Said after a status change: the admin must know whether the gateways still
+// serve the agent. "Block resume" changes nothing for them.
+const DONE_TEXT = {
+  suspend: "Agent suspended. Connected Microgateways refuse its calls within seconds, without a push.",
+  reactivate: "Agent reactivated. Connected Microgateways follow within seconds, without a push.",
+  revoke: "Agent revoked. Connected Microgateways refuse its calls within seconds, without a push.",
 };
 
 const Field = ({ label, children }) => (
@@ -82,6 +101,7 @@ const AgentIdentityDetail = () => {
   const [usage, setUsage] = useState(null);
   const [lastSeen, setLastSeen] = useState(undefined);
   const [error, setError] = useState("");
+  const [warnings, setWarnings] = useState([]);
   const [pending, setPending] = useState(null);
   const [editing, setEditing] = useState(false);
   const { notify, snackbarProps } = useFeedbackSnackbar();
@@ -134,8 +154,12 @@ const AgentIdentityDetail = () => {
     const action = pending;
     setPending(null);
     setError("");
+    setWarnings([]);
     try {
-      setApp(await setAgentStatus(id, action));
+      const res = await setAgentStatus(id, action === "hold" ? "suspend" : action);
+      setApp(res.app);
+      setWarnings(res.warnings);
+      if (DONE_TEXT[action]) notify(DONE_TEXT[action]);
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
     }
@@ -173,7 +197,7 @@ const AgentIdentityDetail = () => {
             </ManagedLock>
           )}
           {canPublish &&
-            actionsFor(at.agent_status).map((action) => {
+            [...(canHold(at) ? ["hold"] : []), ...actionsFor(at.agent_status)].map((action) => {
               const Button = action === "reactivate" ? PrimaryButton : DangerButton;
               return (
                 <Button key={action} variant="contained" onClick={() => setPending(action)}>
@@ -193,6 +217,11 @@ const AgentIdentityDetail = () => {
           </Alert>
         )}
         <ManagedByProjectBanner attributes={at} />
+        {warnings.map((w, i) => (
+          <Alert key={i} severity="warning" sx={{ mb: 2 }} data-testid="agent-key-warning">
+            {w}
+          </Alert>
+        ))}
         <Grid container spacing={2} sx={{ mb: 3 }}>
           <Field label="Owner">{owner || `User ${at.user_id}`}</Field>
           {isEnterprise && (

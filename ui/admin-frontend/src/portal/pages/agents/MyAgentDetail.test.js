@@ -9,7 +9,7 @@ import { access, agent, usage } from "./fixtures";
 
 jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
-  default: { get: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn() },
 }));
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
@@ -98,10 +98,47 @@ describe("MyAgentDetail", () => {
     expect(screen.queryByText("None", { selector: "[data-testid=my-agent-project]" })).not.toBeInTheDocument();
   });
 
-  it("says when the key is off", async () => {
-    answer({ data: agent(2, { key_active: false }), spend_tracked: true });
+  const OFF_KEY = { id: 0, kind: "key", value: "17", approval_status: "approved", switched_off: true };
+  const CLIENT = { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" };
+
+  it("says that calls are refused when the key is off, with an approved client too", async () => {
+    // Suspending it at its identity provider is not what stops it now.
+    const servers = [{ id: 6, name: "Tickets", slug: "tickets", governance: { mode: "idp", issuers: ["https://idp.example"] } }];
+    answer({
+      data: agent(2, { key_active: false, bindings: [OFF_KEY, CLIENT], suspend_in: "idp", access: access({ mcp_servers: servers }) }),
+      spend_tracked: true,
+    });
     renderAt();
-    expect(await screen.findByText(/key is switched off/)).toBeInTheDocument();
+    expect(await screen.findByTestId("my-agent-off")).toHaveTextContent("key is switched off, so AI Studio's gateways refuse its calls");
+    expect(within(screen.getByTestId("my-agent-binding-0")).getByText("Switched off")).toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-binding-6")).queryByText("Switched off")).not.toBeInTheDocument();
+    expect(screen.getByText(/None of them works while its key is switched off/)).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
+  });
+
+  it("says nothing of a key for an agent that has none", async () => {
+    answer({ data: agent(2, { key_active: false, bindings: [CLIENT] }), spend_tracked: true });
+    renderAt();
+    await screen.findByTestId("my-agent-binding-6");
+    expect(screen.queryByTestId("my-agent-off")).not.toBeInTheDocument();
+    expect(screen.queryByText(/None of them works/)).not.toBeInTheDocument();
+  });
+
+  it("says when the App is off, not the key", async () => {
+    answer({ data: agent(2, { app_active: false, bindings: [{ ...OFF_KEY, switched_off: undefined }] }), spend_tracked: true });
+    renderAt();
+    const notice = await screen.findByTestId("my-agent-off");
+    expect(notice).toHaveTextContent("App is switched off, so AI Studio's gateways refuse its calls");
+    expect(notice).not.toHaveTextContent("key");
+    expect(screen.queryByText("Switched off")).not.toBeInTheDocument();
+    expect(screen.queryByText(/None of them works/)).not.toBeInTheDocument();
+  });
+
+  it("lists a suspended agent's key as switched off", async () => {
+    answer({ data: agent(2, { agent_status: "suspended", key_active: false, bindings: [OFF_KEY] }), spend_tracked: true });
+    renderAt();
+    expect(within(await screen.findByTestId("my-agent-binding-0")).getByText("Switched off")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-off")).not.toBeInTheDocument();
   });
 
   const STUDIO = { mode: "studio" };
@@ -113,8 +150,8 @@ describe("MyAgentDetail", () => {
         suspend_in: "studio",
         access: access({
           models: [
-            { kind: "llm", id: 1, name: "Claude EU", slug: "claude-eu", models: ["claude-*", "claude-x"], any_model: false },
-            { kind: "llm", id: 2, name: "OpenAI", slug: "openai", models: ["gpt-x"], any_model: true },
+            { kind: "llm", id: 1, name: "Claude EU", slug: "claude-eu", models: ["claude-*"], default_model: "claude-x", any_model: false },
+            { kind: "llm", id: 2, name: "OpenAI", slug: "openai", models: [], default_model: "gpt-x", any_model: true },
             { kind: "model_router", id: 1, name: "Fast", slug: "fast", models: ["small"], any_model: false },
           ],
           tools: [{ id: 3, name: "Search", slug: "search", rest_access_enabled: true, mcp_access_enabled: true, operations: ["find", "get"] }],
@@ -131,7 +168,7 @@ describe("MyAgentDetail", () => {
     });
     renderAt();
     const rowText = async (section, name) => within(await screen.findByTestId(section)).findByRole("row", { name: new RegExp(`^${name}`) });
-    expect(await rowText("my-agent-models", "Claude EU")).toHaveTextContent("claude-*, claude-x");
+    expect(await rowText("my-agent-models", "Claude EU")).toHaveTextContent("claude-* (default claude-x)");
     expect(await rowText("my-agent-models", "OpenAI")).toHaveTextContent("Any model (default gpt-x)");
     expect(await rowText("my-agent-models", "Fast")).toHaveTextContent("Model Router");
     expect(await rowText("my-agent-tools", "Search")).toHaveTextContent("REST, MCP");
@@ -169,9 +206,12 @@ describe("MyAgentDetail", () => {
     expect(screen.getByText("No MCP servers.")).toBeInTheDocument();
     unmount();
 
-    answer({ data: agent(2, { suspend_in: "studio" }), spend_tracked: true });
+    answer({ data: agent(2, { suspend_in: "unknown" }), spend_tracked: true });
     renderAt();
     expect(await screen.findByTestId("my-agent-access-unknown")).toBeInTheDocument();
+    expect(screen.getByTestId("my-agent-suspend-unknown")).toHaveTextContent("not known whether suspending");
+    expect(screen.getByTestId("my-agent-suspend")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
   });
 
   const IDP_SERVER = { id: 6, name: "Tickets", slug: "tickets", governance: IDP };
@@ -181,7 +221,8 @@ describe("MyAgentDetail", () => {
   describe.each([
     ["suspended", { agent_status: "suspended" }, /^Suspending does not stop/],
     ["revoked", { agent_status: "revoked" }, /^Revoking does not stop/],
-    ["key off", { key_active: false }, /^Switching the key off does not stop/],
+    ["key off", { key_active: false, bindings: [OFF_KEY] }, /^Switching the key off does not stop/],
+    ["App off", { app_active: false }, /^Switching the App off does not stop/],
   ])("%s", (_, state, stops) => {
     it.each([
       ["an identity provider's", [IDP_SERVER], "idp", ["Tickets"], ["by your identity provider, revoke"], ["outside AI Studio, or"]],
@@ -215,6 +256,33 @@ describe("MyAgentDetail", () => {
     });
   });
 
+  it("says next to Suspend which servers it would not stop, to who can suspend it", async () => {
+    const data = agent(2, { suspend_in: "studio", access: access({ mcp_servers: [STUDIO_SERVER, IDP_SERVER] }) });
+    answer({ data, spend_tracked: true });
+    const { unmount } = renderAt();
+    expect(await screen.findByTestId("my-agent-suspend")).toBeInTheDocument();
+    const notice = screen.getByTestId("my-agent-not-stopped");
+    expect(notice).toHaveTextContent("Suspending does not stop");
+    expect(notice).toHaveTextContent("Tickets");
+    expect(notice).not.toHaveTextContent("Weather");
+    expect(screen.queryByTestId("my-agent-suspend-unknown")).not.toBeInTheDocument();
+    unmount();
+
+    answer({ data: { ...data, can_manage: false }, spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-not-stopped")).not.toBeInTheDocument();
+  });
+
+  it("shows the agent's own key, which has no binding id", async () => {
+    answer({ data: agent(2, { bindings: [{ id: 0, kind: "key", value: "17", approval_status: "approved" }] }), spend_tracked: true });
+    renderAt();
+    const key = await screen.findByTestId("my-agent-binding-0");
+    expect(within(key).getByText("API key")).toBeInTheDocument();
+    expect(within(key).getByText("17")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-no-bindings")).not.toBeInTheDocument();
+  });
+
   it("does not suggest that a revoked agent comes back", async () => {
     answer({ data: agent(2, { agent_status: "revoked", access: access() }), spend_tracked: true });
     renderAt();
@@ -235,5 +303,99 @@ describe("MyAgentDetail", () => {
     pubClient.get.mockRejectedValue({ response: { status: 500, data: { errors: [{ detail: "reading the agent failed" }] } } });
     renderAt();
     expect(await screen.findByText("reading the agent failed")).toBeInTheDocument();
+  });
+
+  describe("suspend and resume (znqr.70)", () => {
+    it("lets the owner suspend an active agent, then resume it", async () => {
+      answer({ data: agent(2, { name: "release-bot" }), spend_tracked: true });
+      pubClient.post.mockImplementation((url) =>
+        Promise.resolve({
+          data: {
+            data: agent(2, { name: "release-bot", agent_status: url.endsWith("/suspend") ? "suspended" : "active" }),
+            spend_tracked: true,
+          },
+        })
+      );
+      renderAt();
+      fireEvent.click(await screen.findByTestId("my-agent-suspend"));
+      expect(await screen.findByTestId("my-agent-resume")).toBeInTheDocument();
+      expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/suspend");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("my-agent-resume"));
+      expect(await screen.findByTestId("my-agent-suspend")).toBeInTheDocument();
+      expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/resume");
+    });
+
+    it("says an administrator suspended it and offers no Resume", async () => {
+      answer({ data: agent(2, { agent_status: "suspended", suspended_by_admin: true }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-admin-suspended-2")).toBeInTheDocument();
+      expect(screen.getByText(/Only an administrator can resume it/)).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
+    it("offers nothing on a read-only or revoked agent", async () => {
+      answer({ data: projectAgent, spend_tracked: true });
+      const { unmount } = renderAt();
+      await screen.findByText("Apollo: triage bot");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+      unmount();
+
+      answer({ data: agent(2, { name: "gone", agent_status: "revoked" }), spend_tracked: true });
+      renderAt();
+      await screen.findByText("gone");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
+    it("shows why a change was refused", async () => {
+      answer({ data: agent(2, { name: "release-bot" }), spend_tracked: true });
+      pubClient.post.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "the agent awaits approval" }] } } });
+      renderAt();
+      fireEvent.click(await screen.findByTestId("my-agent-suspend"));
+      expect(await screen.findByText("the agent awaits approval")).toBeInTheDocument();
+    });
+
+    it("says an agent awaiting an administrator awaits approval", async () => {
+      answer({ data: agent(2, { name: "new-bot", awaiting_approval: true }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-awaiting")).toHaveTextContent("awaits an administrator's approval");
+      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
+    });
+
+    it.each(["active", "suspended"])("offers no Suspend or Resume while a %s agent awaits approval", async (agent_status) => {
+      answer({ data: agent(2, { agent_status, awaiting_approval: true }), spend_tracked: true });
+      renderAt();
+      await screen.findByTestId("my-agent-awaiting");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
+    it("with its App off, says its calls are refused whatever its identities, and still offers Suspend", async () => {
+      const bindings = [
+        { id: 5, kind: "key", value: "17", approval_status: "approved" },
+        { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" },
+      ];
+      answer({ data: agent(2, { app_active: false, bindings }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByText(/App is switched off, so AI Studio's gateways refuse its calls/)).toBeInTheDocument();
+      expect(screen.getByTestId("my-agent-suspend")).toBeInTheDocument();
+    });
+
+    it("offers no Suspend for an agent to suspend at its identity provider", async () => {
+      answer({ data: agent(2, { suspend_in: "idp" }), spend_tracked: true });
+      renderAt();
+      await screen.findByTestId("my-agent-suspend-at-provider");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+    });
+
+    it("says nothing of approval for an approved agent", async () => {
+      answer({ data: agent(2, { name: "old-bot", awaiting_approval: false }), spend_tracked: true });
+      renderAt();
+      await screen.findByText("old-bot");
+      expect(screen.queryByTestId("my-agent-awaiting")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-awaiting-2")).not.toBeInTheDocument();
+    });
   });
 });

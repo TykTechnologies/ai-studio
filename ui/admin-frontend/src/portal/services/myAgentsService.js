@@ -64,3 +64,26 @@ export const STATUS_OPTIONS = [
   ["suspended", "Suspended"],
   ["revoked", "Revoked"],
 ];
+
+// Registering, suspending and resuming (znqr.70,
+// api/portal_agent_register_handlers.go).
+
+// registerMyAgent answers { data, key, awaiting_approval, spend_tracked };
+// key ({ key_id, secret }) only for a key identity, and only here: nothing
+// returns it again.
+export const registerMyAgent = async (body) => (await pubClient.post("/common/agent-identities", body)).data;
+
+export const suspendMyAgent = async (id) => (await pubClient.post(`/common/agent-identities/${id}/suspend`)).data;
+
+export const resumeMyAgent = async (id) => (await pubClient.post(`/common/agent-identities/${id}/resume`)).data;
+
+// listMyAgentIssuers is the identity providers an agent can be registered
+// with ([{ id, name }]; none in Community Edition).
+export const listMyAgentIssuers = async () =>
+  (await pubClient.get("/common/agent-identity-issuers")).data?.data || [];
+
+// listMyAgentProjects is the projects the user can register an agent in
+// ([{ id, name }]): those where they are a Project Lead in force, the
+// register route's own rule.
+export const listMyAgentProjects = async () =>
+  (await pubClient.get("/common/agent-identity-projects")).data?.data || [];

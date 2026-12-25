@@ -191,31 +191,50 @@ func TestAgentSubjectAssertion_NotTheOwner(t *testing.T) {
 
 // Values written back as stored are no change: they are not saved again, so
 // they cannot undo what an administrator changed since; and a change an
-// administrator makes during another's save is not recorded as theirs.
+// administrator makes between any read of the App and its save is not recorded
+// as theirs. (During the save it cannot come: the save holds the App's row.)
 func TestAgentSubjectAssertion_WrittenBackIsNoChange(t *testing.T) {
 	api, do := agentGateAPI(t, false)
 	trail := &auditSpy{}
 	api.service.SetAuditService(trail)
 	path, stored := storedAgent(t, api, do(http.MethodPost, "/api/v1/apps", map[string]any{"may_assert_subject": true, "assert_subject_pattern": "bob"}))
 	require.Len(t, trail.recs, 1)
-	trail.recs = nil
+	id := stored().ID
 
-	var during func(tx *gorm.DB)
-	require.NoError(t, api.service.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:during", func(tx *gorm.DB) {
-		if a, ok := tx.Statement.Dest.(*models.App); ok && a.ID != 0 && during != nil {
-			f := during
-			during = nil
-			f(tx.Session(&gorm.Session{NewDB: true}))
+	// The change comes after the read-th time the request loads the App.
+	var armed, came bool
+	var read, reads int
+	set := func(tx *gorm.DB, may bool, pattern string) {
+		require.NoError(t, tx.Exec("UPDATE apps SET may_assert_subject = ?, assert_subject_pattern = ? WHERE id = ?", may, pattern, id).Error)
+	}
+	require.NoError(t, api.service.DB.Callback().Query().After("gorm:after_query").Register("test:loaded", func(tx *gorm.DB) {
+		// The save's own read under the row lock selects a few columns only.
+		if a, ok := tx.Statement.Dest.(*models.App); !ok || a.ID != id || len(tx.Statement.Selects) > 0 || !armed {
+			return
+		}
+		if reads++; reads == read {
+			armed, came = false, true
+			set(tx.Session(&gorm.Session{NewDB: true}), false, "eve")
 		}
 	}))
-	during = func(tx *gorm.DB) {
-		require.NoError(t, tx.Exec("UPDATE apps SET may_assert_subject = ?, assert_subject_pattern = ? WHERE id = ?", false, "eve", stored().ID).Error)
+	require.NoError(t, api.service.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:saved", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.App); ok {
+			armed = false // no read is left before the save
+		}
+	}))
+	for read = 1; ; read++ {
+		set(api.service.DB, true, "bob")
+		trail.recs, reads, came, armed = nil, 0, false, true
+		w := do(http.MethodPatch, path, map[string]any{"name": "renamed", "may_assert_subject": true, "assert_subject_pattern": "bob"})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.False(t, armed, "the App was saved")
+		if !came {
+			break
+		}
+		assert.False(t, stored().MayAssertSubject, "read %d", read)
+		assert.Equal(t, "eve", stored().AssertSubjectPattern, "read %d", read)
+		assert.Equal(t, "renamed", stored().Name)
+		assert.Empty(t, trail.recs, "read %d", read)
 	}
-	w := do(http.MethodPatch, path, map[string]any{"name": "renamed", "may_assert_subject": true, "assert_subject_pattern": "bob"})
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.Nil(t, during)
-	assert.False(t, stored().MayAssertSubject)
-	assert.Equal(t, "eve", stored().AssertSubjectPattern)
-	assert.Equal(t, "renamed", stored().Name)
-	assert.Empty(t, trail.recs)
+	require.Greater(t, read, 2, "the handler and the service each read the App before the save")
 }

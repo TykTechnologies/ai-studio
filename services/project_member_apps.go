@@ -198,7 +198,7 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 // active). License limits apply (GuardAppCreate, never the self-service
 // quota: the project is administrator-made). A failure after the insert
 // removes the App again.
-func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
+func (s *Service) CreateMemberApp(ctx context.Context, spec projects.MemberAppSpec) (*models.App, error) {
 	if spec.Agent == nil {
 		if err := s.refuseWithoutAccount(spec.OwnerID); err != nil {
 			return nil, err
@@ -223,7 +223,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 		return nil, memberAppRefusal(err)
 	}
 	undo := func(cause error) (*models.App, error) {
-		if derr := s.deleteApp(app.ID, false, true); derr != nil {
+		if derr := s.deleteApp(ctx, app.ID, false, true); derr != nil {
 			return nil, errors.Join(cause, fmt.Errorf("removing the half-made member App %d: %w", app.ID, derr))
 		}
 		return nil, cause
@@ -233,7 +233,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 			return undo(err)
 		}
 	}
-	if err := s.activateAppCredential(app.ID, true); err != nil {
+	if err := s.activateAppCredential(ctx, app.ID, true); err != nil {
 		return undo(err)
 	}
 	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
@@ -377,9 +377,16 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 }
 
 // SetMemberAppActive turns a member App's credential on (clearing its
-// suspension reason) or off with reason, through resumeAppCredential and
-// suspendAppCredential.
+// suspension reason) or off with reason. An agent member's status changes
+// with it, in one transaction (changeAppKey); a revoked agent stays
+// revoked.
 func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
+	return s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) error {
+		return s.setMemberAppActive(ctx, appID, active, reason)
+	})
+}
+
+func (s *Service) setMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -387,73 +394,24 @@ func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active boo
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
-		return models.ErrAgentRevoked
-	}
-	agent := app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked
 	if active {
-		// Reactivating: the key first, and the agent status only once the
-		// key is on, so a failed activation leaves the agent suspended
-		// (fail closed: edges resolve bindings by agent status). The key
-		// switch emits the App (system.app.approved): it carries the new
-		// status. resumeAppCredential clears the reason only once the key
-		// is back on, so a refused activation keeps it and can be retried.
-		prevReason := app.Credential.SuspendedReason
-		if agent {
-			app.AgentStatus = models.AgentStatusActive
-		}
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
 			return err
 		}
-		if err := s.resumeAppCredential(app, true); err != nil {
+		if err := s.switchMemberApp(ctx, app, models.AgentStatusActive, appKeyState{active: true}, true); err != nil {
 			return err
 		}
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
 			// Off again, with the reason it had before.
-			return errors.Join(err, s.suspendAppCredential(app, cmp.Or(prevReason, models.CredentialSuspendedMembershipRemoved), true))
+			prev := cmp.Or(app.Credential.SuspendedReason, models.CredentialSuspendedMembershipRemoved)
+			return errors.Join(err, s.switchMemberApp(ctx, app, models.AgentStatusSuspended, appKeyState{reason: prev}, true))
 		}
-		if !agent {
-			return nil
-		}
-		previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusActive)
-		if err != nil {
-			// The key is on but the agent is still suspended: switch the
-			// key back off with its reason, so the two agree again (a gateway
-			// that serves the key without reading the agent status would
-			// otherwise serve a suspended agent). A retry starts over.
-			app.AgentStatus = models.AgentStatusSuspended
-			if rerr := s.suspendAppCredential(app, prevReason, true); rerr != nil {
-				return errors.Join(err, rerr)
-			}
-			return err
-		}
-		s.auditAgentStatus(ctx, appID, previous, models.AgentStatusActive, 0, true)
-		s.agentStatusChanged(appID)
 		return nil
 	}
-	// Suspending: the agent status first (fail closed: token-bound calls
-	// are refused even if the key switch fails), and the edges are told
-	// even if the key switch then fails.
-	if agent {
-		previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusSuspended)
-		if err != nil {
-			return err
-		}
-		// A new member waiting for approval was never in use: the
-		// membership's own pending record says so.
-		if reason != models.CredentialSuspendedPendingApproval {
-			s.auditAgentStatus(ctx, appID, previous, models.AgentStatusSuspended, 0, true)
-		}
-		app.AgentStatus = models.AgentStatusSuspended
-	} else if app.IsAgent() {
-		// A revoked agent's key keeps its final reason.
-		reason = models.CredentialSuspendedMembershipRemoved
-	}
-	err = s.suspendAppCredential(app, reason, true)
-	if agent {
-		s.agentStatusChanged(appID)
-	}
-	return err
+	// A new member waiting for approval was never in use: the membership's
+	// own pending record says so.
+	audited := reason != models.CredentialSuspendedPendingApproval
+	return s.switchMemberApp(ctx, app, models.AgentStatusSuspended, appKeyState{reason: reason}, audited)
 }
 
 // RevokeMemberAgent revokes an agent member's App (agent_status revoked,
@@ -466,17 +424,48 @@ func (s *Service) RevokeMemberAgent(ctx context.Context, appID uint) error {
 	if !app.ManagedByProject || !app.IsAgent() {
 		return fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
 	}
-	previous, err := models.ChangeAgentStatus(s.DB, appID, models.AgentStatusRevoked)
+	return s.switchMemberApp(ctx, app, models.AgentStatusRevoked, appKeyState{reason: models.CredentialSuspendedMembershipRemoved}, true)
+}
+
+// switchMemberApp stores a member App's key state and, for an agent, its
+// status, and tells the edges. audited records the status change.
+func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status string, next appKeyState, audited bool) error {
+	statusChanged, previous := false, ""
+	err := s.changeAppKey(app.ID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
+		if key == nil {
+			return nil, errNoAppCredential
+		}
+		if !app.IsAgent() {
+			return &next, nil
+		}
+		if app.AgentStatus == models.AgentStatusRevoked && !next.active {
+			// A revoked agent's key keeps its final reason.
+			return &appKeyState{reason: models.CredentialSuspendedMembershipRemoved}, nil
+		}
+		if previous, err = models.ChangeAgentStatus(tx, app.ID, status); err != nil {
+			return nil, err
+		}
+		app.AgentStatus = status
+		statusChanged = true
+		return &next, nil
+	})
 	if err != nil {
 		return err
 	}
-	s.auditAgentStatus(ctx, appID, previous, models.AgentStatusRevoked, 0, true)
-	// The key switch emits the App: it carries the new status.
-	app.AgentStatus = models.AgentStatusRevoked
-	err = s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true)
-	// The revocation is stored even if the key switch failed: the edges
-	// are told either way.
-	s.agentStatusChanged(appID)
+	if statusChanged && audited {
+		s.auditAgentStatus(ctx, app.ID, previous, status, 0, true)
+	}
+	defer s.syncAppMCPGrantsIn(ctx, app.ID)
+	if next.active {
+		err = s.appActivated(app.ID)
+	} else {
+		err = s.afterAppKeyChange(app, true)
+	}
+	// The status is stored even if ending the App's tokens failed: the
+	// edges are told either way.
+	if statusChanged {
+		s.agentStatusChanged(app.ID)
+	}
 	return err
 }
 
@@ -496,7 +485,7 @@ func (s *Service) agentStatusChanged(appID uint) {
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old
-// key stops working at once (UpdateCredential tells the edges).
+// key stops working at once (rotateCredential tells the edges).
 func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Credential, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -514,7 +503,7 @@ func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Cre
 		return nil, err
 	}
 	cred.Secret = fresh.Secret
-	if err := s.updateCredential(cred); err != nil {
+	if err := s.rotateCredential(cred); err != nil {
 		return nil, err
 	}
 	return s.GetCredentialByID(cred.ID)
@@ -540,8 +529,8 @@ func sameBudget(a, b *float64) bool {
 // memberships (their member Apps' credentials are already off with the
 // rest of their Apps). Best effort, logged: the account change stands, and
 // the user's keys are off whatever the membership rows say.
-func (s *Service) endProjectMemberships(userID uint) {
-	if err := s.ProjectsService().UserDeactivated(context.Background(), userID); err != nil {
+func (s *Service) endProjectMemberships(ctx context.Context, userID uint) {
+	if err := s.ProjectsService().UserDeactivated(ctx, userID); err != nil {
 		logger.Warn(fmt.Sprintf("projects: ending the memberships of user %d: %v", userID, err))
 	}
 }

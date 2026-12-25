@@ -1,7 +1,6 @@
 package services
 
 import (
-	"errors"
 	"maps"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -25,10 +24,6 @@ const PortalAgentRegisteredFlag = "portal_agent_registered"
 // portalAgentRegisteredValue is the flag's value. The flag counts, not its
 // value.
 const portalAgentRegisteredValue = "true"
-
-// ErrReservedGovernanceFlag is returned when a caller of
-// SetAppGovernanceState names a flag that only Studio writes.
-var ErrReservedGovernanceFlag = errors.New("flag " + PortalAgentRegisteredFlag + " is set only by Studio, when an agent's registration is complete")
 
 // IsPortalAgentRegistered reports whether the App carries
 // PortalAgentRegisteredFlag.

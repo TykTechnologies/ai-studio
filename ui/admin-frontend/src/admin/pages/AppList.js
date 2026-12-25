@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { deactivateCredential } from "../services/appService";
-import { APP_STATUS, APP_STATUS_ORDER, getAppStatus } from "../../utils/appStatus";
+import { APP_STATUS, APP_STATUS_ORDER, agentStatusOf, getAppStatus, isStoppedAgent } from "../../utils/appStatus";
 import { Typography, Alert, Box, Chip, FormControlLabel, Switch } from "@mui/material";
 import { useIsEnterprise } from "../context/EditionContext";
 import AddIcon from "@mui/icons-material/Add";
@@ -107,7 +107,7 @@ const AppList = () => {
           const statusA = getApprovalStatus(a);
           const statusB = getApprovalStatus(b);
 
-          // Order: Active > Awaiting approval > No credential > Disabled
+          // Order: APP_STATUS_ORDER, Active first and Disabled last
           const comparison = APP_STATUS_ORDER[statusA] - APP_STATUS_ORDER[statusB];
           return sortConfig.direction === "asc" ? comparison : -comparison;
         });
@@ -174,6 +174,7 @@ const AppList = () => {
       isActive: app.attributes.is_active,
       hasCredential: credentialActive !== null && credentialActive !== undefined,
       credentialActive: Boolean(credentialActive),
+      agentStatus: agentStatusOf(app.attributes),
     });
   };
 
@@ -305,7 +306,10 @@ const AppList = () => {
       label: "Approve credentials",
       icon: <SecurityIcon sx={{ mr: 1, fontSize: 20 }} />,
       hidden: (app) =>
-        !app || getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL || !on(app, P.CREDENTIALS_WRITE),
+        !app ||
+        getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL ||
+        isStoppedAgent(app.attributes) ||
+        !on(app, P.CREDENTIALS_WRITE),
       onClick: (app) => setApproveApp(app),
     },
     {

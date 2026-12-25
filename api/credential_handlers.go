@@ -105,7 +105,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 }
 
 // @Summary Update a credential
-// @Description Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).
+// @Description Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json
@@ -164,10 +164,20 @@ func (a *API) updateCredential(c *gin.Context) {
 		return
 	}
 	if _, ok := present["active"]; ok {
-		credential.Active = input.Data.Attributes.Active
+		// Only the switch is written, so nothing else changed since the read
+		// above is undone. A key that is off already keeps the reason it is
+		// off for.
+		if input.Data.Attributes.Active {
+			err = a.service.ActivateCredential(credential.ID)
+		} else if credential.Active {
+			err = a.service.DeactivateCredential(credential.ID)
+		} else {
+			err = a.service.CompleteCredentialOff(credential.ID)
+		}
+		if err == nil {
+			credential, err = a.service.GetCredentialByID(credential.ID)
+		}
 	}
-
-	err = a.service.UpdateCredential(credential)
 	if err != nil {
 		if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 			return
@@ -322,7 +332,7 @@ func (a *API) deleteCredential(c *gin.Context) {
 }
 
 // @Summary Activate a credential
-// @Description Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).
+// @Description Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json

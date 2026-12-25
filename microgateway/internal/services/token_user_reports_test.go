@@ -53,13 +53,56 @@ func (f *reportsFixture) token(age int64, groups string) string {
 	return "alice|cli|" + strconv.FormatInt(f.now-age, 10) + "|" + groups
 }
 
+// within and give are a receive and a send that fail the test after 10 s, and
+// say what did not come.
+func within[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "still missing after 10 s: "+what)
+		panic("unreachable")
+	}
+}
+
+func give[T any](t *testing.T, ch chan<- T, v T, what string) {
+	t.Helper()
+	select {
+	case ch <- v:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "still missing after 10 s: "+what)
+	}
+}
+
+// report, answer, pause and resume are the steps of one report.
+func (f *reportsFixture) report(t *testing.T, want string) {
+	t.Helper()
+	assert.Equal(t, want, within(t, f.sent, "the report of "+want))
+}
+
+func (f *reportsFixture) answer(t *testing.T, err error) {
+	t.Helper()
+	give(t, f.results, err, "a report that waits for its answer")
+}
+
+func (f *reportsFixture) pause(t *testing.T) time.Duration {
+	t.Helper()
+	return within(t, f.waits, "the sender's pause")
+}
+
+func (f *reportsFixture) resume(t *testing.T) {
+	t.Helper()
+	give(t, f.goOn, struct{}{}, "a sender that pauses")
+}
+
 // answers takes the next report, answers err and returns the sender's pause,
 // which lasts until goOn.
 func (f *reportsFixture) answers(t *testing.T, want string, err error) time.Duration {
 	t.Helper()
-	assert.Equal(t, want, <-f.sent)
-	f.results <- err
-	return <-f.waits
+	f.report(t, want)
+	f.answer(t, err)
+	return f.pause(t)
 }
 
 // idle waits until the sender has ended: nothing is queued.
@@ -75,6 +118,20 @@ func (f *reportsFixture) idle(t *testing.T) {
 	assert.Empty(t, q.byUser)
 }
 
+// droppedUnsent waits until the queue is empty and its last report was given
+// back, which the sender does just after it took it out: from then on a token
+// of the user is queued again.
+func (f *reportsFixture) droppedUnsent(t *testing.T) {
+	t.Helper()
+	f.idle(t)
+	u := &f.a.userSyncs
+	require.Eventually(t, func() bool {
+		u.seenMu.RLock()
+		defer u.seenMu.RUnlock()
+		return u.seen[edgeUser].reported == 0
+	}, 10*time.Second, time.Millisecond, "the dropped report was not given back")
+}
+
 // znqr.453: the edge reports the newest token of a user that it served
 // without a question, once, and no other.
 func TestReportToken(t *testing.T) {
@@ -86,18 +143,18 @@ func TestReportToken(t *testing.T) {
 	f.a.userSyncs.seen = nil // of the token from the far future
 
 	require.NoError(t, f.auth(f.token(200, "eng")))
-	assert.Equal(t, f.token(200, "eng"), <-f.sent)
+	f.report(t, f.token(200, "eng"))
 	// The control plane does not answer: requests are served all the same.
 	for _, age := range []int64{200, 100, 150, 50, 100} {
 		require.NoError(t, f.auth(f.token(age, "eng")))
 	}
-	f.results <- nil
-	assert.Equal(t, userReportInterval, <-f.waits)
-	f.goOn <- struct{}{}
+	f.answer(t, nil)
+	assert.Equal(t, userReportInterval, f.pause(t))
+	f.resume(t)
 	f.answers(t, f.token(50, "eng"), nil) // the newest of those that waited
 	require.NoError(t, f.auth(f.token(50, "eng")))
 	require.NoError(t, f.auth(f.token(200, "eng")))
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 	assert.Zero(t, f.hub.asked())
 
@@ -111,7 +168,7 @@ func TestReportToken(t *testing.T) {
 	require.NoError(t, f.auth(f.token(-2, "eng")))
 	f.answers(t, f.token(-2, "eng"), nil)
 	require.NoError(t, f.auth(f.token(-2, "eng")))
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 
 	// The control plane counts it as issued now, and has said so.
@@ -126,7 +183,7 @@ func TestReportToken(t *testing.T) {
 	f.answers(t, f.token(50, "eng"), nil)
 	f.hold(t, linkWithGroups(f.now-300, groupEng))
 	require.NoError(t, f.auth(f.token(50, "eng")))
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -143,20 +200,20 @@ func TestReportToken_OneIssuerFails(t *testing.T) {
 	go f.a.sendReports()
 	away := status.Error(codes.Unavailable, "the token could not be checked")
 	assert.Equal(t, userReportInterval, f.answers(t, "broken", away))
-	f.goOn <- struct{}{}
+	f.resume(t)
 	assert.Equal(t, userReportInterval, f.answers(t, "healthy", nil), "the next report")
 	for range 3 {
-		f.goOn <- struct{}{}
-		assert.Equal(t, userReportWait, <-f.waits, "nothing is due")
+		f.resume(t)
+		assert.Equal(t, userReportWait, f.pause(t), "nothing is due")
 	}
 	_, _ = q.add(userReport{user: 1, issuerID: 7, token: "healthy again", issuedAt: 2, expires: far})
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, "healthy again", nil)
 	f.clock.Store(60)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, "broken", away)
 	f.clock.Store(3600)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -170,11 +227,11 @@ func TestReportToken_TooManyReports(t *testing.T) {
 	_, _ = q.add(userReport{user: 2, issuerID: 7, token: "two", issuedAt: 1, expires: far})
 	go f.a.sendReports()
 	assert.Equal(t, userReportWait, f.answers(t, "one", status.Error(codes.ResourceExhausted, "too many reports")))
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, "two", nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, "one", nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -186,9 +243,9 @@ func TestReportToken_AfterTheGroupsChanged(t *testing.T) {
 	f.answers(t, f.token(100, "eng"), status.Error(codes.Unavailable, "restarting"))
 	f.hold(t, linkWithGroups(f.now-200, groupEng, groupOps))
 	f.clock.Store(60)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, f.token(100, "eng"), nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -208,16 +265,16 @@ func TestReportToken_ControlPlaneAway(t *testing.T) {
 	for minute := int64(1); minute <= 7; minute++ {
 		f.answers(t, token, away)
 		require.NoError(t, f.auth(token), "requests are served")
-		f.goOn <- struct{}{}
-		assert.Equal(t, userReportWait, <-f.waits)
+		f.resume(t)
+		assert.Equal(t, userReportWait, f.pause(t))
 		f.clock.Store(60 * minute)
-		f.goOn <- struct{}{}
+		f.resume(t)
 	}
 	f.answers(t, token, away)
 	f.clock.Store(600)
 	require.NoError(t, f.auth(f.token(90, "eng")+"|"+strconv.FormatInt(f.now+500, 10)))
 	assert.Equal(t, token, f.a.userSyncs.reports.order.Front().Value.(userReport).token, "an expired one is not queued")
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t) // expired
 	assert.Eventually(t, func() bool { return logs.count(`"reports":1`) == 1 }, 10*time.Second, time.Millisecond)
 	require.NoError(t, f.auth(token))
@@ -228,11 +285,11 @@ func TestReportToken_ControlPlaneAway(t *testing.T) {
 	require.NoError(t, f.auth(long))
 	f.answers(t, long, away)
 	f.clock.Store(3600)
-	f.goOn <- struct{}{}
-	f.idle(t) // too old
+	f.resume(t)
+	f.droppedUnsent(t) // too old
 	require.NoError(t, f.auth(long))
 	f.answers(t, long, nil) // still in use: reported again
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 
 	assert.NotZero(t, logs.count("could not be reported"))
@@ -288,7 +345,7 @@ func TestReportToken_OnePerUser(t *testing.T) {
 func TestReportToken_QueueFull(t *testing.T) {
 	f := newReportsFixture(t)
 	require.NoError(t, f.auth(f.token(200, "eng")))
-	require.Equal(t, f.token(200, "eng"), <-f.sent) // the sender is busy
+	f.report(t, f.token(200, "eng")) // the sender is busy
 	q := &f.a.userSyncs.reports
 	far := time.Now().Add(time.Hour)
 	for i := range userReportsMax {
@@ -342,9 +399,9 @@ func TestReportToken_QueueFull(t *testing.T) {
 	f.a.userSyncs.reports.order.Init()
 	f.a.userSyncs.reports.byUser, f.a.userSyncs.reports.bytes = nil, 0
 	f.a.userSyncs.reports.mu.Unlock()
-	f.results <- nil
-	<-f.waits
-	f.goOn <- struct{}{}
+	f.answer(t, nil)
+	f.pause(t)
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -367,17 +424,17 @@ func TestReportToken_AnsweredUnavailable(t *testing.T) {
 	require.NoError(t, f.auth(f.token(200, "eng,ops")), "served, and older than the one that waits")
 	assert.Equal(t, soon, f.a.userSyncs.reports.order.Front().Value.(userReport).token)
 	f.clock.Store(60)
-	f.goOn <- struct{}{}
-	f.idle(t) // expired before the control plane was back
+	f.resume(t)
+	f.droppedUnsent(t) // expired before the control plane was back
 
 	// The older one, whose place it took, is reported after all.
 	require.NoError(t, f.auth(f.token(200, "eng,ops")))
 	f.answers(t, f.token(200, "eng,ops"), away)
 	require.ErrorIs(t, f.auth(f.token(100, "eng")), ErrTokenUserUnavailable)
 	f.clock.Store(120)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.answers(t, f.token(100, "eng"), nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 
 	// Likewise when the edge had not served the user since it started.
@@ -387,11 +444,11 @@ func TestReportToken_AnsweredUnavailable(t *testing.T) {
 	f.answers(t, soon, away)
 	require.NoError(t, f.auth(f.token(200, "eng,ops")))
 	f.clock.Store(180)
-	f.goOn <- struct{}{}
-	f.idle(t)
+	f.resume(t)
+	f.droppedUnsent(t)
 	require.NoError(t, f.auth(f.token(200, "eng,ops")))
 	f.answers(t, f.token(200, "eng,ops"), nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 
 	// A refusal is an answer: nothing is reported.
@@ -417,7 +474,7 @@ func TestReportToken_ClientGone(t *testing.T) {
 	require.ErrorIs(t, err, ErrTokenUserUnavailable)
 	close(fail)
 	f.answers(t, f.token(100, "ops"), nil)
-	f.goOn <- struct{}{}
+	f.resume(t)
 	f.idle(t)
 }
 
@@ -456,7 +513,7 @@ func TestReportToken_WithACertificate(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		req := <-hub.reports
+		req := within(t, hub.reports, "the report of "+want)
 		assert.Equal(t, want, req.Token)
 		assert.EqualValues(t, 7, req.IssuerId, "the token's issuer")
 	}

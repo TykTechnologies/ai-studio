@@ -311,7 +311,7 @@ const PluginCreationWizard = () => {
       console.error('Error creating agent:', err);
       const wsError = workspaceFieldError(err);
       setAgentWorkspaceError(wsError);
-      setError(wsError || err.message || 'Failed to create agent');
+      setError(wsError || err.message || 'Failed to create managed agent');
     } finally {
       setLoading(false);
     }
@@ -363,7 +363,7 @@ const PluginCreationWizard = () => {
     labels.push('Configuration');
 
     if (shouldShowAgentStep) {
-      labels.push('Agent Setup');
+      labels.push('Managed Agent Setup');
     }
 
     return labels;
@@ -494,7 +494,7 @@ const PluginCreationWizard = () => {
                     Success!
                   </Typography>
                   <Typography variant="body2">
-                    Your plugin and agent have been created successfully.
+                    Your plugin and managed agent have been created successfully.
                   </Typography>
                 </Box>
               </Alert>
@@ -509,7 +509,7 @@ const PluginCreationWizard = () => {
                     View Plugin Details
                   </SecondaryLinkButton>
                   <PrimaryButton onClick={() => navigate(`/chat/agent/${agentId}`)}>
-                    Try Agent Now
+                    Try Managed Agent Now
                   </PrimaryButton>
                 </Box>
               </Box>

@@ -67,7 +67,7 @@ class AgentService {
       return { data: [], meta: {} };
     } catch (error) {
       console.error('Error fetching agents:', error);
-      throw failure(error, 'Failed to fetch agents');
+      throw failure(error, 'Failed to fetch managed agents');
     }
   }
 
@@ -86,7 +86,7 @@ class AgentService {
       return null;
     } catch (error) {
       console.error('Error fetching agent:', error);
-      throw failure(error, 'Failed to fetch agent');
+      throw failure(error, 'Failed to fetch managed agent');
     }
   }
 
@@ -117,7 +117,7 @@ class AgentService {
       return null;
     } catch (error) {
       console.error('Error creating agent:', error);
-      throw failure(error, 'Failed to create agent');
+      throw failure(error, 'Failed to create managed agent');
     }
   }
 
@@ -148,7 +148,7 @@ class AgentService {
       return null;
     } catch (error) {
       console.error('Error updating agent:', error);
-      throw failure(error, 'Failed to update agent');
+      throw failure(error, 'Failed to update managed agent');
     }
   }
 
@@ -161,7 +161,7 @@ class AgentService {
       return true;
     } catch (error) {
       console.error('Error deleting agent:', error);
-      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to delete agent');
+      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to delete managed agent');
     }
   }
 
@@ -174,7 +174,7 @@ class AgentService {
       return true;
     } catch (error) {
       console.error('Error activating agent:', error);
-      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to activate agent');
+      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to activate managed agent');
     }
   }
 
@@ -187,7 +187,7 @@ class AgentService {
       return true;
     } catch (error) {
       console.error('Error deactivating agent:', error);
-      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to deactivate agent');
+      throw new Error(error.response?.data?.errors?.[0]?.detail || 'Failed to deactivate managed agent');
     }
   }
 
