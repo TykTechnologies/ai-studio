@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 )
 
@@ -102,6 +103,7 @@ func TestWhatIfRuns(t *testing.T) {
 		{SessionRollupID: rollup.ID, Calls: 1, Reason: models.WhatIfCurrency}, {SessionRollupID: 999, Reason: models.WhatIfSessionGone}}}
 	stored.Levers = []models.WhatIfLever{{ID: "unused_mcp_tools", Level: "ledger", Baseline: &stored.Baseline, Projected: &models.WhatIfTotals{CostNanos: 25e7},
 		Items: []models.WhatIfItem{{Name: "jira", Blocks: 1, Tokens: 9, CostNanos: 25e7}}, ItemCount: 1}, {ID: "compression", Skipped: models.WhatIfNotAvailable}}
+	stored.Prices = []models.ModelPrice{{ID: 4, ModelName: "large", Vendor: "anthropic", CPT: 5e-6, CPIT: 1e-6, CacheWritePT: 1.25e-6, CacheWrite1hPT: 2e-6, CacheReadPT: 1e-7}}
 	require.NoError(t, f.db.Save(&stored).Error)
 	done := run(do(f.api.getWhatIfRun, ben, sessions.ID, ""), http.StatusOK)
 	require.NotNil(t, done.Baseline)
@@ -110,12 +112,38 @@ func TestWhatIfRuns(t *testing.T) {
 	assert.Equal(t, 0.25, done.Levers[0].Projected.Cost)
 	assert.Equal(t, []WhatIfResultItem{{"jira", 1, 9, 0.25}}, done.Levers[0].Items)
 	assert.Nil(t, done.Levers[1].Projected, "not a saving of 0")
+	price := WhatIfPrice{ModelName: "large", Vendor: "anthropic", CPT: 5e-6, CPIT: 1e-6, CacheWritePT: 1.25e-6, CacheWrite1hPT: 2e-6, CacheReadPT: 1e-7, Currency: "USD"}
+	assert.Equal(t, []any{[]WhatIfPrice{}, true}, []any{done.Prices, done.PricesWithheld}, "not without the right to read model prices, also for its user")
+	// read is a run as a user with these permissions gets it.
+	read := func(as *models.User, perms ...authz.Permission) WhatIfRun {
+		return run(do(func(c *gin.Context) {
+			authz.WithContext(c, authz.NewContext(as.ID, false, func() (authz.Set, error) { return authz.NewSet(perms...), nil }))
+			f.api.getWhatIfRun(c)
+		}, as, sessions.ID, ""), http.StatusOK)
+	}
+	analytics, prices := authz.Read("analytics"), authz.Read("model-prices")
+	own := read(ben, analytics, prices)
+	assert.Equal(t, []any{[]WhatIfPrice{price}, false}, []any{own.Prices, own.PricesWithheld})
+	assert.Equal(t, http.StatusNotFound, do(f.api.getWhatIfRun, ana, sessions.ID, "").Code)
+	run(do(f.api.updateWhatIfRun, ben, sessions.ID, `{"shared":true}`), http.StatusOK)
+	seen = read(ana, analytics, prices)
+	assert.Equal(t, []any{[]WhatIfPrice{price}, false}, []any{seen.Prices, seen.PricesWithheld})
+	seen = read(ana, analytics)
+	assert.Equal(t, []any{[]WhatIfPrice{}, true, contextledger.LevelLedger}, []any{seen.Prices, seen.PricesWithheld, seen.Levers[0].Level})
+	run(do(f.api.updateWhatIfRun, ben, sessions.ID, `{"shared":false}`), http.StatusOK)
+	require.NoError(t, f.db.Exec("UPDATE whatif_results SET prices = 'null' WHERE id = ?", sessions.ID).Error)
+	for _, perms := range [][]authz.Permission{{analytics}, {analytics, prices}} {
+		none := read(ben, perms...)
+		assert.Equal(t, []any{[]WhatIfPrice{}, false}, []any{none.Prices, none.PricesWithheld}, "a run without prices")
+	}
+	require.NoError(t, f.db.Save(&stored).Error)
 
 	both := list(ben)
 	assert.Equal(t, int64(2), both.Meta.TotalCount)
 	require.Len(t, both.Data, 2)
 	assert.Equal(t, []uint{sessions.ID, made.ID}, []uint{both.Data[0].ID, both.Data[1].ID})
 	assert.Empty(t, both.Data[0].Levers[0].Items)
+	assert.Equal(t, []any{[]WhatIfPrice{}, false}, []any{both.Data[0].Prices, both.Data[0].PricesWithheld})
 	assert.Len(t, list(ana).Data, 1)
 
 	for name, body := range map[string]string{
