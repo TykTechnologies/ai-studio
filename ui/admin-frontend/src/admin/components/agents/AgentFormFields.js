@@ -109,7 +109,7 @@ const AgentFormFields = ({
             <Typography variant="bodySmallDefault" color="text.secondary" sx={{ mt: 1 }}>
               {/* "Install an agent plugin first" was the whole guidance, with no
                   indication of where installing one happens. */}
-              No agent plugins available. An Agent needs an agent-capability
+              No agent plugins available. A managed agent needs an agent-capability
               plugin installed before it can be created &mdash; add one from{' '}
               <MuiLink component={RouterLink} to="/admin/plugins">
                 Plugins
@@ -141,7 +141,7 @@ const AgentFormFields = ({
           )}
         </Select>
         <Typography variant="bodySmallDefault" color="text.secondary" sx={{ mt: 1 }}>
-          The app provides model providers, tools, and datasources for the agent
+          The app provides model providers, tools, and datasources for the managed agent
         </Typography>
       </FormControl>
 
@@ -214,7 +214,7 @@ const AgentFormFields = ({
           ))}
         </Select>
         <Typography variant="bodySmallDefault" color="text.secondary" sx={{ mt: 1 }}>
-          Leave empty to make agent available to all users
+          Leave empty to make the managed agent available to all users
         </Typography>
       </FormControl>
 

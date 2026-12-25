@@ -15,11 +15,12 @@ var (
 	ledgerClassifierCost     otelmetric.Float64Counter
 	ledgerClassifierQueue    atomic.Pointer[func() int64]
 
-	ledgerCallsTotal     otelmetric.Int64Counter
-	ledgerOverLimitTotal otelmetric.Int64Counter
-	ledgerGivenUpTotal   otelmetric.Int64Counter
-	ledgerRuleFailures   otelmetric.Int64Counter
-	ledgerRollupLag      atomic.Int64 // time.Duration
+	ledgerCallsTotal      otelmetric.Int64Counter
+	ledgerOverLimitTotal  otelmetric.Int64Counter
+	ledgerGivenUpTotal    otelmetric.Int64Counter
+	ledgerRuleFailures    otelmetric.Int64Counter
+	ledgerUnarchivedTotal otelmetric.Int64Counter
+	ledgerRollupLag       atomic.Int64 // time.Duration
 )
 
 func initLedger(meter failSoftMeter) {
@@ -53,6 +54,9 @@ func initLedger(meter failSoftMeter) {
 	)
 	ledgerRuleFailures, _ = meter.Int64Counter("aistudio_ledger_rule_failures_total",
 		otelmetric.WithDescription("Coding agent sessions a rule for insights could not be applied to, by rule and reason (error, slow), or whose insights could not be stored (rule all, reason store). Their rollups are not affected"),
+	)
+	ledgerUnarchivedTotal, _ = meter.Int64Counter("aistudio_ledger_calls_unarchived_total",
+		otelmetric.WithDescription("Calls found in a day of the context ledger that was archived before they came. Their raw rows expire without being in the archive. Not counted are those that came after the day was removed as well"),
 	)
 	_, _ = meter.Float64ObservableGauge("aistudio_ledger_rollup_lag_seconds",
 		otelmetric.WithDescription("Age of the oldest change to a coding agent session that is not in the context ledger's rollups yet; 0 on a replica that does not lead. A few minutes are normal"),
@@ -125,5 +129,12 @@ func RecordLedgerSessionGivenUp() {
 func RecordLedgerRuleFailure(rule, reason string) {
 	if ledgerRuleFailures != nil {
 		ledgerRuleFailures.Add(context.Background(), 1, otelmetric.WithAttributes(attribute.String("rule", rule), attribute.String("reason", reason)))
+	}
+}
+
+// RecordLedgerUnarchived counts calls stored after their day was archived.
+func RecordLedgerUnarchived(calls int64) {
+	if ledgerUnarchivedTotal != nil {
+		ledgerUnarchivedTotal.Add(context.Background(), calls)
 	}
 }

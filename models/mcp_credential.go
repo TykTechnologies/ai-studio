@@ -33,6 +33,13 @@ const (
 const (
 	MCPRevokeModeDeleted      = "deleted"
 	MCPRevokeModeInactiveOnly = "inactive_only"
+	// MCPRevokeModeSwitchedOff is MCPRevokeModeInactiveOnly once a sync has
+	// looked at the key again and found it off, and marks a suspended
+	// credential whose key a read has shown to be off. Versions up to 2.3.1 did
+	// not look, so their rows have the other value, or none when suspended,
+	// until a sync does. The API shows both as inactive_only, and none on a
+	// suspended credential; TykConfirmed tells them apart.
+	MCPRevokeModeSwitchedOff = "switched_off"
 )
 
 // Credential purposes. "app" is the key handed to the App owner; "chat"
@@ -191,11 +198,37 @@ type MCPCredentialResponse struct {
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	RevokeReason      string     `json:"revoke_reason,omitempty"`
 	RevokeMode        string     `json:"revoke_mode,omitempty"`
-	LastSyncedAt      *time.Time `json:"last_synced_at,omitempty"`
-	LastError         string     `json:"last_error,omitempty"`
-	LockVersion       int        `json:"lock_version"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	// TykConfirmed is set on suspended and revoked credentials. False means
+	// that Tyk has not confirmed that the key is off, so it may still work:
+	// AI Studio tries again with every sync. last_error says why, if it is
+	// known.
+	TykConfirmed *bool      `json:"tyk_confirmed,omitempty"`
+	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+	LastError    string     `json:"last_error,omitempty"`
+	LockVersion  int        `json:"lock_version"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// mcpAnotherKey starts the last_error of a revoked credential whose key is gone
+// while Tyk has another key under its hash (errAnotherKey in tykmcp).
+const mcpAnotherKey = "Tyk has another key under the hash of this one"
+
+// revokeConfirmed reports whether a read showed a revoked key to be off or
+// gone. A fresh revoke that only switched the key off is inactive_only until a
+// sync has looked once more, but was read as off: it has no last_synced_at.
+// The rows of versions up to 2.3.1, which did not look, have one.
+func (c *MCPCredential) revokeConfirmed() bool {
+	if c.LastError != "" && !strings.HasPrefix(c.LastError, mcpAnotherKey) {
+		return false
+	}
+	switch c.RevokeMode {
+	case MCPRevokeModeDeleted, MCPRevokeModeSwitchedOff:
+		return true
+	case MCPRevokeModeInactiveOnly:
+		return c.LastSyncedAt == nil
+	}
+	return false // nothing says so
 }
 
 // ToResponse converts the credential to its API shape.
@@ -208,6 +241,22 @@ func (c *MCPCredential) ToResponse() MCPCredentialResponse {
 		MintedByUserID: c.MintedByUserID, MintedAt: c.MintedAt, RevealedToUserID: c.RevealedToUserID, RevealedAt: c.RevealedAt,
 		RevokedByUserID: c.RevokedByUserID, RevokedAt: c.RevokedAt, RevokeReason: c.RevokeReason, RevokeMode: c.RevokeMode,
 		LastSyncedAt: c.LastSyncedAt, LastError: c.LastError, LockVersion: c.LockVersion, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
+	if c.TykKeyHash != "" || c.TykKeyPlainToken != "" { // else there is no key
+		switch c.Status {
+		case MCPCredentialRevoked:
+			ok := c.revokeConfirmed()
+			r.TykConfirmed = &ok
+		case MCPCredentialSuspended:
+			ok := c.RevokeMode == MCPRevokeModeSwitchedOff
+			r.TykConfirmed = &ok
+		}
+	}
+	if c.RevokeMode == MCPRevokeModeSwitchedOff {
+		r.RevokeMode = MCPRevokeModeInactiveOnly
+		if c.Status == MCPCredentialSuspended {
+			r.RevokeMode = ""
+		}
 	}
 	if c.App != nil {
 		r.AppName = c.App.Name

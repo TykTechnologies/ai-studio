@@ -20,6 +20,7 @@ export const agent = (id, over = {}) => ({
   agent_type: "claude_code",
   agent_status: "active",
   min_assurance: "jwt",
+  app_active: true,
   key_active: true,
   owner_type: "user",
   mine: true,

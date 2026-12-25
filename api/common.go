@@ -530,7 +530,7 @@ func (a *API) createUserApp(c *gin.Context) {
 
 	if len(req.MCPServerIDs) > 0 {
 		var ok bool
-		if app, ok = a.applyAppMCPServers(c, app, req.MCPServerIDs); !ok {
+		if app, ok = a.applyAppMCPServers(c.Request.Context(), c, app, req.MCPServerIDs); !ok {
 			return
 		}
 	}
@@ -862,7 +862,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			}(),
 			Credential: CredentialDetail{
 				KeyID:  credential.KeyID,
-				Secret: credential.Secret,
+				Secret: portalAppSecret(app, credential),
 				Active: credential.Active,
 			},
 			MonthlyBudget:   app.MonthlyBudget,

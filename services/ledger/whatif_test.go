@@ -250,9 +250,13 @@ func TestWhatIf_ReadsRawOnce(t *testing.T) {
 }
 
 func TestCheckWhatIf(t *testing.T) {
+	var sessions []uint
+	for id := range uint(21) {
+		sessions = append(sessions, id+1)
+	}
 	ok := []models.WhatIfLever{truncateTo100, {ID: LeverUnusedMCP}, {ID: LeverCompression}}
 	require.NoError(t, CheckWhatIf(theDay(), ok))
-	require.NoError(t, CheckWhatIf(models.WhatIfScope{SessionRollupIDs: []uint{1, 2}}, ok))
+	require.NoError(t, CheckWhatIf(models.WhatIfScope{SessionRollupIDs: sessions[:20]}, ok))
 
 	at := func(days int, hours time.Duration) *time.Time {
 		d := today().AddDate(0, 0, days).Add(hours * time.Hour)
@@ -266,7 +270,7 @@ func TestCheckWhatIf(t *testing.T) {
 		"too long":           {From: at(-91, 0), To: at(0, 0)},
 		"both":               {SessionRollupIDs: []uint{1}, From: at(0, 0), To: at(1, 0)},
 		"twice":              {SessionRollupIDs: []uint{1, 1}},
-		"too many sessions":  {SessionRollupIDs: make([]uint, 21)},
+		"too many sessions":  {SessionRollupIDs: sessions},
 		"a session's agent":  {SessionRollupIDs: []uint{1}, AgentType: "codex"},
 		"project, no period": {ProjectID: new(uint)},
 	} {
@@ -280,6 +284,7 @@ func TestCheckWhatIf(t *testing.T) {
 		"limit too low": {{ID: LeverTruncate, Params: map[string]any{"max_tokens": 1}}},
 		"not a number":  {{ID: LeverTruncate, Params: map[string]any{"max_tokens": "many"}}},
 		"unknown param": {{ID: LeverUnusedMCP, Params: map[string]any{"max_tokens": 100}}},
+		"no params":     {{ID: LeverCompression, Params: map[string]any{"level": 1}}},
 	} {
 		assert.ErrorIs(t, CheckWhatIf(theDay(), l), ErrInvalidWhatIf, name)
 	}

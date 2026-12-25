@@ -4417,6 +4417,312 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/what-if": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own runs and those that others shared, newest first (Enterprise). The levers have no items here.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List what-if runs",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Runs per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Calculates each lever on its own from the recorded calls of some sessions or of a period, in the background and without any call to a model (Enterprise). Read the run until its status is no longer running. All figures are estimates, only of the covered calls. A user can have one run calculated at a time.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Calculate what coding agents' calls would have cost with something changed",
+                "parameters": [
+                    {
+                        "description": "Scope and levers",
+                        "name": "run",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The caller's last run is not done yet",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/what-if/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One of the caller's own runs, or one that is shared (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The user who made the run can delete it, and a full administrator a shared one (Enterprise).",
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Delete a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only the user who made the run can change it (Enterprise). A shared run is visible to everybody who may read the analytics.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Rename or share a what-if run",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What to change",
+                        "name": "run",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WhatIfRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/sso": {
             "post": {
                 "description": "Create a nonce token that can be used for SSO authentication",
@@ -5253,7 +5559,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).",
+                "description": "Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6358,7 +6664,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6456,7 +6762,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6508,7 +6814,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6693,7 +6999,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.",
+                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9558,6 +9864,79 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Register an agent",
+                "parameters": [
+                    {
+                        "description": "Agent",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/services.PortalAgentRegistration"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentRegisteredBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
             }
         },
         "/common/agent-identities/{id}": {
@@ -9567,7 +9946,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.",
+                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing, and unknown when what it reaches could not be read (access is then left out). Any other App answers 404.",
                 "produces": [
                     "application/json"
                 ],
@@ -9605,6 +9984,196 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identities/{id}/resume": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off, or one never approved, stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for an agent an administrator suspended (suspended_by_admin: only an administrator resumes it), a revoked one, and an agent member awaiting approval.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Resume one of my agents",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identities/{id}/suspend": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Suspend one of my agents",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identity-issuers": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The enabled token issuers an agent can be registered with (identity.kind idp_client): id and name only. Empty in Community Edition.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Identity providers for registering an agent",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentIssuersBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identity-projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The active projects where the caller is a Project Lead in force, the same rule POST /common/agent-identities applies (a Lead by role without a membership row included): id and name only. Empty without projects (Community Edition).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Projects I can register an agent in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentProjectsBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -13644,7 +14213,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).",
+                "description": "Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -13708,7 +14277,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).",
+                "description": "Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -19760,7 +20329,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).",
+                "description": "Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. archive is optional: with one, the raw rows of a day are archived before they expire, and stay in the database for as long as that fails. Full administrators only (Enterprise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -22193,6 +22762,7 @@ const docTemplate = `{
         },
         "/mcp-credentials/{id}/revoke": {
             "post": {
+                "description": "tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds. key_deleted_in_tyk closes a credential whose stored key id AI Studio can no longer decrypt, without asking Tyk: it confirms that the key was deleted there. For any other credential it is refused with 409.",
                 "tags": [
                     "TykMCP"
                 ],
@@ -22204,6 +22774,14 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Reason and confirmation",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.mcpCredentialActionInput"
+                        }
                     }
                 ],
                 "responses": {
@@ -22246,6 +22824,7 @@ const docTemplate = `{
         },
         "/mcp-credentials/{id}/suspend": {
             "post": {
+                "description": "tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync.",
                 "tags": [
                     "TykMCP"
                 ],
@@ -42719,6 +43298,13 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.AppResponse"
+                },
+                "warnings": {
+                    "description": "Warnings, after a suspend or revoke, name the agent's Tyk keys that\nTyk has not confirmed to be off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -42892,6 +43478,10 @@ const docTemplate = `{
                 },
                 "kind": {
                     "type": "string"
+                },
+                "switched_off": {
+                    "description": "SwitchedOff is true for an agent's own key that is switched off (the\nportal's agent detail only): it identifies no call until it is on.",
+                    "type": "boolean"
                 },
                 "tenant_id": {
                     "type": "string"
@@ -47562,6 +48152,72 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerArchive": {
+            "type": "object",
+            "properties": {
+                "access_key_id": {
+                    "description": "AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.",
+                    "type": "string"
+                },
+                "bucket": {
+                    "type": "string"
+                },
+                "endpoint": {
+                    "description": "Endpoint is the URL of a store that is not AWS, such as\nhttps://s3.example.com.",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is a part of the path of every object, after the prefix.",
+                    "type": "string"
+                },
+                "path_style": {
+                    "description": "PathStyle puts the bucket in the path and not in the host name.",
+                    "type": "boolean"
+                },
+                "prefix": {
+                    "description": "Prefix comes before the path of every object.",
+                    "type": "string"
+                },
+                "region": {
+                    "description": "Region is required, also for stores that are not AWS.",
+                    "type": "string"
+                },
+                "secret_access_key": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.LedgerArchiveInput": {
+            "type": "object",
+            "properties": {
+                "access_key_id": {
+                    "description": "AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.",
+                    "type": "string"
+                },
+                "bucket": {
+                    "type": "string"
+                },
+                "endpoint": {
+                    "description": "Endpoint is the URL of a store that is not AWS, such as\nhttps://s3.example.com.",
+                    "type": "string"
+                },
+                "path_style": {
+                    "description": "PathStyle puts the bucket in the path and not in the host name.",
+                    "type": "boolean"
+                },
+                "prefix": {
+                    "description": "Prefix comes before the path of every object.",
+                    "type": "string"
+                },
+                "region": {
+                    "description": "Region is required, also for stores that are not AWS.",
+                    "type": "string"
+                },
+                "secret_access_key": {
+                    "type": "string"
+                }
+            }
+        },
         "api.LedgerCallUsageRow": {
             "type": "object",
             "properties": {
@@ -47839,6 +48495,14 @@ const docTemplate = `{
         "api.LedgerSettings": {
             "type": "object",
             "properties": {
+                "archive": {
+                    "description": "Archive is where raw rows are archived before they expire, null for\nnowhere.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LedgerArchive"
+                        }
+                    ]
+                },
                 "classifier_llm_id": {
                     "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none.",
                     "type": "integer"
@@ -47878,6 +48542,14 @@ const docTemplate = `{
                 "retention_days"
             ],
             "properties": {
+                "archive": {
+                    "description": "Archive is where the raw rows of a day are archived before they expire. An\nempty object switches it off: expired days are then removed without being\narchived. Without it the setting stays as it is.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LedgerArchiveInput"
+                        }
+                    ]
+                },
                 "classifier_llm_id": {
                     "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none. It must be active, have no namespace, and\nhave a decision model as its default model. It gets content only from\ncalls to LLMs whose privacy score is not higher than its own; an LLM\nwithout a score counts as 0, the least sensitive. Without it the setting\nstays as it is.",
                     "type": "integer"
@@ -49587,8 +50259,16 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "app_active": {
+                    "description": "AppActive is whether the agent's App is switched on (App.IsActive): the\ngateways refuse every call of an agent whose App is off, whatever\nidentifies it.",
+                    "type": "boolean"
+                },
+                "awaiting_approval": {
+                    "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it (models.AgentsAwaitingApproval).",
+                    "type": "boolean"
+                },
                 "bindings": {
-                    "description": "Bindings are the identities that resolve to the agent (detail only).",
+                    "description": "Bindings are the identities that resolve to the agent (detail only).\nThe agent's own key is one, switched off or not; it has id 0 unless a\nkey binding is stored for it.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.AppBindingOutput"
@@ -49608,7 +50288,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "key_active": {
-                    "description": "KeyActive is whether the agent's key is switched on (App.IsActive),\napart from its status.",
+                    "description": "KeyActive is whether the agent's own key is switched on\n(Credential.Active); false without a key. While it is off the gateways\nrefuse every call of the agent, by its other identities too. Both\nswitches are apart from its status.",
                     "type": "boolean"
                 },
                 "last_seen_at": {
@@ -49636,8 +50316,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "suspend_in": {
-                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is studio when that cannot be told.",
+                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is unknown when what it reaches could not be read.",
                     "type": "string"
+                },
+                "suspended_by_admin": {
+                    "description": "SuspendedByAdmin: an administrator suspended the agent, so only an\nadministrator resumes it.",
+                    "type": "boolean"
                 },
                 "usage": {
                     "description": "Usage is spend this period against the agent's allocation (its\nbudget) and 30-day LLM requests, from its analytics records.",
@@ -49654,6 +50338,84 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.PortalAgent"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.PortalAgentIssuer": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentIssuersBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgentIssuer"
+                    }
+                }
+            }
+        },
+        "api.PortalAgentKey": {
+            "type": "object",
+            "properties": {
+                "key_id": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProject": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgentProject"
+                    }
+                }
+            }
+        },
+        "api.PortalAgentRegisteredBody": {
+            "type": "object",
+            "properties": {
+                "awaiting_approval": {
+                    "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it.",
+                    "type": "boolean"
+                },
+                "data": {
+                    "$ref": "#/definitions/api.PortalAgent"
+                },
+                "key": {
+                    "description": "Key is the generated key of an agent registered with one: shown\nonce, here; nothing returns it again.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.PortalAgentKey"
+                        }
+                    ]
                 },
                 "spend_tracked": {
                     "type": "boolean"
@@ -53467,6 +54229,281 @@ const docTemplate = `{
                 }
             }
         },
+        "api.WhatIfFigures": {
+            "type": "object",
+            "properties": {
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "left_out": {
+                    "description": "LeftOut is the part of the scope that is in none of these figures.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfMissing"
+                    }
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "uncached_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfInput": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "levers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfLeverInput"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID and AgentTypeID narrow a period. Project 0 is no project.",
+                    "type": "integer"
+                },
+                "session_ids": {
+                    "description": "SessionIDs are ids of coding-agent sessions, at most 20.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "start_date": {
+                    "description": "StartDate and EndDate are UTC days (YYYY-MM-DD), both included, at most 90.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfLeverInput": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing\n(from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget\n(amount, per: day or month) or compression, which is not available yet.",
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "api.WhatIfLeverResult": {
+            "type": "object",
+            "properties": {
+                "baseline": {
+                    "description": "Baseline is what Projected compares with. It can have fewer calls than the\nrun's.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.WhatIfFigures"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "item_count": {
+                    "type": "integer"
+                },
+                "items": {
+                    "description": "Items are the first 50 of ItemCount tools or MCP servers that would save\nmost, or days on which a budget was reached.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfResultItem"
+                    }
+                },
+                "level": {
+                    "description": "Level is the data it is calculated from: rollup, ledger or payload.",
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "projected": {
+                    "$ref": "#/definitions/api.WhatIfFigures"
+                },
+                "quality_unknown": {
+                    "description": "QualityUnknown says that nothing here tells whether the answers would do.",
+                    "type": "boolean"
+                },
+                "skipped": {
+                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, no_price, no_cache_lifetime,\nraw_expired, too_many_tools or currency. It has no figures then.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfMissing": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "description": "Reason is raw_expired, session_gone or currency.",
+                    "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID is null for calls of a period, and for a session whose breakdown\nis gone.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfResultItem": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfRun": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "type": "string"
+                },
+                "baseline": {
+                    "description": "Baseline is null until the run is done.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.WhatIfFigures"
+                        }
+                    ]
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "integer"
+                },
+                "created_by_name": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "levers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfLeverResult"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "own": {
+                    "description": "Own is true for the caller's own runs, which only they can change.",
+                    "type": "boolean"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "start_date": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is running, done or failed, and Error why it failed.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.WhatIfRunList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.WhatIfRun"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "retention_days": {
+                    "description": "RetentionDays is how many days the details of calls are kept that some\nlevers need.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.WhatIfRunResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.WhatIfRun"
+                }
+            }
+        },
+        "api.WhatIfUpdate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "shared": {
+                    "type": "boolean"
+                }
+            }
+        },
         "api.WorkflowStatusResponse": {
             "type": "object",
             "properties": {
@@ -53623,6 +54660,18 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "tyk_api_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.mcpCredentialActionInput": {
+            "type": "object",
+            "properties": {
+                "key_deleted_in_tyk": {
+                    "description": "KeyDeletedInTyk is for a revoke only: see revokeMCPCredential.",
+                    "type": "boolean"
+                },
+                "reason": {
                     "type": "string"
                 }
             }
@@ -56358,6 +57407,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tyk_confirmed": {
+                    "description": "TykConfirmed is set on suspended and revoked credentials. False means\nthat Tyk has not confirmed that the key is off, so it may still work:\nAI Studio tries again with every sync. last_error says why, if it is\nknown.",
+                    "type": "boolean"
                 },
                 "tyk_key_hash": {
                     "type": "string"
@@ -59586,6 +60639,10 @@ const docTemplate = `{
                     "description": "AnyModel is true for an LLM without a list of allowed models.",
                     "type": "boolean"
                 },
+                "default_model": {
+                    "description": "DefaultModel is an LLM's default model, when its allowed models let\nthe gateways accept it.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -59594,7 +60651,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "models": {
-                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default if they allow it, or what a router\nadvertises.",
+                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included), or what a router advertises.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -60343,6 +61400,53 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "services.PortalAgentIdentity": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "issuer_id": {
+                    "description": "IssuerID, TenantID and ClientID name an IdP client (idp_client).",
+                    "type": "integer"
+                },
+                "kind": {
+                    "description": "Kind is key, idp_client or spiffe.",
+                    "type": "string"
+                },
+                "spiffe_id": {
+                    "description": "SPIFFEID is a workload's SPIFFE ID (spiffe).",
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.PortalAgentRegistration": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "identity": {
+                    "$ref": "#/definitions/services.PortalAgentIdentity"
+                },
+                "min_assurance": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID makes the agent a member of that project, which the caller\nleads (the API checks it); nil registers a standalone agent the\ncaller owns.",
+                    "type": "integer"
                 }
             }
         },

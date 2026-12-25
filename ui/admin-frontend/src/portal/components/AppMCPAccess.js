@@ -51,7 +51,7 @@ export const CredentialStatusChip = ({ status }) => (
   <Chip size="small" label={STATUS_LABELS[status] || status} color={statusColor(status)} data-testid={`credential-status-${status}`} />
 );
 
-const errorDetail = (err, fallback) => err?.response?.data?.detail || err?.response?.data?.error || err?.message || fallback;
+const errorDetail = (err, fallback) => err?.response?.data?.errors?.[0]?.detail || err?.response?.data?.error || err?.message || fallback;
 
 const copy = (text) => {
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
@@ -162,14 +162,14 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
 
   // onSummary lets the App page build one MCP client configuration for the
   // App's tools and these servers; only this call knows each proxy's header.
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepError = false) => {
     try {
       const res = await pubClient.get(`/common/apps/${appId}/mcp`);
       const next = res.data || { servers: [], credentials: [], connections: [] };
       setSummary(next);
       if (onSummary) onSummary(next);
     } catch (err) {
-      setError(errorDetail(err, "Failed to load MCP access"));
+      if (!keepError) setError(errorDetail(err, "Failed to load MCP access"));
     }
   }, [appId, onSummary]);
 
@@ -185,6 +185,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
       await load();
     } catch (err) {
       setError(errorDetail(err, "The request failed"));
+      await load(true); // the key's own error may be new
     } finally {
       setBusy(false);
     }
@@ -223,6 +224,12 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
   const connections = summary?.connections || [];
   const liveFor = (connectionId) =>
     credentials.find((c) => c.connection_id === connectionId && ["active", "suspended", "minting"].includes(c.status));
+  // Keys replaced by a rotation that Tyk has not let go of yet.
+  const replacedFor = (connectionId) =>
+    credentials.filter((c) => c.connection_id === connectionId && c.status === "rotating_out" && c.last_error);
+  // Tyk has not confirmed that these are off. A live key with an error shows
+  // that instead.
+  const unconfirmed = credentials.filter((c) => c.tyk_confirmed === false && !(c.status === "suspended" && c.last_error));
   const groups = connections.length
     ? connections.map((conn) => ({ conn, servers: servers.filter((s) => s.connection_id === conn.connection_id) }))
     : [{ conn: null, servers }];
@@ -234,6 +241,11 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
           {error}
         </Alert>
       )}
+      {unconfirmed.map((c) => (
+        <Alert key={c.id} severity="warning" sx={{ mb: 2 }} data-testid={`key-may-be-on-${c.id}`}>
+          Your {c.status} key {c.key_hint ? `…${c.key_hint}` : c.tyk_key_hash?.slice(0, 8)} is not yet switched off at Tyk, so it may still work. AI Studio tries again with every sync.
+        </Alert>
+      ))}
       {groups.map(({ conn, servers: group }) => {
         const live = conn ? liveFor(conn.connection_id) : null;
         return (
@@ -248,6 +260,17 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
                   </Tooltip>
                 )}
               </Box>
+              {live?.last_error && (
+                <Alert severity="warning" sx={{ mb: 1 }} data-testid={`key-error-${conn.connection_id}`}>
+                  {live.last_error}
+                </Alert>
+              )}
+              {conn &&
+                replacedFor(conn.connection_id).map((old) => (
+                  <Alert key={old.id} severity="warning" sx={{ mb: 1 }} data-testid={`replaced-key-error-${old.id}`}>
+                    Previous key {old.key_hint ? `…${old.key_hint}` : old.tyk_key_hash?.slice(0, 8)}: {old.last_error}
+                  </Alert>
+                ))}
               {group.map((server) => (
                 <ServerInstructions key={server.id} server={server} />
               ))}
@@ -291,7 +314,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
         <DialogContent>
           <Typography variant="body2">
             {confirm?.kind === "rotate"
-              ? "A new key is issued and the current one stops working immediately. Update every client that uses it."
+              ? "A new key is issued and the current one is revoked. If Tyk refuses that, this page shows it. Update every client that uses it."
               : "The key stops working immediately. You can request a new one afterwards."}
           </Typography>
         </DialogContent>

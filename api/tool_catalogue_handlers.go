@@ -1142,14 +1142,18 @@ func (a *API) getToolUserApps(c *gin.Context) {
 			"description": app.Description,
 		}
 
-		// Include API secret if credential exists and is loaded
-		if app.CredentialID != 0 && app.Credential.Secret != "" {
-			appResponse["api_secret"] = app.Credential.Secret
-		} else if app.CredentialID != 0 {
-			// Fallback: if credential is not loaded properly, fetch it manually
-			var credential models.Credential
-			if err := a.config.DB.First(&credential, app.CredentialID).Error; err == nil {
-				appResponse["api_secret"] = credential.Secret
+		// Include the API secret if the credential exists, as the portal
+		// shows it (portalAppSecret: never an agent's).
+		if app.CredentialID != 0 {
+			credential := app.Credential
+			if credential.Secret == "" {
+				// Fallback: if credential is not loaded properly, fetch it manually
+				if err := a.config.DB.First(&credential, app.CredentialID).Error; err != nil {
+					credential = models.Credential{}
+				}
+			}
+			if secret := portalAppSecret(&app, &credential); secret != "" {
+				appResponse["api_secret"] = secret
 			}
 		}
 

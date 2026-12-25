@@ -4,7 +4,7 @@ import { GOVERNANCE_IDP, GOVERNANCE_LABELS, governanceLabel, governedOutsideStud
 
 // The part of the Suspend and Revoke confirmations about MCP servers whose
 // access AI Studio does not govern (znqr.46), also shown in the portal for an
-// agent that is suspended, revoked or has its key off (znqr.71). It states what the action does
+// agent that is suspended, revoked or has its key or its App off (znqr.71). It states what the action does
 // not reach and claims no enforcement for those servers.
 
 const IDP_GUIDANCE =
@@ -31,13 +31,13 @@ export const Issuers = ({ issuers }) =>
     </React.Fragment>
   ));
 
-const ACTION_VERB = { suspend: "Suspending", revoke: "Revoking", key_off: "Switching the key off" };
+const ACTION_VERB = { suspend: "Suspending", revoke: "Revoking", key_off: "Switching the key off", app_off: "Switching the App off" };
 
 /**
  * AgentMCPGovernanceNotice lists the agent App's MCP servers that are
  * governed by an identity provider or outside AI Studio. servers is the
  * App's mcp_servers, which the App response omits when there are none;
- * action is "suspend", "revoke" or "key_off". Renders nothing when every server is
+ * action is "suspend", "revoke", "key_off" or "app_off". Renders nothing when every server is
  * governed by AI Studio. Inline elements only: it is rendered inside the
  * dialog's text.
  */
@@ -67,7 +67,7 @@ const AgentMCPGovernanceNotice = ({ servers, action }) => {
       <Box component="span" sx={{ display: "block", mt: 1 }}>
         {outside.some(isIdP) && `${IDP_GUIDANCE} `}
         {!outside.every(isIdP) && `${OTHER_GUIDANCE} `}
-        {action !== "key_off" && RECORD_STAYS}
+        {(action === "suspend" || action === "revoke") && RECORD_STAYS}
       </Box>
     </Box>
   );

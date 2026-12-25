@@ -133,6 +133,18 @@ describe("TykConnections", () => {
     expect(await screen.findByText("Prod Dashboard activated")).toBeInTheDocument();
   });
 
+  it("says that enabling a connection does not resume its keys", async () => {
+    apiClient.get.mockImplementation((path) => {
+      if (path === "/tyk-mcp/status") return Promise.resolve(enabled);
+      if (path === "/tyk-connections") return Promise.resolve({ data: [{ ...connections[0], status: "disabled" }] });
+      return Promise.reject(new Error("unexpected " + path));
+    });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Actions for Prod Dashboard"));
+    fireEvent.click(await screen.findByTestId("menu-activate"));
+    expect(await screen.findByText(/stay suspended until you resume them/)).toBeInTheDocument();
+  });
+
   it("disables an active connection with a reason", async () => {
     renderPage();
     fireEvent.click(await screen.findByLabelText("Actions for Prod Dashboard"));

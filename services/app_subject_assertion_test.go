@@ -163,7 +163,8 @@ func (a *assertionAudit) Record(_ context.Context, rec *models.AuditRecord) erro
 
 // Two administrators change a field each at the same time: both changes hold,
 // and each has a record of its own that names its administrator and field,
-// wherever between read and write the other one falls.
+// wherever between read and write the other one falls. During the App's save
+// itself it cannot: the save holds the App's row, so the other one waits.
 func TestAgentSubjectAssertion_OverlappingChangesAudited(t *testing.T) {
 	yes, pattern := true, "*@acme.com"
 	run := func(t *testing.T, s *Service) {
@@ -178,20 +179,29 @@ func TestAgentSubjectAssertion_OverlappingChangesAudited(t *testing.T) {
 			_, err := s.UpdateApp(id, "bot", "", first.ID, nil, nil, nil, nil, nil, nil, WithAgent(spec))
 			return err
 		}
+		const loaded, ownWrite = "after the App is loaded", "during its own write"
 		var during func()
 		var at string
-		require.NoError(t, s.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:during", func(tx *gorm.DB) {
-			_, app := tx.Statement.Dest.(*models.App)
-			fields, _ := tx.Statement.Dest.(map[string]any)
-			_, own := fields["may_assert_subject"]
-			if during != nil && (app && at == "the App's save" || own && at == "its own write") {
+		meanwhile := func(here bool) {
+			if here && during != nil {
 				f := during
 				during = nil
 				f()
 			}
+		}
+		require.NoError(t, s.DB.Callback().Query().After("gorm:after_query").Register("test:loaded", func(tx *gorm.DB) {
+			_, app := tx.Statement.Dest.(*models.App)
+			meanwhile(app && at == loaded)
 		}))
-		for _, at = range []string{"the App's save", "its own write"} {
-			t.Run("during "+at, func(t *testing.T) {
+		require.NoError(t, s.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:during", func(tx *gorm.DB) {
+			_, saved := tx.Statement.Dest.(*models.App)
+			require.False(t, saved && at == loaded && during != nil, "the other change comes before the App's save")
+			fields, _ := tx.Statement.Dest.(map[string]any)
+			_, own := fields["may_assert_subject"]
+			meanwhile(own && at == ownWrite)
+		}))
+		for _, at = range []string{loaded, ownWrite} {
+			t.Run(at, func(t *testing.T) {
 				app, err := s.CreateApp("bot", "", first.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 				require.NoError(t, err)
 				trail.recs = nil

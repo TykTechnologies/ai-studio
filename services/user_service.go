@@ -109,6 +109,14 @@ func (s *Service) validateUserInput(dto UserDTO) error {
 }
 
 func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
+	return s.createUser(dto, models.AuthSourceAdmin, nil)
+}
+
+// createUser is CreateUser for a user of the given auth source. with, when
+// not nil, runs in the transaction that creates the user, so that both are
+// stored or neither is. An error can also come from a step after that
+// transaction (the administrator's role binding): both are stored then.
+func (s *Service) createUser(dto UserDTO, authSource string, with func(tx *gorm.DB, user *models.User) error) (*models.User, error) {
 	if err := validAccountType(dto.AccountType); err != nil {
 		return nil, err
 	}
@@ -141,7 +149,7 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 		EmailVerified:        dto.EmailVerified,
 		NotificationsEnabled: dto.NotificationsEnabled,
 		AccessToSSOConfig:    dto.AccessToSSOConfig,
-		AuthSource:           models.AuthSourceAdmin,
+		AuthSource:           authSource,
 		AccountType:          dto.AccountType,
 	}
 
@@ -199,10 +207,15 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 	}
 
 	// Provenance and the account type are not a plugin's to rewrite.
-	user.AuthSource = models.AuthSourceAdmin
+	user.AuthSource = authSource
 	keepServiceAccountInvariants(user, dto.AccountType, dto.Email)
 
-	if err := s.EntitlementsService().GuardUserChange(s.DB, func(tx *gorm.DB) error { return user.Create(tx) }); err != nil {
+	if err := s.inUserChange(func(tx *gorm.DB) error {
+		if err := user.Create(tx); err != nil || with == nil {
+			return err
+		}
+		return with(tx, user)
+	}); err != nil {
 		return nil, err
 	}
 
@@ -317,11 +330,12 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 
 	// Re-enabling gives the user back the seats their access counts under.
+	var changedApps []uint
 	// The keys deactivated are told to the edges once the change commits
 	// (credential.changed), so they stop at once there too (TAS-51).
 	var revoked []eventbridge.CredentialChanged
 	err = s.inUserChange(func(tx *gorm.DB) error {
-		revoked = revoked[:0]
+		revoked, changedApps = revoked[:0], changedApps[:0]
 		if err := models.SetDisabled(tx, id, disabled); err != nil {
 			return err
 		}
@@ -348,6 +362,7 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 			if err := credential.Deactivate(tx); err != nil {
 				return fmt.Errorf("failed to deactivate credential for app %d: %w", app.ID, err)
 			}
+			changedApps = append(changedApps, app.ID)
 			if change, ok := credentialChange(&credential); ok {
 				revoked = append(revoked, change)
 			}
@@ -375,20 +390,27 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	if err != nil {
 		return nil, err
 	}
-	s.publishCredentialChanged(revoked...)
-	if disabled {
-		if err := s.revokeUserOAuthGrants(id); err != nil {
-			return nil, err
+	err = s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) (err error) {
+		s.syncAppMCPGrantsIn(ctx, changedApps...)
+		s.publishCredentialChanged(revoked...)
+		if disabled {
+			if err := s.revokeUserOAuthGrants(id); err != nil {
+				return err
+			}
+			s.endProjectMemberships(ctx, id)
 		}
-		s.endProjectMemberships(id)
-	}
 
-	user, err = s.GetUserByID(id, "Groups")
+		user, err = s.GetUserByID(id, "Groups")
+		if err != nil {
+			return err
+		}
+		if s.SystemEvents != nil {
+			s.SystemEvents.EmitUserUpdated(user, user.ID, actorID)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitUserUpdated(user, user.ID, actorID)
 	}
 	return user, nil
 }
@@ -657,37 +679,44 @@ func (s *Service) DeleteUser(user *models.User) error {
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
-	s.publishCredentialChanged(revoked...)
-	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
-		return err
+	appIDs := make([]uint, 0, len(userApps))
+	for _, app := range userApps {
+		appIDs = append(appIDs, app.ID)
 	}
-
-	// Orphaned Apps live on without an owner; their team allocations go
-	// back to the pool.
-	s.releaseTeamAllocations(userApps)
-	s.endProjectMemberships(user.ID)
-
-	// Execute "after_delete" hooks
-	if s.HookManager != nil {
-		_, err := s.HookManager.ExecuteHooks(
-			context.Background(),
-			ObjectTypeUser,
-			HookAfterDelete,
-			user,
-			uint32(user.ID),
-		)
-		if err != nil {
-			// Log but don't fail the operation
-			logger.Warn(fmt.Sprintf("After-delete hooks failed: %v", err))
+	return s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
+		s.syncAppMCPGrantsIn(ctx, appIDs...)
+		s.publishCredentialChanged(revoked...)
+		if err := s.revokeUserOAuthGrants(user.ID); err != nil {
+			return err
 		}
-	}
 
-	// Emit system event
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitUserDeleted(user.ID, 0)
-	}
+		// Orphaned Apps live on without an owner; their team allocations go
+		// back to the pool.
+		s.releaseTeamAllocations(userApps)
+		s.endProjectMemberships(ctx, user.ID)
 
-	return nil
+		// Execute "after_delete" hooks
+		if s.HookManager != nil {
+			_, err := s.HookManager.ExecuteHooks(
+				context.Background(),
+				ObjectTypeUser,
+				HookAfterDelete,
+				user,
+				uint32(user.ID),
+			)
+			if err != nil {
+				// Log but don't fail the operation
+				logger.Warn(fmt.Sprintf("After-delete hooks failed: %v", err))
+			}
+		}
+
+		// Emit system event
+		if s.SystemEvents != nil {
+			s.SystemEvents.EmitUserDeleted(user.ID, 0)
+		}
+
+		return nil
+	})
 }
 
 var (

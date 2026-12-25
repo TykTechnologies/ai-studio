@@ -22,7 +22,7 @@ func (a *API) listPortalMCPConnections(c *gin.Context) {
 	}
 	list, err := a.tykMCPService().SubmissionConnections(c.Request.Context())
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to list connections")
+		portalMCPErrorResponse(c, err, "Failed to list connections")
 		return
 	}
 	if list == nil {
