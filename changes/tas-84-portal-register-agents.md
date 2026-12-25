@@ -6,10 +6,13 @@ group: AI Portal
 
 On the portal **Agents** page, a user can now register an agent of their own (TAS-84). In the Enterprise Edition they can also register one in a project they lead, unless their membership of it is suspended or removed. An agent has one identity:
 
-- **A generated key.** The key is shown once, when the agent is registered. After that the portal shows no agent's key, whoever created the agent: not on the agent's page and not in the Apps lists. The key stays off until an administrator activates it. Every agent registered in the portal waits for this approval; no setting skips it. This identity is for agents the user owns.
+- **A generated key.** The key is shown once, when the agent is registered. After that the portal shows no agent's key, whoever created the agent: not on the agent's page and not in the Apps lists. The key stays off until the agent is approved.
 - **An identity provider client.** This is an enabled token issuer's tenant and client ID. It waits for an administrator in the token approvals, as a pending agent member when the agent is in a project. A client already bound to an App is refused. Identity provider clients need the Enterprise Edition.
+- **A SPIFFE ID** (Enterprise Edition). Only an administrator can approve it. A SPIFFE ID already bound to an App is refused.
 
-A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. SPIFFE IDs are not available yet. Until an agent is approved, the list and its page show it as **Awaiting approval**. Once it is approved, its owner, or a Lead of its project, can suspend and resume it.
+Every agent registered in the portal waits for approval; no setting skips it. An agent with an identity provider client or a SPIFFE ID, and every agent in a project, is listed in the token approvals. An agent outside a project with a generated key is not in that list: an administrator approves it by activating its key. Rejecting an agent that is not in a project deletes it, and its identity is free again. A project's agent is revoked instead.
+
+A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. Until an agent is approved, the list and its page show it as **Awaiting approval**. Once it is approved, its owner, or a Lead of its project, can suspend and resume it.
 
 While an agent's key is switched off, AI Studio's gateways refuse its calls, whichever identity they use. To stop an agent, suspend it: that also switches off its key, and resuming the agent switches the key back on, unless it was already off before. Suspending does not stop its calls to MCP servers whose access only the identity provider governs: block those in the identity provider. The key of a suspended agent cannot be switched on by hand (409): resume the agent instead.
 
