@@ -185,6 +185,27 @@ It has no App or model label. For tokens per model, use `gen_ai_client_token_usa
 
 The OpenTelemetry SDK keeps 2,000 series per metric and puts the rest in one overflow series. This metric has at most 120 series per vendor, so 16 vendors always fit.
 
+### Context ledger metrics
+
+These describe the [context ledger](./context-ledger.md) (Enterprise). The Microgateways export the first group, AI Studio the second.
+
+| Metric | Labels | Description |
+|---|---|---|
+| `aistudio_ledger_calls_total` | `outcome` | Coding agent calls handed to the ledger: `recorded`, `not_covered`, `too_large`, `queue_full`, `sink_full` or `error`. `not_delivered` counts recorded calls that were given up before AI Studio had them |
+| `aistudio_ledger_classifier_blocks_total` | `outcome` | Blocks the ledger's classifier model could be asked about, by what became of them |
+| `aistudio_ledger_classifier_call_duration_seconds` | `outcome` | Calls to the classifier model (histogram): `answered`, `timeout` or `error` |
+| `aistudio_ledger_classifier_cost_total` | `currency` | Estimated cost of these calls, in units of the currency. `aistudio_llm_cost_total` includes it |
+| `aistudio_ledger_classifier_queue_depth` | | Calls to the classifier model that wait |
+
+| Metric | Labels | Description |
+|---|---|---|
+| `aistudio_ledger_rollup_lag_seconds` | | Age of the oldest change that is not in the ledger's figures yet. A few minutes are normal. Only the leading replica reports it, the others report 0 |
+| `aistudio_ledger_sessions_over_limit_total` | | Sessions too large to be broken down in full |
+| `aistudio_ledger_sessions_given_up_total` | | Sessions whose figures could not be calculated before their detailed records expired |
+| `aistudio_ledger_rule_failures_total` | `rule`, `reason` | Insight rules that failed or took too long. Their insights are missing for that session. If the insights could not be saved, the rule is `all` and the reason `store` |
+| `aistudio_partitions_created_total`, `aistudio_partitions_dropped_total` | `table` | Partitions of the ledger's tables that AI Studio created and dropped (PostgreSQL) |
+| `aistudio_partition_failures_total` | `table`, `step` | Failed steps of that upkeep: `inspect`, `create`, `retention`, `pre_drop` or `drop`. Each is tried again after 10 minutes |
+
 ### Database metrics
 
 With PostgreSQL, each replica reports what its database can do, from the
