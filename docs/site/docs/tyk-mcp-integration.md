@@ -324,7 +324,7 @@ in their access policy.
 - If a server only gets a *stricter* limit, or a key in use can no longer give
   every server its own, the key keeps working and shows a lasting message that
   starts with "Limits:" under
-  **AI Portal → MCP credentials**. App owners read in the portal that not every
+  **Portal administration → MCP credentials**. App owners read in the portal that not every
   server has its own limit.
 
 Two common causes:
@@ -339,8 +339,8 @@ Two common causes:
 | Change | Used quota |
 |---|---|
 | A server joins or leaves the key | Servers that stay on the key keep the quota already used if none of their limits changes. In broker mode, a stricter plan that joins or leaves changes the limits of the others too, and the used quota of the whole key can start again. |
-| A server's plan is edited in Tyk | Kept. The new limit applies at once. |
-| A server gets another plan | Kept if the key then has a new policy that AI Studio made for the limit. Otherwise the used quota of the whole key can start again: in broker mode, for the App's only server, or when the server gets the plan another server on the key already has. |
+| A server's plan is edited | Kept. If you edit the plan in AI Studio, the new limit applies right away, unless a message says that AI Studio is still checking keys. If you edit it on the Dashboard, it applies with the next sync at the latest. |
+| A server gets another plan | Kept if the key then has a new policy that AI Studio made for the limit. Otherwise the used quota of the whole key can start again. That happens in broker mode, when the server is the App's only one, and when it gets the plan another server on the key already has. |
 | A key is suspended and resumed | Kept. If the key has policies from outside AI Studio and their order is no longer known, the key gets the strictest plan, and its used quota may start again. |
 | AI Studio cannot tell how new the key's policies are, for example after a failed write | Starts again. |
 
@@ -386,9 +386,9 @@ analytics.
 The plaintext is never stored. AI Studio keeps the key hash (and, on a
 Dashboard that runs unhashed keys, the plaintext id encrypted at rest,
 because that is the only way to update or delete such a key). Administrators
-can mint on a user's behalf, rotate, suspend, resume and revoke from AI
-Portal → MCP credentials; every one of those is an `execute` action on the
-`mcp-credentials` resource.
+can mint on a user's behalf, rotate, suspend, resume and revoke from
+Portal administration → MCP credentials; every one of those is an `execute`
+action on the `mcp-credentials` resource.
 
 Only an **active** key can be rotated. Rotating a suspended key would mint an
 active one and lift the suspension, so AI Studio refuses it with "resume it
@@ -397,7 +397,7 @@ key is minted but the old one can't be revoked on the Dashboard:
 - The new key is still returned.
 - The old credential stays **rotating out**, with the Dashboard error in its
   last error. The owner sees it on the App page, and administrators see it
-  in AI Portal → MCP credentials (filter by status `rotating_out`).
+  in Portal administration → MCP credentials (filter by status `rotating_out`).
 - The failure is audited and logged.
 - Every connection sync retries the revoke once until it succeeds, logging
   each failure.
@@ -436,7 +436,7 @@ reads it back to confirm the change.
 |---|---|
 | App deactivated, its credential switched off or deleted, its owner disabled or deleted, or the agent [suspended or revoked](./agent-identity.md#suspend-and-revoke) | Switched off. The same key comes back when the App can be used again. A revoked agent's key stays off. |
 | App deleted | Revoked. |
-| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **AI Portal → MCP credentials**, once the connection is active. |
+| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **Portal administration → MCP credentials**, once the connection is active. |
 | Key revoked | Deleted. Where the Dashboard [does not allow that](#dashboard-settings-for-keys), switched off for good. |
 
 A resumed key gets the access it should have now, not what it had before. If
