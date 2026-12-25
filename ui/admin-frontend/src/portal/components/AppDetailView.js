@@ -41,7 +41,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { getConfig } from "../../config";
 import { DangerButton, SecondaryLinkButton } from "../../admin/styles/sharedStyles";
 import pubClient from "../../admin/utils/pubClient";
-import AppStatusChip, { getAppStatusFromApp, isStoppedAgent } from "./AppStatusChip";
+import AppStatusChip, { APP_STATUS, getAppStatusFromApp } from "./AppStatusChip";
 import { Line } from "react-chartjs-2";
 import DateRangePicker from "../../admin/components/common/DateRangePicker";
 import AppMCPUsage from "../../admin/components/mcp-analytics/AppMCPUsage";
@@ -334,6 +334,9 @@ const AppDetailView = () => {
   if (error) return <Typography color="error">{error}</Typography>;
   if (!app) return <Typography>App not found</Typography>;
 
+  // The chip, the notice and the MCP section all go by this one.
+  const status = getAppStatusFromApp(app);
+
   // Where the budget came from. The API does not record it today, and the
   // portal's app builder has no budget field, so any budget on a portal App
   // is the platform default. If the backend starts reporting budget_source,
@@ -610,7 +613,7 @@ const AppDetailView = () => {
           <Grid item xs={9}>
             {/* The one status for the App. It used to say "Inactive" here and
                 "Pending approval" beside the credential for the same App. */}
-            <AppStatusChip status={getAppStatusFromApp(app)} />
+            <AppStatusChip status={status} />
           </Grid>
           <Grid item xs={3}>
             <FieldLabel>Data sources:</FieldLabel>
@@ -754,15 +757,15 @@ const AppDetailView = () => {
             portal said "submitted for approval" once, on the previous screen,
             and then showed a secret you could copy with nothing indicating it
             was not yet live -- so the state was discovered as a 401. */}
-        {isStoppedAgent(app.attributes) && (
+        {[APP_STATUS.AGENT_SUSPENDED, APP_STATUS.AGENT_REVOKED].includes(status) && (
           <Alert severity="warning" sx={{ mb: 2 }} data-testid="agent-stopped">
-            {app.attributes.agent_status === "revoked"
+            {status === APP_STATUS.AGENT_REVOKED
               ? "This agent is revoked, which is final. The key below stays off."
               : "This agent is suspended. The key below stays off at least until the agent is resumed."}{" "}
             <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
           </Alert>
         )}
-        {!app.attributes.credential.active && !isStoppedAgent(app.attributes) && (
+        {status === APP_STATUS.AWAITING_APPROVAL && (
           <Alert severity="info" sx={{ mb: 2 }}>
             <AlertTitle>Awaiting approval</AlertTitle>
             This credential is not active yet. An administrator has to approve
@@ -1662,7 +1665,7 @@ const AppDetailView = () => {
               tools={appTools}
               mcpServers={app.attributes.mcp_servers || []}
               toolBaseUrl={toolDisplayUrl}
-              agentStopped={isStoppedAgent(app.attributes)}
+              status={status}
             />
           </>
         )}

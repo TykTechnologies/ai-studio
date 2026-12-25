@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Box, Card, CardContent, Typography } from "@mui/material";
 import AppMCPAccess from "./AppMCPAccess";
+import { APP_STATUS } from "./AppStatusChip";
 import CopyableCode from "./connect/CopyableCode";
 import MCPConnectSnippet, { ServedByChip } from "./connect/MCPConnectSnippet";
 import { SERVED_BY, mcpServerEntry, toolEntry } from "./connect/mcpConfig";
@@ -19,10 +20,10 @@ import { toolMcpEnabled, toolMcpEndpoint } from "../utils/toolEndpoints";
  * together, each labelled with who serves it and which credential it takes,
  * followed by one configuration block covering all of them.
  *
- * agentStopped: the App is a suspended or revoked agent, whose credential no
- * approval switches on.
+ * status is the App's, from getAppStatusFromApp: only one that awaits approval
+ * gets a working credential by it.
  */
-const AppMCPConnect = ({ appId, credential, showSecret, tools = [], mcpServers = [], toolBaseUrl = "", agentStopped = false }) => {
+const AppMCPConnect = ({ appId, credential, showSecret, tools = [], mcpServers = [], toolBaseUrl = "", status }) => {
   // AppMCPAccess loads the servers with the header each proxy expects; the
   // App payload does not carry it.
   const [summary, setSummary] = useState(null);
@@ -59,7 +60,7 @@ const AppMCPConnect = ({ appId, credential, showSecret, tools = [], mcpServers =
             <Typography variant="body2" color="text.secondary">
               Authenticate with this app's credential in the <code>Authorization</code> header as a bearer token. MCP clients that support
               OAuth can sign in instead and choose this app.
-              {credential?.active === false && !agentStopped && " The credential works once the app is approved."}
+              {status === APP_STATUS.AWAITING_APPROVAL && " The credential works once the app is approved."}
             </Typography>
           </CardContent>
         </Card>
