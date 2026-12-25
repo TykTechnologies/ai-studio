@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -427,4 +429,145 @@ func TestHandleSubmitConsent_RefusedRedirectNotFollowed(t *testing.T) {
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	require.Empty(t, w.Header().Get("Location"))
+}
+
+// consent stores an authorization request of the fixture's client, runs
+// before (nil: nothing) and submits the decision.
+func (f *tokenFixture) consent(t *testing.T, state string, form url.Values, before func()) *httptest.ResponseRecorder {
+	t.Helper()
+	user := f.user
+	f.auth.SimulateAuthenticatedUser = &user
+	pending, err := services.NewPendingAuthRequestService(f.db).StorePendingAuthRequest(services.StorePendingAuthRequestArgs{
+		ClientID: f.client.ClientID, UserID: user.ID, RedirectURI: fixtureRedirect, Scope: "mcp", State: state,
+		ExpiresIn: 5 * time.Minute, CodeChallenge: testPKCEChallenge, CodeChallengeMethod: "S256",
+	})
+	require.NoError(t, err)
+	if before != nil {
+		before()
+	}
+	form.Set("auth_req_id", pending.ID)
+	return performOAuthRequest(f.router, "POST", "/oauth/submit_consent", form.Encode(),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+}
+
+// Every refusal sent to the client carries its state (RFC 6749 4.1.2.1).
+func TestHandleSubmitConsent_ErrorsCarryState(t *testing.T) {
+	app := func(id uint) string { return strconv.FormatUint(uint64(id), 10) }
+	for name, tc := range map[string]struct {
+		// prepare returns the form; before runs once the request is stored.
+		prepare   func(t *testing.T, f *tokenFixture) url.Values
+		before    func(t *testing.T, f *tokenFixture)
+		code, say string
+	}{
+		"denied": {
+			prepare: func(*testing.T, *tokenFixture) url.Values { return url.Values{"decision": {"denied"}} },
+			code:    "access_denied", say: "denied the request",
+		},
+		"no App chosen": {
+			prepare: func(*testing.T, *tokenFixture) url.Values { return url.Values{"decision": {"approved"}} },
+			code:    "invalid_request", say: "App selection is required",
+		},
+		"unknown App": {
+			prepare: func(*testing.T, *tokenFixture) url.Values {
+				return url.Values{"decision": {"approved"}, "selected_app_id": {"99999"}}
+			},
+			code: "invalid_request", say: "not found",
+		},
+		"App of another user": {
+			prepare: func(t *testing.T, f *tokenFixture) url.Values {
+				other := models.User{Email: "c1-other@example.com", Name: "Other"}
+				require.NoError(t, f.db.Create(&other).Error)
+				require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).Update("user_id", other.ID).Error)
+				return url.Values{"decision": {"approved"}, "selected_app_id": {app(f.appID)}}
+			},
+			code: "access_denied", say: "permission",
+		},
+		"inactive App": {
+			prepare: func(t *testing.T, f *tokenFixture) url.Values {
+				require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).Update("is_active", false).Error)
+				return url.Values{"decision": {"approved"}, "selected_app_id": {app(f.appID)}}
+			},
+			code: "invalid_request", say: "inactive",
+		},
+		"App without tools": {
+			prepare: func(t *testing.T, f *tokenFixture) url.Values {
+				require.NoError(t, f.db.Exec("DELETE FROM app_tools WHERE app_id = ?", f.appID).Error)
+				return url.Values{"decision": {"approved"}, "selected_app_id": {app(f.appID)}}
+			},
+			code: "invalid_request", say: "no tools",
+		},
+		"project outside a sign-in": {
+			prepare: func(_ *testing.T, f *tokenFixture) url.Values {
+				return url.Values{"decision": {"approved"}, "selected_app_id": {app(f.appID)}, "project_id": {"1"}}
+			},
+			code: "invalid_request", say: "project_id",
+		},
+		"code not stored": {
+			prepare: func(_ *testing.T, f *tokenFixture) url.Values {
+				return url.Values{"decision": {"approved"}, "selected_app_id": {app(f.appID)}}
+			},
+			before: func(t *testing.T, f *tokenFixture) {
+				require.NoError(t, f.db.Migrator().DropTable(&models.AuthCode{}))
+			},
+			code: "server_error", say: "authorization code",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenFixture(t)
+			w := f.consent(t, "xyz 1&2", tc.prepare(t, f), func() {
+				if tc.before != nil {
+					tc.before(t, f)
+				}
+			})
+			require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+			loc, err := url.Parse(w.Header().Get("Location"))
+			require.NoError(t, err)
+			q := loc.Query()
+			loc.RawQuery = ""
+			require.Equal(t, fixtureRedirect, loc.String())
+			require.Equal(t, tc.code, q.Get("error"))
+			require.Contains(t, q.Get("error_description"), tc.say)
+			require.Equal(t, []string{"xyz 1&2"}, q["state"])
+			require.False(t, q.Has("code"))
+		})
+	}
+
+	t.Run("no state sent, none returned", func(t *testing.T) {
+		f := newTokenFixture(t)
+		w := f.consent(t, "", url.Values{"decision": {"denied"}}, nil)
+		require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+		loc, err := url.Parse(w.Header().Get("Location"))
+		require.NoError(t, err)
+		require.False(t, loc.Query().Has("state"))
+	})
+}
+
+// Neither an approval nor a refusal is sent to an address that is not, or
+// cannot be checked to be, on the client's current list.
+func TestHandleSubmitConsent_UnvalidatedRedirectNotFollowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(t *testing.T, f *tokenFixture)
+		want   int
+	}{
+		"address taken off the list": {func(t *testing.T, f *tokenFixture) {
+			require.NoError(t, f.db.Model(&models.OAuthClient{}).Where("client_id = ?", f.client.ClientID).
+				Update("redirect_uris", "https://client.example.com/other").Error)
+		}, http.StatusBadRequest},
+		"client removed": {func(t *testing.T, f *tokenFixture) {
+			require.NoError(t, f.db.Where("client_id = ?", f.client.ClientID).Delete(&models.OAuthClient{}).Error)
+		}, http.StatusBadRequest},
+		"client unreadable": {func(t *testing.T, f *tokenFixture) {
+			require.NoError(t, f.db.Migrator().DropTable(&models.OAuthClient{}))
+		}, http.StatusInternalServerError},
+	} {
+		for _, decision := range []string{"approved", "denied"} {
+			t.Run(name+", "+decision, func(t *testing.T) {
+				f := newTokenFixture(t)
+				w := f.consent(t, "s", url.Values{"decision": {decision}, "selected_app_id": {strconv.FormatUint(uint64(f.appID), 10)}},
+					func() { tc.before(t, f) })
+				require.Equal(t, tc.want, w.Code, w.Body.String())
+				require.Empty(t, w.Header().Get("Location"))
+			})
+		}
+	}
 }
