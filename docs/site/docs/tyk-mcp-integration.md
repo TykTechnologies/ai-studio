@@ -461,8 +461,12 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   On a Tyk Gateway, the aggregator has a separate quota count for each rate. If
   a change to an App's servers changes the aggregator's rate, calls through it
   start a new count; going back to the earlier rate continues the earlier
-  count. If the connection is being synced when the rate changes, the App's key
-  can be without the aggregator until a sync adds it again.
+  count.
+
+  If you change the App's servers or its servers' limits, its keys or its
+  aggregator while the connection is being synced, or while another such change
+  is being made, a key can be without the aggregator until a sync adds it
+  again. **Sync now** on the connection starts one right away.
 - **Allowed and blocked tools** of the servers' access policies apply in the
   aggregator as well. So do the limits and tool rules of policies you add to
   the key on the Tyk Dashboard, from the next sync.
