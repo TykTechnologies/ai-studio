@@ -9946,7 +9946,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.",
+                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing, and unknown when what it reaches could not be read (access is then left out). Any other App answers 404.",
                 "produces": [
                     "application/json"
                 ],
@@ -43462,6 +43462,10 @@ const docTemplate = `{
                 "kind": {
                     "type": "string"
                 },
+                "switched_off": {
+                    "description": "SwitchedOff is true for an agent's own key that is switched off (the\nportal's agent detail only): it identifies no call until it is on.",
+                    "type": "boolean"
+                },
                 "tenant_id": {
                     "type": "string"
                 },
@@ -50238,12 +50242,16 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "app_active": {
+                    "description": "AppActive is whether the agent's App is switched on (App.IsActive): the\ngateways refuse every call of an agent whose App is off, whatever\nidentifies it.",
+                    "type": "boolean"
+                },
                 "awaiting_approval": {
                     "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it (models.AgentsAwaitingApproval).",
                     "type": "boolean"
                 },
                 "bindings": {
-                    "description": "Bindings are the identities that resolve to the agent (detail only).",
+                    "description": "Bindings are the identities that resolve to the agent (detail only).\nThe agent's own key is one, switched off or not; it has id 0 unless a\nkey binding is stored for it.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.AppBindingOutput"
@@ -50263,7 +50271,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "key_active": {
-                    "description": "KeyActive is whether the agent's key is switched on (App.IsActive),\napart from its status.",
+                    "description": "KeyActive is whether the agent's own key is switched on\n(Credential.Active); false without a key. While it is off the gateways\nrefuse every call of the agent, by its other identities too. Both\nswitches are apart from its status.",
                     "type": "boolean"
                 },
                 "last_seen_at": {
@@ -50291,7 +50299,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "suspend_in": {
-                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is studio when that cannot be told.",
+                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is unknown when what it reaches could not be read.",
                     "type": "string"
                 },
                 "suspended_by_admin": {
@@ -60598,6 +60606,10 @@ const docTemplate = `{
                     "description": "AnyModel is true for an LLM without a list of allowed models.",
                     "type": "boolean"
                 },
+                "default_model": {
+                    "description": "DefaultModel is an LLM's default model, when its allowed models let\nthe gateways accept it.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -60606,7 +60618,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "models": {
-                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default if they allow it, or what a router\nadvertises.",
+                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included), or what a router advertises.",
                     "type": "array",
                     "items": {
                         "type": "string"
