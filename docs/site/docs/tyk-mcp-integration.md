@@ -279,7 +279,7 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
   (unpartitioned, or carrying the `acl` partition), and
 - any number of **consumption policies** carrying the `rate_limit` and/or
   `quota` partitions. On Tyk 5.15.1 a `tools/call` counts as 3 requests and a
-  `ping` as 2, for rate limits and quotas alike. On 5.17.0 each counts as 1.
+  `ping` as 2, for rate limits and quotas alike. On 5.17 each counts as 1.
 
 A key minted for an App carries the union of the bundles of every MCP
 server the App uses on that connection. Editing a pinned policy on the
@@ -1049,7 +1049,8 @@ the `read` action on `analytics`.
   without an App.
 - Calls that an App's [aggregator](#one-endpoint-for-an-app-s-servers) itself
   refuses, such as a call to a tool it does not offer, are not in the
-  statistics. They are counted as calls to an unknown API.
+  statistics. The aggregator's own records, also those of calls that succeed,
+  are counted as calls to an unknown API.
 - REST-to-MCP proxies report no upstream latency; use the total.
 - Calls that arrive after their server was deleted are counted as unknown
   APIs and dropped.
