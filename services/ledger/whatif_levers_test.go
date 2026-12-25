@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +34,8 @@ func TestWhatIf_Routing_Postgres(t *testing.T) {
 		uncached := models.ModelPrice{ModelName: "plain", Vendor: "anthropic", CPIT: 1e-7, CPT: 5e-7, Currency: "USD"}
 		euros := models.ModelPrice{ModelName: "euro", Vendor: "openai", CPIT: 1e-7, CPT: 5e-7, Currency: "EUR"}
 		free := models.ModelPrice{ModelName: "free", Vendor: "openai", Currency: "USD"}
-		for _, p := range []*models.ModelPrice{&cheap, &uncached, &euros, &free} {
+		broken := models.ModelPrice{ModelName: "broken", Vendor: "openai", CPIT: -1, CPT: 5e-7, Currency: "USD"}
+		for _, p := range []*models.ModelPrice{&cheap, &uncached, &euros, &free, &broken} {
 			require.NoError(t, db.Create(p).Error)
 		}
 		g := agentSession(h, "a", "Read", "Read")
@@ -53,7 +56,7 @@ func TestWhatIf_Routing_Postgres(t *testing.T) {
 		require.Positive(t, read)
 		for name, scope := range map[string]models.WhatIfScope{"session": {SessionRollupIDs: []uint{rollup.ID}}, "period": theDay()} {
 			run := whatIf(t, db, scope, to("m", "openai", "small"), to("m", "anthropic", "plain"), to("m", "openai", "euro"),
-				to("m", "openai", "free"), to("m", "openai", "gone"), to("x", "openai", "small"))
+				to("m", "openai", "free"), to("m", "openai", "gone"), to("m", "openai", "broken"), to("x", "openai", "small"))
 			l := run.Levers[0]
 			require.Empty(t, l.Skipped, name)
 			assert.True(t, l.QualityUnknown, name)
@@ -62,7 +65,7 @@ func TestWhatIf_Routing_Postgres(t *testing.T) {
 			// The call of the other model costs what it did: 1 unit.
 			assert.InDelta(t, 1e9+(input*1e-7+read*1e-8+output*5e-7)*1e9, l.Projected.CostNanos, 5, name)
 			assert.InDelta(t, 1e9+((input+read)*1e-7+output*5e-7)*1e9, run.Levers[1].Projected.CostNanos, 5, "the cache is not free")
-			for i, want := range []models.WhatIfReason{models.WhatIfCurrency, models.WhatIfNoPrice, models.WhatIfNoPrice, models.WhatIfNoCalls} {
+			for i, want := range []models.WhatIfReason{models.WhatIfCurrency, models.WhatIfNoPrice, models.WhatIfNoPrice, models.WhatIfNoPrice, models.WhatIfNoCalls} {
 				assert.Equal(t, want, run.Levers[2+i].Skipped, name)
 				assert.Nil(t, run.Levers[2+i].Projected, name)
 			}
@@ -175,6 +178,24 @@ func TestWhatIf_CacheLifetime(t *testing.T) {
 	session("hour", true, 10*time.Minute, true)
 	session("quick", true, 5*time.Minute, true)
 	session("warm", false, 10*time.Minute, true)
+	// The first call writes for an hour, the others for 5 minutes. The third comes
+	// after 10 minutes and still reads what the first one wrote.
+	mixed := h.session("mixed")
+	mixed.at, mixed.write = today().Add(time.Hour), all
+	for i, read := range []int64{0, 25, 20} {
+		if i == 2 {
+			mixed.at = mixed.at.Add(9 * time.Minute)
+		}
+		mixed.read = read
+		mixed.call(talk[:2*i+2]...)
+		c, r := &mixed.rows.calls[i], &mixed.rows.records[i]
+		if i == 0 {
+			c.CacheWrite1hTokens = c.CacheWriteTokens
+		}
+		r.Cost = models.ChatRecordCostTTL("anthropic", price.CPT, price.CPIT, price.CacheWritePT, price.CacheWrite1hPT, price.CacheReadPT,
+			r.PromptTokens, r.ResponseTokens, r.CacheWritePromptTokens, int(c.CacheWrite1hTokens), r.CacheReadPromptTokens)
+	}
+	h.put(mixed.arrived())
 	none := h.session("none")
 	none.at = today().Add(time.Hour)
 	none.call(user("go"), assistant("a"))
@@ -232,6 +253,8 @@ func TestWhatIf_CacheLifetime(t *testing.T) {
 	assert.Zero(t, moved(run("quick", 5)), "5 minutes are not over")
 	assert.Zero(t, moved(run("warm", 5)), "it read with 5 minutes too")
 
+	assert.Positive(t, moved(run("mixed", 60)), "what the second call wrote for 5 minutes was gone")
+	assert.Equal(t, int64(-20), moved(run("mixed", 5)), "what the first call wrote for an hour would be gone")
 	assert.Equal(t, models.WhatIfNoLifetime, run("none", 60).Skipped)
 	assert.Equal(t, models.WhatIfNeedsSessions, whatIf(t, db, theDay(), lifetime(60)).Levers[0].Skipped)
 }
@@ -252,6 +275,13 @@ func TestCheckWhatIf_Levers(t *testing.T) {
 	month := map[string]any{"amount": 1, "per": "month"}
 	require.NoError(t, check(at(0), LeverBudget, month))
 	assert.ErrorIs(t, check(at(1), LeverBudget, month), ErrInvalidWhatIf)
+	for _, key := range []string{"from", "to_vendor", "to_model", "From"} {
+		params := maps.Clone(route)
+		params[key] = strings.Repeat("ü", 255)
+		require.NoError(t, check(at(1), LeverRouting, params), key)
+		params[key] = strings.Repeat("ü", 256)
+		assert.ErrorIs(t, check(at(1), LeverRouting, params), ErrInvalidWhatIf, key)
+	}
 	for name, l := range map[string]models.WhatIfLever{
 		"no model":  {ID: LeverRouting, Params: map[string]any{"from": "a", "to_vendor": "openai"}},
 		"no vendor": {ID: LeverRouting, Params: map[string]any{"from": "a", "to_model": "b"}},

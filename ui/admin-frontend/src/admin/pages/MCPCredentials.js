@@ -57,8 +57,14 @@ const DRIFT_LABELS = {
 const statusColor = (s) => ({ active: "success", suspended: "warning", rotating_out: "warning", revoked: "default", failed: "error" }[s] || "default");
 const driftColor = (d) => ({ none: "default", pending_widen: "info", applying: "warning", error: "error" }[d] || "default");
 
-export const CredentialStatusChip = ({ status }) => (
-  <Chip size="small" label={STATUS_LABELS[status] || status} color={statusColor(status)} data-testid={`status-${status}`} />
+// tykConfirmed false: Tyk has not confirmed that the key is off.
+export const CredentialStatusChip = ({ status, tykConfirmed }) => (
+  <Chip
+    size="small"
+    label={`${STATUS_LABELS[status] || status}${tykConfirmed === false ? ", not yet switched off at Tyk" : ""}`}
+    color={tykConfirmed === false ? "error" : statusColor(status)}
+    data-testid={`status-${status}`}
+  />
 );
 export const DriftChip = ({ drift, detail }) => (
   <Tooltip title={detail || ""}>
@@ -104,6 +110,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(null); // {action, row}
   const [reason, setReason] = useState("");
+  const [deletedInTyk, setDeletedInTyk] = useState(false);
   const [minted, setMinted] = useState(null);
   const { queryParams, updatePaginationData, tableProps, pageSize, handlePageChange } = useListQuery({ initialPageSize: 25 });
 
@@ -142,12 +149,15 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
       if (action === "rotate") {
         setMinted(res.data);
         notify(`Rotated the key for ${row.app_name || `app ${row.app_id}`}.`);
+      } else if (["suspend", "revoke"].includes(action) && res.data?.tyk_confirmed === false) {
+        notify(`The key was ${action === "revoke" ? "revoked" : "suspended"} in AI Studio, but is not yet switched off at Tyk. AI Studio tries again with every sync${res.data.last_error ? `: ${res.data.last_error}` : "."}`, "warning");
       } else {
         notify(`Credential ${row.id.slice(0, 8)}… ${action === "apply-drift" ? "updated" : action + "d"}.`);
       }
       await load();
     } catch (err) {
       notify(apiErrorDetail(err, `Failed to ${action} credential`), "error");
+      await load(); // the row says why
     }
   };
 
@@ -184,7 +194,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
         headerName: "Status",
         renderCell: (row) => (
           <Box>
-            <CredentialStatusChip status={row.status} />
+            <CredentialStatusChip status={row.status} tykConfirmed={row.tyk_confirmed} />
             {row.revoke_reason && (
               <Typography variant="caption" display="block" color="text.secondary">
                 {row.revoke_reason}
@@ -249,6 +259,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
   const closeConfirm = () => {
     setConfirm(null);
     setReason("");
+    setDeletedInTyk(false);
   };
 
   return (
@@ -311,6 +322,13 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
           {confirm?.action !== "rotate" && (
             <TextField fullWidth size="small" label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} inputProps={{ "data-testid": "action-reason", maxLength: 255 }} />
           )}
+          {confirm?.action === "revoke" && confirm.row.last_error?.includes("cannot decrypt") && (
+            <FormControlLabel
+              sx={{ mt: 1 }}
+              control={<Checkbox checked={deletedInTyk} onChange={(e) => setDeletedInTyk(e.target.checked)} inputProps={{ "data-testid": "key-deleted-in-tyk" }} />}
+              label="AI Studio can no longer address this key. I have deleted it in Tyk; close the credential."
+            />
+          )}
         </DialogContent>
         <DialogActions>
           <SecondaryOutlineButton onClick={closeConfirm}>Cancel</SecondaryOutlineButton>
@@ -320,9 +338,10 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
             data-testid="confirm-action"
             onClick={() => {
               const c = confirm;
-              const r = reason;
+              const body = c.action === "rotate" ? {} : { reason };
+              if (deletedInTyk) body.key_deleted_in_tyk = true;
               closeConfirm();
-              act(c.action, c.row, c.action === "rotate" ? {} : { reason: r });
+              act(c.action, c.row, body);
             }}
           >
             Confirm
@@ -395,6 +414,11 @@ const AccessReportTab = ({ connections, initial }) => {
           row.credential_id ? (
             <Box>
               <CredentialStatusChip status={row.credential_status} />
+              {row.credential_status === "suspended" && (
+                <Typography variant="caption" display="block" color="text.secondary">
+                  The Credentials tab says if Tyk has not confirmed this.
+                </Typography>
+              )}
               <Typography variant="caption" display="block" sx={{ fontFamily: "monospace" }}>
                 {(row.credential_hash || "").slice(0, 10)}
               </Typography>

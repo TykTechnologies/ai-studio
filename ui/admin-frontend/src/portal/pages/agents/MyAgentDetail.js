@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import MyAgentAccess, { NotStopped, SuspendAtProviderNotice } from "./MyAgentAccess";
+import MyAgentAccess, { NotStopped, SuspendAtProviderNotice, switchedOff } from "./MyAgentAccess";
 import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
@@ -96,6 +96,8 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
+  const off = switchedOff(agent);
+  const canSuspend = agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp";
 
   // Suspend or resume (znqr.70): the owner, or the project's Lead; not
   // before an administrator has approved the agent. One that AI Studio cannot
@@ -121,7 +123,7 @@ const MyAgentDetail = () => {
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
-        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp" && (
+        {canSuspend && (
           <Button
             size="small"
             variant="outlined"
@@ -165,14 +167,19 @@ const MyAgentDetail = () => {
           This agent awaits an administrator's approval, so AI Studio's gateways refuse its calls until it is approved.
         </Alert>
       ) : (
-        !agent.key_active &&
-        agent.agent_status === "active" && (
-          <Alert severity="info" sx={{ mb: 2 }}>
-            This agent's key is switched off, so AI Studio's gateways refuse its calls.
+        off && (
+          <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-off">
+            This agent's {off === "app_off" ? "App" : "key"} is switched off, so AI Studio's gateways refuse its calls.
           </Alert>
         )
       )}
-      {!agent.key_active && agent.agent_status === "active" && <NotStopped agent={agent} action="key_off" />}
+      {off && <NotStopped agent={agent} action={off} />}
+      {canSuspend && agent.suspend_in === "unknown" && (
+        <Alert severity="warning" sx={{ mb: 2 }} data-testid="my-agent-suspend-unknown">
+          It is not known whether suspending this agent in AI Studio stops everything it can reach, because what it can reach could not be read.
+        </Alert>
+      )}
+      {canSuspend && !off && <NotStopped agent={agent} action="suspend" />}
       <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">
@@ -201,7 +208,7 @@ const MyAgentDetail = () => {
         Identities
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Each of these identifies a call as this agent.
+        Each of these identifies a call as this agent.{bindings.some((b) => b.switched_off) && " None of them works while its key is switched off."}
       </Typography>
       {bindings.length === 0 ? (
         <Typography variant="body2" data-testid="my-agent-no-bindings">
@@ -219,9 +226,12 @@ const MyAgentDetail = () => {
           </TableHead>
           <TableBody>
             {bindings.map((b) => (
-              <TableRow key={b.id} data-testid={`my-agent-binding-${b.id}`}>
+              <TableRow key={`${b.kind}-${b.id}`} data-testid={`my-agent-binding-${b.id}`}>
                 <TableCell>{BINDING_KIND_LABELS[b.kind] || b.kind}</TableCell>
-                <TableCell sx={{ wordBreak: "break-all" }}>{b.value}</TableCell>
+                <TableCell sx={{ wordBreak: "break-all" }}>
+                  {b.value}
+                  {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
+                </TableCell>
                 <TableCell>{b.tenant_id || "—"}</TableCell>
                 <TableCell>{b.approval_status || "—"}</TableCell>
               </TableRow>

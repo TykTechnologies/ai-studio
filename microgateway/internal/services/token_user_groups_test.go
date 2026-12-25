@@ -172,7 +172,7 @@ func answerAt(n int, l ...*pb.TokenUserLink) func(string) (*pb.SyncTokenUserResp
 // listAt applies the hub's list, which it began to read at n.
 func listAt(t *testing.T, s *TokenBindingStore, n int, l ...*pb.TokenUserLink) {
 	t.Helper()
-	require.NoError(t, s.ApplyUserLinksFrom(true, true, l, hubClock(n)))
+	require.NoError(t, s.ApplyUserLinksFrom(true, l, hubClock(n)))
 	checkUserLinkIndex(t, s)
 }
 
@@ -423,9 +423,9 @@ func TestTokenBindingStore_OlderListDisables(t *testing.T) {
 func TestTokenBindingStore_OlderListDisablesWithAMovedSubject(t *testing.T) {
 	link := func(subject string, user uint32) *pb.TokenUserLink { return tokenUserLink(subject, user, 0) }
 	for range 30 { // the users are read in any order
-		held := newUserLinks([]*pb.TokenUserLink{link("s", 42), link("b", 43)}, false)
+		held := newUserLinks([]*pb.TokenUserLink{link("s", 42), link("b", 43)})
 		held.answered = map[uint]time.Time{42: hubClock(5), 43: hubClock(5)}
-		list := newUserLinks([]*pb.TokenUserLink{disabledUser(link("s", 43))}, false)
+		list := newUserLinks([]*pb.TokenUserLink{disabledUser(link("s", 43))})
 		list.keep(&held, hubClock(4))
 		require.True(t, list.links[userLinkKey{7, "b"}].Disabled, "the list has the user as disabled")
 		require.False(t, list.links[userLinkKey{7, "s"}].Disabled, "the subject is another user's now")
@@ -1236,27 +1236,6 @@ func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
 		t.Cleanup(restarted.Close)
 		assert.Zero(t, holder(restarted, "s"))
 		assert.EqualValues(t, 42, holder(restarted, "a"))
-	})
-}
-
-// An answer is stored with its entitlements also when the list held came from
-// a control plane that sends none.
-func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		store, err := NewTokenBindingStore(db)
-		require.NoError(t, err)
-		t.Cleanup(store.Close)
-		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}, time.Time{}))
-		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}, time.Now()))
-		assert.False(t, store.EntitlementsKnown(), "bob's are not known")
-		waitStored(t, store.lists)
-		var rows []database.TokenUserLink
-		require.NoError(t, db.Find(&rows).Error)
-		require.Len(t, rows, 2)
-		for _, r := range rows {
-			assert.Equal(t, r.Subject == "alice", r.EntitlementsSet, r.Subject)
-			assert.Equal(t, r.Subject == "alice", r.Entitlements != "", r.Subject)
-		}
 	})
 }
 

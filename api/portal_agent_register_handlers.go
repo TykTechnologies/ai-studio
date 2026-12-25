@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
@@ -163,13 +164,37 @@ func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.Ap
 	for _, b := range bs {
 		v.Bindings = append(v.Bindings, bindingOutput(b))
 	}
-	v.SuspendIn = services.AgentSuspendInStudio
+	v.Bindings = withAppKey(v.Bindings, &app, v.KeyActive)
+	v.SuspendIn = services.AgentSuspendInUnknown
 	if access, err := services.AgentAccessOf(a.service.DB.WithContext(c.Request.Context()), app.ID); err != nil {
 		logger.Errorf("portal: reading what agent App %d can reach: %v", app.ID, err)
 	} else {
 		v.Access, v.SuspendIn = access, access.SuspendIn
 	}
 	return v, spendTracked, nil
+}
+
+// withAppKey adds the App's own key to its bindings, first and by its
+// credential id only: it identifies the App without a stored binding. A
+// stored key binding for it is that entry already. keyOn is its switch; a
+// key that is off names no approval, since one never approved reads the same
+// as one switched off later.
+func withAppKey(out []AppBindingOutput, app *models.App, keyOn bool) []AppBindingOutput {
+	if app.CredentialID == 0 {
+		return out
+	}
+	value := strconv.FormatUint(uint64(app.CredentialID), 10)
+	i := slices.IndexFunc(out, func(b AppBindingOutput) bool { return b.Kind == models.AppBindingKey && b.Value == value })
+	if i < 0 {
+		i = 0
+		key := AppBindingOutput{Kind: models.AppBindingKey, Value: value}
+		if keyOn {
+			key.ApprovalStatus = models.TokenBindingApproved
+		}
+		out = append([]AppBindingOutput{key}, out...)
+	}
+	out[i].SwitchedOff = !keyOn
+	return out
 }
 
 // PortalAgentIssuer is an identity provider an agent can be registered

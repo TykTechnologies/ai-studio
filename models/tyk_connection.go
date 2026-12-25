@@ -233,6 +233,10 @@ const (
 	TykCapMCPWrite        = "mcp_write"
 	TykCapPoliciesWrite   = "policies_write"
 	TykCapKeyDeleteByHash = "key_delete_by_hash"
+	// TykCapKeyUpdateByHash records whether the Dashboard lets Studio change
+	// a key by its hash (Dashboard setting enable_update_key_by_hash), which
+	// suspending and narrowing a key need.
+	TykCapKeyUpdateByHash = "key_update_by_hash"
 	TykCapMDCBRead        = "mdcb_read"
 	// TykCapTemplateRead records whether the connection's API template
 	// asset can be fetched (GET /api/assets/{id}).

@@ -837,7 +837,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
 		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
-			m.UserLinks, m.UserLinksSet, m.EntitlementsSet, m.UserLinksReadAt = state.links, true, true, readAtProto(state.linksReadAt)
+			m.UserLinks, m.UserLinksSet, m.UserLinksReadAt = state.links, true, readAtProto(state.linksReadAt)
 		}
 		if key.agentCfgs != "" {
 			m.Agents, m.AgentsSet = state.agentCfgs, true

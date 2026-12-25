@@ -97,7 +97,7 @@ func (s *Service) rotateCredential(credential *models.Credential) error {
 // change made since the caller read the credential.
 func (s *Service) saveCredential(credential *models.Credential, reconcile func(app *models.App, stored *models.Credential) error) error {
 	var replaced *eventbridge.CredentialChanged
-	rotated := false
+	rotated, switched := false, false
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockCredentialApp(tx, credential.ID)
 		if err != nil {
@@ -110,6 +110,7 @@ func (s *Service) saveCredential(credential *models.Credential, reconcile func(a
 		if err := reconcile(app, stored); err != nil {
 			return err
 		}
+		switched = stored.Active != credential.Active
 		if stored.Secret != credential.Secret {
 			rotated = true
 			if change, ok := credentialChange(stored); ok {
@@ -120,6 +121,11 @@ func (s *Service) saveCredential(credential *models.Credential, reconcile func(a
 	})
 	if err != nil {
 		return err
+	}
+	// A new secret or name changes no MCP access. A key saved as off is synced
+	// again, as its OAuth grants are ended again below.
+	if switched || !credential.Active {
+		defer s.syncMCPGrantsOfCredential(credential.ID)
 	}
 	if replaced != nil {
 		s.publishCredentialChanged(*replaced)
@@ -140,9 +146,11 @@ func (s *Service) DeleteCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
+	defer s.syncMCPGrantsOfCredential(id)
 	return s.deleteCredential(id)
 }
 
+// deleteCredential leaves the sync of the MCP grants to the caller.
 func (s *Service) deleteCredential(id uint) error {
 	var change eventbridge.CredentialChanged
 	var ok bool
@@ -170,7 +178,11 @@ func (s *Service) ActivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	return s.switchCredential(id, true)
+	if err := s.switchCredential(id, true); err != nil {
+		return err
+	}
+	s.syncMCPGrantsOfCredential(id)
+	return nil
 }
 
 // switchCredential switches a key on or off by hand, with its App's row
@@ -214,6 +226,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 	if err := s.switchCredential(id, false); err != nil {
 		return err
 	}
+	defer s.syncMCPGrantsOfCredential(id)
 	return s.revokeCredentialOAuthGrants(id)
 }
 
@@ -229,6 +242,7 @@ func (s *Service) CompleteCredentialOff(id uint) error {
 	if err != nil || credential.Active {
 		return err
 	}
+	defer s.syncMCPGrantsOfCredential(id)
 	s.credentialChanged(credential)
 	return s.revokeCredentialOAuthGrants(id)
 }

@@ -11,11 +11,6 @@
 // covered, never as zero tokens and never as a first call.
 package contextledger
 
-import (
-	"context"
-	"time"
-)
-
 // Wire formats the ledger covers, with the names of guardrails/segments.
 const (
 	FormatAnthropic       = "anthropic"
@@ -137,23 +132,6 @@ type CacheMarker struct {
 	Part       MarkerPart `json:"part"`
 	Block      int        `json:"block"`
 	TTLSeconds int        `json:"ttl_seconds"`
-}
-
-// Partition is a daily partition of a raw ledger table: the rows with
-// From <= called_at < To.
-type Partition struct {
-	Table    string
-	From, To time.Time
-}
-
-// Sink archives raw ledger rows before their partition is dropped. Archive
-// runs in the partition maintainer's pre-drop hook, so it returns when ctx is
-// done and can be repeated, also at the same time on another replica: what is
-// already archived and verified is skipped. The partition is dropped only
-// after it has returned nil.
-type Sink interface {
-	Name() string
-	Archive(ctx context.Context, p Partition) error
 }
 
 // Level is the data a what-if lever needs.

@@ -111,6 +111,8 @@ import AgentSessions from "./pages/AgentSessions";
 import CodingSessions from "./pages/CodingSessions";
 import CodingSessionDetail from "./pages/CodingSessionDetail";
 import ContextCost from "./pages/ContextCost";
+import WhatIfRun from "./pages/WhatIfRun";
+import WhatIfRuns from "./pages/WhatIfRuns";
 import AgentTypes from "./pages/AgentTypes";
 import AgentPolicies from "./pages/AgentPolicies";
 import AgentPolicyDetail from "./pages/AgentPolicyDetail";
@@ -266,6 +268,8 @@ const mainAdminRoutes = [
   { path: "coding-sessions", element: <CodingSessions />, permission: P.ANALYTICS_READ },
   { path: "coding-sessions/:id", element: <CodingSessionDetail />, permission: P.ANALYTICS_READ },
   { path: "context-cost", element: <ContextCost />, permission: P.ANALYTICS_READ },
+  { path: "what-if", element: <WhatIfRuns />, permission: P.ANALYTICS_READ },
+  { path: "what-if/:id", element: <WhatIfRun />, permission: P.ANALYTICS_READ },
   { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
   { path: "agent-policies", element: <AgentPolicies />, permission: P.POLICY_PACKS_READ },
   { path: "agent-policies/:id", element: <AgentPolicyDetail />, permission: P.POLICY_PACKS_READ },

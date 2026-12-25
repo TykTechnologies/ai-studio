@@ -136,6 +136,12 @@
           "text": "Context cost",
           "path": "/admin/context-cost",
           "permission": "analytics:read"
+        },
+        {
+          "id": "what-if",
+          "text": "What-if",
+          "path": "/admin/what-if",
+          "permission": "analytics:read"
         }
       ]
     },
