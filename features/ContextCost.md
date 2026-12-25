@@ -1,6 +1,6 @@
-# Context Cost, Screening Hits and Insights (Enterprise)
+# Context Cost, Screening Hits, Insights and What-if (Enterprise)
 
-What the context of coding agent sessions cost, by category and tool, what filters flagged in it, and where fixed rules find waste. **Jira:** TAS-105. **User docs:** `docs/site/docs/coding-agent-context-cost.md`.
+What the context of coding agent sessions cost, by category and tool, what filters flagged in it, where fixed rules find waste, and what the same calls would have cost with something changed. **Jira:** TAS-105, TAS-106. **User docs:** `docs/site/docs/coding-agent-context-cost.md`.
 
 Everything here is computed from the [context ledger](ContextLedger.md), without content. Coverage, retention, rollups and their limits are described there.
 
@@ -14,8 +14,10 @@ Everything here is computed from the [context ledger](ContextLedger.md), without
 | Screening hits | `services/ledger/hits.go`; tool references in `scripting/filter_runner.go`, `proxy/stream_toolcalls.go` |
 | Insights: engine and first two rules | `services/ledger/insights.go` |
 | Insights: cache, MCP and model rules | `services/ledger/insight_rules.go`, `mcptools.go` |
-| API | `api/coding_session_ledger_handlers.go`, `ledger_totals_handlers.go`, `ledger_insights_handlers.go` |
-| UI | `ui/admin-frontend/src/admin/pages/CodingSessionDetail.js`, `ContextCost.js`, `components/coding-agents/` |
+| What-if: engine and levers | `services/ledger/whatif.go`, `whatif_levers.go` |
+| What-if: saved runs and their job | `services/ledger/whatif_runs.go` |
+| API | `api/coding_session_ledger_handlers.go`, `ledger_totals_handlers.go`, `ledger_insights_handlers.go`, `whatif_handlers.go` |
+| UI | `ui/admin-frontend/src/admin/pages/CodingSessionDetail.js`, `ContextCost.js`, `WhatIfRuns.js`, `WhatIfRun.js`, `components/coding-agents/`, `components/what-if/` |
 
 ## Attribution
 
@@ -67,6 +69,35 @@ A call after a compaction is a new prompt and not a miss.
 
 `vendorRun` in `mcptools.go`: servers the vendor connects to by itself (`mcp`, `mcp_toolset`) are left out, because it isn't known whether their tools were called.
 
+## What-if
+
+A run recalculates recorded calls from the database alone. A test runs the engine with the network refused.
+
+- **Scope:** up to 20 sessions, or up to 90 whole UTC days, optionally of one project or agent type. One currency per run, the one with the most covered calls. What is left out is in `left_out`, with the reason.
+- **Levers are independent.** Each has its own `baseline` and `projected`, as one that needs raw rows can cover fewer calls than the run. Savings must not be added up.
+- **Limits:** 1 to 10 levers, and 255 characters for a text parameter.
+- **`skipped`** says why a lever has no figures. It must never look like a saving of 0.
+- **Levels:** `rollup` works for sessions and periods, `ledger` needs raw rows and so sessions, `payload` needs request bodies.
+
+| Lever | Level | How |
+|---|---|---|
+| `unused_mcp_tools` | `rollup`, `ledger` if all sessions have their raw rows | Without definitions of servers (`rollup`) or tools (`ledger`) that no call in the scope used |
+| `truncate_tool_results` | `ledger` | A cut result costs in proportion to what is left of it, in every call |
+| `cache_lifetime` | `ledger` | All cache writes get the price of the chosen lifetime. Per thread, model and provider, after a pause of 5 to 60 minutes: with 60, what a call shares with its parent is read, if the last write had a part for 5 minutes. With 5, everything is written again, if the thread had written for an hour |
+| `model_routing` | `rollup` | List price of the other model for the same tokens. All cache writes count as 5-minute writes. `quality_unknown` is set. A price that gives a cost of 0 is `no_price` |
+| `budget` | `rollup`, periods only | The day on which the budget is reached counts in proportion to its cost |
+| `compression` | `payload` | Always skipped with `not_available` |
+
+**The job** (`StartWhatIf`) runs on the leading replica, one run at a time, oldest first. A run that was interrupted starts again.
+
+- At most 15 minutes for a run. One that isn't done an hour after it was asked for fails.
+- A user has one unfinished run at a time (409).
+- Runs are kept until they are deleted.
+
+**Who sees a run:** its user, and once it is shared everybody with `analytics` read. That permission always covers all Apps, so a shared run shows nobody more than the other analytics do. Only its user can change it. A full administrator can also delete a shared one.
+
+**The summary lags.** The run's baseline comes from the rollups, those of levers with the level `ledger` from raw rows. Right after a call, the levers can have more calls than the run.
+
 ## API
 
 | Route | Permission |
@@ -74,6 +105,7 @@ A call after a compaction is a new prompt and not a miss.
 | `GET /analytics/coding-sessions/{id}/breakdown`, `/turns`, `/calls/{call_id}/breakdown`, `/tool-calls`, `/insights` | `analytics` read |
 | `GET /analytics/coding-sessions/{id}/screening-hits` | `analytics` and `compliance` read |
 | `GET /analytics/ledger`, `/analytics/insights` | `analytics` read |
+| `GET`, `POST /analytics/what-if`; `GET`, `PATCH`, `DELETE /analytics/what-if/{id}` | `analytics` read |
 
 - Every answer with figures says how many calls were covered.
 - Amounts are per currency and never added up.

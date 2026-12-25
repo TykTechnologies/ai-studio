@@ -65,6 +65,8 @@ Never: answers, reasoning, tool calls, client metadata, attachments. `textOf` de
 
 A call's ledger rows wait for the answers, as they can't be changed later. They count against the outbox's 64 MiB meanwhile.
 
+**Shared answers:** the hub keeps the model's answers about static blocks in the dictionary (see [ContextLedger.md](ContextLedger.md#dictionary)) and sends them with the snapshot while there is a classifier. Each namespace learns its own answers, so a block used in several is asked once per namespace: a call counts for the namespace of the edge it went through, and an edge gets the answers of its own. They are left out of the checksum, so a running edge gets new ones only with its next configuration, and nothing is pushed for them. An answer that confirms the rule's category is not shared, as the edge leaves that row the rule's. If they can't be read, the snapshot goes out without them.
+
 **Sample:** the block's fingerprint decides, so every edge has the same content in or out.
 
 ## Estimate

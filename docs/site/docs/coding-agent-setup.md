@@ -72,7 +72,7 @@ The page says why. The usual reasons:
 
 ## What was tested
 
-The commands and files from the Project page (Enterprise) and the App page (Community), with Claude Code and Codex on Linux, through a hub-managed Microgateway. For Windows, see [Install tyk-ai](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+The commands and files from the Project page (Enterprise) and the App page (Community), with Claude Code and Codex on Linux, through a hub-managed Microgateway. For Windows, see [Install tyk-ai](./tyk-ai-install.md#what-was-tested). On macOS, only `tyk-ai setup` for Claude Code was tested, for a project.
 
 ## See also
 

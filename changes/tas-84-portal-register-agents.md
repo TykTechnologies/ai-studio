@@ -1,0 +1,23 @@
+---
+section: new
+group: AI Portal
+---
+### Register, suspend and resume agents in the portal
+
+On the portal **Agents** page, a user can now register an agent of their own (TAS-84). In the Enterprise Edition they can also register one in a project they lead, unless their membership of it is suspended or removed. An agent has one identity:
+
+- **A generated key.** The key is shown once, when the agent is registered. After that the portal shows no agent's key, whoever created the agent: not on the agent's page and not in the Apps lists. The key stays off until an administrator activates it. Every agent registered in the portal waits for this approval; no setting skips it. This identity is for agents the user owns.
+- **An identity provider client.** This is an enabled token issuer's tenant and client ID. It waits for an administrator in the token approvals, as a pending agent member when the agent is in a project. A client already bound to an App is refused. Identity provider clients need the Enterprise Edition.
+
+A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. SPIFFE IDs are not available yet. Until an agent is approved, the list and its page show it as **Awaiting approval**. Once it is approved, its owner, or a Lead of its project, can suspend and resume it.
+
+While an agent's key is switched off, AI Studio's gateways refuse its calls, whichever identity they use. To stop an agent, suspend it: that also switches off its key, and resuming the agent switches the key back on, unless it was already off before. Suspending does not stop its calls to MCP servers whose access only the identity provider governs: block those in the identity provider. The key of a suspended agent cannot be switched on by hand (409): resume the agent instead.
+
+An owner cannot undo an administrator's suspension. When an administrator suspends a standalone agent, even one its owner already suspended, the portal says so, offers no **Resume**, and answers a resume request with 409. Only an administrator can reactivate it. On an agent its owner suspended, the admin agent page offers **Block resume** to do this. A project's agent follows its membership instead, so a Lead of the project can still resume it.
+
+The new routes are:
+
+- `POST /common/agent-identities` registers an agent.
+- `POST /common/agent-identities/{id}/suspend` and `POST /common/agent-identities/{id}/resume` suspend and resume one.
+- `GET /common/agent-identity-issuers` lists the issuers a user can choose from.
+- `GET /common/agent-identity-projects` lists the projects the user can register an agent in.

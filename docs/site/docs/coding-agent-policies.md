@@ -257,7 +257,7 @@ Also set your company's proxy and certificate settings, such as `HTTPS_PROXY` an
 
 The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Sign in from a folder you trust. Requests use the company's LLM credentials, not the developer's own subscription.
 
-The sign-in and the settings from AI Studio were tested with Claude Code 2.1.358 on Linux, the gateway lock and the certificate setting with 2.1.355. On Windows, managed settings were tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+The sign-in and the settings from AI Studio were tested with Claude Code 2.1.358 on Linux, the gateway lock and the certificate setting with 2.1.355. On Windows, managed settings were tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). On macOS 26 with Apple silicon, the sign-in, the gateway lock and the settings from AI Studio were tested with 2.1.358. A configuration profile carried the managed settings there, not the file. It was installed by hand, not by a device management system.
 
 ## Set up Codex
 
@@ -296,7 +296,7 @@ device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_auth
 
 In the model provider's `base_url`, `openai` is the slug of the LLM. The user then runs `codex login`.
 
-Settings from a server were tested with Codex 0.180.0, 0.179.0 and 0.173.0 on Linux. On Windows, this file was tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+Settings from a server were tested with Codex 0.180.0, 0.179.0 and 0.173.0 on Linux. On Windows, this file was tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). On macOS 26 with Apple silicon, the sign-in and the settings from AI Studio were tested with 0.180.0, with a configuration profile that was installed by hand instead of this file.
 
 ### AI Studio under a base path
 
@@ -353,7 +353,7 @@ Where the agent's own sign-in does not work, such as in CI, on a server without 
 
 > **Put the gateway URL and the helper in the machine file, and lock the gateway**, also in CI. For Claude Code, `allowedProviders` is the lock. Set your company's proxy and certificate settings, such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`, in the same `env` block, as [Anthropic recommends](https://code.claude.com/docs/en/settings-reference#endpoints-that-need-a-pin-in-managed-env).
 
-The helper was tested with Claude Code and Codex, on Linux and on Windows Server. See [what was tested](./tyk-ai-install.md#what-was-tested).
+The helper was tested with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
 
 Claude Code can also get the policy through `tyk-ai`, with the [policy helper](./tyk-ai-install.md#optional-claude-code-s-policy-helper). It is no control against the user of the machine.
 
