@@ -564,9 +564,11 @@ then the server's page says *Token validation: not set*.
 `Connection: Authorization` to the proxy, unless it uses
 [token exchange](#upstream-identity). Tyk then checks the token and leaves it
 out of the request to the MCP server. AI Studio sets the header when it
-registers or pushes the proxy, and the push says when it added it. If your MCP
-server needs a credential, give it its own: a static header, or basic
-authentication in the definition's `upstream.authentication`.
+registers or pushes a proxy, and when a sync adds the token validation to one.
+A sync does not add it to a proxy whose clients are already checked by a
+scheme set up on the Dashboard; push the proxy to add it. The push says when it
+did. If your MCP server needs a credential, give it its own: a static header, or
+basic authentication in the definition's `upstream.authentication`.
 
 On such a proxy, AI Studio refuses these header settings, for all calls or for
 a single tool, in the definition, the overrides and the connection's API
@@ -576,8 +578,13 @@ template:
 - an added `Authorization` header: Tyk would check it instead of the client's
   token. Use another name, such as `X-API-Key`.
 
+If a proxy without token validation has such a setting, the sync changes
+nothing and its run says why.
+
 If someone takes the header out on the Dashboard, the next sync notifies the
-administrators. Push the server's definition from AI Studio to put it back.
+administrators. This covers servers registered or submitted in AI Studio, not
+those created on the Dashboard. Push the server's definition from AI Studio to
+put it back.
 
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
@@ -681,7 +688,8 @@ under `server.authentication` (a JWT `source`, OAuth notification shared
 secrets, introspection and token exchange client secrets, and a token endpoint
 URL that contains a credential). Header values are
 masked whatever the header is called, so a harmless one such as `X-Region`
-shows `***` too.
+shows `***` too. The one exception is `Connection: Authorization`, which AI
+Studio itself adds to OAuth 2.1 proxies.
 
 The server page's editor works on that masked copy. When you push a
 definition:
