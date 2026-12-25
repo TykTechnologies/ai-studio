@@ -91,7 +91,7 @@ Claude Code ignores these two settings in the user's file as soon as the machine
 
 Then run `/login` in Claude Code, accept the certificate, and [approve the sign-in](#approve-a-sign-in). When the server's certificate changes, Claude Code asks to sign in again.
 
-This was tested with Claude Code 2.1.355 on Linux. macOS and Windows have not been tested.
+This was tested with Claude Code 2.1.355 on Linux. On macOS 26, the sign-in at a private address was tested with 2.1.358. The two settings came from a configuration profile there, not from this file. Windows has not been tested.
 
 ### Avoid two providers for one model
 
@@ -169,7 +169,7 @@ Things to know:
 - **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
-- **It has only been run on Linux.** It was tested with Claude Code and with Codex 0.179.0.
+- **It was tested** with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
 
 ## Gemini CLI and other tools
 
