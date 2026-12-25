@@ -10,7 +10,7 @@ On the portal **Agents** page, a user can now register an agent of their own (TA
 - **An identity provider client.** This is an enabled token issuer's tenant and client ID. It waits for an administrator in the token approvals, as a pending agent member when the agent is in a project. A client already bound to an App is refused. Identity provider clients need the Enterprise Edition.
 - **A SPIFFE ID** (Enterprise Edition). Only an administrator can approve it. A SPIFFE ID already bound to an App is refused.
 
-Every agent registered in the portal waits for approval; no setting skips it. An agent with an identity provider client or a SPIFFE ID, and every agent in a project, is listed in the token approvals. An agent outside a project with a generated key is not in that list: an administrator approves it by activating its key. Rejecting an agent that is not in a project deletes it, and its identity is free again. A project's agent is revoked instead.
+Every agent registered in the portal waits for approval; no setting skips it. An agent with an identity provider client or a SPIFFE ID, and every agent in a project, is listed in the token approvals. An agent outside a project with a generated key is not in that list: an administrator approves it by activating its key. Only an agent in the token approvals can be rejected: one outside a project is deleted, and its identity is free again; a project's agent is revoked instead.
 
 A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. Until an agent is approved, the list and its page show it as **Awaiting approval**. Once it is approved, its owner, or a Lead of its project, can suspend and resume it.
 
