@@ -52,7 +52,7 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 
 **Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
 
-Users see their own agents and their projects' agents under **Agents** in the portal.
+Users see their own agents and their projects' agents under **Agents** in the portal. An agent's page there lists what it can reach: models, tools, data sources and MCP servers. For each MCP server it says [who governs access](./tyk-mcp-integration.md#who-governs-access). When an identity provider alone governs everything the agent can reach, the page offers no **Suspend** and tells the user to suspend the agent at the identity provider.
 
 ### Create an agent
 
@@ -126,6 +126,11 @@ The rules are those of [identity requirements](#identity-requirements-enterprise
 
 A binding says which credential is this agent. An identity can be bound to one App only.
 
+**An identity is taken while its agent waits for approval.** If a user registers an agent in the portal with an identity provider client, binding that client to another App is refused with 409. If the client belongs to somebody else, reject the agent:
+
+- **An agent outside a project** is deleted, and the client is free again.
+- **A project's agent** is revoked and keeps its binding. To free the client, open the agent's App and, in the **OAuth client** section, choose **Remove client** and then **Save client**.
+
 | Kind | What it names | Who may add it | Edition |
 |---|---|---|---|
 | `key` | The App's own credential | `apps` write | Both |
@@ -151,7 +156,7 @@ When a token names both an actor and a client, and they are bound to different a
 
 Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
 
-Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. Ordinary Apps are not affected.
+Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. It does the same for every token that names no person, such as one from the client credentials grant, or that names an actor (`act`), also when its client is bound to an App that is not an agent. The keys of such Apps go on working.
 
 **Upgrade Microgateways while they can reach AI Studio.** One that is upgraded without a connection knows only the agents in its last stored configuration until AI Studio answers.
 
