@@ -36,6 +36,8 @@ func TestMCPCredentialTykConfirmed(t *testing.T) {
 		"revoked, just switched off, may be on": {MCPCredential{Status: MCPCredentialRevoked, RevokeMode: MCPRevokeModeInactiveOnly, LastError: "403"}, MCPRevokeModeInactiveOnly, &no},
 		"revoked by an older version":           {MCPCredential{Status: MCPCredentialRevoked, RevokeMode: MCPRevokeModeInactiveOnly, LastSyncedAt: &synced}, MCPRevokeModeInactiveOnly, &no},
 		"revoked, read as off":                  {MCPCredential{Status: MCPCredentialRevoked, RevokeMode: MCPRevokeModeSwitchedOff, LastSyncedAt: &synced}, MCPRevokeModeInactiveOnly, &yes},
+		"revoked, no mode":                      {MCPCredential{Status: MCPCredentialRevoked}, "", &no},
+		"revoked, unknown mode":                 {MCPCredential{Status: MCPCredentialRevoked, RevokeMode: "requested"}, "requested", &no},
 		"revoked, never had a key":              {MCPCredential{Status: MCPCredentialRevoked, TykKeyHash: "-"}, "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {

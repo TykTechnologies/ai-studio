@@ -97,7 +97,7 @@ func (s *Service) rotateCredential(credential *models.Credential) error {
 // change made since the caller read the credential.
 func (s *Service) saveCredential(credential *models.Credential, reconcile func(app *models.App, stored *models.Credential) error) error {
 	var replaced *eventbridge.CredentialChanged
-	rotated := false
+	rotated, switched := false, false
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockCredentialApp(tx, credential.ID)
 		if err != nil {
@@ -110,6 +110,7 @@ func (s *Service) saveCredential(credential *models.Credential, reconcile func(a
 		if err := reconcile(app, stored); err != nil {
 			return err
 		}
+		switched = stored.Active != credential.Active
 		if stored.Secret != credential.Secret {
 			rotated = true
 			if change, ok := credentialChange(stored); ok {
@@ -121,7 +122,11 @@ func (s *Service) saveCredential(credential *models.Credential, reconcile func(a
 	if err != nil {
 		return err
 	}
-	defer s.syncMCPGrantsOfCredential(credential.ID)
+	// A new secret or name changes no MCP access. A key saved as off is synced
+	// again, as its OAuth grants are ended again below.
+	if switched || !credential.Active {
+		defer s.syncMCPGrantsOfCredential(credential.ID)
+	}
 	if replaced != nil {
 		s.publishCredentialChanged(*replaced)
 	}

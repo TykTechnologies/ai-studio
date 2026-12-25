@@ -54,8 +54,19 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	require.NoError(t, err)
 	cred.Active = false
 	require.NoError(t, s.UpdateCredential(cred))
+	require.NoError(t, s.UpdateCredential(cred)) // off again, no change
 	require.NoError(t, s.ActivateCredential(app.CredentialID))
-	assert.Equal(t, []bool{false, true, false, true}, syncs.usable)
+	assert.Equal(t, []bool{false, true, false, false, true}, syncs.usable)
+
+	// A new secret changes no access, so nobody waits for Tyk.
+	syncs.usable = nil
+	cred, err = s.GetCredentialByID(app.CredentialID)
+	require.NoError(t, err)
+	cred.Secret = "another-secret"
+	require.NoError(t, s.UpdateCredential(cred))
+	cred.Secret = "a-third-secret"
+	require.NoError(t, s.rotateCredential(cred))
+	assert.Empty(t, syncs.usable)
 
 	syncs.usable = nil
 	_, err = s.SetUserDisabled(owner.ID+1, owner.ID, true)

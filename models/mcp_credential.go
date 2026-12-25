@@ -222,7 +222,13 @@ func (c *MCPCredential) revokeConfirmed() bool {
 	if c.LastError != "" && !strings.HasPrefix(c.LastError, mcpAnotherKey) {
 		return false
 	}
-	return c.RevokeMode != MCPRevokeModeInactiveOnly || c.LastSyncedAt == nil
+	switch c.RevokeMode {
+	case MCPRevokeModeDeleted, MCPRevokeModeSwitchedOff:
+		return true
+	case MCPRevokeModeInactiveOnly:
+		return c.LastSyncedAt == nil
+	}
+	return false // nothing says so
 }
 
 // ToResponse converts the credential to its API shape.

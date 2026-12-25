@@ -32,6 +32,8 @@ func TestMCPKeyWarnings(t *testing.T) {
 		mode := ""
 		if status == models.MCPCredentialSuspended && lastError == "" {
 			mode = models.MCPRevokeModeSwitchedOff
+		} else if status == models.MCPCredentialRevoked {
+			mode = models.MCPRevokeModeDeleted
 		}
 		c := models.MCPCredential{RevokeMode: mode, Status: status, LastError: lastError, TykKeyHash: "0123456789", Connection: &models.TykConnection{Name: "Prod"}}
 		return c.ToResponse()
