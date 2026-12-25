@@ -327,8 +327,16 @@ in their access policy.
   starts with "Limits:" under
   **Portal administration → MCP credentials**. App owners read in the portal that not every
   server has its own limit.
+- If AI Studio cannot read a policy on an App's key, or cannot read the key
+  itself when it has policies from outside AI Studio, the bundles of all servers
+  on that key cannot be changed. This also affects other Apps that use those
+  servers. The message names the App and the reason. You can always save a
+  bundle unchanged. If the policy is in the bundle itself, you can take it off,
+  unless something else on the App's key cannot be read either. Otherwise
+  correct the policy on the Dashboard, or take it off the key there, and run a
+  sync.
 
-Two common causes:
+Two common causes for a limit that is not the server's own:
 
 - **Two servers share one access policy.** Tyk then counts the calls to both
   together. With different limits, give each server its own access policy.
@@ -342,7 +350,7 @@ Two common causes:
 | A server joins or leaves the key | Servers that stay on the key keep the quota already used if none of their limits changes. In broker mode, a stricter plan that joins or leaves changes the limits of the others too, and the used quota of the whole key can start again. |
 | A server's plan is edited | Kept. If you edit the plan in AI Studio, the new limit applies right away, unless a message says that AI Studio is still checking keys. If you edit it on the Dashboard, it applies with the next sync at the latest. |
 | A server gets another plan | Kept if the key then has a new policy that AI Studio made for the limit. Otherwise the used quota of the whole key can start again. That happens in broker mode, when the server is the App's only one, and when it gets the plan another server on the key already has. |
-| A key is suspended and resumed | Kept. If the key has policies from outside AI Studio and their order is no longer known, the key gets the strictest plan, and its used quota may start again. |
+| A key is suspended and resumed | Kept. If the key has policies from outside AI Studio and their order is no longer known, the key gets the strictest plan that AI Studio can read, and its used quota may start again. |
 | AI Studio cannot tell how new the key's policies are, for example after a failed write | Starts again. |
 
 Tyk counts a key with one server differently from a key with several. When a
