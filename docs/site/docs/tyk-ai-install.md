@@ -238,6 +238,8 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 
 Only on a machine without a keychain program does `tyk-ai login` use a file by itself, with a warning.
 
+**If the keychain cannot save a renewed token**, the sign-in moves to a file, with a warning, and stays there until the next `tyk-ai login`.
+
 **If you cannot unlock or use the keychain**, for example because you only use the machine over SSH, keep the sign-in in a file:
 
 ```bash
