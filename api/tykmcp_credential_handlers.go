@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -229,12 +228,6 @@ func (a *API) resumeMCPCredential(c *gin.Context) {
 	})
 }
 
-// mcpCredentialCloser is the enterprise service's way to close a credential
-// whose key it cannot address.
-type mcpCredentialCloser interface {
-	CloseCredential(ctx context.Context, actor tykmcp.Actor, id string, reason string) (*models.MCPCredentialResponse, error)
-}
-
 // revokeMCPCredential godoc
 // @Summary Revoke a minted key
 // @Description tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds. key_deleted_in_tyk closes a credential whose stored key id AI Studio can no longer decrypt, without asking Tyk: it confirms that the key was deleted there. For any other credential it is refused with 409.
@@ -249,11 +242,7 @@ func (a *API) revokeMCPCredential(c *gin.Context) {
 		if !in.KeyDeletedInTyk {
 			return svc.RevokeCredential(c.Request.Context(), actor, id, in.Reason)
 		}
-		closer, ok := svc.(mcpCredentialCloser)
-		if !ok {
-			return nil, tykmcp.ErrEnterpriseFeature
-		}
-		return closer.CloseCredential(c.Request.Context(), actor, id, in.Reason)
+		return svc.CloseCredential(c.Request.Context(), actor, id, in.Reason)
 	})
 }
 
