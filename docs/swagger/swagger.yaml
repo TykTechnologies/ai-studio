@@ -8639,6 +8639,30 @@ definitions:
           is gone.
         type: integer
     type: object
+  api.WhatIfPrice:
+    properties:
+      cache_read_pt:
+        description: for each token
+        type: number
+      cache_write_1h_pt:
+        description: for each token kept for an hour
+        type: number
+      cache_write_pt:
+        description: for each token kept for 5 minutes
+        type: number
+      cpit:
+        description: for each input token
+        type: number
+      cpt:
+        description: for each output token
+        type: number
+      currency:
+        type: string
+      model_name:
+        type: string
+      vendor:
+        type: string
+    type: object
   api.WhatIfResultItem:
     properties:
       blocks:
@@ -8683,6 +8707,13 @@ definitions:
       own:
         description: Own is true for the caller's own runs, which only they can change.
         type: boolean
+      prices:
+        description: |-
+          Prices are the model prices the run was calculated with. It is empty when no
+          lever needed one, and until the run is done.
+        items:
+          $ref: '#/definitions/api.WhatIfPrice'
+        type: array
       project_id:
         type: integer
       project_name:
@@ -18331,7 +18362,7 @@ paths:
   /analytics/what-if:
     get:
       description: The caller's own runs and those that others shared, newest first
-        (Enterprise). The levers have no items here.
+        (Enterprise). Prices and the items of the levers are empty here.
       parameters:
       - description: Page number (default 1)
         in: query
