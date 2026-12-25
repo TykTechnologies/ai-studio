@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,6 +275,13 @@ func TestCheckWhatIf_Levers(t *testing.T) {
 	month := map[string]any{"amount": 1, "per": "month"}
 	require.NoError(t, check(at(0), LeverBudget, month))
 	assert.ErrorIs(t, check(at(1), LeverBudget, month), ErrInvalidWhatIf)
+	for _, key := range []string{"from", "to_vendor", "to_model", "From"} {
+		params := maps.Clone(route)
+		params[key] = strings.Repeat("ü", 255)
+		require.NoError(t, check(at(1), LeverRouting, params), key)
+		params[key] = strings.Repeat("ü", 256)
+		assert.ErrorIs(t, check(at(1), LeverRouting, params), ErrInvalidWhatIf, key)
+	}
 	for name, l := range map[string]models.WhatIfLever{
 		"no model":  {ID: LeverRouting, Params: map[string]any{"from": "a", "to_vendor": "openai"}},
 		"no vendor": {ID: LeverRouting, Params: map[string]any{"from": "a", "to_model": "b"}},
