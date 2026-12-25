@@ -530,7 +530,7 @@ func (a *API) createUserApp(c *gin.Context) {
 
 	if len(req.MCPServerIDs) > 0 {
 		var ok bool
-		if app, ok = a.applyAppMCPServers(c, app, req.MCPServerIDs); !ok {
+		if app, ok = a.applyAppMCPServers(c.Request.Context(), c, app, req.MCPServerIDs); !ok {
 			return
 		}
 	}

@@ -166,3 +166,39 @@ func TestSyncMCPGrantsOnce(t *testing.T) {
 	svc.syncAppMCPGrantsIn(kept, appIDs[0])
 	assert.Len(t, tyk.apps, 3)
 }
+
+// Apps of their own switched off or deleted by one request, with a Tyk that
+// does not answer. One that fails does not keep the others from either.
+func TestSeveralApps_WaitForTykOnce(t *testing.T) {
+	for name, change := range map[string]func(context.Context, *Service, uint) error{
+		"switched off": func(ctx context.Context, s *Service, id uint) error {
+			_, err := s.SetAppActiveIn(ctx, id, false, 1)
+			return err
+		},
+		"deleted": func(ctx context.Context, s *Service, id uint) error { return s.DeleteAppIn(ctx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, db := setupAppTest(t)
+			owner := createTestAppUser(t, s, "owner@example.com", "Owner")
+			ids := make([]uint, 3)
+			for i := range ids {
+				app := &models.App{Name: "A", UserID: owner.ID, IsActive: true}
+				require.NoError(t, app.Create(db))
+				ids[i] = app.ID
+			}
+			tyk := hangTyk(t, s, ids)
+			const missing = 999999
+			require.NoError(t, s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
+				for _, id := range []uint{ids[0], missing, ids[1], ids[2]} {
+					assert.Equal(t, id == missing, change(ctx, s, id) != nil)
+				}
+				var active int64
+				require.NoError(t, db.Model(&models.App{}).Where("is_active = ?", true).Count(&active).Error)
+				assert.Zero(t, active)
+				assert.Empty(t, tyk.apps, "no wait before the last App")
+				return nil
+			}))
+			tyk.syncedOnce(t, ids)
+		})
+	}
+}

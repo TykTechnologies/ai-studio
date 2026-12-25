@@ -96,6 +96,12 @@ func (s *Service) ValidateMCPServerBindings(userID uint, isAdmin bool, llmIDs []
 // clears the App's attested guardrail capability; the returned App's
 // GuardrailCapabilityReset says so.
 func (s *Service) SetAppMCPServers(appID uint, serverIDs []uint, opts ...AppOption) (*models.App, error) {
+	return s.SetAppMCPServersIn(context.Background(), appID, serverIDs, opts...)
+}
+
+// SetAppMCPServersIn is SetAppMCPServers as one part of a request: the wait
+// for Tyk is left to the SyncMCPGrantsOnce that ctx comes from.
+func (s *Service) SetAppMCPServersIn(ctx context.Context, appID uint, serverIDs []uint, opts ...AppOption) (*models.App, error) {
 	var app models.App
 	if err := s.DB.First(&app, appID).Error; err != nil {
 		return nil, err
@@ -121,7 +127,7 @@ func (s *Service) SetAppMCPServers(appID uint, serverIDs []uint, opts ...AppOpti
 	if err != nil {
 		return nil, fmt.Errorf("failed to set app MCP servers: %w", err)
 	}
-	s.syncAppMCPGrants(appID)
+	s.syncAppMCPGrantsIn(ctx, appID)
 	out, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, err

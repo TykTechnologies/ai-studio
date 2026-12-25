@@ -198,7 +198,7 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 // active). License limits apply (GuardAppCreate, never the self-service
 // quota: the project is administrator-made). A failure after the insert
 // removes the App again.
-func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
+func (s *Service) CreateMemberApp(ctx context.Context, spec projects.MemberAppSpec) (*models.App, error) {
 	if spec.Agent == nil {
 		if err := s.refuseWithoutAccount(spec.OwnerID); err != nil {
 			return nil, err
@@ -223,7 +223,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 		return nil, memberAppRefusal(err)
 	}
 	undo := func(cause error) (*models.App, error) {
-		if derr := s.deleteApp(app.ID, false, true); derr != nil {
+		if derr := s.deleteApp(ctx, app.ID, false, true); derr != nil {
 			return nil, errors.Join(cause, fmt.Errorf("removing the half-made member App %d: %w", app.ID, derr))
 		}
 		return nil, cause
@@ -233,7 +233,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 			return undo(err)
 		}
 	}
-	if err := s.activateAppCredential(app.ID, true); err != nil {
+	if err := s.activateAppCredential(ctx, app.ID, true); err != nil {
 		return undo(err)
 	}
 	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {

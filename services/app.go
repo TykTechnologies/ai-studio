@@ -749,13 +749,19 @@ func (s *Service) GetAppByCredentialID(credentialID uint) (*models.App, error) {
 
 // DeleteApp deletes an app
 func (s *Service) DeleteApp(id uint) error {
-	return s.deleteApp(id, true, false)
+	return s.DeleteAppIn(context.Background(), id)
+}
+
+// DeleteAppIn is DeleteApp for a change of several Apps: the wait for Tyk is
+// left to the SyncMCPGrantsOnce that ctx comes from.
+func (s *Service) DeleteAppIn(ctx context.Context, id uint) error {
+	return s.deleteApp(ctx, id, true, false)
 }
 
 // DeleteAppNoEvent is DeleteApp for a caller that emits system.app.deleted
 // itself (the by-external-id route, which adds the external_id).
 func (s *Service) DeleteAppNoEvent(id uint) error {
-	return s.deleteApp(id, false, false)
+	return s.deleteApp(context.Background(), id, false, false)
 }
 
 // AppIsTemplateError refuses deleting an App that token authentication
@@ -773,7 +779,7 @@ func (e *AppIsTemplateError) Error() string {
 // deleteApp removes an App. A member App is removed only by its project
 // (projectHost; a half-made one on join): anyone else is refused, the
 // membership is what gets removed.
-func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
+func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool) error {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return err
@@ -791,7 +797,7 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 	}
 
 	// Also when a step below fails: the key may be gone by then.
-	defer s.syncAppMCPGrants(id)
+	defer s.syncAppMCPGrantsIn(ctx, id)
 	// Delete the associated credential
 	if app.CredentialID != 0 {
 		if err := s.deleteCredential(app.CredentialID); err != nil {
@@ -864,10 +870,10 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // an agent that is not active stays off (ErrAgentSuspended,
 // models.ErrAgentRevoked).
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.activateAppCredential(appID, false)
+	return s.activateAppCredential(context.Background(), appID, false)
 }
 
-func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
+func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -893,7 +899,7 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	if err != nil {
 		return err
 	}
-	defer s.syncAppMCPGrants(appID)
+	defer s.syncAppMCPGrantsIn(ctx, appID)
 	return s.appActivated(appID)
 }
 

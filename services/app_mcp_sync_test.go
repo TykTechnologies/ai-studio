@@ -55,7 +55,8 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	cred.Active = false
 	require.NoError(t, s.UpdateCredential(cred))
 	require.NoError(t, s.UpdateCredential(cred)) // off again, no change
-	require.NoError(t, s.ActivateCredential(app.CredentialID))
+	cred.Active = true
+	require.NoError(t, s.UpdateCredential(cred))
 	assert.Equal(t, []bool{false, true, false, false, true}, syncs.usable)
 
 	// A new secret changes no access, so nobody waits for Tyk.

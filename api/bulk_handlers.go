@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -85,6 +86,7 @@ type BulkActionResponse struct {
 // types without a live switch (filters, secrets), which makes activate and
 // deactivate a 400 for them. before runs once, ahead of the loop, and may
 // end the request (the secrets store's key check, the router edition gate).
+// The request's context is that of the whole loop's SyncMCPGrantsOnce.
 type bulkTarget struct {
 	what      string      // singular, for messages: "LLM", "tool"
 	resource  string      // authz resource: "llms"
@@ -221,35 +223,46 @@ func (a *API) runBulkAction(c *gin.Context, target bulkTarget) {
 	var response BulkActionResponse
 	response.Data.Action = input.Action
 	response.Data.Results = make([]BulkActionResult, 0, len(input.IDs))
-	for _, bulkID := range input.IDs {
-		id := uint(bulkID)
-		var err error
-		switch {
-		case hidden[id]:
-			err = gorm.ErrRecordNotFound
-		case input.Action == bulkDelete:
-			err = target.remove(c, id)
-		default:
-			err = target.setActive(c, id, input.Action == bulkActivate)
+	// A change of several Apps asks Tyk once, after the last of them. For
+	// other types there is nothing to ask.
+	request := c.Request
+	err := a.service.SyncMCPGrantsOnce(request.Context(), func(ctx context.Context) error {
+		c.Request = request.WithContext(ctx)
+		defer func() { c.Request = request }()
+		for _, bulkID := range input.IDs {
+			id := uint(bulkID)
+			var err error
+			switch {
+			case hidden[id]:
+				err = gorm.ErrRecordNotFound
+			case input.Action == bulkDelete:
+				err = target.remove(c, id)
+			default:
+				err = target.setActive(c, id, input.Action == bulkActivate)
+			}
+			// The edition gate is a property of the request, not of one id.
+			if errors.Is(err, model_router.ErrEnterpriseFeature) {
+				return err
+			}
+			result := BulkActionResult{ID: id, OK: err == nil}
+			if err != nil {
+				result.Error = bulkErrorMessage(err, target.what)
+				response.Data.Failed++
+			} else {
+				response.Data.Succeeded++
+			}
+			response.Data.Results = append(response.Data.Results, result)
 		}
-		// The edition gate is a property of the request, not of one id.
-		if errors.Is(err, model_router.ErrEnterpriseFeature) {
-			c.JSON(http.StatusPaymentRequired, ErrorResponse{
-				Errors: []struct {
-					Title  string `json:"title"`
-					Detail string `json:"detail"`
-				}{{Title: "Error", Detail: err.Error()}},
-			})
-			return
-		}
-		result := BulkActionResult{ID: id, OK: err == nil}
-		if err != nil {
-			result.Error = bulkErrorMessage(err, target.what)
-			response.Data.Failed++
-		} else {
-			response.Data.Succeeded++
-		}
-		response.Data.Results = append(response.Data.Results, result)
+		return nil
+	})
+	if err != nil {
+		c.JSON(http.StatusPaymentRequired, ErrorResponse{
+			Errors: []struct {
+				Title  string `json:"title"`
+				Detail string `json:"detail"`
+			}{{Title: "Error", Detail: err.Error()}},
+		})
+		return
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -382,10 +395,10 @@ func (a *API) bulkApps(c *gin.Context) {
 		resource: "apps",
 		model:    &models.App{},
 		setActive: func(c *gin.Context, id uint, active bool) error {
-			_, err := a.service.SetAppActive(id, active, currentUserID(c))
+			_, err := a.service.SetAppActiveIn(c.Request.Context(), id, active, currentUserID(c))
 			return err
 		},
-		remove: func(c *gin.Context, id uint) error { return a.service.DeleteApp(id) },
+		remove: func(c *gin.Context, id uint) error { return a.service.DeleteAppIn(c.Request.Context(), id) },
 	})
 }
 

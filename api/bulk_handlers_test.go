@@ -1,17 +1,21 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services/model_router"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -265,4 +269,69 @@ func TestBulk_AcceptsNumericStringIDs(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/api/v1/llms/bulk", strings.NewReader(`{"action":"activate","ids":["1"]}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	assert.Equal(t, authz.Publish("llms"), e.permission(c))
+}
+
+// bulkSyncs records the App and the limit of every sync, and how many Apps
+// could be used at the first.
+type bulkSyncs struct {
+	tykmcp.Service
+	db     *gorm.DB
+	apps   []uint
+	limits map[time.Time]bool
+	usable int64
+}
+
+func (b *bulkSyncs) SyncAppGrants(ctx context.Context, appID uint) error {
+	if len(b.apps) == 0 {
+		if err := b.db.Model(&models.App{}).Where("is_active = ?", true).Count(&b.usable).Error; err != nil {
+			return err
+		}
+	}
+	limit, _ := ctx.Deadline()
+	b.apps, b.limits[limit] = append(b.apps, appID), true
+	return nil
+}
+
+// Every App is switched or deleted before Tyk is asked, and all of them share
+// one limit, also when one of them fails.
+func TestBulkApps_WaitForTykOnce(t *testing.T) {
+	api, db := setupTestAPI(t)
+	apps := make([]*models.App, 3)
+	for i := range apps {
+		apps[i] = &models.App{Name: "Bulk", UserID: 1, IsActive: true}
+		require.NoError(t, apps[i].Create(db))
+	}
+	// Activating the last one also approves its token client, which switches
+	// its key on: no wait of its own.
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: apps[2].ID, Kind: models.AppBindingTokenClient, ClientID: "client", ApprovalStatus: models.TokenBindingPending}).Error)
+	ids := []uint{apps[0].ID, apps[1].ID, apps[2].ID}
+	for _, tc := range []struct {
+		action string
+		usable int64
+	}{{"deactivate", 0}, {"activate", 3}, {"delete", 0}} {
+		syncs := &bulkSyncs{db: db, limits: map[time.Time]bool{}}
+		api.service.TykMCP = syncs
+		resp := decodeBulk(t, performRequest(api.router, "POST", "/api/v1/apps/bulk", bulkBody(tc.action, ids[0], 9999, ids[1], ids[2])))
+		assert.Equal(t, 3, resp.Data.Succeeded, tc.action)
+		assert.Equal(t, "app not found", resp.Data.Results[1].Error, tc.action)
+		assert.Equal(t, ids, syncs.apps, tc.action)
+		assert.Len(t, syncs.limits, 1, tc.action)
+		assert.Equal(t, tc.usable, syncs.usable, "%s: Apps in use at the first sync", tc.action)
+	}
+	var b models.AppTokenBinding
+	assert.ErrorIs(t, db.Where("client_id = ?", "client").First(&b).Error, gorm.ErrRecordNotFound)
+}
+
+// An App's switch and its MCP servers, changed by one request, are one wait.
+func TestUpdateApp_WaitsForTykOnce(t *testing.T) {
+	api, db := setupTestAPI(t)
+	app := &models.App{Name: "Patched", UserID: 1, IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	syncs := &bulkSyncs{db: db, limits: map[time.Time]bool{}}
+	api.service.TykMCP = syncs
+	w := performRequest(api.router, "PATCH", "/api/v1/apps/"+idStr(app.ID), map[string]interface{}{"data": map[string]interface{}{
+		"type": "app", "attributes": map[string]interface{}{"is_active": false, "mcp_server_ids": []uint{}}}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []uint{app.ID}, syncs.apps)
+	assert.Zero(t, syncs.usable)
 }
