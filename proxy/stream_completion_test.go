@@ -78,13 +78,13 @@ func TestStreamCompletion_EveryExitCompletesOnce(t *testing.T) {
 			h := newFailoverHarness(t, tc.serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 				primary.Failover = models.LLMFailover{}
 				primary.Filters = tc.filters
+				if tc.down {
+					primary.APIEndpoint = closedURL
+				}
 			})
 			h.breaksOff = tc.name == "broken stream"
 			hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 4)}
 			h.proxy.AddResponseHook(hook)
-			if tc.down {
-				h.primaryVendor.server.Close()
-			}
 
 			_, _ = h.post(path, req)
 			got := oneCompletion(t, hook)
@@ -141,13 +141,13 @@ func TestBedrockNativeStream_EveryExitCompletesOnce(t *testing.T) {
 				primary.DefaultModel = "anthropic.claude-3"
 				primary.Metadata = models.JSONMap{"aws_access_key_id": "AKIDTEST", "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_region": "us-east-1"}
 				primary.Filters = tc.filters
+				if tc.down {
+					primary.APIEndpoint = closedURL
+				}
 			})
 			h.breaksOff = tc.name == "broken stream"
 			hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 4)}
 			h.proxy.AddResponseHook(hook)
-			if tc.down {
-				h.primaryVendor.server.Close()
-			}
 
 			resp, body := h.postBedrock(path, req)
 			got := oneCompletion(t, hook)
