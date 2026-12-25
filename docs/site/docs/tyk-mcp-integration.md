@@ -677,6 +677,60 @@ before 2.4 has no token validation, so Tyk refuses every external token on it.
 The next sync adds it on a full-mode connection, and so does a push. Until
 then the server's page says *Token validation: not set*.
 
+**The client's token stays at the gateway.** AI Studio adds the request header
+`Connection: Authorization` to the proxy, unless it uses [token
+exchange](#upstream-identity). Tyk then checks the token and leaves it out of
+the request to the MCP server. AI Studio sets the header when it registers or
+pushes a proxy, and in the definition of a handoff package. On a full-mode
+connection, a sync also sets it on the servers registered or submitted in AI
+Studio that lack it, up to 50 for each connection and sync; the others follow
+at later syncs, and the run says how many are left. Servers that get their
+token validation from the same sync are not held back by this limit. In the
+same write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth
+2.1 calls. It changes nothing else in the definition.
+
+An upstream that relies on the client's token needs a credential of its own: a
+static header, or basic authentication in the definition's
+`upstream.authentication`. After a sync has set the header, administrators get
+a notification that names up to 20 servers and counts the others; the audit
+trail records every one. Check what their upstreams need.
+
+On OAuth 2.1 proxies, AI Studio refuses these request header settings, for all
+calls or for a single operation, tool, resource or prompt, in the definition,
+the overrides and the connection's API template:
+
+- another `Connection` header, or its removal. With token exchange, any
+  `Connection` header;
+- an added `Authorization` header: Tyk would check it instead of the client's
+  token. Use another name, such as `X-API-Key`;
+- the removal of the `Authorization` header: Tyk needs the token until its last
+  check;
+- a copy of the client's token in another header
+  (`$tyk_context.headers_Authorization`).
+
+If a proxy without token validation has such a setting, the sync changes
+nothing and its run says why.
+
+A sync leaves a proxy as it is and notifies the administrators with the reason
+if the proxy:
+
+- uses token exchange;
+- takes the client's token from another place than the `Authorization` header;
+- has `Connection` or `Authorization` request headers of its own;
+- has a request header transform that is switched off but has entries;
+- has another sign-in method in use, such as access keys.
+
+Check what the upstream of these servers gets.
+
+To send the upstream the client's token as well, replace the header on the Tyk
+Dashboard with another `Connection` header, such as `Connection: keep-alive`.
+AI Studio then refuses pushes of this server's definition as long as that
+header is there. Do this only for an upstream that may use the token in the
+user's name. [Token exchange](#upstream-identity) is the better choice: it
+gives the upstream a token of its own. If you only take the header out, the
+next sync sets it again. A sync does not change proxies created on the
+Dashboard, unless a submission adopted them.
+
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
 it there.
@@ -688,7 +742,7 @@ the MCP server behind the proxy. The server's page shows which one is in use.
 
 | Upstream identity | What the MCP server sees |
 |---|---|
-| None | No credential from the gateway. |
+| None | No fixed header and no exchanged token. |
 | Static header | One fixed credential, the same for every caller. |
 | Token exchange | A token for the user (impersonation), or for the user and the agent (delegation). |
 
@@ -737,8 +791,8 @@ for Tyk settings the wizard does not offer. `null` removes a key:
 ```
 
 Overrides cannot change what the wizard sets: the proxy's identity and kind,
-the listen path, consumer authentication, the upstream identity, gateway tags,
-or where requests go. Under `upstream` only `rateLimit`,
+the listen path, consumer authentication, `stripAuthorizationData`, the
+upstream identity, gateway tags, or where requests go. Under `upstream` only `rateLimit`,
 `certificatePinning`, `mutualTLS`, `tlsTransport`, `preserveHostHeader` and
 `preserveTrailingSlash` are accepted.
 
@@ -776,16 +830,23 @@ and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
 as it masks `upstream.authentication`, the value of every header added by
 a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
-secrets, introspection and token exchange client secrets). Header values are
+secrets, introspection and token exchange client secrets, and a token endpoint
+URL that contains a credential). Header values are
 masked whatever the header is called, so a harmless one such as `X-Region`
-shows `***` too.
+shows `***` too. The one exception is `Connection: Authorization`, which AI
+Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID
+extractor's `source`, which says where Tyk finds the ID, are shown.
 
 The server page's editor works on that masked copy. When you push a
 definition:
 
 - only what you changed is written, on top of the live document, so fields
   that AI Studio does not know are kept;
-- every masked value you left alone keeps its live value;
+- every masked value you left alone keeps its live value. In a list, such as
+  the token exchange providers, a value belongs to the entry with the same
+  name and endpoints, so you can remove, add or reorder entries. If you rename
+  an entry or change one of its endpoints, enter its secrets again; AI Studio
+  refuses the push otherwise;
 - the push is refused if the proxy changed on the Dashboard since you loaded
   it;
 - a proxy created on the Dashboard needs an explicit confirmation.
