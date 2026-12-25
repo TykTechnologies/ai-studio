@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -240,14 +239,10 @@ func TestDecisionBridge_SkipsFailoverRungsWithoutDecisionModels(t *testing.T) {
 	assert.Len(t, h.primaryVendor.calls(), 1)
 }
 
-// closedURL is an address nothing listens on.
-func closedURL(t *testing.T) string {
-	t.Helper()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
-	return url
-}
+// closedURL refuses connections. Its port is never handed out for ":0", so no
+// parallel test's server can take it, as one can the port of a server that was
+// closed.
+const closedURL = "http://127.0.0.1:1"
 
 func TestDecisionBridge_RequestErrors(t *testing.T) {
 	t.Parallel()
@@ -352,7 +347,7 @@ func TestDecisionBridge_UpstreamFailures(t *testing.T) {
 	t.Run("an unreachable primary fails over", func(t *testing.T) {
 		h := newFailoverHarness(t, serveStatus(500), serveSystemOneDecision(), func(primary, fallback *models.LLM) {
 			primary.Vendor = models.SYSTEMONE
-			primary.APIEndpoint = closedURL(t)
+			primary.APIEndpoint = closedURL
 			fallback.Vendor = models.SYSTEMONE
 			primary.Failover = models.LLMFailover{Targets: []models.LLMFailoverTarget{{LLMID: fallback.ID, Model: "jev-latest"}}}
 		})
@@ -365,7 +360,7 @@ func TestDecisionBridge_UpstreamFailures(t *testing.T) {
 	t.Run("an unreachable primary without a waterfall is a 502 envelope", func(t *testing.T) {
 		h := newFailoverHarness(t, serveStatus(500), serveStatus(500), func(primary, fallback *models.LLM) {
 			asSystemOne(primary, fallback)
-			primary.APIEndpoint = closedURL(t)
+			primary.APIEndpoint = closedURL
 		})
 		resp, out := h.post("/v1/decisions", unifiedDecisionBody(t, "primary/jev-latest"))
 		require.Equal(t, http.StatusBadGateway, resp.StatusCode, string(out))
