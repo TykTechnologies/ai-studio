@@ -473,8 +473,9 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 
   The App page lists each server that is left out, with the reason. If AI
   Studio could not read something about a server, the server comes back with
-  the next sync that can. After any other reason, choose **Save again** once
-  it no longer applies.
+  the next sync that can. A server that an administrator has to prepare joins
+  [once that is done](#how-ai-studio-changes-a-server-s-proxy). After any other
+  reason, choose **Save again** once it no longer applies.
 - **Policies AI Studio cannot read:** if the key has a policy from the Tyk
   Dashboard that AI Studio cannot read, or a `per_api` one, the key cannot use
   the aggregator. The App page names the policy. Sync the connection or take
@@ -529,25 +530,48 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 
 ### How AI Studio changes a server's proxy
 
-Tyk's aggregator calls a server at its listen path. When a remote server joins
-its first aggregator, AI Studio therefore moves `/mcp` from the proxy's
-endpoint into its listen path and upstream URL in Tyk. This applies to servers
-you registered in AI Studio and to servers linked to a submission.
+Tyk's aggregator calls a server at its listen path. Before a remote server can
+join its first aggregator, AI Studio therefore has to move `/mcp` from the
+proxy's endpoint into its listen path and upstream URL in Tyk. This applies to
+servers you registered in AI Studio and to servers linked to a submission.
+
+The change affects every App that uses the server, so it takes the
+`mcp-servers: execute` permission in the server's workspace. Owning an App is
+not enough. There are two ways to make it:
+
+- **On the server's page:** Context management → MCP servers → the server →
+  **Prepare for aggregators**. The button is there only if the server needs the
+  change and AI Studio can make it. In the API, use
+  `POST /mcp-servers/{id}/prepare-aggregator`.
+- **With a save:** if you have the permission and save an App's aggregator, AI
+  Studio prepares the App's servers in the same step.
+
+If an App's owner without the permission saves the aggregator, a server that is
+not prepared is left out with the reason "An administrator has to prepare this
+server for aggregators". Once it is prepared, it joins the aggregator at once or
+at the next sync, and the owner doesn't need to save again. If none of the App's
+servers is ready, the aggregator is not saved, and the owner saves it again
+later. A sync never prepares a server.
 
 - **Clients:** the URL that AI Studio shows stays the same, and so do the
   server's tools, limits and credentials. Calls to the listen path without
   `/mcp` get a 404 from then on.
 - **It stays:** the change applies to all Apps that use the server. AI Studio
   does not undo it when the server leaves the aggregator or the aggregator is
-  turned off. The audit log has it as **Change MCP proxy for an aggregator**.
-- **The first save can take longer:** AI Studio changes the proxies one after
-  the other, which can take a second or more per server on a Tyk Gateway
-  connection. After 20 seconds the save goes on without the servers that are
-  not done, and the next sync adds them.
+  turned off. The audit log has it as **Change MCP proxy for an aggregator**,
+  with the person who made it.
+- **A save that prepares servers can take longer:** AI Studio changes the
+  proxies one after the other, which can take a second or more per server on a
+  Tyk Gateway connection. After 20 seconds the save goes on without the servers
+  that are not done. Save the aggregator again to add them.
 - **If the change cannot be made now:** Tyk refuses it, the proxy was edited in
   Tyk since the last sync, the proxy or the policies cannot be read, or a sync
-  is running. The server is left out with the reason, and AI Studio tries again
-  at the next sync.
+  is running. AI Studio shows the reason, and a save leaves the server out. No
+  sync tries again: save the aggregator again, or use **Prepare for
+  aggregators**. If the proxy was edited in Tyk, sync the connection first.
+  On a Tyk Gateway connection, AI Studio may already have stored the change when
+  no node took it. The next sync then writes it to the nodes, and the server
+  joins after that.
 
 AI Studio does not change a proxy, and leaves the server out, if:
 
@@ -563,8 +587,8 @@ Direct calls to such a server work as before.
 ::: warning Keys made outside AI Studio
 AI Studio checks the policies for path rules, but not the keys. If a key that
 was made outside AI Studio has a rule of its own for the path `/mcp` on the
-server, the rule no longer matches after the change. Check such keys before the
-server joins an aggregator.
+server, the rule no longer matches after the change. Check such keys before you
+prepare the server.
 :::
 
 ### Identity and API
@@ -1050,7 +1074,7 @@ the `read` action on `analytics`.
 | Resource | Group | Actions | Notes |
 |---|---|---|---|
 | `tyk-connections` | Settings | read, write, delete, execute | execute: activate, disable, probe, sync now. Sensitive and privileged. |
-| `mcp-servers` | Context management | read, write, delete, execute, publish | write: presentation, catalogs, bundle; publish: portal visibility; execute: register, discover an upstream's tools, push, link, create policies, download a handoff with the credential. |
+| `mcp-servers` | Context management | read, write, delete, execute, publish | write: presentation, catalogs, bundle; publish: portal visibility; execute: register, discover an upstream's tools, push, prepare for aggregators, link, create policies, download a handoff with the credential. |
 | `mcp-credentials` | AI Portal | read, write, delete, execute | execute: mint, rotate, suspend, resume, revoke, apply a widening change. Sensitive and privileged. |
 
 Portal actions (binding servers, minting a key for one's own App) are
