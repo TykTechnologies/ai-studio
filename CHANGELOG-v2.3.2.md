@@ -25,6 +25,8 @@ This is how 2.3.1 behaved ([#1812](https://github.com/TykTechnologies/ai-studio/
 | App's credential switched off, key suspended, or connection disabled | kept working | stopped |
 | Key revoked, or App deleted | kept working, unless the Dashboard allows deleting keys by hash or runs without key hashing | stopped |
 
+Builds from `main` do not have this fix yet; it comes with 2.4.
+
 - **Suspended keys.** Tyk decides from a key's policies whether the key is active and ignores the key's own setting, which is all that AI Studio changed. We saw this with Dashboards 5.15.1 and 5.17.0-rc5. By Tyk's code it applies from Gateway 5.11.
 - **Revoked keys.** With the Dashboard's default settings, the revoke failed with an error. If the Dashboard allowed changing keys by hash but not deleting them, AI Studio showed the key as revoked while it kept working.
 - **Changes at the same moment as a revoke.** Resuming a key, or removing one of its servers, while it was being revoked could leave the key on. We saw this on a direct Tyk Gateway connection that refused the deletion and answered slowly. By the code it can also happen on Dashboard connections.

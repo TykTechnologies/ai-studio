@@ -373,17 +373,14 @@ A resumed key gets the access it should have now, not what it had before. If
 no access policy is left, or the new one waits for approval, the key stays off
 and comes back by itself once it has access.
 
-Suspending a key and resuming it keeps the quota already used. If the key comes
-back with other policies or other limits of its own, the quota starts again. The
-same holds when AI Studio changes a key that is not suspended.
-
 **If Tyk is slow or refuses.** When you take access away, the AI Studio keys and
 OAuth tokens of all the Apps concerned are off before AI Studio waits for Tyk.
-Disabling or deleting a user, or archiving a project, waits for up to 30 seconds
-in total, however many Apps it switches off. What is not done by then, or is
-refused, is tried again at every sync: every 5 minutes by default, and after a
-failed sync in twice the connection's interval, at most 30 minutes. Until that
-succeeds the key may still work. This is how you see it:
+One change waits for up to 30 seconds in total, however many Apps it switches
+off: disabling or deleting a user, archiving a project, or a bulk action on
+Apps. What is not done by then, or is refused, is tried again at every sync:
+every 5 minutes by default, and after a failed sync in twice the connection's
+interval, at most 30 minutes. Until that succeeds the key may still work. This
+is how you see it:
 
 - **A key that should follow its App** but could not be switched off is still
   shown as active, with the error.
