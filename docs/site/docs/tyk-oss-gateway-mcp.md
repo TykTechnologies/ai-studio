@@ -179,7 +179,8 @@ Dashboard, with these differences:
   runs) and writes nothing.
 - AI Studio sets `stripAuthorizationData` on the proxies it creates with
   access-key auth, so the client's Tyk key is not forwarded to the upstream
-  MCP server.
+  MCP server. Overrides cannot change it, and a sync in full mode sets it on
+  every node if it is missing.
 - Upstream credentials go into the definition on every node's disk. Prefer a
   gateway secret reference as the value, for example
   `$secret_env.WEATHER_TOKEN` (read from the gateway's `TYK_SECRET_WEATHER_TOKEN`
