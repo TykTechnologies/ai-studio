@@ -373,10 +373,9 @@ A resumed key gets the access it should have now, not what it had before. If
 no access policy is left, or the new one waits for approval, the key stays off
 and comes back by itself once it has access.
 
-Suspending a key and resuming it keeps the quota already used. If the key's
-policies or its own limits changed while it was suspended, the quota starts again
-when the key is resumed. The same holds when AI Studio changes a key that is not
-suspended.
+Suspending a key and resuming it keeps the quota already used. If the key comes
+back with other policies or other limits of its own, the quota starts again. The
+same holds when AI Studio changes a key that is not suspended.
 
 **If Tyk is slow or refuses.** When you take access away, the AI Studio keys and
 OAuth tokens of all the Apps concerned are off before AI Studio waits for Tyk.
