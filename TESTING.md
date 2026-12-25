@@ -295,6 +295,10 @@ an hour; the test removes that copy instead of waiting. The addresses are on
 Docker networks without internet access: a real VPN, single sign-on, macOS and
 Windows are not covered.
 
+The test also runs every night on `main`. To start it there by hand, use
+Actions > "Coding Agent Policies" > Run workflow. The job summary lists the
+versions and the results. No pull request or release waits for this workflow.
+
 | Variable | Use |
 |---|---|
 | `SIGNIN_CLAUDE_VERSION`, `SIGNIN_CODEX_VERSION` | Test these versions instead of the current releases |
@@ -312,6 +316,20 @@ This also covers token renewal, sign-out and an outage of Studio. Except with
 `SIGNIN_RUN=TestCodex`, it needs `claude` on the `PATH` too.
 `tests/signinconformance/doc.go` lists all settings, including the ones that
 use a real vendor and cost money.
+
+### Settings schemas
+
+```bash
+make agent-schemas-drift          # compare
+make agent-schemas-drift UPDATE=1 # and replace the pinned copies
+```
+
+This compares the pinned settings schemas of the agents
+(`pkg/agentpolicy/vendorschema`) with what the vendors publish now, so it needs
+internet access. The "Agent Settings Schemas Drift" workflow runs it every
+Monday. A difference shows as a warning and in the job summary; the workflow
+does not fail. After an update, review the new schemas and their licenses and
+run the tests of `pkg/agentpolicy`.
 
 ## Spend Anomaly Test Harness (TAS-64)
 
