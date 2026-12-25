@@ -765,6 +765,15 @@ const AppDetailView = () => {
             <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
           </Alert>
         )}
+        {/* An agent can also be inactive because it waits for its approval;
+            the App does not say which, the agent's page does. */}
+        {status === APP_STATUS.DISABLED && app.attributes.agent_status && (
+          <Alert severity="info" sx={{ mb: 2 }} data-testid="agent-off">
+            This agent is switched off, or it waits for an administrator&apos;s approval.
+            The key below does not work.{" "}
+            <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
+          </Alert>
+        )}
         {status === APP_STATUS.AWAITING_APPROVAL && (
           <Alert severity="info" sx={{ mb: 2 }}>
             <AlertTitle>Awaiting approval</AlertTitle>

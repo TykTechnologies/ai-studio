@@ -177,6 +177,22 @@ describe("AppDetailView credential state", () => {
     expect(screen.queryAllByText("Awaiting approval")).toHaveLength(credentialOnly ? 2 : 0);
   });
 
+  it.each([
+    ["an agent that is switched off or waits for its approval", { agent_status: "active" }, true],
+    ["an App that is not an agent", {}, false],
+  ])("a Disabled App links to the agent page if it is one: %s", async (_, state, isAgent) => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { ...state, is_active: false }));
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("app-status")).toHaveTextContent("Disabled");
+    expect(screen.queryAllByText(/switched off, or it waits for an administrator's approval/)).toHaveLength(isAgent ? 1 : 0);
+    expect(screen.queryAllByRole("link", { name: "Open the agent" }).map((a) => a.getAttribute("href"))).toEqual(isAgent ? ["/portal/agents/1"] : []);
+  });
+
   it("reports a switched-off App as Disabled whatever its credential says", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1")
