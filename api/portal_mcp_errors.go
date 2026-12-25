@@ -71,7 +71,7 @@ func portalMCPError(err error) error {
 	if errors.As(err, &refused) && refused.KeyRefused() {
 		return shownError{err, portalKeyText(err.Error())}
 	}
-	if errors.Is(err, tykmcp.ErrInvalidBundle) { // its text names policies
+	if errors.Is(err, tykmcp.ErrInvalidBundle) && !strings.Contains(err.Error(), "per_api policy") { // the other texts can name policies
 		return shownError{err, "The servers of this app cannot be on one key with the policies they have now. Ask an administrator to change the policies."}
 	}
 	for _, own := range []error{
