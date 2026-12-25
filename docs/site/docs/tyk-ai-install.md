@@ -238,7 +238,8 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
 - the commands on this page to check and install the file. The download commands were tried with a file of another release.
-- `tyk-ai login`, `tyk-ai setup` for Claude Code, and Claude Code 2.1.358 with tokens from `tyk-ai`, against a real AI Studio and Microgateway: sign-in with a code and with `--browser` in Safari, renewal of the token, a session that stayed open while tokens expired, a locked keychain, and `tyk-ai logout`. A test server stood in for the AI vendor.
+- `tyk-ai login`, `tyk-ai setup` for Claude Code, and Claude Code 2.1.358 with tokens from `tyk-ai`, against a real AI Studio and Microgateway: sign-in with a code and with `--browser` in Safari, renewal of the token, a session that stayed open while tokens expired, and `tyk-ai logout`. A test server stood in for the AI vendor.
+- the message for a locked keychain, after which the same sign-in still worked
 - the `xattr` command, after macOS had blocked a file downloaded with Safari
 
 **Windows:** Windows Server 2025 on an Intel or AMD machine, with a `tyk-ai` that was built for the test.
@@ -260,9 +261,10 @@ The policies in this test only set the gateway and the token helper. Permissions
 - on Windows: the settings window for the `PATH`, and the warning about unsigned files
 - the ADMX template
 - OpenCode on Windows
-- the files for Linux on ARM and for Intel Macs, and the macOS files from a release
+- the files for Linux on ARM and for Intel Macs, and the macOS and Windows files from a release
 - macOS versions before 26
 - `tyk-ai` with an AI Studio that has a certificate from a public authority. The tests on macOS and Windows used a certificate authority made for the test.
+- on macOS: unlocking the keychain by hand, or typing its password while `tyk-ai` waits
 - on macOS: **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
 
 ## See also
