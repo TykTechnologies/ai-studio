@@ -26,7 +26,7 @@ const lever = (over = {}) => ({
 const run = (over = {}) => ({
   id: 5, name: "December", created_by: 1, created_by_name: "Ana", own: true, shared: false, status: "done", error: "", created_at: "2026-12-24T10:00:00Z",
   finished_at: null, session_ids: [], start_date: "2026-12-01", end_date: "2026-12-02", project_id: null, project_name: "", agent_type_id: "",
-  currency: "USD", baseline: figures(), levers: [lever()], prices: [], ...over,
+  currency: "USD", baseline: figures(), levers: [lever()], prices: [], prices_withheld: false, ...over,
 });
 let routes;
 const renderAt = (path) =>
@@ -202,6 +202,12 @@ it("shows the level of each change and the prices", async () => {
   const cells = within(screen.getByRole("table", { name: "Model prices used" })).getAllByRole("cell").map((c) => c.textContent);
   expect(cells).toEqual(["large", "anthropic", "1.00 EUR", "5.00 EUR", "0.10 EUR", "1.25 EUR", "Not set"]);
   unmount();
+  routes["/analytics/what-if/5"] = { data: run({ prices_withheld: true }) };
+  const view = renderAt("/admin/what-if/5");
+  expect(await screen.findByText(/^The model prices are saved with this calculation\. To see them, you need the permission/)).toBeInTheDocument();
+  expect(screen.queryByText("No model prices are saved with this calculation.")).not.toBeInTheDocument();
+  expect(screen.getByText("Calculated from the summaries of sessions and days.")).toBeInTheDocument();
+  view.unmount();
   const old = run();
   delete old.prices;
   routes["/analytics/what-if/5"] = { data: old };

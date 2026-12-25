@@ -74,11 +74,13 @@ const PRICES = [
 const priceText = (price, currency) =>
   price ? `${(price * 1e6).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${currency}` : "Not set";
 
-const Prices = ({ prices }) => (
+const Prices = ({ prices, withheld }) => (
   <Section title="Model prices used">
     {prices.length === 0 ? (
       <Typography variant="body2" color="text.secondary">
-        No model prices are saved with this calculation.
+        {withheld
+          ? "The model prices are saved with this calculation. To see them, you need the permission to read model prices."
+          : "No model prices are saved with this calculation."}
       </Typography>
     ) : (
       <>
@@ -348,7 +350,7 @@ const WhatIfRun = () => {
                 {run.levers.map((l, i) => (
                   <LeverResult key={`${l.id}-${i}`} lever={l} currency={run.currency} />
                 ))}
-                <Prices prices={run.prices || []} />
+                <Prices prices={run.prices || []} withheld={run.prices_withheld} />
               </>
             )}
           </>

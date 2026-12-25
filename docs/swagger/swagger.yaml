@@ -8709,11 +8709,17 @@ definitions:
         type: boolean
       prices:
         description: |-
-          Prices are the model prices the run was calculated with. It is empty when no
-          lever needed one, and until the run is done.
+          Prices are the model prices the run was calculated with, for callers who may
+          read model prices. It is empty when no lever needed one, and until the run is
+          done.
         items:
           $ref: '#/definitions/api.WhatIfPrice'
         type: array
+      prices_withheld:
+        description: |-
+          PricesWithheld says that the run has prices, and that the caller may not read
+          model prices.
+        type: boolean
       project_id:
         type: integer
       project_name:
@@ -18480,6 +18486,7 @@ paths:
       - Analytics
     get:
       description: One of the caller's own runs, or one that is shared (Enterprise).
+        Its prices are only for callers who may read model prices.
       parameters:
       - description: Run ID
         in: path

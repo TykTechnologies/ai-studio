@@ -149,9 +149,13 @@ type WhatIfRun struct {
 	// Baseline is null until the run is done.
 	Baseline *WhatIfFigures      `json:"baseline"`
 	Levers   []WhatIfLeverResult `json:"levers"`
-	// Prices are the model prices the run was calculated with. It is empty when no
-	// lever needed one, and until the run is done.
+	// Prices are the model prices the run was calculated with, for callers who may
+	// read model prices. It is empty when no lever needed one, and until the run is
+	// done.
 	Prices []WhatIfPrice `json:"prices"`
+	// PricesWithheld says that the run has prices, and that the caller may not read
+	// model prices.
+	PricesWithheld bool `json:"prices_withheld"`
 }
 
 // WhatIfRunResponse is one run.
@@ -311,7 +315,9 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 		if r.Status == models.WhatIfDone {
 			run.Baseline = figures(&runs[i].Baseline)
 		}
-		if details && r.Status == models.WhatIfDone {
+		if details && r.Status == models.WhatIfDone && !authz.Can(c, authz.Read("model-prices")) {
+			run.PricesWithheld = len(r.Prices) > 0
+		} else if details && r.Status == models.WhatIfDone {
 			for _, p := range r.Prices {
 				run.Prices = append(run.Prices, WhatIfPrice{p.ModelName, p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT, cmp.Or(p.Currency, "USD")})
 			}
@@ -432,7 +438,7 @@ func (a *API) listWhatIfRuns(c *gin.Context) {
 }
 
 // @Summary Get a what-if run
-// @Description One of the caller's own runs, or one that is shared (Enterprise).
+// @Description One of the caller's own runs, or one that is shared (Enterprise). Its prices are only for callers who may read model prices.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Run ID"

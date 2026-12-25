@@ -4536,7 +4536,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "One of the caller's own runs, or one that is shared (Enterprise).",
+                "description": "One of the caller's own runs, or one that is shared (Enterprise). Its prices are only for callers who may read model prices.",
                 "produces": [
                     "application/json"
                 ],
@@ -54472,11 +54472,15 @@
                     "type": "boolean"
                 },
                 "prices": {
-                    "description": "Prices are the model prices the run was calculated with. It is empty when no\nlever needed one, and until the run is done.",
+                    "description": "Prices are the model prices the run was calculated with, for callers who may\nread model prices. It is empty when no lever needed one, and until the run is\ndone.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.WhatIfPrice"
                     }
+                },
+                "prices_withheld": {
+                    "description": "PricesWithheld says that the run has prices, and that the caller may not read\nmodel prices.",
+                    "type": "boolean"
                 },
                 "project_id": {
                     "type": "integer"
