@@ -76,5 +76,8 @@ func TestMCPKeyWarnings(t *testing.T) {
 	assert.Len(t, (&Service{TykMCP: listedKeys{keys: many}}).MCPKeyWarnings(context.Background(), 7, true), 1, "a key on the second page")
 	assert.Empty(t, (&Service{}).MCPKeyWarnings(context.Background(), 7, true))
 	assert.Empty(t, (&Service{TykMCP: listedKeys{err: tykmcp.ErrEnterpriseFeature}}).MCPKeyWarnings(context.Background(), 7, true))
-	assert.Len(t, (&Service{TykMCP: listedKeys{err: errors.New("db down")}}).MCPKeyWarnings(context.Background(), 7, true), 1)
+	unread := &Service{TykMCP: listedKeys{err: errors.New("db down")}}
+	const notChecked = "AI Studio could not check whether the App's Tyk keys are switched off."
+	assert.Equal(t, []string{notChecked + " Look at them under MCP credentials."}, unread.MCPKeyWarnings(context.Background(), 7, true))
+	assert.Equal(t, []string{notChecked + " Ask an administrator to look at them."}, unread.MCPKeyWarnings(context.Background(), 7, false), "the portal has no such page")
 }

@@ -10074,7 +10074,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -50357,6 +50357,13 @@ const docTemplate = `{
                 },
                 "spend_tracked": {
                     "type": "boolean"
+                },
+                "warnings": {
+                    "description": "Warnings, after a suspend, name the agent's Tyk keys that Tyk has not\nconfirmed to be off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
