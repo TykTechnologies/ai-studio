@@ -174,7 +174,7 @@ The limits are fixed.
 | **Stop at a budget** | No more calls once they have cost an amount, in each UTC day or month | Periods |
 | **Compress the context** | Not available yet | – |
 
-- **Sub-agents** have sessions of their own. To include them in a calculation for sessions, choose their sessions too.
+- **Sub-agents** of Claude Code and Codex are part of the session. Those of OpenCode and Goose [have sessions of their own](./coding-agents.md#what-you-see-for-each-agent): choose these too if you want to include them.
 - **Changes for sessions only** need the detailed records of the calls. A session without them is left out, and the result says so. See [How long you can look back](#how-long-you-can-look-back).
 - **Unused MCP tools** are single tools if all chosen sessions still have their detailed records. Otherwise, and for a period, they are whole servers of which no tool was used.
 - **A monthly budget** needs a period that starts on the first of a month.
@@ -233,7 +233,7 @@ GET /api/v1/analytics/insights?start_date=2026-12-01&end_date=2026-12-31&rule=ca
 
 The values of `rule` are `resent_tool_result`, `tool_call_loop`, `cache_miss`, `mcp_tool_definitions` and `top_model_small_turns`.
 
-To start a what-if calculation, send either `start_date` and `end_date` or `session_ids`:
+To start a what-if calculation, send either `start_date` and `end_date` or `session_ids`. With a period, `agent_type_id` and `project_id` are optional; project `0` means no project. The answer has the calculation's `id` and `status` in `data`.
 
 ```json
 {
@@ -252,8 +252,8 @@ To start a what-if calculation, send either `start_date` and `end_date` or `sess
 | `unused_mcp_tools` | None |
 | `truncate_tool_results` | `max_tokens`, from 100 to 1,000,000 |
 | `cache_lifetime` | `minutes`: `5` or `60` |
-| `model_routing` | `from`: the model of the recorded calls. `to_vendor`, `to_model`: as in the model prices. At most 255 characters each |
-| `budget` | `amount`, `per`: `day` or `month` |
+| `model_routing` | `from`: the model as the [vendor reported it](./model-prices.md), which can be a dated name. `to_vendor`, `to_model`: as in the model prices. At most 255 characters each |
+| `budget` | `amount`, in the currency of the result. `per`: `day` or `month` |
 
 - **`calls` and `covered_calls`** are in every answer about a session, a turn or a period, except screening hits.
 - **503 with `Retry-After`:** the breakdown of a call, tool calls and screening hits are calculated when you ask, for two sessions at a time. Try again after some seconds.
