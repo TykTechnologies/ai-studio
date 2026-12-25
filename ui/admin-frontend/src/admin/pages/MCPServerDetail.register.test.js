@@ -104,6 +104,23 @@ describe("MCPServerDetail registration controls", () => {
     expect(await screen.findByText("Pushed to the Dashboard")).toBeInTheDocument();
   });
 
+  it("sends the accepted upstream audience only with token exchange and when confirmed", async () => {
+    mockGets({ ...server, auth_mode: "oauth21" });
+    apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [] } });
+    renderDetail();
+    const editor = await screen.findByTestId("definition-editor");
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+    const edited = { ...definition, tokenExchange: {} };
+    fireEvent.change(editor, { target: { value: JSON.stringify(edited) } });
+    const body = { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false };
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", body));
+    await waitFor(() => expect(screen.getByTestId("validate-definition")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("accept-upstream-audience"));
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", { ...body, accept_upstream_audience: true }));
+  });
+
   it("requires the confirmation for Dashboard-origin proxies and hides delete", async () => {
     mockGets({ ...server, origin: "dashboard" });
     renderDetail();

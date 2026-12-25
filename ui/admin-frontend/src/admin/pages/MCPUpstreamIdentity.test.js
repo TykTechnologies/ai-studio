@@ -19,7 +19,8 @@ const exchangeForm = (upstream = {}) => ({
   kind: "remote",
   consumer_auth: "oauth21",
   upstream_auth_token: "",
-  upstream: { ...initialUpstream, token_exchange: true, token_endpoint: "https://idp.example.com/token", client_id: "gw", client_secret: "vault://kv/gw", audience: "https://orders", scopes: "a, b", ...upstream },
+  upstream_auth_header_name: "Authorization",
+  upstream: { ...initialUpstream, token_exchange: true, token_endpoint: "https://idp.example.com/token", client_id: "gw", client_secret: "vault://kv/gw", audience: "https://orders", accept_upstream_audience: true, scopes: "a, b", ...upstream },
   tool_overrides: [],
 });
 
@@ -51,6 +52,7 @@ describe("MCPUpstreamIdentity", () => {
         client_id: "gw",
         client_secret: "vault://kv/gw",
         audience: "https://orders",
+        accept_upstream_audience: true,
         scopes: ["a", "b"],
         timeout: "",
         actor: { source: "header", actor_token_type: "urn:ietf:params:oauth:token-type:access_token", require_may_act: false, header_name: "X-Actor-Token", strip: true, required: true },
@@ -73,7 +75,14 @@ describe("MCPUpstreamIdentity", () => {
 
   it("names what is missing", () => {
     expect(upstreamIdentityProblem(exchangeForm())).toBeNull();
-    expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x" })).toMatch(/clear it/);
+    expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x", upstream_auth_header_name: "X-API-Key" })).toMatch(/clear it/);
+    expect(upstreamIdentityProblem(exchangeForm({ audience: " " }))).toMatch(/audience that the exchanged token carries/);
+    expect(upstreamIdentityProblem(exchangeForm({ accept_upstream_audience: false }))).toMatch(/accept tokens for the upstream's audience/);
+    // A fixed credential in Authorization would replace the client's token.
+    const fixed = { ...exchangeForm(), upstream: initialUpstream, upstream_auth_token: "x" };
+    for (const name of ["Authorization", " authorization ", ""]) expect(upstreamIdentityProblem({ ...fixed, upstream_auth_header_name: name })).toMatch(/X-API-Key/);
+    expect(upstreamIdentityProblem({ ...fixed, upstream_auth_header_name: "X-API-Key" })).toBeNull();
+    expect(upstreamIdentityProblem({ ...fixed, consumer_auth: "auth_token" })).toBeNull();
     expect(upstreamIdentityProblem(exchangeForm({ token_endpoint: "" }))).toMatch(/token endpoint/);
     expect(upstreamIdentityProblem(exchangeForm({ client_secret: "" }))).toMatch(/client secret/);
     expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }), tyk517)).toMatch(/static actor token/);
@@ -135,6 +144,30 @@ describe("MCPUpstreamIdentity", () => {
   it("shows nothing without OAuth 2.1 consumer authentication", () => {
     renderWithTheme(<Harness initial={{ ...exchangeForm(), consumer_auth: "auth_token" }} connection={tyk517} />);
     expect(screen.queryByTestId("token-exchange")).not.toBeInTheDocument();
+  });
+
+  it("asks to accept the upstream's audience, off by default, and names both limits", () => {
+    expect(initialUpstream.accept_upstream_audience).toBe(false);
+    renderWithTheme(<Harness initial={exchangeForm({ accept_upstream_audience: false })} connection={tyk517} />);
+    const box = screen.getByTestId("accept-audience-box");
+    expect(box).toHaveTextContent("also accepts tokens issued for https://orders");
+    expect(box).toHaveTextContent("Analytics do not name the calling agent");
+    expect(payload().upstream_identity.token_exchange.accept_upstream_audience).toBe(false);
+    fireEvent.click(screen.getByTestId("accept-upstream-audience"));
+    expect(payload().upstream_identity.token_exchange.accept_upstream_audience).toBe(true);
+  });
+
+  it("tells on the server page whether the upstream's audience is accepted", () => {
+    const identity = { mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "https://orders" }] };
+    const { rerender } = renderWithTheme(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders", "https://orders"]} />);
+    expect(screen.getByTestId("audience-accepted")).toHaveTextContent("A client that has one can call it without a token made for this server. Analytics do not name the calling agent.");
+    expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
+    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} />);
+    expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Tyk refuses the calls");
+    expect(screen.queryByTestId("audience-accepted")).not.toBeInTheDocument();
+    // A proxy that checks no audience at all is neither.
+    rerender(<UpstreamIdentitySummary identity={identity} />);
+    expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
   });
 
   it("summarises a server's upstream identity without credentials", () => {

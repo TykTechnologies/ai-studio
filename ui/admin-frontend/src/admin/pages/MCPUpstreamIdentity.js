@@ -24,6 +24,7 @@ export const initialUpstream = {
   client_secret: "",
   cert_id: "",
   audience: "",
+  accept_upstream_audience: false,
   scopes: "",
   timeout: "",
   delegation: false,
@@ -39,6 +40,27 @@ export const initialUpstream = {
   actor_required: true,
   actor_static_token: "",
 };
+
+// UpstreamAudienceLimits says what comes with accepting the upstream's
+// audience, which token exchange needs: Tyk checks the exchanged token too.
+const UpstreamAudienceLimits = ({ audience }) => (
+  <>
+    This server also accepts tokens issued for {audience ? <code>{audience}</code> : "the upstream's audience"}. A client that has one can call it without a token made for this server. Analytics do not name the calling agent.
+  </>
+);
+
+/** AcceptUpstreamAudience is the administrator's choice, off by default. */
+export const AcceptUpstreamAudience = ({ audience, checked, onChange }) => (
+  <Box data-testid="accept-audience-box">
+    <FormControlLabel
+      control={<Checkbox checked={checked} onChange={(e) => onChange(e.target.checked)} inputProps={{ "data-testid": "accept-upstream-audience" }} />}
+      label="Accept tokens for the upstream's audience"
+    />
+    <Alert severity="warning">
+      Token exchange needs this, because Tyk checks the exchanged token once more. <UpstreamAudienceLimits audience={audience} /> The audience must not be used by another MCP server.
+    </Alert>
+  </Box>
+);
 
 const list = (s) =>
   (s || "")
@@ -70,6 +92,7 @@ export const buildUpstreamIdentity = (f, connection) => {
       client_auth_method: u.client_auth_method,
       client_id: u.client_id.trim(),
       audience: u.audience.trim(),
+      accept_upstream_audience: u.accept_upstream_audience,
       scopes: list(u.scopes),
       timeout: u.timeout.trim(),
     };
@@ -108,10 +131,14 @@ export const upstreamIdentityProblem = (f, connection) => {
       seen.add(name);
     }
   }
+  if (tokenExchangeOffered(f) && f.upstream_auth_token && ["", "authorization"].includes((f.upstream_auth_header_name || "").trim().toLowerCase()))
+    return "With OAuth 2.1 the Authorization header holds the client's token: on the previous step, choose another header for the upstream auth value, such as X-API-Key.";
   const u = f.upstream || initialUpstream;
   if (!tokenExchangeOffered(f) || !u.token_exchange) return null;
   if (f.upstream_auth_token) return "Token exchange replaces the static upstream auth value: clear it on the previous step.";
   if (!u.token_endpoint.trim()) return "Enter the identity provider's token endpoint for the token exchange.";
+  if (!u.audience.trim()) return "Enter the audience that the exchanged token carries.";
+  if (!u.accept_upstream_audience) return "Token exchange needs this server to accept tokens for the upstream's audience: confirm it, or turn token exchange off.";
   if (!u.client_id.trim()) return "Enter the client id the gateway uses at the identity provider.";
   if (u.client_auth_method === "private_key_jwt") {
     if (!u.cert_id.trim()) return "Enter the id of the certificate in Tyk that signs the client assertion.";
@@ -187,13 +214,16 @@ export const UpstreamIdentityFields = ({ form, setForm, connection }) => {
             )}
           </Grid>
           <Grid item xs={12} md={4}>
-            <TextField fullWidth label="Audience (optional)" value={u.audience} onChange={setU("audience")} />
+            <TextField fullWidth label="Audience" value={u.audience} onChange={setU("audience")} inputProps={{ "data-testid": "te-audience" }} helperText="The audience that the exchanged token carries." required />
           </Grid>
           <Grid item xs={12} md={4}>
             <TextField fullWidth label="Scopes (comma separated, optional)" value={u.scopes} onChange={setU("scopes")} />
           </Grid>
           <Grid item xs={12} md={4}>
             <TextField fullWidth label="Timeout (optional)" value={u.timeout} onChange={setU("timeout")} placeholder="15s" />
+          </Grid>
+          <Grid item xs={12}>
+            <AcceptUpstreamAudience audience={u.audience.trim()} checked={u.accept_upstream_audience} onChange={(v) => setForm((f) => ({ ...f, upstream: { ...(f.upstream || initialUpstream), accept_upstream_audience: v } }))} />
           </Grid>
           <Grid item xs={12}>
             {actorOffered ? (
@@ -307,8 +337,11 @@ export const ToolOverridesFields = ({ form, setForm, connection }) => {
 const GRANT_LABELS = { "token-exchange": "token exchange (RFC 8693)", "jwt-bearer": "JWT bearer delegation (RFC 7523)" };
 const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client credentials)", header: "sent by the caller", static: "a fixed token (testing only)" };
 
-/** UpstreamIdentitySummary describes a server's upstream identity (detail page). */
-export const UpstreamIdentitySummary = ({ identity }) => {
+/**
+ * UpstreamIdentitySummary describes a server's upstream identity (detail
+ * page). audiences are those the server accepts in tokens.
+ */
+export const UpstreamIdentitySummary = ({ identity, audiences = [] }) => {
   if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
   if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">No fixed header or token exchange is set for the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
@@ -338,6 +371,18 @@ export const UpstreamIdentitySummary = ({ identity }) => {
           )}
         </Alert>
       ))}
+      {audiences.length > 0 &&
+        (identity.providers || []).map((p, i) =>
+          p.audience && audiences.includes(p.audience) ? (
+            <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-accepted">
+              <UpstreamAudienceLimits audience={p.audience} />
+            </Alert>
+          ) : (
+            <Alert key={`audience-${i}`} severity="error" sx={{ mb: 1 }} data-testid="audience-not-accepted">
+              Tyk refuses the calls of this server: it does not accept tokens for the upstream&apos;s audience. Accept it when you push the definition.
+            </Alert>
+          ),
+        )}
     </Box>
   );
 };

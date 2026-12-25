@@ -37,7 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
-import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudience, UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -164,11 +164,16 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
+  const [acceptAudience, setAcceptAudience] = useState(false);
+  // The choice belongs to token exchange on a server whose token validation
+  // AI Studio sets.
+  const exchange = server.auth_mode === "oauth21" && server.origin !== "dashboard" && platform !== "Gateway" && text.includes('"tokenExchange"');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
+    setAcceptAudience(false);
   }, [server]);
   const parsed = () => {
     try {
@@ -187,6 +192,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         definition: doc,
         expected_hash: server.definition_hash,
         confirm_dashboard_origin: confirmOrigin,
+        ...(exchange && acceptAudience ? { accept_upstream_audience: true } : {}),
       });
       if (dryRun) {
         setPreview(res.data);
@@ -222,6 +228,14 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
       <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => setText(e.target.value)} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
       {server.origin === "dashboard" && (
         <FormControlLabel control={<Checkbox checked={confirmOrigin} onChange={(e) => setConfirmOrigin(e.target.checked)} inputProps={{ "data-testid": "confirm-origin" }} />} label="This proxy was created on the Dashboard; AI Studio may overwrite it" />
+      )}
+      {exchange && (
+        <Box sx={{ mt: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            Needed when you turn token exchange on or change its audience:
+          </Typography>
+          <AcceptUpstreamAudience checked={acceptAudience} onChange={setAcceptAudience} />
+        </Box>
       )}
       {preview && (preview.warnings || []).map((w) => (
         <Alert key={w} severity="warning" sx={{ mt: 1 }}>
@@ -698,7 +712,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} audiences={auth.token_validation?.audiences} />
               </InfoRow>
             )}
             {server.governance && (
