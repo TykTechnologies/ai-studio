@@ -221,12 +221,32 @@ func (s *Service) checkPortalAgentIdentityFree(id PortalAgentIdentity) error {
 // pendingPortalBinding writes the agent's binding, if its identity has one,
 // pending (models.CreateAppBinding: its rules, one token client per App,
 // ErrBindingTaken when another App took the identity first).
-func (s *Service) pendingPortalBinding(appID uint, id PortalAgentIdentity) error {
+func (s *Service) pendingPortalBinding(db *gorm.DB, appID uint, id PortalAgentIdentity) error {
 	b := id.binding(appID)
 	if b == nil {
 		return nil
 	}
-	return models.CreateAppBinding(s.DB, b)
+	return models.CreateAppBinding(db, b)
+}
+
+// bindStandalonePortalAgent writes a standalone agent's pending binding and,
+// for a SPIFFE ID, marks the registration complete in the same transaction:
+// an approval or activation meanwhile finds both or neither.
+func (s *Service) bindStandalonePortalAgent(appID uint, id PortalAgentIdentity, reason string) error {
+	if id.Kind != PortalAgentIdentitySPIFFE {
+		return s.pendingPortalBinding(s.DB, appID, id)
+	}
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockApp(tx, appID)
+		if err != nil {
+			return err
+		}
+		if err := s.pendingPortalBinding(tx, appID, id); err != nil {
+			return err
+		}
+		writeGovernanceFlag(app, PortalAgentRegisteredFlag, portalAgentRegisteredValue, reason, portalAgentApprovalSetter)
+		return saveGovernanceFlags(tx, app)
+	})
 }
 
 // registerStandalonePortalAgent creates an agent App the user owns, as a
@@ -253,17 +273,13 @@ func (s *Service) registerStandalonePortalAgent(user *models.User, in PortalAgen
 	// An IdP client or a SPIFFE ID: inactive and flagged before it holds the binding, so
 	// it is never live while pending, as an auto-provisioned App is.
 	inactive := false
-	flags := map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue}
-	if in.Identity.Kind == PortalAgentIdentitySPIFFE {
-		// It cannot be approved before it has its pending binding.
-		flags[PortalAgentRegisteredFlag] = portalAgentRegisteredValue
-	}
-	if _, _, err := s.setAppGovernanceState(app.ID, &inactive, flags,
-		"Registered in the portal with "+in.Identity.label()+"; an approver must accept it", portalAgentApprovalSetter); err != nil {
+	reason := "Registered in the portal with " + in.Identity.label() + "; an approver must accept it"
+	if _, _, err := s.setAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
+		reason, portalAgentApprovalSetter); err != nil {
 		s.discardPortalAgent(app.ID)
 		return nil, fmt.Errorf("the agent could not be held for approval, so it was removed: %w", err)
 	}
-	if err := s.pendingPortalBinding(app.ID, in.Identity); err != nil {
+	if err := s.bindStandalonePortalAgent(app.ID, in.Identity, reason); err != nil {
 		s.discardPortalAgent(app.ID)
 		return nil, err
 	}
@@ -314,7 +330,7 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 			return nil, fmt.Errorf("saving the agent's description, so it was withdrawn: %w", err)
 		}
 	}
-	if err := s.pendingPortalBinding(appID, in.Identity); err != nil {
+	if err := s.pendingPortalBinding(s.DB, appID, in.Identity); err != nil {
 		s.withdrawPortalAgentMember(ctx, pm, appID)
 		return nil, err
 	}

@@ -383,12 +383,15 @@ func TestSetAppGovernanceState(t *testing.T) {
 	require.NoError(t, service.MarkPortalAgentRegistered(pending.ID, "registered", "portal"))
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: pending.ID, Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.org/bot",
 		ApprovalStatus: models.TokenBindingPending}).Error)
-	_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(pending.ID), IsActive: &active, Flags: map[string]string{"reviewed": "yes"}})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	for name, value := range map[string]string{"reviewed": "yes", services.TokenClientPendingApprovalFlag: ""} {
+		_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(pending.ID), IsActive: &active, Flags: map[string]string{name: value}})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
+	}
 	stored = models.App{}
 	require.NoError(t, db.First(&stored, pending.ID).Error)
 	assert.False(t, stored.IsActive)
 	assert.NotContains(t, stored.Metadata[services.AppGovernanceFlagsKey], "reviewed", "a refused call writes no flag")
+	assert.True(t, services.IsPortalAgentRegistered(&stored), "nor clears one")
 
 	tooMany := map[string]string{}
 	for i := 0; i <= maxAppGovernanceFlags; i++ {

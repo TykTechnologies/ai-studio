@@ -134,11 +134,12 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	}
 	var approved []uint
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockApp(tx, appID); err != nil {
+		stored, err := lockApp(tx, appID)
+		if err != nil {
 			return err
 		}
-		var err error
-		approved, err = approvePendingBindings(tx, app, userID)
+		app.Metadata = stored.Metadata // its flags as they are now
+		approved, err = approvePendingBindings(tx, stored, userID)
 		return err
 	}); err != nil {
 		return nil, err

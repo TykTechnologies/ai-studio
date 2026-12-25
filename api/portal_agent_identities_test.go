@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -97,6 +98,39 @@ func (f *myAgentsFixture) failOn(t *testing.T, table string, err error) (restore
 		}
 	}))
 	return func() { require.NoError(t, db.Callback().Update().Remove(name)) }
+}
+
+// Of the Apps with a binding or a key that is off, only those an approver
+// decides about are in the token approvals.
+func TestAppsInTokenApprovals(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	add := func(name, kind, status, reason string) {
+		app, err := f.a.service.CreateApp(name, "", f.alice.ID, nil, nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+			Updates(map[string]interface{}{"active": reason == "", "suspended_reason": reason}).Error)
+		if kind != "" {
+			require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: kind, IssuerID: 1, TenantID: "t",
+				ClientID: name, ApprovalStatus: status}).Error)
+		}
+	}
+	pending := models.TokenBindingPending
+	add("client", models.AppBindingTokenClient, pending, "")
+	add("spiffe", models.AppBindingSPIFFE, pending, "")
+	add("held key", "", "", models.CredentialSuspendedPendingApproval)
+	add("being approved", "", "", models.CredentialSuspendedApproving)
+
+	add("approved", models.AppBindingSPIFFE, models.TokenBindingApproved, "")
+	add("rejected", models.AppBindingTokenClient, models.TokenBindingRejected, "")
+	add("subject", models.AppBindingTokenSubject, pending, "")
+	add("suspended", "", "", models.CredentialSuspendedAgent)
+
+	names := []string{}
+	for name := range f.tokenApprovals(t) {
+		names = append(names, name)
+	}
+	assert.ElementsMatch(t, []string{"client", "spiffe", "held key", "being approved"}, names)
 }
 
 // administrator adds an administrator and returns its id.
@@ -214,6 +248,46 @@ func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	_, err = f.a.service.SetAppActive(third, true, admin)
 	require.NoError(t, err)
 	live(third)
+}
+
+// Activated by an approver while it is being registered, before its SPIFFE ID
+// is stored, an agent still awaits an administrator for the SPIFFE ID.
+func TestRegisterMyAgent_SPIFFEActivatedMeanwhile(t *testing.T) {
+	enterpriseBindings(t)
+	f := newMyAgentsFixture(t)
+	admin := f.administrator(t)
+	const id = "spiffe://example.org/early"
+	// The registration tells the edges that the App is off just before it
+	// stores the binding.
+	bus := eventbridge.NewBus()
+	f.a.service.SystemEvents = services.NewSystemEventEmitter(bus, "test")
+	var activated uint
+	bus.Subscribe(services.TopicAppUpdated, func(ev eventbridge.Event) {
+		if activated != 0 {
+			return
+		}
+		var app models.App
+		require.NoError(t, f.a.service.DB.Last(&app).Error)
+		require.False(t, app.IsActive)
+		require.Empty(t, f.bindingStatus(t, id), "not stored yet")
+		activated = app.ID
+		_, err := f.a.service.SetAppActive(app.ID, true, f.alice.ID)
+		require.NoError(t, err)
+	})
+	code, reg, raw := f.register(t, f.alice, spiffeAgent("Early", id, nil))
+	require.Equal(t, http.StatusCreated, code, raw)
+	require.Equal(t, reg.Data.ID, activated)
+	f.assertFlagged(t, true, activated)
+	assert.Equal(t, models.TokenBindingPending, f.bindingStatus(t, id))
+	assert.Equal(t, map[string]bool{"Early": true}, f.tokenApprovals(t))
+
+	_, err := f.a.service.ApproveTokenBinding(activated, f.alice.ID)
+	assert.ErrorIs(t, err, services.ErrSPIFFEApprovalNeedsAdmin)
+	_, err = f.a.service.ApproveTokenBinding(activated, admin)
+	require.NoError(t, err)
+	f.assertFlagged(t, false, activated)
+	assert.Equal(t, models.TokenBindingApproved, f.bindingStatus(t, id))
+	assert.Empty(t, f.tokenApprovals(t))
 }
 
 // Somebody who is no administrator may finish an approval an administrator
@@ -363,20 +437,18 @@ func TestRegisterMyAgent_MemberWithoutTokenClient(t *testing.T) {
 			f := newMyAgentsFixture(t)
 			spy := f.withPendingAgents()
 			f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
-			// The second write of the App's flags is the one that says so.
-			db, writes := f.a.service.DB, 0
+			db, failed := f.a.service.DB, 0
 			const cb = "test:fail-marker"
 			require.NoError(t, db.Callback().Update().Before("gorm:update").Register(cb, func(tx *gorm.DB) {
-				if tx.Statement.Table != "apps" {
-					return
-				}
-				if writes++; writes == 2 {
+				if app, ok := tx.Statement.Dest.(*models.App); ok && services.IsPortalAgentRegistered(app) {
+					failed++
 					_ = tx.AddError(errors.New("disk full"))
 				}
 			}))
 			code, _, raw := f.register(t, f.alice, tc.body(f))
 			require.NoError(t, db.Callback().Update().Remove(cb))
 			assert.Equal(t, http.StatusInternalServerError, code, raw)
+			assert.Equal(t, 1, failed, "the write that marks it complete")
 			require.Len(t, spy.rejected, 1, "the member is withdrawn")
 			f.assertFlagged(t, false, spy.rejected[0])
 			assert.Empty(t, f.bindingStatus(t, id), "the SPIFFE ID is free again")

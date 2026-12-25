@@ -98,13 +98,16 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 func (s *Service) SetAppActiveIn(ctx context.Context, id uint, active bool, userID uint) (app *models.App, err error) {
 	// Activating an App can switch its key on too (its approval): one wait.
 	err = s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) (err error) {
-		app, err = s.setAppActive(ctx, id, active, userID)
+		app, err = s.setAppActive(ctx, id, active, userID, nil)
 		return err
 	})
 	return app, err
 }
 
-func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint) (*models.App, error) {
+// setAppActive is SetAppActiveIn. write, if not nil, changes the App's
+// governance flags in the same transaction, after the approval was decided on
+// the stored ones; it is not called when the App is already as asked.
+func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint, write func(tx *gorm.DB, app *models.App) error) (*models.App, error) {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return nil, err
@@ -122,12 +125,26 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 	// administrator), the App stays inactive.
 	var approved []uint
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil || !active {
+		if err := tx.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
 			return err
 		}
-		var err error
-		approved, err = approvePendingBindings(tx, app, userID)
-		return err
+		// Its flags as they are now, with the row locked.
+		stored, err := lockApp(tx, id)
+		if err != nil {
+			return err
+		}
+		if active {
+			if approved, err = approvePendingBindings(tx, stored, userID); err != nil {
+				return err
+			}
+		}
+		if write != nil {
+			if err := write(tx, stored); err != nil {
+				return err
+			}
+		}
+		app.Metadata = stored.Metadata
+		return nil
 	}); err != nil {
 		return nil, err
 	}

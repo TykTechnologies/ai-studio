@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -147,44 +148,58 @@ func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[stri
 func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
 	flags = clearPortalAgentRegistered(flags)
 	diff := map[string]interface{}{}
-	if active != nil && *active {
-		// Before the flags are written: a refused activation changes
-		// nothing.
-		app, err := s.GetAppByID(appID)
-		if err != nil {
-			return nil, nil, err
+	write := func(tx *gorm.DB, app *models.App) error {
+		if len(flags) == 0 {
+			return nil
 		}
-		if err := s.CheckAppActivation(app, 0); err != nil {
-			return nil, nil, err
-		}
-	}
-	if len(flags) > 0 {
-		err := s.DB.Transaction(func(tx *gorm.DB) error {
-			app, err := lockApp(tx, appID)
-			if err != nil {
-				return err
+		for name, value := range flags {
+			if old := writeGovernanceFlag(app, name, value, reason, setBy); old != value {
+				diff["flag:"+name] = map[string]interface{}{"old": old, "new": value}
 			}
-			for name, value := range flags {
-				if old := writeGovernanceFlag(app, name, value, reason, setBy); old != value {
-					diff["flag:"+name] = map[string]interface{}{"old": old, "new": value}
-				}
-			}
-			return saveGovernanceFlags(tx, app)
-		})
-		if err != nil {
-			return nil, nil, err
 		}
+		return saveGovernanceFlags(tx, app)
 	}
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if active != nil && app.IsActive != *active {
-		diff["is_active"] = map[string]interface{}{"old": app.IsActive, "new": *active}
-		if app, err = s.SetAppActive(appID, *active, 0); err != nil {
+		// One transaction: a refused activation writes no flag either.
+		was, written := app.IsActive, false
+		err = s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
+			_, err := s.setAppActive(ctx, appID, *active, 0, func(tx *gorm.DB, app *models.App) error {
+				written = true
+				return write(tx, app)
+			})
+			return err
+		})
+		if err != nil {
 			return nil, nil, err
 		}
-	} else if len(diff) > 0 && s.SystemEvents != nil {
+		if written {
+			diff["is_active"] = map[string]interface{}{"old": was, "new": *active}
+			if app, err = s.GetAppByID(appID); err != nil {
+				return nil, nil, err
+			}
+			return app, diff, nil
+		}
+		// Somebody else set it meanwhile: only the flags are left.
+	}
+	if len(flags) > 0 {
+		if err := s.DB.Transaction(func(tx *gorm.DB) error {
+			app, err := lockApp(tx, appID)
+			if err != nil {
+				return err
+			}
+			return write(tx, app)
+		}); err != nil {
+			return nil, nil, err
+		}
+		if app, err = s.GetAppByID(appID); err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(diff) > 0 && s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(app, app.ID, 0)
 	}
 	return app, diff, nil
