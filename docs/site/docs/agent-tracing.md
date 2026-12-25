@@ -784,7 +784,41 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
   - captured content after the payload retention: the global value, or the App's **Keep captured content**.
 - **Sampling.** `AGENT_TRACING_STORE_SAMPLE_RATE` stores a share of sessions, decided per session. Unsampled sessions keep their summary row, with counts and cost, but no spans or content.
 - **Purge a session.** `DELETE /api/v1/agent-tracing/sessions/{id}` removes its spans, links, content and correlation keys, and the captures still waiting to be assembled for a declared session. An inferred session's waiting captures carry no session id, so they are not deleted: the call that completes the session may re-create it. A purge never races the assembler: calls it already read are not written back.
-- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes every session declared for that end user or with a call made on their behalf (`on_behalf_of`), and their captures still waiting to be assembled. This is the complete path for a data subject. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes the calls declared for that end user or made on their behalf (`on_behalf_of`), with everything captured for them, including captures still waiting to be assembled. See [Erasing one end user](#erasing-one-end-user) for sessions that several people share and for the limits. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+
+### Erasing one end user
+
+A session can have calls for more than one end user.
+
+- **A session that names the person and nobody else** is deleted whole.
+- **Calls that name nobody**, such as an agent's calls for itself, are deleted when they belong to one of the person's calls or are in the same turn. In any other session the rest of them stay, and can lose their content like other people's calls.
+- **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
+- **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, everybody's calls lose their captured content, their error messages and the reasons of their gateway events. Calls before it keep theirs. If older calls of the session have already expired, this goes for all its calls, as one of the expired ones can have been the person's. The session also loses its name.
+- **The same goes for sessions connected to it.** A session that continues it loses the content of all its calls. A session with a call that ran a tool for one of these calls or returned the result, declared one of them as its parent or is in the same client trace loses the content from that call on. This is followed from session to session, for example to a sub-agent's sub-agent. A call in the person's client trace that is still waiting to be assembled loses its content even if it started before the person's first call.
+- **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
+
+**The audit trail has two entries.** `started` is written before anything is deleted and lists the sessions found. `completed` has what was changed: the sessions, the deleted rows and the number of other people's calls that lost content. If an erasure stops part-way, the second entry says `incomplete`, or is missing when AI Studio itself stopped. In both cases run the erasure again, and check the sessions that `started` lists: after a partial erasure, one can be left that the second run can no longer find.
+
+**An erasure holds up the assembly of captured calls, not the calls themselves.** Agents keep working, and their calls are still captured. While the erasure plans, changes a session or finishes, new calls don't appear on **Agent Sessions**, and other purges wait. Assembly can go on between these steps. How long a step takes depends on how many calls the person has and how many spans the App has. In our tests on PostgreSQL no step took more than 10 seconds, with 20,000 calls in shared sessions, 40,000 more waiting to be assembled and up to 3 million other spans in the App. One case took longer: 16 seconds, with 40,000 waiting calls of as many users, all in the person's client trace, and 2,000 stored sessions of these users.
+
+**What an erasure doesn't cover:**
+
+- **Calls that arrive after it.** The erasure covers what AI Studio holds when it starts. Calls that a Microgateway still buffers come later, and so do new requests that repeat the conversation. If the person's agents keep calling, stop them first, or run the erasure again.
+- **A tool result returned while the erasure runs**, in another session, when the person's tool call it belongs to is already deleted.
+- **Another person's session that a waiting tool call of the person would have joined.** This is about tool calls without a session id that AI Studio assigns by the tool's name. Later calls there can keep their content.
+- **A session that doesn't name the person and has none of their calls stored**, because these have expired or because the session isn't sampled (`AGENT_TRACING_STORE_SAMPLE_RATE`). Other people's calls that repeat the person's text, in it or in a session connected to it, can keep it until they expire too.
+- **A conversation that goes on in a session with no connection to the first**, for example when a client sends the same history under a new session id.
+- **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool, as long as AI Studio still knows what that call asked for: while the call is waiting itself, or for as long as its entries in the correlation index are kept (`AGENT_TRACING_CORRELATION_KEY_TTL`, 24 hours by default).
+- **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
+- **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
+- **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
+
+**Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
+
+- If the session names the person, the whole session is deleted, including any calls by others, except calls made on behalf of somebody else (`on_behalf_of`).
+- If the session names somebody else, an erasure can't find the person's calls by `end_user`. It still finds calls made on their behalf (`on_behalf_of`). If you know the session, delete it by its id.
+
+These sessions expire with the normal retention: 30 days after their last activity by default (`AGENT_TRACING_METADATA_RETENTION_DAYS`), and their content after 7 days (`AGENT_TRACING_PAYLOAD_RETENTION_DAYS`).
 
 ### Privacy and erasure
 
