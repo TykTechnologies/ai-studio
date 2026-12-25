@@ -678,27 +678,35 @@ The next sync adds it on a full-mode connection, and so does a push. Until
 then the server's page says *Token validation: not set*.
 
 **The client's token stays at the gateway.** AI Studio adds the request header
-`Connection: Authorization` to the proxy, unless it uses
-[token exchange](#upstream-identity). Tyk then checks the token and leaves it
-out of the request to the MCP server. AI Studio sets the header when it
-registers or pushes a proxy. On a full-mode connection, a sync also sets it on
-the servers registered or submitted in AI Studio that lack it, up to 50 for
-each connection and sync; the others follow at the next sync. In the same
-write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth 2.1
-calls. It changes nothing else in the definition.
+`Connection: Authorization` to the proxy, unless it uses [token
+exchange](#upstream-identity). Tyk then checks the token and leaves it out of
+the request to the MCP server. AI Studio sets the header when it registers or
+pushes a proxy, and in the definition of a handoff package. On a full-mode
+connection, a sync also sets it on the servers registered or submitted in AI
+Studio that lack it, up to 50 for each connection and sync; the others follow
+at later syncs, and the run says how many are left. Servers that get their
+token validation from the same sync are not held back by this limit. In the
+same write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth
+2.1 calls. It changes nothing else in the definition.
 
 An upstream that relies on the client's token needs a credential of its own: a
 static header, or basic authentication in the definition's
 `upstream.authentication`. After a sync has set the header, administrators get
-a notification that names the servers. Check what their upstreams need.
+a notification that names up to 20 servers and counts the others; the audit
+trail records every one. Check what their upstreams need.
 
-On such a proxy, AI Studio refuses these header settings, for all calls or for
-a single tool, in the definition, the overrides and the connection's API
-template:
+On OAuth 2.1 proxies, AI Studio refuses these request header settings, for all
+calls or for a single operation, tool, resource or prompt, in the definition,
+the overrides and the connection's API template:
 
-- another `Connection` header, or its removal;
+- another `Connection` header, or its removal. With token exchange, any
+  `Connection` header;
 - an added `Authorization` header: Tyk would check it instead of the client's
-  token. Use another name, such as `X-API-Key`.
+  token. Use another name, such as `X-API-Key`;
+- the removal of the `Authorization` header: Tyk needs the token until its last
+  check;
+- a copy of the client's token in another header
+  (`$tyk_context.headers_Authorization`).
 
 If a proxy without token validation has such a setting, the sync changes
 nothing and its run says why.
@@ -714,10 +722,14 @@ if the proxy:
 
 Check what the upstream of these servers gets.
 
-To keep sending an upstream the client's token, replace the header on the Tyk
+To send the upstream the client's token as well, replace the header on the Tyk
 Dashboard with another `Connection` header, such as `Connection: keep-alive`.
-If you only take the header out, the next sync sets it again. A sync does not
-change proxies created on the Dashboard, unless a submission adopted them.
+AI Studio then refuses pushes of this server's definition as long as that
+header is there. Do this only for an upstream that may use the token in the
+user's name. [Token exchange](#upstream-identity) is the better choice: it
+gives the upstream a token of its own. If you only take the header out, the
+next sync sets it again. A sync does not change proxies created on the
+Dashboard, unless a submission adopted them.
 
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
@@ -822,7 +834,8 @@ secrets, introspection and token exchange client secrets, and a token endpoint
 URL that contains a credential). Header values are
 masked whatever the header is called, so a harmless one such as `X-Region`
 shows `***` too. The one exception is `Connection: Authorization`, which AI
-Studio itself adds to OAuth 2.1 proxies.
+Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID
+extractor's `source`, which says where Tyk finds the ID, are shown.
 
 The server page's editor works on that masked copy. When you push a
 definition:
