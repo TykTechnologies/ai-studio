@@ -16,14 +16,16 @@ import {
   Typography,
 } from "@mui/material";
 import MyAgentAccess, { NotStopped, SuspendAtProviderNotice } from "./MyAgentAccess";
-import { MyAgentStatusChip } from "./MyAgents";
+import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
   errorText,
   getMyAgent,
   lastSeenText,
   ownerText,
+  resumeMyAgent,
   spendText,
+  suspendMyAgent,
 } from "../../services/myAgentsService";
 
 // One of my agents (znqr.69): owner, project, type, assurance, status, spend
@@ -47,6 +49,8 @@ const MyAgentDetail = () => {
   const [body, setBody] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
+  const [changing, setChanging] = useState(false);
+  const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
     let live = true;
@@ -93,27 +97,82 @@ const MyAgentDetail = () => {
   const agent = body.data;
   const bindings = agent.bindings || [];
 
+  // Suspend or resume (znqr.70): the owner, or the project's Lead; not
+  // before an administrator has approved the agent. One that AI Studio cannot
+  // stop is suspended at its identity provider (SuspendAtProviderNotice).
+  const changeStatus = async (suspend) => {
+    setChanging(true);
+    setActionError(null);
+    try {
+      setBody(await (suspend ? suspendMyAgent(agent.id) : resumeMyAgent(agent.id)));
+    } catch (e) {
+      setActionError(errorText(e, suspend ? "Could not suspend the agent" : "Could not resume the agent"));
+    } finally {
+      setChanging(false);
+    }
+  };
+
   return (
     <Container maxWidth="lg" sx={{ py: 3 }}>
       {back}
       <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
         <Typography variant="h4">{agent.name}</Typography>
         <MyAgentStatusChip status={agent.agent_status} />
+        <AwaitingApprovalChip agent={agent} />
+        <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
+        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp" && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="warning"
+            disabled={changing}
+            onClick={() => changeStatus(true)}
+            data-testid="my-agent-suspend"
+          >
+            Suspend
+          </Button>
+        )}
+        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "suspended" && !agent.suspended_by_admin && (
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={changing}
+            onClick={() => changeStatus(false)}
+            data-testid="my-agent-resume"
+          >
+            Resume
+          </Button>
+        )}
       </Box>
+      {actionError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError(null)}>
+          {actionError}
+        </Alert>
+      )}
       {agent.description && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           {agent.description}
         </Typography>
       )}
-      {!agent.key_active && agent.agent_status === "active" && (
-        <>
+      {agent.suspended_by_admin && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          An administrator suspended this agent, so its calls are refused. Only an administrator can resume it.
+        </Alert>
+      )}
+      {agent.awaiting_approval ? (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-awaiting">
+          This agent awaits an administrator's approval, so AI Studio's gateways refuse its calls until it is approved.
+        </Alert>
+      ) : (
+        !agent.key_active &&
+        agent.agent_status === "active" && (
           <Alert severity="info" sx={{ mb: 2 }}>
             This agent's key is switched off, so AI Studio's gateways refuse its calls.
           </Alert>
-          <NotStopped agent={agent} action="key_off" />
-        </>
+        )
       )}
+      {!agent.key_active && agent.agent_status === "active" && <NotStopped agent={agent} action="key_off" />}
       <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">

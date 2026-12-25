@@ -130,7 +130,8 @@ func writeAgentError(c *gin.Context, err error) bool {
 	case errors.As(err, &ee):
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
-		errors.Is(err, models.ErrTokenClientRoute):
+		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
+		errors.Is(err, services.ErrAgentSuspended):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
@@ -195,7 +196,7 @@ type AgentStatusResponse struct {
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.
+// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"

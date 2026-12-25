@@ -404,7 +404,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 			return err
 		}
 
-		if err := app.Update(s.DB); err != nil {
+		if err := s.updateAppKeepingFlags(app); err != nil {
 			return err
 		}
 		if err := s.saveSubjectAssertion(app, o.agent); err != nil {
@@ -859,20 +859,11 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 
 // ActivateAppCredential activates the credential associated with an app.
 // A member App's key follows its membership: refused
-// (projects.ErrManagedByProject) outside the projects service.
-// Switched on by hand, the key is no longer off for the agent's
-// suspension, so an agent_suspended reason is cleared.
+// (projects.ErrManagedByProject) outside the projects service. The key of
+// an agent that is not active stays off (ErrAgentSuspended,
+// models.ErrAgentRevoked).
 func (s *Service) ActivateAppCredential(appID uint) error {
-	app, err := s.GetAppByID(appID)
-	if err != nil {
-		return err
-	}
-	if err := s.activateApp(app, false); err != nil {
-		return err
-	}
-	return s.DB.Model(&models.Credential{}).
-		Where("id = ? AND suspended_reason = ?", app.CredentialID, models.CredentialSuspendedAgent).
-		Update("suspended_reason", "").Error
+	return s.activateAppCredential(appID, false)
 }
 
 func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
@@ -880,35 +871,55 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	if err != nil {
 		return err
 	}
-	return s.activateApp(app, projectHost)
-}
-
-// activateApp switches a loaded App's key on. A revoked agent's key stays
-// off (models.ErrAgentRevoked): revoked is final.
-func (s *Service) activateApp(app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return errMemberAppKey
 	}
-	if err := s.refuseRevokedAgentKey(app.CredentialID); err != nil {
+	pinErr := s.requireAppProject(app)
+	err = s.changeAppKey(appID, func(_ *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
+		if key == nil {
+			return nil, errNoAppCredential
+		}
+		if err := refuseInactiveAgentKey(app); err != nil {
+			return nil, err
+		}
+		// Approving an unpinned ordinary App needs its pin first while
+		// require_project is on.
+		if pinErr != nil {
+			return nil, pinErr
+		}
+		return switchedByHand(key, true), nil
+	})
+	if err != nil {
 		return err
 	}
-	// Approving an unpinned ordinary App needs its pin first while
-	// require_project is on.
-	if err := s.requireAppProject(app); err != nil {
-		return err
-	}
+	defer s.syncAppMCPGrants(appID)
+	return s.appActivated(appID)
+}
 
-	if err := app.ActivateCredential(s.DB); err != nil {
+// switchedByHand is the state of a key switched on or off by hand: it is no
+// longer off for the agent's suspension, so resuming the agent does not
+// switch it back on. Any other reason stays.
+func switchedByHand(key *models.Credential, active bool) *appKeyState {
+	next := &appKeyState{active: active, reason: key.SuspendedReason}
+	if next.reason == models.CredentialSuspendedAgent {
+		next.reason = ""
+	}
+	return next
+}
+
+// appActivated follows switching an App's key on: afterAppKeyChange and the
+// App approved event.
+func (s *Service) appActivated(appID uint) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
 		return err
 	}
-	s.syncAppMCPGrants(app.ID)
-	s.appCredentialChanged(app)
-
-	// Emit app approved event (credential activated)
+	if err := s.afterAppKeyChange(app, false); err != nil {
+		return err
+	}
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppApproved(app, app.ID, 0)
 	}
-
 	return nil
 }
 
@@ -916,57 +927,24 @@ func (s *Service) activateApp(app *models.App, projectHost bool) error {
 // app. A member App's key follows its membership: refused
 // (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) DeactivateAppCredential(appID uint) error {
-	// Switched off by hand: reactivating a suspended agent must not switch
-	// it back on (SetAgentStatus resumes only an agent_suspended key).
-	if err := s.DB.Model(&models.Credential{}).
-		Where("id = (?) AND suspended_reason = ?", s.DB.Model(&models.App{}).Select("credential_id").Where("id = ?", appID), models.CredentialSuspendedAgent).
-		Update("suspended_reason", "").Error; err != nil {
-		return err
-	}
-	return s.deactivateAppCredential(appID, false)
-}
-
-func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
 	}
-	return s.deactivateApp(app, projectHost)
-}
-
-// deactivateApp switches a loaded App's key off.
-func (s *Service) deactivateApp(app *models.App, projectHost bool) error {
-	if app.ManagedByProject && !projectHost {
+	if app.ManagedByProject {
 		return errMemberAppKey
 	}
-
-	if err := app.DeactivateCredential(s.DB); err != nil {
+	err = s.changeAppKey(appID, func(_ *gorm.DB, _ *models.App, key *models.Credential) (*appKeyState, error) {
+		if key == nil {
+			return nil, errNoAppCredential
+		}
+		return switchedByHand(key, false), nil
+	})
+	if err != nil {
 		return err
 	}
-	s.syncAppMCPGrants(app.ID)
-	s.appCredentialChanged(app)
-	return s.revokeCredentialOAuthGrants(app.CredentialID)
-}
-
-// suspendAppCredential switches an App's key off for a reason
-// (Credential.SuspendedReason), which resumeAppCredential clears.
-func (s *Service) suspendAppCredential(app *models.App, reason string, projectHost bool) error {
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", reason).Error; err != nil {
-		return err
-	}
-	return s.deactivateApp(app, projectHost)
-}
-
-// resumeAppCredential switches an App's key back on and then clears its
-// suspension reason, so a refused activation keeps the reason and can be
-// retried.
-func (s *Service) resumeAppCredential(app *models.App, projectHost bool) error {
-	if err := s.activateApp(app, projectHost); err != nil {
-		return err
-	}
-	return s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", "").Error
+	defer s.syncAppMCPGrants(appID)
+	return s.afterAppKeyChange(app, true)
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today
@@ -983,7 +961,7 @@ func (s *Service) ResetAppBudget(appID uint) error {
 	now := time.Now()
 	app.BudgetStartDate = &now
 
-	if err := app.Update(s.DB); err != nil {
+	if err := s.updateAppKeepingFlags(app); err != nil {
 		return err
 	}
 

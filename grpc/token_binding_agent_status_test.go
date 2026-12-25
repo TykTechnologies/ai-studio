@@ -12,7 +12,7 @@ import (
 )
 
 // A suspended or revoked agent App's token client is marked off in the edges'
-// table (#1603 review), even when its key was switched back on by hand while the
+// table (#1603 review), even when its key is on while the
 // agent stays suspended; reactivating the agent serves it again.
 func TestLiveTokenBindingsFollowTheAgentStatus(t *testing.T) {
 	server, db := setupTestServer(t, nil)
@@ -40,8 +40,10 @@ func TestLiveTokenBindingsFollowTheAgentStatus(t *testing.T) {
 	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	assert.False(t, live(), "suspended")
-	require.NoError(t, svc.ActivateAppCredential(agent.ID))
-	assert.False(t, live(), "a key switched on by hand does not serve a suspended agent's token client")
+	require.ErrorIs(t, svc.ActivateAppCredential(agent.ID), services.ErrAgentSuspended)
+	// However the key came to be on:
+	require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", agent.CredentialID).UpdateColumn("active", true).Error)
+	assert.False(t, live(), "a key that is on does not serve a suspended agent's token client")
 	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, owner.ID)
 	require.NoError(t, err)
 	assert.True(t, live(), "reactivated")

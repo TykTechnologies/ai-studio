@@ -182,17 +182,56 @@ func TestLedgerRollupsRoundTrip_Postgres(t *testing.T) {
 		assert.Equal(t, insight.Details, gotInsight.Details)
 
 		run := models.WhatIfResult{Name: "r", CreatedBy: 1, Scope: models.WhatIfScope{SessionRollupIDs: []uint{session.ID}},
-			Levers:   []models.WhatIfLever{{ID: "compression", Level: contextledger.LevelPayload, Skipped: "no payloads"}},
-			Baseline: models.WhatIfTotals{Calls: 2}, Projected: models.WhatIfTotals{Calls: 2, FailedCalls: 1},
-			Prices: []models.ModelPrice{{ModelName: "m", CPT: 1.5}}}
+			Levers: []models.WhatIfLever{{ID: "compression", Level: contextledger.LevelPayload, Skipped: models.WhatIfNotAvailable},
+				{ID: "truncate", Projected: &models.WhatIfTotals{CostNanos: 3}}},
+			Baseline: models.WhatIfTotals{Calls: 2, LeftOut: []models.WhatIfLeftOut{{Calls: 1, Reason: models.WhatIfCurrency}}},
+			Prices:   []models.ModelPrice{{ModelName: "m", CPT: 1.5}}}
 		require.NoError(t, db.Create(&run).Error)
 		var gotRun models.WhatIfResult
 		require.NoError(t, db.Take(&gotRun, run.ID).Error)
 		run.CreatedAt, gotRun.CreatedAt = time.Time{}, time.Time{}
 		assert.Equal(t, run.Scope, gotRun.Scope)
 		assert.Equal(t, run.Levers, gotRun.Levers)
-		assert.Equal(t, run.Projected, gotRun.Projected)
+		assert.Equal(t, run.Baseline, gotRun.Baseline)
+		assert.Equal(t, models.WhatIfRunning, gotRun.Status)
 		assert.Equal(t, run.Prices[0].CPT, gotRun.Prices[0].CPT)
+	})
+}
+
+// whatIfResult87 is WhatIfResult as in schema 84 and later.
+type whatIfResult87 struct {
+	ID        uint           `gorm:"primaryKey"`
+	Name      string         `gorm:"type:varchar(255);not null"`
+	CreatedBy uint           `gorm:"not null;index"`
+	Shared    bool           `gorm:"not null"`
+	ProjectID *uint          `gorm:"index"`
+	Scope     map[string]any `gorm:"type:text;not null;serializer:json"`
+	Levers    []any          `gorm:"type:text;not null;serializer:json"`
+	Baseline  map[string]any `gorm:"type:text;not null;serializer:json"`
+	Projected map[string]any `gorm:"type:text;not null;serializer:json"`
+	Currency  string         `gorm:"type:varchar(8);not null;default:''"`
+	Prices    []any          `gorm:"type:text;not null;serializer:json"`
+	CreatedAt time.Time      `gorm:"index"`
+}
+
+func (whatIfResult87) TableName() string { return "whatif_results" }
+
+// No run could be stored while the column projected was there.
+func TestWhatIfResults_Upgrade_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.Migrator().DropTable("whatif_results"))
+		require.NoError(t, db.Migrator().CreateTable(&whatIfResult87{}))
+		empty := map[string]any{}
+		require.NoError(t, db.Create(&whatIfResult87{Name: "old", CreatedBy: 1, Scope: empty, Levers: []any{}, Baseline: empty, Projected: empty, Prices: []any{}}).Error)
+		for range 2 { // the second start changes nothing
+			require.NoError(t, models.InitModels(db))
+		}
+		assert.False(t, db.Migrator().HasColumn(&models.WhatIfResult{}, "projected"))
+		assert.True(t, db.Migrator().HasIndex(&models.WhatIfResult{}, "CreatedBy"))
+		require.NoError(t, db.Create(&models.WhatIfResult{Name: "new", CreatedBy: 1}).Error)
+		var names []string
+		require.NoError(t, db.Model(&models.WhatIfResult{}).Order("id").Pluck("name", &names).Error)
+		assert.Equal(t, []string{"old", "new"}, names)
 	})
 }
 

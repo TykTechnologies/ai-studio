@@ -104,6 +104,24 @@ describe("AppDetailView credential state", () => {
     expect(screen.queryByText("Pending approval")).not.toBeInTheDocument();
   });
 
+  // An agent's key is shown once, when it is registered; the API sends no
+  // secret for it afterwards (znqr.70).
+  it("says an agent's key was shown once instead of a secret", async () => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") {
+        const app = appFixture(true);
+        app.data.attributes.credential.secret = "";
+        return Promise.resolve(app);
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    expect(await screen.findByText("Shown once, when the agent was registered")).toBeInTheDocument();
+    expect(screen.queryByText("••••••••••••••••")).not.toBeInTheDocument();
+  });
+
   it("shows no pending notice once the credential is active", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1") return Promise.resolve(appFixture(true));

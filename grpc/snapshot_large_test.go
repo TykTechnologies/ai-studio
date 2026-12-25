@@ -17,7 +17,7 @@ import (
 // A snapshot of more Apps than a statement takes values (32,766 on SQLite,
 // 65,535 on Postgres) has all of them, each once and in order, with what
 // belongs to each.
-func TestSnapshotOfManyApps(t *testing.T) {
+func TestSnapshotOfManyApps_Postgres(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
 		testSnapshotOfManyApps(t, server, db, 32_800)

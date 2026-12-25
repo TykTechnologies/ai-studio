@@ -160,50 +160,171 @@ var errAgentMemberStatus = projects.ErrManagedByProject.WithMessage(
 // off. The token client is marked off in the edges' binding table with the
 // status (liveTokenBindings). An agent member's App is refused
 // (errAgentMemberStatus): the membership sets its status.
+//
+// This is the administrators' route: a suspension here holds the agent
+// (AgentAdminHoldFlag), even one its owner already suspended, until it is
+// reactivated here.
 func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
-	var stored models.App
-	if err := s.DB.Select("id", "managed_by_project").First(&stored, appID).Error; err != nil {
-		return nil, err
+	return s.setAgentStatus(appID, status, userID, true)
+}
+
+// SetOwnAgentStatus is SetAgentStatus for the agent's owner or its
+// project's Lead (the portal; the caller checks which): it never places or
+// clears an administrator's hold, and refuses to resume an agent under one
+// (ErrAgentAdminHold). They suspend and resume; only an administrator
+// revokes.
+func (s *Service) SetOwnAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	if status != models.AgentStatusSuspended && status != models.AgentStatusActive {
+		return nil, fmt.Errorf("%w: an agent's owner can suspend or resume it, not make it %q", models.ErrInvalidAppKind, status)
 	}
-	if stored.ManagedByProject {
-		return nil, errAgentMemberStatus
+	return s.setAgentStatus(appID, status, userID, false)
+}
+
+// AgentAdminHoldFlag is the governance flag of an agent an administrator
+// suspended: only an administrator resumes it. App edits cannot write
+// governance flags, and plugins are refused this one.
+const (
+	AgentAdminHoldFlag   = "agent_suspended_by_admin"
+	agentAdminHoldValue  = "true"
+	agentAdminHoldSetter = "admin"
+)
+
+// ErrAgentAdminHold refuses an owner's resume of an agent an administrator
+// suspended.
+var ErrAgentAdminHold = errors.New("an administrator suspended this agent, so only an administrator can resume it")
+
+// AgentUnderAdminHold reports whether an administrator suspended the agent.
+func AgentUnderAdminHold(app *models.App) bool {
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	_, held := flags[AgentAdminHoldFlag]
+	return held && app.AgentStatus == models.AgentStatusSuspended
+}
+
+// writeAgentStatus writes the status and the administrator's hold in tx, on
+// an App read with its row locked (lockApp), so an owner's resume and an
+// administrator's suspension are ordered: whichever is second sees the
+// first. It returns the status it replaced.
+func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) (previous string, err error) {
+	if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
+		return "", ErrAgentAdminHold
 	}
-	// The status goes first (fail closed: if the key switch fails, the
-	// token client is already refused).
-	previous, err := models.ChangeAgentStatus(s.DB, appID, status)
-	if err != nil {
-		return nil, err
+	if previous, err = models.ChangeAgentStatus(tx, app.ID, status); err != nil {
+		return "", err
 	}
-	s.auditAgentStatus(context.Background(), appID, previous, status, userID, false)
+	app.AgentStatus = status
+	// Only an administrator places or lifts a hold; revoking ends it,
+	// since a revoked agent is never resumed.
+	if !admin && status != models.AgentStatusRevoked {
+		return previous, nil
+	}
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
+		return previous, nil
+	}
+	hold := "" // reactivated or revoked: cleared
+	if status == models.AgentStatusSuspended {
+		hold = agentAdminHoldValue
+	}
+	writeGovernanceFlag(app, AgentAdminHoldFlag, hold, "Suspended by an administrator; only an administrator can resume it", agentAdminHoldSetter)
+	return previous, saveGovernanceFlags(tx, app)
+}
+
+// AgentStatusError is a status change that failed for a reason other than a
+// refusal. Outcome says where that left the agent; it is safe to show to
+// the agent's owner. The cause is wrapped.
+type AgentStatusError struct {
+	Outcome string
+	cause   error
+}
+
+func (e *AgentStatusError) Error() string { return e.Outcome + ": " + e.cause.Error() }
+
+func (e *AgentStatusError) Unwrap() error { return e.cause }
+
+// agentStatusFailure tells what a failed change to status left, from the
+// stored status: a commit whose answer was lost may still have been made.
+func (s *Service) agentStatusFailure(appID uint, status string, cause error) error {
+	var now models.App
+	if err := s.DB.Select("id", "agent_status").First(&now, appID).Error; err != nil {
+		return &AgentStatusError{"the change could not be confirmed; check the agent's status and try again", cause}
+	}
+	if now.AgentStatus == status {
+		return &AgentStatusError{fmt.Sprintf("the agent is %s, but not everything that follows from it was done; repeat the change to complete it", status), cause}
+	}
+	return &AgentStatusError{fmt.Sprintf("nothing was changed and the agent is still %s; try again", now.AgentStatus), cause}
+}
+
+// agentStatusRefused reports whether err refuses the change, rather than
+// being a failure to make it.
+func agentStatusRefused(err error) bool {
+	return errors.Is(err, ErrAgentAdminHold) || errors.Is(err, models.ErrAgentRevoked) ||
+		errors.Is(err, models.ErrInvalidAppKind) || errors.Is(err, projects.ErrProjectRequired) ||
+		errors.Is(err, gorm.ErrRecordNotFound)
+}
+
+// setAgentStatus stores the status, the hold and the key's switch and
+// reason together (changeAppKey). Everything outside the database (the Tyk
+// MCP integration, events) follows the commit, so nothing waits for it
+// with the App locked.
+func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin bool) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, err
 	}
-	cred := app.Credential
-	switched := false
+	if app.ManagedByProject {
+		return nil, errAgentMemberStatus
+	}
+	// Read before the transaction: it asks the projects service.
+	pinErr := s.requireAppProject(app)
+	resumed, keyOn, previous := false, false, ""
+	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
+		if previous, err = writeAgentStatus(tx, app, status, admin); err != nil {
+			return nil, err
+		}
+		switch {
+		case key == nil:
+		case status != models.AgentStatusActive && key.Active:
+			return &appKeyState{reason: models.CredentialSuspendedAgent}, nil
+		case status == models.AgentStatusActive && !key.Active && key.SuspendedReason == models.CredentialSuspendedAgent:
+			if pinErr != nil {
+				return nil, pinErr
+			}
+			resumed = true
+			return &appKeyState{active: true}, nil
+		case status == models.AgentStatusActive:
+			keyOn = key.Active
+		}
+		return nil, nil
+	})
+	if agentStatusRefused(err) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, s.agentStatusFailure(appID, status, err)
+	}
+	s.auditAgentStatus(context.Background(), appID, previous, status, userID, false)
+	defer s.syncAppMCPGrants(appID)
 	switch {
-	case app.CredentialID == 0 || cred.ID == 0:
-	case status != models.AgentStatusActive && cred.Active:
-		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
-			return nil, err
-		}
-		switched = true
-	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
-		if err := s.resumeAppCredential(app, false); err != nil {
-			return nil, err
-		}
-		switched = true
+	case resumed:
+		err = s.appActivated(appID)
+	case keyOn:
+		// Resuming again completes a resume that stopped after its commit.
+		err = s.afterAppKeyChange(app, false)
+	case status != models.AgentStatusActive:
+		// Also when the key was off already: suspending again completes a
+		// suspension that stopped after its commit.
+		err = s.afterAppKeyChange(app, true)
 	}
-	if switched {
-		// The event carries the key's new state.
-		if err := s.DB.First(&app.Credential, app.CredentialID).Error; err != nil {
-			return nil, err
-		}
+	// The status is stored even if ending the App's tokens failed: the
+	// event is sent either way, and it and the caller get the stored state.
+	stored, lerr := s.GetAppByID(appID)
+	if lerr == nil && s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(stored, appID, userID)
 	}
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
+	if err = errors.Join(err, lerr); err != nil {
+		return nil, s.agentStatusFailure(appID, status, err)
 	}
-	return app, nil
+	return stored, nil
 }
 
 // BindingEditionError refuses an Enterprise binding kind in the Community

@@ -138,6 +138,41 @@ func TestAgentStatusAudit_ThroughMembership(t *testing.T) {
 	assert.Empty(t, trail.take())
 }
 
+// An owner's change in the portal is recorded as theirs, and one that is
+// refused or rolled back not at all.
+func TestAgentStatusAudit_FromThePortal(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	boss := newTokenUser(t, svc, "admin@example.com")
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	trail.take()
+
+	_, err = svc.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	recs := trail.take()
+	require.Len(t, recs, 1)
+	assert.Equal(t, "Agent suspended", recs[0].Action)
+	assert.Equal(t, owner.ID, recs[0].UserID)
+
+	// The administrator's hold changes no status.
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, boss.ID)
+	require.NoError(t, err)
+	_, err = svc.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, owner.ID)
+	require.ErrorIs(t, err, services.ErrAgentAdminHold)
+	assert.Empty(t, trail.take())
+
+	require.NoError(t, svc.DB.Exec("CREATE TRIGGER no_key BEFORE UPDATE OF active ON credentials BEGIN SELECT RAISE(ABORT, 'injected'); END").Error)
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, boss.ID)
+	require.ErrorContains(t, err, "injected")
+	assert.Empty(t, trail.take(), "rolled back")
+	require.NoError(t, svc.DB.Exec("DROP TRIGGER no_key").Error)
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, boss.ID)
+	require.NoError(t, err)
+	assert.Len(t, trail.take(), 1)
+}
+
 // Two callers suspending an agent at once make one change and one record.
 func TestAgentStatusAudit_ConcurrentCallersRecordOnce(t *testing.T) {
 	svc, trail := identityAuditService(t)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -92,18 +93,37 @@ type myAgentsFixture struct {
 	secrets     []string
 	proxySeen   time.Time
 	mcpSeen     time.Time
+	// Run before every create and update, once set (onWrites).
+	beforeCreate, beforeUpdate atomic.Pointer[func(*gorm.DB)]
+}
+
+// onWrites adds the hooks before anything uses db: the audit writer uses it
+// in the background, and GORM's callbacks must not change then.
+func (f *myAgentsFixture) onWrites(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	run := func(hook *atomic.Pointer[func(*gorm.DB)]) func(*gorm.DB) {
+		return func(tx *gorm.DB) {
+			if h := hook.Load(); h != nil {
+				(*h)(tx)
+			}
+		}
+	}
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:before_create", run(&f.beforeCreate)))
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:before_update", run(&f.beforeUpdate)))
 }
 
 func newMyAgentsFixture(t *testing.T) *myAgentsFixture {
 	t.Helper()
 	db := apitest.SetupTestDB(t)
+	f := &myAgentsFixture{}
+	f.onWrites(t, db)
 	require.NoError(t, analytics.Migrate(db))
 	service := apitest.SetupTestService(db)
 	cfg := apitest.SetupTestAuthConfig(db, service)
 	cfg.TestMode = false
 	authService := apitest.SetupTestAuthService(db, service)
 	authService.Config.TestMode = false
-	f := &myAgentsFixture{a: NewAPI(service, true, authService, cfg, nil, emptyFile, nil)}
+	f.a = NewAPI(service, true, authService, cfg, nil, emptyFile, nil)
 
 	mkUser := func(email, name string) *models.User {
 		u := models.NewUser()

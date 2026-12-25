@@ -122,7 +122,8 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 }
 
 // AgentMemberProjects maps each of appIDs that is an agent member of a
-// project to those projects (any membership status).
+// project to those projects, for who manages it: an active membership or a
+// suspended one (its Lead resumes it), not one awaiting approval or removed.
 func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	out := map[uint][]uint{}
 	if len(appIDs) == 0 {
@@ -130,12 +131,72 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	}
 	var rows []ProjectMember
 	if err := db.Select("app_id", "project_id").
-		Where("kind = ? AND app_id IN ?", ProjectMemberKindAgent, appIDs).Find(&rows).Error; err != nil {
+		Where("kind = ? AND app_id IN ? AND status IN ?", ProjectMemberKindAgent, appIDs,
+			[]string{ProjectMemberActive, ProjectMemberSuspended}).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
 		if r.AppID != nil {
 			out[*r.AppID] = append(out[*r.AppID], r.ProjectID)
+		}
+	}
+	return out, nil
+}
+
+// AgentsAwaitingApproval reports which of the agents wait for an
+// administrator before they serve (the portal's "Awaiting admin approval",
+// znqr.70): a binding pending approval, or a key that was never switched
+// on (off, not for a suspension: an App key is created off until an
+// administrator approves it, and an agent member awaiting approval holds
+// its key off for it). A revoked agent awaits nothing. A key an
+// administrator switched off reads the same as one never switched on, as
+// the portal's Apps show it. Another approved identity makes no difference:
+// approving it switches the key on, and the gateways refuse an agent whose
+// key is off by every identity (appServed in grpc/token_bindings.go).
+func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	if len(apps) == 0 {
+		return out, nil
+	}
+	ids := make([]uint, 0, len(apps))
+	credIDs := make([]uint, 0, len(apps))
+	for _, a := range apps {
+		ids = append(ids, a.ID)
+		if a.CredentialID != 0 {
+			credIDs = append(credIDs, a.CredentialID)
+		}
+	}
+	var pending []uint
+	if err := db.Model(&AppTokenBinding{}).Where("app_id IN ? AND approval_status = ?", ids, TokenBindingPending).
+		Distinct().Pluck("app_id", &pending).Error; err != nil {
+		return nil, err
+	}
+	pendingSet := make(map[uint]bool, len(pending))
+	for _, id := range pending {
+		pendingSet[id] = true
+	}
+	var creds []Credential
+	if len(credIDs) > 0 {
+		if err := db.Select("id", "active", "suspended_reason").Where("id IN ?", credIDs).Find(&creds).Error; err != nil {
+			return nil, err
+		}
+	}
+	keyWaits := make(map[uint]bool, len(creds)) // off for no recorded reason, or until the agent is approved
+	for _, c := range creds {
+		if c.Active {
+			continue
+		}
+		switch c.SuspendedReason {
+		case "", CredentialSuspendedPendingApproval, CredentialSuspendedApproving:
+			keyWaits[c.ID] = true
+		}
+	}
+	for _, a := range apps {
+		if a.AgentStatus == AgentStatusRevoked {
+			continue
+		}
+		if pendingSet[a.ID] || keyWaits[a.CredentialID] {
+			out[a.ID] = true
 		}
 	}
 	return out, nil
