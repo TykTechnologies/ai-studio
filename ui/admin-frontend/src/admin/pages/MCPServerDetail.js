@@ -187,6 +187,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
     const doc = parsed();
     if (!doc) return;
     setBusy(true);
+    onError(null);
     try {
       const res = await apiClient.post(`/mcp-servers/${server.id}/push${dryRun ? "?dry_run=1" : ""}`, {
         definition: doc,
