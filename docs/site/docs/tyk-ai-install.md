@@ -21,7 +21,7 @@ Open the [releases page](https://github.com/TykTechnologies/ai-studio/releases) 
 
 The names are the same in every release.
 
-**On macOS, download with `curl` in a terminal, not with Safari.** With its default settings, Safari unpacks the `.tar.gz` file and leaves only a `.tar` file. The commands on this page then don't find the file, and you can't check it any more. Put your AI Studio version in the first line. On an Intel Mac, use `tyk-ai_darwin_amd64.tar.gz`:
+**On macOS, download with `curl` in a terminal, not with Safari.** With its default settings, Safari unpacks the `.tar.gz` file and leaves only a `.tar` file. The commands on this page then don't find the file, and you can't check it any more. In the first line, put your AI Studio version with a `v` in front, such as `v2.4.0`. On an Intel Mac, use `tyk-ai_darwin_amd64.tar.gz`:
 
 ```bash
 version=v2.4.0
@@ -186,9 +186,9 @@ On Windows, the path in step 3 is `C:\\Program Files\\tyk-ai\\tyk-ai-policy.exe`
 
 ## Warnings on macOS and Windows
 
-The macOS and Windows files are not signed yet, so the system may warn about them or block them. That happens mostly with files downloaded in a browser. Check the checksum first, and only then allow the file.
+The macOS and Windows files are not signed yet, so the system may warn about them or block them. That happens mostly with files downloaded in a browser. On macOS, a file downloaded with `curl` has no download mark and starts without a warning. Check the checksum first, and only then allow the file.
 
-- **macOS** says that it cannot check `tyk-ai` for malicious software. Choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security** and select **Open Anyway**. Or remove the download mark:
+- **macOS**, for a file downloaded in a browser, says that it cannot check `tyk-ai` for malicious software. Choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security** and select **Open Anyway**. Or remove the download mark:
 
   ```bash
   sudo xattr -d com.apple.quarantine /opt/tyk-ai/tyk-ai
@@ -231,7 +231,7 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
 - the commands on this page to check and install the file. The download commands were tried with a file of another release.
-- `tyk-ai login`, `tyk-ai setup` for Claude Code, and one request from Claude Code 2.1.358 with a token from `tyk-ai`
+- `tyk-ai login`, `tyk-ai setup` for Claude Code, and one request from Claude Code 2.1.358 with a token from `tyk-ai`. A script approved the sign-in, not a person in a browser.
 - the `xattr` command, after macOS had blocked a file downloaded with Safari
 
 **Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
@@ -250,7 +250,7 @@ The policies in this test only set the gateway and the token helper. Permissions
 - the ADMX template
 - OpenCode on Windows
 - the files for Linux on ARM and for Intel Macs, and the macOS files from a release
-- on macOS: **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
+- on macOS: `tyk-ai login --browser`, **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
 
 ## See also
 
