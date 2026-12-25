@@ -138,6 +138,24 @@ describe("AppDetailView credential state", () => {
     expect(screen.getByTestId("app-status")).toHaveTextContent("Active");
   });
 
+  it.each([
+    ["suspended", "Agent suspended", /until the agent is resumed/],
+    ["revoked", "Agent revoked", /which is final/],
+  ])("shows a %s agent as such, not as awaiting approval", async (agentStatus, label, hint) => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { agent_status: agentStatus }));
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    const notice = await screen.findByTestId("agent-stopped");
+    expect(notice).toHaveTextContent(hint);
+    expect(screen.getByRole("link", { name: "Open the agent" })).toHaveAttribute("href", "/portal/agents/1");
+    expect(screen.getByTestId("app-status")).toHaveTextContent(label);
+    expect(screen.queryByText("Awaiting approval")).not.toBeInTheDocument();
+  });
+
   it("reports a switched-off App as Disabled whatever its credential says", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1")

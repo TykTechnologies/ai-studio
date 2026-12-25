@@ -43509,6 +43509,10 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "agent_status": {
+                            "description": "AgentStatus (active, suspended, revoked) is set for an agent App only.",
+                            "type": "string"
+                        },
                         "budget_period": {
                             "type": "string"
                         },

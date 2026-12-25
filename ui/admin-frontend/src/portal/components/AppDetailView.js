@@ -41,7 +41,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { getConfig } from "../../config";
 import { DangerButton, SecondaryLinkButton } from "../../admin/styles/sharedStyles";
 import pubClient from "../../admin/utils/pubClient";
-import AppStatusChip, { getAppStatusFromApp } from "./AppStatusChip";
+import AppStatusChip, { getAppStatusFromApp, isStoppedAgent } from "./AppStatusChip";
 import { Line } from "react-chartjs-2";
 import DateRangePicker from "../../admin/components/common/DateRangePicker";
 import AppMCPUsage from "../../admin/components/mcp-analytics/AppMCPUsage";
@@ -754,7 +754,15 @@ const AppDetailView = () => {
             portal said "submitted for approval" once, on the previous screen,
             and then showed a secret you could copy with nothing indicating it
             was not yet live -- so the state was discovered as a 401. */}
-        {!app.attributes.credential.active && (
+        {isStoppedAgent(app.attributes) && (
+          <Alert severity="warning" sx={{ mb: 2 }} data-testid="agent-stopped">
+            {app.attributes.agent_status === "revoked"
+              ? "This agent is revoked, which is final. The key below stays off."
+              : "This agent is suspended. The key below stays off at least until the agent is resumed."}{" "}
+            <RouterLink to={`/portal/agents/${app.id}`}>Open the agent</RouterLink>
+          </Alert>
+        )}
+        {!app.attributes.credential.active && !isStoppedAgent(app.attributes) && (
           <Alert severity="info" sx={{ mb: 2 }}>
             <AlertTitle>Awaiting approval</AlertTitle>
             This credential is not active yet. An administrator has to approve
