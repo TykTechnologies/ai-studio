@@ -355,7 +355,7 @@ type portalAggregatorInput struct {
 
 // setUserAppMCPAggregator godoc
 // @Summary Turn the Tyk MCP aggregator of one of my apps on or off
-// @Description On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator capability).
+// @Description On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. A server whose proxy has to be changed first is left out, unless the caller may push that server. Needs Tyk 5.17 (the mcp_aggregator capability).
 // @Tags common
 // @Accept json
 // @Produce json
@@ -387,7 +387,7 @@ func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 		return
 	}
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
-	view, err := a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, app.ID, uint(connectionID), *in.Enabled)
+	view, err := a.setAppAggregator(c, actor, app.ID, uint(connectionID), *in.Enabled)
 	if err != nil {
 		portalMCPErrorResponse(c, err, "Failed to update the MCP aggregator")
 		return
@@ -397,6 +397,29 @@ func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, view)
+}
+
+// setAppAggregator saves an aggregator with the caller's own rights: owning
+// the App is not enough to change a server's proxy, which other Apps use too.
+// That takes the permission to push the server, in the server's Workspace.
+func (a *API) setAppAggregator(c *gin.Context, actor tykmcp.Actor, appID, connectionID uint, enabled bool) (*tykmcp.AppAggregatorView, error) {
+	svc, ok := a.tykMCPService().(tykmcp.AggregatorPreparer)
+	if !ok {
+		return a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, appID, connectionID, enabled)
+	}
+	// Not holdsIn: that allows a /common request without an authorization
+	// context, and CanIn then goes by the user.
+	mayChange := func(workspaceID uint) bool {
+		if workspaceID == 0 {
+			def, err := a.service.DefaultWorkspaceID()
+			if err != nil {
+				return false
+			}
+			workspaceID = def
+		}
+		return authz.CanIn(c, workspaceID, authz.Execute("mcp-servers"))
+	}
+	return svc.SetAppAggregatorAs(c.Request.Context(), actor, appID, connectionID, enabled, mayChange)
 }
 
 // portalCredentialOwned checks the credential belongs to the caller's App.

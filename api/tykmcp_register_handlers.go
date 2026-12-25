@@ -165,6 +165,67 @@ func (a *API) pushMCPServer(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"server": srv, "warnings": preview.Warnings, "endpoint_url": preview.EndpointURL})
 }
 
+// getMCPServerAggregatorPreparation godoc
+// @Summary Whether an MCP server has to be prepared for aggregators
+// @Description An App's Tyk MCP aggregator can only call a server whose proxy answers at its listen path. needed says that AI Studio can change the proxy; reason says why it cannot.
+// @Tags TykMCP
+// @Produce json
+// @Param id path int true "Server ID"
+// @Success 200 {object} tykmcp.AggregatorPreparation
+// @Failure 404 {object} models.ErrorResponse
+// @Router /mcp-servers/{id}/prepare-aggregator [get]
+func (a *API) getMCPServerAggregatorPreparation(c *gin.Context) {
+	id, ok := tykMCPIDParam(c, "id")
+	if !ok {
+		return
+	}
+	svc, ok := a.tykMCPService().(tykmcp.AggregatorPreparer)
+	if !ok {
+		tykMCPErrorResponse(c, tykmcp.ErrEnterpriseFeature, "")
+		return
+	}
+	needed, reason, err := svc.AggregatorPreparation(c.Request.Context(), id)
+	if err != nil {
+		tykMCPErrorResponse(c, err, "Failed to check the MCP server")
+		return
+	}
+	c.JSON(http.StatusOK, tykmcp.AggregatorPreparation{Needed: needed, Reason: reason})
+}
+
+// prepareMCPServerForAggregators godoc
+// @Summary Prepare an MCP server for aggregators
+// @Description Moves the server's MCP endpoint into its proxy's listen path and upstream URL in Tyk. Clients keep their URL; the listen path without /mcp answers 404 afterwards. This affects every App that uses the server and cannot be undone in AI Studio. The server then joins the aggregators that wait for it. Needs the permission to push the server.
+// @Tags TykMCP
+// @Produce json
+// @Param id path int true "Server ID"
+// @Success 200 {object} models.MCPServerResponse
+// @Failure 403 {object} models.ErrorResponse
+// @Failure 404 {object} models.ErrorResponse
+// @Failure 409 {object} models.ErrorResponse
+// @Failure 422 {object} models.ErrorResponse
+// @Router /mcp-servers/{id}/prepare-aggregator [post]
+func (a *API) prepareMCPServerForAggregators(c *gin.Context) {
+	actor, ok := a.requireTykMCPServerActor(c)
+	if !ok {
+		return
+	}
+	id, ok := tykMCPIDParam(c, "id")
+	if !ok {
+		return
+	}
+	svc, ok := a.tykMCPService().(tykmcp.AggregatorPreparer)
+	if !ok {
+		tykMCPErrorResponse(c, tykmcp.ErrEnterpriseFeature, "")
+		return
+	}
+	srv, err := svc.PrepareForAggregators(c.Request.Context(), actor, id)
+	if err != nil {
+		tykMCPErrorResponse(c, err, "Failed to prepare the MCP server for aggregators")
+		return
+	}
+	c.JSON(http.StatusOK, srv)
+}
+
 // listTykSourceAPIs godoc
 // @Summary Tyk OAS APIs that can back a REST-to-MCP proxy
 // @Tags TykMCP
