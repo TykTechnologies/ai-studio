@@ -206,4 +206,5 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
 - [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
+- [Context Ledger](./context-ledger.md) (Enterprise): what the context of a session was made of
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session

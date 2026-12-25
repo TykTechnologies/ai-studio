@@ -181,6 +181,7 @@ conventions, so they keep their own names:
 | `aistudio_agent_headers_invalid_total` | counter | `agent_type`, `header` (both from fixed lists) |
 | `aistudio_agent_types_not_listed_total` | counter | none; unknown agent types the full discovered list had no room for |
 | `aistudio_agent_type_calls_dropped_total` | counter | none; calls left out of the agent type catalog between two writes |
+| `aistudio_ledger_*`, `aistudio_partition*` | | the context ledger and its partitions; listed in [ContextLedger.md](ContextLedger.md#metrics) |
 | `aistudio_decision_questions_total` | counter | `vendor`, `model`, `outcome` (`answered`, `refused`) |
 | `aistudio_native_requests_total` | counter | `vendor`, `operation`, `status_code` |
 | `aistudio_native_request_duration_seconds` | histogram | `vendor`, `operation`, `status_code` |

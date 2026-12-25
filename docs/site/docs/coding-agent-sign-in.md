@@ -55,6 +55,8 @@ The tool opens AI Studio in the browser, or shows a code to enter there. The use
 
 The list has only active Apps with an active key. Users without one cannot finish the sign-in.
 
+**The link still works when the user is signed out.** AI Studio shows the login page first. After signing in, with a password or with SSO, the user is back on the approval page and doesn't have to open the link again. An SSO sign-in that takes longer than 30 minutes ends on the home page. Then open the link again.
+
 ## Claude Code
 
 **The host name must resolve to a private address on the developer's machine.** Claude Code refuses to sign in at a public address, and there is no workaround. These work:
@@ -89,7 +91,7 @@ Claude Code ignores these two settings in the user's file as soon as the machine
 
 Then run `/login` in Claude Code, accept the certificate, and [approve the sign-in](#approve-a-sign-in). When the server's certificate changes, Claude Code asks to sign in again.
 
-This was tested with Claude Code 2.1.355 on Linux. macOS and Windows have not been tested.
+This was tested with Claude Code 2.1.355 on Linux. On macOS 26, the sign-in at a private address was tested with 2.1.358. The two settings came from a configuration profile there, not from this file. Windows has not been tested.
 
 ### Avoid two providers for one model
 
@@ -124,6 +126,8 @@ device_authorization_url = 'https://<studio>/x/codex/oauth/device_authorization'
 Then **start `codex` and follow the sign-in it shows**. With this file, don't use `codex login`: it signs in to ChatGPT.
 
 If Codex also gets its settings from AI Studio (`[config_server]`), `codex login` does sign in to AI Studio. See [Set up Codex](./coding-agent-policies.md#set-up-codex).
+
+`codex login status` says `Not logged in` also after a successful sign-in to AI Studio, so don't use it as a check. This was seen with Codex 0.179.0.
 
 - **Choose a model that the App allows**, with `codex -m <model>` or `model` in Codex's settings. Codex's own default may not be one of them.
 - **Sign in once interactively before you use `codex exec`.** Set up for a code, it stops with `Gateway sign-in required` when there is no valid sign-in. Set up for the browser, it can open one and wait until somebody answers, so don't use that for unattended jobs.
@@ -165,9 +169,10 @@ Things to know:
 
 - **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
 - **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
+- **A locked keychain does not end the sign-in.** Unlock it and run the command again. On Linux, `tyk-ai` may say that you are not signed in; unlock the keyring before you sign in again. See [If the keychain is locked](./tyk-ai-install.md#if-the-keychain-is-locked).
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
-- **It has only been run on Linux.** It was tested with Claude Code and with Codex 0.179.0.
+- **It was tested** with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
 
 ## Gemini CLI and other tools
 
