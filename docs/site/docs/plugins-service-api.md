@@ -981,7 +981,7 @@ changed, err := studio.SetAppGovernanceState(ctx, appID, &inactive,
 ```
 
 - `isActive` nil leaves the App's state alone; flags-only calls are fine.
-- Flags are stored on the App under `metadata.governance_flags.<name>` as `{value, reason, set_by: "plugin:<id>", at}`, so admins see who raised them (the App details page lists them). Up to 16 flags per call; names up to 64 characters without whitespace, values up to 256. The key is reserved: App edits keep the stored flags whatever they send, creating an App drops a supplied `governance_flags`, and `PatchAppMetadata` refuses the key (`InvalidArgument`).
+- Flags are stored on the App under `metadata.governance_flags.<name>` as `{value, reason, set_by: "plugin:<id>", at}`, so admins see who raised them (the App details page lists them). Up to 16 flags per call; names up to 64 characters without whitespace, values up to 256. The key is reserved: App edits keep the stored flags whatever they send, creating an App drops a supplied `governance_flags`, and `PatchAppMetadata` refuses the key (`InvalidArgument`). The flag `agent_suspended_by_admin` records an administrator's suspension of an agent, so plugins cannot set or clear it (`InvalidArgument`).
 - Each change is written to the audit trail as `Plugin Update App Governance State` (method `RPC`, user `plugin: <name>`), with the reason. `ListAuditRecords(..., mutationsOnly=true)` includes these records.
 - Changing state emits `system.app.updated`. A plugin that subscribes to that topic receives its own changes too, so its handler must be idempotent.
 
