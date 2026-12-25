@@ -99,6 +99,22 @@ describe("MCPServerDetail aggregator preparation", () => {
     expect(screen.queryByTestId("prepare-aggregator")).not.toBeInTheDocument();
   });
 
+  it("shows nothing when the edition has no preparation", async () => {
+    mockGets(server(2), [{ needed: true }]);
+    const rest = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((path) =>
+      path.endsWith("/prepare-aggregator")
+        ? Promise.reject({ response: { status: 403, data: { errors: [{ title: "Enterprise Feature", detail: "enterprise only" }] } } })
+        : rest(path),
+    );
+    renderPage();
+    expect(await screen.findByTestId("push-definition")).toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenCalledWith("/mcp-servers/9/prepare-aggregator");
+    expect(screen.queryByTestId("aggregator-preparation")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("prepare-aggregator")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("page-error")).not.toBeInTheDocument();
+  });
+
   it("says why aggregators cannot use a server", async () => {
     mockGets(server(2), [{ needed: false, reason: "the proxy was not made in AI Studio" }]);
     renderPage();
