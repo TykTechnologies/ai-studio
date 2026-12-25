@@ -214,7 +214,7 @@ With a Model Router the user does not hold, the router picks only from the LLMs 
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
 
-**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). A person's own token, with which they [act as their user](./token-authentication.md#acting-as-the-user), is narrowed in the same way. App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 
