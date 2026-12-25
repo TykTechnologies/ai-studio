@@ -320,7 +320,8 @@ in their access policy.
 
 - If something new would give a server *more* than its own limit, AI Studio
   refuses a new key or a changed bundle with the reason, and does not add a new
-  server to the key.
+  server to the key. It does the same if a server *could* get more because its
+  limit cannot be worked out, for example for the two causes below.
 - If a server only gets a *stricter* limit, or a key in use can no longer give
   every server its own, the key keeps working and shows a lasting message that
   starts with "Limits:" under
@@ -1253,7 +1254,8 @@ npx mcp-remote http://localhost:8080/<listen-path>/mcp \
 
 - AI Studio's chat and agents do not consume Tyk-managed MCP servers yet;
   the integration covers discovery, access and registration.
-- One bundle per server; consumption tiers per server are a follow-on.
+- One bundle per server. Apps cannot choose between several plans of a server
+  yet.
 - The minimal policy creator writes plain access rights. Tyk's per-primitive
   policy fields for MCP are documented, but a Dashboard 5.14 rejects or drops
   them, so primitive-level rules are made on the Dashboard.
