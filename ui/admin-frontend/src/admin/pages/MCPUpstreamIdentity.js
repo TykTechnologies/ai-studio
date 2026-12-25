@@ -45,7 +45,7 @@ export const initialUpstream = {
 // audience, which token exchange needs: Tyk checks the exchanged token too.
 const UpstreamAudienceLimits = ({ audience }) => (
   <>
-    This server also accepts tokens issued for {audience ? <code>{audience}</code> : "the upstream's audience"}. A client that has one can call it without a token made for this server. Analytics do not name the calling agent.
+    This server also accepts tokens issued for {audience ? <code>{audience}</code> : "the upstream's audience"}. A client that has one can call it without a token made for this server. Analytics do not name the calling agent, and its calls are not booked to an App.
   </>
 );
 
@@ -373,7 +373,11 @@ export const UpstreamIdentitySummary = ({ identity, audiences = [] }) => {
       ))}
       {audiences.length > 0 &&
         (identity.providers || []).map((p, i) =>
-          p.audience && audiences.includes(p.audience) ? (
+          !p.audience && p.grant_type !== "jwt-bearer" ? (
+            <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-missing">
+              This provider names no audience. Tyk does not exchange the caller&apos;s token, except for a tool or path that names one. Set the provider&apos;s default audience or turn token exchange off.
+            </Alert>
+          ) : p.audience && audiences.includes(p.audience) ? (
             <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-accepted">
               <UpstreamAudienceLimits audience={p.audience} />
             </Alert>

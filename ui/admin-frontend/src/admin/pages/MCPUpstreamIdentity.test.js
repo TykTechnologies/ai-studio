@@ -151,7 +151,7 @@ describe("MCPUpstreamIdentity", () => {
     renderWithTheme(<Harness initial={exchangeForm({ accept_upstream_audience: false })} connection={tyk517} />);
     const box = screen.getByTestId("accept-audience-box");
     expect(box).toHaveTextContent("also accepts tokens issued for https://orders");
-    expect(box).toHaveTextContent("Analytics do not name the calling agent");
+    expect(box).toHaveTextContent("Analytics do not name the calling agent, and its calls are not booked to an App");
     expect(payload().upstream_identity.token_exchange.accept_upstream_audience).toBe(false);
     fireEvent.click(screen.getByTestId("accept-upstream-audience"));
     expect(payload().upstream_identity.token_exchange.accept_upstream_audience).toBe(true);
@@ -160,11 +160,16 @@ describe("MCPUpstreamIdentity", () => {
   it("tells on the server page whether the upstream's audience is accepted", () => {
     const identity = { mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "https://orders" }] };
     const { rerender } = renderWithTheme(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders", "https://orders"]} />);
-    expect(screen.getByTestId("audience-accepted")).toHaveTextContent("A client that has one can call it without a token made for this server. Analytics do not name the calling agent.");
+    expect(screen.getByTestId("audience-accepted")).toHaveTextContent("A client that has one can call it without a token made for this server. Analytics do not name the calling agent, and its calls are not booked to an App.");
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
     rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} />);
     expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Tyk refuses the calls");
     expect(screen.queryByTestId("audience-accepted")).not.toBeInTheDocument();
+    // Without an audience nothing is exchanged, and no call is refused.
+    const untargeted = { ...identity, providers: [{ ...identity.providers[0], audience: undefined }] };
+    rerender(<UpstreamIdentitySummary identity={untargeted} audiences={["https://gw/orders"]} />);
+    expect(screen.getByTestId("audience-missing")).toHaveTextContent("Tyk does not exchange the caller's token");
+    expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
     // A proxy that checks no audience at all is neither.
     rerender(<UpstreamIdentitySummary identity={identity} />);
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
