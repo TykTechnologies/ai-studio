@@ -226,14 +226,14 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 
 ### If the keychain is locked
 
-`tyk-ai` cannot read a sign-in from a locked keychain. The sign-in is still there, so you don't need `tyk-ai login`. Unlock the keychain and run the command or your prompt again.
+`tyk-ai` cannot read a sign-in from a locked keychain. The sign-in is still there. **Unlock the keychain first**, then run the command or your prompt again. You don't need a new sign-in.
 
-- **On macOS**, the system asks for the keychain's password. `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
-- **On Linux**, a locked keyring that cannot ask for its password, for example in a session without a desktop, makes `tyk-ai` say `not signed in to AI Studio`.
+- **On macOS**, the system asks for the keychain's password. When a tool asks `tyk-ai` for a token, `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
+- **On Linux**, a locked keyring that cannot ask for its password, for example in a session without a desktop, looks to `tyk-ai` like a missing sign-in. It says `not signed in to AI Studio` and prints the `tyk-ai login` command. **Don't run that command, or `tyk-ai setup`, while the keyring is locked.** They start a new sign-in, which is then kept in a file that programs you run can read.
 
 ## What was tested
 
-**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring.
+**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring, and so was `tyk-ai token` with that keyring locked.
 
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
