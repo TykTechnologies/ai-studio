@@ -95,6 +95,18 @@ it("lists the runs and asks for one over a period", async () => {
   expect(await screen.findByRole("heading", { name: "December" })).toBeInTheDocument();
 });
 
+it("changes the number of runs per page, from the first page on", async () => {
+  routes["/analytics/what-if"].meta.total_count = 60;
+  renderAt("/admin/what-if");
+  await screen.findByText("Ben's");
+  const asked = () => apiClient.get.mock.calls.filter(([url]) => url === "/analytics/what-if").at(-1)[1].params;
+  fireEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+  await waitFor(() => expect(asked()).toEqual({ page: 2, page_size: 25 }));
+  fireEvent.mouseDown(screen.getByText("25 per page"));
+  fireEvent.click(await screen.findByRole("option", { name: "50 per page" }));
+  await waitFor(() => expect(asked()).toEqual({ page: 1, page_size: 50 }));
+});
+
 it("asks for one over the sessions of the link, and shows a refusal", async () => {
   apiClient.post.mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ detail: "Your last run is not done." }] } } });
   renderAt("/admin/what-if?sessions=7,x,7,-1");

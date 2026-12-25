@@ -11,7 +11,6 @@ import { whatIfService } from "../services/whatIfService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
 
 const STATUS = { running: "Calculating", done: "Done", failed: "Failed" };
-const SIZE = 25;
 
 // What calls of coding agents would have cost with something changed (TAS-106):
 // a form for a new run, and the saved ones. ?sessions=1,2 chooses sessions.
@@ -24,6 +23,7 @@ const WhatIfRuns = () => {
     [params],
   );
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [list, setList] = useState({ data: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -34,7 +34,7 @@ const WhatIfRuns = () => {
     const mine = seq.current;
     setLoading(true);
     try {
-      const { data, meta, retentionDays } = await whatIfService.list({ page, page_size: SIZE });
+      const { data, meta, retentionDays } = await whatIfService.list({ page, page_size: pageSize });
       if (mine !== seq.current) return;
       setList({ data, total: meta.total_count || 0, retentionDays });
       setError("");
@@ -43,7 +43,7 @@ const WhatIfRuns = () => {
       setError(apiError(err, "Could not load the runs."));
     }
     setLoading(false);
-  }, [page]);
+  }, [page, pageSize]);
   useEffect(() => {
     if (!isEnterprise) return undefined;
     load();
@@ -100,7 +100,16 @@ const WhatIfRuns = () => {
                 loading={loading}
                 emptyMessage="No calculations yet"
                 onRowClick={(r) => navigate(`/admin/what-if/${r.id}`)}
-                pagination={{ page, pageSize: SIZE, totalPages: Math.ceil(list.total / SIZE), onPageChange: (_, p) => setPage(p) }}
+                pagination={{
+                  page,
+                  pageSize,
+                  totalPages: Math.ceil(list.total / pageSize),
+                  onPageChange: (_, p) => setPage(p),
+                  onPageSizeChange: (e) => {
+                    setPageSize(e.target.value);
+                    setPage(1);
+                  },
+                }}
               />
             </Section>
           </>
