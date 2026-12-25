@@ -1662,6 +1662,7 @@ const AppDetailView = () => {
               tools={appTools}
               mcpServers={app.attributes.mcp_servers || []}
               toolBaseUrl={toolDisplayUrl}
+              agentStopped={isStoppedAgent(app.attributes)}
             />
           </>
         )}

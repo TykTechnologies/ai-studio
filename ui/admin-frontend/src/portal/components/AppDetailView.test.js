@@ -156,6 +156,24 @@ describe("AppDetailView credential state", () => {
     expect(screen.queryByText("Awaiting approval")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["an App that waits for approval", undefined, true],
+    ["a suspended agent", "suspended", false],
+    ["a revoked agent", "revoked", false],
+  ])("the MCP section of %s", async (_, agentStatus, promisesApproval) => {
+    const tool = { id: "3", attributes: { name: "Weather", slug: "weather", mcp_access_enabled: true, mcp_endpoint_url: "https://studio.example.com/tools/weather/mcp" } };
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { agent_status: agentStatus, tool_ids: [3] }));
+      if (url === "/common/accessible-tools") return Promise.resolve({ data: [tool] });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    const tools = await screen.findByTestId("mcp-connect-tools");
+    expect(tools.textContent.includes("once the app is approved")).toBe(promisesApproval);
+  });
+
   it("reports a switched-off App as Disabled whatever its credential says", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1")
