@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestAgentApps_Bindings(t *testing.T) {
 	// enterprise checks; this one refuses it in either edition.
 	for _, ent := range []bool{false, true} {
 		EnterpriseBindingsAvailable = func() bool { return ent }
-		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, user.ID)
+		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, TenantID: "t", ClientID: "c"}, user.ID)
 		assert.ErrorIs(t, err, models.ErrInvalidBinding)
 		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
 	}
@@ -185,7 +186,6 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	// reactivating the agent leaves it off.
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
 	require.NoError(t, s.DeactivateAppCredential(agent.ID))
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
 	require.NoError(t, err)
@@ -204,8 +204,8 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 }
 
 // znqr.121: revoked is final for the key too (switching it on by hand is
-// refused); a suspended agent's key may be switched on by hand, which
-// clears its agent_suspended reason.
+// refused). A suspended agent's key is refused too, and comes back with
+// the agent.
 func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	s := setupEmbedderService(t)
 	user := &models.User{Email: "revoked-key@example.com", Name: "Owner"}
@@ -221,20 +221,24 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID), "a suspended agent's key may be switched on by hand")
-	assert.True(t, active())
+	assert.ErrorIs(t, s.ActivateAppCredential(agent.ID), ErrAgentSuspended)
+	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), ErrAgentSuspended)
 	var cred models.Credential
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	assert.Empty(t, cred.SuspendedReason, "switched on by hand, the key is no longer off for the suspension")
-
-	// The credential routes switch a suspended agent's key on too, and
-	// clear its reason.
-	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
-	require.NoError(t, err)
-	require.NoError(t, s.ActivateCredential(agent.CredentialID))
+	cred.Active = true
+	assert.ErrorIs(t, s.UpdateCredential(&cred), ErrAgentSuspended)
+	cred = models.Credential{}
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	assert.True(t, cred.Active)
-	assert.Empty(t, cred.SuspendedReason)
+	assert.False(t, cred.Active)
+	assert.Equal(t, models.CredentialSuspendedAgent, cred.SuspendedReason, "kept, so resuming switches the key on")
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	assert.True(t, active())
+
+	// An active agent's key that is off is switched on by hand.
+	require.NoError(t, s.DeactivateAppCredential(agent.ID))
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	assert.True(t, active())
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
 	require.NoError(t, err)
@@ -314,4 +318,132 @@ func TestAgentApps_UnownedOAuthClientNeedsAnAdmin(t *testing.T) {
 	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "owned", ClientName: "mine", UserID: &user.ID}).Error)
 	_, err = s.CreateAppBinding(agent.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "owned"}, user.ID)
 	require.NoError(t, err, "the client's owner binds their own client")
+}
+
+// adminHoldAgent is an agent App with its key on.
+func adminHoldAgent(t *testing.T) (*Service, *models.App) {
+	t.Helper()
+	s := setupEmbedderService(t)
+	user := &models.User{Email: t.Name() + "@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("held", "", user.ID, nil, nil, nil, nil, nil, map[string]interface{}{"team": "ops"}, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	return s, agent
+}
+
+// An App edit that read the App before an administrator suspended it keeps
+// the hold.
+func TestAgentAdminHold_StaleAppSaveKeepsIt(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	stale, err := s.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+
+	stale.Name = "renamed"
+	require.NoError(t, s.updateAppKeepingFlags(stale))
+	stored, err := s.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.Equal(t, "ops", stored.Metadata["team"])
+	assert.True(t, AgentUnderAdminHold(stored))
+	_, err = s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, 1)
+	assert.ErrorIs(t, err, ErrAgentAdminHold)
+
+	// The administrator's reactivate clears it and leaves the rest.
+	app, err := s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
+}
+
+// SetAppGovernanceState neither places nor clears a hold, and a call naming
+// it writes nothing else either.
+func TestAgentAdminHold_NotAGovernanceFlagToSet(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	inactive := false
+	set := func(value string) error {
+		_, _, err := s.SetAppGovernanceState(agent.ID, &inactive, map[string]string{AgentAdminHoldFlag: value, "other": "x"}, "r", "plugin:1")
+		return err
+	}
+	unchanged := func(held bool) {
+		t.Helper()
+		app, err := s.GetAppByID(agent.ID)
+		require.NoError(t, err)
+		assert.Equal(t, held, AgentUnderAdminHold(app))
+		assert.True(t, app.IsActive)
+		flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+		assert.NotContains(t, flags, "other")
+	}
+	require.ErrorIs(t, set("true"), ErrReservedGovernanceFlag)
+	unchanged(false)
+	_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	require.ErrorIs(t, set(""), ErrReservedGovernanceFlag)
+	unchanged(true)
+}
+
+// Placing, lifting and revoking a hold write the flag and the status, and
+// nothing else of the App; revoking leaves no hold behind.
+func TestAgentAdminHold_RevokeClearsItAndOnlyTheFlagIsWritten(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	require.NoError(t, s.DB.Model(&models.App{}).Where("id = ?", agent.ID).
+		UpdateColumns(map[string]interface{}{"external_id": "ext-1", "workspace_id": 7, "description": "kept"}).Error)
+	row := func() map[string]interface{} {
+		m := map[string]interface{}{}
+		require.NoError(t, s.DB.Table("apps").Where("id = ?", agent.ID).Take(&m).Error)
+		for _, changes := range []string{"metadata", "agent_status", "updated_at"} {
+			delete(m, changes)
+		}
+		return m
+	}
+	before := row()
+	require.Equal(t, "kept", before["description"])
+
+	app, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	require.True(t, AgentUnderAdminHold(app))
+	assert.Equal(t, before, row())
+
+	app, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, 0)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusRevoked, app.AgentStatus)
+	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
+	assert.Equal(t, before, row())
+}
+
+// An owner's resume and an administrator's suspension at the same moment,
+// whichever is first: the agent ends suspended and held, its key off.
+func TestAgentAdminHold_ConcurrentOwnerResume_Postgres(t *testing.T) {
+	s := setupIsolatedPostgresService(t)
+	user := &models.User{Email: "hold-race@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("raced", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	for round := 0; round < 25; round++ {
+		_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+		require.NoError(t, err)
+		errs := runConcurrently(t, 2, func(i int) error {
+			if i == 0 {
+				_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+				return err
+			}
+			_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+			if errors.Is(err, ErrAgentAdminHold) {
+				return nil
+			}
+			return err
+		})
+		for _, err := range errs {
+			require.NoError(t, err)
+		}
+		stored, err := s.GetAppByID(agent.ID)
+		require.NoError(t, err)
+		require.True(t, AgentUnderAdminHold(stored), "round %d", round)
+		require.False(t, stored.Credential.Active, "round %d: the key ends off", round)
+		stored, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+		require.NoError(t, err)
+		require.True(t, stored.Credential.Active, "round %d: reactivate restores the key", round)
+	}
 }

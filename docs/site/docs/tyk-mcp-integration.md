@@ -140,6 +140,17 @@ manage keys there.
 
 Tyk Gateway connections, and Dashboards without key hashing, need neither.
 
+AI Studio checks both settings when you probe a connection and during syncs:
+once a day while keys can be changed, otherwise once an hour. It needs an MCP
+proxy on the Dashboard for that. The check creates a key named
+`ai-studio-probe` that is switched off, tries to change it, and deletes it. If
+it cannot be deleted, it expires within the hour. While the Dashboard refuses
+to let AI Studio change keys, the connection page shows a warning that names
+the settings.
+
+An [agent](./agent-identity.md) gets a key on a Dashboard connection only if
+the check shows that AI Studio can switch the key off again.
+
 ### API template
 
 A connection can name a Dashboard **API template** (Assets → API templates;
@@ -267,8 +278,8 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
 - exactly one **access policy** whose access rights name the proxy
   (unpartitioned, or carrying the `acl` partition), and
 - any number of **consumption policies** carrying the `rate_limit` and/or
-  `quota` partitions. On Tyk 5.15.1 one MCP request was seen to count as 2
-  against a quota; on 5.17.0 it counts as 1.
+  `quota` partitions. On Tyk 5.15.1 a `tools/call` counts as 3 requests and a
+  `ping` as 2, for rate limits and quotas alike. On 5.17 each counts as 1.
 
 A key minted for an App carries the union of the bundles of every MCP
 server the App uses on that connection. Editing a pinned policy on the
@@ -296,6 +307,12 @@ key** on the App page, one per connection. Minting:
 3. returns the key **once**, with the endpoint of every server it reaches
    and an `mcp-remote` snippet, in a response sent with
    `Cache-Control: no-store`.
+
+An App has at most one live key per connection. Only during a rotation does the
+old key still exist next to the new one, until AI Studio revokes it. An agent is
+an App, so it has its own key, never its owner's. The alias is `app:<app id>` after the prefix in
+the connection's key defaults, and that is how the key appears in Tyk's
+analytics.
 
 The plaintext is never stored. AI Studio keeps the key hash (and, on a
 Dashboard that runs unhashed keys, the plaintext id encrypted at rest,
@@ -341,9 +358,66 @@ evaluates that on the spot and on every sync:
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
-Revoking deletes the key and verifies the deletion with a read. Where the
-Dashboard [does not allow that](#dashboard-settings-for-keys), the key is
-switched off instead.
+### Suspending, resuming and revoking
+
+A key follows its App. AI Studio changes the key at Tyk in the same request and
+reads it back to confirm the change.
+
+| In AI Studio | Key at Tyk |
+|---|---|
+| App deactivated, its credential switched off or deleted, its owner disabled or deleted, or the agent [suspended or revoked](./agent-identity.md#suspend-and-revoke) | Switched off. The same key comes back when the App can be used again. A revoked agent's key stays off. |
+| App deleted | Revoked. |
+| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **AI Portal → MCP credentials**, once the connection is active. |
+| Key revoked | Deleted. Where the Dashboard [does not allow that](#dashboard-settings-for-keys), switched off for good. |
+
+A resumed key gets the access it should have now, not what it had before. If
+no access policy is left, or the new one waits for approval, the key stays off
+and comes back by itself once it has access.
+
+**Switch a key on where it was switched off.** A key that AI Studio switched off
+and somebody switches on in the Tyk Dashboard is switched off again at the next
+sync (every 5 minutes by default). Resume the key, App or agent in AI Studio
+instead. A key that was only ever switched off in the Dashboard can be switched
+on there, as long as its App can be used.
+
+**If Tyk is slow or refuses.** When you take access away, the AI Studio keys and
+OAuth tokens of all the Apps concerned are off before AI Studio waits for Tyk.
+One change waits for up to 30 seconds in total, however many Apps it switches
+off: disabling or deleting a user, archiving a project, or a bulk action on
+Apps. What is not done by then, or is refused, is tried again at every sync:
+every 5 minutes by default, and after a failed sync in twice the connection's
+interval, at most 30 minutes. Until that succeeds the key may still work. This
+is how you see it:
+
+- **A key that should follow its App** but could not be switched off is still
+  shown as active, with the error.
+- **Suspended and revoked keys** that Tyk has not confirmed to be off show
+  **not yet switched off at Tyk** under MCP credentials. In the API,
+  `tyk_confirmed` is `false`, and `last_error` gives the reason if it is known.
+- **A refused revoke** is an error. The key keeps its status with
+  `revoke_mode` `requested`, cannot be resumed, and is revoked by the first
+  sync that can.
+- **A refused suspend of a single key** is an error too, but AI Studio does not
+  try it again: the key stays active. Correct the cause and suspend it again.
+- **A connection** cannot be disabled while one of its keys cannot be switched
+  off. Its other keys are suspended by then and stay so: resume them under MCP
+  credentials if you keep the connection active. A connection also cannot be
+  deleted while a revoked key is not confirmed to be off, unless you delete it
+  with force. AI Studio then no longer looks at that key.
+- **App owners** see in the portal that a key may still work. Hosts, addresses
+  and paths are shown to administrators only.
+
+**Keys AI Studio leaves alone.** AI Studio changes or deletes a key only if its
+metadata still has the `studio_credential_id` it wrote. Without it, the
+credential shows an error, and you have to delete the key in Tyk.
+
+**Keys AI Studio can no longer read.** Where Tyk does not hash keys, the stored
+key id cannot be decrypted after `TYK_AI_SECRET_KEY` was changed. Delete the
+key in Tyk, choose **Revoke** and confirm that you have deleted it. AI
+Studio then closes the credential without asking Tyk and records that in the
+audit trail. In the API, send `{"key_deleted_in_tyk": true}` to
+`POST /api/v1/mcp-credentials/{id}/revoke`; for any other key this is refused
+with 409.
 
 ### Servers without keys
 
@@ -374,10 +448,11 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
   only. The tools of a remote server that does not support that version are
   missing.
-- **Servers behind `/mcp`:** an aggregator calls a server at its upstream URL
-  without a path of its own. AI Studio removes a trailing `/mcp` from a remote
-  server's upstream URL when you register it, so the tools of such a server
-  are missing unless it also answers without `/mcp`. Call it directly.
+- **The server's address:** a remote server you register in AI Studio must
+  answer at an address that ends in `/mcp`. If you register
+  `https://host/base`, that is `https://host/base/mcp`. The tools of a server
+  that answers only at `https://host/base` don't work in an aggregator.
+  See [How AI Studio changes a server's proxy](#how-ai-studio-changes-a-server-s-proxy).
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
   On a Dashboard connection a consumption policy limits the whole key in Tyk,
@@ -457,6 +532,48 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **`per_api` policies:** the aggregator cannot be used with a server that has
   a `per_api` policy pinned.
 - **Turning it off**, or deleting the App, removes the aggregator from Tyk.
+
+### How AI Studio changes a server's proxy
+
+Tyk's aggregator calls a server at its listen path. When a remote server joins
+its first aggregator, AI Studio therefore moves `/mcp` from the proxy's
+endpoint into its listen path and upstream URL in Tyk. This applies to servers
+you registered in AI Studio and to servers linked to a submission.
+
+- **Clients:** the URL that AI Studio shows stays the same, and so do the
+  server's tools, limits and credentials. Calls to the listen path without
+  `/mcp` get a 404 from then on.
+- **It stays:** the change applies to all Apps that use the server. AI Studio
+  does not undo it when the server leaves the aggregator or the aggregator is
+  turned off. The audit log has it as **Change MCP proxy for an aggregator**.
+- **The first save can take longer:** AI Studio changes the proxies one after
+  the other, which can take a second or more per server on a Tyk Gateway
+  connection. After 20 seconds the save goes on without the servers that are
+  not done, and the next sync adds them.
+- **If the change cannot be made now:** Tyk refuses it, the proxy was edited in
+  Tyk since the last sync, the proxy or the policies cannot be read, or a sync
+  is running. The server is left out with the reason, and AI Studio tries again
+  at the next sync.
+
+AI Studio does not change a proxy, and leaves the server out, if:
+
+- the proxy was made in Tyk and is not linked to a submission;
+- it has more endpoints than `/mcp`, or `/mcp` takes no POST;
+- another MCP server has the listen path it would get;
+- it has a setting that can change where calls go, such as load balancing,
+  service discovery, a URL rewrite or a rule for the `/mcp` endpoint;
+- a policy on the Tyk Dashboard has rules for single paths of the server.
+
+Direct calls to such a server work as before.
+
+::: warning Keys made outside AI Studio
+AI Studio checks the policies for path rules, but not the keys. If a key that
+was made outside AI Studio has a rule of its own for the path `/mcp` on the
+server, the rule no longer matches after the change. Check such keys before the
+server joins an aggregator.
+:::
+
+### Identity and API
 
 ::: warning The caller's identity stops at the aggregator
 This is a Tyk limitation. The aggregator does not pass the caller's
@@ -962,6 +1079,10 @@ the `read` action on `analytics`.
   rights, so tools blocked by key access do not appear. Gateway 5.16 records
   them, as errors. Calls refused for a missing or bad key are recorded,
   without an App.
+- Calls that an App's [aggregator](#one-endpoint-for-an-app-s-servers) itself
+  refuses, such as a call to a tool it does not offer, are not in the
+  statistics. The aggregator's own records, also those of calls that succeed,
+  are counted as calls to an unknown API.
 - REST-to-MCP proxies report no upstream latency; use the total.
 - Calls that arrive after their server was deleted are counted as unknown
   APIs and dropped.

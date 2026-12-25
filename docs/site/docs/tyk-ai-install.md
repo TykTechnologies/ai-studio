@@ -220,21 +220,54 @@ tyk-ai login --agent claude-code --studio https://studio.example.com
 
 For Codex use `--agent codex`, and for OpenCode `--agent opencode`.
 
-**On Windows, the sign-in is kept in Credential Manager** if you logged on with a password. In an SSH session that you opened with a key, `tyk-ai` keeps it in a file in your user profile instead. A sign-in in Credential Manager cannot be read in such a session, so run `tyk-ai login` again there.
+**On Windows, the sign-in is kept in Credential Manager** if you logged on with a password. An SSH session that you opened with a key cannot use Credential Manager. Run `tyk-ai login --agent claude-code --studio https://studio.example.com --in-file` there, which keeps the sign-in in a file in your user profile.
 
 Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-token-helper-instead), if your administrator has not done that yet.
 
+### If the keychain is locked
+
+`tyk-ai` cannot read a sign-in from a locked keychain. The sign-in is still there: unlock the keychain, then run the command or your prompt again.
+
+- **On macOS**, the system asks for the keychain's password. When a tool asks `tyk-ai` for a token, `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
+- **On Linux**, `tyk-ai` says `the keyring is locked`. Unlock the keyring by signing in on the desktop of that machine.
+
+**If the keychain cannot keep a new sign-in, `tyk-ai login` stops**, whatever the reason. It ends the new sign-in in AI Studio, gives the reason, and prints the command with `--in-file`. `tyk-ai setup` does the same when it signs you in. It has no `--in-file` of its own: run the printed command, then `tyk-ai setup` again. If the keychain does not answer, that takes about a minute. Besides a keychain that you cannot unlock, you need `--in-file` in these cases:
+
+- on Windows, an SSH session that you opened with a key
+- on Linux, a server that has `secret-tool` but no keyring service running
+
+Only on a machine without a keychain program does `tyk-ai login` use a file by itself, with a warning.
+
+**If the keychain cannot save a renewed token**, the sign-in moves to a file, with a warning, and stays there until the next `tyk-ai login`.
+
+**If you cannot unlock or use the keychain**, for example because you only use the machine over SSH, keep the sign-in in a file:
+
+```bash
+tyk-ai login --agent claude-code --studio https://studio.example.com --in-file
+```
+
+- Programs that you run can read this file. Other users of the machine cannot, apart from its administrators.
+- `tyk-ai` remembers the choice for this sign-in. Its other commands need no extra option. To go back to the keychain, unlock it and run `tyk-ai login` without `--in-file`.
+- **An older sign-in in the locked keychain stays valid in AI Studio** until it expires. `tyk-ai` cannot read it, so it cannot end it, and prints a warning. A later `tyk-ai logout` ends only the new sign-in. To end the old one, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
+
+**If `tyk-ai` cannot read the keychain at all**, for example because `secret-tool` was removed from a Linux machine, `tyk-ai logout` says `not signed out` and changes nothing. Install `secret-tool` again and run `tyk-ai logout`. If you cannot, `tyk-ai login` and then `tyk-ai logout` make `tyk-ai` forget the old sign-in, but its tokens stay in the keychain and stay valid in AI Studio. To end it there, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
+
 ## What was tested
 
-**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0.
+**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring, and so were `tyk-ai login`, `token`, `setup`, `logout` and `login --in-file` with that keyring locked, and `tyk-ai login` with no keyring service running. That was in a container, with a test server in place of AI Studio.
 
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
 - the commands on this page to check and install the file. The download commands were tried with a file of another release.
-- `tyk-ai login`, `tyk-ai setup` for Claude Code, and one request from Claude Code 2.1.358 with a token from `tyk-ai`. A script approved the sign-in, not a person in a browser.
+- `tyk-ai login`, `tyk-ai setup` for Claude Code, and Claude Code 2.1.358 with tokens from `tyk-ai`, against a real AI Studio and Microgateway: sign-in with a code and with `--browser` in Safari, renewal of the token, a session that stayed open while tokens expired, and `tyk-ai logout`. A test server stood in for the AI vendor.
+- the message for a locked keychain, after which the same sign-in still worked
 - the `xattr` command, after macOS had blocked a file downloaded with Safari
 
-**Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
+**Windows:** Windows Server 2025 on an Intel or AMD machine, with a `tyk-ai` that was built for the test.
+
+With Claude Code 2.1.358, a real AI Studio and a real Microgateway, and a test server in place of the AI vendor, these worked: sign-in with a code and with `--browser` in Edge, `tyk-ai setup`, renewal of the token, a session that stayed open while tokens expired, and `tyk-ai logout`.
+
+With Claude Code 2.1.355 and Codex 0.179.0, and a test server in place of AI Studio and the gateway, these worked:
 
 - the installation with the commands on this page, except that a script changed the machine's `PATH`, not the settings window
 - `tyk-ai setup` for Claude Code and for Codex, and one request from each with a token from `tyk-ai`
@@ -245,12 +278,17 @@ The policies in this test only set the gateway and the token helper. Permissions
 
 **Not tested yet:**
 
-- Windows 11, Windows on ARM and WSL
-- on a Windows desktop: the settings window for the `PATH`, the warning about unsigned files, and `tyk-ai login --browser`
+- Windows 10 and 11, Windows on ARM, WSL, and a machine in a Windows domain
+- on Windows: the settings window for the `PATH`, the warning about unsigned files, and `--in-file`
+- on Linux: another keyring than GNOME Keyring, such as KWallet, and `--in-file` in a real SSH session
+- `tyk-ai setup` with a keychain that cannot keep the sign-in
 - the ADMX template
 - OpenCode on Windows
-- the files for Linux on ARM and for Intel Macs, and the macOS files from a release
-- on macOS: `tyk-ai login --browser`, **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
+- the files for Linux on ARM and for Intel Macs, and the macOS and Windows files from a release
+- macOS versions before 26
+- `tyk-ai` with an AI Studio that has a certificate from a public authority. The tests on macOS and Windows used a certificate authority made for the test.
+- on macOS: unlocking the keychain by hand, or typing its password while `tyk-ai` waits
+- on macOS: **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
 
 ## See also
 

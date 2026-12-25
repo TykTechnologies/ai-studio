@@ -630,7 +630,6 @@ TABLE token_user_links
   column `default_project_id` integer NOT NULL DEFAULT 0
   column `has_member_app` numeric NOT NULL DEFAULT false
   column `entitlements` text NOT NULL DEFAULT ""
-  column `entitlements_set` numeric NOT NULL DEFAULT false
   column `groups` text NOT NULL DEFAULT ""
   column `disabled` numeric NOT NULL DEFAULT false
   constraint PRIMARY KEY (`issuer_id`,`subject`)

@@ -79,7 +79,7 @@ const AgentDashboard = () => {
               Hi {user.name}, welcome!
             </Typography>
             <Typography variant="bodyLargeDefault" color="text.defaultSubdued" sx={{ mt: 1 }}>
-              Start a conversation with an AI agent
+              Start a conversation with a managed agent
             </Typography>
           </Box>
         )}

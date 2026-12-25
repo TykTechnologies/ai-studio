@@ -25,6 +25,9 @@ import (
 const (
 	AgentSuspendInStudio = "studio"
 	AgentSuspendInIdP    = "idp"
+	// AgentSuspendInUnknown: what the agent reaches could not be read, so
+	// nobody can tell whether a suspension in Studio would stop it.
+	AgentSuspendInUnknown = "unknown"
 )
 
 // Kinds of AgentModelRoute.
@@ -41,9 +44,11 @@ type AgentModelRoute struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 	// Models are the model names the route lists: an LLM's allowed models
-	// (patterns included) and its default if they allow it, or what a router
-	// advertises.
+	// (patterns included), or what a router advertises.
 	Models []string `json:"models"`
+	// DefaultModel is an LLM's default model, when its allowed models let
+	// the gateways accept it.
+	DefaultModel string `json:"default_model,omitempty"`
 	// AnyModel is true for an LLM without a list of allowed models.
 	AnyModel bool `json:"any_model"`
 }
@@ -87,12 +92,16 @@ type AgentAccess struct {
 // AgentAccessOf returns what the App can reach.
 func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	var app models.App
-	if err := db.Preload("LLMs").Preload("ModelRouters.Pools.Vendors.Mappings").Preload("SemanticRouters").
+	if err := db.Preload("LLMs").Preload("ModelRouters.Pools.Vendors.Mappings").Preload("SemanticRouters.Embedder.LLM").
 		Preload("Tools").Preload("Datasources").Preload("MCPServers").First(&app, appID).Error; err != nil {
 		return nil, err
 	}
+	// Only the types an App's credential gives access to: the gateways are
+	// sent no others.
 	var pluginResources int64
-	if err := db.Model(&models.AppPluginResource{}).Where("app_id = ?", appID).Count(&pluginResources).Error; err != nil {
+	if err := db.Model(&models.AppPluginResource{}).Where("app_id = ? AND plugin_resource_type_id IN (?)", appID,
+		db.Model(&models.PluginResourceType{}).Select("id").Where("access_granted_via_app = ?", true)).
+		Count(&pluginResources).Error; err != nil {
 		return nil, err
 	}
 	// A gateway in some namespace holds both the App and the object, by the
@@ -105,12 +114,12 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 		if !served(l.Active, l.Namespace) {
 			continue
 		}
-		names := slices.Clone(l.AllowedModels)
+		route := AgentModelRoute{Kind: AgentRouteLLM, ID: l.ID, Name: l.Name, Slug: models.LLMRouteSlug(l.Name),
+			Models: distinct(l.AllowedModels), AnyModel: len(l.AllowedModels) == 0}
 		if modelmatch.Allowed(l.AllowedModels, l.DefaultModel) { // the gateways refuse it otherwise
-			names = append(names, l.DefaultModel)
+			route.DefaultModel = strings.TrimSpace(l.DefaultModel)
 		}
-		out.Models = append(out.Models, AgentModelRoute{Kind: AgentRouteLLM, ID: l.ID, Name: l.Name, Slug: models.LLMRouteSlug(l.Name),
-			Models: distinct(names), AnyModel: len(l.AllowedModels) == 0})
+		out.Models = append(out.Models, route)
 	}
 	for i := range app.ModelRouters {
 		if r := &app.ModelRouters[i]; served(r.Active, r.Namespace) {
@@ -118,7 +127,7 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 		}
 	}
 	for i := range app.SemanticRouters {
-		if r := &app.SemanticRouters[i]; served(r.Active, r.Namespace) {
+		if r := &app.SemanticRouters[i]; served(r.Active, r.Namespace) && embedderServes(r) {
 			names := sr.ModelsFor(r.Slug, r.Config())
 			for j := range names {
 				names[j] = strings.TrimPrefix(names[j], r.Slug+"/")
@@ -142,31 +151,44 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	// MCP servers are served by Tyk Gateways, which have no Studio
 	// namespace: one that is not live there is not reached. Taking one out
 	// of the catalogue (IsActive) does not change the keys that reach it.
+	studioStops := false // a suspension stops the agent at one of them
 	for i := range app.MCPServers {
 		m := &app.MCPServers[i]
 		if m.DashboardState != models.MCPDashboardActive {
 			continue
 		}
-		out.MCPServers = append(out.MCPServers, AgentMCPServer{ID: m.ID, Name: m.Name, Slug: m.Slug, Governance: models.MCPGovernanceMode(m)})
+		governance := models.MCPGovernanceMode(m)
+		out.MCPServers = append(out.MCPServers, AgentMCPServer{ID: m.ID, Name: m.Name, Slug: m.Slug, Governance: governance})
+		// One that takes an identity provider's tokens as well as keys
+		// Studio issues (Brokerable) counts: a suspension switches the
+		// agent's key off.
+		studioStops = studioStops || m.Brokerable || governance.Mode != models.MCPGovernanceIdP
 	}
 	slices.SortFunc(out.Models, func(a, b AgentModelRoute) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.Tools, func(a, b AgentTool) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.Datasources, func(a, b AgentDatasource) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.MCPServers, func(a, b AgentMCPServer) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 
-	// Everything the App holds counts for studio, served at the moment or
-	// not: a suspension also keeps it off what comes back. For idp the agent
-	// has to reach a server now, whose provider the list names. A server that takes an
-	// identity provider's tokens as well as keys Studio issues (Brokerable)
-	// counts too: a suspension switches the agent's key off.
+	// Only what is served now counts, as everywhere above: anything but an
+	// MCP server is stopped in Studio, and so is a server Studio issues keys
+	// for.
 	out.SuspendIn = AgentSuspendInStudio
-	held := len(app.LLMs) + len(app.ModelRouters) + len(app.SemanticRouters) + len(app.Tools) + len(app.Datasources) + int(pluginResources)
-	if held == 0 && len(out.MCPServers) > 0 && !slices.ContainsFunc(app.MCPServers, func(m models.MCPServer) bool {
-		return m.Brokerable || models.MCPGovernanceMode(&m).Mode != models.MCPGovernanceIdP
-	}) {
+	if len(out.MCPServers) > 0 && !studioStops && len(out.Models)+len(out.Tools)+len(out.Datasources)+int(pluginResources) == 0 {
 		out.SuspendIn = AgentSuspendInIdP
 	}
 	return out, nil
+}
+
+// embedderServes reports whether the configuration snapshots carry the
+// router as far as its embedder goes: one that is gone, whose LLM is gone or
+// whose LLM is in another namespace keeps the router off the gateways.
+// r.Embedder.LLM must be preloaded.
+func embedderServes(r *models.SemanticRouter) bool {
+	if r.EmbedderID == nil {
+		return true
+	}
+	e := r.Embedder
+	return e != nil && (!e.IsLinked() || e.LLM != nil) && e.UsableInNamespace(r.Namespace) == nil
 }
 
 // distinct returns the non-empty values once each, trimmed, in order.

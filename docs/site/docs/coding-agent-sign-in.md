@@ -127,6 +127,8 @@ Then **start `codex` and follow the sign-in it shows**. With this file, don't us
 
 If Codex also gets its settings from AI Studio (`[config_server]`), `codex login` does sign in to AI Studio. See [Set up Codex](./coding-agent-policies.md#set-up-codex).
 
+`codex login status` says `Not logged in` also after a successful sign-in to AI Studio, so don't use it as a check. This was seen with Codex 0.179.0.
+
 - **Choose a model that the App allows**, with `codex -m <model>` or `model` in Codex's settings. Codex's own default may not be one of them.
 - **Sign in once interactively before you use `codex exec`.** Set up for a code, it stops with `Gateway sign-in required` when there is no valid sign-in. Set up for the browser, it can open one and wait until somebody answers, so don't use that for unattended jobs.
 - **`codex logout` and `/logout` do not end the sign-in**, in AI Studio or on the machine. Codex can still make calls. See [End a sign-in](#end-a-sign-in).
@@ -166,7 +168,8 @@ Name the helper in the machine file, as shown in [Use a token helper instead](./
 Things to know:
 
 - **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
-- **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
+- **Tokens are kept in the system's keychain.** On a machine without a keychain program they go to a file that only the user can read, and `tyk-ai` prints a warning. If there is one but it cannot keep the sign-in, `tyk-ai login` stops and names `--in-file`.
+- **A locked keychain does not end the sign-in.** Unlock it and run the command again. If you cannot, for example over SSH, sign in with `tyk-ai login --agent <tool> --studio https://studio.example.com --in-file`. See [If the keychain is locked](./tyk-ai-install.md#if-the-keychain-is-locked).
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
 - **It was tested** with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
@@ -200,7 +203,7 @@ For Claude Code, put the gateway's address and the credential in the machine fil
 | Tool | Command | Ends the sign-in in AI Studio |
 |---|---|---|
 | Claude Code | `/logout` | Yes |
-| `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there |
+| `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there. If the sign-in is in a keychain that it cannot read, it stops and changes nothing |
 | Codex | `codex logout`, `/logout` | **No** |
 | OpenCode | `opencode auth logout` | **No**. It only removes the sign-in from the machine |
 
@@ -213,7 +216,7 @@ After `opencode auth logout` the machine has no sign-in left, but the last acces
 
 Both also end every other sign-in with that project or App, and the old key stops working.
 
-**Administrators cannot list sign-ins or end just one.** For Codex, OpenCode, a lost machine or a person who leaves, use one of these. Each ends more than one sign-in:
+**Administrators cannot list sign-ins or end just one.** For Codex, OpenCode, a sign-in left in a locked keychain, a lost machine or a person who leaves, use one of these. Each ends more than one sign-in:
 
 | Do this in AI Studio | It also ends |
 |---|---|

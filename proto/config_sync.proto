@@ -313,13 +313,9 @@ message TokenBindingTable {
   // them, covers it.
   repeated uint32 agent_apps = 10;
   bool agent_apps_set = 11;
-  // entitlements_set: the user_links carry has_member_app and the users'
-  // entitlements (TAS-84 znqr.25). A control plane that predates them
-  // leaves it false; the edge then treats every link as having a member
-  // App (that control plane sent only such users) and refuses both a
-  // token acting as its user and an agent acting for a user with 503, as
-  // it cannot check the user's entitlements (fail closed).
-  bool entitlements_set = 12;
+  // 12 was entitlements_set, which no release had.
+  reserved 12;
+  reserved "entitlements_set";
   // Every agent App the namespace may serve, whatever its status, with its
   // approved identity bindings: what the snapshot's agent_apps lists,
   // without waiting for a push of the configuration. Whole on every full

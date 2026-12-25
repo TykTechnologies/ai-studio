@@ -2,16 +2,21 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -129,7 +134,7 @@ func TestAgentAppsAPI(t *testing.T) {
 	}
 	// The token client is set with PUT token-binding, which runs the
 	// enterprise checks; this route refuses it in either edition.
-	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "token_client", "issuer_id": 1, "value": "client-1"})
+	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "token_client", "issuer_id": 1, "tenant_id": "tenant-1", "value": "client-1"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
 	assert.Contains(t, string(body), "PUT /apps/{id}/token-binding")
 	code, body = as(admin, "GET", path+"/bindings", nil)
@@ -282,8 +287,7 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 
 // znqr.121, znqr.132: POST /apps/{id}/activate-credential, POST
 // /credentials/{id}/activate and PATCH /credentials/{id} with active=true
-// answer 409 for a revoked agent App; a suspended agent's key may still be
-// switched on.
+// answer 409 for a revoked or suspended agent App.
 func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	api, db := setupTestAPI(t)
 	owner := &models.User{Email: "revoked-api@tyk.io", Name: "Owner", IsAdmin: true}
@@ -320,15 +324,133 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	require.NoError(t, db.First(&cred, agent.CredentialID).Error)
 	assert.False(t, cred.Active, "the revoked agent's key stays off")
 
-	// A suspended agent's key may still be switched on by an admin.
+	// A suspended agent's key is refused too, and the answer says what to do.
 	other, err := api.service.CreateApp("suspended", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
 	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	agent = other
 	w = call(http.MethodPost, "", api.activateCredential)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var resumed models.Credential
-	require.NoError(t, db.First(&resumed, other.CredentialID).Error)
-	assert.True(t, resumed.Active)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "resume the agent instead")
+	var suspended models.Credential
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.False(t, suspended.Active)
+
+	// PATCH writes the switch only: one that leaves a suspended agent's key
+	// off keeps the reason, so resuming the agent switches it on.
+	require.NoError(t, db.Model(&suspended).UpdateColumn("suspended_reason", models.CredentialSuspendedAgent).Error)
+	for _, attrs := range []string{`{"active":false}`, `{}`} {
+		w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":`+attrs+`}}`, api.updateCredential)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusActive, owner.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.True(t, suspended.Active)
+	w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":{"active":false}}}`, api.updateCredential)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"active":false`)
+	suspended = models.Credential{}
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.False(t, suspended.Active)
+}
+
+// A switch-off whose follow-up failed is completed by repeating the PATCH:
+// the App's MCP OAuth tokens end, and the reason the key is off stays.
+func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
+	api, db := setupTestAPI(t)
+	owner := &models.User{Email: "repeat-off@tyk.io", Name: "Owner", IsAdmin: true}
+	require.NoError(t, db.Create(owner).Error)
+	agent, err := api.service.CreateApp("agent", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	switchOff := func() int {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"data":{"attributes":{"active":false}}}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.CredentialID)}}
+		c.Set("user", owner)
+		api.updateCredential(c)
+		return w.Code
+	}
+	token := func(value string) {
+		t.Helper()
+		require.NoError(t, db.Create(&models.AccessToken{Token: value, ClientID: "client", UserID: owner.ID, AppID: &agent.ID,
+			ExpiresAt: time.Now().Add(time.Hour)}).Error)
+	}
+	tokens := func() (n int64) {
+		t.Helper()
+		require.NoError(t, db.Unscoped().Model(&models.AccessToken{}).Where("app_id = ?", agent.ID).Count(&n).Error)
+		return n
+	}
+	key := func() models.Credential {
+		t.Helper()
+		var c models.Credential
+		require.NoError(t, db.First(&c, agent.CredentialID).Error)
+		return c
+	}
+
+	token("one")
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:fail", func(tx *gorm.DB) {
+		if tx.Statement.Table == "access_tokens" {
+			_ = tx.AddError(errors.New("injected"))
+		}
+	}))
+	require.Equal(t, http.StatusInternalServerError, switchOff())
+	require.NoError(t, db.Callback().Delete().Remove("test:fail"))
+	require.False(t, key().Active)
+	require.Equal(t, int64(1), tokens())
+	require.Equal(t, http.StatusOK, switchOff())
+	assert.Zero(t, tokens(), "the repeat ends them")
+
+	// A suspended agent's: the reason stays.
+	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	token("two")
+	require.Equal(t, http.StatusOK, switchOff())
+	assert.Zero(t, tokens())
+	assert.Equal(t, models.CredentialSuspendedAgent, key().SuspendedReason)
+}
+
+// unconfirmedKey has one key of every App, which Tyk has not confirmed to be
+// off.
+type unconfirmedKey struct{ tykmcp.Service }
+
+func (unconfirmedKey) SyncAppGrants(context.Context, uint) error { return nil }
+
+func (unconfirmedKey) ListCredentials(context.Context, tykmcp.CredentialFilter) (*tykmcp.CredentialList, error) {
+	return &tykmcp.CredentialList{Total: 1, Credentials: []models.MCPCredentialResponse{{
+		Status: models.MCPCredentialSuspended, TykConfirmed: new(bool), KeyHint: "wxyz", ConnectionName: "Prod", LastError: "no answer",
+	}}}, nil
+}
+
+// Suspending and revoking an agent name the keys that may still be on;
+// reactivating does not.
+func TestAgentStatus_NamesTheUnconfirmedKeys(t *testing.T) {
+	api, admin, _ := setupAuthzAPI(t)
+	agent, err := api.service.CreateApp("bot", "", admin.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	api.service.TykMCP = unconfirmedKey{}
+	for _, step := range []struct {
+		action string
+		named  bool
+	}{{"suspend", true}, {"reactivate", false}, {"revoke", true}} {
+		w := apitest.PerformAuthRequest(api.router, http.MethodPost, fmt.Sprintf("/api/v1/apps/%d/%s", agent.ID, step.action), nil, admin.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out struct {
+			Warnings []string `json:"warnings"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		if !step.named {
+			assert.Empty(t, out.Warnings, step.action)
+			continue
+		}
+		require.Len(t, out.Warnings, 1, step.action)
+		assert.Contains(t, out.Warnings[0], "wxyz on Prod")
+		assert.Contains(t, out.Warnings[0], "no answer", "a full administrator reads why")
+	}
 }

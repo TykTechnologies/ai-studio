@@ -165,11 +165,13 @@ What such a token may do depends on its client:
 |---|---|
 | Bound to an agent App | The agent's access, narrowed to what the user may reach. See [What an agent may reach for a user](./agent-identity.md#what-an-agent-may-reach-for-a-user). |
 | Bound to any other App | That App's access. The person is recorded only, unless an agent acts for them. |
-| Not bound | The user's own access, in one of their projects. |
+| Not bound | The user's own access: what one of their projects gives them, narrowed to what the user's teams give them. If an agent acts for them, the agent's access, narrowed to what the user's teams give them. |
 
 In the first and last case the person must be [linked to an AI Studio user](#linking-people-to-users).
 
 When an [agent](./agent-identity.md#agents) acts for the person (the token's verified actor is an agent), the request also gets no more than the agent and the user may reach, and the person must be linked to a user, through any of these clients. For a client bound to any other App, that means only what the App, the agent and the user may all use.
+
+**Which App pays.** A request through a bound client counts for that client's App: its usage, rate limits and budget. That is also so when an agent with an App of its own acts through the client. The usage record still names the agent, and a suspended agent is refused. Without an agent, a request through a client bound to an App that is not an agent does not count towards the person's own [budget](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise) or rate limits.
 
 A person linked to a **disabled** user is refused in all three cases, with 403 `subject_not_provisioned`. Enabling the user ends that. Disabling a user also ended their project memberships, so add them to their projects again if they need their own access.
 
@@ -179,7 +181,9 @@ A service token names no person. The agent it belongs to can name one in the `X-
 
 ### Acting as the user
 
-A token through an unbound client works like the user's [personal key](./projects-members.md#personal-key). It is charged to the project named in the `X-Tyk-Project` header, or to the user's default project. It needs:
+A person's token through an unbound client, with no agent acting for them, works like the user's [personal key](./projects-members.md#personal-key). It is charged to the project named in the `X-Tyk-Project` header, or to the user's default project. Unlike a personal key, it reaches only what the project gives the user **and** the user's teams give them through their catalogs. What the teams don't give is refused with 403 `subject_not_entitled`. An administrator is entitled to everything, so for an administrator only the project's limits apply.
+
+It needs:
 
 - **Personal keys** switched on in the project settings.
 - **An active membership** in the project.
@@ -318,7 +322,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | HTTP | Code | What to do |
 |---|---|---|
 | 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
-| 403 | `subject_not_entitled` | The user may not reach this resource, so the agent acting for them may not either. |
+| 403 | `subject_not_entitled` | The user may not reach this resource, with their own token or through an agent acting for them. If they should, add it to a catalog of one of the user's teams. Plugin endpoints always refuse [tokens that act as or for a user](./plugins-custom-endpoints.md#agents-personal-keys-and-identity-provider-tokens). |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
 | 403 | `on_behalf_of_not_permitted` | Leave out `X-Tyk-User-Id`, or have an administrator [allow the agent to name its users](./agent-identity.md#let-an-agent-name-the-user-it-acts-for). |
 | 403 | `project_not_allowed` | The user is not a member of the named project, or personal keys are switched off. |
@@ -331,7 +335,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token` and the identity the token gave it: see [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
-A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
+A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, on a Community Edition Microgateway, or when the Microgateway cannot read the client's App.
 
 ## API
 

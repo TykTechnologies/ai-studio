@@ -54,7 +54,13 @@ export const affectsGatewayConfig = (method, url) => {
 // Requests to a gateway-affecting resource that do not save it: a filter
 // test run and a plugin's own RPC calls. They still refresh sync status, but
 // they are not "you just saved this" moments, so they raise no push reminder.
-const NOT_A_SAVE = [/^\/?filters\/test$/, /^\/?plugins\/[^/]+\/rpc(\/|$)/];
+// Nor does an agent's status: connected edges get it within seconds, without
+// a push.
+const NOT_A_SAVE = [
+  /^\/?filters\/test$/,
+  /^\/?plugins\/[^/]+\/rpc(\/|$)/,
+  /^\/?apps\/[^/]+\/(suspend|reactivate|revoke)$/,
+];
 
 /**
  * isConfigSave reports whether a request saved (created, changed or deleted)

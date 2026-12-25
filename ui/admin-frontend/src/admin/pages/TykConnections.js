@@ -304,7 +304,11 @@ const TykConnections = () => {
           confirm?.action === "activate"
             ? `Activating probes ${confirm?.conn?.dashboard_url} and lets AI Studio import MCP proxies${
                 confirm?.conn?.declared_mode !== "catalogue" ? " and write to the Dashboard" : ""
-              }.`
+              }.${
+                confirm?.conn?.status === "disabled"
+                  ? " Keys suspended when it was disabled stay suspended until you resume them under MCP credentials."
+                  : ""
+              }`
             : "Syncing stops and every key minted on this connection is suspended on the Dashboard."
         }
         confirmText={

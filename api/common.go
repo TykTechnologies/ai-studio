@@ -530,7 +530,7 @@ func (a *API) createUserApp(c *gin.Context) {
 
 	if len(req.MCPServerIDs) > 0 {
 		var ok bool
-		if app, ok = a.applyAppMCPServers(c, app, req.MCPServerIDs); !ok {
+		if app, ok = a.applyAppMCPServers(c.Request.Context(), c, app, req.MCPServerIDs); !ok {
 			return
 		}
 	}
@@ -824,6 +824,8 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			BudgetSource string `json:"budget_source,omitempty"`
 			IsOrphaned   bool   `json:"is_orphaned"`
 			IsActive        bool             `json:"is_active"`
+			// AgentStatus (active, suspended, revoked) is set for an agent App only.
+			AgentStatus string `json:"agent_status,omitempty"`
 			Credential      CredentialDetail `json:"credential"`
 			MCPServerIDs    []uint               `json:"mcp_server_ids"`
 			MCPServers      []AppMCPServerOutput `json:"mcp_servers,omitempty"`
@@ -838,7 +840,8 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			CredentialID: app.CredentialID,
 			// The list endpoint already reports is_active; the detail page
 			// needs it too so it can show "Disabled" as one status.
-			IsActive: app.IsActive,
+			IsActive:    app.IsActive,
+			AgentStatus: app.AgentStatus,
 			DatasourceIDs: func() []uint {
 				ids := make([]uint, len(app.Datasources))
 				for i, ds := range app.Datasources {
@@ -862,7 +865,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			}(),
 			Credential: CredentialDetail{
 				KeyID:  credential.KeyID,
-				Secret: credential.Secret,
+				Secret: portalAppSecret(app, credential),
 				Active: credential.Active,
 			},
 			MonthlyBudget:   app.MonthlyBudget,

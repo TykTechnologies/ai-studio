@@ -119,6 +119,30 @@ describe("AppList status labels and approval", () => {
     expect(apiClient.patch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a suspended agent as such", {}, "Agent suspended"],
+    [
+      "a project's agent that waits for its approval as Awaiting approval",
+      { managed_by_project: true, project_id: 3, metadata: { governance_flags: { oauth2_pending_approval: { value: "true" } } } },
+      "Awaiting approval",
+    ],
+  ])("shows %s, without Approve credentials", async (_, attributes, label) => {
+    apiClient.get.mockImplementation((url) =>
+      url === "/apps"
+        ? Promise.resolve({
+            data: { data: [{ id: "6", attributes: { name: "Bot App", description: "", user_id: 1, credential_id: 16, credential_active: false, kind: "agent", agent_status: "suspended", ...attributes } }] },
+            headers: { "x-total-count": "1", "x-total-pages": "1" },
+          })
+        : Promise.resolve({ data: { data: [] } }),
+    );
+    renderList();
+    const row = await rowFor("Bot App");
+    expect(within(row).getByText(label)).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button"));
+    expect(await screen.findByRole("menuitem", { name: /Edit app/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Approve credentials/ })).not.toBeInTheDocument();
+  });
+
   it("does not offer Approve credentials on an approved app", async () => {
     renderList();
     const approved = await rowFor("Approved App");

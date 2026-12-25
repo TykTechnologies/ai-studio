@@ -74,12 +74,48 @@ func ReencryptStoredCredentials(db *gorm.DB) (int, error) {
 			return total, err
 		}
 	}
+	n, err := encryptPlainKeyIDs(db)
+	total += n
+	if err != nil {
+		return total, err
+	}
 	if total > 0 {
 		// The LLM credential cache remembers ciphertexts read before the
 		// sweep; drop it so an unchanged save does not write them back.
 		llmCiphers.Range(func(k, _ any) bool { llmCiphers.Delete(k); return true })
 	}
 	return total, nil
+}
+
+// encryptPlainKeyIDs encrypts the key ids that versions up to 2.3.1 stored as
+// they are (mcp_credentials, on Dashboards without key hashing), with the same
+// guard against concurrent changes. Later versions do so only when they save
+// the row, which nothing does for most revoked keys.
+func encryptPlainKeyIDs(db *gorm.DB) (int, error) {
+	if !db.Migrator().HasTable("mcp_credentials") {
+		return 0, nil
+	}
+	var rows []struct{ ID, TykKeyPlainToken string }
+	if err := db.Table("mcp_credentials").Select("id, tyk_key_plain_token").
+		Where("tyk_key_plain_token <> '' AND tyk_key_plain_token NOT LIKE ?", "$ENC/%").Find(&rows).Error; err != nil {
+		return 0, fmt.Errorf("read mcp_credentials: %w", err)
+	}
+	encrypted := 0
+	for _, r := range rows {
+		if r.TykKeyPlainToken == secrets.RefusedCredential {
+			continue // no key id is left there
+		}
+		v, err := secrets.EncryptValue(r.TykKeyPlainToken)
+		if err != nil {
+			return encrypted, err
+		}
+		res := db.Exec("UPDATE mcp_credentials SET tyk_key_plain_token = ? WHERE id = ? AND tyk_key_plain_token = ?", v, r.ID, r.TykKeyPlainToken)
+		if res.Error != nil {
+			return encrypted, fmt.Errorf("write mcp_credentials.tyk_key_plain_token (id %s): %w", r.ID, res.Error)
+		}
+		encrypted += int(res.RowsAffected)
+	}
+	return encrypted, nil
 }
 
 func reencryptTable(db *gorm.DB, table string, columns []string) (int, error) {

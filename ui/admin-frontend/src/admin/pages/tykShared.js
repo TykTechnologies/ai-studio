@@ -55,6 +55,7 @@ export const CAPABILITY_LABELS = {
   keys_write: "Mint keys",
   keys_read_by_hash: "Read keys",
   key_delete_by_hash: "Delete keys",
+  key_update_by_hash: "Change keys",
   mcp_write: "Create MCP proxies",
   policies_write: "Create policies",
   mdcb_read: "MDCB data planes",
@@ -336,6 +337,18 @@ export const DataPlanes = ({ planes }) =>
       ))}
     </Box>
   ) : null;
+
+// KeySettingsAlert is shown for as long as the Dashboard does not let AI
+// Studio change the keys it mints. The probe's detail names the settings.
+export const KeySettingsAlert = ({ capabilities, sx }) => {
+  const cap = capabilities?.key_update_by_hash;
+  if (cap?.state !== "denied") return null;
+  return (
+    <Alert severity="warning" sx={sx} data-testid="key-settings-alert">
+      AI Studio cannot switch off the keys it mints on this connection. {cap.detail}
+    </Alert>
+  );
+};
 
 // ProbePanel shows what a probe learned about a Dashboard or Gateway.
 export const ProbePanel = ({ result, kind }) => {

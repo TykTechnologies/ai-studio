@@ -23,20 +23,17 @@ export const AGENT_CHUNK_TYPE_LABELS = {
 };
 
 /**
- * Plugin types that support agent functionality
+ * The plugin_type values of plugins that have the agent hook. The API derives
+ * plugin_type from the hooks (GetCapabilityCategory in models/plugin.go) and
+ * does not return the hooks themselves, only the primary one. Pinned by
+ * TestGetCapabilityCategory_Agent in models.
  */
-export const PLUGIN_TYPES = {
-  GATEWAY: 'gateway',
-  AI_STUDIO: 'ai_studio',
-  AGENT: 'agent',
-};
+const AGENT_PLUGIN_TYPES = ['Agent Plugin', 'Agent + UI', 'Gateway + Agent', 'Full-Stack Plugin'];
 
 /**
  * Check if a plugin is an agent plugin
  */
-export const isAgentPlugin = (plugin) => {
-  return plugin?.pluginType === PLUGIN_TYPES.AGENT;
-};
+export const isAgentPlugin = (plugin) => AGENT_PLUGIN_TYPES.includes(plugin?.pluginType);
 
 /**
  * Agent status types
@@ -49,7 +46,6 @@ export const AGENT_STATUS = {
 export default {
   AGENT_CHUNK_TYPES,
   AGENT_CHUNK_TYPE_LABELS,
-  PLUGIN_TYPES,
   AGENT_STATUS,
   isAgentPlugin,
 };

@@ -229,9 +229,16 @@ const CodingSessionDetail = () => {
         <Typography variant="headingXLarge" component="h1">
           Coding session
         </Typography>
-        <Link component={RouterLink} to="/admin/coding-sessions">
-          Back to coding sessions
-        </Link>
+        <Box sx={{ display: "flex", gap: 2 }}>
+          {isEnterprise && (
+            <Link component={RouterLink} to={`/admin/what-if?sessions=${session.id}`}>
+              What-if
+            </Link>
+          )}
+          <Link component={RouterLink} to="/admin/coding-sessions">
+            Back to coding sessions
+          </Link>
+        </Box>
       </TitleBox>
       <ContentBox>
         <Section title="Overview">

@@ -294,20 +294,6 @@ func UserGroupsHash(links []*pb.TokenUserLink) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// LegacyUserLinksHash is UserLinksHash as a control plane that predates
-// has_member_app and the entitlements computes it
-// (TokenBindingTable.entitlements_set false): an edge holding that
-// control plane's links compares with it, so it does not ask for the full
-// table at every heartbeat.
-func LegacyUserLinksHash(links []*pb.TokenUserLink) string {
-	h := sha256.New()
-	h.Write([]byte("user-links\n"))
-	for _, l := range UserLinks(links) {
-		fmt.Fprintf(h, "%d %q %q %d %d\n", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
 // Entitlements is a token user link's entitlements (TAS-84 znqr.25),
 // normalized: none (nil) entitles to nothing.
 func Entitlements(e *pb.UserEntitlements) *delegation.Entitlements {

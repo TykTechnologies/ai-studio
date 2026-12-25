@@ -53,7 +53,7 @@ type memberAppPluginSet struct {
 // take a transaction, so one failure leaves every App as it was. An
 // attested guardrail capability is cleared, as any change to an App's
 // resources by someone other than a full administrator clears it.
-func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []uint, assets []projects.Asset, actorID uint) (func(), error) {
+func (s *Service) ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs []uint, assets []projects.Asset, actorID uint) (func(), error) {
 	ids := uniqueUintIDs(appIDs)
 	if len(ids) == 0 {
 		return func() {}, nil
@@ -127,13 +127,13 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 		}
 	}
 
-	return s.memberAppsChanged(tx, apps, actorID, len(plugins) > 0)
+	return s.memberAppsChanged(ctx, tx, apps, actorID, len(plugins) > 0)
 }
 
 // memberAppsChanged marks member Apps whose assets changed in tx (apps with
 // id, user_id and guardrail_capability loaded) and returns what must wait
 // for the commit.
-func (s *Service) memberAppsChanged(tx *gorm.DB, apps []models.App, actorID uint, pluginResources bool) (func(), error) {
+func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []models.App, actorID uint, pluginResources bool) (func(), error) {
 	ids := make([]uint, 0, len(apps))
 	for _, a := range apps {
 		ids = append(ids, a.ID)
@@ -169,12 +169,12 @@ func (s *Service) memberAppsChanged(tx *gorm.DB, apps []models.App, actorID uint
 	}
 
 	return func() {
+		defer s.syncAppMCPGrantsIn(ctx, ids...)
 		for _, id := range attested {
 			s.GuardrailExceptionSource().forget(id)
 			s.notifyGuardrailCapabilityReset(id, by)
 		}
 		for _, a := range apps {
-			s.syncAppMCPGrants(a.ID)
 			if s.SystemEvents != nil {
 				if app, err := s.GetAppByID(a.ID); err == nil {
 					s.SystemEvents.EmitAppUpdated(app, a.ID, actorID)
@@ -344,7 +344,7 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, m
 		if err != nil {
 			return err
 		}
-		after, err = s.memberAppsChanged(tx, apps, actorID, false)
+		after, err = s.memberAppsChanged(ctx, tx, apps, actorID, false)
 		return err
 	})
 	if err != nil {
@@ -360,7 +360,10 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, m
 // joins while the tool changes may get the App of the access read before it:
 // the next update or sync brings it in line as well.
 func (s *Service) ToolUpdated(ctx context.Context, toolID, actorID uint) {
-	if err := s.syncMemberAppTool(context.WithoutCancel(ctx), toolID, actorID); err != nil {
+	err := s.SyncMCPGrantsOnce(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		return s.syncMemberAppTool(ctx, toolID, actorID)
+	})
+	if err != nil {
 		logger.Warn(fmt.Sprintf("projects: member Apps do not follow the access change of tool %d: %v", toolID, err))
 	}
 }

@@ -52,7 +52,7 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 
 **Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
 
-Users see their own agents and their projects' agents under **Agents** in the portal.
+Users see their own agents and their projects' agents under **Agents** in the portal. An agent's page there lists what it can reach: models, tools, data sources and MCP servers. For each MCP server it says [who governs access](./tyk-mcp-integration.md#who-governs-access). When an identity provider alone governs everything the agent can reach, the page offers no **Suspend** and tells the user to suspend the agent at the identity provider.
 
 ### Create an agent
 
@@ -126,6 +126,11 @@ The rules are those of [identity requirements](#identity-requirements-enterprise
 
 A binding says which credential is this agent. An identity can be bound to one App only.
 
+**An identity is taken while its agent waits for approval.** If a user registers an agent in the portal with an identity provider client, binding that client to another App is refused with 409. If the client belongs to somebody else, reject the agent:
+
+- **An agent outside a project** is deleted, and the client is free again.
+- **A project's agent** is revoked and keeps its binding. To free the client, open the agent's App and, in the **OAuth client** section, choose **Remove client** and then **Save client**.
+
 | Kind | What it names | Who may add it | Edition |
 |---|---|---|---|
 | `key` | The App's own credential | `apps` write | Both |
@@ -151,9 +156,11 @@ When a token names both an actor and a client, and they are bound to different a
 
 Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
 
-Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. Ordinary Apps are not affected.
+Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. It does the same for every token with an actor, also when its client is bound to an App that is not an agent. The actor is who the token's `act` claim names or, for a token that names no person (client credentials grant), the client itself. The keys of such Apps go on working.
 
 **Upgrade Microgateways while they can reach AI Studio.** One that is upgraded without a connection knows only the agents in its last stored configuration until AI Studio answers.
+
+**Its MCP keys.** The agent's [Tyk key](./tyk-mcp-integration.md#suspending-resuming-and-revoking) on each connection is switched off with a suspend or revoke. It comes back when you reactivate the agent, unless something else keeps it off: for example, an administrator suspended the Tyk key itself, the agent's AI Studio key was switched off by hand, or no access policy is left. The answer to a suspend or revoke names each key that Tyk has not confirmed to be off, because it may still work (`warnings` in the API). The agent's page shows this only until you leave or reload it. **AI Portal → MCP credentials** goes on showing it until Tyk confirms: as **not yet switched off at Tyk**, or as an active key with an error. For an agent in a project, look there too. AI Studio tries again at every sync.
 
 These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
@@ -207,7 +214,7 @@ With a Model Router the user does not hold, the router picks only from the LLMs 
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
 
-**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). A person's own token, with which they [act as their user](./token-authentication.md#acting-as-the-user), is narrowed in the same way. App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 

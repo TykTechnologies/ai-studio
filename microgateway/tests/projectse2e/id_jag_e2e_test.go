@@ -112,6 +112,19 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 	code, body = served(issue())
 	require.Equal(t, http.StatusOK, code, "a token issued after the snapshot is looked up on the hub: %s", body)
 
+	// The Agent's own key switched off, its App on: the edge refuses the
+	// Agent by its other identities too. Without a configuration push.
+	require.NoError(t, s.svc.DeactivateAppCredential(agent.ID))
+	assert.Eventually(t, func() bool { code, body = served(inSnapshot); return code == http.StatusForbidden },
+		10*time.Second, 100*time.Millisecond, "a held token is refused while the key is off: %d %s", code, body)
+	assert.Contains(t, body, authidentity.ErrAgentSuspended)
+	code, body = served(issue())
+	assert.Equal(t, http.StatusForbidden, code, "and so is a new one: %s", body)
+	assert.Contains(t, body, authidentity.ErrAgentSuspended)
+	require.NoError(t, s.svc.ActivateAppCredential(agent.ID))
+	require.Eventually(t, func() bool { code, body = served(issue()); return code == http.StatusOK },
+		10*time.Second, 100*time.Millisecond, "a new token is served once the key is on again: %d %s", code, body)
+
 	// Unbind the client: the Agent no longer accepts its ID-JAG tokens.
 	require.NoError(t, s.db.Delete(binding).Error)
 	s.push(t, e.id)

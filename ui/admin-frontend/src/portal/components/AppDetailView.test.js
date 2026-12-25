@@ -104,6 +104,24 @@ describe("AppDetailView credential state", () => {
     expect(screen.queryByText("Pending approval")).not.toBeInTheDocument();
   });
 
+  // An agent's key is shown once, when it is registered; the API sends no
+  // secret for it afterwards (znqr.70).
+  it("says an agent's key was shown once instead of a secret", async () => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") {
+        const app = appFixture(true);
+        app.data.attributes.credential.secret = "";
+        return Promise.resolve(app);
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    expect(await screen.findByText("Shown once, when the agent was registered")).toBeInTheDocument();
+    expect(screen.queryByText("••••••••••••••••")).not.toBeInTheDocument();
+  });
+
   it("shows no pending notice once the credential is active", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1") return Promise.resolve(appFixture(true));
@@ -118,6 +136,61 @@ describe("AppDetailView credential state", () => {
     expect(screen.queryByText("Awaiting approval")).not.toBeInTheDocument();
     expect(screen.queryByText("Pending approval")).not.toBeInTheDocument();
     expect(screen.getByTestId("app-status")).toHaveTextContent("Active");
+  });
+
+  it.each([
+    ["suspended", "Agent suspended", /until the agent is resumed/],
+    ["revoked", "Agent revoked", /which is final/],
+  ])("shows a %s agent as such, not as awaiting approval", async (agentStatus, label, hint) => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { agent_status: agentStatus }));
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    const notice = await screen.findByTestId("agent-stopped");
+    expect(notice).toHaveTextContent(hint);
+    expect(screen.getByRole("link", { name: "Open the agent" })).toHaveAttribute("href", "/portal/agents/1");
+    expect(screen.getByTestId("app-status")).toHaveTextContent(label);
+    expect(screen.queryByText("Awaiting approval")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["an active App whose credential is off, waiting for approval or switched off", {}, true],
+    ["an App that an administrator switched off", { is_active: false }, false],
+    ["a suspended agent", { agent_status: "suspended" }, false],
+    ["a revoked agent", { agent_status: "revoked" }, false],
+  ])("the MCP section and the notice of %s", async (_, state, credentialOnly) => {
+    const tool = { id: "3", attributes: { name: "Weather", slug: "weather", mcp_access_enabled: true, mcp_endpoint_url: "https://studio.example.com/tools/weather/mcp" } };
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { ...state, tool_ids: [3] }));
+      if (url === "/common/accessible-tools") return Promise.resolve({ data: [tool] });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    const tools = await screen.findByTestId("mcp-connect-tools");
+    expect(tools.textContent.includes("once an administrator approves the app or switches the credential back on")).toBe(credentialOnly);
+    // The chip and the notice.
+    expect(screen.queryAllByText("Awaiting approval")).toHaveLength(credentialOnly ? 2 : 0);
+  });
+
+  it.each([
+    ["an agent that is switched off or waits for its approval", { agent_status: "active" }, true],
+    ["an App that is not an agent", {}, false],
+  ])("a Disabled App links to the agent page if it is one: %s", async (_, state, isAgent) => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1") return Promise.resolve(appFixture(false, [], { ...state, is_active: false }));
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("app-status")).toHaveTextContent("Disabled");
+    expect(screen.queryAllByText(/switched off, or it waits for an administrator's approval/)).toHaveLength(isAgent ? 1 : 0);
+    expect(screen.queryAllByRole("link", { name: "Open the agent" }).map((a) => a.getAttribute("href"))).toEqual(isAgent ? ["/portal/agents/1"] : []);
   });
 
   it("reports a switched-off App as Disabled whatever its credential says", async () => {

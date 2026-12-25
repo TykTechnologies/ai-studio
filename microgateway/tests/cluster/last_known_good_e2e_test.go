@@ -269,10 +269,15 @@ func TestE2E_LastKnownGood_RestartWithEveryControlPlaneCut(t *testing.T) {
 		require.Eventually(t, func() bool {
 			return second.count(t, &database.LLM{}, "name = ?", "added-during-outage") == 1
 		}, 20*time.Second, 25*time.Millisecond, "the live configuration was not applied on reconnect")
-		code, body = second.ready(t)
-		assert.Equal(t, http.StatusOK, code)
-		assert.Equal(t, "control", body["config_source"])
-		assert.Equal(t, true, body["control_connected"])
+		// The hub owns the stream, and the configuration is applied, a moment
+		// before the edge itself counts as connected: it sends its first
+		// heartbeat in between.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			code, body := second.ready(t)
+			assert.Equal(c, http.StatusOK, code)
+			assert.Equal(c, "control", body["config_source"])
+			assert.Equal(c, true, body["control_connected"])
+		}, 10*time.Second, 25*time.Millisecond)
 
 		live, err := services.LoadAppliedSnapshot(second.db, encryptionKey)
 		require.NoError(t, err)

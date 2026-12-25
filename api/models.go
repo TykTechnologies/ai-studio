@@ -675,6 +675,10 @@ type AppResponse struct {
 		// TokenClient summarises the App's token client binding (TAS-51) in
 		// the Apps list, for its badges; absent without one, and elsewhere.
 		TokenClient *AppTokenClientSummary `json:"token_client,omitempty"`
+		// AwaitingPortalApproval: an agent registered in the portal with a
+		// SPIFFE ID, or in a project with a generated key, awaits an
+		// approver. It is approved and rejected as a token client is.
+		AwaitingPortalApproval bool `json:"awaiting_portal_approval,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`
 		// WorkspaceID is the Workspace that owns the App (Enterprise
@@ -1428,6 +1432,8 @@ type AppDetailResponse struct {
 		BudgetSource string `json:"budget_source,omitempty"`
 		IsOrphaned   bool   `json:"is_orphaned"`
 		IsActive        bool             `json:"is_active"`
+		// AgentStatus (active, suspended, revoked) is set for an agent App only.
+		AgentStatus string `json:"agent_status,omitempty"`
 		Credential      CredentialDetail `json:"credential"`
 		// MCPServerIDs / MCPServers mirror the list endpoint (serializeApp):
 		// the portal app page mounts its "MCP access" section from them.
