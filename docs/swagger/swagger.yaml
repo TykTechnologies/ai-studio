@@ -3972,6 +3972,57 @@ definitions:
         description: The tokens and costs are of all calls that sent or produced it.
         type: integer
     type: object
+  api.LedgerArchive:
+    properties:
+      access_key_id:
+        description: AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.
+        type: string
+      bucket:
+        type: string
+      endpoint:
+        description: |-
+          Endpoint is the URL of a store that is not AWS, such as
+          https://s3.example.com.
+        type: string
+      id:
+        description: ID is a part of the path of every object, after the prefix.
+        type: string
+      path_style:
+        description: PathStyle puts the bucket in the path and not in the host name.
+        type: boolean
+      prefix:
+        description: Prefix comes before the path of every object.
+        type: string
+      region:
+        description: Region is required, also for stores that are not AWS.
+        type: string
+      secret_access_key:
+        type: string
+    type: object
+  api.LedgerArchiveInput:
+    properties:
+      access_key_id:
+        description: AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.
+        type: string
+      bucket:
+        type: string
+      endpoint:
+        description: |-
+          Endpoint is the URL of a store that is not AWS, such as
+          https://s3.example.com.
+        type: string
+      path_style:
+        description: PathStyle puts the bucket in the path and not in the host name.
+        type: boolean
+      prefix:
+        description: Prefix comes before the path of every object.
+        type: string
+      region:
+        description: Region is required, also for stores that are not AWS.
+        type: string
+      secret_access_key:
+        type: string
+    type: object
   api.LedgerCallUsageRow:
     properties:
       apportioned_tokens:
@@ -4234,6 +4285,12 @@ definitions:
     type: object
   api.LedgerSettings:
     properties:
+      archive:
+        allOf:
+        - $ref: '#/definitions/api.LedgerArchive'
+        description: |-
+          Archive is where raw rows are archived before they expire, null for
+          nowhere.
       classifier_llm_id:
         description: |-
           ClassifierLLMID is the LLM that is asked for the category of blocks the
@@ -4263,6 +4320,13 @@ definitions:
     type: object
   api.LedgerSettingsInput:
     properties:
+      archive:
+        allOf:
+        - $ref: '#/definitions/api.LedgerArchiveInput'
+        description: |-
+          Archive is where the raw rows of a day are archived before they expire. An
+          empty object switches it off: expired days are then removed without being
+          archived. Without it the setting stays as it is.
       classifier_llm_id:
         description: |-
           ClassifierLLMID is the LLM that is asked for the category of blocks the
@@ -28861,7 +28925,9 @@ paths:
         stored calls keep the version they were classified with. classifier_llm_id
         and classifier_sample are optional too: Microgateways send the text of blocks
         the rules leave open to that LLM, only from calls to LLMs whose privacy score
-        is not higher than its own. Full administrators only (Enterprise).'
+        is not higher than its own. archive is optional: with one, the raw rows of
+        a day are archived before they expire, and stay in the database for as long
+        as that fails. Full administrators only (Enterprise).'
       parameters:
       - description: Settings
         in: body

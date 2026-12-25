@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -12,7 +13,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 )
 
 // reportedChanges is an audit trail that keeps what handlers report.
@@ -118,4 +122,97 @@ func TestLedgerSettings(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.JSONEq(t, `{"data": {"days": 7, "recorded_blocks": 0, "classifier_calls": 0, "privacy_blocks": 0, "not_attempted_blocks": 0, "unscored_llms": [], "usage": [],
 		"llms": [{"id": 1, "name": "classifier", "vendor": "openai", "model": "gpt-6-luna", "privacy_score": 0, "blocks": 0, "cost": null, "currency": ""}]}}`, w.Body.String())
+}
+
+func TestLedgerSettingsArchive(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is Enterprise")
+	}
+	ledger.RegisterArchiveSink(func(context.Context, ledger.ArchiveJob) (ledger.ArchivedDay, error) { return ledger.ArchivedDay{}, nil })
+	t.Cleanup(func() { ledger.RegisterArchiveSink(nil) })
+	api, db := setupTestAPI(t)
+	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
+	// as serves the settings to a user with these permissions.
+	as := func(perms ...authz.Permission) *gin.Engine {
+		r := gin.New()
+		r.Use(trail.Middleware(), func(c *gin.Context) {
+			authz.WithContext(c, authz.NewContext(7, false, func() (authz.Set, error) { return authz.NewSet(perms...), nil }))
+		})
+		r.GET("/ledger-settings", api.getLedgerSettings)
+		r.PUT("/ledger-settings", api.updateLedgerSettings)
+		return r
+	}
+	router := as(authz.Read("secrets"))
+	put := func(archive any) (int, string, *LedgerArchive) {
+		t.Helper()
+		body := gin.H{"enabled": true, "retention_days": 1}
+		if archive != nil {
+			body["archive"] = archive
+		}
+		w := performRequest(router, http.MethodPut, "/ledger-settings", body)
+		var out LedgerSettingsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return w.Code, w.Body.String(), out.Data.Archive
+	}
+	for _, name := range []string{"ARCHIVE_ID", "ARCHIVE_KEY"} {
+		require.NoError(t, secrets.CreateSecret(db, &secrets.Secret{VarName: name, Value: "value of " + name}))
+	}
+	archive := gin.H{"bucket": "ledger", "prefix": "raw", "region": "eu-west-1", "access_key_id": "$SECRET/ARCHIVE_ID", "secret_access_key": "$SECRET/ARCHIVE_KEY"}
+
+	code, answer, got := put(archive)
+	require.Equal(t, http.StatusOK, code, answer)
+	require.NotNil(t, got)
+	assert.NotEmpty(t, got.ID)
+	assert.Equal(t, LedgerArchiveInput{Bucket: "ledger", Prefix: "raw", Region: "eu-west-1", AccessKeyID: "$SECRET/ARCHIVE_ID", SecretAccessKey: "$SECRET/ARCHIVE_KEY"}, got.LedgerArchiveInput)
+	assert.NotContains(t, answer, "value of")
+
+	// The trail has the names of the secrets.
+	require.Len(t, trail.changes, 1)
+	changed := trail.changes[0].New.(*models.LedgerSettings).Archive
+	assert.Contains(t, changed, "$SECRET/ARCHIVE_KEY")
+	assert.NotContains(t, changed, "value of")
+
+	// A secret in use stays.
+	var key secrets.Secret
+	require.NoError(t, db.Where("var_name = ?", "ARCHIVE_KEY").First(&key).Error)
+	var used *services.SecretReferencedError
+	require.ErrorAs(t, api.service.DeleteSecret(key.ID), &used)
+	assert.Equal(t, models.LedgerArchiveName, used.Holders[0].Name)
+
+	code, answer, again := put(nil)
+	require.Equal(t, http.StatusOK, code, answer)
+	assert.Equal(t, got, again, "kept")
+
+	// Whoever may not read secrets can't choose them, nor send them elsewhere.
+	router = as()
+	archive["prefix"] = "other"
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusOK, code, answer)
+	archive["endpoint"] = "https://s3.example.com"
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusForbidden, code, answer)
+	router = as(authz.Read("secrets"))
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusOK, code, answer)
+
+	router = as()
+	archive["endpoint"] = "https://s3.example.com/"
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusOK, code, "the same store: %s", answer)
+	router = as(authz.Read("secrets"))
+
+	archive["secret_access_key"] = "a value"
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.NotContains(t, answer, "a value")
+
+	// One that cannot be read is said so, and can be switched off.
+	require.NoError(t, db.Exec("UPDATE ledger_settings SET archive = '{'").Error)
+	w := performRequest(router, http.MethodGet, "/ledger-settings", nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), "save an empty archive")
+	code, answer, got = put(gin.H{})
+	require.Equal(t, http.StatusOK, code, answer)
+	assert.Nil(t, got)
+	require.NoError(t, api.service.DeleteSecret(key.ID))
 }
