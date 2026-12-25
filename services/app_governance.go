@@ -163,11 +163,11 @@ func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[stri
 	if err != nil {
 		return nil, nil, err
 	}
-	if active != nil && app.IsActive != *active {
+	if active != nil && *active && !app.IsActive {
 		// One transaction: a refused activation writes no flag either.
-		was, written := app.IsActive, false
+		written := false
 		err = s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
-			_, err := s.setAppActive(ctx, appID, *active, 0, func(tx *gorm.DB, app *models.App) error {
+			_, err := s.setAppActive(ctx, appID, true, 0, func(tx *gorm.DB, app *models.App) error {
 				written = true
 				return write(tx, app)
 			})
@@ -177,7 +177,7 @@ func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[stri
 			return nil, nil, err
 		}
 		if written {
-			diff["is_active"] = map[string]interface{}{"old": was, "new": *active}
+			diff["is_active"] = map[string]interface{}{"old": false, "new": true}
 			if app, err = s.GetAppByID(appID); err != nil {
 				return nil, nil, err
 			}
@@ -199,7 +199,14 @@ func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[stri
 			return nil, nil, err
 		}
 	}
-	if len(diff) > 0 && s.SystemEvents != nil {
+	if active != nil && !*active && app.IsActive {
+		// After the flags: they say why the App should be off, also when it
+		// is a project's and so is not switched off here.
+		diff["is_active"] = map[string]interface{}{"old": true, "new": false}
+		if app, err = s.SetAppActive(appID, false, 0); err != nil {
+			return nil, nil, err
+		}
+	} else if len(diff) > 0 && s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(app, app.ID, 0)
 	}
 	return app, diff, nil
