@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { deactivateCredential } from "../services/appService";
-import { APP_STATUS, APP_STATUS_ORDER, getAppStatus } from "../../utils/appStatus";
+import { APP_STATUS, APP_STATUS_ORDER, agentStatusOf, getAppStatus, isStoppedAgent } from "../../utils/appStatus";
 import { Typography, Alert, Box, Chip, FormControlLabel, Switch } from "@mui/material";
 import { useIsEnterprise } from "../context/EditionContext";
 import AddIcon from "@mui/icons-material/Add";
@@ -38,17 +38,20 @@ import {
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
 
-// Badges of an App's token client (TAS-51): awaiting approval, and created
-// by auto-provisioning.
-const TokenClientBadges = ({ client }) =>
-  client ? (
+// Badges of an App's identity approval (TAS-51): awaiting it, for its token
+// client or as an agent registered in the portal without one
+// (awaiting_portal_approval), and created by auto-provisioning.
+const ApprovalBadges = ({ attributes }) => {
+  const client = attributes.token_client;
+  return (
     <>
-      {client.approval_status === "pending" && (
+      {(client?.approval_status === "pending" || attributes.awaiting_portal_approval) && (
         <Chip label="Pending approval" color="warning" size="small" variant="outlined" sx={{ ml: 1 }} />
       )}
-      {client.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
+      {client?.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
     </>
-  ) : null;
+  );
+};
 
 // An App's budget as the list and the approval dialog show it: "$25.00 /
 // week", or "No limit" for null (0 is a budget of zero: requests are
@@ -107,7 +110,7 @@ const AppList = () => {
           const statusA = getApprovalStatus(a);
           const statusB = getApprovalStatus(b);
 
-          // Order: Active > Awaiting approval > No credential > Disabled
+          // Order: APP_STATUS_ORDER, Active first and Disabled last
           const comparison = APP_STATUS_ORDER[statusA] - APP_STATUS_ORDER[statusB];
           return sortConfig.direction === "asc" ? comparison : -comparison;
         });
@@ -174,6 +177,7 @@ const AppList = () => {
       isActive: app.attributes.is_active,
       hasCredential: credentialActive !== null && credentialActive !== undefined,
       credentialActive: Boolean(credentialActive),
+      agentStatus: agentStatusOf(app.attributes),
     });
   };
 
@@ -270,7 +274,7 @@ const AppList = () => {
         <>
           {app.attributes.name}
           <ManagedBadge managedBy={managedByOf(app)} />
-          <TokenClientBadges client={app.attributes.token_client} />
+          <ApprovalBadges attributes={app.attributes} />
         </>
       ),
     },
@@ -305,7 +309,10 @@ const AppList = () => {
       label: "Approve credentials",
       icon: <SecurityIcon sx={{ mr: 1, fontSize: 20 }} />,
       hidden: (app) =>
-        !app || getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL || !on(app, P.CREDENTIALS_WRITE),
+        !app ||
+        getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL ||
+        isStoppedAgent(app.attributes) ||
+        !on(app, P.CREDENTIALS_WRITE),
       onClick: (app) => setApproveApp(app),
     },
     {

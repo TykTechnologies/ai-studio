@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -121,6 +121,69 @@ describe("AppDetails Workspaces", () => {
     expect(screen.queryByText("Token Usage")).not.toBeInTheDocument();
     const asked = apiClient.get.mock.calls.map(([url]) => url);
     expect(asked.filter((url) => url.startsWith("/analytics/"))).toEqual([]);
+  });
+
+  it.each([
+    ["suspended", "Agent suspended", /at least until the agent is reactivated/],
+    ["revoked", "Agent revoked", /which is final/],
+  ])("shows a %s agent as such, points to the agent and does not offer Approve", async (agentStatus, label, hint) => {
+    const agent = app(2);
+    Object.assign(agent.attributes, { kind: "agent", agent_status: agentStatus });
+    mockApp(Promise.resolve({ data: { data: agent } }));
+    renderDetails();
+    expect(await screen.findByTestId("app-status")).toHaveTextContent(label);
+    const notice = screen.getByTestId("agent-stopped");
+    expect(notice).toHaveTextContent(hint);
+    expect(within(notice).getByRole("link", { name: "Open the agent" })).toHaveAttribute("href", "/admin/agent-identities/7");
+    expect(screen.queryByRole("button", { name: "Approve this App" })).not.toBeInTheDocument();
+  });
+
+  // A project's agent that waits for its approval is stored as suspended.
+  it("shows an agent that waits for its approval as Awaiting approval, not as suspended", async () => {
+    const agent = app(2);
+    Object.assign(agent.attributes, {
+      kind: "agent",
+      agent_status: "suspended",
+      managed_by_project: true,
+      project_id: 3,
+      metadata: { governance_flags: { oauth2_pending_approval: { value: "true" } } },
+    });
+    mockApp(Promise.resolve({ data: { data: agent } }));
+    renderDetails();
+    expect(await screen.findByTestId("app-status")).toHaveTextContent("Awaiting approval");
+    expect(screen.queryByTestId("agent-stopped")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve this App" })).not.toBeInTheDocument();
+  });
+
+  // Outside a project the flag does not mean that the agent only waits.
+  it.each([
+    ["suspended", { agent_status: "suspended" }, "Agent suspended", /at least until the agent is reactivated/],
+    ["suspended and switched off", { agent_status: "suspended", is_active: false }, "Disabled", /at least until the agent is reactivated/],
+    ["revoked", { agent_status: "revoked" }, "Agent revoked", /which is final/],
+    ["revoked in a project", { agent_status: "revoked", managed_by_project: true, project_id: 3 }, "Agent revoked", /which is final/],
+  ])("shows an agent with a pending approval as %s", async (_, attributes, label, hint) => {
+    const agent = app(2);
+    Object.assign(agent.attributes, {
+      kind: "agent",
+      metadata: { governance_flags: { oauth2_pending_approval: { value: "true" } } },
+      ...attributes,
+    });
+    mockApp(Promise.resolve({ data: { data: agent } }));
+    renderDetails();
+    expect(await screen.findByTestId("app-status")).toHaveTextContent(label);
+    expect(screen.getByTestId("agent-stopped")).toHaveTextContent(hint);
+    expect(screen.queryByRole("button", { name: "Approve this App" })).not.toBeInTheDocument();
+  });
+
+  it("points from a project's suspended agent to the project", async () => {
+    const agent = app(2);
+    Object.assign(agent.attributes, { kind: "agent", agent_status: "suspended", managed_by_project: true, project_id: 3 });
+    mockApp(Promise.resolve({ data: { data: agent } }));
+    renderDetails();
+    const notice = await screen.findByTestId("agent-stopped");
+    expect(notice).toHaveTextContent(/reactivated there/);
+    expect(within(notice).getByRole("link", { name: "Open the project" })).toHaveAttribute("href", "/admin/projects/3");
+    expect(within(notice).queryByRole("link", { name: "Open the agent" })).not.toBeInTheDocument();
   });
 
   it("an App of another Workspace shows no Edit, Reset Budget or Approve", async () => {

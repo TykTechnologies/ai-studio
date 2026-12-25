@@ -188,6 +188,7 @@ describe("AgentIdentityDetail", () => {
 
     await waitFor(() => expect(svc.setAgentStatus).toHaveBeenCalledWith("9", "suspend"));
     expect(await screen.findByText("suspended")).toBeInTheDocument();
+    expect(await screen.findByText(/Agent suspended\. Connected Microgateways refuse its calls within seconds, without a push/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Reactivate" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
   });

@@ -76,7 +76,7 @@ import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
-import { getAppStatus } from "../../../utils/appStatus";
+import { agentStatusOf, getAppStatus, isStoppedAgent, isWaitingProjectAgent } from "../../../utils/appStatus";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -138,6 +138,19 @@ const ExpandableMessage = ({ message, isCode = false }) => {
       )}
     </Box>
   );
+};
+
+const followsProject = (attributes) =>
+  attributes?.agent_status === "suspended" && isMemberApp(attributes) && Boolean(attributes.project_id);
+
+const stoppedAgentText = (attributes) => {
+  if (attributes.agent_status === "revoked") {
+    return "This agent is revoked, which is final. Its key stays off.";
+  }
+  if (followsProject(attributes)) {
+    return "This agent is suspended, so its key stays off. It belongs to a project and is reactivated there.";
+  }
+  return "This agent is suspended. Its key stays off at least until the agent is reactivated.";
 };
 
 const AppDetails = () => {
@@ -503,6 +516,12 @@ const AppDetails = () => {
   };
 
   const canOnApp = (perm) => canOn(app?.attributes?.workspace_id, perm);
+  // A stopped agent's status is changed on the agent's page; one that waits
+  // for its approval is approved in the banner of its OAuth client.
+  const agentStopped = isStoppedAgent(app?.attributes);
+  const awaitingApproval = isWaitingProjectAgent(app?.attributes);
+  // The agent of a project is reactivated in the project.
+  const agentFollowsProject = followsProject(app?.attributes);
 
   const { managedBy, externalId, locked: managedLocked } = useManagedDetail(app);
 
@@ -989,9 +1008,13 @@ const AppDetails = () => {
             canWrite={canOnApp(P.APPS_WRITE)}
             canApprove={canOnApp(P.APPS_PUBLISH)}
             canReject={canOnApp(P.APPS_DELETE)}
+            awaitingPortalApproval={app.attributes.awaiting_portal_approval === true}
+            projectAgent={isMemberApp(app.attributes)}
             onApproved={fetchAppDetails}
             onRejected={() =>
-              navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
+              isMemberApp(app.attributes)
+                ? fetchAppDetails()
+                : navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
             }
           />
         )}
@@ -1053,10 +1076,23 @@ const AppDetails = () => {
                     {getAppStatus({
                       isActive: app?.attributes?.is_active,
                       credentialActive: credential.attributes.active,
+                      agentStatus: agentStatusOf(app?.attributes),
                     })}
                   </FieldValue>
                 </Grid>
-                {!credential.attributes.active && canOnApp(P.CREDENTIALS_WRITE) && (
+                {agentStopped && !awaitingApproval && (
+                  <Grid item xs={12}>
+                    <Alert severity="warning" data-testid="agent-stopped">
+                      {stoppedAgentText(app.attributes)}{" "}
+                      {agentFollowsProject ? (
+                        <RouterLink to={`/admin/projects/${app.attributes.project_id}`}>Open the project</RouterLink>
+                      ) : (
+                        <RouterLink to={`/admin/agent-identities/${app.id}`}>Open the agent</RouterLink>
+                      )}
+                    </Alert>
+                  </Grid>
+                )}
+                {!agentStopped && !credential.attributes.active && canOnApp(P.CREDENTIALS_WRITE) && (
                   <Grid item xs={12}>
                     <Box mt={2}>
                       <PrimaryOutlineButton

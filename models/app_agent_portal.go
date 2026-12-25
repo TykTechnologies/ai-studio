@@ -143,6 +143,20 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	return out, nil
 }
 
+// AppsInTokenApprovals narrows a query of Apps to those an approver decides
+// about: a token client or a SPIFFE ID pending approval, or a project's agent
+// whose key is held for it, which covers one with a generated key and no
+// binding.
+func AppsInTokenApprovals(db *gorm.DB) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB {
+		bindings := db.Model(&AppTokenBinding{}).Select("app_id").
+			Where("kind IN ? AND approval_status = ?", []string{AppBindingTokenClient, AppBindingSPIFFE}, TokenBindingPending)
+		held := db.Model(&Credential{}).Select("id").
+			Where("active = ? AND suspended_reason IN ?", false, []string{CredentialSuspendedPendingApproval, CredentialSuspendedApproving})
+		return q.Where("apps.id IN (?) OR apps.credential_id IN (?)", bindings, held)
+	}
+}
+
 // AgentsAwaitingApproval reports which of the agents wait for an
 // administrator before they serve (the portal's "Awaiting admin approval",
 // znqr.70): a binding pending approval, or a key that was never switched

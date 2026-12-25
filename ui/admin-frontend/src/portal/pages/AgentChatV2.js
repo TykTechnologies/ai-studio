@@ -39,7 +39,7 @@ const AgentChatV2 = () => {
       setSession(sess);
     } catch (err) {
       const detail = err.response?.data?.errors?.[0]?.detail || err.message;
-      setFatal(`Failed to connect to agent: ${detail}`);
+      setFatal(`Failed to connect to the managed agent: ${detail}`);
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -59,12 +59,12 @@ const AgentChatV2 = () => {
         const data = await agentService.getAgent(agentId);
         if (cancelled) return;
         if (!data) {
-          setFatal('Agent not found');
+          setFatal('Managed agent not found');
           setLoading(false);
           return;
         }
         if (!data.isActive) {
-          setFatal('This agent is currently inactive');
+          setFatal('This managed agent is currently inactive');
           setLoading(false);
           return;
         }
@@ -72,7 +72,7 @@ const AgentChatV2 = () => {
         await startSession();
       } catch (err) {
         if (!cancelled) {
-          setFatal(err.message);
+          setFatal(err.status === 404 ? 'Managed agent not found' : err.message);
           setLoading(false);
         }
       }
