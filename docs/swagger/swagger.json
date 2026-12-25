@@ -10868,7 +10868,7 @@
         },
         "/common/apps/{id}/mcp/aggregators/{connectionId}": {
             "put": {
-                "description": "On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator capability).",
+                "description": "On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. A server whose proxy has to be changed first is left out, unless the caller may push that server. Needs Tyk 5.17 (the mcp_aggregator capability).",
                 "consumes": [
                     "application/json"
                 ],
@@ -23329,6 +23329,92 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.MCPServerResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/mcp-servers/{id}/prepare-aggregator": {
+            "get": {
+                "description": "An App's Tyk MCP aggregator can only call a server whose proxy answers at its listen path. needed says that AI Studio can change the proxy; reason says why it cannot.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "TykMCP"
+                ],
+                "summary": "Whether an MCP server has to be prepared for aggregators",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Server ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/tykmcp.AggregatorPreparation"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Moves the server's MCP endpoint into its proxy's listen path and upstream URL in Tyk. Clients keep their URL; the listen path without /mcp answers 404 afterwards. This affects every App that uses the server and cannot be undone in AI Studio. The server then joins the aggregators that wait for it. Needs the permission to push the server.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "TykMCP"
+                ],
+                "summary": "Prepare an MCP server for aggregators",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Server ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.MCPServerResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
                         }
                     }
                 }
@@ -61975,6 +62061,19 @@
                     "type": "boolean"
                 },
                 "token_endpoint": {
+                    "type": "string"
+                }
+            }
+        },
+        "tykmcp.AggregatorPreparation": {
+            "type": "object",
+            "properties": {
+                "needed": {
+                    "description": "Needed says that an administrator has to prepare the server before an\nApp's MCP aggregator can call it.",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "description": "Reason says why aggregators cannot call the server although there is\nnothing to prepare.",
                     "type": "string"
                 }
             }
