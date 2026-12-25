@@ -326,6 +326,24 @@ describe("MyAgentDetail", () => {
       expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/resume");
     });
 
+    it("names the keys that may still be on after a suspend, until the agent is resumed", async () => {
+      answer({ data: agent(2, { can_manage: true }), spend_tracked: true });
+      const warning = "The App's Tyk key …wxyz on Prod may still be on. AI Studio tries again with every sync.";
+      pubClient.post.mockImplementation((url) =>
+        Promise.resolve({
+          data: url.endsWith("/suspend")
+            ? { data: agent(2, { agent_status: "suspended", can_manage: true }), spend_tracked: true, warnings: [warning] }
+            : { data: agent(2, { can_manage: true }), spend_tracked: true },
+        })
+      );
+      renderAt();
+      fireEvent.click(await screen.findByTestId("my-agent-suspend"));
+      expect(await screen.findByTestId("my-agent-key-warning")).toHaveTextContent(warning);
+      fireEvent.click(screen.getByTestId("my-agent-resume"));
+      await screen.findByTestId("my-agent-suspend");
+      expect(screen.queryByTestId("my-agent-key-warning")).not.toBeInTheDocument();
+    });
+
     it("says an administrator suspended it and offers no Resume", async () => {
       answer({ data: agent(2, { agent_status: "suspended", suspended_by_admin: true }), spend_tracked: true });
       renderAt();

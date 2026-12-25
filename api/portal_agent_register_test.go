@@ -1061,3 +1061,24 @@ func TestRegisterMyAgent_KeySurvivesAFailedRead(t *testing.T) {
 	assert.True(t, reg.Data.AwaitingApproval)
 	assert.Empty(t, reg.Data.Bindings, "the read did fail")
 }
+
+// Suspending names the keys that may still be on, without the reason, which
+// can name the Dashboard; resuming names none.
+func TestMyAgents_SuspendNamesTheUnconfirmedKeys(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	f.withPendingAgents()
+	f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+	f.a.service.TykMCP = unconfirmedKey{}
+	for name, agent := range map[string]*models.App{"the owner's agent": f.aliceAgent, "a project's agent": f.apolloAgent} {
+		t.Run(name, func(t *testing.T) {
+			code, body, raw := f.setStatus(t, f.alice, agent.ID, "suspend")
+			require.Equal(t, http.StatusOK, code, raw)
+			assert.Equal(t, []string{"The App's Tyk key …wxyz on Prod may still be on. AI Studio tries again with every sync."}, body.Warnings)
+			assert.NotContains(t, raw, "no answer")
+
+			code, _, raw = f.setStatus(t, f.alice, agent.ID, "resume")
+			require.Equal(t, http.StatusOK, code, raw)
+			assert.NotContains(t, raw, `"warnings"`)
+		})
+	}
+}
