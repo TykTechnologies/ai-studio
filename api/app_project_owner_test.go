@@ -149,3 +149,36 @@ type myProjectAs struct {
 func (m myProjectAs) MyProject(context.Context, *models.User, uint) (*projects.MyProject, error) {
 	return m.mp, nil
 }
+
+// A user's own agent App says its status, so the portal does not take the
+// key of a suspended one for a key that waits for approval.
+func TestGetUserAppDetails_AgentStatus(t *testing.T) {
+	db := apitest.SetupTestDB(t)
+	service := apitest.SetupTestService(db)
+	cfg := apitest.SetupTestAuthConfig(db, service)
+	cfg.TestMode = false
+	authService := apitest.SetupTestAuthService(db, service)
+	authService.Config.TestMode = false
+	a := NewAPI(service, true, authService, cfg, nil, emptyFile, nil)
+	owner := models.NewUser()
+	owner.Email, owner.Name, owner.Password, owner.EmailVerified = "bot-owner@tyk.io", "Owner", "hash", true
+	require.NoError(t, owner.Create(db))
+	get := func(id uint) map[string]interface{} {
+		w := apitest.PerformAuthRequest(a.router, "GET", fmt.Sprintf("/common/apps/%d", id), nil, owner.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out struct {
+			Attributes map[string]interface{} `json:"attributes"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return out.Attributes
+	}
+	app := &models.App{Name: "Plain", UserID: owner.ID}
+	require.NoError(t, app.Create(db))
+	assert.NotContains(t, get(app.ID), "agent_status")
+
+	agent := &models.App{Name: "Bot", UserID: owner.ID, Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive}
+	require.NoError(t, agent.Create(db))
+	assert.Equal(t, models.AgentStatusActive, get(agent.ID)["agent_status"])
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", agent.ID).UpdateColumn("agent_status", models.AgentStatusSuspended).Error)
+	assert.Equal(t, models.AgentStatusSuspended, get(agent.ID)["agent_status"])
+}

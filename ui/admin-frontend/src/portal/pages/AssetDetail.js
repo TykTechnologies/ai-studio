@@ -24,7 +24,7 @@ import MCPGovernanceChip from "../../admin/components/mcp/MCPGovernanceChip";
 import GovernedMetadataBadges from "../components/GovernedMetadataBadges";
 import AssetAvatar from "../components/catalog/AssetAvatar";
 import AssetTypeChip from "../components/catalog/AssetTypeChip";
-import AppStatusChip, { getAppStatus } from "../components/AppStatusChip";
+import AppStatusChip, { agentStatusOf, getAppStatus } from "../components/AppStatusChip";
 import CopyableCode, { CopyableBlock } from "../components/connect/CopyableCode";
 import { toolMcpEnabled, toolRestEnabled } from "../utils/toolEndpoints";
 import {
@@ -792,6 +792,7 @@ const AssetDetail = ({ type }) => {
                       status={getAppStatus({
                         isActive: app.attributes.is_active,
                         credentialActive: app.attributes.credential_active ?? app.attributes.credential?.active,
+                        agentStatus: agentStatusOf(app.attributes),
                       })}
                     />
                   </Box>
