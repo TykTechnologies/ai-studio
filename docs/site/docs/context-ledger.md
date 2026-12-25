@@ -57,6 +57,7 @@ Only the retention of the detailed records can be changed. The other figures are
 
 - the kind of each block, its category, its size in bytes and its tokens;
 - the name of the tool it belongs to, as the client sent it;
+- for content of a kind that AI Studio doesn't know, the name of its type as the client sent it, or the names of its fields for Google. They are stored as plain text, like tool names;
 - a **fingerprint**: a keyed hash that tells whether two blocks are the same. The key is random and belongs to your installation. Without it, nobody can check a guess against a fingerprint;
 - the session, turn and sub-agent IDs the client sent;
 - the App, the user, the model and the vendor's token counts.
@@ -157,7 +158,7 @@ We ran a load test with 6,000 generated sessions on two Microgateways with 4 cor
   - These are estimates: with all three full, we measured peaks of 790 MiB at 200 calls per second and 885 MiB at 400. The test ran the ledger's own code; a block of memory stood in for the rest of the Microgateway.
   - In an hour at 200 calls per second, two real Microgateways with a limit of 1 GiB each used 588 MiB at most, without the page cache. Neither was restarted.
 - **Many sessions that start at once are the hardest case.** When 24,000 sessions started within minutes, 31% of the calls were left out of the ledger. Usage and budgets were not affected.
-- **Several replicas:** a replica that has not seen a session's earlier calls records its whole context again. The figures stay right, but it takes more space. If your load balancer can keep a session on one replica, use that.
+- **Several replicas:** a replica that has not seen a session's earlier calls records its whole context again. Tokens and cost of the call stay right, and content that was sent before still counts as sent again. But how that call's tokens are divided among its parts is estimated, and it takes more space. If your load balancer can keep a session on one replica, use that.
 
 ### When AI Studio can't be reached
 
@@ -169,7 +170,7 @@ Usage records have their own queue and go first. **The ledger never causes the l
 
 One AI Studio replica, the leader, turns the detailed records into the figures for sessions, turns and days.
 
-- **It calculates up to eight sessions at a time,** each over one database connection. If you set `DATABASE_MAX_OPEN_CONNS`, it takes at most half of them.
+- **It calculates up to eight sessions at a time,** each over one database connection. If you set `DATABASE_MAX_OPEN_CONNS`, it takes at most half of them, but always one. Don't set it to 1: a calculation would then hold the only connection.
 - **It calculated 86 to 92 sessions per second** in our test, with 36 calls in each session. The database had made-up sessions and nothing else to do, so expect less in production. Each session took about 0.02 seconds of CPU in AI Studio and 0.03 in the database.
 - **Under load, the figures were up to 9.5 minutes behind.** We sent 400 calls per second for an hour, in 24,159 generated sessions, through two Microgateways to two AI Studio replicas. All 1,444,294 calls, warm-up included, were recorded and stored. AI Studio calculated 43 sessions per second at first and 28 later, when the sessions had become longer. It had caught up 7 minutes after the load ended.
 - **Watch the database's CPU first.** In that test, PostgreSQL used 2.7 to 4 of its 4 cores. We think that this was the limit, but have not tried more cores.
@@ -205,7 +206,7 @@ Check in this order:
 1. The ledger is on, and you pushed the configuration afterwards.
 2. The Microgateway is Enterprise, up to date, and its analytics arrive in AI Studio.
 3. The agent sends a session ID: its calls are listed under **Coding agents → Coding sessions**.
-4. AI Studio's log has no `Context ledger: leaving it out of the snapshot`. If it does, usually AI Studio has no `TYK_AI_SECRET_KEY` or `MICROGATEWAY_ENCRYPTION_KEY`, or `TYK_AI_SECRET_KEY` is not the one the ledger's key was stored with.
+4. AI Studio's log has no `Context ledger: leaving it out of the snapshot`. If it does, the line names the cause. The usual one is that `TYK_AI_SECRET_KEY` is not the one the ledger's key was stored with.
 5. The Microgateway's log has no line that starts with `Context ledger:`. If it can't decrypt the ledger's key, its `ENCRYPTION_KEY` is not the same value as AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`.
 
 ## See also

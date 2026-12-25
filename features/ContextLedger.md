@@ -45,7 +45,7 @@ Only hub-managed Enterprise Microgateways with the analytics pulse record. Studi
 
    | Delta | When | Rows |
    |---|---|---|
-   | first | No known call to build on, another LLM, vendor or model, or fewer tokens than the kept blocks took | All blocks |
+   | first | No known call to build on, another vendor or model, or tokens that don't add up with those of the kept blocks: fewer, or more although nothing is new | All blocks |
    | append | The messages start with all of the parent's | The blocks after them |
    | rewrite | Compaction or edited history | The blocks after the shared ones |
 
@@ -65,7 +65,7 @@ Only hub-managed Enterprise Microgateways with the analytics pulse record. Studi
 | One pulse | 1,000 calls or 4 MiB, every 10 s or sooner | The rest goes in the next |
 | Age of waiting rows | `edge_retention_hours` | `not_delivered` |
 
-The limits are constants. There are no settings for them.
+`edge_retention_hours` is a setting of the analytics pulse, 24 by default. The other limits are constants.
 
 - **A pulse is stored once** per edge, boot and sequence number. Without an acknowledgement it is sent again unchanged.
 - **Usage goes first** while usage waits because sending it failed.
