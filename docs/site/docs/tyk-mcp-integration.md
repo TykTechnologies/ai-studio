@@ -281,16 +281,85 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
   `quota` partitions. On Tyk 5.15.1 a `tools/call` counts as 3 requests and a
   `ping` as 2, for rate limits and quotas alike. On 5.17 each counts as 1.
 
-A key minted for an App carries the union of the bundles of every MCP
-server the App uses on that connection. Editing a pinned policy on the
-Dashboard changes every key at once, with no AI Studio involvement. A policy
-with the `per_api` partition cannot be pinned next to anything else, which
-is Tyk's own rule.
+A key minted for an App carries the bundles of every MCP server the App uses
+on that connection, and [each server's plan applies to that
+server](#each-server-s-own-limit). When a pinned policy is edited on the
+Dashboard, the next sync brings the keys in step where that is needed. A
+policy with the `per_api` partition cannot be pinned next to anything else,
+which is Tyk's own rule.
 
 On a full-mode connection the **Create policy** button on the server page
 writes a partitioned access or consumption policy to the Dashboard, tagged
 `studio-managed`, and pins it in the same call. Those policies can be edited
 from AI Studio; policies created elsewhere are linked to the Dashboard.
+
+### Each server's own limit
+
+An App's key can reach several MCP servers, each with a plan of its own. Each
+server gets its own rate limit and quota:
+
+- A rate limit or quota in the server's **access policy** comes first.
+- The server's **consumption policies** (its plans) fill in what the access
+  policy does not set. With several plans, the strictest counts. The server's
+  page says when a plan has no effect.
+
+A consumption policy names no API, so Tyk applies it to the whole key. Where
+that would give a server another limit than its own, AI Studio adds a policy
+to the key that names only this server, grants nothing and states the
+server's rate limit and quota. In the Dashboard you recognize these policies
+by the name `AI Studio limit for ...` and the tag `ai-studio-limits`. Apps with
+the same server and the same limit share one. AI Studio makes them, and deletes
+those that no key has needed for some time. Don't edit them, and don't add them
+to keys yourself. They cannot be pinned.
+
+AI Studio needs a **full-mode** connection to make these policies. In broker
+mode, the strictest plan on the key counts for all its servers without a limit
+in their access policy.
+
+**When a server cannot get its own limit:**
+
+- If something new would give a server *more* than its own limit, AI Studio
+  refuses a new key or a changed bundle with the reason, and does not add a new
+  server to the key.
+- If a server only gets a *stricter* limit, or a key in use can no longer give
+  every server its own, the key keeps working and shows a lasting message that
+  starts with "Limits:" under
+  **Portal administration → MCP credentials**. App owners read in the portal that not every
+  server has its own limit.
+
+Two common causes:
+
+- **Two servers share one access policy.** Tyk then counts the calls to both
+  together. With different limits, give each server its own access policy.
+- **No plan is the strictest.** 10 calls a minute and 20 calls a day cannot be
+  ranked: each is stricter over another period. Use plans that can be.
+
+**What happens to the used quota** on a Dashboard connection:
+
+| Change | Used quota |
+|---|---|
+| A server joins or leaves the key | Servers that stay on the key keep the quota already used if none of their limits changes. In broker mode, a stricter plan that joins or leaves changes the limits of the others too, and the used quota of the whole key can start again. |
+| A server's plan is edited | Kept. If you edit the plan in AI Studio, the new limit applies right away, unless a message says that AI Studio is still checking keys. If you edit it on the Dashboard, it applies with the next sync at the latest. |
+| A server gets another plan | Kept if the key then has a new policy that AI Studio made for the limit. Otherwise the used quota of the whole key can start again. That happens in broker mode, when the server is the App's only one, and when it gets the plan another server on the key already has. |
+| A key is suspended and resumed | Kept. If the key has policies from outside AI Studio and their order is no longer known, the key gets the strictest plan, and its used quota may start again. |
+| AI Studio cannot tell how new the key's policies are, for example after a failed write | Starts again. |
+
+Tyk counts a key with one server differently from a key with several. When a
+key goes from one server to several, or back, an App can therefore use up to
+twice its quota in that period. Further changes don't add to this. Connections
+to a [plain Gateway](./tyk-oss-gateway-mcp.md#keys-carry-their-rights) aren't
+affected; how they count is described there.
+
+When a rate limit changes, other keys with the same server and limit can get a
+fresh rate window. Their quotas are not affected.
+
+**Deleting a connection** also deletes the policies AI Studio made for limits
+there. A policy stays when it now grants access or no longer has AI Studio's
+tags; any other edit doesn't keep it. The policies also stay when a key may
+still be on, when AI Studio may no longer write policies there, or when Tyk
+cannot be reached. The page lists what is left. In the API,
+`DELETE /api/v1/tyk-connections/{id}` then answers 200 with
+`policies_left_at_tyk`, and otherwise 204.
 
 ### Minting
 
@@ -317,9 +386,9 @@ analytics.
 The plaintext is never stored. AI Studio keeps the key hash (and, on a
 Dashboard that runs unhashed keys, the plaintext id encrypted at rest,
 because that is the only way to update or delete such a key). Administrators
-can mint on a user's behalf, rotate, suspend, resume and revoke from AI
-Portal → MCP credentials; every one of those is an `execute` action on the
-`mcp-credentials` resource.
+can mint on a user's behalf, rotate, suspend, resume and revoke from
+Portal administration → MCP credentials; every one of those is an `execute`
+action on the `mcp-credentials` resource.
 
 Only an **active** key can be rotated. Rotating a suspended key would mint an
 active one and lift the suspension, so AI Studio refuses it with "resume it
@@ -328,7 +397,7 @@ key is minted but the old one can't be revoked on the Dashboard:
 - The new key is still returned.
 - The old credential stays **rotating out**, with the Dashboard error in its
   last error. The owner sees it on the App page, and administrators see it
-  in AI Portal → MCP credentials (filter by status `rotating_out`).
+  in Portal administration → MCP credentials (filter by status `rotating_out`).
 - The failure is audited and logged.
 - Every connection sync retries the revoke once until it succeeds, logging
   each failure.
@@ -367,7 +436,7 @@ reads it back to confirm the change.
 |---|---|
 | App deactivated, its credential switched off or deleted, its owner disabled or deleted, or the agent [suspended or revoked](./agent-identity.md#suspend-and-revoke) | Switched off. The same key comes back when the App can be used again. A revoked agent's key stays off. |
 | App deleted | Revoked. |
-| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **AI Portal → MCP credentials**, once the connection is active. |
+| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **Portal administration → MCP credentials**, once the connection is active. |
 | Key revoked | Deleted. Where the Dashboard [does not allow that](#dashboard-settings-for-keys), switched off for good. |
 
 A resumed key gets the access it should have now, not what it had before. If
@@ -455,9 +524,11 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   See [How AI Studio changes a server's proxy](#how-ai-studio-changes-a-server-s-proxy).
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
-  On a Dashboard connection a consumption policy limits the whole key in Tyk,
-  so every one on the key counts for each server without a limit in its own
-  access policy, also the policy of a server outside the aggregator. If two of
+  On a Dashboard connection, a limit for the whole key that somebody added in
+  Tyk counts for each server without a limit in its access policy. So does
+  every plan on the key, also that of a server outside the aggregator, as long
+  as AI Studio cannot make policies for limits on the connection, such as in
+  broker mode. If two of
   them cannot be ranked, such as 100 calls a day and 1,000 a month, the
   aggregator's limit is at least as strict as each.
   Calls through the aggregator count separately from direct calls, so an App

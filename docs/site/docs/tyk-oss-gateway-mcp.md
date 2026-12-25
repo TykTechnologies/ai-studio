@@ -139,6 +139,14 @@ App to an additional server reaches a new proxy, so it waits for an
 administrator's approval like any other widening change. Rights someone added
 to a key on the gateway for other APIs are kept and reported as external.
 
+When limits change:
+
+- Any change to a server's limits starts the used quota of **all** servers on
+  the key again, also of those whose limits did not change.
+- A server that leaves a key and comes back with another rate keeps its old
+  rate until it has had no call for about 10 minutes, or until a limit on the
+  key changes. The key itself shows the new rate.
+
 Minted keys have no key-wide rate limit and no quota (`quota_max: -1`) beyond
 what each server's key access sets.
 
