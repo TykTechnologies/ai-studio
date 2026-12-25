@@ -240,6 +240,25 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
   );
 };
 
+// BundleWarnings says which pinned policies are invalid or have no effect.
+const BundleWarnings = ({ server }) => (
+  <>
+    {(server.bundle || []).some((p) => p.invalid_reason) && (
+      <Alert severity="warning" sx={{ mt: 2 }}>
+        {server.bundle
+          .filter((p) => p.invalid_reason)
+          .map((p) => `${p.policy?.name || p.policy?.tyk_policy_id}: ${p.invalid_reason}`)
+          .join("; ")}
+      </Alert>
+    )}
+    {(server.bundle_warnings || []).map((text, i) => (
+      <Alert key={i} severity="warning" sx={{ mt: 2 }} data-testid="bundle-warning">
+        {text}
+      </Alert>
+    ))}
+  </>
+);
+
 // BundleEditor pins one access policy and any number of consumption
 // policies from the connection's cached Tyk policies.
 const BundleEditor = ({ server, policies, onSaved, onError }) => {
@@ -300,19 +319,7 @@ const BundleEditor = ({ server, policies, onSaved, onError }) => {
           />
         </Grid>
       </Grid>
-      {(server.bundle || []).some((p) => p.invalid_reason) && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          {server.bundle
-            .filter((p) => p.invalid_reason)
-            .map((p) => `${p.policy?.name || p.policy?.tyk_policy_id}: ${p.invalid_reason}`)
-            .join("; ")}
-        </Alert>
-      )}
-      {(server.bundle_warnings || []).map((text) => (
-        <Alert key={text} severity="warning" sx={{ mt: 2 }} data-testid="bundle-warning">
-          {text}
-        </Alert>
-      ))}
+      <BundleWarnings server={server} />
       <Box sx={{ mt: 3 }}>
         <PrimaryButton variant="contained" onClick={save} disabled={saving} data-testid="save-bundle">
           Save bundle
@@ -896,7 +903,12 @@ const MCPServerDetail = () => {
             ) : null
           }
         >
-          <Can permission={P.MCP_SERVERS_WRITE} workspaceId={wsId} fallback={<Typography variant="body2">{(server.bundle || []).map((p) => `${p.role}: ${p.policy?.name}`).join(", ") || "No bundle pinned."}</Typography>}>
+          <Can permission={P.MCP_SERVERS_WRITE} workspaceId={wsId} fallback={(
+            <>
+              <Typography variant="body2">{(server.bundle || []).map((p) => `${p.role}: ${p.policy?.name}`).join(", ") || "No bundle pinned."}</Typography>
+              <BundleWarnings server={server} />
+            </>
+          )}>
             <BundleEditor server={server} policies={policies} onSaved={(s) => { setServer(s); notify("Bundle saved"); }} onError={setError} />
           </Can>
           <PolicyCreator
