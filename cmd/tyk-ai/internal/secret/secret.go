@@ -26,6 +26,10 @@ import (
 // ErrNotFound is returned for a key a store does not hold.
 var ErrNotFound = errors.New("not found in the secret store")
 
+// ErrLocked is returned when the store is locked and nobody unlocked it. Only
+// SecretTool can tell; the others wait for the user until the context ends.
+var ErrLocked = errors.New("the keyring is locked; unlock it and try again")
+
 // service names tyk-ai's items in the operating system's store.
 const service = "tyk-ai"
 
@@ -149,16 +153,31 @@ func (s SecretTool) Get(ctx context.Context, key string) (string, error) {
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && strings.TrimSpace(errOut) == "" {
-			return "", ErrNotFound // exit 1 and no message
+			// Exit 1 and no message: no item, or one in a locked keyring.
+			if s.lists(ctx, key) {
+				return "", ErrLocked
+			}
+			return "", ErrNotFound
 		}
 		return "", s.r.failure(err, errOut)
 	}
 	return strings.TrimSuffix(out, "\n"), nil
 }
 
+// lists reports whether the store has an item for key, which it also says of
+// one that it cannot read. The output is not used for more: it can hold the
+// secret.
+func (s SecretTool) lists(ctx context.Context, key string) bool {
+	out, _, err := s.r.run(ctx, "", "search", "service", service, "account", key)
+	return err == nil && strings.TrimSpace(out) != ""
+}
+
 func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 	_, errOut, err := s.r.run(ctx, secret, "store", "--label=tyk-ai "+key, "service", service, "account", key)
 	if err != nil {
+		if strings.Contains(errOut, "locked collection") {
+			return ErrLocked
+		}
 		return s.r.failure(err, errOut)
 	}
 	return verify(ctx, s, key, secret)

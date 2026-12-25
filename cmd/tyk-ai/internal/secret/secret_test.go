@@ -37,10 +37,13 @@ delete-generic-password) [ -f "$D/$5.item" ] || { echo "security: The specified 
 esac
 `
 
+// With a file "locked" beside the items it answers as secret-tool 0.21.4 does
+// for a locked GNOME keyring.
 const fakeSecretTool = `
 case "$1" in
-store) cat > "$D/$6.item";;
-lookup) [ -f "$D/$5.item" ] || exit 1; cat "$D/$5.item";;
+store) [ ! -e "$D/locked" ] || { echo "secret-tool: Cannot create an item in a locked collection" >&2; exit 1; }; cat > "$D/$6.item";;
+lookup) [ -f "$D/$5.item" ] && [ ! -e "$D/locked" ] || exit 1; cat "$D/$5.item";;
+search) [ -f "$D/$5.item" ] || exit 0; echo "[/1]"; echo "label = "; [ ! -e "$D/locked" ] || echo "secret-tool: Cannot get secret of a locked object" >&2;;
 clear) [ -f "$D/$5.item" ] || exit 1; rm "$D/$5.item";;
 esac
 `
@@ -124,4 +127,21 @@ func TestCommandFailures(t *testing.T) {
 	bin, _ = fakeTool(t, "cat >/dev/null; exit 0\n")
 	assert.Error(t, NewSecretTool(bin).Set(t.Context(), "k", "the-secret"))
 	assert.Error(t, NewKeychain(bin).Set(t.Context(), "k", strings.Repeat("x", 5000)))
+}
+
+func TestSecretTool_Locked(t *testing.T) {
+	bin, log := fakeTool(t, fakeSecretTool)
+	s := NewSecretTool(bin)
+	require.NoError(t, s.Set(t.Context(), "k", "v"))
+	locked := filepath.Join(filepath.Dir(log), "locked")
+	require.NoError(t, os.WriteFile(locked, nil, 0o600))
+	_, err := s.Get(t.Context(), "k")
+	require.ErrorIs(t, err, ErrLocked)
+	_, err = s.Get(t.Context(), "other")
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, s.Set(t.Context(), "k", "v2"), ErrLocked)
+	require.NoError(t, os.Remove(locked))
+	got, err := s.Get(t.Context(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, "v", got)
 }

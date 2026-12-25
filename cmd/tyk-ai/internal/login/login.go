@@ -241,9 +241,9 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 }
 
 // save keeps tok and the record of its login, in the store rec names or, when
-// that fails, in a file, which it says. It sets rec.Store, and rec.ID if it
-// has none.
-func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
+// that fails, in a file, which it says; for a new login not when the store is
+// only locked. It sets rec.Store, and rec.ID if it has none.
+func (m *Manager) save(ctx context.Context, rec *record, tok tokens, newLogin bool) error {
 	b, err := json.Marshal(tok)
 	if err != nil {
 		return err
@@ -261,6 +261,9 @@ func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
 		}
 		if err == nil {
 			return m.saveRecord(*rec)
+		}
+		if newLogin && errors.Is(err, secret.ErrLocked) {
+			return err
 		}
 		m.Message("Warning: " + err.Error() + ".")
 	}
@@ -443,7 +446,7 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 	rec.RefreshSent, rec.RetryAfter, rec.Silent = "", time.Time{}, false
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
-	if err := m.save(saveCtx, &rec, next); err != nil {
+	if err := m.save(saveCtx, &rec, next, false); err != nil {
 		m.Message(fmt.Sprintf("Warning: the refreshed sign-in could not be saved (%v). When this token expires, run: %s", err, rec.target().Command("login")))
 	}
 	return next.Access, nil
@@ -468,6 +471,9 @@ func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Targe
 		return t, err
 	}
 	tok, loadErr := m.load(ctx, rec)
+	if errors.Is(loadErr, secret.ErrLocked) {
+		return t, fmt.Errorf("not signed out: %w", loadErr) // nor can it be deleted
+	}
 	var revokeErr error
 	switch {
 	case loadErr == nil:

@@ -161,6 +161,8 @@ type memory struct {
 	items map[string]string
 	fail  error
 	slow  time.Duration // of Set
+	// locked: items are there, but cannot be read or written.
+	locked bool
 }
 
 func (*memory) Name() string { return "memory" }
@@ -171,6 +173,9 @@ func (m *memory) Get(_ context.Context, k string) (string, error) {
 	if !ok {
 		return "", secret.ErrNotFound
 	}
+	if m.locked {
+		return "", secret.ErrLocked
+	}
 	return v, nil
 }
 func (m *memory) Set(ctx context.Context, k, v string) error {
@@ -180,6 +185,9 @@ func (m *memory) Set(ctx context.Context, k, v string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(m.slow):
+	}
+	if m.locked {
+		return secret.ErrLocked
 	}
 	if m.fail != nil {
 		return m.fail
@@ -550,7 +558,7 @@ func TestToken_UnreachableKeepsTheDeadline(t *testing.T) {
 	defer ln.Close()
 	target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
 	rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
-	require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(-time.Hour)}))
+	require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(-time.Hour)}, false))
 	start := time.Now()
 	_, err = f.Token(within(t, 300*time.Millisecond), target, 0)
 	require.ErrorIs(t, err, ErrUnavailable)
@@ -756,6 +764,50 @@ func TestStoreFallback_LeavesNoTokens(t *testing.T) {
 	})
 }
 
+// A locked keyring is said to be locked, never taken for a missing sign-in, and
+// no new sign-in goes to a file because of it.
+func TestLockedKeyring(t *testing.T) {
+	f := signedIn(t)
+	f.store.locked, f.said = true, nil
+	_, err := f.Token(t.Context(), f.target, 0)
+	require.ErrorIs(t, err, secret.ErrLocked)
+	assert.NotErrorIs(t, err, ErrNotLoggedIn)
+	assert.NotContains(t, err.Error(), "tyk-ai login")
+	_, err = f.Logout(t.Context(), f.target)
+	require.ErrorIs(t, err, secret.ErrLocked)
+	assert.ErrorContains(t, err, "not signed out")
+	// With a sign-in in it, a new one does not even start.
+	f.OpenBrowser = func(string) error { t.Error("the browser opened"); return nil }
+	require.ErrorIs(t, f.LoginDevice(t.Context(), f.target), secret.ErrLocked)
+	require.ErrorIs(t, f.LoginBrowser(t.Context(), f.target), secret.ErrLocked)
+	assert.Zero(t, f.studio.grants("/x/claude-code/oauth/device_authorization"))
+	assert.Empty(t, f.said)
+
+	// The first one for an agent: it is ended in Studio, and kept nowhere.
+	codex := cliflags.Target{Agent: "codex", Studio: f.target.Studio}
+	require.ErrorIs(t, f.LoginDevice(t.Context(), codex), secret.ErrLocked)
+	assert.Equal(t, []string{"mcprt_secret-2"}, f.studio.revoked)
+	files, err := filepath.Glob(filepath.Join(f.Dir.Logins(), "*.secret"))
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	f.store.locked = false
+	_, err = f.Token(t.Context(), codex, 0)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+	assert.Equal(t, "mcpat_secret-1", f.token(t), "the sign-in was still there")
+
+	// Locked while a refresh was in flight: the new tokens go to a file, as
+	// the old ones are used up.
+	f.studio.setAfter(func(http.ResponseWriter) bool {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		f.store.locked = true
+		return false
+	})
+	f.clock.add(2 * time.Hour)
+	assert.Equal(t, "mcpat_secret-3", f.token(t))
+	assert.Equal(t, "mcpat_secret-3", f.token(t))
+}
+
 // Saving has its own time: the caller's is up when the answer comes.
 func TestToken_SavingOutlivesTheDeadline(t *testing.T) {
 	f := signedIn(t)
@@ -782,7 +834,7 @@ func TestToken_CancelledStartsNoPause(t *testing.T) {
 			// The TLS handshake never ends, so nothing is sent.
 			target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
 			rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
-			require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(left)}))
+			require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(left)}, false))
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(200*time.Millisecond, cancel)
 			tok, err := f.Token(ctx, target, 0)
