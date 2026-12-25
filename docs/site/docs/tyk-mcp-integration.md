@@ -544,9 +544,10 @@ you registered in AI Studio and to servers linked to a submission.
   the other, which can take a second or more per server on a Tyk Gateway
   connection. After 20 seconds the save goes on without the servers that are
   not done, and the next sync adds them.
-- **If the change cannot be made now:** Tyk refuses it, the proxy or its
-  policies were edited or cannot be read, or a sync is running. The server is
-  left out with the reason, and AI Studio tries again at the next sync.
+- **If the change cannot be made now:** Tyk refuses it, the proxy was edited in
+  Tyk since the last sync, the proxy or the policies cannot be read, or a sync
+  is running. The server is left out with the reason, and AI Studio tries again
+  at the next sync.
 
 AI Studio does not change a proxy, and leaves the server out, if:
 
