@@ -1,0 +1,113 @@
+name: Coding Agent Policies
+
+# make test-policy-conformance: the current releases of Claude Code and Codex
+# get a policy from an Enterprise Studio and obey it (TAS-102;
+# tests/signinconformance/doc.go). The model vendor is a mock. The job summary
+# has the versions and the results.
+#
+# It installs the newest npm releases of the agents, unpinned, so nothing of
+# value may be within their reach. They are installed (docker build) and run
+# only in containers. Those get neither the license nor the checkout, and their
+# network has no internet access. The checkout keeps no token.
+#
+# Nothing requires this workflow. It fails when a new release of an agent, or a
+# change of ours, breaks the policies.
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      claude_version:
+        description: Claude Code version (default is the current release)
+        type: string
+      codex_version:
+        description: Codex version (default is the current release)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOPRIVATE: github.com/TykTechnologies/ai-studio-enterprise
+
+jobs:
+  policies:
+    name: Policies of Claude Code and Codex
+    runs-on: ubuntu-latest
+    # More than the test's own 90 minutes, so that it can clean up and report.
+    timeout-minutes: 120
+    steps:
+      - name: Check the versions asked for
+        env:
+          CLAUDE_VERSION: ${{ inputs.claude_version }}
+          CODEX_VERSION: ${{ inputs.codex_version }}
+        run: |
+          for v in "$CLAUDE_VERSION" "$CODEX_VERSION"; do
+            if [[ -n "$v" && ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Not a version number, such as 1.2.3 or 1.2.3-beta.1"
+              exit 1
+            fi
+          done
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only this submodule. The token is git configuration in this step's
+      # environment, so it is in no file. .gitmodules has SSH URLs, hence the
+      # insteadOf.
+      - name: Check out the enterprise submodule
+        env:
+          TOKEN: ${{ secrets.CI_SUBMODULE_PAT }}
+        run: |
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="url.https://x-access-token:${TOKEN}@github.com/.insteadOf"
+          export GIT_CONFIG_VALUE_0="git@github.com:"
+          git submodule update --init --depth 1 enterprise
+
+      # The two steps above leave no token behind; this fails if a change to
+      # them, or a later version of the action, does.
+      - name: Check that no token is left
+        run: |
+          for dir in . enterprise; do
+            if git -C "$dir" config --local --includes --name-only --get-regexp '^http\..*extraheader$|^includeif\.|^credential\.|^url\..*insteadof$' ||
+              git -C "$dir" config --local --includes --get-regexp '\.url$' | grep -q '://[^/]*@'; then
+              echo "::error::$dir has git credentials after the checkout"
+              exit 1
+            fi
+          done
+          if compgen -G "$RUNNER_TEMP/git-credentials-*" >/dev/null; then
+            echo "::error::A git credentials file is left after the checkout"
+            exit 1
+          fi
+
+      # The Enterprise build needs files that live in the submodule.
+      - name: Link the enterprise files
+        run: make ent-link
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        run: command -v tmux >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux)
+
+      - name: Run the conformance test
+        env:
+          # The test hands it to Studio and the Microgateway only.
+          TYK_AI_LICENSE: ${{ secrets.TYK_AI_LICENSE_V2 }}
+          SIGNIN_CLAUDE_VERSION: ${{ inputs.claude_version }}
+          SIGNIN_CODEX_VERSION: ${{ inputs.codex_version }}
+          SIGNIN_REPORT: ${{ runner.temp }}/policies.md
+        run: make test-policy-conformance
+
+      - name: Report
+        if: ${{ always() }}
+        run: cat "$RUNNER_TEMP/policies.md" >> "$GITHUB_STEP_SUMMARY" || echo "The test did not start; see the log." >> "$GITHUB_STEP_SUMMARY"
