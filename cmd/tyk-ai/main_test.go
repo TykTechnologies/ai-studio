@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
 )
 
@@ -87,4 +89,29 @@ func TestCommands(t *testing.T) {
 		assert.Equal(t, "dev\n", out, arg)
 	}
 	require.Equal(t, 0, func() int { c, _, _ := tyk("token", "-h"); return c }())
+}
+
+// unusedStore is a keychain that login --in-file must not write to.
+type unusedStore struct{ t *testing.T }
+
+func (unusedStore) Name() string { return "unused" }
+func (unusedStore) Get(context.Context, string) (string, error) {
+	return "", secret.ErrNotFound
+}
+func (s unusedStore) Set(context.Context, string, string) error {
+	s.t.Error("the token went to the keychain")
+	return nil
+}
+func (unusedStore) Delete(context.Context, string) error { return nil }
+
+func TestLogin_InFile(t *testing.T) {
+	f := newPolicyFixture(t)
+	var errOut bytes.Buffer
+	a := &app{stdout: &errOut, stderr: &errOut, logins: &login.Manager{Dir: f.dir, System: unusedStore{t}, HTTP: httpx.New(), Now: time.Now,
+		Message: func(s string) { errOut.WriteString(s + "\n") }}}
+	require.Zero(t, run(t.Context(), a, []string{"login", "--agent", "codex", "--studio", f.studio.URL, "--in-file"}), errOut.String())
+	assert.Contains(t, errOut.String(), "in a file that programs you run can read")
+	files, err := filepath.Glob(filepath.Join(f.dir.Logins(), "codex-*.secret"))
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
 }

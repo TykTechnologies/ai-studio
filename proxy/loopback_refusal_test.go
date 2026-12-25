@@ -163,8 +163,10 @@ func TestUpstreamTransportFailure_IsRecorded(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.path+" "+map[bool]string{true: "streaming", false: "buffered"}[c.body == failoverStreamBody], func(t *testing.T) {
-			h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), asVendor(models.OPENAI))
-			h.primaryVendor.server.Close() // connection refused
+			h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), func(primary, fallback *models.LLM) {
+				asVendor(models.OPENAI)(primary, fallback)
+				primary.APIEndpoint = closedURL
+			})
 
 			resp, got := h.post(c.path, c.body)
 			require.Equal(t, http.StatusBadGateway, resp.StatusCode, "body: %s", got)

@@ -26,11 +26,12 @@ import {
   listMyAgentProjects,
   registerMyAgent,
 } from "../../services/myAgentsService";
+import { useIsEnterprise } from "../../../admin/context/EditionContext";
 
 // Register an agent (znqr.70, TAS-132): an agent of the user's own, or one
-// in a project they lead, with a generated key (shown once) or an identity
-// provider client. Every registration waits for an administrator. A SPIFFE
-// ID, and a key for a project's agent, are shown but not available yet.
+// in a project they lead, with a generated key (shown once), an identity
+// provider client or a workload's SPIFFE ID (both Enterprise). Every
+// registration waits for an administrator.
 
 const STANDALONE = "";
 
@@ -43,9 +44,11 @@ const emptyForm = {
   issuer_id: "",
   tenant_id: "",
   client_id: "",
+  spiffe_id: "",
 };
 
 const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
+  const isEnterprise = useIsEnterprise();
   const [form, setForm] = useState(emptyForm);
   const [issuers, setIssuers] = useState([]);
   const [ledProjects, setLedProjects] = useState([]);
@@ -76,13 +79,13 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const inProject = form.project !== STANDALONE;
-  // What the approvals can accept today (znqr.275 adds the rest).
-  const keyAvailable = !inProject;
   const idpAvailable = issuers.length > 0;
-  const kindAvailable = form.kind === "key" ? keyAvailable : form.kind === "idp_client" ? idpAvailable : false;
-  const idpComplete = form.issuer_id !== "" && form.tenant_id.trim() && form.client_id.trim();
-  const canSubmit =
-    !saving && form.name.trim() && kindAvailable && (form.kind !== "idp_client" || idpComplete);
+  const identityComplete = {
+    key: true,
+    idp_client: idpAvailable && form.issuer_id !== "" && form.tenant_id.trim() && form.client_id.trim(),
+    spiffe: isEnterprise && form.spiffe_id.trim(),
+  }[form.kind];
+  const canSubmit = !saving && form.name.trim() && identityComplete;
 
   const submit = async () => {
     setSaving(true);
@@ -99,6 +102,7 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
       body.identity.tenant_id = form.tenant_id.trim();
       body.identity.client_id = form.client_id.trim();
     }
+    if (form.kind === "spiffe") body.identity.spiffe_id = form.spiffe_id.trim();
     try {
       const r = await registerMyAgent(body);
       setDone(r);
@@ -211,12 +215,7 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
         <FormControl sx={{ mt: 2 }} fullWidth>
           <FormLabel>Identity</FormLabel>
           <RadioGroup value={form.kind} onChange={set("kind")}>
-            <FormControlLabel value="key" control={<Radio />} label="Generate a key" disabled={!keyAvailable} />
-            {!keyAvailable && (
-              <FormHelperText sx={{ mt: -1, ml: 4 }}>
-                Not available yet for a project's agent: use an identity provider client.
-              </FormHelperText>
-            )}
+            <FormControlLabel value="key" control={<Radio />} label="Generate a key" />
             <FormControlLabel
               value="idp_client"
               control={<Radio />}
@@ -226,8 +225,10 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
             {!idpAvailable && (
               <FormHelperText sx={{ mt: -1, ml: 4 }}>No identity provider is set up for agents.</FormHelperText>
             )}
-            <FormControlLabel value="spiffe" control={<Radio />} label="SPIFFE ID" disabled />
-            <FormHelperText sx={{ mt: -1, ml: 4 }}>Not available yet.</FormHelperText>
+            <FormControlLabel value="spiffe" control={<Radio />} label="SPIFFE ID" disabled={!isEnterprise} />
+            {!isEnterprise && (
+              <FormHelperText sx={{ mt: -1, ml: 4 }}>Available in the Enterprise Edition.</FormHelperText>
+            )}
           </RadioGroup>
         </FormControl>
         {form.kind === "idp_client" && idpAvailable && (
@@ -251,6 +252,17 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
             <TextField label="Tenant ID" value={form.tenant_id} onChange={set("tenant_id")} fullWidth required margin="dense" />
             <TextField label="Client ID" value={form.client_id} onChange={set("client_id")} fullWidth required margin="dense" />
           </Box>
+        )}
+        {form.kind === "spiffe" && isEnterprise && (
+          <TextField
+            label="Workload's SPIFFE ID"
+            value={form.spiffe_id}
+            onChange={set("spiffe_id")}
+            fullWidth
+            required
+            margin="dense"
+            helperText="For example spiffe://example.org/ns/agents/sa/support"
+          />
         )}
       </DialogContent>
       <DialogActions>

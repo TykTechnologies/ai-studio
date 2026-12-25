@@ -23,7 +23,9 @@ const maxAppGovernanceFlags = 16
 // SetAppGovernanceState lets a governance plugin suspend or reactivate an
 // App and raise or clear governance flags on it. It cannot change what the
 // App may access. Every change is written to the audit trail, attributed to
-// the plugin, with the reason. Requires apps.lifecycle.
+// the plugin, with the reason. Requires apps.lifecycle. An App whose SPIFFE
+// ID awaits approval is not reactivated by a plugin (PermissionDenied): an
+// administrator must approve it.
 func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, req *pb.SetAppGovernanceStateRequest) (*pb.SetAppGovernanceStateResponse, error) {
 	plugin, err := s.validatePluginScope(ctx, models.ServiceScopeAppsLifecycle)
 	if err != nil {
@@ -60,6 +62,9 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 		}
 		if errors.Is(err, services.ErrReservedGovernanceFlag) {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		if errors.Is(err, services.ErrSPIFFEApprovalNeedsAdmin) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "failed to update app: %v", err)
 	}

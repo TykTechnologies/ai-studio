@@ -69,6 +69,14 @@ const ACTION_TEXT = {
   },
 };
 
+// Said after a status change: the admin must know whether the gateways still
+// serve the agent. "Block resume" changes nothing for them.
+const DONE_TEXT = {
+  suspend: "Agent suspended. Connected Microgateways refuse its calls within seconds, without a push.",
+  reactivate: "Agent reactivated. Connected Microgateways follow within seconds, without a push.",
+  revoke: "Agent revoked. Connected Microgateways refuse its calls within seconds, without a push.",
+};
+
 const Field = ({ label, children }) => (
   <Grid item xs={12} sm={6} md={4}>
     <Typography variant="bodySmallDefault" color="text.defaultSubdued">
@@ -151,6 +159,7 @@ const AgentIdentityDetail = () => {
       const res = await setAgentStatus(id, action === "hold" ? "suspend" : action);
       setApp(res.app);
       setWarnings(res.warnings);
+      if (DONE_TEXT[action]) notify(DONE_TEXT[action]);
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
     }

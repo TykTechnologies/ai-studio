@@ -152,6 +152,11 @@ const MyAgentDetail = () => {
           {actionError}
         </Alert>
       )}
+      {(body.warnings || []).map((w) => (
+        <Alert key={w} severity="warning" sx={{ mb: 2 }} data-testid="my-agent-key-warning">
+          {w}
+        </Alert>
+      ))}
       {agent.description && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           {agent.description}

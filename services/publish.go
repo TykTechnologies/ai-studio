@@ -7,6 +7,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // The Set*Active methods flip an object's live switch and nothing else. They
@@ -85,6 +86,9 @@ func (s *Service) SetDatasourceActive(id uint, active bool, userID uint) (*model
 }
 
 // SetAppActive sets the is_active flag of an app. Apps have no object hooks.
+// Activating one that awaits approval approves its identity;
+// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID and userID (0 for a
+// plugin) is no administrator.
 func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, error) {
 	return s.SetAppActiveIn(context.Background(), id, active, userID)
 }
@@ -94,13 +98,16 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 func (s *Service) SetAppActiveIn(ctx context.Context, id uint, active bool, userID uint) (app *models.App, err error) {
 	// Activating an App can switch its key on too (its approval): one wait.
 	err = s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) (err error) {
-		app, err = s.setAppActive(ctx, id, active, userID)
+		app, err = s.setAppActive(ctx, id, active, userID, nil)
 		return err
 	})
 	return app, err
 }
 
-func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint) (*models.App, error) {
+// setAppActive is SetAppActiveIn. write, if not nil, changes the App's
+// governance flags in the same transaction, after the approval was decided on
+// the stored ones; it is not called when the App is already as asked.
+func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint, write func(tx *gorm.DB, app *models.App) error) (*models.App, error) {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return nil, err
@@ -113,7 +120,32 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 		// the member instead.
 		return nil, projects.ErrManagedByProject.WithMessage("this App is managed by its project, so it is not switched on or off here: suspend, reactivate or remove the member instead")
 	}
-	if err := s.DB.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
+	// Activating an App awaiting approval for its identity approves it
+	// (TAS-51), in the same transaction: refused (a SPIFFE ID needs an
+	// administrator), the App stays inactive.
+	var approved []uint
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
+			return err
+		}
+		// Its flags as they are now, with the row locked.
+		stored, err := lockApp(tx, id)
+		if err != nil {
+			return err
+		}
+		if active {
+			if approved, err = approvePendingBindings(tx, stored, userID); err != nil {
+				return err
+			}
+		}
+		if write != nil {
+			if err := write(tx, stored); err != nil {
+				return err
+			}
+		}
+		app.Metadata = stored.Metadata
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	app.IsActive = active
@@ -131,9 +163,7 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 		}
 	}
 	if active {
-		// Activating an App awaiting approval for its token client
-		// approves it (TAS-51).
-		s.approveTokenBindingOnActivation(ctx, id, userID)
+		s.finishApprovalOnActivation(ctx, app, approved, userID)
 	}
 	return app, nil
 }

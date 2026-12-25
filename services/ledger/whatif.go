@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
@@ -26,6 +27,7 @@ const (
 	maxWhatIfDays     = 90
 	maxWhatIfLevers   = 10
 	maxWhatIfItems    = 50
+	maxWhatIfParam    = 255 // characters, as many as a model has in the ledger
 )
 
 // ErrInvalidWhatIf is wrapped by what CheckWhatIf returns.
@@ -110,6 +112,13 @@ func leverOf(id string, params map[string]any) (lever, error) {
 func readParams(params map[string]any, to any) error {
 	if len(params) == 0 {
 		return nil
+	}
+	// Not in what is decoded: params are stored as they came, and two keys can
+	// differ in case alone.
+	for key, v := range params {
+		if s, ok := v.(string); ok && utf8.RuneCountInString(s) > maxWhatIfParam {
+			return fmt.Errorf("%.50q has more than %d characters", key, maxWhatIfParam)
+		}
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
