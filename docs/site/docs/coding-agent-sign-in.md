@@ -169,6 +169,7 @@ Things to know:
 
 - **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
 - **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
+- **A locked keychain does not end the sign-in.** Unlock it and run the command again. On Linux, `tyk-ai` may say that you are not signed in; unlock the keyring before you sign in again. See [If the keychain is locked](./tyk-ai-install.md#if-the-keychain-is-locked).
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
 - **It was tested** with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
