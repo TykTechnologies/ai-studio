@@ -231,7 +231,12 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 - **On macOS**, the system asks for the keychain's password. When a tool asks `tyk-ai` for a token, `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
 - **On Linux**, `tyk-ai` says `the keyring is locked`. Unlock the keyring by signing in on the desktop of that machine.
 
-**If the keychain cannot keep a new sign-in, `tyk-ai login` stops**, whatever the reason. It ends the new sign-in in AI Studio, gives the reason, and prints the command with `--in-file`. Only on a machine without a keychain program does it use a file by itself, with a warning.
+**If the keychain cannot keep a new sign-in, `tyk-ai login` stops**, whatever the reason. It ends the new sign-in in AI Studio, gives the reason, and prints the command with `--in-file`. If the keychain does not answer, that takes about a minute. Two cases where you need `--in-file`:
+
+- on Windows, an SSH session that you opened with a key
+- on Linux, a server that has `secret-tool` but no keyring service running
+
+Only on a machine without a keychain program does `tyk-ai login` use a file by itself, with a warning.
 
 **If you cannot unlock or use the keychain**, for example because you only use the machine over SSH, keep the sign-in in a file:
 
