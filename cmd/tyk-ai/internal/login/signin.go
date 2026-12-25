@@ -28,8 +28,11 @@ func call(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // locked returns an error when t's current login is in a locked store: a new
-// one could not be kept there either.
+// one could not be kept there either. It does not matter with InFile.
 func (m *Manager) locked(ctx context.Context, t cliflags.Target) error {
+	if m.InFile {
+		return nil
+	}
 	if _, _, err := m.current(ctx, t); errors.Is(err, secret.ErrLocked) {
 		return err
 	}
@@ -198,13 +201,19 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 	old, oldTok, oldErr := m.current(ctx, t)
 
 	rec := record{Studio: t.Studio, Agent: t.Agent, Store: secret.FileName}
-	if m.System != nil {
+	switch {
+	case m.InFile:
+		m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
+	case m.System != nil:
 		rec.Store = m.System.Name()
-	} else {
+	default:
 		m.Message("Warning: there is no keychain here, so the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
 	}
 	if err := m.save(ctx, &rec, tok, true); err != nil {
 		revoke(tok)
+		if errors.Is(err, secret.ErrLocked) {
+			err = storeLocked(t)
+		}
 		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}
 	if old.Store != "" {

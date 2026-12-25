@@ -28,7 +28,7 @@ var ErrNotFound = errors.New("not found in the secret store")
 
 // ErrLocked is returned when the store is locked and nobody unlocked it. Only
 // SecretTool can tell; the others wait for the user until the context ends.
-var ErrLocked = errors.New("the keyring is locked; unlock it and try again")
+var ErrLocked = errors.New("the keyring is locked")
 
 // service names tyk-ai's items in the operating system's store.
 const service = "tyk-ai"
@@ -185,10 +185,15 @@ func (s SecretTool) Set(ctx context.Context, key, secret string) error {
 
 func (s SecretTool) Delete(ctx context.Context, key string) error {
 	_, errOut, err := s.r.run(ctx, "", "clear", "service", service, "account", key)
-	if err != nil && strings.TrimSpace(errOut) != "" {
+	switch {
+	case err == nil:
+		return nil
+	case strings.TrimSpace(errOut) != "":
 		return s.r.failure(err, errOut)
+	case s.lists(ctx, key):
+		return ErrLocked
 	}
-	return nil
+	return nil // there was none
 }
 
 // verify reads a secret back: a command may report success for an item it did

@@ -66,6 +66,9 @@ type Manager struct {
 	Message func(string)
 	// OpenBrowser opens a URL for LoginBrowser. Nil only shows it.
 	OpenBrowser func(url string) error
+	// InFile keeps a new login in a file, though there is a System. The
+	// login's record says so to every later call.
+	InFile bool
 }
 
 // record is a login without its tokens.
@@ -149,6 +152,11 @@ func notLoggedIn(t cliflags.Target) error {
 	return fmt.Errorf("%w to AI Studio. Run: %s", ErrNotLoggedIn, t.Command("login"))
 }
 
+// storeLocked says so, with the command that does without the store at the end.
+func storeLocked(t cliflags.Target) error {
+	return fmt.Errorf("%w. Unlock it, or keep the sign-in in a file: %s --in-file", secret.ErrLocked, t.Command("login"))
+}
+
 func loginEnded(t cliflags.Target) error {
 	return fmt.Errorf("%w. Run: %s", ErrLoginEnded, t.Command("login"))
 }
@@ -230,6 +238,9 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 	v, err := s.Get(ctx, rec.key())
 	if errors.Is(err, secret.ErrNotFound) {
 		return tok, notLoggedIn(rec.target())
+	}
+	if errors.Is(err, secret.ErrLocked) {
+		return tok, storeLocked(rec.target())
 	}
 	if err != nil {
 		return tok, fmt.Errorf("could not read the saved token: %w", err)
@@ -472,7 +483,7 @@ func (m *Manager) Logout(ctx context.Context, t cliflags.Target) (cliflags.Targe
 	}
 	tok, loadErr := m.load(ctx, rec)
 	if errors.Is(loadErr, secret.ErrLocked) {
-		return t, fmt.Errorf("not signed out: %w", loadErr) // nor can it be deleted
+		return t, fmt.Errorf("not signed out: %w. Unlock it and try again", secret.ErrLocked) // nor can it be deleted
 	}
 	var revokeErr error
 	switch {
