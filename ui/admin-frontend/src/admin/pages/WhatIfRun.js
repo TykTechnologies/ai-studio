@@ -18,7 +18,7 @@ import {
 } from "@mui/material";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
-import { leverText, reasonText } from "../components/what-if/levers";
+import { levelText, leverText, reasonText } from "../components/what-if/levers";
 import { agentTypeName, apiError, formatMoney, formatTime } from "../components/coding-agents/format";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { formatTokens } from "../components/agent-tracing/sessionFilters";
@@ -63,11 +63,74 @@ const change = (lever) => {
   return `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
 };
 
+// Prices are kept per token and shown per million, as on the page of model prices.
+const PRICES = [
+  ["Input", "cpit"],
+  ["Output", "cpt"],
+  ["Cache read", "cache_read_pt"],
+  ["Cache write (5 minutes)", "cache_write_pt"],
+  ["Cache write (1 hour)", "cache_write_1h_pt"],
+];
+const priceText = (price, currency) =>
+  price ? `${(price * 1e6).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${currency}` : "Not set";
+
+const Prices = ({ prices, withheld }) => (
+  <Section title="Model prices used">
+    {prices.length === 0 ? (
+      <Typography variant="body2" color="text.secondary">
+        {withheld
+          ? "The model prices are saved with this calculation. To see them, you need the permission to read model prices."
+          : "No model prices are saved with this calculation."}
+      </Typography>
+    ) : (
+      <>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Per million tokens, as they were when this was calculated.
+        </Typography>
+        <TableContainer>
+          <Table size="small" aria-label="Model prices used">
+            <TableHead>
+              <TableRow>
+                <StyledTableHeaderCell>Model</StyledTableHeaderCell>
+                <StyledTableHeaderCell>Vendor</StyledTableHeaderCell>
+                {PRICES.map(([label]) => (
+                  <StyledTableHeaderCell key={label} align="right">
+                    {label}
+                  </StyledTableHeaderCell>
+                ))}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {prices.map((p) => (
+                <StyledTableRow key={`${p.vendor}/${p.model_name}`}>
+                  <StyledTableCell>{p.model_name}</StyledTableCell>
+                  <StyledTableCell>{p.vendor}</StyledTableCell>
+                  {PRICES.map(([label, field]) => (
+                    <StyledTableCell key={label} align="right" sx={{ whiteSpace: "nowrap" }}>
+                      {priceText(p[field], p.currency)}
+                    </StyledTableCell>
+                  ))}
+                </StyledTableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </>
+    )}
+  </Section>
+);
+
 const LeverResult = ({ lever, currency }) => {
   const title = leverText(lever);
+  const level = lever.level && (
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+      {lever.projected ? "Calculated from" : "Works with"} {levelText(lever.level)}.
+    </Typography>
+  );
   if (!lever.projected) {
     return (
       <Section title={title}>
+        {level}
         <Alert severity="info">Not calculated. {reasonText(lever.skipped)}</Alert>
       </Section>
     );
@@ -75,6 +138,7 @@ const LeverResult = ({ lever, currency }) => {
   const perDay = lever.id === "budget";
   return (
     <Section title={title}>
+      {level}
       {lever.quality_unknown && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           This compares costs only. Whether the answers of the other model would do is not known.
@@ -286,6 +350,7 @@ const WhatIfRun = () => {
                 {run.levers.map((l, i) => (
                   <LeverResult key={`${l.id}-${i}`} lever={l} currency={run.currency} />
                 ))}
+                <Prices prices={run.prices || []} withheld={run.prices_withheld} />
               </>
             )}
           </>

@@ -100,6 +100,17 @@ describe("AppListView status column", () => {
     expect(pubClient.get).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a suspended agent as such", async () => {
+    const agent = listApp("1", "Release bot");
+    Object.assign(agent.attributes, { credential_active: false, kind: "agent", agent_status: "suspended" });
+    pubClient.get.mockImplementation((url) =>
+      url === "/common/apps" ? Promise.resolve({ data: { data: [agent] } }) : Promise.reject(new Error(`unexpected ${url}`)),
+    );
+    renderView();
+    await screen.findByText("Release bot");
+    expect(within(rowFor("Release bot")).getByText("Agent suspended")).toBeInTheDocument();
+  });
+
   it("falls back to Awaiting approval when the credential cannot be read", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps") {

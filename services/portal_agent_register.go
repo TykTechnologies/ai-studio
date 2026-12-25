@@ -15,8 +15,8 @@ import (
 
 // Portal agent registration (znqr.70, TAS-132): a portal user registers an
 // agent identity of their own, or one in a project they lead, with one
-// identity: a key generated for it (shown once) or an identity provider
-// client (an issuer's tenant and client id). Nothing registered here
+// identity: a key generated for it (shown once), an identity provider client
+// (an issuer's tenant and client id) or a workload's SPIFFE ID. Nothing registered here
 // serves before an administrator approves it: a generated key waits as
 // every portal App's key does, and an identity claim waits because a user
 // must never claim a client by naming it. There is no setting to skip it.
@@ -24,14 +24,12 @@ import (
 // What waits where:
 //   - a standalone agent with a key: its key is off (as every portal App's
 //     is) until an administrator activates it;
-//   - a standalone agent with an IdP client: the App is inactive and
-//     flagged, its token binding pending, in the token approvals
+//   - a standalone agent with an IdP client or a SPIFFE ID: the App is
+//     inactive and flagged, its binding pending, in the token approvals
 //     (ApproveTokenBinding, RejectTokenBinding);
-//   - an agent member with an IdP client: a pending agent member
-//     (projects.PendingAgentMembers), approved the same way.
-//
-// A SPIFFE ID, and a key on an agent member, are not offered yet
-// (ErrPortalAgentNotAvailable; znqr.275): the approvals cannot accept them.
+//   - an agent member, whatever its identity: a pending agent member
+//     (projects.PendingAgentMembers), approved the same way. Its key is off
+//     until then.
 
 // Portal agent identity kinds.
 const (
@@ -43,10 +41,6 @@ const (
 	portalAgentMaxAgentTypeLen  = 64
 	portalAgentMaxDescriptionLn = 2000
 )
-
-// ErrPortalAgentNotAvailable refuses a registration the approvals cannot
-// accept yet (znqr.275).
-var ErrPortalAgentNotAvailable = errors.New("this registration is not available yet")
 
 // ErrPortalAgentInvalid refuses a registration whose fields do not fit.
 var ErrPortalAgentInvalid = errors.New("invalid agent registration")
@@ -115,18 +109,13 @@ func (in *PortalAgentRegistration) validate() error {
 	id.TenantID, id.ClientID, id.SPIFFEID = strings.TrimSpace(id.TenantID), strings.TrimSpace(id.ClientID), strings.TrimSpace(id.SPIFFEID)
 	switch id.Kind {
 	case PortalAgentIdentityKey:
-		if in.ProjectID != nil {
-			return fmt.Errorf("%w: an agent in a project is registered with an identity provider client for now; a generated key for a project's agent is coming", ErrPortalAgentNotAvailable)
-		}
-	case PortalAgentIdentityIdP:
-		// The binding's own rules (issuer, tenant, lengths), before anything
-		// is created.
+	case PortalAgentIdentityIdP, PortalAgentIdentitySPIFFE:
+		// The binding's own rules (issuer, tenant, lengths, a SPIFFE ID's
+		// form), before anything is created.
 		draft := id.binding(0)
 		if err := models.NormalizeAppBinding(draft); err != nil {
 			return err
 		}
-	case PortalAgentIdentitySPIFFE:
-		return fmt.Errorf("%w: registering an agent with a SPIFFE ID is coming; use a generated key or an identity provider client for now", ErrPortalAgentNotAvailable)
 	default:
 		return bad("identity.kind must be key, idp_client or spiffe")
 	}
@@ -146,13 +135,21 @@ func (s *Service) RegisterPortalAgent(ctx context.Context, user *models.User, in
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
-	if in.Identity.Kind == PortalAgentIdentityIdP {
+	switch in.Identity.Kind {
+	case PortalAgentIdentityIdP:
 		if !EnterpriseBindingsAvailable() || issuers == nil {
 			return nil, &BindingEditionError{Kind: models.AppBindingTokenClient}
 		}
-		if err := s.checkPortalAgentClient(in.Identity, issuers); err != nil {
+		if err := checkPortalAgentIssuer(in.Identity, issuers); err != nil {
 			return nil, err
 		}
+	case PortalAgentIdentitySPIFFE:
+		if !EnterpriseBindingsAvailable() {
+			return nil, &BindingEditionError{Kind: models.AppBindingSPIFFE}
+		}
+	}
+	if err := s.checkPortalAgentIdentityFree(in.Identity); err != nil {
+		return nil, err
 	}
 	if in.ProjectID != nil {
 		return s.registerPortalAgentMember(ctx, user, in)
@@ -160,20 +157,37 @@ func (s *Service) RegisterPortalAgent(ctx context.Context, user *models.User, in
 	return s.registerStandalonePortalAgent(user, in)
 }
 
-// binding is the identity's token client binding for appID, pending.
+// binding is the identity's binding for appID, pending; nil for a generated
+// key, which needs none.
 func (id PortalAgentIdentity) binding(appID uint) *models.AppTokenBinding {
+	switch id.Kind {
+	case PortalAgentIdentityKey:
+		return nil
+	case PortalAgentIdentitySPIFFE:
+		return &models.AppTokenBinding{
+			AppID: appID, Kind: models.AppBindingSPIFFE, ClientID: id.SPIFFEID, ApprovalStatus: models.TokenBindingPending,
+		}
+	}
 	return &models.AppTokenBinding{
 		AppID: appID, Kind: models.AppBindingTokenClient, IssuerID: id.IssuerID, TenantID: id.TenantID, ClientID: id.ClientID,
 		ApprovalStatus: models.TokenBindingPending,
 	}
 }
 
-// checkPortalAgentClient refuses, before anything is created, an IdP
-// client whose issuer does not exist or is disabled, or that is already
-// bound to an App (any App: which one is not said). The binding's write
-// (models.CreateAppBinding, and the unique index) refuses a client taken
-// in between.
-func (s *Service) checkPortalAgentClient(id PortalAgentIdentity, issuers IssuerLookup) error {
+// label names the identity in a flag's reason.
+func (id PortalAgentIdentity) label() string {
+	switch id.Kind {
+	case PortalAgentIdentityKey:
+		return "a generated key"
+	case PortalAgentIdentitySPIFFE:
+		return "a SPIFFE ID"
+	}
+	return "an identity provider client"
+}
+
+// checkPortalAgentIssuer refuses, before anything is created, an IdP client
+// whose issuer does not exist or is disabled.
+func checkPortalAgentIssuer(id PortalAgentIdentity, issuers IssuerLookup) error {
 	iss, err := issuers(id.IssuerID)
 	if err != nil {
 		return err
@@ -184,7 +198,19 @@ func (s *Service) checkPortalAgentClient(id PortalAgentIdentity, issuers IssuerL
 	if !iss.Enabled {
 		return fmt.Errorf("%w: issuer %d is disabled", ErrPortalAgentInvalid, id.IssuerID)
 	}
-	if _, err := models.FindAppBinding(s.DB, models.AppBindingTokenClient, id.IssuerID, id.TenantID, id.ClientID); err == nil {
+	return nil
+}
+
+// checkPortalAgentIdentityFree refuses, before anything is created, an
+// identity that is already bound to an App (any App: which one is not said).
+// The binding's write (models.CreateAppBinding, and the unique index)
+// refuses one taken in between.
+func (s *Service) checkPortalAgentIdentityFree(id PortalAgentIdentity) error {
+	b := id.binding(0)
+	if b == nil {
+		return nil
+	}
+	if _, err := models.FindAppBinding(s.DB, b.Kind, b.IssuerID, b.TenantID, b.ClientID); err == nil {
 		return models.ErrBindingTaken
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
@@ -192,15 +218,35 @@ func (s *Service) checkPortalAgentClient(id PortalAgentIdentity, issuers IssuerL
 	return nil
 }
 
-// pendingPortalClientBinding writes the agent's IdP client binding,
+// pendingPortalBinding writes the agent's binding, if its identity has one,
 // pending (models.CreateAppBinding: its rules, one token client per App,
-// ErrBindingTaken when another App took the client first).
-func (s *Service) pendingPortalClientBinding(appID uint, id PortalAgentIdentity) (*models.AppTokenBinding, error) {
+// ErrBindingTaken when another App took the identity first).
+func (s *Service) pendingPortalBinding(db *gorm.DB, appID uint, id PortalAgentIdentity) error {
 	b := id.binding(appID)
-	if err := models.CreateAppBinding(s.DB, b); err != nil {
-		return nil, err
+	if b == nil {
+		return nil
 	}
-	return b, nil
+	return models.CreateAppBinding(db, b)
+}
+
+// bindStandalonePortalAgent writes a standalone agent's pending binding and,
+// for a SPIFFE ID, marks the registration complete in the same transaction:
+// an approval or activation meanwhile finds both or neither.
+func (s *Service) bindStandalonePortalAgent(appID uint, id PortalAgentIdentity, reason string) error {
+	if id.Kind != PortalAgentIdentitySPIFFE {
+		return s.pendingPortalBinding(s.DB, appID, id)
+	}
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockApp(tx, appID)
+		if err != nil {
+			return err
+		}
+		if err := s.pendingPortalBinding(tx, appID, id); err != nil {
+			return err
+		}
+		writeGovernanceFlag(app, PortalAgentRegisteredFlag, portalAgentRegisteredValue, reason, portalAgentApprovalSetter)
+		return saveGovernanceFlags(tx, app)
+	})
 }
 
 // registerStandalonePortalAgent creates an agent App the user owns, as a
@@ -224,16 +270,16 @@ func (s *Service) registerStandalonePortalAgent(user *models.User, in PortalAgen
 		key := app.Credential
 		return &PortalAgentRegistered{App: app, Key: &key, AwaitingApproval: true}, nil
 	}
-	// An IdP client: inactive and flagged before it holds the binding, so
+	// An IdP client or a SPIFFE ID: inactive and flagged before it holds the binding, so
 	// it is never live while pending, as an auto-provisioned App is.
 	inactive := false
-	if _, _, err := s.SetAppGovernanceState(app.ID, &inactive,
-		map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
-		"Registered in the portal with an identity provider client; an approver must accept it", portalAgentApprovalSetter); err != nil {
+	reason := "Registered in the portal with " + in.Identity.label() + "; an approver must accept it"
+	if _, _, err := s.setAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
+		reason, portalAgentApprovalSetter); err != nil {
 		s.discardPortalAgent(app.ID)
 		return nil, fmt.Errorf("the agent could not be held for approval, so it was removed: %w", err)
 	}
-	if _, err := s.pendingPortalClientBinding(app.ID, in.Identity); err != nil {
+	if err := s.bindStandalonePortalAgent(app.ID, in.Identity, reason); err != nil {
 		s.discardPortalAgent(app.ID)
 		return nil, err
 	}
@@ -246,8 +292,10 @@ func (s *Service) registerStandalonePortalAgent(user *models.User, in PortalAgen
 
 // registerPortalAgentMember adds a pending agent member of the project
 // (projects.PendingAgentMembers: the project's assets and allocation, its
-// key off) bound to the IdP client, pending: the token approvals accept or
-// reject it. If the binding cannot be written, the member is withdrawn.
+// key off), with its binding pending if its identity has one: the token
+// approvals accept or reject it. If a step fails, the member is withdrawn. An
+// agent without a token client is marked complete last
+// (MarkPortalAgentRegistered): until then it cannot be approved.
 func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.User, in PortalAgentRegistration) (*PortalAgentRegistered, error) {
 	pm, err := projects.PendingAgentMembersOf(s.ProjectsService())
 	if err != nil {
@@ -266,9 +314,10 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 		return nil, fmt.Errorf("the agent member of project %d has no App", *in.ProjectID)
 	}
 	appID := *m.AppID
+	reason := "Registered in the portal into a project with " + in.Identity.label() + "; an approver must accept it"
 	if _, _, err := s.SetAppGovernanceState(appID, nil,
 		map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
-		"Registered in the portal into a project with an identity provider client; an approver must accept it", portalAgentApprovalSetter); err != nil {
+		reason, portalAgentApprovalSetter); err != nil {
 		s.withdrawPortalAgentMember(ctx, pm, appID)
 		return nil, fmt.Errorf("the agent could not be held for approval, so it was withdrawn: %w", err)
 	}
@@ -281,16 +330,36 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 			return nil, fmt.Errorf("saving the agent's description, so it was withdrawn: %w", err)
 		}
 	}
-	if _, err := s.pendingPortalClientBinding(appID, in.Identity); err != nil {
+	if err := s.pendingPortalBinding(s.DB, appID, in.Identity); err != nil {
 		s.withdrawPortalAgentMember(ctx, pm, appID)
 		return nil, err
+	}
+	if in.Identity.Kind != PortalAgentIdentityIdP {
+		if err := s.MarkPortalAgentRegistered(appID, reason, portalAgentApprovalSetter); err != nil {
+			// A rejection keeps the bindings: withdrawn, the agent must not
+			// keep its SPIFFE ID taken.
+			if derr := models.DeleteAppBindings(s.DB, appID); derr != nil {
+				logger.Error(fmt.Sprintf("App %d: could not free the identity of an agent whose registration failed: %v", appID, derr))
+			}
+			s.withdrawPortalAgentMember(ctx, pm, appID)
+			return nil, fmt.Errorf("the agent's registration could not be finished, so it was withdrawn: %w", err)
+		}
 	}
 	s.emitTokenBindingChanged(appID, user.ID)
 	app, err := s.GetAppByID(appID)
 	if err != nil {
+		if in.Identity.Kind == PortalAgentIdentityKey {
+			// Its key could never be shown.
+			s.withdrawPortalAgentMember(ctx, pm, appID)
+		}
 		return nil, err
 	}
-	return &PortalAgentRegistered{App: app, AwaitingApproval: true}, nil
+	reg := &PortalAgentRegistered{App: app, AwaitingApproval: true}
+	if in.Identity.Kind == PortalAgentIdentityKey {
+		key := app.Credential
+		reg.Key = &key
+	}
+	return reg, nil
 }
 
 // discardPortalAgent removes an agent whose registration could not be

@@ -375,6 +375,35 @@ func TestSetAppGovernanceState(t *testing.T) {
 	require.NoError(t, db.First(&stored, app.ID).Error)
 	assert.True(t, stored.IsActive, "a refused call changes nothing")
 	assert.False(t, services.IsPortalAgentRegistered(&stored))
+
+	// An App whose SPIFFE ID awaits approval needs an administrator.
+	pending := &models.App{Name: "Portal bot", UserID: 1}
+	require.NoError(t, db.Create(pending).Error)
+	require.NoError(t, db.Model(pending).UpdateColumn("is_active", false).Error)
+	require.NoError(t, service.MarkPortalAgentRegistered(pending.ID, "registered", "portal"))
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: pending.ID, Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.org/bot",
+		ApprovalStatus: models.TokenBindingPending}).Error)
+	for name, value := range map[string]string{"reviewed": "yes", services.TokenClientPendingApprovalFlag: ""} {
+		_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(pending.ID), IsActive: &active, Flags: map[string]string{name: value}})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
+	}
+	stored = models.App{}
+	require.NoError(t, db.First(&stored, pending.ID).Error)
+	assert.False(t, stored.IsActive)
+	assert.NotContains(t, stored.Metadata[services.AppGovernanceFlagsKey], "reviewed", "a refused call writes no flag")
+	assert.True(t, services.IsPortalAgentRegistered(&stored), "nor clears one")
+
+	// A project's App is not switched off here, but the flag that says why it
+	// should be stays.
+	managed := &models.App{Name: "Member", UserID: 1, IsActive: true, ManagedByProject: true}
+	require.NoError(t, db.Create(managed).Error)
+	_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(managed.ID), IsActive: &inactive, Flags: map[string]string{"asset_retired": "yes"}})
+	assert.Error(t, err)
+	stored = models.App{}
+	require.NoError(t, db.First(&stored, managed.ID).Error)
+	assert.True(t, stored.IsActive)
+	assert.Contains(t, stored.Metadata[services.AppGovernanceFlagsKey], "asset_retired")
+
 	tooMany := map[string]string{}
 	for i := 0; i <= maxAppGovernanceFlags; i++ {
 		tooMany[fmt.Sprintf("flag_%d", i)] = "x"
