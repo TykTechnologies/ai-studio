@@ -195,6 +195,29 @@ it("reads a run again until it is calculated", async () => {
   }
 });
 
+it.each([
+  [502, true],
+  [402, false],
+  [403, false],
+])("when the first request for a run fails with %s, asks again: %s", async (status, again) => {
+  jest.useFakeTimers();
+  try {
+    const answer = apiClient.get.getMockImplementation();
+    let fails = true;
+    apiClient.get.mockImplementation((url, ...rest) =>
+      fails && url === "/analytics/what-if/5" ? Promise.reject({ response: { status } }) : answer(url, ...rest),
+    );
+    renderAt("/admin/what-if/5");
+    expect(await screen.findByText("Could not load the calculation.")).toBeInTheDocument();
+    fails = false;
+    await act(async () => jest.advanceTimersByTime(2000));
+    expect(screen.queryAllByText("December")).toHaveLength(again ? 1 : 0);
+    expect(screen.queryAllByText("Could not load the calculation.")).toHaveLength(again ? 0 : 1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("lets its user share and delete a run, and an administrator delete it", async () => {
   apiClient.patch.mockResolvedValue({ data: { data: run({ shared: true }) } });
   apiClient.delete.mockResolvedValue({});

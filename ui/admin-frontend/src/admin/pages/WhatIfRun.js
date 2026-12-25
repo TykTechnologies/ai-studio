@@ -158,7 +158,6 @@ const WhatIfRun = () => {
   useEffect(() => {
     let current = true;
     let timer;
-    let running = false;
     setRun(null);
     setNotFound(false);
     setError("");
@@ -168,8 +167,7 @@ const WhatIfRun = () => {
         if (!current) return;
         setRun(got);
         setError("");
-        running = got.status === "running";
-        if (running) timer = setTimeout(read, POLL);
+        if (got.status === "running") timer = setTimeout(read, POLL);
       } catch (err) {
         if (!current) return;
         const status = err?.response?.status;
@@ -178,8 +176,8 @@ const WhatIfRun = () => {
           return;
         }
         setError(apiError(err, "Could not load the calculation."));
-        // One failed request does not end the wait.
-        if (running && ![401, 403].includes(status)) timer = setTimeout(read, POLL);
+        // One failed request does not end the wait, not even the first.
+        if (![401, 402, 403].includes(status)) timer = setTimeout(read, POLL);
       }
     };
     read();
