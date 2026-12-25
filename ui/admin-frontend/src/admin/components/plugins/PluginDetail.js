@@ -141,24 +141,6 @@ const PluginDetail = () => {
     return Array.from(hookSet);
   };
 
-  const getCapabilityCategory = (plugin) => {
-    const hooks = getAllHookTypes(plugin);
-    const hasGateway = hooks.some(h =>
-      ['pre_auth', 'auth', 'post_auth', 'on_response', 'data_collection'].includes(h)
-    );
-    const hasUI = hooks.includes('studio_ui');
-    const hasAgent = hooks.includes('agent');
-
-    if (hasGateway && hasUI && hasAgent) return 'Full-Stack Plugin';
-    if (hasGateway && hasUI) return 'Gateway + UI';
-    if (hasGateway && hasAgent) return 'Gateway + Agent';
-    if (hasUI && hasAgent) return 'Agent + UI';
-    if (hasGateway) return 'Gateway Plugin';
-    if (hasUI) return 'UI Extension';
-    if (hasAgent) return 'Agent Plugin';
-    return 'Uncategorized';
-  };
-
   const formatTimestamp = (timestamp) => {
     if (!timestamp) return 'Unknown';
     return new Date(timestamp).toLocaleString();
@@ -493,8 +475,9 @@ const PluginDetail = () => {
                     <Typography variant="body2" color="textSecondary" gutterBottom>
                       Category
                     </Typography>
+                    {/* The API derives it from all hooks; hookType is only the primary one. */}
                     <Chip
-                      label={getCapabilityCategory(plugin)}
+                      label={plugin.pluginType}
                       color="primary"
                       sx={{ fontWeight: 'bold' }}
                     />

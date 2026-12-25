@@ -69,7 +69,7 @@ export const isStoppedAgent = (attributes) => ["suspended", "revoked"].includes(
 // until then. The flag alone does not say so: an agent outside a project can
 // wait for its approval and be suspended as well, and a revoked one can still
 // carry the flag.
-const isWaitingProjectAgent = (attributes) =>
+export const isWaitingProjectAgent = (attributes) =>
   attributes?.managed_by_project === true &&
   attributes?.agent_status === "suspended" &&
   Boolean(attributes?.metadata?.governance_flags?.[PENDING_APPROVAL_FLAG]);

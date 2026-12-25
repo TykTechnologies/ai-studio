@@ -66,6 +66,12 @@ describe("PluginDetail managed agents", () => {
     expect(screen.getByRole("button", { name: "Create Another Managed Agent" })).toBeInTheDocument();
   });
 
+  it("names the category the API gives, so that it fits the card", async () => {
+    renderPlugin({ hook_type: "studio_ui", plugin_type: "Agent + UI" });
+    expect(await screen.findByText("Desk helper")).toBeInTheDocument();
+    expect(screen.getByText("Agent + UI")).toBeInTheDocument();
+  });
+
   it("says so when the managed agents cannot be loaded", async () => {
     jest.spyOn(console, "error").mockImplementation(() => {});
     renderPlugin({ hook_type: "agent", plugin_type: "Agent Plugin" }, () =>

@@ -76,7 +76,7 @@ import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
-import { agentStatusOf, getAppStatus, isStoppedAgent } from "../../../utils/appStatus";
+import { agentStatusOf, getAppStatus, isStoppedAgent, isWaitingProjectAgent } from "../../../utils/appStatus";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -140,11 +140,14 @@ const ExpandableMessage = ({ message, isCode = false }) => {
   );
 };
 
+const followsProject = (attributes) =>
+  attributes?.agent_status === "suspended" && isMemberApp(attributes) && Boolean(attributes.project_id);
+
 const stoppedAgentText = (attributes) => {
   if (attributes.agent_status === "revoked") {
     return "This agent is revoked, which is final. Its key stays off.";
   }
-  if (isMemberApp(attributes)) {
+  if (followsProject(attributes)) {
     return "This agent is suspended, so its key stays off. It belongs to a project and is reactivated there.";
   }
   return "This agent is suspended. Its key stays off at least until the agent is reactivated.";
@@ -516,10 +519,9 @@ const AppDetails = () => {
   // A stopped agent's status is changed on the agent's page; one that waits
   // for its approval is approved in the banner of its OAuth client.
   const agentStopped = isStoppedAgent(app?.attributes);
-  const awaitingApproval = agentStopped && !agentStatusOf(app?.attributes);
+  const awaitingApproval = isWaitingProjectAgent(app?.attributes);
   // The agent of a project is reactivated in the project.
-  const agentFollowsProject =
-    app?.attributes?.agent_status === "suspended" && isMemberApp(app.attributes) && Boolean(app.attributes.project_id);
+  const agentFollowsProject = followsProject(app?.attributes);
 
   const { managedBy, externalId, locked: managedLocked } = useManagedDetail(app);
 
