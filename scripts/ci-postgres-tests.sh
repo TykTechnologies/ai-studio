@@ -192,10 +192,9 @@ ROOT_GOWORK=$ROOT/enterprise.work
 # measurement: it takes minutes with -race, and asserts response times.
 SKIP='^TestCredentialSync_FullSyncOf50000WhileValidating$'
 
-# For one package. go test's own limit is 10 minutes, but the enterprise
-# features/agenttracing takes about 20 with -race and four packages side by
-# side; the job ends after 40.
-TIMEOUT=30m
+# For one package. go test's own limit is 10 minutes, which ./models/ comes
+# close to with four packages sharing the server; the job ends after 40.
+TIMEOUT=20m
 
 # --- Expand the suites into one run per package. ---------------------------
 linked=false
