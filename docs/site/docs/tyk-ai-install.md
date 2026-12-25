@@ -224,17 +224,28 @@ For Codex use `--agent codex`, and for OpenCode `--agent opencode`.
 
 Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-token-helper-instead), if your administrator has not done that yet.
 
+### If the keychain is locked
+
+`tyk-ai` cannot read a sign-in from a locked keychain. The sign-in is still there, so you don't need `tyk-ai login`. Unlock the keychain and run the command or your prompt again.
+
+- **On macOS**, the system asks for the keychain's password. `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
+- **On Linux**, a locked keyring that cannot ask for its password, for example in a session without a desktop, makes `tyk-ai` say `not signed in to AI Studio`.
+
 ## What was tested
 
-**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0.
+**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring.
 
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
 - the commands on this page to check and install the file. The download commands were tried with a file of another release.
-- `tyk-ai login`, `tyk-ai setup` for Claude Code, and one request from Claude Code 2.1.358 with a token from `tyk-ai`. A script approved the sign-in, not a person in a browser.
+- `tyk-ai login`, `tyk-ai setup` for Claude Code, and Claude Code 2.1.358 with tokens from `tyk-ai`, against a real AI Studio and Microgateway: sign-in with a code and with `--browser` in Safari, renewal of the token, a session that stayed open while tokens expired, a locked keychain, and `tyk-ai logout`. A test server stood in for the AI vendor.
 - the `xattr` command, after macOS had blocked a file downloaded with Safari
 
-**Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
+**Windows:** Windows Server 2025 on an Intel or AMD machine, with a `tyk-ai` that was built for the test.
+
+With Claude Code 2.1.358, a real AI Studio and a real Microgateway, and a test server in place of the AI vendor, these worked: sign-in with a code and with `--browser` in Edge, `tyk-ai setup`, renewal of the token, a session that stayed open while tokens expired, and `tyk-ai logout`.
+
+With Claude Code 2.1.355 and Codex 0.179.0, and a test server in place of AI Studio and the gateway, these worked:
 
 - the installation with the commands on this page, except that a script changed the machine's `PATH`, not the settings window
 - `tyk-ai setup` for Claude Code and for Codex, and one request from each with a token from `tyk-ai`
@@ -245,12 +256,14 @@ The policies in this test only set the gateway and the token helper. Permissions
 
 **Not tested yet:**
 
-- Windows 11, Windows on ARM and WSL
-- on a Windows desktop: the settings window for the `PATH`, the warning about unsigned files, and `tyk-ai login --browser`
+- Windows 10 and 11, Windows on ARM, WSL, and a machine in a Windows domain
+- on Windows: the settings window for the `PATH`, and the warning about unsigned files
 - the ADMX template
 - OpenCode on Windows
 - the files for Linux on ARM and for Intel Macs, and the macOS files from a release
-- on macOS: `tyk-ai login --browser`, **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
+- macOS versions before 26
+- `tyk-ai` with an AI Studio that has a certificate from a public authority. The tests on macOS and Windows used a certificate authority made for the test.
+- on macOS: **Open Anyway**, the policy helper, and Codex with a token from `tyk-ai`
 
 ## See also
 
