@@ -594,6 +594,9 @@ func compile(e Emitter, in Input) (*Result, error) {
 					warnings[i].Code = WarnNotWritten
 				}
 			}
+			if f == defaultModel { // left out, so there is nothing to change
+				warnings = slices.DeleteFunc(warnings, func(w Warning) bool { return w.Field == f && w.Code == WarnNotLockable })
+			}
 		case mark != expected(support, enforcement[f]):
 			return nil, fmt.Errorf("%s must be written with enforcement %s, not %s", f, expected(support, enforcement[f]), mark)
 		case marked && len(out.docs) == 0:
