@@ -87,12 +87,16 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
 
+### Sign-in in the Community Edition
+
+The Community Edition has no sign-in for coding agents, so there a policy only works with the credential mode `static`, or without a `credential` section. You can publish another mode, but then Claude Code and Codex get no settings. The preview says so, and AI Studio asks you to confirm before you publish, roll back or assign.
+
 ## Publish and assign a policy
 
 Open **Coding agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
-2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version.
+2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
 3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
 4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
 
@@ -390,7 +394,7 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **MCP servers by name and URL.** Claude Code checks only the URL, or the command, and not the name next to it. The preview says so.
 - **Denied MCP names with a space** were accepted by Claude Code 2.1.358. This was tested with a local server named `claude.ai Slack`, not with a real claude.ai connector.
 - **Allow rules that end in `:*`** make Claude Code print a notice at every start.
-- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence). A locked token helper turns off Claude Code's `/login` command, but `claude auth login` still offers a personal sign-in. The helper's token is still the one that Claude Code sends. To refuse personal sign-ins, use the gateway sign-in.
+- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence). When the policy locks a token helper, Claude Code's `/login` command is turned off, but `claude auth login` still offers a personal sign-in. This was tested with Claude Code 2.1.358. The helper's token is still the one that Claude Code sends. To refuse personal sign-ins, use the gateway sign-in.
 
 ### Codex
 
