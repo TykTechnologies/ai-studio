@@ -125,6 +125,15 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 		require.NoError(t, err, token)
 		assert.EqualValues(t, app, got.AppID, token)
 	}
+	// The issuer removed while its token was validated: whose the actor is
+	// cannot be told, so the request does not run without the agent's limits.
+	issuers := installedTokenAuth.Load()
+	installedTokenAuth.Store(nil)
+	_, err = auth("act:alice:bound-cli:support-bot")
+	assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	installedTokenAuth.Store(issuers)
+	_, err = auth("act:alice:bound-cli:support-bot")
+	require.NoError(t, err)
 	require.Len(t, asks.all(), 1, "the hub is asked to provision dave")
 	asks = &provisionRequests{}
 	a.SetUserProvisionRequester(asks.publish)

@@ -154,6 +154,8 @@ type Request struct {
 	// IssuerID, IssuerURL and TenantID are the token issuer and tenant of a
 	// natively token-authenticated request (0 and "" otherwise). An actor
 	// that another issuer names matches none of this issuer's bindings.
+	// IssuerID without IssuerURL is an issuer the gateway no longer has: whose
+	// a verified actor is cannot be told (IssuerUnknown).
 	IssuerID  uint
 	IssuerURL string
 	TenantID  string
@@ -161,6 +163,13 @@ type Request struct {
 	// OAuth server (oauth_client and cimd bindings) rather than a token
 	// issuer's client.
 	OAuthClient bool
+}
+
+// IssuerUnknown reports whether the request has a verified actor and a token
+// issuer whose URL is not known, so that the actor may be an agent that
+// nothing here recognizes. Such a request is not served (ErrUnresolved).
+func (req Request) IssuerUnknown() bool {
+	return req.IssuerID != 0 && req.IssuerURL == "" && req.Identity != nil && req.Identity.Actor.Verified()
 }
 
 // Refusal reasons, for logs only (contract section 5: the client gets the
@@ -198,6 +207,9 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 				return nil, authidentity.NewError(authidentity.ErrInvalidToken, ReasonSubjectIsAgent)
 			}
 		}
+	}
+	if req.IssuerUnknown() {
+		return nil, ErrUnresolved
 	}
 	agent, _ := r.fromActor(req)
 	if agent == nil {
