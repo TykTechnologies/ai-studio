@@ -120,7 +120,7 @@ For any resource backed by a database row, the middleware snapshots the row befo
 
 ### Redaction
 
-Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table is always redacted. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
+Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table and the request headers of a token issuer are always redacted. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
 
 ---
 
