@@ -25,8 +25,9 @@ const (
 // on the leader replica only (replicas.IsLeader; a notification's id is unique,
 // so a change of leader repeats nothing). It reads the records instead of
 // watching the calls: a headless control plane stores its edges' calls too, but
-// has no notifications.
-func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context) {
+// has no notifications. notifier is the one with the mail server: the service's
+// own NotificationService sends no email.
+func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context, notifier *NotificationService) {
 	timer := time.NewTimer(unexpectedAgentTypesDelay)
 	defer timer.Stop()
 	for {
@@ -36,7 +37,7 @@ func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context) {
 		case <-timer.C:
 		}
 		if replicas.IsLeader() {
-			if err := s.NotifyUnexpectedAgentTypes(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			if err := s.NotifyUnexpectedAgentTypes(ctx, notifier, time.Now()); err != nil && ctx.Err() == nil {
 				slog.Warn("unexpected agent types could not be reported", "error", err)
 			}
 		}
@@ -48,10 +49,7 @@ func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context) {
 // about each agent type that called the project's LLMs although the project
 // does not expect it (projects.UnexpectedAgentTypes): once per project, agent
 // type and UTC day of its latest call.
-func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, now time.Time) error {
-	if s.NotificationService == nil {
-		return nil
-	}
+func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, notifier *NotificationService, now time.Time) error {
 	db := s.DB.WithContext(ctx)
 	found, err := projects.UnexpectedAgentTypes(db, projects.Range{Start: now.Add(-unexpectedAgentTypesWindow).UTC(), End: now.UTC()})
 	if err != nil {
@@ -78,7 +76,7 @@ func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, now time.Time)
 			if user.IsAdmin {
 				link = fmt.Sprintf("/admin/projects/%d", u.ProjectID)
 			}
-			if _, err := s.NotificationService.SendOne(&models.Notification{
+			if _, err := notifier.SendOne(&models.Notification{
 				NotificationID: fmt.Sprintf("agent_type_unexpected:%d:%s:%s:%d", u.ProjectID, u.LastCall.Format(time.DateOnly), u.AgentType, user.ID),
 				Type:           "project", Title: title, Content: content, Link: link, UserID: user.ID,
 			}, false); err != nil {

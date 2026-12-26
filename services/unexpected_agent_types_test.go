@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-mail/mail"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -13,6 +14,16 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
+
+// mailedTo is a mail server that keeps the recipients.
+type mailedTo []string
+
+func (to *mailedTo) DialAndSend(messages ...*mail.Message) error {
+	for _, m := range messages {
+		*to = append(*to, m.GetHeader("To")...)
+	}
+	return nil
+}
 
 func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
@@ -68,12 +79,15 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			user        uint
 			title, link string
 		}
+		mailed := &mailedTo{}
+		// The service's own notifications have no mail server, as in Studio.
 		s := &Service{DB: db, NotificationService: NewNotificationService(db, "", "", 0, "", "", nil)}
+		notifier := NewNotificationService(db, "from@example.com", "smtp.example.com", 587, "user", "pass", mailed)
 		run := func(at time.Time) (out []sent, content []string) {
 			t.Helper()
 			var before int64
 			require.NoError(t, db.Model(&models.Notification{}).Count(&before).Error)
-			require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), at))
+			require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, at))
 			var rows []models.Notification
 			require.NoError(t, db.Order("id").Offset(int(before)).Limit(1000).Find(&rows).Error)
 			for _, n := range rows {
@@ -93,6 +107,10 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			"If this agent type may be used, add it to the project's expected agent types.", content[0])
 		assert.Contains(t, content[2], "The agent type is verified.")
 
+		assert.Equal(t, mailedTo{admin.Email, lead.Email, admin.Email}, *mailed)
+		*mailed = nil
+		require.NoError(t, models.SetEmailNotificationsEnabled(db, admin.ID, false))
+
 		// Not again: neither for more calls of the day, nor the next day for
 		// yesterday's.
 		call(eng, ago(0), "codex", "detected", unexpected)
@@ -106,6 +124,8 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		assert.Equal(t, []sent{{admin.ID, codex, adminLink}, {lead.ID, codex, leadLink}}, got)
 		assert.Contains(t, content[0], "The client named this agent type itself; it is not verified.")
 
+		assert.Equal(t, mailedTo{lead.Email}, *mailed, "the administrator switched emails off")
+
 		// Any name can be declared: at most ten a day, the verified one first.
 		later := now.Add(72 * time.Hour)
 		for i := range 15 {
@@ -117,7 +137,5 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		assert.Equal(t, "Unexpected agent type in project Team *other*: real", got[0].title)
 		got, _ = run(later.Add(10 * time.Minute))
 		assert.Empty(t, got)
-
-		assert.NoError(t, (&Service{DB: db}).NotifyUnexpectedAgentTypes(context.Background(), now), "without a notification service")
 	})
 }
