@@ -137,7 +137,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 | `oauth_client` | A client of AI Studio's OAuth server | The client's owner, or an admin | Both |
 | `token_client` | A token issuer's client. Set it in the App's **OAuth client** section | `apps` write | Enterprise |
 | `token_subject` | A token issuer's subject (`sub`) | Admins | Enterprise |
-| `entra_agent` | A Microsoft Entra agent identity's object ID | Admins | Enterprise |
+| `entra_agent` | A Microsoft Entra agent identity's object ID. The API application needs [four optional claims](./token-authentication.md#microsoft-entra-id) first | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
 
 An agent's own key works without a `key` binding: a request made with it is always that agent's. The agent is the verified actor, and no user is named.
