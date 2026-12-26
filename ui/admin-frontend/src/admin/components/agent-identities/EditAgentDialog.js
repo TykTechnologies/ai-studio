@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Alert, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
 import { PrimaryButton, SecondaryOutlineButton } from "../../styles/sharedStyles";
-import { errorDetail, updateAgent } from "../../services/agentIdentityService";
+import { errorDetail, fieldErrorDetail, updateAgent } from "../../services/agentIdentityService";
 import { ManagedEditBanner } from "../common/ExternallyManaged";
 import { isMemberApp } from "../apps/AppProject";
 import AgentFields from "./AgentFields";
@@ -24,6 +24,7 @@ const EditAgentDialog = ({ app, isEnterprise, isFullAdmin = false, onClose, onSa
   };
   const [values, setValues] = useState(stored);
   const [error, setError] = useState("");
+  const [patternError, setPatternError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const next = { ...values, agent_type: values.agent_type.trim(), assert_subject_pattern: values.assert_subject_pattern.trim() };
@@ -32,10 +33,14 @@ const EditAgentDialog = ({ app, isEnterprise, isFullAdmin = false, onClose, onSa
   const save = async () => {
     setSaving(true);
     setError("");
+    setPatternError("");
     try {
       onSaved(await updateAgent(app.id, changes));
     } catch (e) {
-      setError(errorDetail(e, "Failed to save the agent"));
+      // Without the field (a full administrator's), the banner has the error.
+      const field = isFullAdmin ? fieldErrorDetail(e, "assert_subject_pattern") : "";
+      if (field) setPatternError(field);
+      else setError(errorDetail(e, "Failed to save the agent"));
       setSaving(false);
     }
   };
@@ -65,7 +70,11 @@ const EditAgentDialog = ({ app, isEnterprise, isFullAdmin = false, onClose, onSa
           <SubjectAssertionFields
             mayAssert={values.may_assert_subject}
             pattern={values.assert_subject_pattern}
-            onChange={(change) => setValues((v) => ({ ...v, ...change }))}
+            error={patternError}
+            onChange={(change) => {
+              setPatternError("");
+              setValues((v) => ({ ...v, ...change }));
+            }}
             disabled={saving}
           />
         )}

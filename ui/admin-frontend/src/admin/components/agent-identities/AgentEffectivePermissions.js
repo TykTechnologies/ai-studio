@@ -19,8 +19,28 @@ import { RESOURCE_KIND_LABELS, errorDetail, getEffectivePermissions } from "../.
 // it acts for a user. The gateway allows a resource only when the agent's
 // App holds it and the user's groups entitle the user to it; anything else
 // is refused with subject_not_entitled. The same rule computes this table.
+// An agent that is switched off, or a user the Microgateways do not know, is
+// refused whatever the grants.
 
-const AgentEffectivePermissions = ({ appId }) => {
+const REFUSED = {
+  user_not_entitled: "the user is not entitled",
+  agent_suspended: "the agent is switched off",
+  subject_not_provisioned: "the user has no linked token identity",
+};
+
+// Why an agent is switched off (agent_off).
+const AGENT_OFF = {
+  suspended: "This agent is suspended.",
+  revoked: "This agent is revoked.",
+  app_off: "This agent's App is switched off.",
+  key_off: "This agent's key is switched off.",
+  owner_disabled: "This agent's owner is disabled.",
+};
+
+const effectiveText = (p) => (p.effective ? "Allowed" : `Refused: ${REFUSED[p.reason] || p.reason || REFUSED.user_not_entitled}`);
+
+const AgentEffectivePermissions = ({ app }) => {
+  const appId = app.id;
   const [users, setUsers] = useState([]);
   const [user, setUser] = useState(null);
   const [result, setResult] = useState(null);
@@ -51,7 +71,8 @@ const AgentEffectivePermissions = ({ appId }) => {
     return () => {
       cancelled = true;
     };
-  }, [appId, user]);
+    // Whether the agent is switched off comes with it: read again when the App changes.
+  }, [appId, user, app]);
 
   const permissions = result?.permissions || [];
 
@@ -83,6 +104,11 @@ const AgentEffectivePermissions = ({ appId }) => {
                 : "Group-based access is not enabled, so the user is entitled to everything: the agent reaches what its App is granted."}
             </Alert>
           )}
+          {result.agent_off && (
+            <Alert severity="warning" sx={{ mb: 2 }} data-testid="effective-permissions-off">
+              {AGENT_OFF[result.agent_off] || "This agent is switched off."} Microgateways refuse all its calls (agent_suspended).
+            </Alert>
+          )}
           {!result.linked && (
             <Alert severity="warning" sx={{ mb: 2 }} data-testid="effective-permissions-unlinked">
               This user has no linked token identity. Microgateways refuse this agent's tokens for them (subject_not_provisioned).
@@ -106,7 +132,7 @@ const AgentEffectivePermissions = ({ appId }) => {
                     <TableCell>{p.name || `#${p.id}`}</TableCell>
                     <TableCell>{RESOURCE_KIND_LABELS[p.kind] || p.kind}</TableCell>
                     <TableCell>{p.entitled ? "Yes" : "No"}</TableCell>
-                    <TableCell>{p.effective ? "Allowed" : "Refused: the user is not entitled"}</TableCell>
+                    <TableCell>{effectiveText(p)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -264,7 +264,7 @@ const AgentIdentityDetail = () => {
         {canUsers && (
           <>
             <Divider sx={{ my: 3 }} />
-            <AgentEffectivePermissions appId={app.id} />
+            <AgentEffectivePermissions app={app} />
           </>
         )}
       </ContentBox>
