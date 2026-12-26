@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 COPY *${TARGETARCH}.deb /
 RUN dpkg -i /tyk-ai-studio-fips*${TARGETARCH}.deb && rm /*.deb
 
-FROM tykio/dhi-busybox:1.37-fips@sha256:a3fb09dced5036339706aba51d55bace72a500407735c45ffa616749d1084fb9
+FROM tykio/dhi-busybox:1.37-fips@sha256:1b1442a81041fe3e99bddceccac7ff02fe862b1a4ed1cf8c7fe863c21e2df3c3
 
 COPY --from=DEB /opt/tyk-ai-studio /opt/tyk-ai-studio
 
