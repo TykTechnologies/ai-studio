@@ -27,6 +27,15 @@ func TestParseAuditQuery_ActorTypeAndOnBehalfOf(t *testing.T) {
 
 	_, err = parse(url.Values{"actor_type": {strings.Repeat("a", 17)}})
 	assert.EqualError(t, err, "actor_type is too long")
+	for _, v := range []string{"user", "service_account", "agent"} {
+		q, err = parse(url.Values{"actor_type": {v}})
+		require.NoError(t, err, v)
+		assert.Equal(t, v, q.ActorType)
+	}
+	for _, v := range []string{"bogus", "Agent"} {
+		_, err = parse(url.Values{"actor_type": {v}})
+		assert.EqualError(t, err, "invalid actor_type, expected user, service_account or agent", v)
+	}
 	long := strings.Repeat("a", 300)
 	q, err = parse(url.Values{"on_behalf_of": {long}})
 	require.NoError(t, err)

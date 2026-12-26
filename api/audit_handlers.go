@@ -129,6 +129,12 @@ func parseAuditQuery(c *gin.Context) (audit.Query, error) {
 		}
 	}
 
+	switch q.ActorType {
+	case "", models.AuditActorUser, models.AuditActorServiceAccount, models.AuditActorAgent:
+	default:
+		return q, errors.New("invalid actor_type, expected user, service_account or agent")
+	}
+
 	if v := c.Query("status"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 100 || n > 599 {
