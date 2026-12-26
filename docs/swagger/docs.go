@@ -54473,7 +54473,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "skipped": {
-                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, no_price, no_cache_lifetime,\nraw_expired, too_many_tools or currency. It has no figures then.",
+                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,\ncache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools\nor currency. It has no figures then.",
                     "type": "string"
                 }
             }
