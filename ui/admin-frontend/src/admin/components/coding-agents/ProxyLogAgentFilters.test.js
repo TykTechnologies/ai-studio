@@ -33,6 +33,15 @@ describe("ProxyLogAgentFilters", () => {
     expect(seen.size).toBe(count);
   });
 
+  it("asks for flagged versions only, without a session", async () => {
+    render(<Harness seen={new Set()} />);
+    const box = screen.getByLabelText("Only agent versions too old or blocked");
+    await userEvent.click(box);
+    await waitFor(() => expect(params()).toEqual({ agent_version_flagged: true }));
+    await userEvent.click(box);
+    await waitFor(() => expect(params()).toEqual({}));
+  });
+
   it("does not send an agent type the API would refuse", async () => {
     render(<Harness seen={new Set()} />);
     await userEvent.type(screen.getByLabelText("Session ID"), "x");
@@ -51,6 +60,26 @@ describe("AgentCaption", () => {
     );
     expect(screen.getByText("Agent type: codex 1.2.3 (declared by the client)")).toBeInTheDocument();
     expect(screen.getByText("Session: s1")).toBeInTheDocument();
+  });
+
+  it("marks a version the catalog does not accept, without a session", () => {
+    render(<AgentCaption attributes={{ agent_version_flag: "below_min", identity: { agent_type_id: "codex", agent_type_version: "0.1" } }} />);
+    expect(screen.getByText("Agent type: codex 0.1")).toBeInTheDocument();
+    expect(screen.getByText("Version too old")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["verified", "Policy: eng version 7 (verified)"],
+    ["declared", "Policy: eng version 7 (declared, not verified)"],
+    ["something new", "Policy: eng version 7 (not verified)"],
+    [undefined, "Policy: eng version 7"],
+  ])("shows the managed policy and how sure it is: %s", (managed_policy_verification, text) => {
+    const identity = { managed_policy_id: "eng", managed_policy_version: "7", managed_policy_checksum: "sha256:4be1", managed_policy_verification };
+    render(<AgentCaption attributes={{ identity }} />);
+    const caption = screen.getByTestId("agent-caption");
+    expect(caption.children[0].textContent.trim()).toBe(text);
+    expect(screen.getByText("Policy checksum: sha256:4be1")).toBeInTheDocument();
+    expect(caption).not.toHaveTextContent("Version");
   });
 
   it("is empty for a row without them", () => {

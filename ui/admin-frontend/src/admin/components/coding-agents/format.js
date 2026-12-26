@@ -13,6 +13,9 @@ export const SOURCE_LABELS = {
   detected: "Detected from the request",
 };
 
+// An agent version the catalog does not accept.
+export const VERSION_FLAG_LABELS = { below_min: "Version too old", blocked: "Version blocked" };
+
 export const formatMoney = (amount, currency) => {
   const n = Number(amount) || 0;
   const code = currency || "USD";
