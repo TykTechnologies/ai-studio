@@ -857,6 +857,11 @@ func New(opts Options) (_ *Studio, err error) {
 	// One budget service (and team budget service) for the API and the
 	// proxy, so resets and allocation changes clear the cache the proxy reads.
 	service.InitBudgets(notificationService)
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		safe.Loop("unexpected agent type alerts", backgroundCtx.Done(), func() { service.RunUnexpectedAgentTypeAlerts(backgroundCtx, notificationService) })
+	}()
 
 	// Replace the log export service NewServiceWithOCI built without SMTP,
 	// stopping its cleanup goroutine first.

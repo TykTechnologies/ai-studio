@@ -1,12 +1,13 @@
 import React from "react";
 import { Box, Tooltip, Typography } from "@mui/material";
 import Unverified from "../common/Unverified";
-import { SOURCE_LABELS, VERSION_FLAG_LABELS } from "./format";
+import { SOURCE_LABELS, TYPE_MISMATCH_LABELS, VERSION_FLAG_LABELS } from "./format";
 
 /**
  * A proxy log row's agent type, version, where the type came from, session and
  * managed policy (its checksum on hover), under its timestamp. A version the
- * catalog does not accept and a policy that was not verified are marked.
+ * catalog does not accept, a type the project does not expect (or none) and a
+ * policy that was not verified are marked.
  * Nothing for a row without them.
  */
 const AgentCaption = ({ attributes }) => {
@@ -19,13 +20,19 @@ const AgentCaption = ({ attributes }) => {
     managed_policy_checksum: checksum,
   } = attributes?.identity || {};
   const flag = attributes?.agent_version_flag;
-  if (!type && !session && !policy && !flag) return null;
+  const mismatch = attributes?.agent_type_mismatch;
+  if (!type && !session && !policy && !flag && !mismatch) return null;
   return (
     <Box sx={{ mt: 0.5, overflowWrap: "anywhere" }} data-testid="agent-caption">
       {type && (
         <Typography variant="caption" color="text.secondary" component="div">
           Agent type: {[type, version].filter(Boolean).join(" ")}
           {source && ` (${(SOURCE_LABELS[source] || source).toLowerCase()})`}
+        </Typography>
+      )}
+      {mismatch && (
+        <Typography variant="caption" color="warning.main" component="div">
+          {TYPE_MISMATCH_LABELS[mismatch] || mismatch}
         </Typography>
       )}
       {flag && (

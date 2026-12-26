@@ -33,11 +33,14 @@ describe("ProxyLogAgentFilters", () => {
     expect(seen.size).toBe(count);
   });
 
-  it("asks for flagged versions only, without a session", async () => {
+  it.each([
+    ["Only agent versions too old or blocked", "agent_version_flagged"],
+    ["Only agent types unexpected or missing", "agent_type_mismatch"],
+  ])("asks for flagged calls, without a session: %s", async (label, param) => {
     render(<Harness seen={new Set()} />);
-    const box = screen.getByLabelText("Only agent versions too old or blocked");
+    const box = screen.getByLabelText(label);
     await userEvent.click(box);
-    await waitFor(() => expect(params()).toEqual({ agent_version_flagged: true }));
+    await waitFor(() => expect(params()).toEqual({ [param]: true }));
     await userEvent.click(box);
     await waitFor(() => expect(params()).toEqual({}));
   });
@@ -66,6 +69,14 @@ describe("AgentCaption", () => {
     render(<AgentCaption attributes={{ agent_version_flag: "below_min", identity: { agent_type_id: "codex", agent_type_version: "0.1" } }} />);
     expect(screen.getByText("Agent type: codex 0.1")).toBeInTheDocument();
     expect(screen.getByText("Version too old")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["unexpected", { agent_type_id: "codex" }, "Not expected by the project"],
+    ["unknown", undefined, "No agent type"],
+  ])("marks a call whose agent type is %s to its project", (agent_type_mismatch, identity, text) => {
+    render(<AgentCaption attributes={{ agent_type_mismatch, identity }} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it.each([

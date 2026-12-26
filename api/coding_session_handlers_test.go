@@ -148,11 +148,12 @@ func TestProxyLogFilters(t *testing.T) {
 			SessionID: session, AgentTypeID: "acme-bot", AgentTypeSource: string(authidentity.AgentTypeDeclared), IdentityContractVersion: "1"}}).Error)
 	}
 	require.NoError(t, db.Create(&models.LLMChatRecord{AppID: 7, LLMID: 4, TimeStamp: at, RequestID: "req-b",
-		AgentCall: models.AgentCall{AgentVersionFlag: models.AgentVersionBelowMin, ManagedPolicyChecksum: "sha256:4be1"}}).Error)
+		AgentCall: models.AgentCall{AgentVersionFlag: models.AgentVersionBelowMin, AgentTypeMismatch: models.AgentTypeMismatchUnexpected, ManagedPolicyChecksum: "sha256:4be1"}}).Error)
 	dates := "&start_date=" + at.Format("2006-01-02") + "&end_date=" + at.AddDate(0, 0, 1).Format("2006-01-02")
 	for _, path := range []string{"proxy-logs-for-app?app_id=7", "proxy-logs-for-llm?llm_id=4"} {
 		for query, want := range map[string]int64{"": 2, "&agent_type_id=acme_bot&session_id=a": 1, "&agent_type_source=token": 0,
-			"&agent_version_flagged=true": 1, "&agent_version_flagged=true&session_id=a": 0, "&agent_version_flagged=false": 2} {
+			"&agent_version_flagged=true": 1, "&agent_version_flagged=true&session_id=a": 0, "&agent_version_flagged=false": 2,
+			"&agent_type_mismatch=true": 1, "&agent_type_mismatch=true&session_id=a": 0, "&agent_type_mismatch=false": 2} {
 			w := performRequest(api.router, http.MethodGet, "/api/v1/analytics/"+path+dates+query, nil)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var out models.PaginatedProxyLogs
@@ -160,16 +161,18 @@ func TestProxyLogFilters(t *testing.T) {
 			assert.Equal(t, want, out.Meta.TotalCount, path+query)
 			for _, l := range out.Data {
 				var flag models.AgentVersionFlag
+				var mismatch models.AgentTypeMismatch
 				var checksum string
 				if l.Attributes.RequestID == "req-b" {
-					flag, checksum = models.AgentVersionBelowMin, "sha256:4be1"
+					flag, mismatch, checksum = models.AgentVersionBelowMin, models.AgentTypeMismatchUnexpected, "sha256:4be1"
 				}
 				assert.Equal(t, flag, l.Attributes.AgentVersionFlag, path+query)
+				assert.Equal(t, mismatch, l.Attributes.AgentTypeMismatch, path+query)
 				require.NotNil(t, l.Attributes.Identity)
 				assert.Equal(t, checksum, l.Attributes.Identity.ManagedPolicyChecksum, path+query)
 			}
 		}
-		for _, bad := range []string{"&agent_type_source=x", "&agent_version_flagged=x"} {
+		for _, bad := range []string{"&agent_type_source=x", "&agent_version_flagged=x", "&agent_type_mismatch=x"} {
 			w := performRequest(api.router, http.MethodGet, "/api/v1/analytics/"+path+dates+bad, nil)
 			assert.Equal(t, http.StatusBadRequest, w.Code, bad)
 		}
