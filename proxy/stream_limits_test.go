@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // vendorStops ends a stream as its vendor does.
@@ -183,6 +185,37 @@ func TestStreamLimits_BufferedCall(t *testing.T) {
 			} else {
 				assert.GreaterOrEqual(t, time.Since(start), 2*time.Second)
 			}
+			assert.Equal(t, tc.want, waitForLogs(t, h, 1)[0].ResponseCode)
+		})
+	}
+}
+
+// A plain JSON answer to a streamed call is read whole for the response
+// filters. One that a limit or its vendor cuts short is logged, and says why.
+func TestStreamLimits_PlainJSONAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		end  http.HandlerFunc
+		want int
+	}{
+		"idle":       {vendorIdles, http.StatusGatewayTimeout},
+		"breaks off": {vendorBreaksOff, http.StatusBadGateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","choices":[{"index":0,`)
+				w.(http.Flusher).Flush()
+				tc.end(w, r)
+			}, serveOpenAIText("unused"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{networkResponseGuardrail()}
+			})
+			h.proxy.config.StreamIdleTimeout = 300 * time.Millisecond
+			resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverStreamBody)
+			assert.Equal(t, tc.want, resp.StatusCode, string(body))
 			assert.Equal(t, tc.want, waitForLogs(t, h, 1)[0].ResponseCode)
 		})
 	}
