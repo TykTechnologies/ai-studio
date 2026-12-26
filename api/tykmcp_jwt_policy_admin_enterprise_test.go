@@ -136,12 +136,13 @@ func TestTykMCPEnterprise_JWTPolicyIDNeedsAdmin(t *testing.T) {
 	}
 }
 
-// accept_upstream_audience is an administrator's choice, in a registration and
+// accepted_upstream_audiences is an administrator's choice, in a registration and
 // in a push. Anyone else is answered 403, with or without dry_run, and may
-// still push what leaves the choice alone.
-func TestTykMCPEnterprise_AcceptUpstreamAudienceNeedsAdmin(t *testing.T) {
+// still push what leaves the choice alone, and learn from a dry run what has
+// to be accepted.
+func TestTykMCPEnterprise_AcceptedUpstreamAudiencesNeedAdmin(t *testing.T) {
 	f := setupMCPOperatorAPI(t)
-	const only = "Only an administrator may set accept_upstream_audience"
+	const only = "Only an administrator may set accepted_upstream_audiences"
 	call := func(path string, body map[string]interface{}, key string) *httptest.ResponseRecorder {
 		return apitest.PerformAuthRequest(f.r, "POST", "/api/v1/mcp-servers/"+path, body, key)
 	}
@@ -155,14 +156,19 @@ func TestTykMCPEnterprise_AcceptUpstreamAudienceNeedsAdmin(t *testing.T) {
 		"authorization_servers": []string{f.asURL}, "scopes_supported": []string{"orders:read"},
 		"token_audience": "https://gw.example.com/orders/", "privacy_score": 20,
 		"upstream_identity": map[string]interface{}{"mode": "token_exchange", "token_exchange": map[string]interface{}{
-			"token_endpoint": f.asURL + "/token", "client_id": "gw", "client_secret": "env://GW", "audience": "api://orders", "accept_upstream_audience": true}},
+			"token_endpoint": f.asURL + "/token", "client_id": "gw", "client_secret": "env://GW", "audience": "api://orders"}},
 	}
+	const listed = `"upstream_audiences":["api://orders"]`
+	w := call("register?dry_run=1", reg, f.op)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), listed)
+	reg["accepted_upstream_audiences"] = []string{"api://orders"}
 	for _, path := range []string{"register?dry_run=1", "register"} {
-		w := call(path, reg, f.op)
+		w = call(path, reg, f.op)
 		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), only)
 	}
-	w := call("register?dry_run=1", reg, f.admin)
+	w = call("register?dry_run=1", reg, f.admin)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	w = call("register", reg, f.admin)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -171,7 +177,7 @@ func TestTykMCPEnterprise_AcceptUpstreamAudienceNeedsAdmin(t *testing.T) {
 	server := tykIDStr(made.Server.ID)
 
 	// push sends the stored definition after edit.
-	push := func(key, query string, edit func(doc map[string]interface{}), accept interface{}) *httptest.ResponseRecorder {
+	push := func(key, query string, edit func(doc map[string]interface{}), accept []string) *httptest.ResponseRecorder {
 		w := apitest.PerformAuthRequest(f.r, "GET", "/api/v1/mcp-servers/"+server, nil, f.admin)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var detail models.MCPServerResponse
@@ -181,7 +187,7 @@ func TestTykMCPEnterprise_AcceptUpstreamAudienceNeedsAdmin(t *testing.T) {
 		edit(doc)
 		body := map[string]interface{}{"definition": doc, "expected_hash": detail.DefinitionHash}
 		if accept != nil {
-			body["accept_upstream_audience"] = accept
+			body["accepted_upstream_audiences"] = accept
 		}
 		return call(server+"/push"+query, body, key)
 	}
@@ -197,16 +203,21 @@ func TestTykMCPEnterprise_AcceptUpstreamAudienceNeedsAdmin(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"?dry_run=1", ""} {
-		w = push(f.op, query, other, true)
+		w = push(f.op, query, other, []string{"api://orders-2"})
 		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), only)
 		w = push(f.op, query, other, nil)
-		assert.Equal(t, http.StatusBadRequest, w.Code, "another audience needs the choice: "+w.Body.String())
+		if query == "" {
+			assert.Equal(t, http.StatusBadRequest, w.Code, "another audience needs the choice: "+w.Body.String())
+		} else {
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"upstream_audiences":["api://orders-2"]`)
+		}
 		w = push(f.op, query, rename("Orders 2"), nil)
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		w = push(f.op, query, rename("Orders 3"), false)
+		w = push(f.op, query, rename("Orders 3"), []string{})
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		w = push(f.admin, query, other, true)
+		w = push(f.admin, query, other, []string{"api://orders-2"})
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	}
 }

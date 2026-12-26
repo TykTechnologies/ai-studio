@@ -3,6 +3,7 @@ import { Alert, Box, Checkbox, FormControlLabel, Grid, IconButton, MenuItem, Swi
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import Section from "../components/common/Section";
 import { SecondaryOutlineButton } from "../styles/sharedStyles";
+import { usePermissions } from "../context/PermissionsContext";
 import { tykSupports } from "./tykShared";
 
 // Upstream identity for a Tyk MCP proxy (Tyk 5.17): how the gateway
@@ -38,6 +39,40 @@ export const initialUpstream = {
   actor_strip: true,
   actor_required: true,
   actor_static_token: "",
+};
+
+/**
+ * AcceptUpstreamAudiences is the administrator's choice, off by default, for
+ * the audiences that a dry run listed. What comes with it is in the dry run's
+ * warnings, which belong right above it. The API takes it from administrators
+ * only, so others see it switched off.
+ */
+export const AcceptUpstreamAudiences = ({ audiences, checked, onChange }) => {
+  const { isFullAdmin } = usePermissions();
+  return (
+    <Box data-testid="accept-audiences">
+      <FormControlLabel
+        control={<Checkbox checked={checked} disabled={!isFullAdmin} onChange={(e) => onChange(e.target.checked)} inputProps={{ "data-testid": "accept-upstream-audiences" }} />}
+        label={
+          <>
+            Token exchange needs this server to accept tokens issued for{" "}
+            {audiences.map((a, i) => (
+              <React.Fragment key={a}>
+                {i > 0 && ", "}
+                <code>{a}</code>
+              </React.Fragment>
+            ))}
+            . Accept them.
+          </>
+        }
+      />
+      {!isFullAdmin && (
+        <Typography variant="body2" color="text.secondary">
+          Only an administrator can accept them.
+        </Typography>
+      )}
+    </Box>
+  );
 };
 
 const list = (s) =>
@@ -108,10 +143,14 @@ export const upstreamIdentityProblem = (f, connection) => {
       seen.add(name);
     }
   }
+  const exchange = tokenExchangeOffered(f) && f.upstream?.token_exchange;
+  if (tokenExchangeOffered(f) && !exchange && f.upstream_auth_token && ["", "authorization"].includes((f.upstream_auth_header_name || "").trim().toLowerCase()))
+    return "With OAuth 2.1 the Authorization header holds the client's token: on the previous step, choose another header for the upstream auth value, such as X-API-Key.";
   const u = f.upstream || initialUpstream;
-  if (!tokenExchangeOffered(f) || !u.token_exchange) return null;
+  if (!exchange) return null;
   if (f.upstream_auth_token) return "Token exchange replaces the static upstream auth value: clear it on the previous step.";
   if (!u.token_endpoint.trim()) return "Enter the identity provider's token endpoint for the token exchange.";
+  if (!u.audience.trim()) return "Enter the audience that the exchanged token carries.";
   if (!u.client_id.trim()) return "Enter the client id the gateway uses at the identity provider.";
   if (u.client_auth_method === "private_key_jwt") {
     if (!u.cert_id.trim()) return "Enter the id of the certificate in Tyk that signs the client assertion.";
@@ -187,7 +226,7 @@ export const UpstreamIdentityFields = ({ form, setForm, connection }) => {
             )}
           </Grid>
           <Grid item xs={12} md={4}>
-            <TextField fullWidth label="Audience (optional)" value={u.audience} onChange={setU("audience")} />
+            <TextField fullWidth label="Audience" value={u.audience} onChange={setU("audience")} inputProps={{ "data-testid": "te-audience" }} helperText="The audience that the exchanged token carries." required />
           </Grid>
           <Grid item xs={12} md={4}>
             <TextField fullWidth label="Scopes (comma separated, optional)" value={u.scopes} onChange={setU("scopes")} />
@@ -307,8 +346,11 @@ export const ToolOverridesFields = ({ form, setForm, connection }) => {
 const GRANT_LABELS = { "token-exchange": "token exchange (RFC 8693)", "jwt-bearer": "JWT bearer delegation (RFC 7523)" };
 const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client credentials)", header: "sent by the caller", static: "a fixed token (testing only)" };
 
-/** UpstreamIdentitySummary describes a server's upstream identity (detail page). */
-export const UpstreamIdentitySummary = ({ identity }) => {
+/**
+ * UpstreamIdentitySummary describes a server's upstream identity (detail
+ * page). warnings are what the API says about its audiences.
+ */
+export const UpstreamIdentitySummary = ({ identity, warnings = [] }) => {
   if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
   if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">No fixed header or token exchange is set for the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
@@ -336,6 +378,11 @@ export const UpstreamIdentitySummary = ({ identity }) => {
               {p.actor.require_may_act ? "; the user's token must allow the actor (may_act)" : ""}.
             </>
           )}
+        </Alert>
+      ))}
+      {warnings.map((text) => (
+        <Alert key={text} severity="warning" sx={{ mb: 1 }} data-testid="upstream-warning">
+          {text}
         </Alert>
       ))}
     </Box>

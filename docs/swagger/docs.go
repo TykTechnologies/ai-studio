@@ -3482,6 +3482,18 @@ const docTemplate = `{
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them",
+                        "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none",
+                        "name": "agent_type_mismatch",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3581,6 +3593,18 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them",
+                        "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none",
+                        "name": "agent_type_mismatch",
                         "in": "query"
                     }
                 ],
@@ -55991,6 +56015,15 @@ const docTemplate = `{
                 "User"
             ]
         },
+        "emit.Field": {
+            "type": "string",
+            "enum": [
+                "models.default"
+            ],
+            "x-enum-varnames": [
+                "defaultModel"
+            ]
+        },
         "emit.File": {
             "type": "object",
             "properties": {
@@ -56045,7 +56078,11 @@ const docTemplate = `{
                 },
                 "field": {
                     "description": "Field is empty when the whole policy is concerned.",
-                    "type": "string"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.Field"
+                        }
+                    ]
                 },
                 "message": {
                     "type": "string"
@@ -56843,6 +56880,21 @@ const docTemplate = `{
                 "AgentTypeKindCodingAgent"
             ]
         },
+        "models.AgentTypeMismatch": {
+            "type": "string",
+            "enum": [
+                "unexpected",
+                "unknown"
+            ],
+            "x-enum-comments": {
+                "AgentTypeMismatchUnexpected": "not one of the expected types",
+                "AgentTypeMismatchUnknown": "no agent type"
+            },
+            "x-enum-varnames": [
+                "AgentTypeMismatchUnexpected",
+                "AgentTypeMismatchUnknown"
+            ]
+        },
         "models.AgentTypeStatus": {
             "type": "string",
             "enum": [
@@ -56858,6 +56910,17 @@ const docTemplate = `{
                 "AgentTypeStatusBuiltin",
                 "AgentTypeStatusCustom",
                 "AgentTypeStatusDiscovered"
+            ]
+        },
+        "models.AgentVersionFlag": {
+            "type": "string",
+            "enum": [
+                "below_min",
+                "blocked"
+            ],
+            "x-enum-varnames": [
+                "AgentVersionBelowMin",
+                "AgentVersionBlocked"
             ]
         },
         "models.AppBudgetUsageResponse": {
@@ -57279,6 +57342,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "identity_contract_version": {
+                    "type": "string"
+                },
+                "managed_policy_checksum": {
+                    "description": "ManagedPolicyChecksum is set on proxy logs only, from the chat record.",
                     "type": "string"
                 },
                 "managed_policy_id": {
@@ -57939,6 +58006,13 @@ const docTemplate = `{
                 "upstream_url": {
                     "type": "string"
                 },
+                "upstream_warnings": {
+                    "description": "UpstreamWarnings say which audiences of its token exchange the server\naccepts or lacks. In server details only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "workspace_id": {
                     "description": "WorkspaceID is the Workspace that owns the server (Enterprise\nWorkspaces); a stored 0 reads as the Default.",
                     "type": "integer"
@@ -58253,6 +58327,22 @@ const docTemplate = `{
             "properties": {
                 "acting_agent": {
                     "type": "string"
+                },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch marks a call whose agent type its project does not\nexpect, from the same record: unexpected, or unknown without a type.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeMismatch"
+                        }
+                    ]
+                },
+                "agent_version_flag": {
+                    "description": "AgentVersionFlag marks a call from an agent version the catalog does\nnot accept, from the attempt's chat record: below_min or blocked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentVersionFlag"
+                        }
+                    ]
                 },
                 "app_id": {
                     "type": "integer"
@@ -62800,9 +62890,12 @@ const docTemplate = `{
         "tykmcp.PushInput": {
             "type": "object",
             "properties": {
-                "accept_upstream_audience": {
-                    "description": "AcceptUpstreamAudience is TokenExchangeInput's, for a push that turns\ntoken exchange on or changes its audience. Without it, or with false,\na push that needs another audience accepted is refused, and audiences\nthat token exchange no longer asks for are withdrawn. Administrators\nonly (403).",
-                    "type": "boolean"
+                "accepted_upstream_audiences": {
+                    "description": "AcceptedUpstreamAudiences are the names that the dry run returned as\nRegisterPreview.UpstreamAudiences, for a push that turns token\nexchange on or changes its audiences. Without them, or with others, a\npush that needs an audience accepted is refused; audiences that token\nexchange no longer asks for are withdrawn without a choice.\nAdministrators only (the API answers anyone else 403).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "confirm_dashboard_origin": {
                     "type": "boolean"
@@ -62818,6 +62911,13 @@ const docTemplate = `{
         "tykmcp.RegisterInput": {
             "type": "object",
             "properties": {
+                "accepted_upstream_audiences": {
+                    "description": "AcceptedUpstreamAudiences are the audiences of the upstream that the\nadministrator accepts: the names that the preview returned as\nRegisterPreview.UpstreamAudiences. The server is not registered with\nother names than those its token exchange needs. Administrators only\n(the API answers anyone else 403); never taken from a submission.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "allow_internal_host": {
                     "description": "AllowInternalHost is the wizard's \"Allow internal host\" switch,\nstored on the server (AI Studio's tool discovery may then reach the\nupstream's host on an internal address). Administrators only\n(checked by the API); never taken from a submission (w4e).",
                     "type": "boolean"
@@ -62970,6 +63070,13 @@ const docTemplate = `{
                 },
                 "rendered": {
                     "type": "object"
+                },
+                "upstream_audiences": {
+                    "description": "UpstreamAudiences are the audiences that the administrator has to\naccept by name (AcceptedUpstreamAudiences) for this definition, as\nTyk checks the exchanged token once more: after it the proxy also\naccepts tokens that were issued for them. Two limits come with it: a\nclient that has a token for the upstream can call the proxy with it,\nand analytics do not name the calling agent. Set in a dry run only;\nempty if there is nothing to accept. In a push they are those that\nthe proxy does not accept yet.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -63215,10 +63322,6 @@ const docTemplate = `{
         "tykmcp.TokenExchangeInput": {
             "type": "object",
             "properties": {
-                "accept_upstream_audience": {
-                    "description": "AcceptUpstreamAudience is the administrator's choice that the proxy\nalso accepts tokens for Audience, the upstream's own: Tyk checks the\nexchanged token once more, so token exchange needs it. Two limits come\nwith it: a client that has a token for the upstream can call the proxy\nwith it, and analytics do not name the calling agent. Refused when\nanother MCP server uses the audience as well. Administrators only (the\nAPI answers anyone else 403); never taken from a submission.",
-                    "type": "boolean"
-                },
                 "actor": {
                     "description": "Actor turns impersonation into delegation (Tyk 5.17,\ntoken_exchange_actor).",
                     "allOf": [
