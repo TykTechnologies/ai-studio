@@ -228,6 +228,13 @@ The embedded gateway and the Microgateway read the same variable names. See [Req
 *   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. Native API operations keep their own limits (below).
 *   Extra client headers never forwarded to a vendor (`PROXY_STRIP_CLIENT_HEADERS`): comma-separated header names, added to the built-in list; a trailing `*` names a prefix (`X-Internal-*`). Default: none.
 
+### Gateway for agent plugins
+`AGENT_GATEWAY_URL` is the base URL of the gateway that [agent plugins](./plugins-studio-agent.md) send their LLM and decision calls to. Default: AI Studio's embedded gateway, `http://localhost:<PROXY_PORT>`. Set it to send these calls through a Microgateway, for example `https://gateway.example.com:8080`.
+
+*   Use `http://` or `https://` and a host, optionally with a port and a base path. AI Studio does not start with a user name, password, query or fragment in it.
+*   **`http://` sends the App's credential and the prompts unencrypted.** Use `https://` outside a trusted network.
+*   The agent's App must be visible in the Microgateway's namespace, and its LLM available there. Otherwise calls fail with a `401`. <!-- TODO(midsommar-clean-h8d1.13): not yet tested with a real Microgateway -->
+
 ### Native API operations (Message Batches)
 SDK features served as native API operations on `/llm/call/{llmSlug}/...`, such as Anthropic Message Batches, have a few limits of their own. Unset or `0` keeps the default, and the Microgateway reads the same variable names.
 

@@ -264,7 +264,7 @@ Autoscaling on CPU works for both kinds of traffic, since both reach their limit
 
 - Use round-robin or least-connections across the edges of one pool. Edges keep no session state, so no affinity is needed.
 - Health-check `GET /ready` (checks the local database and plugins) and use `GET /health` for liveness.
-- Allow long-lived responses. Streams can last minutes. The edge's own read and write timeouts are 300 s (`READ_TIMEOUT`, `WRITE_TIMEOUT`); set the load balancer's idle timeout to at least your longest expected stream, and raise the edge timeouts if a stream can go beyond five minutes.
+- Allow long-lived responses. A stream can run for up to 30 minutes and be silent for up to 5 (`GATEWAY_STREAM_MAX_DURATION`, `GATEWAY_STREAM_IDLE_TIMEOUT`). Set the load balancer's idle timeout above 5 minutes, and its total request timeout, if it has one, above 30. See [Time limits](./proxy.md#time-limits).
 - Do not buffer SSE responses at the load balancer.
 - `/metrics` is served on the same port as traffic. Protect it with `METRICS_AUTH_TOKEN`, or block it at the load balancer.
 

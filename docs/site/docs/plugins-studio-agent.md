@@ -1180,6 +1180,8 @@ func (p *MyAgentPlugin) HandleAgentMessage(req *pb.AgentMessageRequest, stream p
 - Check SDK is initialized
 - Ensure LLMs are available in app configuration
 - Review LLM provider credentials
+- With `AGENT_GATEWAY_URL` set, a `401` means that gateway doesn't know the agent's App or its LLM. See [Gateway for agent plugins](./configuration.md#gateway-for-agent-plugins)
+- An LLM answer over 64 MB or a decision answer over 8 MB is an error
 
 ### Streaming Not Working
 
