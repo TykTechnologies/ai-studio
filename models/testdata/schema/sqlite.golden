@@ -1490,6 +1490,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''
   index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''
+  index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records (project_id, time_stamp) WHERE agent_type_mismatch = 'unexpected'
 TABLE llm_filters
   column `llm_id` integer
   column `filter_id` integer

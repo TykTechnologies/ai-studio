@@ -466,7 +466,10 @@ const (
 	//     sign-in revoked for it may be replaced. Additive: older code revokes
 	//     the sign-in of such a token at once, and ignores both when the user
 	//     signs in again.
-	SchemaVersion          = 96
+	// 97: idx_llm_chat_records_unexpected_agent_type (partial,
+	//     models.ConcurrentIndexes; midsommar-clean-d5wx.502, TAS-107): the
+	//     calls from an agent type their project doesn't expect. Additive.
+	SchemaVersion          = 97
 	MinReaderSchemaVersion = 94
 )
 
