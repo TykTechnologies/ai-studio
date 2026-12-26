@@ -679,6 +679,9 @@ const (
 	WhatIfNeedsSessions WhatIfReason = "needs_sessions"    // not for a period
 	WhatIfNeedsPeriod   WhatIfReason = "needs_period"      // not for sessions
 	WhatIfNoCalls       WhatIfReason = "no_calls"          // no covered call to calculate with
+	WhatIfModelNotUsed  WhatIfReason = "model_not_used"    // no covered call of the model to replace
+	WhatIfNoMCPTools    WhatIfReason = "no_mcp_tools"      // no MCP tools were defined in the calls
+	WhatIfMixedLifetime WhatIfReason = "mixed_lifetimes"   // cache writes for 5 minutes and an hour cannot be told apart
 	WhatIfNoPrice       WhatIfReason = "no_price"          // the model has no list price, or not all that is needed
 	WhatIfNoLifetime    WhatIfReason = "no_cache_lifetime" // no call wrote to a cache whose lifetime can be chosen
 	WhatIfRawExpired    WhatIfReason = "raw_expired"       // raw rows are gone

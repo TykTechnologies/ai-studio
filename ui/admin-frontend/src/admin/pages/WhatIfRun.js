@@ -131,7 +131,7 @@ const LeverResult = ({ lever, currency }) => {
     return (
       <Section title={title}>
         {level}
-        <Alert severity="info">Not calculated. {reasonText(lever.skipped)}</Alert>
+        <Alert severity="info">Not calculated. {reasonText(lever.skipped, lever.params)}</Alert>
       </Section>
     );
   }

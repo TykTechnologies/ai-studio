@@ -150,6 +150,29 @@ func TestWhatIf_Postgres(t *testing.T) {
 	})
 }
 
+func TestWhatIf_NoMCPTools(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := newHub(t, db)
+	h.put(agentSession(h, "none", "Read", "Read").arrived())
+	h.put(agentSession(h, "used", "mcp__jira__search", "mcp__jira__search").arrived())
+	h.work()
+	none, _ := h.stored("none")
+	used, _ := h.stored("used")
+	unused := models.WhatIfLever{ID: LeverUnusedMCP}
+	of := func(id uint) models.WhatIfLever {
+		return whatIf(t, db, models.WhatIfScope{SessionRollupIDs: []uint{id}}, unused).Levers[0]
+	}
+	for range 2 { // with raw rows, and without
+		l := of(none.ID)
+		assert.Equal(t, models.WhatIfNoMCPTools, l.Skipped)
+		assert.Nil(t, l.Projected)
+		l = of(used.ID)
+		assert.Empty(t, l.Skipped, "all were used")
+		assert.Empty(t, l.Items)
+		require.NoError(t, db.Model(&models.LedgerSessionRollup{}).Where("1 = 1").Update("raw_expired_on", today()).Error)
+	}
+}
+
 // Costs in several currencies are never added up.
 func TestWhatIf_Currencies(t *testing.T) {
 	db := pgtest.OpenSQLite(t)

@@ -464,10 +464,16 @@ func (unusedMCP) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *model
 		out.Skipped = models.WhatIfTooManyTools
 		return nil
 	}
+	// There can still be servers that the vendor connects to (vendorRun).
+	noMCP := !slices.ContainsFunc(s.usage, func(u models.LedgerUsage) bool { return u.CategoryID == contextledger.CategoryMCPToolDefs })
 	byServer := func() {
 		servers, known := mcpServers(s.usage)
 		if !known {
 			out.Skipped = models.WhatIfTooManyTools
+			return
+		}
+		if noMCP {
+			out.Skipped = models.WhatIfNoMCPTools
 			return
 		}
 		s.unused(servers).from(s.baseline, out)
@@ -490,6 +496,10 @@ func (unusedMCP) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *model
 			return
 		}
 		out.Level = contextledger.LevelLedger
+		if noMCP && len(tools) == 0 {
+			out.Skipped = models.WhatIfNoMCPTools
+			return
+		}
 		s.unused(slices.Collect(maps.Values(tools))).from(baseline, out)
 	})
 	return nil
