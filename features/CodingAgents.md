@@ -74,6 +74,8 @@ The recordings are in `testdata/agent_tracing/harness`. An older version is reco
 - `reasoning_tokens` is NULL when the vendor doesn't report it, as on Bedrock Converse.
 - `agent_type_mismatch` is set when the call's project has a list of expected agent types (`expected_agent_types`): `unexpected` for a type that isn't on it, `unknown` for a call without a type. Hub-managed Microgateways check it once per LLM request (`proxy/project_agent_type.go`, `services/projects/agent_types.go`); Studio's embedded gateway does not. If the project's `agent_type_mismatch_action` is `refuse`, an unexpected **verified** type gets 403 `agent_type_not_expected`; a declared or detected one is only flagged. See [Projects.md](Projects.md#expected-agent-types-tas-107).
 
+The proxy log lists read `agent_version_flag` and `managed_policy_checksum` from the chat record with the same request ID and LLM (`analytics/stats.go`, `withChatRecords`). An attempt without a chat record (refused, failed, or answered without usage, as for `count_tokens`) has neither. `agent_version_flagged=true` keeps only flagged calls.
+
 ## Sessions
 
 - **Key:** App, resolved user (0 for none), session ID. A caller can't join the session of another App or another resolved user. Callers of one App with no resolved user who send the same ID share one: show it as an unknown user's.
@@ -90,7 +92,7 @@ The recordings are in `testdata/agent_tracing/harness`. An older version is reco
 
 `session_id` and a call's `request_id` are only in the answer with `proxy-logs` read. No route returns content.
 
-`proxy-logs-for-app` and `proxy-logs-for-llm` filter by `agent_type_id`, `agent_type_source` and `session_id`. The log export does not.
+`proxy-logs-for-app` and `proxy-logs-for-llm` filter by `agent_type_id`, `agent_type_source`, `session_id` and `agent_version_flagged`. The log export does not.
 
 What the context of a session was made of and cost, its tool calls, screening hits and insights are in [ContextCost.md](ContextCost.md) (Enterprise).
 

@@ -102,7 +102,7 @@ Open **Coding agents > Agent policies**.
 
 You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it or to roll back. Assigning needs a full administrator, because it changes what runs on developers' machines.
 
-**If an agent does not enforce everything that the policy locks,** AI Studio lists what is not enforced and asks you to confirm before you publish, roll back, assign or download.
+**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign or download. For a download, only the reasons that concern its platform count.
 
 ### With the API
 
@@ -381,6 +381,8 @@ Agents differ in what they can lock. This table is for a locked section in the m
 
 "The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
 
+**The default model goes only to the agent it is for.** Claude Code gets no OpenAI model as its default, and Codex no Claude model. The agent then starts with its own default, and the preview says so. AI Studio goes by the model's name. If the name does not tell, as with a custom name, both agents get it, with a warning: check that the gateway offers it in each agent's format. To set a default for each agent, use a separate policy for each.
+
 When a policy asks for something an agent cannot do, that rule is left out and the rest applies. AI Studio logs a warning with the pack, the version and the field when it first serves that version.
 
 ### Claude Code
@@ -399,6 +401,7 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **Sandbox.** The user can still start Codex with extra folders, and approve single commands to run outside the sandbox. If the user turns on Codex's automatic review, that can approve them too. A locked sandbox without network rules has no network.
 - **An extra denied path.** A locked sandbox denies reading `~/.tyk-ai-sandbox-lock` if the policy denies no other path. The path need not exist. Don't remove this entry.
 - **Path rules with a wildcard.** With a rule such as `read:**/.env`, Codex on Linux searches the folder before the wildcard. It does not start if the user cannot read one of the subfolders.
+- **Denied paths on native Windows.** With a rule that denies reading a file, or a locked sandbox, the settings do not allow Codex's unelevated Windows sandbox, which [does not support denied paths](https://learn.chatgpt.com/docs/windows/windows-sandbox). The elevated sandbox needs an administrator's approval for each user. The user gets it when Codex asks for the setup, or an administrator prepares it from an elevated terminal: `codex sandbox setup --elevated --user 'DOMAIN\alice' --codex-home 'C:\Users\alice\.codex'`. Without it, Codex works only where Windows has the newer MXC sandbox and Codex is set to use it. We have tested the elevated sandbox on Windows Server 2025, but not these settings.
 - **MCP servers need a name.** An allowed URL or command without a name is left out, so Codex blocks that server, unless the policy sets it up. An allowed name without a URL allows any remote server of that name, but no local command.
 - **One command, or several URLs, for each name.** An entry that doesn't fit is left out with a warning. A server that the policy sets up is allowed only as it is set up.
 - **URLs with a `*`.** Under a pattern with `*`, Codex refuses URLs that contain `%` or two dots in a row; use the exact URL for those. A `*` in the host stands only for a part of the host. A pattern without a path, such as `https://*.example.com`, allows only URLs without a path, so end it with `/*`.
