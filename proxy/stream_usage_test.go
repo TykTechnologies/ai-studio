@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -347,6 +348,59 @@ func TestCutStream_ClientHangsUpIsCharged(t *testing.T) {
 	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
 	assert.Positive(t, recs[0].Cost)
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="client_gone"`)
+}
+
+// estimatedUsage is how often usage was estimated for the vendor and reason.
+func estimatedUsage(t *testing.T, vendor models.Vendor, reason string) (n int) {
+	t.Helper()
+	m := regexp.MustCompile(`aistudio_llm_estimated_usage_total\{[^}]*reason="` + reason + `"[^}]*vendor="` + string(vendor) + `"[^}]*\} (\d+)`).
+		FindStringSubmatch(scrapePrometheusMetrics(t))
+	if m != nil {
+		n, _ = strconv.Atoi(m[1])
+	}
+	return n
+}
+
+// The metric says why the usage never came: a limit passed, or the client left,
+// for Bedrock also between the end of the answer and the usage after it.
+func TestCutStream_EstimateReason(t *testing.T) { // not parallel: it counts
+	metrics.Init()
+	bedrockStop := string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
+	answered := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, bedrockStop)
+		w.(http.Flusher).Flush()
+		vendorIdles(w, r)
+	}
+	for _, tc := range []struct {
+		name, route, reason string
+		end                 http.HandlerFunc
+		leaveAfter          string // "": the client stays until a limit passes
+	}{
+		{"openai, limit", "native openai", "timeout", vendorIdles, ""},
+		{"bedrock, limit", "native bedrock", "timeout", vendorIdles, ""},
+		{"openai, client leaves", "native openai", "client_gone", vendorIdles, "hello"},
+		{"bedrock, client leaves", "native bedrock", "client_gone", vendorIdles, "hello"},
+		{"bedrock, client leaves before the usage", "native bedrock", "client_gone", answered, "messageStop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var route endRoute
+			for _, r := range endRoutes() {
+				if r.name == tc.route {
+					route = r
+				}
+			}
+			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, tc.end) })
+			before := estimatedUsage(t, h.primary.Vendor, tc.reason)
+			if tc.leaveAfter == "" {
+				h.limit(500 * time.Millisecond)
+				_, _, _ = route.post(h)
+			} else {
+				h.hangUp(route.path, route.body, tc.leaveAfter, route.auth(h)...)
+			}
+			assert.Eventually(t, func() bool { return estimatedUsage(t, h.primary.Vendor, tc.reason) == before+1 },
+				5*time.Second, 20*time.Millisecond, "one more estimate with reason %s", tc.reason)
+		})
+	}
 }
 
 // TAS-93 QA 1: a stream the upstream closes cleanly before its end event

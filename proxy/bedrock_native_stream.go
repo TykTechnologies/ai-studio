@@ -458,8 +458,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		// No usage arrived: the tokens are estimated from the request and
 		// the text streamed so far (stream_usage.go).
 		reason := noUsage
-		if isErr || clientGone {
+		switch {
+		case isErr:
 			reason = end.cutReason()
+		case clientGone: // end is streamCompleted if it left after messageStop
+			reason = cutClientGone
 		}
 		usage.prompt = estimateTokens(requestText(reqBody))
 		usage.response = estimateTokens(textBuffer.String())
