@@ -563,3 +563,65 @@ func TestMemberKeyWaitsForTheAccountChange_Postgres(t *testing.T) {
 		})
 	}
 }
+
+// An administrator's suspension of an agent member holds it: only a change
+// made as an administrator, for that status, resumes it. What follows from
+// something else (the project archived, a change undone) neither places nor
+// lifts a hold, and a removal revokes a held agent.
+func TestAgentMemberAdminHold(t *testing.T) {
+	const membership = models.CredentialSuspendedMembership
+	bg := context.Background()
+	asAdmin := func(status string) context.Context { return WithAgentStatusByAdmin(bg, status) }
+	suspend, resume := asAdmin(models.AgentStatusSuspended), asAdmin(models.AgentStatusActive)
+	on := agentKeyState{Status: models.AgentStatusActive, Active: true}
+	off := agentKeyState{Status: models.AgentStatusSuspended, Reason: membership}
+	held := agentKeyState{Status: models.AgentStatusSuspended, Held: true, Reason: membership}
+
+	svc, _ := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead10@example.test", "FLT-10")
+	set := func(ctx context.Context, active bool, want error, state agentKeyState) {
+		t.Helper()
+		err := svc.SetMemberAppActive(ctx, app.ID, active, membership)
+		if want == nil {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, want)
+		}
+		require.Equal(t, state, readAgentKeyState(t, svc, app.ID))
+	}
+
+	// The Lead's suspension: the Lead resumes, and so does an administrator.
+	set(bg, false, nil, off)
+	set(bg, true, nil, on)
+	set(bg, false, nil, off)
+	set(resume, true, nil, on)
+
+	// The administrator's: only the administrator resumes.
+	set(suspend, false, nil, held)
+	set(bg, true, ErrAgentAdminHold, held)
+	set(suspend, true, ErrAgentAdminHold, held)
+	set(bg, false, nil, held)
+	set(resume, true, nil, on)
+
+	// Switching the key off again in an administrator's resume is no hold.
+	set(resume, false, nil, off)
+
+	// Suspended already: held from then on.
+	require.NoError(t, svc.HoldAgentMember(bg, app.ID))
+	require.Equal(t, held, readAgentKeyState(t, svc, app.ID))
+	require.NoError(t, svc.HoldAgentMember(bg, app.ID), "again")
+	set(bg, true, ErrAgentAdminHold, held)
+	set(resume, true, nil, on)
+	require.ErrorIs(t, svc.HoldAgentMember(bg, app.ID), projects.ErrConflict)
+	require.Equal(t, on, readAgentKeyState(t, svc, app.ID))
+
+	set(suspend, false, nil, held)
+	require.NoError(t, svc.RevokeMemberAgent(bg, app.ID))
+	revoked := agentKeyState{Status: models.AgentStatusRevoked, Reason: models.CredentialSuspendedMembershipRemoved}
+	assert.Equal(t, revoked, readAgentKeyState(t, svc, app.ID))
+	stored, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, stored.Metadata, AppGovernanceFlagsKey)
+	set(resume, true, models.ErrAgentRevoked, revoked)
+	require.ErrorIs(t, svc.HoldAgentMember(bg, app.ID), projects.ErrConflict)
+}

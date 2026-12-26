@@ -30222,7 +30222,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
+                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; one suspended with projects write (an administrator) is reactivated only with projects write (409 for a project role); allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
