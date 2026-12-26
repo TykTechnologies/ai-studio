@@ -52,7 +52,7 @@ What each may do, **on the project they are assigned to only**:
 |---|---|---|---|
 | See the project, its assets, Leads and Coordinators, members, invites, budget report, governance views and exports | yes | yes | yes |
 | Invite people; resend and revoke invites | yes | yes | yes |
-| Suspend, reactivate and remove members | yes | yes | yes |
+| Suspend, reactivate and remove members | yes, but cannot reactivate an agent suspended with `projects` write | yes, but cannot reactivate an agent suspended with `projects` write | yes |
 | Edit the project's assets | no | yes, see below | yes |
 | Set the default and per-member allocations | no | yes | yes |
 | Change the ceiling, period, enforcement; reset the period | no | no | yes |
@@ -102,7 +102,7 @@ When a user is disabled or deleted, their memberships end and their personal key
 
 An [agent](./agent-identity.md) can be a member too. The **Members** tab lists agents apart from people. Add one with a name and, if you like, an agent type, a minimum assurance and an allocation. AI Studio creates an App for the agent, owned by the project, with the project's assets and period. No invite is needed.
 
-- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it.
+- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it. When someone with `projects` write has suspended the agent, a Lead or Coordinator of the project cannot reactivate it (409). If a Lead suspended it first, someone with `projects` write can add this hold by setting the agent's `status` to `suspended` again through the API. In the UI, they must reactivate the agent and suspend it again, and its calls are accepted in between.
 - **Remove** revokes the agent for good. Its App and history stay for reports. To replace it, add a new agent.
 - Coordinators can add agents on the default allocation. Setting an allocation needs a Lead or `projects` write.
 
