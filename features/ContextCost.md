@@ -34,13 +34,15 @@ A hit is what compliance events with the same filter, event type, action and too
 
 - **Events of a session** are found by the request IDs of its chat records and, for blocked requests, of its proxy logs. The last 5,000 are read.
 - **`request_id` is in every guardrail event.** A script has to write it to the metadata itself.
+- **Several things in one event:** a guardrail writes one event per detector and action, with the `kinds` of what it found. The event counts for the hit of each tool call in `tool_refs` and, if `kinds` has anything but `tool_call` and `tool_result`, for the hit without a tool call. An event without `tool_refs` always counts for that one, for example one of a script filter. One with `tool_refs` but no `kinds` (`guardrail.unredactable`, `guardrail.error`) counts only for the tool calls.
+- **UI:** `SessionScreeningHits.js` links a hit to the call that first sent the result, as insights do, if that call is known.
 - **Tool calls:** a guardrail's event has `tool_refs`, the ledger's keyed hashes of the tool call IDs. No content is stored to make the join. If the ledger doesn't have the request, as when it was blocked, the hit goes to the nearest result with the same reference, or to none if several threads have one.
 - **Needs `compliance` read** in addition to `analytics` read. Without it, `screening_hits` of a tool call is null.
 
 ## Insights
 
 - **When:** with the session's rollup, from the same rows. Insights are written after the rollup, in a transaction of their own, so a failure never costs a rollup. They are final when the session is.
-- **Deterministic:** the same rows give the same insights. A change to what a rule finds needs a new version of it.
+- **Deterministic:** the same rows give the same insights. A change to what a rule finds needs a new version of it. `cache_miss` has version 2, the others 1.
 - **Bounds:** 50 insights per rule and session, those that waste most; 20 calls named as evidence, with the total in `calls`; 10 seconds per rule and session.
 - **A rule that fails or takes too long** leaves its own insights out. It is logged and counted in `aistudio_ledger_rule_failures_total` (`rule`, `reason`); a failed write has the rule `all` and the reason `store`.
 - **Kept** until 13 months after their last call.
@@ -61,7 +63,7 @@ The rule compares a call with the one whose messages it continues, and with the 
 
 1. Another provider, vendor or model: `other_model`.
 2. The hash of the tools and system prompt, of the settings or of the prompt cache key differs: `prefix_changed`. If the request was already different when the gateway received it, the harness caused it, else the gateway.
-3. The messages differ although the caller sent the same ones: `prefix_changed` by the gateway. It is claimed only if the stored hashes prove it.
+3. The messages differ although the caller sent the same ones: `prefix_changed` by the gateway. It is claimed only if the stored hashes prove it, for one of the last 4 calls to the same cache. The ledger has one chain hash of the messages as received. The rule continues that of the earlier call with the fingerprints of the messages added since, using the ledger's key, and compares the result with that of the later call. If the gateway changed the added messages too, their received fingerprints are not known and nothing is claimed.
 4. Longer than the cache's lifetime since its last use: `expired`, or `probably_expired` if the call had no marker with a lifetime.
 5. Else there is no insight. A changed credential behind a provider leaves no trace in the ledger.
 
@@ -82,10 +84,10 @@ A run recalculates recorded calls from the database alone. A test runs the engin
 
 | Lever | Level | How |
 |---|---|---|
-| `unused_mcp_tools` | `rollup`, `ledger` if all sessions have their raw rows | Without definitions of servers (`rollup`) or tools (`ledger`) that no call in the scope used |
+| `unused_mcp_tools` | `rollup`, `ledger` if all sessions have their raw rows | Without definitions of servers (`rollup`) or tools (`ledger`) that no call in the scope used. `no_mcp_tools` if there were none |
 | `truncate_tool_results` | `ledger` | A cut result costs in proportion to what is left of it, in every call |
 | `cache_lifetime` | `ledger` | All cache writes get the price of the chosen lifetime. Per thread, model and provider, after a pause of 5 to 60 minutes: with 60, what a call shares with its parent is read, if the last write had a part for 5 minutes. With 5, everything is written again, if the thread had written for an hour |
-| `model_routing` | `rollup` | List price of the other model for the same tokens. All cache writes count as 5-minute writes. `quality_unknown` is set. A price that gives a cost of 0 is `no_price` |
+| `model_routing` | `rollup` | List price of the other model for the same tokens. The rollups do not have 1-hour cache writes apart, so if that model has its own price for them, their number comes from the scope's `llm_chat_records` with a session. It is `cache_split` if those records have fewer tokens written to the cache than the covered calls, or if they have more and only a part is for 1 hour. No covered call of the model is `model_not_used`. `quality_unknown` is set. A price that gives a cost of 0 is `no_price` |
 | `budget` | `rollup`, periods only | The day on which the budget is reached counts in proportion to its cost |
 | `compression` | `payload` | Always skipped with `not_available` |
 

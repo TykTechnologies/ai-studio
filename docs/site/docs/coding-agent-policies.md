@@ -87,12 +87,16 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
 
+### Sign-in in the Community Edition
+
+The Community Edition has no sign-in for coding agents, so there a policy only works with the credential mode `static`, or without a `credential` section. You can publish another mode, but then Claude Code and Codex get no settings. The preview says so, and AI Studio asks you to confirm before you publish, roll back or assign.
+
 ## Publish and assign a policy
 
 Open **Coding agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
-2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version.
+2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
 3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
 4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
 
@@ -377,6 +381,8 @@ Agents differ in what they can lock. This table is for a locked section in the m
 
 "The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
 
+**The default model goes only to the agent it is for.** Claude Code gets no OpenAI model as its default, and Codex no Claude model. The agent then starts with its own default, and the preview says so. AI Studio goes by the model's name. If the name does not tell, as with a custom name, both agents get it, with a warning: check that the gateway offers it in each agent's format. To set a default for each agent, use a separate policy for each.
+
 When a policy asks for something an agent cannot do, that rule is left out and the rest applies. AI Studio logs a warning with the pack, the version and the field when it first serves that version.
 
 ### Claude Code
@@ -388,14 +394,14 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **MCP servers by name and URL.** Claude Code checks only the URL, or the command, and not the name next to it. The preview says so.
 - **Denied MCP names with a space** were accepted by Claude Code 2.1.358. This was tested with a local server named `claude.ai Slack`, not with a real claude.ai connector.
 - **Allow rules that end in `:*`** make Claude Code print a notice at every start.
-- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence). A locked token helper turns off Claude Code's `/login` command, but `claude auth login` still offers a personal sign-in. The helper's token is still the one that Claude Code sends. To refuse personal sign-ins, use the gateway sign-in.
+- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence). When the policy locks a token helper, Claude Code's `/login` command is turned off, but `claude auth login` still offers a personal sign-in. This was tested with Claude Code 2.1.358. The helper's token is still the one that Claude Code sends. To refuse personal sign-ins, use the gateway sign-in.
 
 ### Codex
 
 - **Sandbox.** The user can still start Codex with extra folders, and approve single commands to run outside the sandbox. If the user turns on Codex's automatic review, that can approve them too. A locked sandbox without network rules has no network.
 - **An extra denied path.** A locked sandbox denies reading `~/.tyk-ai-sandbox-lock` if the policy denies no other path. The path need not exist. Don't remove this entry.
 - **Path rules with a wildcard.** With a rule such as `read:**/.env`, Codex on Linux searches the folder before the wildcard. It does not start if the user cannot read one of the subfolders.
-- **Denied paths on native Windows.** With a rule that denies reading a file, or a locked sandbox, the settings do not allow Codex's unelevated Windows sandbox, which [does not support denied paths](https://learn.chatgpt.com/docs/windows/windows-sandbox). The elevated sandbox needs an administrator's approval for each user. The user gets it when Codex asks for the setup, or an administrator prepares it from an elevated terminal: `codex sandbox setup --elevated --user 'DOMAIN\alice' --codex-home 'C:\Users\alice\.codex'`. Without it, Codex works only where Windows has the newer MXC sandbox and Codex is set to use it. We have tested the elevated sandbox on Windows Server 2025, but not these settings.
+- **Denied paths on native Windows.** With a rule that denies reading a file, or a locked sandbox, the settings do not allow Codex's unelevated Windows sandbox, which [does not support denied paths](https://learn.chatgpt.com/docs/windows/windows-sandbox). An administrator must set up the elevated sandbox for each user. When a user starts Codex in a desktop session without that setup, the Windows administrator prompt opens. An administrator can also prepare it beforehand from an elevated terminal, also over SSH: `codex sandbox setup --elevated --user 'DOMAIN\alice' --codex-home 'C:\Users\alice\.codex'`. Even then, Codex works with these settings only in a desktop session (Remote Desktop is one), not over SSH or in scheduled tasks. Without the setup, Codex works only where Windows has the newer MXC sandbox and Codex is set to use it. We tested this with Codex 0.180.0 on Windows Server 2025, not on Windows 11 and not with the MXC sandbox. We ran the setup over SSH only as the built-in Administrator.
 - **MCP servers need a name.** An allowed URL or command without a name is left out, so Codex blocks that server, unless the policy sets it up. An allowed name without a URL allows any remote server of that name, but no local command.
 - **One command, or several URLs, for each name.** An entry that doesn't fit is left out with a warning. A server that the policy sets up is allowed only as it is set up.
 - **URLs with a `*`.** Under a pattern with `*`, Codex refuses URLs that contain `%` or two dots in a row; use the exact URL for those. A `*` in the host stands only for a part of the host. A pattern without a path, such as `https://*.example.com`, allows only URLs without a path, so end it with `/*`.

@@ -10386,6 +10386,14 @@ definitions:
     - AgentTypeStatusBuiltin
     - AgentTypeStatusCustom
     - AgentTypeStatusDiscovered
+  models.AgentVersionFlag:
+    enum:
+    - below_min
+    - blocked
+    type: string
+    x-enum-varnames:
+    - AgentVersionBelowMin
+    - AgentVersionBlocked
   models.AppBudgetUsageResponse:
     properties:
       current_usage:
@@ -10730,6 +10738,10 @@ definitions:
       delegation_mode:
         type: string
       identity_contract_version:
+        type: string
+      managed_policy_checksum:
+        description: ManagedPolicyChecksum is set on proxy logs only, from the chat
+          record.
         type: string
       managed_policy_id:
         type: string
@@ -11412,6 +11424,12 @@ definitions:
     properties:
       acting_agent:
         type: string
+      agent_version_flag:
+        allOf:
+        - $ref: '#/definitions/models.AgentVersionFlag'
+        description: |-
+          AgentVersionFlag marks a call from an agent version the catalog does
+          not accept, from the attempt's chat record: below_min or blocked.
       app_id:
         type: integer
       client_request_id:
@@ -17743,6 +17761,13 @@ paths:
         in: query
         name: session_id
         type: string
+      - description: 'Only calls from an agent version the catalog does not accept.
+          The version flag and the policy checksum are recorded with a call that was
+          answered: a call refused before it reached the vendor, or that failed there,
+          has neither and is not found by this filter'
+        in: query
+        name: agent_version_flagged
+        type: boolean
       produces:
       - application/json
       responses:
@@ -17815,6 +17840,13 @@ paths:
         in: query
         name: session_id
         type: string
+      - description: 'Only calls from an agent version the catalog does not accept.
+          The version flag and the policy checksum are recorded with a call that was
+          answered: a call refused before it reached the vendor, or that failed there,
+          has neither and is not found by this filter'
+        in: query
+        name: agent_version_flagged
+        type: boolean
       produces:
       - application/json
       responses:
