@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,7 +45,10 @@ func (h *failoverHarness) moveServer(timeout time.Duration, change func(*http.Se
 	}
 	change(srv)
 	go func() { _ = srv.Serve(ln) }()
-	cleanupOnce(h.t, func() { _ = srv.Close() })
+	cleanupOnce(h.t, func() {
+		_ = srv.Close()
+		servingInto(h.recorder).Wait() // Close does not wait for the handlers
+	})
 }
 
 // floods streams text until the gateway has gone, and then closes closed.
@@ -409,22 +413,31 @@ func TestLimitSending_SlowClientOfAWholeAnswer(t *testing.T) {
 }
 
 // The client of a cut-off Bedrock stream does not wait for the token estimate,
-// which takes long for a long answer.
+// which takes long for a long answer. The test holds the estimate up.
 func TestBedrockNativeStream_EndsBeforeTheEstimate(t *testing.T) {
+	requireSerial(t)
 	route := endRoutes()[2]
-	h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
-		return v.serve(true, func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.WriteString(w, v.bigText(t, strings.Repeat(strings.Repeat("ab", 4<<10)+" ", 40)))
-			vendorBreaksOff(w, r)
-		})
-	})
-	start := time.Now()
+	h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, vendorBreaksOff) })
+
+	loadEstimateEncoding()
+	loaded, wait, waited := estimateEncoding.done, estimateEncodingWait, estimateEncoding.waited.Load()
+	held := make(chan struct{})
+	estimateEncoding.done, estimateEncodingWait = held, time.Minute
+	estimateEncoding.waited.Store(false)
+	release := sync.OnceFunc(func() { close(held) })
+	tooLong := time.AfterFunc(10*time.Second, release)
+	defer func() {
+		release()
+		servingInto(h.recorder).Wait()
+		h.proxy.waitForAnalyzers()
+		estimateEncoding.done, estimateEncodingWait = loaded, wait
+		estimateEncoding.waited.Store(waited)
+	}()
+
 	_, _, err := route.post(h)
-	took := time.Since(start)
+	assert.True(t, tooLong.Stop(), "the client waited for the estimate")
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	h.proxy.waitForAnalyzers()
-	t.Logf("client: %v, analyzed: %v", took, time.Since(start))
-	assert.Less(t, took, time.Since(start)/2)
+	release()
 	var records []models.LLMChatRecord
 	require.Eventually(t, func() bool { return h.db.Find(&records).Error == nil && len(records) == 1 }, 5*time.Second, 10*time.Millisecond)
 	assert.Positive(t, records[0].ResponseTokens)
