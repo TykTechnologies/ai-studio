@@ -99,17 +99,26 @@ func TestChatResponseFilterError_FiltersAfterItStillRun(t *testing.T) {
 				q := &sentQueue{MessageQueue: cs.queue}
 				cs.queue, cs.filters = q, tc.filters
 				if streamed {
-					err := cs.streamingFunc(context.Background(), []byte(tc.answer))
-					assert.Equal(t, tc.blocked, err != nil)
+					// Two chunks, FORBIDDEN cut in half between them.
+					half := len(tc.answer) / 2
+					err := cs.streamingFunc(context.Background(), []byte(tc.answer[:half]))
+					if err == nil {
+						err = cs.streamingFunc(context.Background(), []byte(tc.answer[half:]))
+					}
+					if tc.blocked {
+						assert.ErrorContains(t, err, "streaming blocked by filter")
+					} else {
+						assert.NoError(t, err)
+					}
 				} else {
 					_, err := cs.HandleLLMResponse(&LLMResponseWrapper{Response: &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: tc.answer}}}})
 					require.NoError(t, err)
 					assert.Equal(t, tc.blocked, len(q.errors) == 1)
 				}
 				if tc.blocked {
-					assert.NotContains(t, q.sent, tc.answer)
+					assert.NotContains(t, strings.Join(q.sent, ""), tc.answer)
 				} else {
-					assert.Equal(t, []string{tc.answer}, q.sent)
+					assert.Equal(t, tc.answer, strings.Join(q.sent, ""))
 				}
 			})
 		}

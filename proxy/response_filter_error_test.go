@@ -85,7 +85,6 @@ func TestResponseFilterError_GuardrailAfterItStillBlocks(t *testing.T) {
 		for name, route := range map[string]endRoute{"streamed": route, "buffered": route.buffered()} {
 			for _, guarded := range []bool{true, false} {
 				t.Run(route.name+"/"+name+map[bool]string{true: "/guardrail", false: "/script only"}[guarded], func(t *testing.T) {
-					t.Parallel()
 					h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
 						streamed := v.serve(true, func(w http.ResponseWriter, _ *http.Request) { v.stops(t, w) })
 						return func(w http.ResponseWriter, r *http.Request) {
@@ -109,8 +108,13 @@ func TestResponseFilterError_GuardrailAfterItStillBlocks(t *testing.T) {
 					require.NoError(t, h.db.Save(h.primary).Error)
 					require.NoError(t, h.proxy.loadResources())
 
-					_, got, err := route.post(h)
+					resp, got, err := route.post(h)
 					require.NoError(t, err)
+					if name == "buffered" {
+						require.Equal(t, "application/json", resp.Header.Get("Content-Type"), "the answer was streamed")
+					} else if !guarded {
+						require.Contains(t, resp.Header.Get("Content-Type"), "stream", "the answer was not streamed")
+					}
 					if !guarded {
 						assert.Contains(t, got, "hello")
 						assert.Equal(t, http.StatusOK, waitForLogs(t, h, 1)[0].ResponseCode)
@@ -118,7 +122,7 @@ func TestResponseFilterError_GuardrailAfterItStillBlocks(t *testing.T) {
 					}
 					assert.NotContains(t, got, "hello")
 					assert.Contains(t, got, "Response blocked by policy")
-					if name == "buffered" || !strings.HasSuffix(route.name, "bedrock") { // a blocked Bedrock stream is not logged
+					if name == "buffered" || route.vendor != models.BEDROCK { // a blocked Bedrock stream is not logged
 						assert.Equal(t, http.StatusBadRequest, waitForLogs(t, h, 1)[0].ResponseCode)
 					}
 				})
