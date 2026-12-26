@@ -145,10 +145,9 @@ func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
 // rateLimitTokens is what a token rule counts for a record, as the Rate
 // Limiter plugin counted it (max of the vendor total and input+output, which
 // for every vendor is the input as the vendor reports it plus the output):
-//   - OpenAI and Google AI: their input includes the cached prompt tokens (as
-//     their own token limits count them); the record keeps those apart
-//     (models.PromptTokensExcludingCache), so they are added back.
-//   - Vertex: the record keeps Gemini's input as reported, cached included.
+//   - OpenAI, Google AI and Vertex: their input includes the cached prompt
+//     tokens (as their own token limits count them); the record keeps those
+//     apart (models.PromptTokensExcludingCache), so they are added back.
 //   - Anthropic and Bedrock: cache reads and writes are reported beside the
 //     input and are never added.
 //

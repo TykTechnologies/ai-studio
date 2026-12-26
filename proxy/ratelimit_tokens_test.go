@@ -68,6 +68,9 @@ var tokenShapes = []struct {
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\r\n\r\n" +
 			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"!\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":1}}\r\n\r\n",
 		true, 8},
+	{"vertex stream cached", models.VERTEX, "/llm/stream/x/v1/projects/p/locations/l/publishers/google/models/gemini-2.5-flash:streamGenerateContent",
+		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":60,\"candidatesTokenCount\":10,\"totalTokenCount\":110}}\r\n\r\n",
+		true, 110},
 	{"bedrock", models.BEDROCK, "/llm/rest/x/model/anthropic.claude-3/converse",
 		`{"output":{"message":{"role":"assistant","content":[{"text":"Paris."}]}},"stopReason":"end_turn","usage":{"inputTokens":12,"outputTokens":3,"totalTokens":15,"cacheReadInputTokens":4}}`,
 		false, 15},
