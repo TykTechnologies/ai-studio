@@ -76,11 +76,18 @@ func (g *gateway) restart(taxonomy uint) {
 	g.t.Cleanup(func() { _ = g.rec.Close(context.Background()) })
 }
 
-func (g *gateway) taxonomy(version uint) {
-	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
-	require.NoError(g.t, err)
-	g.rec.SetKey(key, version)
-}
+func (g *gateway) taxonomy(version uint) { g.rec.SetKey(testKey, version) }
+
+var testSecret = []byte(strings.Repeat("k", contextledger.KeySize))
+
+// testKey is the fingerprint key of every gateway.
+var testKey = func() *contextledger.Key {
+	key, err := contextledger.NewKey(1, testSecret)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
 
 // vendorTokens is a token for each byte of a block's body and name, and 3 more.
 func vendorTokens(b contextledger.Block) int64 { return int64(len(b.Body)+len(b.Name)) + 3 }

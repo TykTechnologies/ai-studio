@@ -53,7 +53,7 @@ type rule struct {
 var rules = []rule{
 	{RuleResentResult, 1, resentResults},
 	{RuleLoop, 1, loops},
-	{RuleCacheMiss, 1, cacheMisses},
+	{RuleCacheMiss, 2, cacheMisses},
 	{RuleMCPTools, 1, mcpDefinitions},
 	{RuleTopModel, 1, topModel},
 }
