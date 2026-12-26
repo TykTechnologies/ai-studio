@@ -146,10 +146,14 @@ func TestAnthropicToolsToToolConfig_ChoiceAndCachePoint(t *testing.T) {
 
 func TestConvertConverseStopReasonAnthropic(t *testing.T) {
 	cases := map[types.StopReason]string{
-		types.StopReasonEndTurn:      "end_turn",
-		types.StopReasonToolUse:      "tool_use",
-		types.StopReasonMaxTokens:    "max_tokens",
-		types.StopReasonStopSequence: "stop_sequence",
+		types.StopReasonEndTurn:                    "end_turn",
+		types.StopReasonToolUse:                    "tool_use",
+		types.StopReasonMaxTokens:                  "max_tokens",
+		types.StopReasonStopSequence:               "stop_sequence",
+		types.StopReasonModelContextWindowExceeded: "model_context_window_exceeded",
+		types.StopReasonContentFiltered:            "refusal",
+		types.StopReasonGuardrailIntervened:        "refusal",
+		types.StopReason("added later"):            "end_turn",
 	}
 	for in, want := range cases {
 		if got := bedrockVendor.ConvertConverseStopReasonAnthropic(in); got != want {

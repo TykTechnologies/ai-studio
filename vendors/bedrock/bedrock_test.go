@@ -504,6 +504,7 @@ func TestConvertConverseStopReason(t *testing.T) {
 		{types.StopReasonEndTurn, "stop"},
 		{types.StopReasonToolUse, "tool_calls"},
 		{types.StopReasonMaxTokens, "length"},
+		{types.StopReasonModelContextWindowExceeded, "length"},
 		{types.StopReasonStopSequence, "stop"},
 		{types.StopReasonContentFiltered, "content_filter"},
 		{types.StopReasonGuardrailIntervened, "content_filter"},

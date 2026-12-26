@@ -826,7 +826,7 @@ func knownFinishReason(reason string) (converted string, known bool) {
 	switch reason {
 	case "stop", "end_turn", "stop_sequence", "FinishReasonStop", "":
 		return "stop", true
-	case "length", "max_tokens", "FinishReasonMaxTokens":
+	case "length", "max_tokens", "model_context_window_exceeded", "FinishReasonMaxTokens":
 		return "length", true
 	case "tool_calls", "tool_use":
 		return "tool_calls", true
