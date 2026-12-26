@@ -343,7 +343,7 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 // custom endpoint, if it records it. ignored says the request is served all
 // the same (identityaudit.Denial.Ignored).
 func reportEndpointDenial(c *gin.Context, config *RouterConfig, pluginID uint, ie *authidentity.Error, id *authidentity.IdentityContext, ignored bool) {
-	if config.Services == nil || config.Services.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
+	if config.Services == nil || config.Services.IdentityDenied == nil || !identityaudit.Records(ie) {
 		return
 	}
 	d := identityaudit.New(c.Request.Context(), ie, id)

@@ -1,6 +1,7 @@
 package identityaudit
 
 import (
+	"context"
 	"errors"
 	"math"
 	"sync"
@@ -198,6 +199,35 @@ func TestAudited(t *testing.T) {
 	} {
 		assert.Equal(t, want, Audited(code), code)
 	}
+}
+
+// An agent's refused token is recorded when the refusal asks for it, for that
+// agent; no other invalid token is.
+func TestRecords(t *testing.T) {
+	refusal := func(code string, app uint, audit bool) *authidentity.Error {
+		e := authidentity.NewError(code, "why").ForApp(app)
+		e.Audit = audit
+		return e
+	}
+	for name, tc := range map[string]struct {
+		e    *authidentity.Error
+		want bool
+	}{
+		"an agent's token":        {refusal(authidentity.ErrInvalidToken, 20, true), true},
+		"one that does not ask":   {refusal(authidentity.ErrInvalidToken, 20, false), false},
+		"nobody's token":          {refusal(authidentity.ErrInvalidToken, 0, true), false},
+		"another code that asks":  {refusal(authidentity.ErrSubjectRequired, 20, true), false},
+		"a code that always goes": {refusal(authidentity.ErrDelegationDepthExceeded, 0, false), true},
+	} {
+		assert.Equal(t, tc.want, Records(tc.e), name)
+	}
+
+	d := New(context.Background(), refusal(authidentity.ErrInvalidToken, 20, true), nil)
+	assert.Equal(t, []uint{20, 20}, []uint{d.AppID, d.AgentID})
+	assert.Equal(t, "why", d.Detail)
+	assert.True(t, d.Recordable())
+	d.AgentID = 0
+	assert.False(t, d.Recordable())
 }
 
 // Close waits for the reports being delivered, and what the rate limit held
