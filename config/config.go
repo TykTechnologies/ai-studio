@@ -90,6 +90,8 @@ type AppConf struct {
 	DataSourceDisplayURL string
 	ServerPort           string
 	ProxyPort            int
+	// AgentGateway is AGENT_GATEWAY_URL. Read it with AgentGatewayURL.
+	AgentGateway string
 	// UnifiedRouterPath moves the gateway's OpenRouter-style single endpoint
 	// ({base}/chat/completions, {base}/completions, {base}/models) off its default
 	// "/v1". UnifiedRouterDisabled removes it altogether. Both exist because the
@@ -494,6 +496,42 @@ func (c *AppConf) PublicPath(path string) string {
 	return c.BasePath + path
 }
 
+// AgentGatewayURL is the base URL, without a trailing slash, of the gateway
+// that agent plugins' LLM and decision calls go through: AGENT_GATEWAY_URL, or
+// Studio's embedded gateway. Not ProxyURL, the address shown to users, which
+// Studio itself may not reach.
+func (c *AppConf) AgentGatewayURL() string {
+	if c.AgentGateway != "" {
+		return c.AgentGateway
+	}
+	return fmt.Sprintf("http://localhost:%d", c.ProxyPort)
+}
+
+// parseAgentGatewayURL checks AGENT_GATEWAY_URL. Its errors leave the value
+// out: it may hold a password.
+func parseAgentGatewayURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return "", errors.New("invalid AGENT_GATEWAY_URL: want http:// or https://, a host and optionally a port and a base path, for example https://gateway.example.com:8080")
+	}
+	if u.User != nil {
+		return "", errors.New("invalid AGENT_GATEWAY_URL: it must not hold a user name or password; agent calls carry the credential of the agent's App")
+	}
+	if strings.ContainsAny(value, "?#") {
+		return "", errors.New("invalid AGENT_GATEWAY_URL: it must not have a query or a fragment")
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", errors.New("invalid AGENT_GATEWAY_URL: the port must be between 1 and 65535")
+		}
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
 // PlaceholderMarker starts every placeholder the quickstart env files ship
 // in place of a secret (__REPLACE_WITH_RANDOM_SECRET_KEY__ and so on).
 const PlaceholderMarker = "__REPLACE_WITH_"
@@ -631,6 +669,12 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	} else {
 		conf.ProxyPort = 9090 // Default embedded gateway port
 	}
+
+	agentGateway, err := parseAgentGatewayURL(getenv("AGENT_GATEWAY_URL"))
+	if err != nil {
+		conf.ConfigErrors = append(conf.ConfigErrors, err)
+	}
+	conf.AgentGateway = agentGateway
 
 	conf.CertFile = getenv("CERT_FILE")
 	conf.KeyFile = getenv("KEY_FILE")
