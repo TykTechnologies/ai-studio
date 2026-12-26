@@ -42,6 +42,23 @@ The tool renews its token as long as it is used, for at most **30 days from the 
 
 A token issued just before the limit still works until it expires.
 
+### Several Claude Code sessions on one sign-in
+
+All Claude Code sessions of a user on one machine share one sign-in, `claude -p` included. They can run side by side, and one that was idle for hours carries on without another sign-in.
+
+Each renewal replaces the renewal token (the refresh token), and the old one can't be used again. A session that was idle still has an old one. AI Studio refuses it, and Claude Code takes the current one from the machine. Users normally notice nothing.
+
+**When AI Studio cancels a sign-in.** If the user signs in again with Claude Code within one hour of such a refusal, AI Studio cancels the sign-in the old token belongs to. Normally nobody has to sign in again after a refusal. Somebody who does may no longer have the current token, and then it could be in other hands. The hour counts from the latest refusal. The user's other sign-ins stay.
+
+**Signing in on a second machine can sign out the first one.** This happens when a session on the first machine had an old token refused in the hour before. It is more likely for people who run several sessions all day. Run `/login` on the first machine again. The second machine stays signed in, unless one of its own sessions had an old token refused in the last hour.
+
+**If a token may have been stolen, don't wait for this rule.** After a refusal, the sign-in goes on, and access tokens that were already issued work until they expire, one hour by default. If the user signs in again later than an hour after the refusal, or not at all, the sign-in lasts until its limit of 30 days. End it at once instead:
+
+- **The user** runs `/logout` on that machine, before signing in again. This ends the whole sign-in, also for somebody who has renewed the token elsewhere, and also when Claude Code already asks for `/login`.
+- **If the user has already signed in again,** `/logout` ends only the new sign-in. An administrator then switches the key of the App off and on again, or uses another way in [End a sign-in](#end-a-sign-in).
+
+This applies to every program that signs in with Claude Code's sign-in client, so also to `tyk-ai` with `--agent claude-code`. For Codex, OpenCode and other tools, an old refresh token that is used again cancels the sign-in at once. See [Reuse and revocation](./mcp-oauth.md#reuse-and-revocation).
+
 ## Approve a sign-in
 
 The tool opens AI Studio in the browser, or shows a code to enter there. The user then:
@@ -249,6 +266,7 @@ Microgateways keep serving the tokens they know, but tools cannot renew them. Ru
 | The sign-in page offers no App | Give the user an active App with an active key |
 | `402` when signing in | Signing in needs the Enterprise Edition |
 | `This sign-in has reached its maximum lifetime` | Sign in again |
+| Claude Code asks for a sign-in on one machine soon after the user signed in on another | Sign in again there. See [Several Claude Code sessions on one sign-in](#several-claude-code-sessions-on-one-sign-in) |
 | Requests are refused although the user is signed in | Check that they reach a hub-managed Microgateway, that the App has the model, and that the endpoint takes App keys |
 | A `400` that lists model names | See [Avoid two providers for one model](#avoid-two-providers-for-one-model) |
 

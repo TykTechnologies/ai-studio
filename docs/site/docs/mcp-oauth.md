@@ -159,7 +159,7 @@ The user then has to sign in again.
 
 A refresh token or an authorization code that is presented a second time may have been stolen. AI Studio then revokes the whole token family, which is everything issued from the same sign-in:
 
-- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
+- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3). Claude Code's sign-in client is [an exception](#claude-codes-sign-in-client).
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
 
 In the Enterprise Edition, the audit trail records this once for each revoked sign-in, as **OAuth Token Reuse**, with the endpoint that was used.
@@ -174,7 +174,25 @@ AI Studio also revokes tokens when the access they rest on ends:
 
 On edges these tokens stop working when the `oauth.tokens.revoked` event arrives, normally within a second or two. An edge that misses the event drops them at its next configuration snapshot, or when they expire (`OAUTH_ACCESS_TOKEN_TTL`, 1 hour by default), whichever comes first.
 
-**Two concurrent refreshes with the same refresh token count as reuse.** Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
+**Two concurrent refreshes with the same refresh token count as reuse**, except for Claude Code's sign-in client. Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
+
+### Claude Code's sign-in client
+
+The sessions of Claude Code on a machine share one sign-in, and each keeps its tokens in memory. So an idle session often presents a refresh token that another session has used. For the client on **Settings > Coding agent sign-in** that belongs to Claude Code, AI Studio therefore does this:
+
+1. The used refresh token gets `invalid_grant`, and nothing is issued for it. The token family stays, and its access tokens work until they expire. AI Studio remembers when it refused the token.
+2. If the same user signs in again with this client within one hour of the latest refusal, the family is revoked, with everything issued from it, on edges too. The user's other families stay.
+
+The client ID is public, so the rule applies to every program that signs in with it. A used authorization code still revokes its family at once, and so does everything listed above, such as a disabled user. The hour cannot be changed.
+
+In the Enterprise Edition, the audit trail shows:
+
+| Action | Meaning |
+|---|---|
+| **OAuth Token Refused** | A used refresh token was refused, and the sign-in stays. One entry for each token. This is normal when several sessions run side by side, and by itself no sign of a problem |
+| **OAuth Sign-In Revoked** | The user signed in again within the hour, and the earlier sign-in was revoked. `refused_at` is the time of the refusal |
+
+`sign_in` in the details is the same in all entries about one sign-in. [Several Claude Code sessions on one sign-in](./coding-agent-sign-in.md#several-claude-code-sessions-on-one-sign-in) explains this for users, and [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in) how to end one at once.
 
 ## Edges
 
