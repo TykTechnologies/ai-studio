@@ -14,6 +14,11 @@
     "message": "Codex's built-in sign-in needs an operating system keyring. Without one, such as on a server or in CI, use the token helper."
   },
   {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "Start \"codex\" to sign in. \"codex login\" signs in to OpenAI, not to the gateway."
+  },
+  {
     "code": "unsupported",
     "field": "gateway.base_urls.anthropic",
     "message": "The agent has no such setting. Codex only speaks the OpenAI Responses format."
@@ -77,6 +82,12 @@
     "code": "partial",
     "field": "permissions.deny",
     "message": "Codex enforces this only in the policy's own sandboxes, so the user can choose between a read-only and a workspace sandbox, but no other."
+  },
+  {
+    "code": "may_fail",
+    "field": "permissions.deny",
+    "platform": "windows",
+    "message": "Only on native Windows, not on macOS, Linux or WSL2: the policy denies reading files, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. An administrator must set up its elevated sandbox for the user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it. On a machine that several people use, the setup works only for the user it was last run for, because Codex uses the same Windows accounts for all of them. If a setup fails, delete the folders in the user's .codex folder whose names start with .sandbox, then repeat it."
   },
   {
     "code": "always_locked",

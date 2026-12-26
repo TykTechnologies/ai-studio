@@ -148,15 +148,20 @@ const AgentIdentities = () => {
       : []),
     { field: "agent_status", headerName: "Status", sortable: !groupBy, renderCell: (a) => <AgentStatusChip status={a.attributes.agent_status} /> },
     { field: "min_assurance", headerName: "Min assurance", sortable: !groupBy, renderCell: (a) => a.attributes.min_assurance || "None" },
-    {
-      field: "monthly_budget",
-      headerName: "Allocation",
-      sortable: !groupBy,
-      renderCell: (a) => (
-        <span data-testid={`agent-allocation-${a.id}`}>{money(a.attributes.monthly_budget, activityOf(a)?.currency)}</span>
-      ),
-    },
-    ...(canAnalytics
+    // The Community Edition has no budgets and tracks no spend against them.
+    ...(isEnterprise
+      ? [
+          {
+            field: "monthly_budget",
+            headerName: "Allocation",
+            sortable: !groupBy,
+            renderCell: (a) => (
+              <span data-testid={`agent-allocation-${a.id}`}>{money(a.attributes.monthly_budget, activityOf(a)?.currency)}</span>
+            ),
+          },
+        ]
+      : []),
+    ...(isEnterprise && canAnalytics
       ? [
           {
             field: "spend",

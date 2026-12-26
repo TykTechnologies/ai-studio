@@ -23,6 +23,7 @@ import { relativeTime } from "../../admin/components/notifications/notificationP
 import AppStatusChip, { agentStatusOf, getAppStatus } from "../components/AppStatusChip";
 import AssetCard from "../components/catalog/AssetCard";
 import usePortalCatalog from "../hooks/usePortalCatalog";
+import { useEditionOptional } from "../../admin/context/EditionContext";
 import { effectivePeriod, periodUnit } from "../../admin/utils/budgetFormatter";
 import {
   CATALOG_TYPES,
@@ -129,6 +130,8 @@ export const BudgetCell = ({ summary, spendTracked }) => {
 
 const PortalDashboard = () => {
   const navigate = useNavigate();
+  const edition = useEditionOptional();
+  const isCommunity = Boolean(edition && !edition.loading && !edition.isEnterprise);
   const { features, loading: featuresLoading } = useSystemFeatures();
   const { userName, uiOptions } = useUserEntitlements();
   const catalog = usePortalCatalog(RECENT_REQUEST);
@@ -227,11 +230,14 @@ const PortalDashboard = () => {
         />
       ),
     },
-    {
-      field: "budget",
-      headerName: "Budget this month",
-      renderCell: (app) => <BudgetCell summary={usage.data[String(app.id)]} spendTracked={usage.spend_tracked} />,
-    },
+    // The Community Edition enforces no budget.
+    ...(isCommunity
+      ? []
+      : [{
+          field: "budget",
+          headerName: "Budget this month",
+          renderCell: (app) => <BudgetCell summary={usage.data[String(app.id)]} spendTracked={usage.spend_tracked} />,
+        }]),
     {
       field: "last_access",
       headerName: "Last access",

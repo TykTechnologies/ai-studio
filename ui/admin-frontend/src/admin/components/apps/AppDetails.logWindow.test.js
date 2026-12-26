@@ -110,6 +110,27 @@ describe("AppDetails: spend anomaly log window", () => {
     );
   });
 
+  it("says that there are no logs only once that is known", async () => {
+    const none = "No proxy logs for the selected period and filters.";
+    const gets = apiClient.get.getMockImplementation();
+    let answer, fail;
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-app" ? new Promise((resolve, reject) => ([answer, fail] = [resolve, reject])) : gets(url),
+    );
+    renderAt("/admin/apps/7");
+    await screen.findByText("Proxy Logs");
+    await waitFor(() => expect(proxyLogCalls()).toHaveLength(1));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+    answer({ data: { data: [], meta: { total_count: 0, total_pages: 0 } }, headers: {} });
+    expect(await screen.findByText(none)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
+    await waitFor(() => expect(proxyLogCalls()).toHaveLength(2));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+    fail(new Error("no"));
+    await waitFor(() => expect(console.error).toHaveBeenCalledWith("Error fetching proxy logs", expect.any(Error)));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+  });
+
   it("says that the export does not have the agent filters, only when there are any", async () => {
     const notice = /agent and session filters of the list don't apply/;
     renderAt("/admin/apps/7");
@@ -119,5 +140,26 @@ describe("AppDetails: spend anomaly log window", () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
     expect(await screen.findByText(notice)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a proxy log's on-behalf-of subject whose verification is %s", async (subject_verification, mark) => {
+    const gets = apiClient.get.getMockImplementation();
+    const row = {
+      id: "1",
+      attributes: { time_stamp: "2026-12-14T10:00:00Z", vendor: "openai", on_behalf_of: "alice@example.com", identity: { subject_verification } },
+    };
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-app" ? Promise.resolve({ data: { data: [row] }, headers: {} }) : gets(url),
+    );
+    renderAt("/admin/apps/7");
+    expect(await screen.findByText("For: alice@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("on-behalf-of")).toHaveTextContent(new RegExp(`^For: alice@example\\.com ?${mark.replace(/[()]/g, "\\$&")}$`));
   });
 });

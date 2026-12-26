@@ -3,6 +3,7 @@ package ledger
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -137,6 +138,62 @@ func TestHits_Postgres(t *testing.T) {
 		for _, h := range got.Hits {
 			assert.Nil(t, h.Result)
 		}
+	})
+}
+
+// One event of a guardrail is about all it found in a request: a message can be in
+// it together with the result of a tool call.
+func TestHits_MessageAndToolResult_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(&models.ComplianceEvent{}, &models.ProxyLog{})) // analytics.Migrate
+		h := newHub(t, db)
+		g := h.session("s")
+		start := g.at
+		ask, use, result := user("go"), toolCall("t1", "Read"), toolResult("t1", "a file")
+		g.call(ask, use)                                       // req-1
+		g.call(ask, use, result, assistant("a"))               // req-2
+		g.call(ask, use, result, assistant("a"), user("more")) // req-3
+		h.put(g.arrived())
+		var second models.LLMChatRecord
+		require.NoError(t, db.Where("request_id = ?", "req-2").First(&second).Error)
+		at := func(i int) time.Time { return g.at.Add(time.Duration(i) * time.Second) }
+		event := func(request string, at time.Time, detector string, meta map[string]any) {
+			meta["request_id"], meta["action"] = request, "log"
+			raw, err := json.Marshal(meta)
+			require.NoError(t, err)
+			require.NoError(t, db.Create(&models.ComplianceEvent{AppID: 1, FilterName: "guard", EventType: detector, Severity: "warning", Metadata: string(raw), TimeStamp: at}).Error)
+		}
+		of := func(kinds ...string) map[string]any {
+			meta := map[string]any{"kinds": kinds}
+			if slices.Contains(kinds, "tool_result") {
+				meta["tool_names"], meta[models.ComplianceToolRefsKey] = []string{"Read"}, []string{g.rec.ToolRef("t1")}
+			}
+			return meta
+		}
+		event("req-1", at(1), "card", of("text"))
+		event("req-2", at(2), "card", of("text", "tool_result"))
+		event("req-3", at(3), "card", of("text", "tool_result"))
+		event("req-2", at(2), "result", of("tool_result"))
+		event("req-2", at(2), "call", of("tool_call", "tool_result"))
+
+		got, err := ReadHits(t.Context(), db, models.SessionKey{AppID: 1, UserID: 2, SessionID: "s"}, start)
+		require.NoError(t, err)
+		said := map[string]string{}
+		for _, h := range got.Hits {
+			call := uint(0)
+			if h.Result != nil {
+				call = h.Result.CallID
+			}
+			k := h.EventType + " " + h.Tool
+			assert.NotContains(t, said, k)
+			said[k] = fmt.Sprintf("x%d, %v to %v, call %d", h.Requests, h.FirstAt.Sub(g.at), h.LastAt.Sub(g.at), call)
+		}
+		assert.Equal(t, map[string]string{
+			"card ":       "x3, 1s to 3s, call 0", // the message
+			"card Read":   fmt.Sprintf("x2, 2s to 3s, call %d", second.ID),
+			"result Read": fmt.Sprintf("x1, 2s to 2s, call %d", second.ID),
+			"call Read":   fmt.Sprintf("x1, 2s to 2s, call %d", second.ID),
+		}, said)
 	})
 }
 

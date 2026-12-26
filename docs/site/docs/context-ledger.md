@@ -97,6 +97,7 @@ Not covered are:
 - **Amazon Bedrock's own API**, such as Converse, called directly;
 - **Google's Interactions API** and legacy text completions;
 - **calls that refer to context the vendor stores**, such as `previous_response_id` and `conversation` (OpenAI), `cachedContent` (Google) or a Bedrock prompt. The gateway can't see that context;
+- **background responses** (OpenAI Responses with `"background": true`). Their cost and the spend are still right;
 - **calls whose tokens the vendor did not report**, such as a stream that was cut short;
 - **calls through `/ai/`, `/anthropic/` or `/v1` whose translated body a filter or plugin changed;**
 - **calls above a limit:** more than 16 MiB of request and response, or 20,000 blocks. Of a very long session, only the first 10,000 calls are broken down, or fewer if they have more than 100,000 blocks;
@@ -204,18 +205,32 @@ We ran a load test with 6,000 generated sessions on two Microgateways with 4 cor
 
 | | 200 calls/s each | 400 calls/s each |
 |---|---|---|
-| Extra CPU with the ledger on | about 0.5 core | about 1.2 cores |
+| Extra CPU with the ledger on | about 0.25 core with requests of about 43 KB; larger ones need more (see the [speed test](#effect-on-speed)) | about 1.2 cores (compared with an older build) |
 | Calls left out | none | 1.1%, all within 45 seconds of the start |
 | Usage records lost | none | none |
 
-- **Keep spare cores.** The extra CPU is a comparison with an older build without the ledger, so take it as an indication. If a Microgateway's cores are nearly full, the ledger slows down all its requests, most of all the slowest ones (p99).
-- **With spare cores, the median took less than 1 ms longer.** This was a separate test, in which the records were not sent to AI Studio. An increase of the p99 below 1 ms is likely, but the test could not prove it.
+- **Keep spare cores.** The extra CPU at 400 calls/s is a comparison with an older build without the ledger, so take it as an indication. If a Microgateway's cores are nearly full, the ledger slows down all its requests, most of all the slowest ones (p99).
 - **Memory: plan 1 GiB for a Microgateway with up to 200 calls per second and 2 GiB at 400.** The ledger keeps up to 256 MiB of its own: 128 MiB to remember sessions, 64 MiB for calls waiting to be read and 64 MiB for records waiting for AI Studio. Go needs about as much again for memory it has not yet freed.
   - 128 MiB hold about 10,000 conversations of 480 messages and tool results each. A sub-agent counts as one of its own. If there are more, the ones that were quiet the longest are forgotten, and their next call is recorded in full.
   - These are estimates: with all three full, we measured peaks of 790 MiB at 200 calls per second and 885 MiB at 400. The test ran the ledger's own code; a block of memory stood in for the rest of the Microgateway.
   - In an hour at 200 calls per second, two real Microgateways with a limit of 1 GiB each used 588 MiB at most, without the page cache. Neither was restarted.
 - **Many sessions that start at once are the hardest case.** When 24,000 sessions started within minutes, 31% of the calls were left out of the ledger. Usage and budgets were not affected.
 - **Several replicas:** a replica that has not seen a session's earlier calls records its whole context again. Tokens and cost of the call stay right, and content that was sent before still counts as sent again. But how that call's tokens are divided among its parts is estimated, and it takes more space. If your load balancer can keep a session on one replica, use that.
+
+### Effect on speed
+
+**With spare cores, the ledger adds about 0.3 ms to the median and 2 to 3 ms to the p99 of large requests.** In a second test, we ran two Microgateways with the ledger off and on. They had 4 cores each, were at most a quarter busy, and sent their records to AI Studio:
+
+| Ledger off → on | 29 calls/s each, requests of about 690 KB | 200 calls/s each, requests of about 43 KB |
+|---|---|---|
+| Median (p50) | 15.9 → 16.2 ms | 3.0 → 3.1 ms |
+| p99 | 67.9 → 70.5 ms | 9.6 → 10.2 ms |
+| CPU per call | 18.9 → 22.6 ms | 3.3 → 4.5 ms |
+| Calls left out | none | none |
+
+The times include a test provider that answers at once. The CPUs were kept out of deep idle. With the default setting, one comparison with large requests gave about the same increase, and a median about 1 ms higher with and without the ledger.
+
+This test did not cover Microgateways whose cores are nearly full, higher rates than these (such as 200 calls/s each with large requests), or guardrails that mask text.
 
 ### When AI Studio can't be reached
 

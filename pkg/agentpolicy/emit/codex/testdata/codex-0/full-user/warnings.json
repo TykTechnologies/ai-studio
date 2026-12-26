@@ -10,6 +10,11 @@
     "message": "Codex's built-in sign-in needs an operating system keyring. Without one, such as on a server or in CI, use the token helper."
   },
   {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "Start \"codex\" to sign in. \"codex login\" signs in to OpenAI, not to the gateway."
+  },
+  {
     "code": "unsupported",
     "field": "gateway.base_urls.anthropic",
     "message": "The agent has no such setting. Codex only speaks the OpenAI Responses format."

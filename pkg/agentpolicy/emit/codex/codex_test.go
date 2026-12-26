@@ -33,6 +33,9 @@ const (
 	gw     = `"gateway":{"enforcement":"lock","base_urls":{"openai_responses":"https://gw/v1"}}`
 )
 
+// elevated is the windows table of a policy that denies reading a path.
+var elevated = map[string]any{"allowed_sandbox_implementations": []any{"elevated"}}
+
 type result struct {
 	raw      []emit.File
 	files    map[string]map[string]any
@@ -111,7 +114,13 @@ func TestCredentialModes(t *testing.T) {
 			"client_id":                "codex", "scopes": []any{"llm"},
 		}, p["gateway_oauth"])
 		assert.NotContains(t, p, "auth")
-		assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings["credential.mode"])
+		assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnRequires}, r.warnings["credential.mode"])
+
+		// "codex login" signs in to the gateway only if the settings are served.
+		for d, count := range map[emit.Delivery]int{emit.Machine: 1, emit.User: 1, emit.Served: 0} {
+			r = mustCompile(t, d, gw+`,"credential":{"mode":"`+mode+`"}`)
+			assert.Equal(t, count, strings.Count(r.messages, `"codex login" signs in to OpenAI`), d)
+		}
 	}
 
 	r = mustCompile(t, emit.Machine, gw+`,"credential":{"enforcement":"lock","mode":"static"}`)
@@ -122,6 +131,14 @@ func TestCredentialModes(t *testing.T) {
 	assert.Empty(t, r.files)
 	for _, f := range []emit.Field{"credential.mode", "headers.project", "headers.agent_type"} {
 		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings[f], f)
+	}
+}
+
+// A default model that is left out is not one that the user can change.
+func TestDefaultModelLeftOut(t *testing.T) {
+	for model, want := range map[string]emit.WarningCode{"gpt-5": emit.WarnNotLockable, "claude-opus-5-6": emit.WarnNotWritten} {
+		r := mustCompile(t, emit.Machine, gw+`,"models":{"enforcement":"lock","default":"`+model+`"}`)
+		assert.Equal(t, []emit.WarningCode{want}, r.warnings["models.default"], model)
 	}
 }
 
@@ -196,6 +213,7 @@ var readOnly = map[string]any{
 		ReadOnlyProfile: map[string]any{"extends": ":read-only"},
 		"filesystem":    map[string]any{"deny_read": []any{LockPath}},
 	},
+	"windows": elevated,
 }
 
 // Without a URL there is no gateway to limit the user to.
@@ -426,7 +444,7 @@ func TestPermissions(t *testing.T) {
 	assert.Equal(t, map[string]any{WorkspaceProfile: true, ReadOnlyProfile: true}, req["allowed_permission_profiles"])
 	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, r.warnings["permissions.allow"])
 	assert.Len(t, r.warnings["permissions.ask"], 2, "the MCP server, always locked")
-	assert.Len(t, r.warnings["permissions.deny"], 11, "always locked, rm with arguments, four patterns, two from the root, a write, the search, the profiles")
+	assert.Len(t, r.warnings["permissions.deny"], 12, "always locked, rm with arguments, four patterns, two from the root, a write, the search, Windows, the profiles")
 
 	// Codex takes the strictest rule that matches, in any order. Denials are
 	// first all the same. https://developers.openai.com/codex/rules
@@ -434,9 +452,9 @@ func TestPermissions(t *testing.T) {
 	assert.Equal(t, []any{rule("forbidden", "git", "push"), rule("prompt", "git")}, r.files[RequirementsFile]["rules"].(map[string]any)["prefix_rules"])
 
 	r = mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock","deny":["read:~/.ssh/**"]},"sandbox":{"mode":"off"}`)
-	assert.Equal(t, map[string]any{"permissions": map[string]any{"filesystem": map[string]any{"deny_read": []any{"~/.ssh"}}}},
+	assert.Equal(t, map[string]any{"permissions": map[string]any{"filesystem": map[string]any{"deny_read": []any{"~/.ssh"}}}, "windows": elevated},
 		r.files[RequirementsFile], "needs no profile")
-	assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings["permissions.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnMayFail}, r.warnings["permissions.deny"])
 	r = mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock","deny":["read:.env"]},"sandbox":{"mode":"off"}`)
 	assert.Equal(t, WorkspaceProfile, r.files[RequirementsFile]["default_permissions"])
 	assert.NotContains(t, r.files, ConfigFile)
@@ -556,7 +574,7 @@ func TestLockedSandboxDeniesARead(t *testing.T) {
 		sandbox := `"sandbox":{"enforcement":"lock","mode":"` + mode + `",` + network + `}`
 		got, codes := denied(sandbox)
 		assert.Equal(t, []any{LockPath}, got, mode)
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable, emit.WarnRequires}, codes, mode)
+		assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable, emit.WarnRequires, emit.WarnMayFail}, codes, mode)
 		got, codes = denied(sandbox + `,"permissions":{"deny":["read:/etc/shadow"]}`)
 		assert.Equal(t, []any{"/etc/shadow"}, got, mode)
 		assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, codes, mode)
@@ -611,3 +629,37 @@ func TestWritten(t *testing.T) {
 }
 
 func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }
+
+// Codex on native Windows refuses to run in its unelevated sandbox if a path
+// may not be read.
+func TestWindowsSandbox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sections string
+		field    emit.Field // of the warning; empty: no path is denied
+	}{
+		"a pattern in the workspace":  {`"permissions":{"enforcement":"lock","deny":["read:**/.env"]}`, "permissions.deny"},
+		"a path outside of it":        {`"permissions":{"enforcement":"default","deny":["read:~/.ssh/**"]}`, "permissions.deny"},
+		"with a locked sandbox":       {`"permissions":{"enforcement":"lock","deny":["read:.env"]},"sandbox":{"enforcement":"lock","mode":"read_only"}`, "permissions.deny"},
+		"only a locked sandbox":       {`"sandbox":{"enforcement":"lock","mode":"workspace_write"}`, "sandbox.mode"},
+		"other rules":                 {`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["shell:curl *","write:**/.env"]}`, ""},
+		"a sandbox that is a default": {`"sandbox":{"enforcement":"default","mode":"workspace_write"}`, ""},
+		"no such section":             {gw, ""},
+	} {
+		for d, file := range map[emit.Delivery]string{emit.Machine: RequirementsFile, emit.Served: ServedRequirementsFile} {
+			t.Run(fmt.Sprintf("%s/%s", name, d), func(t *testing.T) {
+				r := mustCompile(t, d, tc.sections)
+				if tc.field == "" {
+					assert.NotContains(t, r.files[file], "windows")
+					assert.NotContains(t, r.messages, "Windows")
+					return
+				}
+				assert.Equal(t, elevated, r.files[file]["windows"])
+				assert.Contains(t, r.warnings[tc.field], emit.WarnMayFail)
+				assert.Equal(t, 1, strings.Count(r.messages, "codex sandbox setup --elevated"))
+				assert.Contains(t, r.messages, "the setup works only for the user it was last run for")
+				assert.Contains(t, r.messages, "whose names start with .sandbox")
+				assert.Contains(t, r.messages, "Even then, Codex works there only in a desktop session")
+			})
+		}
+	}
+}

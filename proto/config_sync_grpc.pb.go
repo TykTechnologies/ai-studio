@@ -67,7 +67,8 @@ type ConfigurationSyncServiceClient interface {
 	// ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
 	// serve from its binding table and database: a client with no binding is
 	// auto-provisioned an App when the token's permissions match a template
-	// mapping; a bound client whose App the edge does not hold gets the App.
+	// mapping; a bound client whose App the edge does not hold gets the App,
+	// and so does an agent (agent_app_id).
 	// Synchronous, bounded by the edge's provision_timeout_seconds. A
 	// Community or older control plane answers Unimplemented.
 	ProvisionTokenClient(ctx context.Context, in *ProvisionTokenClientRequest, opts ...grpc.CallOption) (*ProvisionTokenClientResponse, error)
@@ -259,7 +260,8 @@ type ConfigurationSyncServiceServer interface {
 	// ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
 	// serve from its binding table and database: a client with no binding is
 	// auto-provisioned an App when the token's permissions match a template
-	// mapping; a bound client whose App the edge does not hold gets the App.
+	// mapping; a bound client whose App the edge does not hold gets the App,
+	// and so does an agent (agent_app_id).
 	// Synchronous, bounded by the edge's provision_timeout_seconds. A
 	// Community or older control plane answers Unimplemented.
 	ProvisionTokenClient(context.Context, *ProvisionTokenClientRequest) (*ProvisionTokenClientResponse, error)

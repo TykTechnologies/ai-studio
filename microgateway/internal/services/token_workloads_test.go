@@ -109,7 +109,7 @@ func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
 	holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: uint32(held.ID)})
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 
-	got, err := a.authenticateWorkload(&tokenauth.Result{SPIFFEID: bot, Identity: attestedWorkload(bot)})
+	got, err := a.authenticateWorkload(context.Background(), &tokenauth.Result{SPIFFEID: bot, Identity: attestedWorkload(bot)})
 	require.NoError(t, err)
 	assert.Equal(t, authidentity.AssuranceAttested, got.Identity.Assurance())
 
@@ -124,7 +124,7 @@ func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			res := &tokenauth.Result{SPIFFEID: bot, Actor: bot, Identity: attestedWorkload(bot)}
 			change(res)
-			_, err := a.authenticateWorkload(res)
+			_, err := a.authenticateWorkload(context.Background(), res)
 			var e *authidentity.Error
 			require.ErrorAs(t, err, &e)
 			assert.Equal(t, authidentity.ErrInvalidToken, e.Code)

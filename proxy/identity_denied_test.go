@@ -49,7 +49,7 @@ func TestIdentityDeniedHook(t *testing.T) {
 			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "bot-client", SubjectID: "00u-alice",
 			ActorVerification: "verified", SubjectVerification: "verified", SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
 		"a certificate's workload for a token's user": {"/llm/call/shallow", certified, "", &identityaudit.Denial{
-			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "spiffe://example.org/bot", SubjectID: "00u-alice",
+			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "spiffe://example.org/bot", ActorIssuer: "spiffe://example.org", SubjectID: "00u-alice",
 			ActorVerification: "verified", SubjectVerification: "verified", SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
 		"identities the caller stated": {"/llm/call/delegated", declared, "", &identityaudit.Denial{
 			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7, ActorID: "says-bot", ActorVerification: "declared",

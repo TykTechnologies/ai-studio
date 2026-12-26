@@ -262,6 +262,8 @@ func TestExtractResponseText_NoReadableContentNamesTheReason(t *testing.T) {
 	cases := map[string]string{
 		`{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`:        "upstream returned no readable content (finish_reason: content_filter)",
 		`{"candidates":[{"finishReason":"SAFETY"}]}`:                                                            "upstream returned no readable content (finishReason: SAFETY)",
+		`{"candidates":[{"finishReason":3}]}`:                                                                   "upstream returned no readable content (finishReason: SAFETY)",
+		`{"candidates":[{"finishReason":7}]}`:                                                                   "upstream returned no readable content (finishReason: unrecognized)",
 		`{"candidates":[{"finishReason":"RECITATION"},{"finishReason":"SPII"}]}`:                                "upstream returned no readable content (finishReason: RECITATION, finishReason: SPII)",
 		`{"type":"message","content":[],"stop_reason":"refusal"}`:                                               "upstream returned no readable content (stop_reason: refusal)",
 		`{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"<script>SECRET</script>"}]}`: "upstream returned no readable content (finish_reason: unrecognized)",

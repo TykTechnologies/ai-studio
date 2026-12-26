@@ -150,6 +150,29 @@ func TestWhatIf_Postgres(t *testing.T) {
 	})
 }
 
+func TestWhatIf_NoMCPTools(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := newHub(t, db)
+	h.put(agentSession(h, "none", "Read", "Read").arrived())
+	h.put(agentSession(h, "used", "mcp__jira__search", "mcp__jira__search").arrived())
+	h.work()
+	none, _ := h.stored("none")
+	used, _ := h.stored("used")
+	unused := models.WhatIfLever{ID: LeverUnusedMCP}
+	of := func(id uint) models.WhatIfLever {
+		return whatIf(t, db, models.WhatIfScope{SessionRollupIDs: []uint{id}}, unused).Levers[0]
+	}
+	for range 2 { // with raw rows, and without
+		l := of(none.ID)
+		assert.Equal(t, models.WhatIfNoMCPTools, l.Skipped)
+		assert.Nil(t, l.Projected)
+		l = of(used.ID)
+		assert.Empty(t, l.Skipped, "all were used")
+		assert.Empty(t, l.Items)
+		require.NoError(t, db.Model(&models.LedgerSessionRollup{}).Where("1 = 1").Update("raw_expired_on", today()).Error)
+	}
+}
+
 // Costs in several currencies are never added up.
 func TestWhatIf_Currencies(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
@@ -216,8 +239,10 @@ func TestWhatIf_CurrencyOfCoveredCalls(t *testing.T) {
 	h := newHub(t, db)
 	h.put(agentSession(h, "a", "Read", "mcp__wiki__page").arrived())
 	h.work()
-	require.NoError(t, db.Create(&models.LedgerDailyRollup{Day: today(), AppID: 1, UserID: 2, Currency: "EUR", Calls: 100}).Error)
-	run := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverUnusedMCP})
+	require.NoError(t, db.Create(&models.LedgerDailyRollup{Day: today(), AppID: 1, UserID: 2, Currency: "EUR", Model: "other", Calls: 100}).Error)
+	run := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverUnusedMCP},
+		models.WhatIfLever{ID: LeverRouting, Params: map[string]any{"from": "other", "to_vendor": "anthropic", "to_model": "m"}})
+	assert.Equal(t, models.WhatIfCurrency, run.Levers[1].Skipped, "the model was used")
 	assert.Equal(t, "USD", run.Currency)
 	assert.Equal(t, int64(3), run.Baseline.CoveredCalls)
 	assert.Equal(t, []models.WhatIfLeftOut{{Calls: 100, Reason: models.WhatIfCurrency}}, run.Baseline.LeftOut)

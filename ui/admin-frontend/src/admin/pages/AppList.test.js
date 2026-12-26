@@ -20,6 +20,8 @@ jest.mock("../components/rbac/Can", () => ({ children }) => (
 jest.mock("../context/PermissionsContext", () => ({
   usePermissions: () => ({ rbacEnabled: false, can: () => true, canIn: () => true, canAnywhere: () => true }),
 }));
+let mockEnterprise = true;
+jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
 jest.mock("../../components/common/Icon", () => (props) => <div data-testid="mock-icon">{props.name}</div>);
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
@@ -46,6 +48,7 @@ const renderList = () =>
 describe("AppList status labels and approval", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockEnterprise = true;
     apiClient.get.mockImplementation((url) => {
       if (url === "/apps") return Promise.resolve({ data: { data: apps }, headers: { "x-total-count": "4", "x-total-pages": "1" } });
       if (url === "/credentials") // no longer requested by the list; kept so an accidental call is harmless
@@ -83,6 +86,7 @@ describe("AppList status labels and approval", () => {
   it("offers Approve credentials only for apps awaiting approval and activates the credential", async () => {
     renderList();
     const waiting = await rowFor("Waiting App");
+    expect(screen.getByRole("columnheader", { name: /Budget/ })).toBeInTheDocument();
     await waitFor(() => expect(within(waiting).getByText("Awaiting approval")).toBeInTheDocument());
     fireEvent.click(within(waiting).getByRole("button"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Approve credentials/ }));
@@ -97,6 +101,20 @@ describe("AppList status labels and approval", () => {
       }),
     );
     expect(await screen.findByText("App credentials approved")).toBeInTheDocument();
+  });
+
+  it("shows no budget in the Community Edition, which enforces none", async () => {
+    mockEnterprise = false;
+    renderList();
+    const waiting = await rowFor("Waiting App");
+    expect(screen.queryByRole("columnheader", { name: /Budget/ })).not.toBeInTheDocument();
+    expect(waiting).not.toHaveTextContent("$25.00");
+    fireEvent.click(within(waiting).getByRole("button"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Approve credentials/ }));
+    const dialog = await screen.findByTestId("approve-credentials-dialog");
+    expect(dialog).toHaveTextContent('Approve credentials for "Waiting App"?');
+    expect(dialog).toHaveTextContent("The app can use the API at once.");
+    expect(dialog).not.toHaveTextContent(/budget/i);
   });
 
   it("shows an App without a budget as No limit when approving it", async () => {

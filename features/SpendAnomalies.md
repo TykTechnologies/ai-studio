@@ -242,6 +242,8 @@ Contributors are computed from the raw chat records, only for candidates (`Evalu
 
 Dimensions (`Dim*` in `contributors.go`): `model`, `app` (not for App scopes), `llm` (not for LLM scopes), `token_type`, `user`, `on_behalf_of`, `acting_agent`, `interaction_type`, `service_tier`. After the top 3 come `project` (not for App scopes) and `agent_type` (TAS-107).
 
+An `on_behalf_of` contributor carries `verification` (TAS-119), from the `subject_verification` of the user's records in the window (`breakdown.addVerification`): one record that was not verified makes the user not verified, `verified` needs every record to say so, and otherwise it is absent. It is in the stored row, the API and the event.
+
 - `token_type` splits cost into `prompt`, `response`, `cache_read` and `cache_write` at the model's price (`ModelPrice`); for the tokens metric it splits tokens into `prompt` and `response`. Requests have no token type.
 - App and LLM values show their names; `app` 0 is "Studio Chat" (EC-17). `user` is left out for records with no user.
 - A dimension with a single value (every request on the same model, say) carries the whole excess and explains nothing, so values of dimensions with several values rank first; single-value dimensions only fill the remaining places.

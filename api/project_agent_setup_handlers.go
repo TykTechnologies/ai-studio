@@ -22,7 +22,7 @@ type AgentSetupsBody struct {
 }
 
 // @Summary Set up coding agents for one of my projects
-// @Description The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.
+// @Description The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they send the agent to the project's model provider, name the project, and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Project ID"

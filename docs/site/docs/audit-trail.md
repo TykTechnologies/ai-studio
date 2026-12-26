@@ -35,13 +35,13 @@ Recording happens after the handler completes, off the request path: records are
 | `actor_verification`, `subject_verification` | How the actor and `on_behalf_of` were established: `verified`, `asserted`, `declared` or `none`. |
 | `user_agent` | The client's user agent. |
 | `action` | Human-readable action, e.g. `Update LLM`, `Delete User`, `Add User To Group`, `Roll User API Key`, `Login Failed`, `SSO Login`. |
-| `method`, `url`, `route` | HTTP method, the full request URI, and the matched route template (`/api/v1/llms/:id`). |
+| `method`, `url`, `route` | HTTP method, the request URI with the values of sensitive query parameters redacted, and the matched route template (`/api/v1/llms/:id`). |
 | `status` | HTTP response status. |
 | `resource_type`, `resource_id`, `resource_name` | The object touched, e.g. `llm` / `12` / `gpt-4-prod`. The name is resolved from the row (name, email, variable name, ...) so a deleted object is still identifiable. |
 | `diff` | Field-level changes. See below. |
-| `error` | The error message from the response body when the request failed. |
+| `error` | The error message from the response body when the request failed. If that body is not a JSON object or array, or is too large, its size. |
 | `duration_ms` | Handler time. |
-| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. |
+| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. A body over `AUDIT_MAX_BODY_BYTES`, or one that is not a JSON object or array, is recorded by its size only (`body_bytes`); one over the limit also has `truncated`. Of a request body over 1 MiB, or of a file upload, not even the size is recorded. |
 
 ### Who acted, and for whom
 
@@ -71,13 +71,14 @@ Requests to the gateway are not part of the audit trail, with two exceptions: th
 
 Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
 
-Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
+Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent. If the request is no registered agent's, it is the actor that the token or an auth plugin names, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
 
 | Field | Description |
 |---|---|
 | `code` | The error code. |
 | `app_id`, `app` | The App the request authenticated as. |
 | `agent_id` | The agent's App ID. |
+| `actor_issuer` | The issuer of the actor's ID, when the actor is not one of your registered agents and its issuer is known. Such an actor can have the same name as an agent; the record then has no `agent_id`. |
 | `on_behalf_of_issuer` | The issuer of the subject's ID. |
 | `edge_id`, `edge_namespace` | The Microgateway that refused the request. Missing when it was AI Studio's own gateway. |
 | `suppressed_since_last_record` | How many like refusals were not recorded one by one. |
@@ -120,7 +121,7 @@ For any resource backed by a database row, the middleware snapshots the row befo
 
 ### Redaction
 
-Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table is always redacted. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
+Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table and the `request_headers` setting of a token issuer are always redacted, in changes and in recorded bodies. In recorded URLs, the values of sensitive query parameters are redacted too: names that match the list above, and those that sign-in and signed links use, such as `code`, `state`, `key` and `signature`. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
 
 ---
 

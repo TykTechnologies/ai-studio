@@ -373,6 +373,11 @@ func TestParseResponse_Formats(t *testing.T) {
 			id: "r1", calls: []idName{{"fc-1", "web_search"}, {"", "get_time"}}, finish: []string{"STOP"}, usage: true,
 		},
 		{
+			name: "gemini with enums as numbers", format: FormatVertex,
+			body: `{"responseId":"r1","candidates":[{"finishReason":1,"content":{"parts":[{"functionCall":{"name":"get_time","args":{}}}]}}],"usageMetadata":{"totalTokenCount":2}}`,
+			id:   "r1", calls: []idName{{"", "get_time"}}, finish: []string{"STOP"}, usage: true,
+		},
+		{
 			name: "bedrock converse", format: FormatBedrock,
 			body:  `{"output":{"message":{"role":"assistant","content":[{"text":"ok"},{"toolUse":{"toolUseId":"tooluse_1","name":"fetch_url","input":{"url":"https://x"}}}]}},"stopReason":"tool_use","usage":{"totalTokens":4}}`,
 			calls: []idName{{"tooluse_1", "fetch_url"}}, finish: []string{"tool_use"}, usage: true,

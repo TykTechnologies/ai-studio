@@ -3,6 +3,7 @@ package models_test
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,5 +43,12 @@ func TestCurrentLedgerKey_Postgres(t *testing.T) {
 		}
 		require.NoError(t, db.Model(&models.LedgerKey{}).Count(&stored).Error)
 		assert.EqualValues(t, 1, stored)
+
+		require.NoError(t, db.Create(&models.LedgerKey{ID: 2, SecretEncrypted: "not a key", CreatedAt: time.Now()}).Error)
+		keys, err := models.LedgerKeys(db)
+		require.NoError(t, err)
+		want, err := contextledger.NewKey(1, got[0])
+		require.NoError(t, err)
+		assert.Equal(t, map[int32]*contextledger.Key{1: want}, keys, "without one that is not usable")
 	})
 }

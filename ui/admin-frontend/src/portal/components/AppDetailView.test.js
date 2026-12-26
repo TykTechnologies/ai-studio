@@ -320,6 +320,24 @@ describe("AppDetailView budget origin", () => {
     });
   });
 
+  it("shows no budget in the Community Edition, which has none", async () => {
+    mockEdition = { isEnterprise: false, loading: false };
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1")
+        return Promise.resolve(appFixture(true, [], { monthly_budget: 100 }));
+      if (url === "/analytics/budget-usage-for-app")
+        return Promise.resolve({ data: { current_usage: 0, percentage: 0, start_date: "2026-12-01T00:00:00Z" } });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    await screen.findByText("Key ID:");
+    expect(screen.queryByText(/^Budget \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Current usage/)).not.toBeInTheDocument();
+    mockEdition = null;
+  });
+
   it("says there is no limit when no budget is set", async () => {
     pubClient.get.mockImplementation((url) => {
       if (url === "/common/apps/1") return Promise.resolve(appFixture(true));

@@ -16,7 +16,9 @@ A workload that has a [SPIFFE](https://spiffe.io) identity, for example from SPI
 3. **Turn token authentication on** for the endpoint, and leave its accepted issuers empty. An endpoint that names its issuers refuses every SVID.
 4. **For X.509-SVIDs**, tell the Microgateway where client certificates come from: [its own TLS listener](#mutual-tls-on-the-microgateway), or [a load balancer in front of it](#behind-a-load-balancer).
 
-To let only attested workloads in, set the endpoint's [minimum assurance](./agent-identity.md#identity-requirements-enterprise) to `attested`. An endpoint without token authentication accepts no SVID, so a minimum of `attested` there refuses everybody.
+[Push the configuration](./edge-gateways.md#pushing-configuration) to the Microgateways after steps 1 and 3. A new or newly approved Agent, and its binding, then need no push: they reach connected Microgateways within seconds, although AI Studio shows the Microgateways as Pending until the next push. Both AI Studio and the Microgateway must run 2.4 or later for that.
+
+To let only attested workloads in, set the endpoint's [minimum assurance](./agent-identity.md#identity-requirements-enterprise) to `attested`, and push the configuration again. An endpoint without token authentication accepts no SVID, so a minimum of `attested` there refuses everybody.
 
 ## Mutual TLS on the Microgateway
 
@@ -264,6 +266,8 @@ federation {
 ```
 
 > A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it answers that trust domain's SVIDs with 503 until it can fetch the bundle. It tries again after 5 seconds, then at growing intervals of up to 5 minutes. It does the same when the bundle it holds has become too old. A static bundle is not affected.
+
+> With a bundle endpoint, a Microgateway that gets an SVID signed with a key it doesn't know fetches the bundle again, but at most once every 5 minutes. If you rotate a key by force, before its successor was published in the bundle, new SVIDs can get 401 `invalid_token` until that fetch.
 
 The `https_spiffe` profile is not supported. Use one of the two sources above.
 

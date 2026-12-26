@@ -7,6 +7,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -83,37 +84,37 @@ func agentAppConfig(app *models.App) *pb.AgentAppConfig {
 // binding stream (TokenBindingTable.agents): the edges have it within a
 // push of the table, not at the next push of the configuration. It has the
 // inactive ones too, which a snapshot leaves out (edgeAgentStatus), and one
-// whose credential or owner is switched off is sent suspended (appServed,
+// whose credential or owner is switched off is sent suspended (services.AppsNotServed,
 // znqr.428): not in the snapshot, whose checksum neither of them changes.
 func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, error) {
 	var rows []struct {
 		models.App
 		OwnerDisabled *bool
 	}
-	if err := joinAppOwner(db.Model(&models.App{})).
+	if err := services.JoinAppOwner(db.Model(&models.App{})).
 		Select("apps.id", "apps.name", "apps.kind", "apps.is_active", "apps.credential_id", "apps.agent_type", "apps.agent_status", "apps.min_assurance",
 			"apps.may_assert_subject", "apps.assert_subject_pattern", "users.disabled AS owner_disabled").
 		Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace).
 		Order("apps.id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	apps, states := make([]models.App, len(rows)), make([]appState, len(rows))
-	byID := make(map[uint32]appState, len(rows))
+	apps, states := make([]models.App, len(rows)), make([]services.AppState, len(rows))
+	byID := make(map[uint32]services.AppState, len(rows))
 	for i, r := range rows {
 		apps[i] = r.App
-		states[i] = appState{AppID: r.ID, Kind: r.Kind, AgentStatus: r.AgentStatus, IsActive: r.IsActive, CredentialID: r.CredentialID, OwnerDisabled: r.OwnerDisabled}
+		states[i] = services.AppState{AppID: r.ID, Kind: r.Kind, AgentStatus: r.AgentStatus, IsActive: r.IsActive, CredentialID: r.CredentialID, OwnerDisabled: r.OwnerDisabled}
 		byID[uint32(r.ID)] = states[i]
 	}
 	out, err := snapshotAgentApps(db, apps)
 	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	served, err := appServed(db, states)
+	notServed, err := services.AppsNotServed(db, states)
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range out {
-		if a.Status == models.AgentStatusActive && !served(byID[a.AppId]) {
+		if a.Status == models.AgentStatusActive && notServed(byID[a.AppId]) != "" {
 			a.Status = models.AgentStatusSuspended
 		}
 	}

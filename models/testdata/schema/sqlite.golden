@@ -1208,6 +1208,7 @@ TABLE ledger_daily_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `updated_at` datetime
   constraint PRIMARY KEY (`day`,`user_id`,`app_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
   autoindex origin=pk unique=1 (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
@@ -1303,6 +1304,7 @@ TABLE ledger_session_days
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   constraint PRIMARY KEY (`app_id`,`user_id`,`day`,`session_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
   autoindex origin=pk unique=1 (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
   index CREATE INDEX `idx_ledger_session_days_day` ON `ledger_session_days`(`day`)
@@ -1331,6 +1333,7 @@ TABLE ledger_session_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `reasoning_tokens` integer NOT NULL DEFAULT 0
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `usage` text
@@ -1375,6 +1378,7 @@ TABLE ledger_turn_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `reasoning_tokens` integer NOT NULL DEFAULT 0
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `usage` text
@@ -1490,6 +1494,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''
   index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''
+  index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records (project_id, time_stamp) WHERE agent_type_mismatch = 'unexpected'
 TABLE llm_filters
   column `llm_id` integer
   column `filter_id` integer
@@ -1754,6 +1759,7 @@ TABLE mcp_credentials
   column `applied_policy_ids` text
   column `external_policy_ids` text
   column `desired_policy_ids` text
+  column `plans_fingerprint` text
   column `drift` text NOT NULL DEFAULT "none"
   column `drift_detail` text
   column `expires_at` datetime
@@ -2577,6 +2583,8 @@ TABLE refresh_tokens
   column `expires_at` datetime NOT NULL
   column `used_at` datetime
   column `revoked_at` datetime
+  column `reuse_refused_at` datetime
+  column `replacement_until` datetime
   column `agent_type` varchar(64) NOT NULL DEFAULT ""
   column `project_id` integer
   column `policy_id` varchar(255) NOT NULL DEFAULT ""
@@ -2584,6 +2592,8 @@ TABLE refresh_tokens
   column `created_at` datetime
   index CREATE INDEX `idx_refresh_tokens_app_id` ON `refresh_tokens`(`app_id`)
   index CREATE INDEX `idx_refresh_tokens_family_id` ON `refresh_tokens`(`family_id`)
+  index CREATE INDEX `idx_refresh_tokens_replacement_until` ON `refresh_tokens`(`replacement_until`) WHERE replacement_until IS NOT NULL
+  index CREATE INDEX `idx_refresh_tokens_reuse_refused_at` ON `refresh_tokens`(`reuse_refused_at`) WHERE reuse_refused_at IS NOT NULL
   index CREATE UNIQUE INDEX `idx_refresh_tokens_token_hash` ON `refresh_tokens`(`token_hash`)
 TABLE registered_plugins
   column `id` integer PRIMARY KEY AUTOINCREMENT

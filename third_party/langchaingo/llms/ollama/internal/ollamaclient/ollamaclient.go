@@ -12,6 +12,7 @@ import (
 	"net/url"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/httputil"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
 type Client struct {
@@ -103,7 +104,10 @@ func (c *Client) do(ctx context.Context, method, path string, reqData, respData 
 
 const maxBufferSize = 512 * 1000
 
-func (c *Client) stream(ctx context.Context, method, path string, data any, fn func([]byte) error) error {
+// stream calls fn with each line of the answer. Tyk: untilDone says that the
+// answer ends with a line that has "done": true (generate and chat, not pull),
+// and that a stream without one was cut off.
+func (c *Client) stream(ctx context.Context, method, path string, data any, untilDone bool, fn func([]byte) error) error {
 	var buf *bytes.Buffer
 	if data != nil {
 		bts, err := json.Marshal(data)
@@ -133,9 +137,11 @@ func (c *Client) stream(ctx context.Context, method, path string, data any, fn f
 	// increase the buffer size to avoid running out of space
 	scanBuf := make([]byte, 0, maxBufferSize)
 	scanner.Buffer(scanBuf, maxBufferSize)
+	done := false
 	for scanner.Scan() {
 		var errorResponse struct {
 			Error string `json:"error,omitempty"`
+			Done  bool   `json:"done"`
 		}
 
 		bts := scanner.Bytes()
@@ -158,8 +164,19 @@ func (c *Client) stream(ctx context.Context, method, path string, data any, fn f
 		if err := fn(bts); err != nil {
 			return err
 		}
+		done = done || errorResponse.Done
 	}
 
+	// Tyk: upstream returned success however the stream ended.
+	if done {
+		return nil
+	}
+	if response.StatusCode >= http.StatusBadRequest {
+		return StatusError{StatusCode: response.StatusCode, Status: response.Status}
+	}
+	if err := scanner.Err(); err != nil || untilDone {
+		return llms.StreamCutOffError(ctx, err)
+	}
 	return nil
 }
 
@@ -176,7 +193,7 @@ func (c *Client) Generate(ctx context.Context, req *GenerateRequest, fn Generate
 	if req.Stream != nil && !*req.Stream {
 		var finalResp GenerateResponse
 		var accumulatedResponse string
-		return c.stream(ctx, http.MethodPost, "/api/generate", req, func(bts []byte) error {
+		return c.stream(ctx, http.MethodPost, "/api/generate", req, true, func(bts []byte) error {
 			var resp GenerateResponse
 			if err := json.Unmarshal(bts, &resp); err != nil {
 				return err
@@ -201,7 +218,7 @@ func (c *Client) Generate(ctx context.Context, req *GenerateRequest, fn Generate
 	}
 
 	// For streaming, pass through each chunk
-	return c.stream(ctx, http.MethodPost, "/api/generate", req, func(bts []byte) error {
+	return c.stream(ctx, http.MethodPost, "/api/generate", req, true, func(bts []byte) error {
 		var resp GenerateResponse
 		if err := json.Unmarshal(bts, &resp); err != nil {
 			return err
@@ -216,7 +233,7 @@ func (c *Client) GenerateChat(ctx context.Context, req *ChatRequest, fn ChatResp
 	if !req.Stream {
 		var finalResp ChatResponse
 		var accumulatedContent string
-		return c.stream(ctx, http.MethodPost, "/api/chat", req, func(bts []byte) error {
+		return c.stream(ctx, http.MethodPost, "/api/chat", req, true, func(bts []byte) error {
 			var resp ChatResponse
 			if err := json.Unmarshal(bts, &resp); err != nil {
 				return err
@@ -244,7 +261,7 @@ func (c *Client) GenerateChat(ctx context.Context, req *ChatRequest, fn ChatResp
 	}
 
 	// For streaming, pass through each chunk
-	return c.stream(ctx, http.MethodPost, "/api/chat", req, func(bts []byte) error {
+	return c.stream(ctx, http.MethodPost, "/api/chat", req, true, func(bts []byte) error {
 		var resp ChatResponse
 		if err := json.Unmarshal(bts, &resp); err != nil {
 			return err
@@ -267,7 +284,7 @@ func (c *Client) Pull(ctx context.Context, req *PullRequest) error {
 	req.Stream = true
 
 	var lastResponse PullResponse
-	err := c.stream(ctx, http.MethodPost, "/api/pull", req, func(bts []byte) error {
+	err := c.stream(ctx, http.MethodPost, "/api/pull", req, false, func(bts []byte) error {
 		var resp PullResponse
 		if err := json.Unmarshal(bts, &resp); err != nil {
 			return err

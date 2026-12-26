@@ -37,7 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
-import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudiences, UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -161,24 +161,36 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 
 // DefinitionEditor edits the masked definition and pushes it to the
 // Dashboard. Masked values are restored server-side from the live document.
-const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Dashboard" }) => {
+// Its errors show at the buttons: the page's alert is far above them.
+const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreviewState] = useState(null);
+  // Whether the administrator accepts the audiences that the preview lists.
+  const [accepted, setAccepted] = useState(false);
+  const setPreview = (p) => {
+    setPreviewState(p);
+    setAccepted(false);
+  };
+  const audiences = preview?.upstream_audiences || [];
+  const [error, setError] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
+    setError(null);
   }, [server]);
   const parsed = () => {
     try {
       return JSON.parse(text);
     } catch {
-      onError("The definition is not valid JSON.");
+      setError("The definition is not valid JSON.");
       return null;
     }
   };
   const run = async (dryRun) => {
+    setError(null);
+    setPreview(null);
     const doc = parsed();
     if (!doc) return;
     setBusy(true);
@@ -187,6 +199,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         definition: doc,
         expected_hash: server.definition_hash,
         confirm_dashboard_origin: confirmOrigin,
+        ...(!dryRun && accepted ? { accepted_upstream_audiences: audiences } : {}),
       });
       if (dryRun) {
         setPreview(res.data);
@@ -199,7 +212,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         onPushed(res.data.server, res.data.warnings || []);
       }
     } catch (err) {
-      onError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
+      setError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
     } finally {
       setBusy(false);
     }
@@ -210,7 +223,8 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         {platform === "Gateway"
           ? "AI Studio keeps this proxy on every gateway node: the push is refused if it changed on the gateways since this page loaded. Leave"
           : "The Dashboard is the source of truth: the push is refused if the proxy changed there since this page loaded. Leave"}{" "}
-        masked values (***) in place; they are restored from the live definition and never shown here.
+        masked values (***) in place; they are restored from the live definition and never shown here. If you rename an
+        entry or change its endpoint, enter its real secrets.
       </Typography>
       {platform === "Gateway" && (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="secret-ref-hint">
@@ -219,7 +233,10 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
           gateways) rather than a literal value.
         </Alert>
       )}
-      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => setText(e.target.value)} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
+      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => {
+          setText(e.target.value);
+          setPreview(null);
+        }} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
       {server.origin === "dashboard" && (
         <FormControlLabel control={<Checkbox checked={confirmOrigin} onChange={(e) => setConfirmOrigin(e.target.checked)} inputProps={{ "data-testid": "confirm-origin" }} />} label="This proxy was created on the Dashboard; AI Studio may overwrite it" />
       )}
@@ -228,6 +245,12 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
           {w}
         </Alert>
       ))}
+      {audiences.length > 0 && <AcceptUpstreamAudiences audiences={audiences} checked={accepted} onChange={setAccepted} />}
+      {error && (
+        <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError(null)} data-testid="definition-error">
+          {error}
+        </Alert>
+      )}
       <Box sx={{ display: "flex", gap: 2, mt: 2 }}>
         <SecondaryOutlineButton onClick={() => run(true)} disabled={busy} data-testid="validate-definition">
           Validate definition
@@ -239,6 +262,25 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
     </Box>
   );
 };
+
+// BundleWarnings says which pinned policies are invalid or have no effect.
+const BundleWarnings = ({ server }) => (
+  <>
+    {(server.bundle || []).some((p) => p.invalid_reason) && (
+      <Alert severity="warning" sx={{ mt: 2 }}>
+        {server.bundle
+          .filter((p) => p.invalid_reason)
+          .map((p) => `${p.policy?.name || p.policy?.tyk_policy_id}: ${p.invalid_reason}`)
+          .join("; ")}
+      </Alert>
+    )}
+    {(server.bundle_warnings || []).map((text, i) => (
+      <Alert key={i} severity="warning" sx={{ mt: 2 }} data-testid="bundle-warning">
+        {text}
+      </Alert>
+    ))}
+  </>
+);
 
 // BundleEditor pins one access policy and any number of consumption
 // policies from the connection's cached Tyk policies.
@@ -300,14 +342,7 @@ const BundleEditor = ({ server, policies, onSaved, onError }) => {
           />
         </Grid>
       </Grid>
-      {(server.bundle || []).some((p) => p.invalid_reason) && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          {server.bundle
-            .filter((p) => p.invalid_reason)
-            .map((p) => `${p.policy?.name || p.policy?.tyk_policy_id}: ${p.invalid_reason}`)
-            .join("; ")}
-        </Alert>
-      )}
+      <BundleWarnings server={server} />
       <Box sx={{ mt: 3 }}>
         <PrimaryButton variant="contained" onClick={save} disabled={saving} data-testid="save-bundle">
           Save bundle
@@ -351,6 +386,10 @@ const MCPServerDetail = () => {
   const [handoff, setHandoff] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteForce, setDeleteForce] = useState(false);
+  // What the server still needs before an App's aggregator can call it.
+  const [preparation, setPreparation] = useState(null);
+  const [prepareOpen, setPrepareOpen] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const { can } = usePermissions();
   const canReadAnalytics = can(P.ANALYTICS_READ);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -404,6 +443,37 @@ const MCPServerDetail = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  const proxyId = server?.tyk_api_id;
+  const proxyHash = server?.definition_hash;
+  useEffect(() => {
+    let current = true;
+    setPreparation(null);
+    if (proxyId) {
+      apiClient
+        .get(`/mcp-servers/${id}/prepare-aggregator`)
+        .then((res) => current && setPreparation(res?.data || null))
+        .catch(() => {}); // the section is left out
+    }
+    return () => {
+      current = false;
+    };
+  }, [id, proxyId, proxyHash]);
+
+  const prepare = async () => {
+    setPrepareOpen(false);
+    setPreparing(true);
+    setError(null);
+    try {
+      const res = await apiClient.post(`/mcp-servers/${server.id}/prepare-aggregator`);
+      setServer(res.data);
+      notify("Prepared for aggregators. Aggregators that wait for this server get it now or at the next sync.");
+    } catch (err) {
+      setError(apiErrorDetail(err, "The server could not be prepared for aggregators"));
+    } finally {
+      setPreparing(false);
+    }
+  };
 
   const savePresentation = async () => {
     setError(null);
@@ -698,7 +768,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} warnings={server.upstream_warnings} />
               </InfoRow>
             )}
             {server.governance && (
@@ -856,7 +926,12 @@ const MCPServerDetail = () => {
             ) : null
           }
         >
-          <Can permission={P.MCP_SERVERS_WRITE} workspaceId={wsId} fallback={<Typography variant="body2">{(server.bundle || []).map((p) => `${p.role}: ${p.policy?.name}`).join(", ") || "No bundle pinned."}</Typography>}>
+          <Can permission={P.MCP_SERVERS_WRITE} workspaceId={wsId} fallback={(
+            <>
+              <Typography variant="body2">{(server.bundle || []).map((p) => `${p.role}: ${p.policy?.name}`).join(", ") || "No bundle pinned."}</Typography>
+              <BundleWarnings server={server} />
+            </>
+          )}>
             <BundleEditor server={server} policies={policies} onSaved={(s) => { setServer(s); notify("Bundle saved"); }} onError={setError} />
           </Can>
           <PolicyCreator
@@ -923,13 +998,34 @@ const MCPServerDetail = () => {
           </Typography>
         </Section>
 
+        {(preparation?.needed || preparation?.reason) && (
+          <Section
+            title="Aggregators"
+            description="An App's aggregator is one MCP endpoint for all the App's servers."
+            actions={
+              preparation.needed && (
+                <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId}>
+                  <SecondaryOutlineButton size="small" onClick={() => setPrepareOpen(true)} disabled={preparing || !fullMode} data-testid="prepare-aggregator">
+                    Prepare for aggregators
+                  </SecondaryOutlineButton>
+                </Can>
+              )
+            }
+          >
+            <Typography variant="body2" color="text.secondary" data-testid="aggregator-preparation">
+              {preparation.needed
+                ? "Aggregators cannot call this server yet. An administrator has to prepare it once; until then, Apps' aggregators leave it out."
+                : `Aggregators cannot use this server: ${preparation.reason}`}
+            </Typography>
+          </Section>
+        )}
+
         {fullMode && onDashboard && server.origin !== "gateway" ? (
           <Section title="Definition" description={`Edit the Tyk OAS document and push it to the ${isGatewayConn ? "gateway nodes" : "Dashboard"}.`}>
             <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId} fallback={<Box component="pre" sx={{ ...preStyle, maxHeight: 480 }}>{prettyDefinition}</Box>}>
               <DefinitionEditor
                 server={server}
                 platform={platform}
-                onError={setError}
                 onNotice={notify}
                 onPushed={(s, warnings) => {
                   setServer(s);
@@ -962,6 +1058,26 @@ const MCPServerDetail = () => {
         )}
       </ContentBox>
 
+      <ConfirmationDialog
+        open={prepareOpen}
+        data-testid="prepare-dialog"
+        title={`Prepare ${server.name} for aggregators?`}
+        message={
+          <>
+            AI Studio moves /mcp into the listen path and the upstream URL of the proxy in Tyk. This affects every App that uses the server.
+            Clients keep the URL that AI Studio shows, but the listen path without /mcp ({server.listen_path}) answers 404 from then on.
+          </>
+        }
+        confirmText="This cannot be undone in AI Studio."
+        buttonLabel="Prepare"
+        onConfirm={prepare}
+        onCancel={() => setPrepareOpen(false)}
+        iconName="hexagon-exclamation"
+        iconColor="background.buttonCritical"
+        titleColor="text.criticalDefault"
+        backgroundColor="background.surfaceCriticalDefault"
+        borderColor="border.criticalDefaultSubdue"
+      />
       <ConfirmationDialog
         open={deleteOpen}
         data-testid="delete-dialog"

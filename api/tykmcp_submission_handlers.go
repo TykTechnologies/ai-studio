@@ -60,6 +60,10 @@ func (a *API) testMCPSubmission(c *gin.Context, submission *models.Submission) {
 		tykMCPErrorResponse(c, err, "The Tyk Dashboard rejected the definition")
 		return
 	}
+	if preview.ExchangesTokens { // approving it would be refused
+		tykMCPErrorResponse(c, tykmcp.ErrSubmissionExchangesTokens(conn.Name), "")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"type":         "mcp_server",
 		"check_kind":   CheckSpecValidation,

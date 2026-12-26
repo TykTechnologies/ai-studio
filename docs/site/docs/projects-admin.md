@@ -52,7 +52,7 @@ What each may do, **on the project they are assigned to only**:
 |---|---|---|---|
 | See the project, its assets, Leads and Coordinators, members, invites, budget report, governance views and exports | yes | yes | yes |
 | Invite people; resend and revoke invites | yes | yes | yes |
-| Suspend, reactivate and remove members | yes | yes | yes |
+| Suspend, reactivate and remove members | yes, but cannot reactivate an agent suspended with `projects` write | yes, but cannot reactivate an agent suspended with `projects` write | yes |
 | Edit the project's assets | no | yes, see below | yes |
 | Set the default and per-member allocations | no | yes | yes |
 | Change the ceiling, period, enforcement; reset the period | no | no | yes |
@@ -102,8 +102,8 @@ When a user is disabled or deleted, their memberships end and their personal key
 
 An [agent](./agent-identity.md) can be a member too. The **Members** tab lists agents apart from people. Add one with a name and, if you like, an agent type, a minimum assurance and an allocation. AI Studio creates an App for the agent, owned by the project, with the project's assets and period. No invite is needed.
 
-- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it.
-- **Remove** revokes the agent for good. Its App and history stay for reports. To replace it, add a new agent.
+- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it. When someone with `projects` write has suspended the agent, a Lead or Coordinator of the project cannot reactivate it (409). If a Lead suspended it first, someone with `projects` write can add this hold by setting the agent's `status` to `suspended` again through the API. In the UI, they must reactivate the agent and suspend it again, and its calls are accepted in between.
+- **Remove** revokes the agent for good. Its App and history stay for reports, and the App no longer counts toward the [license](./license.md). To replace it, add a new agent.
 - Coordinators can add agents on the default allocation. Setting an allocation needs a Lead or `projects` write.
 
 Add the agent's identity bindings on its own page, under **Agents**.
@@ -148,7 +148,14 @@ What happens to a call:
 | Another type that the client only declared, or that was detected | Served and flagged | Served and flagged |
 | None | Served and flagged | Served and flagged |
 
-A flagged call is marked **Not expected by the project** among the calls of its [coding session](./coding-agents.md#coding-sessions). A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+A flagged call is marked **Not expected by the project**, or **No agent type** if it has none, among the calls of its [coding session](./coding-agents.md#coding-sessions) and in the [proxy logs](./coding-agents.md#proxy-logs) of its App and model provider. A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+
+**Notifications.** Administrators who have notifications on, and the project's Leads, get one notification (in-app and by email) for each unexpected agent type per project and day (UTC). It names the type, says whether it was verified, and gives the time and App of the latest call. AI Studio checks for such calls every 10 minutes and reports at most 10 agent types per project in one check, because a client can send any name.
+
+There is no notification for:
+
+- calls without an agent type, because any SDK or script makes such calls;
+- calls refused because of their agent type. They were stopped, and are in the App's proxy logs.
 
 > **This does not stop someone who uses a project key in another tool.** With a key, the agent type comes from headers that any client can send, so such a call is only flagged. To have calls refused, have your users [sign in from their coding tools](./coding-agent-sign-in.md).
 

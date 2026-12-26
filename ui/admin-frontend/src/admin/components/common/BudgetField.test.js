@@ -42,6 +42,13 @@ describe("BudgetField", () => {
     expect(onValue).toHaveBeenLastCalledWith(null);
   });
 
+  it("does not say that requests are refused where the limit only alerts", () => {
+    render(<Harness initial={5} onValue={jest.fn()} alertOnly />);
+    expect(screen.getByTestId("b-help")).toHaveTextContent("requests are not refused");
+    fireEvent.change(screen.getByTestId("b-amount"), { target: { value: "0" } });
+    expect(screen.getByTestId("b-help")).toHaveTextContent("no requests are refused, and no alerts are sent");
+  });
+
   it("shows an existing 0 as a fixed amount, not as no limit", () => {
     render(<Harness initial={0} onValue={jest.fn()} />);
     expect(screen.getByRole("combobox")).toHaveTextContent("Fixed amount");

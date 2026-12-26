@@ -1,0 +1,47 @@
+name: Agent Settings Schemas Drift
+
+# make agent-schemas-drift: compares the pinned settings schemas of coding
+# agents (pkg/agentpolicy/vendorschema) with what the vendors publish now.
+#
+# Non-blocking: it runs weekly, not on pull requests, because it depends on
+# the vendors' sites. Drift, or a site that does not answer, only raises a
+# warning and shows in the job summary.
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-schemas-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: Compare with upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the pinned schemas with upstream
+        run: |
+          status=0
+          scripts/agent-schemas-drift.sh > report.txt 2>&1 || status=$?
+          cat report.txt
+          {
+            echo '### Pinned settings schemas of coding agents'
+            echo '```'
+            cat report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            0) ;;
+            1) echo "::warning title=Agent settings schemas::A vendor changed its schema; see the job summary. Update with 'make agent-schemas-drift UPDATE=1'." ;;
+            *) echo "::warning title=Agent settings schemas::Not every schema could be compared; see the job summary." ;;
+          esac

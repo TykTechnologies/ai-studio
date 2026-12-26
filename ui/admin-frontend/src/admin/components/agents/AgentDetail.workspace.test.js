@@ -8,6 +8,7 @@ import AgentDetail from "./AgentDetail";
 import apiClient from "../../utils/apiClient";
 import { PermissionsProvider } from "../../context/PermissionsContext";
 import { clearIdentity } from "../../utils/identityStore";
+import agentResponse from "./__fixtures__/agentResponse.json";
 import { resetWorkspaceNames } from "../workspaces/workspaceFields";
 
 // Workspaces E4: the agent page's actions are checked in the agent's
@@ -25,17 +26,11 @@ beforeAll(() => {
 });
 
 const agent = (workspaceId) => ({
+  ...agentResponse.data,
   id: 5,
   name: "Helper",
-  slug: "helper",
-  description: "",
-  plugin: { id: 1, name: "Agent plugin" },
-  app: { id: 10, name: "Visible App" },
-  config: {},
-  groups: [],
-  is_active: true,
+  app: { ...agentResponse.data.app, id: 10, name: "Visible App" },
   workspace_id: workspaceId,
-  created_at: "2026-01-01T00:00:00Z",
 });
 
 // Reads agents everywhere; write, delete and publish in W1 (id 2) only.

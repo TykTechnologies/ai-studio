@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 		installAgentApps([]*pb.AgentAppConfig{{AppId: id, Status: status, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{}, time.Time{})
 	}
 	auth := func(s *TokenBindingStore) error {
-		_, err := NewTokenAuthenticator(db, tokenFakeDecrypt, s).authenticateWorkload(&tokenauth.Result{SPIFFEID: bot, Actor: bot, Identity: attestedWorkload(bot)})
+		_, err := NewTokenAuthenticator(db, tokenFakeDecrypt, s).authenticateWorkload(context.Background(), &tokenauth.Result{SPIFFEID: bot, Actor: bot, Identity: attestedWorkload(bot)})
 		return err
 	}
 	refused := func(err error, code string, msg string) {

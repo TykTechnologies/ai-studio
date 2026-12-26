@@ -314,7 +314,7 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 
 // setupPolicy returns the policy in force for agentType in the project, or
 // Studio-wide if projectID is 0. Without one it is the headers that name the
-// project, if there is one, and the agent.
+// project, if there is one, and the agent, and Claude Code's hint headers.
 func setupPolicy(db *gorm.DB, agentType string, projectID uint) (*agentpolicy.Policy, *SetupPolicy, error) {
 	var project *uint
 	if projectID != 0 {
@@ -324,6 +324,7 @@ func setupPolicy(db *gorm.DB, agentType string, projectID uint) (*agentpolicy.Po
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		return &agentpolicy.Policy{SchemaVersion: 1, Headers: &agentpolicy.Headers{
 			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: project != nil, AgentType: true,
+			Hints: agentType == models.AgentTypeClaudeCode, // others have none
 		}}, nil, nil
 	}
 	if err != nil {

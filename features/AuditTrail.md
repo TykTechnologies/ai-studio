@@ -115,7 +115,7 @@ Redaction rules live in a `redactor` built once per service from the built-in li
 `redactor.computeDiff(before, after)`:
 - normalises driver values (`[]byte`, `time.Time`, integers) so SQLite and PostgreSQL produce the same diff;
 - skips `created_at`, `updated_at`, `deleted_at`, `session_token`, heartbeat columns;
-- redacts sensitive keys (by name fragment) but still reports them as changed;
+- redacts sensitive keys (by name fragment, and by table for `secrets.value` and a token issuer's `request_headers`) but still reports them as changed;
 - parses JSON-valued string columns and redacts nested keys;
 - caps output at `MaxBodyBytes`, dropping the largest fields into `_truncated_fields`.
 
@@ -127,7 +127,7 @@ Path policy: audited prefixes `/api/v1/`, `/common/`, `/auth/`, `/oauth/`, `/api
 
 Method policy: `POST/PUT/PATCH/DELETE` always; `GET` only when `RecordReads` or the route is an auth event; `OPTIONS`/`HEAD` never.
 
-Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live.
+Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live. `redactBody` returns only a JSON object or array of at most `MaxBodyBytes`; of any other body the dump holds `body_bytes` (and `truncated` when it is over the limit), and the error column names the size.
 
 Actor: `c.Get("user")` after the chain, plus `auth_method` from the context; on auth routes without a user, the email from the login payload. `Login`/`SSO Login` with status ≥ 400 becomes `Login Failed`/`SSO Login Failed`.
 
@@ -140,7 +140,7 @@ Panics: the middleware defers a recover that records the request as `500` with `
 These are written through `Service.Record` with method `SYSTEM`, not by the middleware:
 
 - **`Agent suspended`, `Agent reactivated`, `Agent revoked`**: a change of an agent's status, with the old and new status in the diff. The actor is the user who made it. A change that came through a project membership has no actor and says `changed_through`.
-- **`Identity assurance denied`, `Delegation depth denied`**: a gateway request refused with `insufficient_identity_assurance` or `delegation_depth_exceeded` (`identityaudit.Audited`; other identity refusals but the hints below are only logged). `Diff` holds facts, each as the field's `new` value: `code`, `app_id`, `app`, `agent_id`, `on_behalf_of_issuer`, `edge_id`, `edge_namespace`, `suppressed_since_last_record`.
+- **`Identity assurance denied`, `Delegation depth denied`**: a gateway request refused with `insufficient_identity_assurance` or `delegation_depth_exceeded` (`identityaudit.Audited`; other identity refusals but the hints below are only logged). `Diff` holds facts, each as the field's `new` value: `code`, `app_id`, `app`, `agent_id`, `actor_issuer` (only when the actor is no resolved agent and has an issuer: its name alone may read like one's), `on_behalf_of_issuer`, `edge_id`, `edge_namespace`, `suppressed_since_last_record`.
   - **Actor:** the resolved agent (verified), else the token's actor, else the user whose own credential it was (a personal key or a project member's key). Any other App's key names nobody. AI Studio's own gateway has no agent registry: there, an agent's key names the agent by the App's kind.
   - **Rate limit:** `identityaudit.Reporter` passes on one refusal per agent (or App), resource and code a minute; the next one carries the count. It follows at most 1024 combinations at once. A report that is not delivered counts in the next like one, after 10 s at the earliest. `Close` logs what is still held back.
   - **From a Microgateway:** the report goes over the control stream itself (`eventbridge.IdentityDenialTopic`), never the event bus plugins see, and holds ids only. The hub (`grpc/identity_denial.go`) takes the edge from the connection, reads the names itself, refuses an App or resource outside the edge's namespace, drops reports of an unlicensed namespace, and limits the reports of a connection. A headless control plane records them too. There is no answer to a report: the edge logs those the hub may not have when a stream ends (`denialReports`), and does not send them again, which could record them twice.

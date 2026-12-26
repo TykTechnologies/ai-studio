@@ -13,7 +13,7 @@ export const subjectAssertionText = ({ may_assert_subject: may, assert_subject_p
  * Whether an agent may name the user it acts for, and which users. Only a
  * full administrator can change it, so mount it for one only.
  */
-const SubjectAssertionFields = ({ mayAssert, pattern, onChange, disabled = false }) => (
+const SubjectAssertionFields = ({ mayAssert, pattern, onChange, error = "", disabled = false }) => (
   <Box sx={{ mt: 1 }}>
     <FormControlLabel
       control={
@@ -33,7 +33,8 @@ const SubjectAssertionFields = ({ mayAssert, pattern, onChange, disabled = false
     <TextField
       fullWidth
       label="Users it may name"
-      helperText={`Exact values or *@domain, separated by commas. ${ANY_VALUE}`}
+      error={Boolean(error)}
+      helperText={error || `Exact values or *@domain, separated by commas. ${ANY_VALUE}`}
       value={pattern}
       onChange={(e) => onChange({ assert_subject_pattern: e.target.value })}
       disabled={disabled || !mayAssert}

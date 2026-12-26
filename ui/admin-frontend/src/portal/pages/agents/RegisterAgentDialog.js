@@ -79,7 +79,7 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const inProject = form.project !== STANDALONE;
-  const idpAvailable = issuers.length > 0;
+  const idpAvailable = isEnterprise && issuers.length > 0;
   const identityComplete = {
     key: true,
     idp_client: idpAvailable && form.issuer_id !== "" && form.tenant_id.trim() && form.client_id.trim(),
@@ -223,7 +223,9 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
               disabled={!idpAvailable}
             />
             {!idpAvailable && (
-              <FormHelperText sx={{ mt: -1, ml: 4 }}>No identity provider is set up for agents.</FormHelperText>
+              <FormHelperText sx={{ mt: -1, ml: 4 }}>
+                {isEnterprise ? "No identity provider is set up for agents." : "Available in the Enterprise Edition."}
+              </FormHelperText>
             )}
             <FormControlLabel value="spiffe" control={<Radio />} label="SPIFFE ID" disabled={!isEnterprise} />
             {!isEnterprise && (

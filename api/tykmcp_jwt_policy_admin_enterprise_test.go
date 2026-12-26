@@ -16,12 +16,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// jwt_policy_id gives every validated OAuth 2.1 token an existing Tyk
-// policy's access rights, so only an administrator may set it on a
-// registration (znqr.152): anyone else is answered 403, with or without
-// dry_run. Leaving it unset stays open to them (Studio then creates and
-// owns a policy for the proxy).
-func TestTykMCPEnterprise_JWTPolicyIDNeedsAdmin(t *testing.T) {
+// mcpOperatorAPI is an API with an active full-mode connection and two callers:
+// an administrator and an operator who holds the execute permission on MCP
+// servers. asURL is an authorization server.
+type mcpOperatorAPI struct {
+	r         http.Handler
+	dash      *writableFakeDashboard
+	conn      models.TykConnectionResponse
+	asURL     string
+	admin, op string
+}
+
+func setupMCPOperatorAPI(t *testing.T) mcpOperatorAPI {
+	t.Helper()
 	as := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -65,13 +72,24 @@ func TestTykMCPEnterprise_JWTPolicyIDNeedsAdmin(t *testing.T) {
 		"subject_type": "user", "subject_id": operator.ID, "role_id": uintFromString(t, role.Data.ID),
 	}, admin)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	op := operator.APIKey
+	return mcpOperatorAPI{r: r, dash: dash, conn: conn, asURL: as.URL, admin: admin, op: operator.APIKey}
+}
+
+// jwt_policy_id gives every validated OAuth 2.1 token an existing Tyk
+// policy's access rights, so only an administrator may set it on a
+// registration (znqr.152): anyone else is answered 403, with or without
+// dry_run. Leaving it unset stays open to them (Studio then creates and
+// owns a policy for the proxy).
+func TestTykMCPEnterprise_JWTPolicyIDNeedsAdmin(t *testing.T) {
+	f := setupMCPOperatorAPI(t)
+	r, dash, conn, admin, op := f.r, f.dash, f.conn, f.admin, f.op
+	var w *httptest.ResponseRecorder
 
 	reg := func(name, policy string) map[string]interface{} {
 		in := map[string]interface{}{
 			"connection_id": conn.ID, "kind": "remote", "name": name, "listen_path": "/" + name + "/",
 			"upstream_url": "https://" + name + ".example.com/mcp", "consumer_auth": "oauth21",
-			"authorization_servers": []string{as.URL}, "scopes_supported": []string{"orders:read"},
+			"authorization_servers": []string{f.asURL}, "scopes_supported": []string{"orders:read"},
 			"token_audience": "https://gw.example.com/" + name + "/", "privacy_score": 20,
 		}
 		if policy != "" {
@@ -115,5 +133,91 @@ func TestTykMCPEnterprise_JWTPolicyIDNeedsAdmin(t *testing.T) {
 	for _, name := range []string{"op-owned", "op-blank"} {
 		require.Len(t, defaults[name], 1, name)
 		assert.NotEqual(t, "pol-admin", defaults[name].([]interface{})[0], "%s gets a Studio-owned policy", name)
+	}
+}
+
+// accepted_upstream_audiences is an administrator's choice, in a registration and
+// in a push. Anyone else is answered 403, with or without dry_run, and may
+// still push what leaves the choice alone, and learn from a dry run what has
+// to be accepted.
+func TestTykMCPEnterprise_AcceptedUpstreamAudiencesNeedAdmin(t *testing.T) {
+	f := setupMCPOperatorAPI(t)
+	const only = "Only an administrator may set accepted_upstream_audiences"
+	call := func(path string, body map[string]interface{}, key string) *httptest.ResponseRecorder {
+		return apitest.PerformAuthRequest(f.r, "POST", "/api/v1/mcp-servers/"+path, body, key)
+	}
+	exchange := func(audience string) map[string]interface{} {
+		return map[string]interface{}{"enabled": true, "providers": []map[string]interface{}{{"name": "idp", "issuers": []string{f.asURL}, "tokenEndpoint": f.asURL + "/token",
+			"clientAuth": map[string]interface{}{"method": "client_secret_basic", "clientId": "gw", "clientSecret": "env://GW"}, "defaultTarget": map[string]interface{}{"audience": audience}}}}
+	}
+	reg := map[string]interface{}{
+		"connection_id": f.conn.ID, "kind": "remote", "name": "orders", "listen_path": "/orders/",
+		"upstream_url": "https://orders.example.com/mcp", "consumer_auth": "oauth21",
+		"authorization_servers": []string{f.asURL}, "scopes_supported": []string{"orders:read"},
+		"token_audience": "https://gw.example.com/orders/", "privacy_score": 20,
+		"upstream_identity": map[string]interface{}{"mode": "token_exchange", "token_exchange": map[string]interface{}{
+			"token_endpoint": f.asURL + "/token", "client_id": "gw", "client_secret": "env://GW", "audience": "api://orders"}},
+	}
+	const listed = `"upstream_audiences":["api://orders"]`
+	w := call("register?dry_run=1", reg, f.op)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), listed)
+	reg["accepted_upstream_audiences"] = []string{"api://orders"}
+	for _, path := range []string{"register?dry_run=1", "register"} {
+		w = call(path, reg, f.op)
+		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), only)
+	}
+	w = call("register?dry_run=1", reg, f.admin)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = call("register", reg, f.admin)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var made struct{ Server models.MCPServerResponse }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &made))
+	server := tykIDStr(made.Server.ID)
+
+	// push sends the stored definition after edit.
+	push := func(key, query string, edit func(doc map[string]interface{}), accept []string) *httptest.ResponseRecorder {
+		w := apitest.PerformAuthRequest(f.r, "GET", "/api/v1/mcp-servers/"+server, nil, f.admin)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var detail models.MCPServerResponse
+		decodeWebhookJSON(t, w, &detail)
+		var doc map[string]interface{}
+		require.NoError(t, json.Unmarshal([]byte(detail.Definition), &doc))
+		edit(doc)
+		body := map[string]interface{}{"definition": doc, "expected_hash": detail.DefinitionHash}
+		if accept != nil {
+			body["accepted_upstream_audiences"] = accept
+		}
+		return call(server+"/push"+query, body, key)
+	}
+	rename := func(title string) func(map[string]interface{}) {
+		return func(doc map[string]interface{}) { doc["info"].(map[string]interface{})["title"] = title }
+	}
+	other := func(doc map[string]interface{}) {
+		schemes := doc["x-tyk-api-gateway"].(map[string]interface{})["server"].(map[string]interface{})["authentication"].(map[string]interface{})["securitySchemes"].(map[string]interface{})
+		for _, v := range schemes {
+			if m := v.(map[string]interface{}); m["tokenExchange"] != nil {
+				m["tokenExchange"] = exchange("api://orders-2")
+			}
+		}
+	}
+	for _, query := range []string{"?dry_run=1", ""} {
+		w = push(f.op, query, other, []string{"api://orders-2"})
+		assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), only)
+		w = push(f.op, query, other, nil)
+		if query == "" {
+			assert.Equal(t, http.StatusBadRequest, w.Code, "another audience needs the choice: "+w.Body.String())
+		} else {
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"upstream_audiences":["api://orders-2"]`)
+		}
+		w = push(f.op, query, rename("Orders 2"), nil)
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		w = push(f.op, query, rename("Orders 3"), []string{})
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		w = push(f.admin, query, other, []string{"api://orders-2"})
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	}
 }
