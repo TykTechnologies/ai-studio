@@ -64,8 +64,9 @@ const TykConnections = () => {
   const run = useCallback(
     async (fn, success) => {
       try {
-        await fn();
-        if (success) notify(success);
+        const warning = await fn();
+        if (typeof warning === "string") notify(warning, "warning");
+        else if (success) notify(success);
         await load();
       } catch (err) {
         notify(apiErrorDetail(err, "Action failed"), "error");
@@ -91,7 +92,13 @@ const TykConnections = () => {
   };
 
   const handleDelete = async (conn) => {
-    await run(() => apiClient.delete(`/tyk-connections/${conn.id}`), `${conn.name} deleted`);
+    await run(async () => {
+      const left = (await apiClient.delete(`/tyk-connections/${conn.id}`))?.data?.policies_left_at_tyk || [];
+      if (left.length === 0) return undefined;
+      return `${conn.name} deleted. These policies AI Studio made stay at Tyk and can be deleted there: ${left
+        .map((p) => `${p.name} (${p.id}): ${p.reason}`)
+        .join("; ")}`;
+    }, `${conn.name} deleted`);
   };
 
   const rows = useMemo(() => {

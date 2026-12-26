@@ -103,6 +103,46 @@ describe("MCPServerRegister", () => {
     expect(await screen.findByTestId("detail-page")).toBeInTheDocument();
   });
 
+  const previewWithAudiences = async (isFullAdmin) => {
+    const actual = jest.requireActual("../context/PermissionsContext");
+    usePermissions.mockImplementation(() => ({ ...actual.usePermissions(), isFullAdmin }));
+    apiClient.post.mockImplementation((path) => Promise.resolve({ data: path.endsWith("?dry_run=1") ? { definition: {}, warnings: [], upstream_audiences: ["a", "b"] } : { server: { id: 42 }, warnings: [] } }));
+    renderPage();
+    await screen.findByTestId("connection");
+    await selectOption("connection", "Prod");
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.change(await screen.findByTestId("name"), { target: { value: "Weather" } });
+    fireEvent.change(screen.getByTestId("upstream-url"), { target: { value: "https://weather.example.com" } });
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.click(await screen.findByTestId("confirm-no-tags"));
+    fireEvent.click(screen.getByTestId("next"));
+    return screen.findByTestId("accept-upstream-audiences");
+  };
+
+  it("lets only an administrator accept the audiences of the preview", async () => {
+    expect(await previewWithAudiences(false)).toBeDisabled();
+    expect(screen.getByTestId("create")).toBeDisabled();
+    expect(screen.getByTestId("accept-audiences")).toHaveTextContent("Only an administrator can accept them.");
+  });
+
+  it("creates only with the audiences of the preview accepted", async () => {
+    const choice = await previewWithAudiences(true);
+    expect(screen.getByTestId("create")).toBeDisabled();
+    fireEvent.click(choice);
+    expect(screen.getByTestId("create")).toBeEnabled();
+    // Validated again, accepted again.
+    fireEvent.click(screen.getByTestId("back"));
+    fireEvent.click(await screen.findByTestId("next"));
+    expect(await screen.findByTestId("accept-upstream-audiences")).not.toBeChecked();
+    expect(screen.getByTestId("create")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("accept-upstream-audiences"));
+    fireEvent.click(screen.getByTestId("create"));
+    await screen.findByTestId("detail-page");
+    const [dry, , create] = apiClient.post.mock.calls;
+    expect(dry[1]).not.toHaveProperty("accepted_upstream_audiences");
+    expect(create).toEqual(["/mcp-servers/register", { ...dry[1], accepted_upstream_audiences: ["a", "b"] }]);
+  });
+
   it("names the Gateway, not a Dashboard, on a Tyk OSS Gateway connection", async () => {
     apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [], endpoint_url: "https://gw.example.com/wiki/mcp", dashboard_validated: true } });
     renderPage();

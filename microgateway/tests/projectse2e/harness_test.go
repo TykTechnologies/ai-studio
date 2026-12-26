@@ -30,6 +30,7 @@ import (
 	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
@@ -141,14 +142,14 @@ func (s *studio) edgeStatus(t *testing.T, edgeID string) string {
 // (a tool's operation) with a small JSON body.
 func newUpstream(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(r.URL.Path, "chat/completions") {
+			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"tool":"answer"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"` + model + `",` +
-			`"choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],` +
+		mockllm.WriteChatCompletion(w, body, []byte(`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"`+model+`",`+
+			`"choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],`+
 			`"usage":{"prompt_tokens":6,"completion_tokens":4,"total_tokens":10}}`))
 	}))
 	t.Cleanup(srv.Close)

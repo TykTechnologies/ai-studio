@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -52,6 +54,9 @@ type hitEvent struct {
 	models.ComplianceEvent
 	refs  []string // of the tool calls it is about
 	tools []string
+	// besides is whether it is also about something other than tool calls, such as
+	// a message.
+	besides bool
 }
 
 // ReadHits returns what was flagged in a session that started at start.
@@ -101,9 +106,13 @@ func sessionEvents(db *gorm.DB, key models.SessionKey, start time.Time, limit in
 		var meta struct {
 			Refs  []string `json:"tool_refs"`
 			Tools []string `json:"tool_names"`
+			Kinds []string `json:"kinds"`
 		}
 		_ = json.Unmarshal([]byte(e.Metadata), &meta) // a script's can be anything
-		h := hitEvent{e, nil, meta.Tools}
+		h := hitEvent{ComplianceEvent: e, tools: meta.Tools}
+		h.besides = slices.ContainsFunc(meta.Kinds, func(k string) bool {
+			return k != guardrails.KindToolCall && k != guardrails.KindToolResult
+		})
 		h.Metadata = ""
 		for _, r := range meta.Refs {
 			if ref, err := hex.DecodeString(r); err == nil {
@@ -153,8 +162,8 @@ func hitsOf(events []hitEvent, results []ToolResult) []Hit {
 	counted := map[request]bool{}
 	for _, e := range events { // the last one first
 		refs := e.refs
-		if len(refs) == 0 {
-			refs = []string{""}
+		if len(refs) == 0 || e.besides {
+			refs = append(slices.Clip(refs), "")
 		}
 		for _, ref := range refs {
 			k := key{filter: e.FilterName, event: e.EventType, ref: ref}
@@ -173,7 +182,7 @@ func hitsOf(events []hitEvent, results []ToolResult) []Hit {
 				h := Hit{Filter: k.filter, EventType: k.event, Action: k.action, LastAt: e.TimeStamp.UTC(), EventID: e.ID, Result: k.result}
 				if k.result != nil {
 					h.Tool = k.result.Tool
-				} else if len(e.tools) == 1 {
+				} else if len(e.tools) == 1 && (ref != "" || len(e.refs) == 0) {
 					h.Tool = e.tools[0]
 				}
 				out = append(out, h)

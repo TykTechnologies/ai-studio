@@ -1,6 +1,7 @@
 package services
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,7 +63,7 @@ func TestPolicyMDMPack(t *testing.T) {
 	// By default, what the machine needs next to the served settings.
 	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
 	require.NoError(t, err)
-	assert.Equal(t, emit.Served, b.got[1].Delivery)
+	assert.Equal(t, policyDelivery(models.AgentTypeClaudeCode), b.got[1].Delivery)
 
 	var input *PolicyPackInputError
 	b.err = mdmpack.ErrNothing
@@ -123,4 +124,33 @@ func TestPolicyMDMPack_Confirmation(t *testing.T) {
 	_, err = s.MDMPack(b, "eng", generic)
 	require.ErrorAs(t, err, &input, "a type without settings gets no pack")
 	assert.Len(t, b.got, 2)
+}
+
+// That an agent may not work on Windows is no matter for a pack for other
+// machines.
+func TestPolicyMDMPack_OtherPlatform(t *testing.T) {
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(`{"schema_version": 1, "permissions": {"deny": ["read:.env"]}}`), 1)
+	require.NoError(t, err)
+	for _, platform := range mdmpack.Platforms {
+		b := &packBuilder{}
+		build := func(confirmed ...string) error {
+			_, err := s.MDMPack(b, "eng", PolicyMDMPackInput{
+				Version: "1", AgentType: models.AgentTypeCodex, Delivery: emit.Machine, Platform: platform,
+				StudioURL: exampleStudio, SignInURL: exampleSignIn, Confirmed: confirmed,
+			})
+			return err
+		}
+		windows := platform == mdmpack.Windows
+		if windows {
+			assert.Equal(t, []string{models.AgentTypeCodex}, needed(t, build()))
+			require.NoError(t, build(models.AgentTypeCodex))
+		} else {
+			require.NoError(t, build(), platform)
+		}
+		require.Len(t, b.got, 1)
+		assert.Equal(t, windows, slices.ContainsFunc(b.got[0].Warnings, func(w emit.Warning) bool { return w.Code == emit.WarnMayFail }), platform)
+	}
 }

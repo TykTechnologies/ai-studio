@@ -56,7 +56,7 @@ const AgentDashboard = () => {
   };
 
   const handleStartAgent = (agentId) => {
-    navigate(`/agent/${agentId}`);
+    navigate(`/chat/agent/${agentId}`);
   };
 
   if (loading) {

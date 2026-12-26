@@ -138,7 +138,7 @@ func TestCompile_WarnsForEveryUnsupportedField(t *testing.T) {
 	delete(want, "permissions.deny")
 	want["sandbox.mode"] = emit.WarnAlwaysLocked
 	want["headers.hints"] = emit.WarnIgnored
-	for _, f := range []emit.Field{"models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "sandbox.network.allow", "sandbox.network.deny"} {
+	for _, f := range []emit.Field{"credential.mode", "models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "sandbox.network.allow", "sandbox.network.deny"} {
 		want[f] = emit.WarnNotEnforced
 	}
 	assert.Equal(t, want, got)

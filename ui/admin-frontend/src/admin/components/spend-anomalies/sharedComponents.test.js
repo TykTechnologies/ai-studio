@@ -76,6 +76,27 @@ describe("ContributorsList", () => {
     expect(screen.getByText("EUR 9.50 (expected EUR 1.00)")).toBeInTheDocument();
   });
 
+  it("marks an on-behalf-of user who was not verified", () => {
+    const user = { dimension: "on_behalf_of", expected: 1, actual: 2 };
+    render(
+      <ContributorsList
+        metric="cost"
+        currency="USD"
+        contributors={[
+          { ...user, value: "jane", verification: "declared" },
+          { ...user, value: "joe", verification: "verified" },
+          { ...user, value: "kim" },
+          { ...user, dimension: "acting_agent", value: "bot" },
+        ]}
+      />
+    );
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent(/^On behalf of: jane \(declared, not verified\)\$2\.00/);
+    expect(items[1]).toHaveTextContent(/^On behalf of: joe ?\$2\.00/);
+    expect(items[3]).toHaveTextContent(/^Acting agent: bot ?\$2\.00/);
+    expect(items[2]).toHaveTextContent(/^On behalf of: kim \(verification not recorded\)\$2\.00/);
+  });
+
   it("shows the mass-event state for an empty list", () => {
     render(<ContributorsList contributors={[]} metric="cost" currency="USD" />);
     expect(screen.getByText(/Contributors not computed \(mass event\)/)).toBeInTheDocument();

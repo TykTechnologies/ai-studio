@@ -219,6 +219,9 @@ type failoverHarness struct {
 	recorder          analytics.AnalyticsHandler
 	// breaksOff: the vendor breaks off its streams, and so does the gateway.
 	breaksOff bool
+	// innerLimit, when set, ends each loopback hop's request after that time:
+	// the inner hop is cancelled before the outer one notices anything.
+	innerLimit time.Duration
 	// received is what post has read of its answers so far.
 	received received
 
@@ -261,8 +264,20 @@ func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
 		h.timingsMu.Lock()
 		h.timings = append(h.timings, pathTiming{r.URL.Path, t})
 		h.timingsMu.Unlock()
-		next.ServeHTTP(w, r.WithContext(withStreamTiming(r.Context(), t)))
+		ctx := withStreamTiming(r.Context(), t)
+		if h.innerLimit > 0 && IsInternalHop(r) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, h.innerLimit)
+			defer cancel()
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// limit sets the limit of every vendor call, streamed or not (0: the defaults).
+func (h *failoverHarness) limit(d time.Duration) {
+	c := h.proxy.config
+	c.LLMTimeout, c.StreamIdleTimeout, c.StreamMaxDuration = d, 0, d
 }
 
 // timingFor is the timing of the latest request whose path starts with

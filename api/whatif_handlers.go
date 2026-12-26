@@ -86,8 +86,9 @@ type WhatIfLeverResult struct {
 	// Level is the data it is calculated from: rollup, ledger or payload.
 	Level contextledger.Level `json:"level" swaggertype:"string"`
 	// Skipped is why it was not applied, "" when it was: not_available,
-	// needs_sessions, needs_period, no_calls, no_price, no_cache_lifetime,
-	// raw_expired, too_many_tools or currency. It has no figures then.
+	// needs_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,
+	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools
+	// or currency. It has no figures then.
 	Skipped models.WhatIfReason `json:"skipped" swaggertype:"string"`
 	// QualityUnknown says that nothing here tells whether the answers would do.
 	QualityUnknown bool `json:"quality_unknown"`

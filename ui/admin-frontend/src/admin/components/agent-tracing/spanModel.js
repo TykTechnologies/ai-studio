@@ -22,6 +22,9 @@ export const durationMs = (s) => {
 
 export const attrsOf = (s) => (s && s.attributes && typeof s.attributes === "object" ? s.attributes : {});
 
+/** How a span's on-behalf-of subject was established; undefined when the span does not say. */
+export const subjectVerification = (span) => attrsOf(span)["tyk.identity.subject.verification"];
+
 /**
  * A list attribute's names: the gateway stores lists such as
  * tyk.tools.offered as a JSON array string (jyx.51). Anything that is not a

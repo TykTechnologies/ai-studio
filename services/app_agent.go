@@ -189,8 +189,8 @@ const (
 	agentAdminHoldSetter = "admin"
 )
 
-// ErrAgentAdminHold refuses an owner's resume of an agent an administrator
-// suspended.
+// ErrAgentAdminHold refuses anyone but an administrator (the owner, or the
+// project's Lead) the resume of an agent an administrator suspended.
 var ErrAgentAdminHold = errors.New("an administrator suspended this agent, so only an administrator can resume it")
 
 // AgentUnderAdminHold reports whether an administrator suspended the agent.
@@ -201,9 +201,9 @@ func AgentUnderAdminHold(app *models.App) bool {
 }
 
 // writeAgentStatus writes the status and the administrator's hold in tx, on
-// an App read with its row locked (lockApp), so an owner's resume and an
-// administrator's suspension are ordered: whichever is second sees the
-// first. It returns the status it replaced.
+// an App read with its row locked (lockApp), so an owner's or Lead's resume
+// and an administrator's suspension are ordered: whichever is second sees
+// the first. It returns the status it replaced.
 func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) (previous string, err error) {
 	if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
 		return "", ErrAgentAdminHold
@@ -332,7 +332,20 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 type BindingEditionError struct{ Kind string }
 
 func (e *BindingEditionError) Error() string {
-	return fmt.Sprintf("%s identity bindings are an Enterprise Edition feature (token, SPIFFE and CIMD bindings need it; key and OAuth client bindings do not) - visit https://tyk.io/ai-studio/pricing for more information", e.Kind)
+	what, ok := enterpriseBindingNames[e.Kind]
+	if !ok {
+		what = e.Kind
+	}
+	return fmt.Sprintf("Identifying an App by %s is an Enterprise Edition feature; in the Community Edition an App is identified by its key or by a client of AI Studio's own OAuth server - visit https://tyk.io/ai-studio/pricing for more information", what)
+}
+
+// enterpriseBindingNames are the Enterprise binding kinds as users know them.
+var enterpriseBindingNames = map[string]string{
+	models.AppBindingTokenClient:  "an identity provider's client",
+	models.AppBindingTokenSubject: "the subject of an identity provider's token",
+	models.AppBindingEntraAgent:   "a Microsoft Entra agent identity",
+	models.AppBindingSPIFFE:       "a SPIFFE ID",
+	models.AppBindingCIMD:         "a client ID metadata document",
 }
 
 // Status is the HTTP status of the refusal.

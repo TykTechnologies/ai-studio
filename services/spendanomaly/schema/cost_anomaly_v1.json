@@ -70,6 +70,10 @@
         "properties": {
           "dimension": { "type": "string" },
           "value": { "type": "string" },
+          "verification": {
+            "type": "string",
+            "description": "Only for dimension on_behalf_of: how the user was established. verified, or declared, asserted or none when any of the user's calls in the window was not verified. Absent when a call does not say and none is known to be unverified."
+          },
           "expected": { "type": "number" },
           "actual": { "type": "number" }
         }

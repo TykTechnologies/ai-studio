@@ -73,10 +73,6 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	}
 	const onlyManaged = "Claude Code reads it from managed settings only."
 	openAI := emit.Capability{Support: emit.Unsupported, Note: "Claude Code only speaks the Anthropic format."}
-	hints := managed(emit.LockOnly)
-	if user {
-		hints = emit.Capability{Support: emit.Ignored, Note: onlyManaged}
-	}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        machine(emit.Lockable),
 		"gateway.base_urls.openai":           openAI,
@@ -102,7 +98,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"sandbox.mode":          managed(emit.Lockable),
 		"sandbox.network.allow": managed(emit.Lockable),
 		"sandbox.network.deny":  managed(emit.LockOnly),
-		"headers.hints":         hints,
+		"headers.hints":         managed(emit.LockOnly),
 		"headers.project":       machine(emit.LockOnly),
 		"headers.agent_type":    machine(emit.LockOnly),
 	}
@@ -342,7 +338,11 @@ func (c *compiler) gateway() error {
 			c.out.Warn(emit.WarnRequires, credField, "Put the gateway URL and the token helper in the machine file, and lock the gateway.")
 		}
 		if c.Locks(cred.Section) {
+			// Claude Code runs no helper if forceLoginMethod is set.
+			// https://code.claude.com/docs/en/authentication#restrict-login-to-your-organization
+			c.main.env("DISABLE_LOGIN_COMMAND", "1")
 			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but a token in the user's own environment replaces the helper's.")
+			c.out.Warn(emit.WarnNotLockable, credField, "The /login command is turned off, but with the token helper Claude Code cannot refuse a personal sign-in with \"claude auth login\". The helper's token is still the one that it sends. To refuse personal sign-ins, use the gateway login.")
 		}
 	case agentpolicy.CredentialOAuth:
 		c.out.Partial(credField, "Claude Code has no OAuth login for a gateway other than its gateway login. Use gateway_login.")
@@ -460,7 +460,7 @@ func (c *compiler) models() {
 	case m.Default == "":
 	case alias(m.Default):
 		c.out.Partial("models.default", fmt.Sprintf("It is left out, because %q is not a model's name to Claude Code, which would choose one itself.", m.Default))
-	default:
+	case c.out.DefaultModel(m.Default, "Claude Code", emit.VendorAnthropic):
 		c.main["model"] = m.Default
 		c.Wrote("models.default", m.Enforcement)
 	}
@@ -705,7 +705,7 @@ func (c *compiler) headers() error {
 	// Hints also go to a base URL or a cloud provider that is set elsewhere
 	// (https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers),
 	// so they do not need the gateway to be in these settings.
-	if h.Hints && c.Managed() {
+	if h.Hints {
 		c.main.env("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1")
 		c.Wrote("headers.hints", h.Enforcement)
 	}

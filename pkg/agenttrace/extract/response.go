@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 )
 
 // Formats, as the proxy names them (the request filter format: the vendor or
@@ -280,7 +281,7 @@ func parseGoogleResponse(body []byte, fp agenttrace.Fingerprinter, r *Response) 
 	var b struct {
 		ResponseID string `json:"responseId"`
 		Candidates []struct {
-			FinishReason string `json:"finishReason"`
+			FinishReason requestformat.GeminiFinishReason `json:"finishReason"`
 			Content      struct {
 				Parts []struct {
 					FunctionCall      *functionCall `json:"functionCall"`
@@ -304,7 +305,7 @@ func parseGoogleResponse(body []byte, fp agenttrace.Fingerprinter, r *Response) 
 				r.add(call(fp, fc.ID, fc.Name, fc.Args, false))
 			}
 		}
-		r.finish(c.FinishReason)
+		r.finish(string(c.FinishReason))
 	}
 	r.HasUsage = present(b.UsageMetadata)
 	return nil

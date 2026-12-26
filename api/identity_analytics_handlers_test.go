@@ -55,6 +55,12 @@ func TestIdentityUsageEndpoint(t *testing.T) {
 		w = performRequest(api.router, http.MethodGet, base+q, nil)
 		assert.Equal(t, http.StatusBadRequest, w.Code, q)
 	}
+	const day = "/api/v1/analytics/identity-usage?group_by=agent_id&end_date=2026-03-02&start_date="
+	w = performRequest(api.router, http.MethodGet, day+"2026-03-02", nil)
+	assert.Equal(t, http.StatusOK, w.Code, "one day")
+	w = performRequest(api.router, http.MethodGet, day+"2026-03-03", nil)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "the end before the start")
+	assert.Contains(t, w.Body.String(), "end_date must not be before start_date")
 	w = performRequest(api.router, http.MethodGet, "/api/v1/analytics/identity-usage?group_by=agent_id", nil)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

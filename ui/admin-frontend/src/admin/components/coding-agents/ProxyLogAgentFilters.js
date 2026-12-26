@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { MenuItem, Stack, TextField } from "@mui/material";
+import { Checkbox, FormControlLabel, MenuItem, Stack, TextField } from "@mui/material";
 import { useDebounce } from "use-debounce";
 import { SOURCE_LABELS } from "./format";
 
@@ -12,13 +12,15 @@ const VALID_TYPE = /^[A-Za-z0-9_.:-]{1,255}$/;
  * kept out of the URL.
  */
 export const useProxyLogAgentFilters = () => {
-  const [filters, setFilters] = useState({ type: "", source: "", session: "" });
+  const [filters, setFilters] = useState({ type: "", source: "", session: "", versionFlagged: false, typeMismatch: false });
   const [settled] = useDebounce(filters, 500);
   const [params, setParams] = useState({});
   const next = {};
   if (VALID_TYPE.test(settled.type.trim())) next.agent_type_id = settled.type.trim();
   if (settled.source) next.agent_type_source = settled.source;
   if (settled.session.trim()) next.session_id = settled.session.trim();
+  if (settled.versionFlagged) next.agent_version_flagged = true;
+  if (settled.typeMismatch) next.agent_type_mismatch = true;
   // The same params keep their identity, so they can be a dependency.
   if (JSON.stringify(next) !== JSON.stringify(params)) setParams(next);
   return { filters, setFilters, params };
@@ -47,6 +49,22 @@ const ProxyLogAgentFilters = ({ filters, onChange }) => {
         ))}
       </TextField>
       <TextField size="small" label="Session ID" value={filters.session} onChange={set("session")} />
+      {[
+        ["versionFlagged", "Only agent versions too old or blocked"],
+        ["typeMismatch", "Only agent types unexpected or missing"],
+      ].map(([field, label]) => (
+        <FormControlLabel
+          key={field}
+          control={
+            <Checkbox
+              size="small"
+              checked={filters[field]}
+              onChange={(e) => onChange({ ...filters, [field]: e.target.checked })}
+            />
+          }
+          label={label}
+        />
+      ))}
     </Stack>
   );
 };

@@ -143,6 +143,21 @@ type ErrorResponse struct {
 	} `json:"errors"`
 }
 
+// FieldError is an ErrorResponse error about one field: Source.Pointer is a
+// JSON pointer into the request body, so that forms can highlight it.
+type FieldError struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	Source struct {
+		Pointer string `json:"pointer"`
+	} `json:"source"`
+}
+
+// FieldErrorResponse is an ErrorResponse whose errors are about a field.
+type FieldErrorResponse struct {
+	Errors []FieldError `json:"errors"`
+}
+
 // MetadataValidationError is one governed-metadata validation problem.
 // Source.Pointer is a JSON pointer into the request body
 // (e.g. /data/attributes/governed_metadata/risk_tier) so forms can highlight the field.

@@ -436,8 +436,26 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 // an unknown one is a 422 naming it, as an unknown external_id is. POST,
 // PATCH and PUT by external_id share it through the create and update
 // cores, which call it after their permission gates.
-func (a *API) requireAppReferencesExist(c *gin.Context, input *AppInput) bool {
+//
+// The owner counts when it is set or changed: stored is the App before an
+// update, nil on create. An App whose owner was deleted since can still be
+// edited. No owner (0) is as before.
+func (a *API) requireAppReferencesExist(c *gin.Context, input *AppInput, stored *models.App) bool {
 	attrs := &input.Data.Attributes
+	if attrs.UserID != 0 && (stored == nil || stored.UserID != attrs.UserID) {
+		err := services.RequireLiveIDs(a.service.DB, "user", []uint{attrs.UserID})
+		var unknown *services.ErrUnknownReferences
+		if errors.As(err, &unknown) {
+			writeExternalIDErrorBody(c, http.StatusUnprocessableEntity, "Unknown References",
+				fmt.Sprintf("there is no user with id %d to own the App", attrs.UserID),
+				map[string]interface{}{"kind": unknown.Kind, "missing": unknown.Missing})
+			return false
+		}
+		if err != nil {
+			a.writeExternalIDError(c, "user", "", err)
+			return false
+		}
+	}
 	for _, ref := range []struct {
 		kind services.ExternalKind
 		ids  []uint

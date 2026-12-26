@@ -55,7 +55,9 @@ type MemberApps interface {
 	// SetMemberAppActive turns the member App's credential on, or off with
 	// reason (models.CredentialSuspended*) recorded on the credential. An
 	// agent member's App also moves to agent_status active or suspended
-	// (a revoked one stays revoked and is not switched on). A member's key is
+	// (a revoked one stays revoked and is not switched on; one an
+	// administrator suspended is refused unless ctx says that an
+	// administrator reactivates it). A member's key is
 	// not switched on while their account is disabled or deleted
 	// (ErrConflict).
 	SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error

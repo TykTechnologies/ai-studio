@@ -31,8 +31,13 @@ func TestResolveAgentHook(t *testing.T) {
 		{AppId: 21, Status: models.AgentStatusActive},
 		{AppId: 22, Status: models.AgentStatusSuspended},
 	})
-	issuers := map[string]uint{"test-idp": 4}
-	hook := newResolveAgentHook(func() *agentregistry.Registry { return reg }, func(slug string) uint { return issuers[slug] })
+	issuer := func(slug string) (uint, string) {
+		if slug == "test-idp" {
+			return 4, "https://idp.example"
+		}
+		return 0, ""
+	}
+	hook := newResolveAgentHook(func() *agentregistry.Registry { return reg }, issuer)
 	verified := func(id string) *authidentity.Principal {
 		return &authidentity.Principal{ID: id, Verification: authidentity.VerificationVerified}
 	}
@@ -54,8 +59,14 @@ func TestResolveAgentHook(t *testing.T) {
 		"a bound token client": {identity(proxy.AuthMethodToken, 5, func(id *proxy.AuthIdentity) {
 			id.Claims = map[string]string{proxy.ClaimTokenIssuer: "test-idp", proxy.ClaimTokenTenantID: "tenant-1"}
 			id.Actor = verified("client-a")
+			id.Actor.Issuer = "https://idp.example/"
 			id.Client = &authidentity.Client{ID: "client-a"}
 		}), "20"},
+		"an actor of the same name that another issuer names": {identity(proxy.AuthMethodToken, 5, func(id *proxy.AuthIdentity) {
+			id.Claims = map[string]string{proxy.ClaimTokenIssuer: "test-idp", proxy.ClaimTokenTenantID: "tenant-1"}
+			id.Actor = verified("client-a")
+			id.Actor.Issuer = "https://other.example"
+		}), ""},
 		"the same client under another issuer": {identity(proxy.AuthMethodToken, 5, func(id *proxy.AuthIdentity) {
 			id.Claims = map[string]string{proxy.ClaimTokenIssuer: "other-idp", proxy.ClaimTokenTenantID: "tenant-1"}
 			id.Actor = verified("client-a")

@@ -33,20 +33,18 @@ export const ownerText = (agent) => {
 
 /**
  * Spend this period against the allocation: "$3.00 of $20.00 (15%)", "$3.00
- * (no limit)", each currency when the period mixes them, and "—" when spend
- * is not tracked (Community Edition).
+ * (no limit)", and each currency when the period mixes them. Only for an
+ * answer with spend_tracked: the Community Edition enforces no budget.
  */
-export const spendText = (usage, spendTracked) => {
+export const spendText = (usage) => {
   if (!usage) return "—";
   const mixed = usage.mixed_currency_spend && Object.keys(usage.mixed_currency_spend).length > 0;
-  const spent = !spendTracked
-    ? "—"
-    : mixed
-      ? `${formatCurrencySpend(usage.mixed_currency_spend)} (mixed currencies)`
-      : formatMoney(Number(usage.current_spend), usage.currency);
+  const spent = mixed
+    ? `${formatCurrencySpend(usage.mixed_currency_spend)} (mixed currencies)`
+    : formatMoney(Number(usage.current_spend), usage.currency);
   if (usage.monthly_budget === null || usage.monthly_budget === undefined) return `${spent} (no limit)`;
   const pct =
-    spendTracked && !mixed && usage.percentage !== null && usage.percentage !== undefined
+    !mixed && usage.percentage !== null && usage.percentage !== undefined
       ? ` (${Math.round(usage.percentage)}%)`
       : "";
   return `${spent} of ${formatMoney(Number(usage.monthly_budget), usage.currency)}${pct}`;

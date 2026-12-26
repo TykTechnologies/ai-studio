@@ -192,54 +192,22 @@ class AgentService {
   }
 
   /**
-   * Send a message to an agent (for testing purposes)
-   * Returns an EventSource for SSE streaming
+   * Send a message to the agent session opened by the test interface. The
+   * reply arrives on that session's event stream.
    */
-  createMessageStream(agentId, message, history = [], sessionId = '') {
-    const token = localStorage.getItem('token');
-    const payload = {
-      message,
-      history,
-      session_id: sessionId,
-    };
-
-    // Create EventSource for SSE
-    const eventSource = new EventSource(
-      `${apiClient.defaults.baseURL}/agents/${agentId}/message`,
-      {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    // Note: EventSource doesn't support POST with body directly
-    // We need to use fetch API for POST, then read the stream
-    return this.sendMessageWithSSE(agentId, payload);
-  }
-
-  /**
-   * Internal method to send message with SSE using fetch
-   */
-  async sendMessageWithSSE(agentId, payload) {
-    const token = localStorage.getItem('token');
-    const baseURL = apiClient.defaults.baseURL || '';
-
-    const response = await fetch(`${baseURL}/agents/${agentId}/message`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to send message: ${response.statusText}`);
+  async sendMessage(id, sessionId, message) {
+    try {
+      await apiClient.post(`/agents/${id}/message?session_id=${encodeURIComponent(sessionId)}`, {
+        message,
+        history: [],
+      });
+    } catch (error) {
+      console.error('Error sending message to agent:', error);
+      const { data, status } = error.response || {};
+      // Middleware (CSRF, a proxy) can answer in plain text instead of JSON.
+      const text = typeof data === 'string' && !data.trim().startsWith('<') ? data.trim() : '';
+      throw failure(error, text || `Failed to send message${status ? ` (HTTP ${status})` : ''}`);
     }
-
-    return response.body;
   }
 }
 

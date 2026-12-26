@@ -14,7 +14,8 @@ import { PERIOD_OPTIONS } from "../../utils/budgetFormatter";
 // BudgetField edits a budget where "not set" and 0 are different things:
 // null is the empty choice (no limit, or on a new App the default that
 // applies), and a number is a limit. 0 is a real limit: nothing may be spent
-// and requests are refused.
+// and requests are refused. With alertOnly the limit refuses nothing: reaching
+// it only sends alerts, and 0 sends none.
 //
 // With onPeriodChange it also edits the budget's period (budget_period:
 // "monthly", "weekly" or "daily"). "" is unset: it shows as Monthly, or as
@@ -30,6 +31,7 @@ const BudgetField = ({
   disabled = false,
   emptyLabel = "No limit",
   emptyHelp = "Spending is not capped.",
+  alertOnly = false,
   testIdPrefix = "budget",
 }) => {
   const hasLimit = value !== null && value !== undefined;
@@ -46,7 +48,11 @@ const BudgetField = ({
   };
 
   let help = emptyHelp;
-  if (hasLimit) {
+  if (hasLimit && alertOnly) {
+    help = Number(value) === 0
+      ? "A budget of 0 with alerts only: no requests are refused, and no alerts are sent."
+      : "Alerts only: requests are not refused once this much has been spent in the period.";
+  } else if (hasLimit) {
     help = Number(value) === 0
       ? "A budget of 0: nothing may be spent, and requests are refused."
       : "Requests are refused once this much has been spent in the period.";

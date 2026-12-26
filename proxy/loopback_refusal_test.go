@@ -163,8 +163,10 @@ func TestUpstreamTransportFailure_IsRecorded(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.path+" "+map[bool]string{true: "streaming", false: "buffered"}[c.body == failoverStreamBody], func(t *testing.T) {
-			h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), asVendor(models.OPENAI))
-			h.primaryVendor.server.Close() // connection refused
+			h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), func(primary, fallback *models.LLM) {
+				asVendor(models.OPENAI)(primary, fallback)
+				primary.APIEndpoint = closedURL
+			})
 
 			resp, got := h.post(c.path, c.body)
 			require.Equal(t, http.StatusBadGateway, resp.StatusCode, "body: %s", got)
@@ -191,6 +193,7 @@ func TestUpstreamTimeout_OnTheLoopbackIsRecordedAs504(t *testing.T) {
 			// inner hop calls the vendor, there is no vendor call and no row,
 			// so leave a busy machine time to get there.
 			h.proxy.config.LLMTimeout = 3 * time.Second
+			h.proxy.config.StreamIdleTimeout = 3 * time.Second // the limit of a streamed call
 
 			resp, got := h.post("/ai/primary/v1/chat/completions", body)
 			require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode, "body: %s", got)

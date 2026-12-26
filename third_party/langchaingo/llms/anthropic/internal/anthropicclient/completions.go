@@ -6,9 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
 type completionPayload struct {
@@ -88,57 +89,50 @@ func (c *Client) createCompletion(ctx context.Context, payload *completionPayloa
 	return &response, nil
 }
 
-type CompletionEvent struct {
-	Response *CompletionResponsePayload
-	Err      error
-}
-
 func parseStreamingCompletionResponse(ctx context.Context, r *http.Response, payload *completionPayload) (*CompletionResponsePayload, error) { // nolint:lll
 	scanner := bufio.NewScanner(r.Body)
-	responseChan := make(chan CompletionEvent)
-	go func() {
-		defer close(responseChan)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				continue
-			}
-			if !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			data := strings.TrimPrefix(line, "data: ")
-			streamPayload := &CompletionResponsePayload{}
-			err := json.NewDecoder(bytes.NewReader([]byte(data))).Decode(&streamPayload)
-			if err != nil {
-				responseChan <- CompletionEvent{Response: nil, Err: fmt.Errorf("failed to parse stream event: %w", err)}
-				return
-			}
-			responseChan <- CompletionEvent{Response: streamPayload, Err: nil}
-		}
-		if err := scanner.Err(); err != nil {
-			log.Println("issue scanning response:", err)
-		}
-	}()
-	// Parse response
+	// Tyk: read on the caller's goroutine. Upstream used a second one, which
+	// stayed blocked on its channel when StreamingFunc returned an error.
 	response := CompletionResponsePayload{}
-
-	var lastResponse *CompletionResponsePayload
-	for streamResponse := range responseChan {
-		if streamResponse.Err != nil {
-			return nil, streamResponse.Err
+	finished := false // an event carried the stop reason
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
 		}
-		response.Completion += streamResponse.Response.Completion
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+		event := CompletionResponsePayload{}
+		if err := json.NewDecoder(bytes.NewReader([]byte(data))).Decode(&event); err != nil {
+			return nil, fmt.Errorf("failed to parse stream event: %w", err)
+		}
+		response.Completion += event.Completion
 		if payload.StreamingFunc != nil {
-			err := payload.StreamingFunc(ctx, []byte(streamResponse.Response.Completion))
+			err := payload.StreamingFunc(ctx, []byte(event.Completion))
 			if err != nil {
 				return nil, fmt.Errorf("streaming func returned an error: %w", err)
 			}
 		}
-		lastResponse = streamResponse.Response
+		// The last event describes the whole answer. An event after the stop
+		// reason, such as a ping, does not clear it.
+		if event.Model != "" {
+			response.Model = event.Model
+		}
+		if event.LogID != "" {
+			response.LogID = event.LogID
+		}
+		if event.StopReason != "" {
+			response.Stop = event.Stop
+			response.StopReason = event.StopReason
+			finished = true
+		}
 	}
-	response.Model = lastResponse.Model
-	response.LogID = lastResponse.LogID
-	response.Stop = lastResponse.Stop
-	response.StopReason = lastResponse.StopReason
+	// Tyk: without a stop reason the stream was cut off. Upstream only logged
+	// a read error and returned what had arrived.
+	if !finished {
+		return nil, fmt.Errorf("issue scanning response: %w", llms.StreamCutOffError(ctx, scanner.Err()))
+	}
 	return &response, nil
 }

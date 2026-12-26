@@ -337,7 +337,7 @@ const LLMFailoverSection = ({ value, onChange, llms, currentId, vendor, errors =
                 const { attempt_timeout_seconds, ...others } = triggers;
                 update(targets, n > 0 ? { ...others, attempt_timeout_seconds: n } : others);
               }}
-              helperText="How long to wait on each attempt before moving to the next fallback. Leave empty to use the gateway's upstream timeout."
+              helperText="How long to wait on each attempt before moving to the next fallback. For a streamed answer, only until its first output. Leave empty to use the gateway's own timeouts."
               inputProps={{ min: 1 }}
             />
           </AccordionDetails>

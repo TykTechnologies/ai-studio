@@ -37,9 +37,11 @@ import {
   partPlaceholder,
   redactionSegments,
   resourceName,
+  subjectVerification,
   withheldText,
 } from "./spanModel";
 import { formatCost, formatDuration } from "./sessionFilters";
+import Unverified from "../common/Unverified";
 import agentTracingService from "../../services/agentTracingService";
 
 // The span detail drawer (spec §6.2): right-anchored and resizable, with
@@ -249,7 +251,13 @@ const Overview = ({ span, events, resources }) => {
           <Row label="Resource">{resourceName(resources, span)}</Row>
           <Row label="Model">{span.response_model || span.request_model}</Row>
           <Row label="Tool">{span.tool_name}</Row>
-          <Row label="On behalf of">{span.on_behalf_of}</Row>
+          <Row label="On behalf of">
+            {span.on_behalf_of ? (
+              <>
+                {span.on_behalf_of} <Unverified verification={subjectVerification(span)} />
+              </>
+            ) : undefined}
+          </Row>
           <Row label="Acting agent">{span.acting_agent}</Row>
           <Row label="Tokens">{u.input_tokens || u.output_tokens ? `${u.input_tokens || 0} in · ${u.output_tokens || 0} out` : undefined}</Row>
           <Row label="Cost">{u.cost_micros ? formatCost(u.cost_micros) : undefined}</Row>

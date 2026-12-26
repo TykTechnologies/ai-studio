@@ -33,6 +33,8 @@ type InternalRoutingTransport struct {
 	// client (gemini_thought_signatures.go), and records the thinking tokens
 	// for the request context's geminiThoughts; set for Google AI and Vertex.
 	thoughtSignatures bool
+	// safetyStops are the vendor's (geminiSafetyStops), with thoughtSignatures.
+	safetyStops map[string]bool
 }
 
 // NewInternalRoutingTransport creates a transport that passes through the original
@@ -126,6 +128,8 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	setLoopbackStreamTiming(req)
 	ledger, ledgerDone := setLoopbackLedger(req)
 	defer ledgerDone()
+	end, endDone := setLoopbackStreamEnd(req)
+	defer endDone()
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {
 			return nil, err
@@ -134,6 +138,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 
 	resp, err := loopbackRoundTrip(t.underlying, req)
 	if relay := loopbackRelayFrom(req.Context()); relay != nil {
+		relay.setEnd(end)
 		switch {
 		case err != nil:
 			relay.clearFailure()
@@ -148,7 +153,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 		}
 	}
 	if t.thoughtSignatures && err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {
-		resp.Body = newSignatureCarrier(resp.Body, geminiThoughtsFrom(req.Context()))
+		resp.Body = newSignatureCarrier(resp.Body, geminiThoughtsFrom(req.Context()), t.safetyStops)
 		resp.ContentLength = -1 // the rewrite changes the length
 		resp.Header.Del("Content-Length")
 	}
@@ -160,6 +165,12 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 // it headers a plugin set on /llm/call/ (a cache hit's X-Cache-Status, for
 // example) never reach the client of the OpenAI-compatible endpoint.
 type loopbackRelay struct {
+	// buffered: the client waits for the whole answer, though the driver
+	// streams it from the inner hop.
+	buffered bool
+	// attempt: the client gets the answer as it comes (nil otherwise).
+	attempt *streamAttempt
+
 	mu sync.Mutex
 	h  http.Header
 	// failStatus and failBody are the latest loopback response when it was a
@@ -179,6 +190,26 @@ type loopbackRelay struct {
 	// ledger is where that response's hop reports its tokens, nil with the
 	// context ledger off.
 	ledger *ledgerHop
+	// end is where the latest loopback request's hop says that its answer
+	// was cut off.
+	end *hopEnd
+}
+
+func (l *loopbackRelay) setEnd(end *hopEnd) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.end = end
+}
+
+// timedOut reports that a gateway limit ended the inner hop's vendor call.
+// Read it once the driver is done with the response.
+func (l *loopbackRelay) timedOut() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.end.get().timedOut()
 }
 
 func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {
@@ -217,7 +248,8 @@ func (l *loopbackRelay) watchStream(resp *http.Response) {
 }
 
 // streamBroke reports whether the latest successful loopback stream broke off
-// (abortStream). The AWS SDK reports no error for that.
+// (abortStream), or ended normally though the vendor's was cut off. The AWS
+// SDK reports no error for either.
 // Read it once the driver is done with the response.
 func (l *loopbackRelay) streamBroke() bool {
 	if l == nil {
@@ -225,7 +257,7 @@ func (l *loopbackRelay) streamBroke() bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.broke
+	return l.broke || l.end.get().cutOff()
 }
 
 // streamBlocked is the block message the inner hop sent in its trailer, or

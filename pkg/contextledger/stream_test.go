@@ -79,6 +79,9 @@ func TestReadStream(t *testing.T) {
 			{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"x","name":"ls","args":{"p":1}}}]}}]}
 			{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5}}`,
 			`{"candidates":[{"content":{"parts":[{"text":"hm","thought":true},{"text":"Hello"},{"functionCall":{"id":"x","name":"ls","args":{"p":1}}}]}}]}`},
+		{"google, finish reason as a number", FormatGoogleAI, `
+			{"candidates":[{"content":{"parts":[{"text":"Hello"}]},"finishReason":1}]}`,
+			`{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,6 +105,8 @@ func TestReadStream_NotCovered(t *testing.T) {
 			{"choices":[{"delta":{"content":"b"},"finish_reason":""}]}`},
 		{"google ended early, with empty reasons", FormatGoogleAI, `{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":""}]}
 			{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":""}]}`},
+		{"google ended early, with unspecified reasons", FormatGoogleAI, `{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":0}]}
+			{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`},
 		{"an error event", FormatAnthropic, `{"type":"error","error":{"type":"overloaded_error"}}
 			{"type":"message_stop"}`},
 		{"a failed response", FormatOpenAIResponses, `{"type":"response.failed","response":{"output":[]}}`},

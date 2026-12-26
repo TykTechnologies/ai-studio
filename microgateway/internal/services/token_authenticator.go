@@ -186,7 +186,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		if len(setting.IssuerIDs) > 0 {
 			return nil, refuseWorkload(tokenauth.ReasonUnknownIssuer, "the endpoint accepts only the issuers it names, so no JWT-SVID")
 		}
-		return a.authenticateWorkload(res)
+		return a.authenticateWorkload(ctx, res)
 	}
 	client, err := a.tokenClient(res)
 	if err != nil {
@@ -205,7 +205,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// Not bound: the token's verified actor may be an agent of its own, which
 	// the request then runs as.
 	if !ok {
-		agentID, err := a.actorApp(res)
+		agentID, err := a.actorApp(ctx, res, 0)
 		if err != nil {
 			return nil, err
 		}
