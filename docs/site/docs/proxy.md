@@ -236,7 +236,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
 *   **Vendors:** **Hugging Face LLMs are not supported** here or on the unified `/v1` endpoint: a request returns **400** with code `unsupported_vendor`, and no request reaches the vendor. Call them through the vendor-native endpoint (`/llm/rest/{llmSlug}` or `/llm/stream/{llmSlug}`). In a failover waterfall, such a rung is skipped and the next one is tried. Gemini Platform (Vertex) LLMs are served here and on `/v1` from AI Studio 2.3, when their endpoint names the project and location: see [Gemini Platform (Vertex)](#gemini-platform-vertex).
 *   **Legacy completions (`/ai/{llmSlug}/v1/completions`):** the `prompt` is sent as one user message of a chat completion, and the answer comes back as a `text_completion` (each choice's message text as its `text`). From 2.4 it goes through `/llm/call/{llmSlug}/` like a chat completion, so request and response filters, plugins, the budget, the failover waterfall and analytics apply to it, in AI Studio and on edge gateways. Before 2.4 it called the vendor directly: no filter ran, and the call was neither logged nor charged. `echo` and `logprobs` are not supported, and `stream` is refused with `400`.
 
-*   **Finish reasons:** `length` when the token limit or the model's context window cut the answer short, `content_filter` when the vendor stopped it for safety or refused, `tool_calls` for tool calls, otherwise `stop`. From 2.4 this also holds for Gemini, Vertex and Ollama. A reason that has no match in the OpenAI format is also a `stop`. An answer that was cut off on the way is an error, never a `stop`: see [Time limits](#time-limits).
+*   **Finish reasons:** `length` when the token limit or the model's context window cut the answer short, `content_filter` when the vendor stopped it for safety or refused, `tool_calls` for tool calls, otherwise `stop`. From 2.4 this also holds for Gemini, Vertex and Ollama. A reason that has no match in the OpenAI format is also a `stop`, except `RECITATION` from Gemini and Vertex, which is an error. An answer that was cut off on the way is an error, never a `stop`: see [Time limits](#time-limits).
 
     ```python
     # Example using OpenAI Python SDK, pinned to one LLM
@@ -426,7 +426,7 @@ From 2.4 streams have limits of their own. AI Studio's embedded gateway always u
 | Limit | Microgateway setting | Default |
 |---|---|---|
 | A call that is not streamed | `GATEWAY_TIMEOUT` | 5 minutes |
-| A stream whose vendor sends nothing | `GATEWAY_STREAM_IDLE_TIMEOUT` | 5 minutes |
+| A stream whose vendor sends nothing, per failover attempt | `GATEWAY_STREAM_IDLE_TIMEOUT` | 5 minutes |
 | A whole stream, all failover attempts together | `GATEWAY_STREAM_MAX_DURATION` | 30 minutes |
 | Sending to a slow client | `WRITE_TIMEOUT` | 5 minutes (embedded gateway: 10 minutes) |
 
