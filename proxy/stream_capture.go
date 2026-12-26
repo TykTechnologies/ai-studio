@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 )
 
 // Agent tracing reads a streamed response's correlation extracts (spec §4.5
@@ -542,7 +543,7 @@ func (c *streamCapture) google(m map[string]json.RawMessage) {
 	}
 	var b struct {
 		Candidates []struct {
-			FinishReason string `json:"finishReason"`
+			FinishReason requestformat.GeminiFinishReason `json:"finishReason"`
 			Content      struct {
 				Parts []struct {
 					FunctionCall      *functionCall `json:"functionCall"`
@@ -566,7 +567,7 @@ func (c *streamCapture) google(m map[string]json.RawMessage) {
 			}
 		}
 		if cand.FinishReason != "" {
-			c.finish(cand.FinishReason)
+			c.finish(string(cand.FinishReason))
 			c.complete = true
 		}
 	}

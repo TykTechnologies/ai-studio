@@ -232,7 +232,9 @@ func (s *assembler) responses(e *object) {
 func (s *assembler) google(e *object) {
 	for _, c := range loose(e.get("candidates")) {
 		p := s.part(c, "index")
-		if reason := either(c, "finishReason"); reason != nil && reason != "" {
+		switch either(c, "finishReason") {
+		case nil, "", number("0"), "FINISH_REASON_UNSPECIFIED": // not finished
+		default:
 			s.done = true
 		}
 		if m := obj(c, "content"); m != nil {
