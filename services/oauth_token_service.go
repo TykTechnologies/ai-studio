@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // RefreshTokenPrefix starts every refresh token the MCP OAuth token
@@ -207,6 +208,17 @@ func (s *OAuthTokenService) endMarkedSignIns(tx *gorm.DB, grant tokenGrant) ([]E
 	if err := tx.Where("user_id = ? AND client_id = ? AND reuse_refused_at >= ? AND revoked_at IS NULL",
 		grant.userID, grant.clientID, now.Add(-reuseWindow)).
 		Order("family_id, reuse_refused_at DESC").Find(&marked).Error; err != nil {
+		return nil, err
+	}
+	if len(marked) == 0 {
+		return nil, nil
+	}
+	families := make([]string, len(marked))
+	for i, rt := range marked {
+		families[i] = rt.FamilyID
+	}
+	// All at once, in the order in which RevokeUser and RevokeApps lock them.
+	if err := lockUnrevoked(tx, "family_id IN ?", families); err != nil {
 		return nil, err
 	}
 	var ended []EndedSignIn
@@ -555,6 +567,9 @@ func revokeIn(tx *gorm.DB, where string, args ...interface{}) (deleted []models.
 	// Until none is left: a refresh that commits while the update waits
 	// for it adds a token that the update does not see.
 	for {
+		if err := lockUnrevoked(tx, where, args...); err != nil {
+			return nil, 0, err
+		}
 		res := tx.Model(&models.RefreshToken{}).
 			Where(where, args...).Where("revoked_at IS NULL").
 			Update("revoked_at", time.Now())
@@ -566,7 +581,7 @@ func revokeIn(tx *gorm.DB, where string, args ...interface{}) (deleted []models.
 		}
 		refreshTokens += res.RowsAffected
 	}
-	if err := tx.Unscoped().Select("token", "expires_at").
+	if err := lockedByID(tx).Unscoped().Select("id", "token", "expires_at").
 		Where(where, args...).Find(&deleted).Error; err != nil {
 		return nil, 0, err
 	}
@@ -574,6 +589,24 @@ func revokeIn(tx *gorm.DB, where string, args ...interface{}) (deleted []models.
 		return nil, 0, err
 	}
 	return deleted, refreshTokens, nil
+}
+
+// lockUnrevoked locks the refresh tokens matching where that are not revoked.
+func lockUnrevoked(tx *gorm.DB, where string, args ...interface{}) error {
+	var ids []uint
+	return lockedByID(tx).Model(&models.RefreshToken{}).
+		Where(where, args...).Where("revoked_at IS NULL").Pluck("id", &ids).Error
+}
+
+// lockedByID has a query on tx lock the rows it returns, in the order of their
+// ids. An UPDATE or DELETE locks rows in the order it finds them, so on
+// Postgres two revocations of the same tokens could wait for each other. SQLite
+// has one writer at a time.
+func lockedByID(tx *gorm.DB) *gorm.DB {
+	if tx.Dialector.Name() == "postgres" {
+		tx = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return tx.Order("id")
 }
 
 // afterRevoke tells the edges about the live ones of the deleted access tokens

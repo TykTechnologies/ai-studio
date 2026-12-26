@@ -408,3 +408,38 @@ func TestClaudeCodeConcurrentSignIns_Postgres(t *testing.T) {
 		}
 	})
 }
+
+// Revocations that meet on several sign-ins of one user do not deadlock,
+// whatever order the rows are in after refreshes and refusals.
+func TestClaudeCodeConcurrentRevocations_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	s := newSignIns(t, db)
+	const n = 8
+	pgtest.WarmPool(t, db, n)
+	for range 15 {
+		user := s.user(t, time.Now().Format("150405.000000000")+"@example.com")
+		firsts := make([]*services.IssuedTokens, 4)
+		for i := range firsts {
+			firsts[i] = s.signIn(t, user, models.AgentTypeClaudeCode)
+		}
+		for i := range firsts { // rewrites the rows in another order
+			current := s.mark(t, firsts[len(firsts)-1-i])
+			_, err := s.refresh(t, current.RefreshToken)
+			require.NoError(t, err)
+		}
+		codes, rows := make([]string, n), make([]*models.AuthCode, n)
+		for i := range n {
+			codes[i], rows[i] = s.code(t, user, models.SignInClientID(models.AgentTypeClaudeCode), nil)
+		}
+		for _, err := range pgtest.Concurrently(n, func(i int) error {
+			if i%4 == 3 {
+				_, err := s.tokens.RevokeUser(user)
+				return err
+			}
+			_, err := s.tokens.RedeemAuthCode(codes[i], rows[i])
+			return err
+		}) {
+			require.NoError(t, err)
+		}
+	}
+}
