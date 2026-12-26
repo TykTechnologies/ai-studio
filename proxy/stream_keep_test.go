@@ -105,6 +105,9 @@ func TestKeptStream_Bound(t *testing.T) {
 	t.Parallel()
 	const limit = 1 << 20
 	for _, l := range longWires(t, 200) {
+		if l.vendor == models.BEDROCK {
+			continue // its streams are not kept this way
+		}
 		for _, read := range []int{7, 1024, 100_000} {
 			t.Run(fmt.Sprintf("%s/%d", l.name, read), func(t *testing.T) {
 				t.Parallel()
@@ -236,6 +239,23 @@ func heapInUse() uint64 {
 	return m.HeapAlloc
 }
 
+// settledHeap is heapInUse once it no longer falls: what a test before this one
+// still held must not be freed while the stream is measured.
+func settledHeap() uint64 {
+	last := heapInUse()
+	for same := 0; same < 3; {
+		time.Sleep(20 * time.Millisecond)
+		now := heapInUse()
+		if now+(256<<10) < last {
+			same = 0
+		} else {
+			same++
+		}
+		last = now
+	}
+	return last
+}
+
 // A stream far over the limit reaches the client byte for byte, is charged from
 // the vendor's usage, and the gateway holds no more memory than the limit
 // allows. Not parallel: it measures the heap.
@@ -259,7 +279,7 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 			if l.vendor == models.BEDROCK { // which keeps a stream only for the hooks
 				h.proxy.AddResponseHook(&streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)})
 			}
-			before = heapInUse()
+			before = settledHeap()
 			resp, err := l.streamTo(t, h, got)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
