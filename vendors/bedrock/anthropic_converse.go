@@ -330,6 +330,10 @@ func ConvertConverseStopReasonAnthropic(reason types.StopReason) string {
 		return "max_tokens"
 	case types.StopReasonStopSequence:
 		return "stop_sequence"
+	case types.StopReasonModelContextWindowExceeded:
+		return "model_context_window_exceeded"
+	case types.StopReasonContentFiltered, types.StopReasonGuardrailIntervened:
+		return "refusal"
 	default:
 		return "end_turn"
 	}

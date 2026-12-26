@@ -1439,6 +1439,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	if authAtRoundTrip(llm) {
 		transport = &sigV4Transport{base: upstreamTransport, sign: func(req *http.Request) error { return p.setVendorAuthHeader(req, llm) }}
 	}
+	var upstreamRead bodyReadError
 	httpProxy := &httputil.ReverseProxy{
 		Director:  proxyDirector,
 		Transport: transport,
@@ -1447,7 +1448,11 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		ModifyResponse: func(resp *http.Response) error {
 			chain.rewriteResponse(resp)
 			respStatus = resp.StatusCode
-			return setTokensUsedHeader(resp, string(llm.Vendor))
+			if err := setTokensUsedHeader(resp, string(llm.Vendor)); err != nil {
+				return err // answered and recorded through ErrorHandler
+			}
+			upstreamRead.watch(resp)
+			return nil
 		},
 		// No response arrived. The default handler wrote a bare 502 even on a
 		// timeout and left respStatus at 200, so metrics and the span
@@ -1460,7 +1465,9 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				respondWithError(w, respStatus, credMsg, err, false)
 				return
 			}
-			respStatus = loopbackAwareTransportStatus(req, err)
+			// r, not req: the markers of a loopback hop are stripped from
+			// what goes to the vendor.
+			respStatus = loopbackAwareTransportStatus(r, err)
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to make upstream request", err), err, false)
 		},
 	}
@@ -1476,7 +1483,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 	if needsBuffering {
 		bufferedCapture := newBufferedResponseCapture(w)
-		httpProxy.ServeHTTP(bufferedCapture, r)
+		if !p.serveUpstream(httpProxy, bufferedCapture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
+			abortStream(w, r)
+			return
+		}
 
 		// Execute REST-only response hooks (hooks modify the buffered response in-place)
 		if p.responseHookManager != nil && p.hasResponseHooks() {
@@ -1528,7 +1538,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		})
 	} else {
 		capture := newResponseCapture(w)
-		httpProxy.ServeHTTP(capture, r)
+		if !p.serveUpstream(httpProxy, capture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
+			abortStream(w, r)
+			return
+		}
 		p.goAnalyzeFor(r, func() {
 			p.analyzeResponse(llm, app, capture.statusCode, capture.CapturedBody(), reqBody, r)
 		})
