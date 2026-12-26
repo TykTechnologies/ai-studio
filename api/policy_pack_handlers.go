@@ -48,7 +48,8 @@ type PolicyDocumentInput struct {
 }
 
 // PolicyConfirmation names the agent types for which the admin accepts that
-// they do not enforce all that the policy locks, or let the user loosen it.
+// they do not enforce all that the policy locks, let the user loosen it, or may
+// not work with the policy.
 // Without one that is needed, the answer is a 409 with a
 // PolicyConfirmationResponse.
 type PolicyConfirmation struct {
@@ -56,7 +57,7 @@ type PolicyConfirmation struct {
 }
 
 // PolicyConfirmationResponse says which agent types have to be confirmed, and
-// what they do not enforce.
+// what they do not enforce or when they may not work.
 type PolicyConfirmationResponse struct {
 	ErrorResponse
 	NeedsConfirmation []services.AgentPolicyReport `json:"needs_confirmation"`
@@ -456,7 +457,7 @@ func (a *API) getPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Download a version of a policy pack for managed machines
-// @Description A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).
+// @Description A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).
 // @Tags policy-packs
 // @Accept json
 // @Produce application/zip
@@ -508,7 +509,7 @@ func (a *API) downloadPolicyMDMPack(c *gin.Context) {
 }
 
 // @Summary Publish a version of a policy pack
-// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).
+// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -536,7 +537,7 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Roll back a policy pack
-// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
+// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -580,7 +581,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack
-// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
+// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json

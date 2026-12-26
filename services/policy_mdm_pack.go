@@ -50,6 +50,12 @@ func (s *PolicyPackService) MDMPack(packs mdmpack.Service, id string, in PolicyM
 	if agent.Refused != "" {
 		return nil, policyPackInvalid("%s gets no settings from this policy: %s", in.AgentType, agent.Refused)
 	}
+	// What only concerns another platform is not about these machines.
+	elsewhere := func(w emit.Warning) bool { return w.Platform != "" && w.Platform != string(in.Platform) }
+	agent.Warnings = slices.DeleteFunc(agent.Warnings, elsewhere)
+	agent.NotEnforced = slices.DeleteFunc(agent.NotEnforced, elsewhere)
+	agent.MayFail = slices.DeleteFunc(agent.MayFail, elsewhere)
+	agent.NeedsConfirmation = agent.needsConfirmation()
 	if agent.NeedsConfirmation && !slices.Contains(in.Confirmed, in.AgentType) {
 		return nil, &PolicyConfirmationError{Reports: []AgentPolicyReport{agent.AgentPolicyReport}}
 	}

@@ -28133,7 +28133,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -28687,7 +28687,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -28804,7 +28804,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -28926,7 +28926,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
+                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -32786,7 +32786,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -56050,6 +56050,10 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "platform": {
+                    "description": "Platform is the only one concerned, such as \"windows\", empty for all.",
+                    "type": "string"
+                },
                 "versions": {
                     "description": "Versions are the ones concerned, zero for all that were asked for.",
                     "allOf": [
@@ -56072,6 +56076,7 @@ const docTemplate = `{
                 "not_written",
                 "not_enforced",
                 "requires",
+                "may_fail",
                 "recommended"
             ],
             "x-enum-varnames": [
@@ -56084,6 +56089,7 @@ const docTemplate = `{
                 "WarnNotWritten",
                 "WarnNotEnforced",
                 "WarnRequires",
+                "WarnMayFail",
                 "WarnRecommended"
             ]
         },
@@ -60873,8 +60879,15 @@ const docTemplate = `{
                         "$ref": "#/definitions/emit.File"
                     }
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -60906,8 +60919,15 @@ const docTemplate = `{
                 "delivery": {
                     "$ref": "#/definitions/emit.Delivery"
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
