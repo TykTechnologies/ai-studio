@@ -37,7 +37,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Subject claim | The claim holding the person's stable ID. Default `sub`. With the Entra adapter, a token without an `act` claim uses `oid` instead. |
 | Permissions claim | Used to match template mappings during auto-provisioning. Default `permissions`. A JSON array or a space-separated string. |
 | Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
-| Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. See [Who a token names](#who-a-token-names). |
+| Subject mode | For the generic adapter only: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. See [Who a token names](#who-a-token-names). |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
 | Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
 | Additional claims | Claims that must be present with exactly this value. |
@@ -149,7 +149,7 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Subject mode | **Automatic** (the default). It recognizes the tokens of service accounts; see below. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`. They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's.
+**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`. They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise).
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
@@ -177,7 +177,7 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 | Delegated (`scp`) through an ordinary client | The user |
 | Anything else | The client. It never becomes a person. |
 
-> **Service clients of another provider.** Look at a token of such a client. If its `sub` is not the client ID, **Automatic** takes it for a person: a client bound to an [agent](./agent-identity.md#agents) is then refused with 403 `subject_not_provisioned`. Choose **Never a person** if the issuer gives tokens to service clients only. If it also signs people in, have the provider put the client ID in `sub` of the service client's tokens.
+> **Service clients of another provider.** Look at a token of such a client. If its `sub` is not the client ID, **Automatic** takes it for a person: a client bound to an [agent](./agent-identity.md#agents) is then refused with 403 `subject_not_provisioned`, and the calls of a client bound to any other App count as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise). Choose **Never a person** if the issuer gives tokens to service clients only. If it also signs people in, have the provider put the client ID in `sub` of the service client's tokens.
 
 ## Tokens that name a person
 
