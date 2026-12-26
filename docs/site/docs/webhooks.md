@@ -111,6 +111,17 @@ status, if any, as the actor. Its object is the event's whole payload; see
 [Spend anomaly events](./spend-anomaly-events.md#webhooks) for the fields.
 Only AI Studio raises `cost.anomaly.*`.
 
+A budget alert (`budget.team.*` or `budget.project.*`) arrives with object type
+`group` for a team or `project`, the topic's last part (`threshold`,
+`member_threshold` or `over_allocated`) as its action, and the team's or
+project's id as its object id. The actor is set only for
+`budget.project.over_allocated`: the user who made the change. Its object is
+the event's whole payload, with the names, the `threshold` in percent, what was
+`spent`, and the `budget` or, for a member, the `allocation`.
+
+`budget.sync`, which AI Studio sends to its Microgateways, is internal. No
+webhook gets it, not even one for `*` or `budget.*`.
+
 `link` is the Compliance page's path that opens the event
 (`/admin/compliance?event=<id>`); `url` is the same link in full, built from
 `SITE_URL`, and is left out when `SITE_URL` is not set. The Slack preset adds
@@ -136,17 +147,22 @@ Choose a preset or write a template:
     compliance event. It never includes the flagged text or the request's
     content, not even the masked excerpts an alert can carry. It links to
     the event in AI Studio, where reading it needs permission.
+  - For a budget alert: the project or team, the member and their App if it is
+    about an allocation, the threshold, what was spent of which amount, and the
+    period. When `SITE_URL` is set, it links to the project or team.
   - For a change to an object: the user who made it, the change, and the
     object. When `SITE_URL` is set, it links to the object's page (except
     for a deleted object).
-- **minimal** – identifiers only.
+- **minimal** – identifiers only. For a budget alert it also has `budget`: whose
+  budget it is, the threshold, and what was spent of which limit.
 - **custom** – a Go `text/template` that must render to JSON. Use
   **Preview** in the editor to render it against a sample event.
 
 **Preview** renders a sample event for one of the target's own topics: the
 first one, or the one you pick under **Preview topic** when the target has
 several. A guardrail topic gets a sample guardrail alert or outcome,
-shaped like a real one and with its **Open in AI Studio** link. A wildcard
+shaped like a real one and with its **Open in AI Studio** link. A budget topic
+gets a sample budget alert. A wildcard
 gets a sample of a matching topic.
 
 Example custom template:

@@ -121,12 +121,13 @@ LLM upstreams:
 
 Templates are Go `text/template` documents that must render to valid JSON.
 Presets: `standard` (full envelope), `slack` (incoming-webhook message),
-`minimal` (identifiers). `custom` takes a body (≤ 64 KB) that is compiled and
+`minimal` (identifiers, and `.Budget` for a budget alert). `custom` takes a body (≤ 64 KB) that is compiled and
 rendered against a sample event on save; rendering is capped at 2 s and 1 MB.
 
 Template data: `.Event{ID,Topic,Origin,ReceivedAt}`, `.ObjectType`,
 `.Action`, `.ObjectID`, `.ActorUserID`, `.Timestamp`, `.Object` (redacted
-map), `.Payload` (redacted map), `.Target{ID,Name}`,
+map), `.Payload` (redacted map), `.Budget` (whose budget, threshold, spent and
+limit of a `budget.team.*` or `budget.project.*` event, else nil), `.Target{ID,Name}`,
 `.Delivery{ID,Attempt}`, `.Studio{Edition,Version}`, `.StudioLink`, and
 `.Summary{Title,Who,What,Where,Link}` (`summary.go`). Summary is who, what and
 where in words, and the `slack` preset is built from it:
