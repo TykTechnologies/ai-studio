@@ -20,10 +20,6 @@ func isDryRun(c *gin.Context) bool {
 	return v
 }
 
-// acceptUpstreamAudienceAdminOnly is the 403 for anyone else who accepts the
-// upstream's audience, in a registration or a push, with or without dry_run.
-const acceptUpstreamAudienceAdminOnly = "Only an administrator may set accept_upstream_audience (the server also accepts tokens issued for the upstream)"
-
 // registerMCPServer godoc
 // @Summary Create an MCP proxy on the Tyk Dashboard (full-mode connections)
 // @Description With ?dry_run=1 the Dashboard validates the rendered definition and a masked preview is returned; otherwise the proxy is created and catalogued.
@@ -71,8 +67,7 @@ func (a *API) registerMCPServer(c *gin.Context) {
 		!requireInternalHostAdmin(c, "Only an administrator may set jwt_policy_id (the access policy for OAuth 2.1 tokens)") {
 		return
 	}
-	if ui := in.UpstreamIdentity; ui != nil && ui.TokenExchange != nil && ui.TokenExchange.AcceptUpstreamAudience &&
-		!requireInternalHostAdmin(c, acceptUpstreamAudienceAdminOnly) {
+	if !mayAcceptUpstreamAudiences(c, in.AcceptedUpstreamAudiences) {
 		return
 	}
 	// The wizard's discovery list is capped where it is listed (1,000
@@ -96,6 +91,15 @@ func (a *API) registerMCPServer(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"server": srv, "warnings": preview.Warnings, "endpoint_url": preview.EndpointURL})
+}
+
+// mayAcceptUpstreamAudiences refuses names of upstream audiences from anybody
+// but an administrator, in a dry run as well: they let clients in with tokens
+// that were issued for the upstream. Without names, a dry run tells anybody
+// who may register or push what has to be accepted.
+func mayAcceptUpstreamAudiences(c *gin.Context, names []string) bool {
+	return len(names) == 0 ||
+		requireInternalHostAdmin(c, "Only an administrator may set accepted_upstream_audiences (the server also accepts tokens issued for the upstream)")
 }
 
 // discoverMCPServerTools godoc
@@ -160,7 +164,7 @@ func (a *API) pushMCPServer(c *gin.Context) {
 		webhookBadRequest(c, "definition is required")
 		return
 	}
-	if in.AcceptUpstreamAudience && !requireInternalHostAdmin(c, acceptUpstreamAudienceAdminOnly) {
+	if !mayAcceptUpstreamAudiences(c, in.AcceptedUpstreamAudiences) {
 		return
 	}
 	dryRun := isDryRun(c)
