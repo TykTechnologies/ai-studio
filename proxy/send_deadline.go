@@ -1,0 +1,92 @@
+package proxy
+
+import (
+	"net/http"
+	"strings"
+	"time"
+)
+
+// limitSending replaces the server's write deadline on the LLM routes. That
+// one runs from the start of the request, so it cut off a stream, or a call
+// that waits long for its vendor, however well both sides kept up. The wait
+// for the vendor has limits of its own (LLMTimeout, streamLimits); here a
+// deadline runs only while bytes go to the client. The client has the write
+// timeout to take what is sent up to the next flush: a stream can last longer
+// in all, an answer sent without a flush can't.
+//
+// It is part of Handler, so it also holds on a host's server that has no write
+// timeout. The other routes keep that server's deadline, and so does a writer
+// that can't set one.
+func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLLMPath(r.URL.Path, unifiedPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rc := http.NewResponseController(w)
+		if rc.SetWriteDeadline(time.Time{}) != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		limit := p.config.serverWriteTimeout()
+		s := &sendLimiter{ResponseWriter: w, rc: rc, limit: limit, left: limit}
+		next.ServeHTTP(s, r)
+		if !s.taken {
+			// The server sends what it still buffers once the handler is done.
+			_ = rc.SetWriteDeadline(time.Now().Add(s.left))
+		}
+	})
+}
+
+func isLLMPath(path, unifiedPrefix string) bool {
+	return strings.HasPrefix(path, "/llm/") || strings.HasPrefix(path, "/ai/") || strings.HasPrefix(path, "/anthropic/") ||
+		unifiedPrefix != "" && strings.HasPrefix(path, unifiedPrefix)
+}
+
+type sendLimiter struct {
+	http.ResponseWriter
+	rc    *http.ResponseController
+	limit time.Duration
+	left  time.Duration // of limit, up to the next flush
+	taken bool          // the handler sets its own deadlines (abortStream)
+}
+
+func (s *sendLimiter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *sendLimiter) SetWriteDeadline(t time.Time) error {
+	s.taken = true
+	return s.rc.SetWriteDeadline(t)
+}
+
+func (s *sendLimiter) send(what func() error) error {
+	if s.taken {
+		return what()
+	}
+	start := time.Now()
+	_ = s.rc.SetWriteDeadline(start.Add(s.left))
+	err := what()
+	s.left -= time.Since(start)
+	if err == nil {
+		// HTTP/2 resets the stream at the deadline, also between two writes.
+		_ = s.rc.SetWriteDeadline(time.Time{})
+	}
+	return err
+}
+
+func (s *sendLimiter) Write(b []byte) (n int, err error) {
+	err = s.send(func() (err error) {
+		n, err = s.ResponseWriter.Write(b)
+		return err
+	})
+	return n, err
+}
+
+func (s *sendLimiter) Flush() { _ = s.FlushError() }
+
+func (s *sendLimiter) FlushError() error {
+	err := s.send(s.rc.Flush)
+	if err == nil {
+		s.left = s.limit
+	}
+	return err
+}

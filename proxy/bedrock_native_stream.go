@@ -454,39 +454,46 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if lost {
 		tellOuterHop(r, end)
 	}
-	if usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0 {
-		// No usage arrived: the tokens are estimated from the request and
-		// the text streamed so far (stream_usage.go).
-		reason := noUsage
+	noUsageArrived := usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0
+	reason := noUsage
+	if noUsageArrived {
 		switch {
 		case isErr:
 			reason = end.cutReason()
 		case clientGone: // end is streamCompleted if it left after messageStop
 			reason = cutClientGone
 		}
-		usage.prompt = estimateTokens(requestText(reqBody))
-		usage.response = estimateTokens(textBuffer.String())
-		if usage.prompt > 0 || usage.response > 0 {
-			r = withoutLedger(r)
+		r = withoutLedger(r)
+	}
+	answer := textBuffer.String()
+	responseText, status := answer, http.StatusOK
+	if isErr {
+		status = end.logStatus() // as sc.complete has it below
+	}
+	if leftBlocked != "" {
+		responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
+	}
+	if capture != nil {
+		bt.setExtracts(capture.Finish().Extracts)
+	}
+	bt.handOff()
+	p.goAnalyze(func() {
+		if noUsageArrived {
+			// The tokens are estimated from the request and the text streamed
+			// so far (stream_usage.go). That takes seconds for a long answer,
+			// and the client's connection must not wait for it.
+			usage.prompt = estimateTokens(requestText(reqBody))
+			usage.response = estimateTokens(answer)
+			if usage.prompt == 0 && usage.response == 0 {
+				if bt != nil {
+					bt.release()
+				}
+				return
+			}
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(reason))
 		}
-	}
-	if usage.prompt > 0 || usage.response > 0 || usage.cacheWrite > 0 || usage.cacheRead > 0 {
-		responseText, status := textBuffer.String(), http.StatusOK
-		if isErr {
-			status = end.logStatus() // as sc.complete has it below
-		}
-		if leftBlocked != "" {
-			responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
-		}
-		if capture != nil {
-			bt.setExtracts(capture.Finish().Extracts)
-		}
-		bt.handOff()
-		go func() {
-			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, status, usage, r, startTime, bt)
-		}()
-	}
+		recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, status, usage, r, startTime, bt)
+	})
 	if isErr {
 		// The upstream broke off mid-stream: the client has a truncated
 		// stream, which no cache may store.
