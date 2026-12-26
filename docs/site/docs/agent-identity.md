@@ -293,7 +293,7 @@ Proxy logs and chat records store the identity of each request to a gateway. Too
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
 - `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
 - `agent_type_version` is the version the client reports, when it reports one.
-- `managed_policy_id`, `managed_policy_version`, `managed_policy_verification` and `managed_policy_checksum` are the [policy](./coding-agent-policies.md) a coding agent was set up with. Only the verification `verified` can be trusted. The checksum is missing for a call that got no answer.
+- `managed_policy_id`, `managed_policy_version`, `managed_policy_verification` and `managed_policy_checksum` are the [policy](./coding-agent-policies.md) a coding agent was set up with. Only the verification `verified` can be trusted. The checksum is missing for a call without recorded usage.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
