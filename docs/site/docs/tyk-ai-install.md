@@ -231,7 +231,7 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 - **On macOS**, the system asks for the keychain's password. When a tool asks `tyk-ai` for a token, `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
 - **On Linux**, `tyk-ai` says `the keyring is locked`. Unlock the keyring by signing in on the desktop of that machine.
 
-**If the keychain cannot keep a new sign-in, `tyk-ai login` and `tyk-ai setup` stop**, whatever the reason. They give the reason and print the same command with `--in-file`. A keychain that does not work at all is reported before you approve anything. Whether it is locked is sometimes only found out after the approval: `tyk-ai` then ends the new sign-in in AI Studio. If the keychain does not answer, that takes about a minute. Besides a keychain that you cannot unlock, you need `--in-file` in these cases:
+**If the keychain cannot keep a new sign-in, `tyk-ai login` and `tyk-ai setup` stop**, whatever the reason. They give the reason and print the same command with `--in-file`. A keychain that does not work at all is reported before you approve anything. Whether it is locked is sometimes only found out after the approval: `tyk-ai` then ends the new sign-in in AI Studio. If the keychain does not answer, `tyk-ai` waits about a minute for it. Besides a keychain that you cannot unlock, you need `--in-file` in these cases:
 
 - on Windows, an SSH session that you opened with a key
 - on Linux, a server that has `secret-tool` but no keyring service running

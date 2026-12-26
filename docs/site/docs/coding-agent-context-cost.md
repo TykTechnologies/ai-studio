@@ -83,7 +83,7 @@ A tool result is paid for more than once. The agent sends it to the model, and t
 The **Screening hits** tab lists what [filters](./filters.md) and [guardrails](./guardrails.md) flagged in the session, latest first. **View event** opens the [compliance event](./compliance-events.md).
 
 - **One finding is one hit.** The agent sends its whole context every time, so a guardrail flags the same result again in each later request. **Requests** says in how many.
-- **For a tool result, the hit names the tool** and when the result was sent. If the call that sent the result is known, the tool is a link to what the context of that call was made of. The **Tool calls** tab shows the result as flagged.
+- **For a tool result, the hit names the tool** and when the result was first sent. If the call that first sent it is known, the tool is a link to what the context of that call was made of. The **Tool calls** tab shows the result as flagged.
 - **A message and a tool result are two hits,** even if one compliance event is about both.
 - **Blocked requests are included,** although the model never got them.
 - **Script filters:** an event is listed only if the script copies `input.context.request_id` to the event's metadata, as `request_id`. Guardrails always do.
