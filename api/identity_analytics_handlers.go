@@ -39,6 +39,10 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 		analyticsBadRequest(c, err.Error())
 		return
 	}
+	if !startDate.Before(endDate) {
+		analyticsBadRequest(c, "end_date must not be before start_date")
+		return
+	}
 	groupBy := c.Query("group_by")
 	if !analytics.ValidIdentityGroup(groupBy) {
 		analyticsBadRequest(c, "group_by must be agent_id, user_id, agent_type_id or catalog_agent_type")
