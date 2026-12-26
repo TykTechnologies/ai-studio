@@ -139,7 +139,7 @@ A call from a version you don't accept is marked **Version too old** or **Versio
 
 You can filter by agent type, agent type source and session ID. Two more filters keep only marked calls, also those without a session: **Only agent versions too old or blocked**, and **Only agent types unexpected or missing**. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id`, `agent_version_flagged=true` and `agent_type_mismatch=true`.
 
-**Not every call has the mark and the checksum.** Both come with the usage that is recorded for a call. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they have both. These calls have neither, and the filter doesn't find them:
+**Not every call has the marks and the checksum.** They come with the usage that is recorded for a call. This goes for the version marks and for **Not expected by the project** and **No agent type**. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they can have them too. These calls have no marks and no checksum, and the two filters don't find them:
 
 - Requests that only count tokens, with Anthropic and OpenAI.
 - Refused or failed calls to OpenAI's Responses API, which Codex uses.
