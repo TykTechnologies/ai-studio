@@ -62,16 +62,17 @@ An empty value means that the record doesn't say.
 
 ### Refused gateway requests
 
-Requests to the gateway are not part of the audit trail, with two exceptions: the [on-behalf-of hints](#on-behalf-of-hints) below, and these refusals under your [identity requirements](./agent-identity.md#identity-requirements-enterprise):
+Requests to the gateway are not part of the audit trail, with two exceptions: the [on-behalf-of hints](#on-behalf-of-hints) below, and these refusals:
 
 | Action | When | Error code |
 |---|---|---|
-| **Identity assurance denied** | The request's assurance level is below the minimum of the LLM, the data source or the agent. | `insufficient_identity_assurance` |
+| **Identity assurance denied** | The request's assurance level is below the minimum of the LLM, the data source or the agent. See [identity requirements](./agent-identity.md#identity-requirements-enterprise). | `insufficient_identity_assurance` |
 | **Delegation depth denied** | There are more agents in the chain than the LLM or data source allows. | `delegation_depth_exceeded` |
+| **Agent token refused** | The token's client is bound as a Microsoft Entra agent, and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id). | `invalid_token` |
 
 Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
 
-Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
+Such a record has method `SYSTEM`, the status the caller got (`401` for a refused token, else `403`), and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
 
 | Field | Description |
 |---|---|
