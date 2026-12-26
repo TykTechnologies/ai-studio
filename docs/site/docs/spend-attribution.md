@@ -116,7 +116,7 @@ Each budget counts its own spend:
 - An LLM's spend counts against the LLM's budget.
 - A project's spend is the sum of all records carrying that project, from every member App, pinned App, deleted App and chat session.
 
-Paying from one budget does not draw down another. A member allocation is a cap on that member's App within the project, not a share taken out of the ceiling in advance. For a project with a ceiling, the `budget.project.over_allocated` event is published each time a change takes the allocations from within the ceiling to more than it.
+Paying from one budget does not draw down another. A member allocation is a cap on that member's App within the project, not a share taken out of the ceiling in advance. Team budgets are different: with them on, the allocations of a team's Apps, member Apps included, must fit into the team's budget (see [Budgets and allocations](./projects-admin.md#budgets-and-allocations)). For a project with a ceiling, the `budget.project.over_allocated` event is published each time a change takes the allocations from within the ceiling to more than it.
 
 ### When a change takes effect
 
