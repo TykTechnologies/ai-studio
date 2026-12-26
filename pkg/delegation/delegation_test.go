@@ -41,6 +41,30 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// An MCP server is not served by the gateway: it keeps its result for a user
+// no edge resolves, but an agent that is not served does not reach it either.
+func TestRefuse(t *testing.T) {
+	granted := []Resource{{Kind: KindLLM, ID: 1}, {Kind: KindMCPServer, ID: 2}, {Kind: KindMCPServer, ID: 3}}
+	e := (&Entitlements{LLMs: []uint{1}, MCPServers: []uint{2}}).Normalize()
+	llm, mcp, other := granted[0], granted[1], granted[2]
+	for reason, want := range map[string][]Permission{
+		ReasonNotProvisioned: {
+			{Resource: llm, Entitled: true, Reason: ReasonNotProvisioned},
+			{Resource: mcp, Entitled: true, Effective: true},
+			{Resource: other, Reason: ReasonNotEntitled},
+		},
+		ReasonAgentSuspended: {
+			{Resource: llm, Entitled: true, Reason: ReasonAgentSuspended},
+			{Resource: mcp, Entitled: true, Reason: ReasonAgentSuspended},
+			{Resource: other, Reason: ReasonAgentSuspended},
+		},
+	} {
+		got := Preview(granted, e)
+		Refuse(got, reason)
+		assert.Equal(t, want, got, reason)
+	}
+}
+
 // Decoded entitlements are normalized, so the lookups find what an
 // unsorted encoding lists.
 func TestEntitlementsDecodeNormalized(t *testing.T) {

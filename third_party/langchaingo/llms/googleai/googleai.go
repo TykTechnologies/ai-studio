@@ -318,6 +318,9 @@ func generateFromSingleMessage(
 		}
 		return convertCandidates(resp.Candidates, resp.UsageMetadata)
 	}
+	// Tyk: cancelling frees the connection when the stream is not read to its end.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	iter := model.GenerateContentStream(ctx, convertedParts...)
 	return convertAndStreamFromIterator(ctx, iter, opts)
 }
@@ -361,6 +364,9 @@ func generateFromMessages(
 		}
 		return convertCandidates(resp.Candidates, resp.UsageMetadata)
 	}
+	// Tyk: cancelling frees the connection when the stream is not read to its end.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	iter := session.SendMessageStream(ctx, reqContent.Parts...)
 	return convertAndStreamFromIterator(ctx, iter, opts)
 }
@@ -391,34 +397,52 @@ DoStream:
 			break DoStream
 		}
 		if err != nil {
-			return nil, fmt.Errorf("error in stream mode: %w", err)
+			return nil, StreamError(ctx, err) // Tyk: matches the context errors
 		}
 		if u := resp.UsageMetadata; u != nil && (u.PromptTokenCount > 0 || u.CandidatesTokenCount > 0 || u.TotalTokenCount > 0) {
 			usage = u
 		}
 
 		if len(resp.Candidates) != 1 {
+			if len(resp.Candidates) == 0 {
+				readToEnd(iter) // Tyk: an error object, such as a gateway's block
+			}
 			return nil, fmt.Errorf("expect single candidate in stream mode; got %v", len(resp.Candidates))
 		}
 		respCandidate := resp.Candidates[0]
 
+		// Tyk: remember the finish reason, also when its chunk has no content
+		// or a later chunk has none. A chunk with neither does not end the
+		// stream; upstream returned success for it.
+		if respCandidate.FinishReason != genai.FinishReasonUnspecified {
+			candidate.FinishReason = respCandidate.FinishReason
+		}
 		if respCandidate.Content == nil {
-			break DoStream
+			if candidate.FinishReason != genai.FinishReasonUnspecified {
+				readToEnd(iter)
+				break DoStream
+			}
+			continue
 		}
 		candidate.Content.Parts = append(candidate.Content.Parts, respCandidate.Content.Parts...)
 		candidate.Content.Role = respCandidate.Content.Role
-		candidate.FinishReason = respCandidate.FinishReason
 		candidate.SafetyRatings = respCandidate.SafetyRatings
 		candidate.CitationMetadata = respCandidate.CitationMetadata
 		candidate.TokenCount += respCandidate.TokenCount
 
 		for _, part := range respCandidate.Content.Parts {
 			if text, ok := part.(genai.Text); ok {
-				if opts.StreamingFunc(ctx, []byte(text)) != nil {
-					break DoStream
+				// Tyk: upstream dropped the error and returned success.
+				if err := opts.StreamingFunc(ctx, []byte(text)); err != nil {
+					return nil, fmt.Errorf("streaming func returned an error: %w", err)
 				}
 			}
 		}
+	}
+	// Tyk: the REST stream reports a clean close in the middle of the answer
+	// as a normal end; only the finish reason tells the two apart.
+	if candidate.FinishReason == genai.FinishReasonUnspecified {
+		return nil, StreamError(ctx, nil)
 	}
 	if usage == nil { // Tyk: no chunk carried counts; keep the SDK's view
 		if mresp := iter.MergedResponse(); mresp != nil {
@@ -426,6 +450,17 @@ DoStream:
 		}
 	}
 	return convertCandidates([]*genai.Candidate{candidate}, usage)
+}
+
+// readToEnd reads what the vendor still sends after the answer has ended, so
+// that the HTTP trailers arrive (the gateway's inner hop reports a block in
+// one) before the caller cancels the request. Tyk: not in upstream.
+func readToEnd(iter *genai.GenerateContentResponseIterator) {
+	for {
+		if _, err := iter.Next(); err != nil {
+			return
+		}
+	}
 }
 
 // convertSchemaRecursive recursively converts a schema map to a genai.Schema

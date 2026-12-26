@@ -47,7 +47,7 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 
 	if clientOptions.ThoughtSignatures {
 		// Tyk: carry Gemini 3 thought signatures (WithThoughtSignatures).
-		o, err := SignatureHTTPClientOption(ctx, clientOptions.ClientOptions)
+		o, err := SignatureHTTPClientOption(ctx, clientOptions.ClientOptions, nil)
 		if err != nil {
 			return gi, err
 		}

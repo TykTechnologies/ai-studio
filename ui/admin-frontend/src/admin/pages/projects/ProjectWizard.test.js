@@ -130,6 +130,19 @@ describe('ProjectWizard', () => {
     expect(await screen.findByTestId('wizard-step-budget')).toBeInTheDocument();
     expect(setProjectAssets).toHaveBeenCalledWith('9', []);
 
+    // The ceiling's help follows the setting next to it.
+    const choose = (box, option) => {
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: box }));
+      fireEvent.click(screen.getByRole('option', { name: option }));
+    };
+    choose(/^Project budget/, 'Fixed amount');
+    expect(screen.getByTestId('project-ceiling-help')).toHaveTextContent('no requests are refused');
+    choose('At the ceiling', 'Block requests');
+    expect(screen.getByTestId('project-ceiling-help')).toHaveTextContent('requests are refused');
+    expect(screen.getByTestId('project-ceiling-help')).not.toHaveTextContent('no requests');
+    choose('At the ceiling', 'Alert only');
+    choose(/^Project budget/, 'No ceiling');
+
     fireEvent.click(screen.getByTestId('wizard-save-budget'));
     expect(await screen.findByTestId('wizard-step-invite')).toBeInTheDocument();
     expect(updateProject).toHaveBeenLastCalledWith('9', {

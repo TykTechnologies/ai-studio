@@ -47,9 +47,9 @@ func (f *setupFixture) assign(t *testing.T, policy string) {
 		_, err := f.packs.Create("p", "P", "")
 		require.NoError(t, err)
 	}
-	_, err := f.packs.Publish("p", []byte(policy), 1)
+	_, err := f.packs.Publish("p", []byte(policy), 1, policyAgentTypes...)
 	require.NoError(t, err)
-	_, err = f.packs.Assign("", &f.project.ID, "p")
+	_, err = f.packs.Assign("", &f.project.ID, "p", policyAgentTypes...)
 	require.NoError(t, err)
 }
 
@@ -154,9 +154,9 @@ func TestAgentSetupForApp(t *testing.T) {
 	_, err := f.packs.Create("all", "All", "")
 	require.NoError(t, err)
 	assign := func(policy string) {
-		_, err := f.packs.Publish("all", []byte(policy), 1)
+		_, err := f.packs.Publish("all", []byte(policy), 1, policyAgentTypes...)
 		require.NoError(t, err)
-		_, err = f.packs.Assign(models.AgentTypeClaudeCode, nil, "all")
+		_, err = f.packs.Assign(models.AgentTypeClaudeCode, nil, "all", policyAgentTypes...)
 		require.NoError(t, err)
 	}
 	assign(`{"schema_version":1,"headers":{"project":true,"agent_type":true}}`)

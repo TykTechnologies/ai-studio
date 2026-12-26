@@ -98,6 +98,22 @@ const ServerValue = ({ server, kinds, onChange }) => {
   );
 };
 
+const Select = ({ field, value, onChange }) => {
+  const { isEnterprise } = useEdition();
+  const options = field.options.map(([id, name]) =>
+    !isEnterprise && field.enterprise?.includes(id) ? [id, `${name} (Enterprise)`, true] : [id, name],
+  );
+  return (
+    <Choice
+      label={field.label}
+      options={value === undefined ? [["", ""], ...options] : options}
+      value={value ?? ""}
+      onChange={onChange}
+      fullWidth
+    />
+  );
+};
+
 const INPUTS = {
   text: ({ field, value = "", onChange }) => (
     <TextField
@@ -109,15 +125,7 @@ const INPUTS = {
       onChange={(e) => onChange(e.target.value || undefined)}
     />
   ),
-  select: ({ field, value, onChange }) => (
-    <Choice
-      label={field.label}
-      options={value === undefined ? [["", ""], ...field.options] : field.options}
-      value={value ?? ""}
-      onChange={onChange}
-      fullWidth
-    />
-  ),
+  select: Select,
   switch: ({ field, value = false, onChange }) => (
     <FormControlLabel
       control={<Switch checked={value} onChange={(e) => onChange(e.target.checked)} />}
@@ -235,6 +243,7 @@ const Field = ({ field, section, onChange }) => {
 const PolicySection = ({ def, section, onChange }) => {
   const { isEnterprise } = useEdition();
   const removed = useRef(null);
+  const start = (!isEnterprise && def.communityStart) || def.start;
   if (!sectionFits(section)) {
     return (
       <Section title={def.title}>
@@ -248,7 +257,7 @@ const PolicySection = ({ def, section, onChange }) => {
       removed.current = section;
       onChange(undefined);
     } else {
-      onChange({ ...(section ?? removed.current ?? def.start), enforcement: next });
+      onChange({ ...(section ?? removed.current ?? start), enforcement: next });
     }
   };
   const unknown = unknownKeys(section, [["enforcement"], ...def.fields.map((f) => f.path)]);
