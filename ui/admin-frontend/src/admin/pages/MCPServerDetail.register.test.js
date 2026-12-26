@@ -63,11 +63,11 @@ const renderDetail = () =>
     ],
   });
 
-const mockGets = (srv = server, mode = "full") => {
+const mockGets = (srv = server, mode = "full", kind = "dashboard") => {
   apiClient.get.mockImplementation((path) => {
     if (path === "/mcp-servers/7") return Promise.resolve({ data: srv });
     if (path === "/tyk-connections/1/policies") return Promise.resolve({ data: [] });
-    if (path === "/tyk-connections/1") return Promise.resolve({ data: { id: 1, name: "Prod", status: "active", effective_mode: mode } });
+    if (path === "/tyk-connections/1") return Promise.resolve({ data: { id: 1, name: "Prod", status: "active", effective_mode: mode, kind } });
     if (path === "/tool-catalogues") return Promise.resolve({ data: catalogues });
     return Promise.reject(new Error("unexpected " + path));
   });
@@ -102,6 +102,69 @@ describe("MCPServerDetail registration controls", () => {
     fireEvent.click(screen.getByTestId("push-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/mcp-servers/7/push", { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false }));
     expect(await screen.findByText("Pushed to the Dashboard")).toBeInTheDocument();
+  });
+
+  it("sends the accepted upstream audience only with token exchange and when confirmed", async () => {
+    mockGets({ ...server, auth_mode: "oauth21" });
+    apiClient.post.mockRejectedValueOnce({ response: { data: { errors: [{ detail: "accept it first" }] } } });
+    apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [] } });
+    renderDetail();
+    const editor = await screen.findByTestId("definition-editor");
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+    const exchanging = (audience, enabled = true) => ({
+      ...definition,
+      info: { ...definition.info, description: 'about "tokenExchange"' },
+      "x-tyk-api-gateway": {
+        ...definition["x-tyk-api-gateway"],
+        server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled, providers: [{ defaultTarget: { audience } }] } } } } },
+      },
+    });
+    fireEvent.change(editor, { target: { value: JSON.stringify(exchanging("api://a", false)) } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+    const edited = exchanging("api://a");
+    fireEvent.change(editor, { target: { value: JSON.stringify(edited) } });
+    expect(screen.getByTestId("accept-audience-box")).toHaveTextContent("tokens issued for api://a");
+    const body = { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false };
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", body));
+    expect(await screen.findByTestId("definition-error")).toHaveTextContent("accept it first");
+    await waitFor(() => expect(screen.getByTestId("validate-definition")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("accept-upstream-audience"));
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", { ...body, accept_upstream_audience: true }));
+    expect(screen.queryByTestId("definition-error")).not.toBeInTheDocument();
+    // Without an audience there is nothing to accept.
+    fireEvent.change(editor, { target: { value: JSON.stringify(exchanging(undefined)) } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+    // Another audience needs a new confirmation.
+    fireEvent.change(editor, { target: { value: JSON.stringify(exchanging("api://b")) } });
+    expect(screen.getByTestId("accept-upstream-audience")).not.toBeChecked();
+    fireEvent.change(editor, { target: { value: "{" } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+  });
+
+  // The server page and the editor go by the same condition: who is told to
+  // accept the audience with a push has the checkbox for it.
+  it.each([
+    ["a server of AI Studio", {}, "full", "dashboard", true, true],
+    ["a submitted server", { origin: "submission" }, "full", "dashboard", true, true],
+    ["another sign-in method", { auth_mode: "auth_token" }, "full", "dashboard", true, false],
+    ["a proxy made on the Dashboard", { origin: "dashboard" }, "full", "dashboard", true, false],
+    ["a server on a Gateway connection", {}, "full", "gateway", true, false],
+    ["a proxy made on a Gateway", { origin: "gateway" }, "full", "gateway", false, false],
+    ["a connection that is not in full mode", {}, "broker", "dashboard", false, false],
+  ])("offers the audience choice only where a push can take it: %s", async (_, over, mode, kind, edits, offered) => {
+    const upstream_identity = { mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "api://a" }] };
+    mockGets({ ...server, auth_mode: "oauth21", origin: "studio", upstream_identity, auth_details: { token_validation: { audiences: ["https://gw/own"] } }, ...over }, mode, kind);
+    renderDetail();
+    const told = await screen.findByTestId("audience-not-accepted");
+    await waitFor(() => expect(!!screen.queryByTestId("definition-editor")).toBe(edits));
+    await waitFor(() => expect(told).toHaveTextContent(offered ? "Accept it when you push the definition." : "JWT scheme at Tyk."));
+    if (!edits) return;
+    const editor = screen.getByTestId("definition-editor");
+    const doc = { "x-tyk-api-gateway": { server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled: true, providers: [{ defaultTarget: { audience: "api://a" } }] } } } } } } };
+    fireEvent.change(editor, { target: { value: JSON.stringify(doc) } });
+    expect(!!screen.queryByTestId("accept-upstream-audience")).toBe(offered);
   });
 
   it("shows a refused validation or push at the editor until the next attempt", async () => {

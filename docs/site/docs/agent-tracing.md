@@ -702,6 +702,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.identity.delegation.depth` | int | 0 with no actor, 1 with an actor, plus one for each prior actor. |
 | `tyk.identity.delegation_mode` | string | on_behalf_of when the call was made for a subject, else as_self. |
 | `tyk.identity.deny_reason` | string | The error code the call was refused with, on a denied call only. |
+| `tyk.identity.managed_policy.checksum` | string | Checksum of the policy pack the client was set up with, verified or declared as tyk.identity.managed_policy.verification says. |
 | `tyk.identity.managed_policy.conflict` | boolean | The client declared another policy pack than the verified one, which was used; set only when true. |
 | `tyk.identity.managed_policy.id` | string | Policy pack the client was set up with. |
 | `tyk.identity.managed_policy.verification` | string | verified when a gateway-issued token carries the binding, else declared. |

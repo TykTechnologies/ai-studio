@@ -62796,6 +62796,10 @@ const docTemplate = `{
         "tykmcp.PushInput": {
             "type": "object",
             "properties": {
+                "accept_upstream_audience": {
+                    "description": "AcceptUpstreamAudience is TokenExchangeInput's, for a push that turns\ntoken exchange on or changes its audience. A push without it leaves\nthe audiences that the proxy accepts as they are.",
+                    "type": "boolean"
+                },
                 "confirm_dashboard_origin": {
                     "type": "boolean"
                 },
@@ -63207,6 +63211,10 @@ const docTemplate = `{
         "tykmcp.TokenExchangeInput": {
             "type": "object",
             "properties": {
+                "accept_upstream_audience": {
+                    "description": "AcceptUpstreamAudience is the administrator's choice that the proxy\nalso accepts tokens for Audience, the upstream's own: Tyk checks the\nexchanged token once more, so token exchange needs it. Two limits come\nwith it: a client that has a token for the upstream can call the proxy\nwith it, and analytics do not name the calling agent. Refused when\nanother MCP server uses the audience as well.",
+                    "type": "boolean"
+                },
                 "actor": {
                     "description": "Actor turns impersonation into delegation (Tyk 5.17,\ntoken_exchange_actor).",
                     "allOf": [

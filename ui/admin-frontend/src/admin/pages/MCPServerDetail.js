@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Alert,
@@ -37,7 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
-import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudience, UpstreamIdentitySummary, exchangeAudiences } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -162,15 +162,22 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 // DefinitionEditor edits the masked definition and pushes it to the
 // Dashboard. Masked values are restored server-side from the live document.
 // Its errors show at the buttons: the page's alert is far above them.
-const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }) => {
+const DefinitionEditor = ({ server, onPushed, onNotice, acceptsAudience = false, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
+  // The audiences the administrator accepted; another edit asks again.
+  const [accepted, setAccepted] = useState(null);
+  // The choice belongs to token exchange that names an audience.
+  const audiences = useMemo(() => (acceptsAudience && exchangeAudiences(text)?.join(", ")) || "", [acceptsAudience, text]);
+  const exchange = audiences !== "";
+  const acceptAudience = exchange && accepted === audiences;
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
+    setAccepted(null);
     setError(null);
   }, [server]);
   const parsed = () => {
@@ -192,6 +199,7 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
         definition: doc,
         expected_hash: server.definition_hash,
         confirm_dashboard_origin: confirmOrigin,
+        ...(acceptAudience ? { accept_upstream_audience: true } : {}),
       });
       if (dryRun) {
         setPreview(res.data);
@@ -228,6 +236,14 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
       <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => setText(e.target.value)} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
       {server.origin === "dashboard" && (
         <FormControlLabel control={<Checkbox checked={confirmOrigin} onChange={(e) => setConfirmOrigin(e.target.checked)} inputProps={{ "data-testid": "confirm-origin" }} />} label="This proxy was created on the Dashboard; AI Studio may overwrite it" />
+      )}
+      {exchange && (
+        <Box sx={{ mt: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            Needed when you turn token exchange on or change its audience:
+          </Typography>
+          <AcceptUpstreamAudience audience={audiences} checked={acceptAudience} onChange={(v) => setAccepted(v ? audiences : null)} />
+        </Box>
       )}
       {preview && (preview.warnings || []).map((w) => (
         <Alert key={w} severity="warning" sx={{ mt: 1 }}>
@@ -599,6 +615,9 @@ const MCPServerDetail = () => {
   // Open-source Tyk Gateways: keys carry the rights inline instead of policies.
   const isGatewayConn = connection?.kind === "gateway";
   const platform = isGatewayConn ? "Gateway" : "Dashboard";
+  const canEdit = fullMode && onDashboard && server.origin !== "gateway";
+  // AI Studio sets the token validation, so a push can accept the upstream's audience.
+  const acceptsAudience = canEdit && studioOwned && !isGatewayConn && server.auth_mode === "oauth21";
   // Controls are checked in the server's Workspace (Workspaces B4b).
   const wsId = server.workspace_id;
   const prettyDefinition = server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "not available";
@@ -756,7 +775,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} audiences={auth.token_validation?.audiences} ownValidation={acceptsAudience} />
               </InfoRow>
             )}
             {server.governance && (
@@ -1008,12 +1027,13 @@ const MCPServerDetail = () => {
           </Section>
         )}
 
-        {fullMode && onDashboard && server.origin !== "gateway" ? (
+        {canEdit ? (
           <Section title="Definition" description={`Edit the Tyk OAS document and push it to the ${isGatewayConn ? "gateway nodes" : "Dashboard"}.`}>
             <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId} fallback={<Box component="pre" sx={{ ...preStyle, maxHeight: 480 }}>{prettyDefinition}</Box>}>
               <DefinitionEditor
                 server={server}
                 platform={platform}
+                acceptsAudience={acceptsAudience}
                 onNotice={notify}
                 onPushed={(s, warnings) => {
                   setServer(s);
