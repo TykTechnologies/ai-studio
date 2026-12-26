@@ -56,11 +56,13 @@ const mockGets = (srv) => {
   });
 };
 
-const renderDetail = () =>
+const reader = { id: "2", attributes: { is_admin: false, has_admin_access: true, rbac_enabled: true, permissions: ["mcp-servers:read"], workspaces: [] } };
+
+const renderDetail = (identity = admin) =>
   render(
     <ThemeProvider theme={testTheme}>
       <MemoryRouter initialEntries={["/admin/mcp-servers/9"]}>
-        <PermissionsProvider identity={admin}>
+        <PermissionsProvider identity={identity}>
           <Routes>
             <Route path="/admin/mcp-servers/:id" element={<MCPServerDetail />} />
           </Routes>
@@ -104,6 +106,16 @@ describe("MCPServerDetail governance", () => {
     mockGets(server({ bundle_warnings: [warning] }));
     renderDetail();
     expect(await screen.findByTestId("bundle-warning")).toHaveTextContent(warning);
+  });
+
+  it("shows the bundle's warnings to an administrator who may only read", async () => {
+    const warning = "The rate limit of the plan Silver has no effect on this server: its access policy Orders sets its own.";
+    const bundle = [{ role: "access", policy: { name: "Orders", tyk_policy_id: "p1" }, invalid_reason: "the policy no longer exists" }];
+    mockGets(server({ bundle, bundle_warnings: [warning, warning] }));
+    renderDetail(reader);
+    expect(await screen.findAllByTestId("bundle-warning")).toHaveLength(2);
+    expect(screen.getByText("Orders: the policy no longer exists")).toBeInTheDocument();
+    expect(screen.queryByTestId("save-bundle")).not.toBeInTheDocument();
   });
 
   it("shows no such warning without one", async () => {

@@ -136,6 +136,7 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 		// with unset cache prices; other vendors' unset cache prices stay free.
 		assert.Greater(t, rows["openai-unset-cache"].CacheReadCost, 0.0)
 		assert.Greater(t, rows["google_ai-unset-cache"].CacheWriteCost, 0.0)
+		assert.Greater(t, rows["vertex-unset-cache"].CacheReadCost, 0.0)
 		assert.Zero(t, rows["anthropic-unset-cache"].CacheReadCost)
 		// The 1 hour price prices the 1 hour writes, the cache write price the rest.
 		set1h, only1h := priceSets["set-1h"], priceSets["only-1h"]

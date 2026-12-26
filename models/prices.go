@@ -44,9 +44,9 @@ type ModelPrices []ModelPrice
 // CachePricesFor returns the per-token prices to bill a vendor's cache write
 // and cache read tokens at.
 //
-// OpenAI's prompt_tokens and Google's promptTokenCount already include the
-// cache tokens, so the gateway carves them out of the prompt count and bills
-// them separately. Before that split (OpenAI until 2.2.1) they were billed as
+// OpenAI's prompt_tokens and Gemini's promptTokenCount (Google AI and Vertex)
+// already include the cache tokens, so the gateway carves them out of the
+// prompt count and bills them separately. Before that split (OpenAI until 2.2.1) they were billed as
 // ordinary input tokens. Cache prices default to 0, and most price rows never
 // set them, so for these vendors a cache price of 0 means "not set" and the
 // tokens fall back to the input price: an unset cache price must never make
@@ -83,10 +83,10 @@ func CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT float64) float64 {
 
 // CacheFallbackVendors are the vendors whose unset (zero) cache prices bill at
 // the input price; see CachePricesFor.
-var CacheFallbackVendors = []string{string(OPENAI), string(GOOGLEAI)}
+var CacheFallbackVendors = []string{string(OPENAI), string(GOOGLEAI), string(VERTEX)}
 
 // PromptTokensExcludingCache returns the prompt token count to record for a
-// vendor's response: OpenAI's and Google's prompt counts include the cache
+// vendor's response: OpenAI's and Gemini's prompt counts include the cache
 // tokens (see CachePricesFor), so they are subtracted to avoid counting them
 // twice in TotalTokens and in ChatRecordCost. Other vendors report them apart.
 func PromptTokensExcludingCache(vendor string, promptTokens, cacheWriteTokens, cacheReadTokens int) int {
