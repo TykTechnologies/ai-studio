@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
@@ -54,7 +55,19 @@ func callAgentGateway(ctx context.Context, app *models.App, path string, body []
 	if int64(len(out)) > maxBytes {
 		return resp.StatusCode, nil, fmt.Errorf("failed to read response: it is larger than %d bytes", maxBytes)
 	}
-	return resp.StatusCode, bytes.ReplaceAll(out, []byte(app.Credential.Secret), []byte("[credential]")), nil
+	if secret := []byte(app.Credential.Secret); len(secret) > 0 && bytes.Contains(out, secret) {
+		out = bytes.ReplaceAll(out, secret, []byte("[credential]"))
+	}
+	return resp.StatusCode, out, nil
+}
+
+// answerExcerpt is the part of a gateway's error that goes into the log and to
+// the plugin, which cannot receive a message of any size.
+func answerExcerpt(body []byte) string {
+	if len(body) <= maxAnswerExcerptBytes {
+		return string(body)
+	}
+	return strings.ToValidUTF8(string(body[:maxAnswerExcerptBytes]), "") + " [shortened]"
 }
 
 // agentGatewayHint is what to check when the gateway refused the agent App's
@@ -73,8 +86,8 @@ const (
 	maxLLMCallBytes      = 64 << 20
 )
 
-// maxLoggedAnswerBytes bounds how much of a gateway's error goes into the log.
-const maxLoggedAnswerBytes = 4 << 10
+// maxAnswerExcerptBytes bounds an answerExcerpt.
+const maxAnswerExcerptBytes = 4 << 10
 
 // agentLLMForPlugin loads the agent configuration of plugin (its App, with
 // LLMs and credential) and the LLM it may call. It is the access check every
@@ -190,7 +203,7 @@ func decisionCallError(statusCode int, body []byte) string {
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &envelope) == nil && envelope.Error.Message != "" {
-		return fmt.Sprintf("decision call failed (status %d): %s", statusCode, envelope.Error.Message)
+		return fmt.Sprintf("decision call failed (status %d): %s", statusCode, answerExcerpt([]byte(envelope.Error.Message)))
 	}
-	return fmt.Sprintf("decision call failed (status %d): %s", statusCode, string(bytes.TrimSpace(body)))
+	return fmt.Sprintf("decision call failed (status %d): %s", statusCode, answerExcerpt(bytes.TrimSpace(body)))
 }

@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -8,12 +9,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -172,6 +177,45 @@ func TestAgentCalls_KeepTheCredential(t *testing.T) {
 			assert.Contains(t, message, "bad header")
 			assert.NotContains(t, message, "s3cret")
 		})
+	}
+}
+
+// Neither the plugin nor the log gets a gateway's whole error page, and neither
+// gets the credential in it.
+func TestAgentCalls_ShortenTheError(t *testing.T) {
+	f := seedAgent(t, models.ServiceScopeLLMsProxy)
+	var logged bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logged)
+	t.Cleanup(func() { log.Logger = prev })
+	page := "Bearer s3cret " + strings.Repeat("é", 1<<20)
+	for path, call := range agentCalls(t, f) {
+		for name, answer := range map[string]struct {
+			status int
+			body   string
+		}{
+			"page":     {http.StatusBadGateway, page},
+			"envelope": {http.StatusBadGateway, `{"error":{"message":"` + page + `"}}`},
+			"not JSON": {http.StatusOK, page},
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				logged.Reset()
+				useFakeGateway(t, answer.status, answer.body)
+				message := call()
+				if answer.status != http.StatusOK {
+					assert.Contains(t, message, "Bearer [credential]")
+					assert.Contains(t, message, "[shortened]")
+				}
+				for _, text := range []string{message, logged.String()} {
+					assert.Less(t, len(text), 2*maxAnswerExcerptBytes)
+					assert.True(t, utf8.ValidString(text))
+					assert.NotContains(t, text, "s3cret")
+				}
+				if strings.HasSuffix(path, "/completions") {
+					assert.Contains(t, logged.String(), "Bearer [credential]")
+				}
+			})
+		}
 	}
 }
 
