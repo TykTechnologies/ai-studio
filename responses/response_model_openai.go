@@ -140,9 +140,9 @@ type ChatMessage struct { //nolint:musttag
 
 // PromptTokensDetails is the prompt-cache breakdown of a chat completion's
 // usage. OpenAI reports cache hits as `cached_tokens`, a subset of
-// `prompt_tokens`; OpenAI-compatible backends (for example Bedrock-hosted
-// models) additionally report `cache_write_tokens` for the tokens written into
-// the cache by this request.
+// `prompt_tokens`. OpenAI for some models, and some OpenAI-compatible backends
+// (for example Bedrock-hosted models), also report `cache_write_tokens`, the
+// tokens written into the cache by this request.
 type PromptTokensDetails struct {
 	CachedTokens     int `json:"cached_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
