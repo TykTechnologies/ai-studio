@@ -388,7 +388,7 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **MCP servers by name and URL.** Claude Code checks only the URL, or the command, and not the name next to it. The preview says so.
 - **Denied MCP names with a space** were accepted by Claude Code 2.1.358. This was tested with a local server named `claude.ai Slack`, not with a real claude.ai connector.
 - **Allow rules that end in `:*`** make Claude Code print a notice at every start.
-- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence).
+- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence). A locked token helper turns off Claude Code's `/login` command, but `claude auth login` still offers a personal sign-in. The helper's token is still the one that Claude Code sends. To refuse personal sign-ins, use the gateway sign-in.
 
 ### Codex
 
