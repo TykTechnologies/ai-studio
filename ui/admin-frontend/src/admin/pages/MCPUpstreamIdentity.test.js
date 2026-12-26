@@ -7,6 +7,7 @@ import {
   ToolOverridesFields,
   UpstreamIdentitySummary,
   buildUpstreamIdentity,
+  exchangeAudiences,
   initialUpstream,
   upstreamIdentityProblem,
 } from "./MCPUpstreamIdentity";
@@ -76,6 +77,7 @@ describe("MCPUpstreamIdentity", () => {
   it("names what is missing", () => {
     expect(upstreamIdentityProblem(exchangeForm())).toBeNull();
     expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x", upstream_auth_header_name: "X-API-Key" })).toMatch(/clear it/);
+    expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x" })).toMatch(/clear it/);
     expect(upstreamIdentityProblem(exchangeForm({ audience: " " }))).toMatch(/audience that the exchanged token carries/);
     expect(upstreamIdentityProblem(exchangeForm({ accept_upstream_audience: false }))).toMatch(/accept tokens for the upstream's audience/);
     // A fixed credential in Authorization would replace the client's token.
@@ -157,6 +159,15 @@ describe("MCPUpstreamIdentity", () => {
     expect(payload().upstream_identity.token_exchange.accept_upstream_audience).toBe(true);
   });
 
+  it("reads the audiences of a definition's token exchange", () => {
+    const doc = (schemes, middleware) => JSON.stringify({ "x-tyk-api-gateway": { server: { authentication: { securitySchemes: schemes } }, middleware } });
+    const te = { oauth21: { tokenExchange: { enabled: true, providers: [{ defaultTarget: { audience: "b" } }, { name: "none" }] } } };
+    expect(exchangeAudiences(doc(te))).toEqual(["b"]);
+    expect(exchangeAudiences(doc(te, { mcpTools: { x: { exchange: { enabled: true, audience: "a" } }, y: { exchange: { audience: "off" } } } }))).toEqual(["a", "b"]);
+    expect(exchangeAudiences(doc({ oauth21: { tokenExchange: { enabled: true } } }))).toEqual([]);
+    for (const text of ["", "{", "null", "{}", doc(null), doc({ a: null }), JSON.stringify({ tokenExchange: { enabled: true } })]) expect(exchangeAudiences(text)).toBeNull();
+  });
+
   it("tells on the server page whether the upstream's audience is accepted", () => {
     const identity = { mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "https://orders" }] };
     const { rerender } = renderWithTheme(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders", "https://orders"]} />);
@@ -165,11 +176,19 @@ describe("MCPUpstreamIdentity", () => {
     rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} />);
     expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Tyk refuses the calls");
     expect(screen.queryByTestId("audience-accepted")).not.toBeInTheDocument();
+    expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Accept it when you push the definition");
+    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} ownValidation={false} />);
+    expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("on the Tyk Dashboard");
     // Without an audience nothing is exchanged, and no call is refused.
     const untargeted = { ...identity, providers: [{ ...identity.providers[0], audience: undefined }] };
     rerender(<UpstreamIdentitySummary identity={untargeted} audiences={["https://gw/orders"]} />);
     expect(screen.getByTestId("audience-missing")).toHaveTextContent("Tyk does not exchange the caller's token");
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
+    // With the JWT bearer grant it is exchanged, for an audience not known here.
+    rerender(<UpstreamIdentitySummary identity={{ ...identity, providers: [{ ...untargeted.providers[0], grant_type: "jwt-bearer" }] }} audiences={["https://gw/orders"]} />);
+    expect(screen.getByTestId("audience-unknown")).toHaveTextContent("names no audience");
+    expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("audience-missing")).not.toBeInTheDocument();
     // A proxy that checks no audience at all is neither.
     rerender(<UpstreamIdentitySummary identity={identity} />);
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();

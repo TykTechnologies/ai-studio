@@ -49,6 +49,27 @@ const UpstreamAudienceLimits = ({ audience }) => (
   </>
 );
 
+/**
+ * exchangeAudiences lists the audiences that the token exchange of a Tyk
+ * definition asks for, or is null without token exchange.
+ */
+export const exchangeAudiences = (text) => {
+  let tyk;
+  try {
+    tyk = JSON.parse(text)?.["x-tyk-api-gateway"];
+  } catch {
+    return null;
+  }
+  const values = (o) => Object.values(o || {});
+  const on = values(tyk?.server?.authentication?.securitySchemes)
+    .map((s) => s?.tokenExchange)
+    .filter((t) => t?.enabled);
+  if (!on.length) return null;
+  const own = on.flatMap((t) => (Array.isArray(t.providers) ? t.providers : []).map((p) => p?.defaultTarget?.audience));
+  const parts = ["operations", "mcpTools", "mcpResources", "mcpPrompts"].flatMap((k) => values(tyk.middleware?.[k])).map((v) => v?.exchange);
+  return [...new Set([...own, ...parts.filter((e) => e?.enabled).map((e) => e.audience)].filter((a) => typeof a === "string" && a))].sort();
+};
+
 /** AcceptUpstreamAudience is the administrator's choice, off by default. */
 export const AcceptUpstreamAudience = ({ audience, checked, onChange }) => (
   <Box data-testid="accept-audience-box">
@@ -131,10 +152,11 @@ export const upstreamIdentityProblem = (f, connection) => {
       seen.add(name);
     }
   }
-  if (tokenExchangeOffered(f) && f.upstream_auth_token && ["", "authorization"].includes((f.upstream_auth_header_name || "").trim().toLowerCase()))
+  const exchange = tokenExchangeOffered(f) && f.upstream?.token_exchange;
+  if (tokenExchangeOffered(f) && !exchange && f.upstream_auth_token && ["", "authorization"].includes((f.upstream_auth_header_name || "").trim().toLowerCase()))
     return "With OAuth 2.1 the Authorization header holds the client's token: on the previous step, choose another header for the upstream auth value, such as X-API-Key.";
   const u = f.upstream || initialUpstream;
-  if (!tokenExchangeOffered(f) || !u.token_exchange) return null;
+  if (!exchange) return null;
   if (f.upstream_auth_token) return "Token exchange replaces the static upstream auth value: clear it on the previous step.";
   if (!u.token_endpoint.trim()) return "Enter the identity provider's token endpoint for the token exchange.";
   if (!u.audience.trim()) return "Enter the audience that the exchanged token carries.";
@@ -339,9 +361,10 @@ const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client crede
 
 /**
  * UpstreamIdentitySummary describes a server's upstream identity (detail
- * page). audiences are those the server accepts in tokens.
+ * page). audiences are those the server accepts in tokens; ownValidation says
+ * that AI Studio sets them.
  */
-export const UpstreamIdentitySummary = ({ identity, audiences = [] }) => {
+export const UpstreamIdentitySummary = ({ identity, audiences = [], ownValidation = true }) => {
   if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
   if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">No fixed header or token exchange is set for the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
@@ -373,17 +396,22 @@ export const UpstreamIdentitySummary = ({ identity, audiences = [] }) => {
       ))}
       {audiences.length > 0 &&
         (identity.providers || []).map((p, i) =>
-          !p.audience && p.grant_type !== "jwt-bearer" ? (
+          !p.audience && p.grant_type === "jwt-bearer" ? (
+            <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-unknown">
+              This provider names no audience, so AI Studio cannot tell whether this server accepts the exchanged token. Set the provider&apos;s default audience to the one your identity provider issues.
+            </Alert>
+          ) : !p.audience ? (
             <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-missing">
               This provider names no audience. Tyk does not exchange the caller&apos;s token, except for a tool or path that names one. Set the provider&apos;s default audience or turn token exchange off.
             </Alert>
-          ) : p.audience && audiences.includes(p.audience) ? (
+          ) : audiences.includes(p.audience) ? (
             <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-accepted">
               <UpstreamAudienceLimits audience={p.audience} />
             </Alert>
           ) : (
             <Alert key={`audience-${i}`} severity="error" sx={{ mb: 1 }} data-testid="audience-not-accepted">
-              Tyk refuses the calls of this server: it does not accept tokens for the upstream&apos;s audience. Accept it when you push the definition.
+              Tyk refuses the calls of this server: it does not accept tokens for the upstream&apos;s audience.{" "}
+              {ownValidation ? "Accept it when you push the definition." : "Add it to the allowed audiences of the server's JWT scheme on the Tyk Dashboard."}
             </Alert>
           ),
         )}

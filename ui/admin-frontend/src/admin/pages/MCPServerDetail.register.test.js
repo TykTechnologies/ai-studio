@@ -111,8 +111,19 @@ describe("MCPServerDetail registration controls", () => {
     renderDetail();
     const editor = await screen.findByTestId("definition-editor");
     expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
-    const edited = { ...definition, tokenExchange: {} };
+    const exchanging = (audience, enabled = true) => ({
+      ...definition,
+      info: { ...definition.info, description: 'about "tokenExchange"' },
+      "x-tyk-api-gateway": {
+        ...definition["x-tyk-api-gateway"],
+        server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled, providers: [{ defaultTarget: { audience } }] } } } } },
+      },
+    });
+    fireEvent.change(editor, { target: { value: JSON.stringify(exchanging("api://a", false)) } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+    const edited = exchanging("api://a");
     fireEvent.change(editor, { target: { value: JSON.stringify(edited) } });
+    expect(screen.getByTestId("accept-audience-box")).toHaveTextContent("tokens issued for api://a");
     const body = { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false };
     fireEvent.click(screen.getByTestId("validate-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", body));
@@ -122,6 +133,23 @@ describe("MCPServerDetail registration controls", () => {
     fireEvent.click(screen.getByTestId("validate-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", { ...body, accept_upstream_audience: true }));
     expect(screen.queryByTestId("page-error")).not.toBeInTheDocument();
+    // Another audience needs a new confirmation.
+    fireEvent.change(editor, { target: { value: JSON.stringify(exchanging("api://b")) } });
+    expect(screen.getByTestId("accept-upstream-audience")).not.toBeChecked();
+    fireEvent.change(editor, { target: { value: "{" } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["another sign-in method", { auth_mode: "auth_token" }],
+    ["a proxy made on the Dashboard", { auth_mode: "oauth21", origin: "dashboard" }],
+  ])("offers no audience choice for %s", async (_, over) => {
+    mockGets({ ...server, ...over });
+    renderDetail();
+    const editor = await screen.findByTestId("definition-editor");
+    const doc = { "x-tyk-api-gateway": { server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled: true, providers: [{ defaultTarget: { audience: "api://a" } }] } } } } } } };
+    fireEvent.change(editor, { target: { value: JSON.stringify(doc) } });
+    expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
   });
 
   it("requires the confirmation for Dashboard-origin proxies and hides delete", async () => {
