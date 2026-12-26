@@ -58,7 +58,8 @@ func (u *UnexpectedAgentType) Verified() bool {
 // UnexpectedAgentTypes lists the unexpected agent types of the calls recorded
 // in [start, end) in all projects, without those the project has come to expect
 // since. Of each project at most maxUnexpectedAgentTypes per UTC day of LastCall are
-// listed, verified ones first, then those seen first. Calls without an agent
+// listed, verified ones first, then detected ones, then those
+// a client declared, which can be any name; of each, those seen first. Calls without an agent
 // type are not unexpected but unknown, and refused calls have no record.
 func UnexpectedAgentTypes(db *gorm.DB, start, end time.Time) ([]UnexpectedAgentType, error) {
 	var all []models.Project
@@ -104,7 +105,7 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, start, end time.Time)
 		Select("agent_type_id, COALESCE(agent_type_source, ''), COUNT(*), MAX(time_stamp)").
 		Where("project_id = ?", p.ID).
 		Group("agent_type_id, COALESCE(agent_type_source, '')").
-		Order("MAX(CASE WHEN agent_type_source IN ('" + string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "') THEN 0 ELSE 1 END), MIN(time_stamp), agent_type_id").
+		Order("MAX(CASE WHEN agent_type_source IN ('" + string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "') THEN 0 WHEN agent_type_source = '" + string(authidentity.AgentTypeDetected) + "' THEN 1 ELSE 2 END), MIN(time_stamp), agent_type_id").
 		Limit(maxUnexpectedAgentTypeRows).Rows()
 	if err != nil {
 		return nil, err

@@ -52,8 +52,9 @@ func NewEmailQueue(size int, timeout time.Duration) *EmailQueue {
 	return q
 }
 
-// Stop stops the worker; emails still queued are not sent. A send in
-// progress, or abandoned, finishes on its own when the SMTP exchange ends.
+// Stop stops the worker: emails still queued are not sent. Only a send that is
+// already running, or abandoned, finishes on its own when the SMTP exchange
+// ends.
 func (q *EmailQueue) Stop() {
 	q.stopOnce.Do(func() { close(q.done) })
 }
@@ -81,6 +82,13 @@ func (q *EmailQueue) run() {
 		case <-q.done:
 			return
 		case m := <-q.mail:
+			// With both ready, select picks at random: ask again.
+			select {
+			case <-q.done:
+				q.queued.Done()
+				return
+			default:
+			}
 			q.sendOne(m, &abandoned)
 			q.queued.Done()
 		}

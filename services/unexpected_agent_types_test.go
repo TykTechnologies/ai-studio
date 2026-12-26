@@ -160,10 +160,14 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			call(other, later.Add(time.Duration(i-30)*time.Minute), fmt.Sprintf("made-up-%02d", i), "declared", unexpected)
 		}
 		call(other, later.Add(-time.Minute), "real", "registry", unexpected)
-		got, _ = run(later)
+		call(other, later.Add(-time.Minute), "seen\r\nBcc: x", "detected", unexpected)
+		got, content = run(later)
 		require.Len(t, got, 2*10) // two recipients
 		assert.Equal(t, "Unexpected agent type in project Team *other*: real", got[0].title)
-		assert.Contains(t, got[19].title, "08", "then those seen first")
+		assert.Equal(t, "Unexpected agent type in project Team *other*: seenBcc: x", got[2].title, "detected before declared, no line breaks")
+		assert.NotContains(t, content[2], "\r")
+		assert.Contains(t, content[2], "the agent type seenBcc: x, which")
+		assert.Contains(t, got[19].title, "07", "then those seen first")
 		got, _ = run(later.Add(10 * time.Minute))
 		assert.Empty(t, got)
 
@@ -222,12 +226,19 @@ func TestRunUnexpectedAgentTypeAlerts(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	notifier := NewNotificationService(db, "from@example.com", "127.0.0.1", port, "user", "pass", mail.NewDialer("127.0.0.1", port, "user", "pass"))
 	s := &Service{DB: db}
+	asked := make(chan struct{}, 1000)
 	start := func(leads bool) (stop func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			s.RunUnexpectedAgentTypeAlerts(ctx, func() bool { return leads }, notifier)
+			s.RunUnexpectedAgentTypeAlerts(ctx, func() bool {
+				select {
+				case asked <- struct{}{}:
+				default:
+				}
+				return leads
+			}, notifier)
 		}()
 		return func() {
 			t.Helper()
@@ -243,7 +254,9 @@ func TestRunUnexpectedAgentTypeAlerts(t *testing.T) {
 	call("codex")
 	require.True(t, replicas.IsLeader(), "no backend is connected, as while Studio stops")
 	stop := start(false)
-	time.Sleep(200 * time.Millisecond)
+	for range 3 { // two whole rounds of the worker
+		<-asked
+	}
 	stop()
 	assert.Zero(t, count())
 

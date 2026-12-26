@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/notifications"
@@ -165,7 +166,14 @@ func (s *Service) unexpectedAgentTypeText(ctx context.Context, u projects.Unexpe
 	case u.Source == authidentity.AgentTypeDetected:
 		trust = "The agent type was detected from the request; it is not verified."
 	}
-	name, agentType := EscapeMarkdown(u.ProjectName), EscapeMarkdown(u.AgentType)
+	// An agent type can hold anything an edge or a client sent, and the title
+	// is an email's subject.
+	name, agentType := EscapeMarkdown(u.ProjectName), EscapeMarkdown(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, u.AgentType))
 	from := ""
 	if app.Name != "" {
 		from = ", App " + EscapeMarkdown(app.Name)
