@@ -231,6 +231,83 @@ func TestStudioChatAndActingAgentContributors_Postgres(t *testing.T) {
 	})
 }
 
+// A contributor of dimension on_behalf_of says how the user was established,
+// from the calls of the window alone: not verified as soon as one call was not
+// (TAS-119). The other dimensions say nothing.
+func TestOnBehalfOfContributorVerification_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		_, llm := handFixtures(t, db, 0)
+		ev := handEvent()
+		s := hand{app: 0, llm: llm, perHour: 10, costPerReq: 5000, interaction: models.ChatInteraction}
+		recs := s.emit(ev.Add(-28*day), ev.Add(time.Hour), func(h time.Time) float64 {
+			if h.Equal(ev) {
+				return 8
+			}
+			return 1
+		})
+		for i := range recs {
+			inWindow := !recs[i].TimeStamp.Before(ev)
+			switch i % 2 {
+			case 0: // verified, but for one call in the window
+				recs[i].OnBehalfOf, recs[i].SubjectVerification = "mixed", "verified"
+				if inWindow && i%10 == 0 {
+					recs[i].SubjectVerification = "asserted"
+				}
+			default: // not verified before, verified in the window
+				recs[i].OnBehalfOf, recs[i].SubjectVerification = "verified", "declared"
+				if inWindow {
+					recs[i].SubjectVerification = "verified"
+				}
+			}
+		}
+		insertRecords(t, db, recs)
+		e, lc := handEvaluator(db)
+		_, err := e.RunAt(context.Background(), ev.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+		hourly := ofType(lc.candidates(), TypeHourly)
+		require.NotEmpty(t, hourly)
+		for _, c := range hourly {
+			got := map[string]string{}
+			for _, x := range c.Contributors {
+				if x.Dimension == DimOnBehalfOf {
+					got[x.Value] = x.Verification
+				} else {
+					assert.Empty(t, x.Verification, x.Dimension)
+				}
+			}
+			assert.Equal(t, map[string]string{"mixed": "asserted", "verified": "verified"}, got, "%+v", c.Contributors)
+		}
+	})
+}
+
+func TestAddVerification(t *testing.T) {
+	for _, tc := range []struct {
+		said []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{""}, ""},
+		{[]string{"verified", "verified"}, "verified"},
+		{[]string{"", "verified"}, ""},
+		{[]string{"", "verified", "none"}, "none"},
+		{[]string{"verified", "none"}, "none"},
+		{[]string{"none", "asserted", "verified"}, "asserted"},
+		{[]string{"asserted", "declared", "none"}, "declared"},
+		{[]string{"verified", "later"}, "later"},
+		{[]string{"later", "none"}, "later"},
+	} {
+		for range 2 { // in either order
+			b := &breakdown{verification: map[string]string{}}
+			for _, v := range tc.said {
+				b.addVerification("jane", v)
+			}
+			assert.Equal(t, tc.want, b.verification["jane"], "%v", tc.said)
+			slices.Reverse(tc.said)
+		}
+	}
+}
+
 // EC-12: a weekly burst in the same hour of week is absorbed by the
 // hour-of-week baseline; EC-14: a sharp fall raises nothing.
 func TestWeeklyBurstAndFallRaiseNothing_Postgres(t *testing.T) {

@@ -58489,6 +58489,10 @@ const docTemplate = `{
                 },
                 "value": {
                     "type": "string"
+                },
+                "verification": {
+                    "description": "Verification is how the user of dimension on_behalf_of was\nestablished: \"verified\", or \"declared\", \"asserted\" or \"none\" when any\ncall of theirs in the window was not verified. Empty for the other\ndimensions, and when a call does not say (older records) and none is\nknown to be unverified.",
+                    "type": "string"
                 }
             }
         },

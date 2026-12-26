@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "schema_sha256": "c4204f968171bab84828a2534df5802475b4a0dd7e8974c6053648808356ead1",
+  "schema_sha256": "af44e818fae8ebdcac7d52101535dcea9fab238d2d1767d4db2ba2838c8188c9",
   "fields": [
     "actual float64",
     "anomaly_id uint",
@@ -21,6 +21,7 @@
     "contributors.dimension string",
     "contributors.expected float64",
     "contributors.value string",
+    "contributors.verification,omitempty string",
     "currency string",
     "deviation_pct *float64",
     "driver detect.Driver",
