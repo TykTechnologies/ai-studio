@@ -171,6 +171,7 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
+    setError(null);
   }, [server]);
   const parsed = () => {
     try {
@@ -182,6 +183,7 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
   };
   const run = async (dryRun) => {
     setError(null);
+    setPreview(null);
     const doc = parsed();
     if (!doc) return;
     setBusy(true);
