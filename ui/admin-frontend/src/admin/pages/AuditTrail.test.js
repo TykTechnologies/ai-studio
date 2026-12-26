@@ -201,12 +201,14 @@ describe("AuditTrail", () => {
       { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice", actor_verification: "verified", subject_verification: "verified" },
       { ...base, id: 6, action: "Identity assurance denied", user_name: "says bot", actor_type: "agent", on_behalf_of: "says-bob", actor_verification: "declared", subject_verification: "asserted" },
       { ...base, id: 4, action: "Agent suspended" },
+      { ...base, id: 8, action: "Agent suspended", actor_type: "agent", actor_verification: "none", subject_verification: "none" },
+      { ...base, id: 9, action: "Identity assurance denied", user_name: "odd bot", actor_type: "agent", on_behalf_of: "odd-bob", actor_verification: "none", subject_verification: "something new" },
       { ...records[0], id: 7, actor_type: "user", actor_verification: "verified", subject_verification: "none" },
       { ...base, id: 5, action: "Login", method: "POST" },
     ];
     const impl = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url) =>
-      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 5 } }) : impl(url)
+      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 7 } }) : impl(url)
     );
     renderPage();
 
@@ -218,8 +220,10 @@ describe("AuditTrail", () => {
     const stated = within(screen.getByTestId("audit-row-6"));
     expect(stated.getByText("(declared, not verified)")).toBeInTheDocument();
     expect(stated.getByText("(asserted by the agent)")).toBeInTheDocument();
-    // An administrator's action, and a record from before verification was.
-    for (const id of [7, 4]) {
+    expect(within(screen.getByTestId("audit-row-9")).getAllByText("(not verified)")).toHaveLength(2);
+    // An administrator's action, a record from before verification was, and
+    // one that names no one.
+    for (const id of [7, 4, 8]) {
       const row = within(screen.getByTestId(`audit-row-${id}`));
       expect(row.queryByText(/declared|asserted|\(none\)|verified/i)).not.toBeInTheDocument();
     }
