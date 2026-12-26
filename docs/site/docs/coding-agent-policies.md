@@ -98,7 +98,7 @@ Open **Coding agents > Agent policies**.
 
 You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it or to roll back. Assigning needs a full administrator, because it changes what runs on developers' machines.
 
-**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign or download.
+**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign or download. For a download, only the reasons that concern its platform count.
 
 ### With the API
 
