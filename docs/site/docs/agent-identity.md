@@ -254,7 +254,7 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `on_behalf_of_not_permitted` | `X-Tyk-User-Id` names a user the caller [may not name](#let-an-agent-name-the-user-it-acts-for), and the Microgateway is set to reject that. |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
+| 403 | `subject_not_provisioned` | The user linked to the token's subject is disabled. Or an agent acts for a person who has no linked AI Studio user. Or the token's client has no App, no agent acts, and the person has no linked user or that user has no project App that this gateway serves. |
 
 ## Headers a client can send
 
@@ -274,7 +274,7 @@ Coding agents such as Claude Code and Codex are recognised without these headers
 
 ## Identity in analytics
 
-Proxy logs, chat records and tool call records store the identity of each request. In the API, each proxy log has an `identity` object:
+Proxy logs and chat records store the identity of each request to a gateway. Tool call records store it for tool calls through AI Studio's own gateway. Tool calls in AI Studio's chats, and calls to Studio tools (`/tools/{slug}`) through a Microgateway, are recorded without an App, agent or user. Records of AI Studio's own chats have the user, but no `identity` object. In the API, each proxy log has an `identity` object:
 
 ```json
 {
@@ -315,7 +315,17 @@ The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.ide
 
 OpenAI and Anthropic accept an end-user ID so that they can act on one abusive user instead of your whole account. Turn on **Send a hashed end-user ID to the vendor** on the LLM (`vendor_end_user_id` in the API). It is off by default.
 
-The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. The hash uses the encryption key that AI Studio and its Microgateways share: `MICROGATEWAY_ENCRYPTION_KEY` on AI Studio, `ENCRYPTION_KEY` on a Microgateway. The values change if you rotate it.
+
+AI Studio and its Microgateways send the same value for the same subject. One person can have several values, because it depends on how the request names them:
+
+| The request comes with | The value is made from |
+|---|---|
+| The person's own key, their key in a project, or a token they got by signing in to AI Studio | Their AI Studio user. The value is the same for all of these. |
+| A token from your identity provider that names the person, also when an agent acts for them | The issuer and the person's ID in the token. The value is the same for every token of that issuer with the same ID, but differs from the one above, also when the person is linked to an AI Studio user. With the Entra adapter, a token with an `act` claim has another ID (`sub`) than one without (`oid`). |
+| An agent that names a user it [may name](#let-an-agent-name-the-user-it-acts-for) in `X-Tyk-User-Id` | On a Microgateway, the name the agent sent. The value differs from both others. For a name the agent may not use, and on AI Studio's own gateway, the value is the agent's own. |
+
+An agent that acts for nobody also has one value with its own key and another with a token from your identity provider.
 
 ## See also
 
