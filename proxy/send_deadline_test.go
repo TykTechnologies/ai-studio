@@ -137,8 +137,8 @@ func bufferedRoutes() []endRoute {
 	return routes
 }
 
-// answers a buffered call, or the stream a bridge's driver asks for instead.
-func (v cutOffVendor) answers(t *testing.T, after time.Duration, text string) http.HandlerFunc {
+// answersAfter answers a buffered call, or the stream a bridge's driver asks for instead.
+func (v cutOffVendor) answersAfter(t *testing.T, after time.Duration, text string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		select {
@@ -171,7 +171,7 @@ func TestSendDeadline_LateAnswer(t *testing.T) {
 	for _, route := range bufferedRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
-			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.answers(t, 3*timeout, text) })
+			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.answersAfter(t, 3*timeout, text) })
 			h.withServerTimeouts(timeout)
 			resp, got, err := route.post(h)
 			require.NoError(t, err)
@@ -416,7 +416,7 @@ func TestLimitSending_SlowClientOfAWholeAnswer(t *testing.T) {
 // which takes long for a long answer. The test holds the estimate up.
 func TestBedrockNativeStream_EndsBeforeTheEstimate(t *testing.T) {
 	requireSerial(t)
-	route := endRoutes()[2]
+	route := endRoutesOf(t, "native bedrock")[0]
 	h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, vendorBreaksOff) })
 
 	loadEstimateEncoding()
