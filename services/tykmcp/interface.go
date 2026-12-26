@@ -423,10 +423,11 @@ type RegisterInput struct {
 	AuthorizationServers []string `json:"authorization_servers"`
 	ScopesSupported      []string `json:"scopes_supported"`
 	// TokenAudience is the audience an OAuth 2.1 client's token must carry.
-	// Empty means the proxy's endpoint URL, which Studio also publishes as
-	// the protected resource (RFC 9728 resource, RFC 8707). Tyk validates
-	// the token against the authorization servers' JWKS (their RFC 8414
-	// metadata); one that issues opaque tokens is refused.
+	// Empty means the proxy's endpoint URL. The protected resource that
+	// Studio publishes (RFC 9728 resource, RFC 8707) is the endpoint URL,
+	// whatever the audience. Tyk validates the token against the
+	// authorization servers' JWKS (their RFC 8414 metadata); one that issues
+	// opaque tokens is refused.
 	TokenAudience string `json:"token_audience,omitempty"`
 	// JWTPolicyID is an existing Tyk access policy that sessions of
 	// validated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI
