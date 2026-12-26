@@ -119,7 +119,7 @@ const MyAgentDetail = () => {
       {back}
       <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
         <Typography variant="h4">{agent.name}</Typography>
-        <MyAgentStatusChip status={agent.agent_status} />
+        <MyAgentStatusChip agent={agent} />
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
@@ -178,7 +178,7 @@ const MyAgentDetail = () => {
           </Alert>
         )
       )}
-      {off && <NotStopped agent={agent} action={off} />}
+      {(agent.awaiting_approval || off) && <NotStopped agent={agent} action={agent.awaiting_approval ? "awaiting_approval" : off} />}
       {canSuspend && agent.suspend_in === "unknown" && (
         <Alert severity="warning" sx={{ mb: 2 }} data-testid="my-agent-suspend-unknown">
           It is not known whether suspending this agent in AI Studio stops everything it can reach, because what it can reach could not be read.

@@ -116,6 +116,8 @@ describe("MyAgents", () => {
     renderPage();
     const row = await screen.findByTestId("my-agent-3");
     expect(within(row).getByText("Awaiting admin approval")).toBeInTheDocument();
+    expect(within(row).queryByText("active")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-1")).getByText("active")).toBeInTheDocument();
     expect(within(screen.getByTestId("my-agent-1")).queryByText("Awaiting admin approval")).not.toBeInTheDocument();
   });
 

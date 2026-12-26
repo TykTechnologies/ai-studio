@@ -144,15 +144,24 @@ describe("RegisterAgentDialog", () => {
     });
   });
 
-  it("offers no SPIFFE ID in the Community Edition, and no IdP client without an identity provider", async () => {
+  it("offers no IdP client without an identity provider", async () => {
+    routes({ issuers: [], projects: [] });
+    renderDialog();
+    expect(await screen.findByText("No identity provider is set up for agents.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Identity provider client")).toBeDisabled();
+    expect(screen.getByLabelText("SPIFFE ID")).toBeEnabled();
+    expect(screen.queryByText("Available in the Enterprise Edition.")).not.toBeInTheDocument();
+  });
+
+  it("offers neither an IdP client nor a SPIFFE ID in the Community Edition", async () => {
     useIsEnterprise.mockReturnValue(false);
     routes({ issuers: [], projects: [] });
     renderDialog();
     await waitFor(() => expect(pubClient.get).toHaveBeenCalledWith("/common/agent-identity-issuers"));
     expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
-    expect(screen.getByText("Available in the Enterprise Edition.")).toBeInTheDocument();
-    expect(await screen.findByLabelText("Identity provider client")).toBeDisabled();
-    expect(screen.getByText("No identity provider is set up for agents.")).toBeInTheDocument();
+    expect(screen.getAllByText("Available in the Enterprise Edition.")).toHaveLength(2);
+    expect(screen.getByLabelText("Identity provider client")).toBeDisabled();
+    expect(screen.queryByText("No identity provider is set up for agents.")).not.toBeInTheDocument();
     expect(screen.queryByTestId("register-agent-project")).not.toBeInTheDocument();
   });
 
