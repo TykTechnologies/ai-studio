@@ -193,6 +193,7 @@ func TestUpstreamTimeout_OnTheLoopbackIsRecordedAs504(t *testing.T) {
 			// inner hop calls the vendor, there is no vendor call and no row,
 			// so leave a busy machine time to get there.
 			h.proxy.config.LLMTimeout = 3 * time.Second
+			h.proxy.config.StreamIdleTimeout = 3 * time.Second // the limit of a streamed call
 
 			resp, got := h.post("/ai/primary/v1/chat/completions", body)
 			require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode, "body: %s", got)
