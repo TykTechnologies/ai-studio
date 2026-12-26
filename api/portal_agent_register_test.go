@@ -37,8 +37,8 @@ type pendingAgentsSpy struct {
 	updated    []string
 	// badContexts: calls whose context has no deadline or was cancelled.
 	badContexts []string
-	// addedFor and rejectedFor: the acting user of each call's context.
-	addedFor, rejectedFor []uint
+	// The acting user of each call's context.
+	addedFor, approvedFor, rejectedFor []uint
 }
 
 var (
@@ -109,6 +109,7 @@ func (s *pendingAgentsSpy) ApprovePendingAgentMember(ctx context.Context, appID 
 		return err
 	}
 	s.approved = append(s.approved, appID)
+	s.approvedFor = append(s.approvedFor, audit.ActingUserFrom(ctx))
 	return errors.Join(
 		db.Model(&models.ProjectMember{}).Where("app_id = ?", appID).Update("status", models.ProjectMemberActive).Error,
 		db.Model(&models.AppTokenBinding{}).Where("app_id = ?", appID).Update("approval_status", models.TokenBindingApproved).Error,
