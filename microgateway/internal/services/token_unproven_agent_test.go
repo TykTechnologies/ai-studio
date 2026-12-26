@@ -1,12 +1,16 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +23,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // A token without the claims that identify an agent is refused when its client
@@ -35,7 +40,7 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 			tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 			t.Cleanup(func() { tokenauth.Register(nil) })
 			t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
-			for _, id := range []uint{20, 21, 22, 23} {
+			for _, id := range []uint{20, 21, 22, 23, 24, 25, 26} {
 				a := &database.App{Name: fmt.Sprint("agent", id), IsActive: true}
 				a.ID = id
 				require.NoError(t, db.Create(a).Error)
@@ -44,10 +49,13 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 				return &pb.AgentAppConfig{AppId: app, Status: status, Bindings: []*pb.AgentBindingConfig{{Kind: kind, IssuerId: issuer, TenantId: tenant, Value: value}}}
 			}
 			installAgentApps([]*pb.AgentAppConfig{
+				bound(23, models.AgentStatusActive, models.AppBindingEntraAgent, 8, "t", "agent-app"), // of another issuer
 				bound(20, models.AgentStatusActive, models.AppBindingEntraAgent, 7, "t", "agent-app"),
 				bound(21, models.AgentStatusSuspended, models.AppBindingEntraAgent, 7, "t", "idle-app"),
 				bound(22, models.AgentStatusActive, models.AppBindingTokenClient, 7, "t", "token-app"),
-				bound(23, models.AgentStatusActive, models.AppBindingEntraAgent, 8, "t", "elsewhere-app"),
+				bound(26, models.AgentStatusActive, models.AppBindingEntraAgent, 8, "t", "elsewhere-app"),
+				bound(24, models.AgentStatusActive, models.AppBindingEntraAgent, 7, "", "no-tenant-app"),
+				bound(25, models.AgentStatusActive, models.AppBindingEntraAgent, 7, "other", "other-tenant-app"),
 			}, time.Time{}, time.Time{})
 			store, err := NewTokenBindingStore(db)
 			require.NoError(t, err)
@@ -85,6 +93,14 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 				_, err = auth("entra:" + subject + ":idle-app")
 				assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err))
 			}
+			// The tenant a binding names, if any, does not matter.
+			for client, app := range map[string]uint{"no-tenant-app": 24, "other-tenant-app": 25} {
+				_, err := auth("entra:alice:" + client)
+				assert.Equal(t, tokenauth.ReasonAgentUnproven, tokenauth.ReasonOf(err), client)
+				var refusal *BoundRefusal
+				require.ErrorAs(t, err, &refusal, client)
+				assert.EqualValues(t, app, refusal.AppID, client)
+			}
 			assert.Empty(t, asks.all())
 
 			// The agent's tokens with the claims, and its app-only one.
@@ -118,15 +134,78 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 	}
 }
 
-// While the agents this gateway last held cannot be read, a client that is
-// not in the binding table gets a retryable refusal.
+// While the agents this gateway last held cannot be read, a client gets
+// a retryable refusal, one that the binding table has included.
 func TestTokenAuthenticator_UnprovenAgentUnchecked(t *testing.T) {
 	a := &TokenAuthenticator{}
 	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	installedAgents.Store(agentregistry.NewUnchecked(nil, nil))
 	res := &tokenauth.Result{IssuerID: 7, TenantID: "t", ClientID: "cli", UnprovenAgent: &tokenauth.UnprovenAgent{ClientID: "cli"}}
-	assert.ErrorIs(t, a.unprovenAgent(res, false), coresvc.ErrCredentialCheckUnavailable)
-	assert.NoError(t, a.unprovenAgent(res, true), "bound in the table: that App's")
+	assert.ErrorIs(t, a.unprovenAgent(res), coresvc.ErrCredentialCheckUnavailable)
 	res.UnprovenAgent = nil
-	assert.NoError(t, a.unprovenAgent(res, false))
+	assert.NoError(t, a.unprovenAgent(res))
+}
+
+// The client of an ordinary App: its tokens without those claims are refused
+// for now only while a stored agent list cannot be read, until the control
+// plane sends its agents. A gateway that holds no agents serves them.
+func TestTokenAuthenticator_UnprovenAgentOrdinaryApp(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetInstalledTokenAuth(t)
+		resetAgents(t)
+		keepLists(t, db)
+		newEdgeProjectsFixture(t, db, 1)
+		installUserIssuer(t, false)
+		tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+		t.Cleanup(func() { tokenauth.Register(nil) })
+		app := &database.App{Name: "ordinary", IsActive: true}
+		app.ID = 30 // the fixture sets IDs, which Postgres does not count
+		require.NoError(t, db.Create(app).Error)
+		first := restartEdge(t, db)
+		require.NoError(t, first.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "cli"}: {AppID: uint32(app.ID)}})))
+		waitStored(t, first.lists)
+
+		served := func(store *TokenBindingStore, token, when string) {
+			t.Helper()
+			got, err := NewTokenAuthenticator(db, tokenFakeDecrypt, store).AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+			require.NoError(t, err, when)
+			assert.Equal(t, app.ID, got.AppID, when)
+		}
+		const token = "entra:alice:cli"
+		served(restartEdge(t, db), token, "no list stored: a new install, or an upgrade")
+		store := restartEdge(t, db)
+		require.NoError(t, store.ApplyAgentLists(noLists()))
+		served(store, token, "a control plane that sends no lists")
+		require.NoError(t, store.ApplyAgentLists(suspendedList()))
+		served(store, token, "one that sends the suspended list only")
+		none := agentsList() // as the control plane sends it on connecting
+		none.Full, none.AgentStatusSet = true, true
+		require.NoError(t, store.ApplyAgentLists(none))
+		served(store, token, "no agents")
+		waitStored(t, store.lists)
+		served(restartEdge(t, db), token, "restarted with an empty list")
+
+		var out bytes.Buffer
+		prev := log.Logger
+		log.Logger = zerolog.New(zerolog.SyncWriter(&out)).Level(zerolog.InfoLevel)
+		t.Cleanup(func() { log.Logger = prev })
+		for _, kind := range []string{hubListAgents, hubListSuspendedAgents, hubListSentAgents} {
+			require.NoError(t, db.Save(&database.HubList{Kind: kind, Hash: "x", StoredAt: time.Now(), Data: []byte("damaged")}).Error)
+		}
+		store = restartEdge(t, db)
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+		for range 3 {
+			_, err := a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+			require.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+		}
+		served(store, "user:alice:cli", "a token that lacks nothing")
+		require.NoError(t, store.ApplyAgentLists(none))
+		served(store, token, "the control plane has sent its agents, without a restart")
+		require.NoError(t, store.ApplyAgentLists(none))
+		waitStored(t, store.lists)
+		served(restartEdge(t, db), token, "and the rows are replaced")
+		log.Logger = prev
+		assert.Equal(t, 1, strings.Count(out.String(), "until the control plane sends its agents"), out.String())
+		assert.Equal(t, 1, strings.Count(out.String(), "The control plane has sent its agents"), out.String())
+	})
 }

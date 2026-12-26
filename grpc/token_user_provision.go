@@ -142,7 +142,7 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 		log.Warn().Err(err).Msg("Token user provisioning: could not read whether the token's client is an agent; no user is provisioned")
 		return
 	} else if unproven {
-		log.Warn().Str("reason", string(tokenauth.ReasonAgentUnproven)).Str("client_id", res.ClientID).Str("detail", res.UnprovenAgent.Detail).
+		log.Warn().Str("reason", string(tokenauth.ReasonAgentUnproven)).Str("client_id", res.UnprovenAgent.ClientID).Str("detail", res.UnprovenAgent.Detail).
 			Msg("Token user provisioning: the token lacks the claims that identify its agent; it is refused")
 		return
 	}
@@ -181,17 +181,17 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 }
 
 // unprovenAgent reports whether res is refused as the edge does it: its client
-// is bound as an Entra agent, and the token lacks the claims that identify the
-// agent (tokenauth.UnprovenAgent).
+// is bound as an Entra agent of the issuer, whatever tenant the binding names,
+// and the token lacks the claims that identify the agent
+// (tokenauth.UnprovenAgent).
 func unprovenAgent(db *gorm.DB, res *tokenauth.Result) (bool, error) {
 	if res.UnprovenAgent == nil {
 		return false, nil
 	}
-	_, err := models.FindAppBinding(db, models.AppBindingEntraAgent, res.IssuerID, res.TenantID, res.UnprovenAgent.ClientID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	return err == nil, err
+	var n int64
+	err := db.Model(&models.AppTokenBinding{}).
+		Where("kind = ? AND issuer_id = ? AND client_id = ?", models.AppBindingEntraAgent, res.IssuerID, res.UnprovenAgent.ClientID).Count(&n).Error
+	return n > 0, err
 }
 
 // tokenUserRequest is the request to resolve subject from a token of issuer

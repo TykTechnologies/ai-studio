@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -231,6 +232,7 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 		rows[hubListAgents] = &pb.TokenBindingTable{Agents: sortedAgents(st.pushed), AgentsSet: !st.pushedHeld, ReadAt: readAtProto(st.pushedAt)}
 	}
 	if unchecked && !st.unchecked {
+		log.Info().Msg("The control plane has sent its agents: agent Apps and tokens are checked again")
 		// The row may be the one that could not be read.
 		rows[hubListSentAgents] = sentListLocked()
 	}
@@ -353,6 +355,7 @@ func restoreAgents(lists *hubLists) {
 	defer agentState.mu.Unlock()
 	st := &agentState
 	st.lists, st.unchecked = lists, false
+	var unread error
 	read := func(kind string) (*pb.TokenBindingTable, time.Time) {
 		msg := &pb.TokenBindingTable{}
 		storedAt, err := lists.loadStored(kind, msg)
@@ -362,7 +365,7 @@ func restoreAgents(lists *hubLists) {
 			// without one (known), but another App's request with the agent
 			// as its actor is not.
 			st.unchecked = true
-			log.Error().Err(err).Msg("Agent Apps, and tokens with an actor, are refused with 503 until the control plane sends its agents")
+			unread = errors.Join(unread, err)
 		case !storedAt.IsZero():
 			return msg, storedAt
 		}
@@ -392,6 +395,9 @@ func restoreAgents(lists *hubLists) {
 	}
 	if msg, _ := read(hubListSuspendedAgents); msg != nil {
 		st.statusSet, st.statusAt, st.suspended = msg.AgentStatusSet, readTime(msg.ReadAt), idSet(msg.SuspendedAgentApps)
+	}
+	if unread != nil {
+		log.Error().Err(unread).Msg("Agent Apps, tokens with an actor, and Entra tokens without the claims that identify an agent are refused with 503 until the control plane sends its agents")
 	}
 	if st.known == nil {
 		st.known = map[uint32]bool{}

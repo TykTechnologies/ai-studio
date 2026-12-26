@@ -365,3 +365,26 @@ func TestActorAgent(t *testing.T) {
 	agent, _ = (*Registry)(nil).ActorAgent(Request{})
 	assert.Nil(t, agent, "no registry")
 }
+
+// An Entra agent is found by issuer and value, whatever tenant its binding
+// names, and never under another issuer.
+func TestEntraAgent(t *testing.T) {
+	r := New([]*pb.AgentAppConfig{
+		{AppId: 1, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "bot"), binding(models.AppBindingTokenClient, 1, "t1", "cli")}},
+		{AppId: 2, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 2, "t1", "bot"), binding(models.AppBindingEntraAgent, 1, "", "no-tenant")}},
+		{AppId: 3, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "twice")}},
+		{AppId: 4, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "twice")}},
+	})
+	for _, tc := range []struct {
+		issuer uint
+		value  string
+		want   uint
+	}{{1, "bot", 1}, {2, "bot", 2}, {3, "bot", 0}, {1, "no-tenant", 2}, {2, "no-tenant", 0}, {1, "cli", 0}, {1, "", 0}, {1, "twice", 3}} {
+		var got uint
+		if a := r.EntraAgent(tc.issuer, tc.value); a != nil {
+			got = a.AppID
+		}
+		assert.Equal(t, tc.want, got, "%d %q", tc.issuer, tc.value)
+	}
+	assert.Nil(t, (*Registry)(nil).EntraAgent(1, "bot"))
+}

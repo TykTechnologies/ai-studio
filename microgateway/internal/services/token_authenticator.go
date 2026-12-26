@@ -283,7 +283,7 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 		return c, a.clientAppOff(res, binding.AppID)
 	}
 	c.bound, c.appID = ok, binding.AppID
-	if err := a.unprovenAgent(res, ok); err != nil {
+	if err := a.unprovenAgent(res); err != nil {
 		return c, err
 	}
 	if c.user = a.tokenUser(res); c.user.link.Disabled {
@@ -295,16 +295,16 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 // unprovenAgent refuses a token without the claims that identify an agent
 // (tokenauth.UnprovenAgent) when its client is bound as an Entra agent. The
 // registry answers from memory. While the edge cannot read the agents it last
-// held, a client the binding table does not have (inTable) gets a retryable 503.
-func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result, inTable bool) error {
+// held, a client it does not know as one gets a retryable 503.
+func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result) error {
 	token := res.UnprovenAgent
 	if token == nil {
 		return nil
 	}
 	registry := InstalledAgents()
-	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingEntraAgent, IssuerID: res.IssuerID, TenantID: res.TenantID, Value: token.ClientID})
+	agent := registry.EntraAgent(res.IssuerID, token.ClientID)
 	if agent == nil {
-		if registry.Unchecked() && !inTable {
+		if registry.Unchecked() {
 			return fmt.Errorf("the token's client may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
 		}
 		return nil
