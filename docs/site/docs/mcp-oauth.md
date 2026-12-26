@@ -153,13 +153,13 @@ A refresh is refused with `invalid_grant` when:
 - a [coding tool](./coding-agent-sign-in.md)'s sign-in is older than `OAUTH_SIGN_IN_MAX_LIFETIME` (30 days by default), or the user is no longer a member of the project it is for;
 - it was already used (see below).
 
-The user then has to sign in again.
+The user then has to sign in again, except after a used token of [Claude Code's sign-in client](#claude-code-s-sign-in-client).
 
 ## Reuse and revocation
 
 A refresh token or an authorization code that is presented a second time may have been stolen. AI Studio then revokes the whole token family, which is everything issued from the same sign-in:
 
-- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3). Claude Code's sign-in client is [an exception](#claude-codes-sign-in-client).
+- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3). Claude Code's sign-in client is [an exception](#claude-code-s-sign-in-client).
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
 
 In the Enterprise Edition, the audit trail records this once for each revoked sign-in, as **OAuth Token Reuse**, with the endpoint that was used.

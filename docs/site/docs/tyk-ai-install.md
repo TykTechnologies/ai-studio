@@ -250,7 +250,7 @@ tyk-ai login --agent claude-code --studio https://studio.example.com --in-file
 
 - Programs that you run can read this file. Other users of the machine cannot, apart from its administrators.
 - `tyk-ai` remembers the choice for this sign-in. Its other commands need no extra option. To go back to the keychain, unlock it and run `tyk-ai login` without `--in-file`.
-- **An older sign-in in the locked keychain stays valid in AI Studio** until it expires. `tyk-ai` cannot read it, so it cannot end it, and prints a warning. A later `tyk-ai logout` ends only the new sign-in. To end the old one, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
+- **An older sign-in in the locked keychain normally stays valid in AI Studio** until it expires. `tyk-ai` cannot read it, so it cannot end it, and prints a warning. A later `tyk-ai logout` ends only the new sign-in. To end the old one, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
 
 **If `tyk-ai` cannot read the keychain at all**, for example because `secret-tool` was removed from a Linux machine, `tyk-ai logout` says `not signed out` and changes nothing. Install `secret-tool` again and run `tyk-ai logout`. If you cannot, `tyk-ai login` and then `tyk-ai logout` make `tyk-ai` forget the old sign-in, but its tokens stay in the keychain and stay valid in AI Studio. To end it there, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
 
