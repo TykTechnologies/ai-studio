@@ -115,7 +115,7 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			{quiet.ID, "Unexpected agent type in project Team *other*: acme_bot", fmt.Sprintf("/admin/projects/%d", other)},
 		}, got)
 		assert.Equal(t, "Project Team *eng* received LLM calls from the agent type codex, which is not one of its expected agent types (claude_code). "+
-			"The agent type was detected from the request; it is not verified.\n\nLatest call: 2026-12-26 00:36 UTC, App Bot.\n\n"+
+			"The agent type was detected from the request; it is not verified.\n\nLatest such call: 2026-12-26 00:36 UTC, App Bot.\n\n"+
 			"If this agent type may be used, add it to the project's expected agent types.", content[0])
 		assert.Contains(t, content[2], "The agent type is verified.")
 
@@ -150,7 +150,7 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		call(eng, now.Add(23*time.Hour+10*time.Minute), "codex", "declared", unexpected)
 		got, content = run(now.Add(23*time.Hour + 30*time.Minute))
 		assert.Equal(t, []sent{{admin.ID, codex, adminLink}, {lead.ID, codex, leadLink}, {late.ID, codex, leadLink}}, got)
-		assert.Contains(t, content[0], "The client named this agent type itself; it is not verified.")
+		assert.Contains(t, content[0], "The agent type was detected from the request; it is not verified.\n\nLatest such call: 2026-12-26 01:00 UTC", "the stronger evidence, of the day before")
 
 		assert.Equal(t, mailedTo{lead.Email, late.Email}, *mailed, "the administrator switched emails off")
 
