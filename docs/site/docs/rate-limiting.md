@@ -119,8 +119,7 @@ A `tokens` rule counts each response's input plus output tokens, as the vendor r
 
 | Vendor | Counted |
 |---|---|
-| OpenAI, Google AI | Input including cached prompt tokens, plus output. |
-| Vertex | Input as Gemini reports it (cached included), plus output. |
+| OpenAI, Google AI, Vertex | Input including cached prompt tokens, plus output. |
 | Anthropic, Bedrock | Input plus output. Cache reads and writes, which these vendors report beside the input, are not added. |
 
 Output includes reasoning and thinking tokens. Tokens are added after the response, so a request is checked against the tokens counted before it: one large request can take a counter past its limit, and the next request is refused.
