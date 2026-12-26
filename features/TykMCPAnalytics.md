@@ -179,6 +179,8 @@ Ingest administration (under the Tyk connection):
   statistics only, except for Apps that got the server while it took keys.
   JWT, external OAuth, mTLS and keyless servers always get per-server
   statistics only.
+- Calls to a server with token exchange are not attributed: the record names
+  the gateway's client at the identity provider, not the calling agent.
 - Tyk 5.17 writes the actor of a token exchange to its log and audit events,
   not to the analytics record, so those calls stay unattributed.
 - The Gateway does not record a tool result's `isError`, the JSON-RPC id or

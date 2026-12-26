@@ -785,7 +785,9 @@ and AI Studio shows a warning.
 **Changing it later.** A push cannot change which tokens the proxy accepts: its
 OAuth 2.1 settings, authorization servers, audience or security requirements.
 Delete the proxy and register it again. The upstream token exchange can be
-changed.
+changed, and with it the only audiences a push does change: a push can [accept
+the upstream's audience](#accept-tokens-for-the-upstream-s-audience), and takes
+it out when it turns token exchange off or changes its audience.
 
 **Proxies from earlier releases.** An OAuth 2.1 proxy AI Studio registered
 before 2.4 has no token validation, so Tyk refuses every external token on it.
@@ -793,15 +795,18 @@ The next sync adds it on a full-mode connection, and so does a push. Until
 then the server's page says *Token validation: not set*.
 
 **The client's token stays at the gateway.** AI Studio adds the request header
-`Connection: Authorization` to the proxy, unless it uses [token
-exchange](#upstream-identity). Tyk then checks the token and leaves it out of
-the request to the MCP server. AI Studio sets the header when it registers or
+`Connection: Authorization` to the proxy, unless Tyk [exchanges the
+token](#upstream-identity) on every call. Tyk then checks the token and leaves
+it out of the request to the MCP server. A REST API exposed as an MCP server
+does not get the header, because Tyk sends no client token there. AI Studio
+sets the header when it registers or
 pushes a proxy, and in the definition of a handoff package. On a full-mode
 connection, a sync also sets it on the servers registered or submitted in AI
 Studio that lack it, up to 50 for each connection and sync; the others follow
 at later syncs, and the run says how many are left. Servers that get their
-token validation from the same sync are not held back by this limit. In the
-same write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth
+token validation from the same sync are not held back by this limit, but they
+count toward the 50, so fewer of the others follow in that sync. In the same
+write it takes out `stripAuthorizationData`, with which Tyk refuses OAuth
 2.1 calls. It changes nothing else in the definition.
 
 An upstream that relies on the client's token needs a credential of its own: a
@@ -814,8 +819,8 @@ On OAuth 2.1 proxies, AI Studio refuses these request header settings, for all
 calls or for a single operation, tool, resource or prompt, in the definition,
 the overrides and the connection's API template:
 
-- another `Connection` header, or its removal. With token exchange, any
-  `Connection` header;
+- another `Connection` header, or its removal. Where Tyk exchanges the
+  token on every call, any `Connection` header;
 - an added `Authorization` header: Tyk would check it instead of the client's
   token. Use another name, such as `X-API-Key`;
 - the removal of the `Authorization` header: Tyk needs the token until its last
@@ -829,13 +834,16 @@ nothing and its run says why.
 A sync leaves a proxy as it is and notifies the administrators with the reason
 if the proxy:
 
-- uses token exchange;
 - takes the client's token from another place than the `Authorization` header;
 - has `Connection` or `Authorization` request headers of its own;
 - has a request header transform that is switched off but has entries;
-- has another sign-in method in use, such as access keys.
+- has another sign-in method in use, such as access keys;
+- has the same field in two spellings. Remove one at Tyk.
 
-Check what the upstream of these servers gets.
+Check what the upstream of these servers gets. The notification comes once for
+each list of servers, not at every sync. A proxy that exchanges the token on
+every call does not need the header. It is on the list only if something is wrong
+with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
 
 To send the upstream the client's token as well, replace the header on the Tyk
 Dashboard with another `Connection` header, such as `Connection: keep-alive`.
@@ -845,6 +853,35 @@ user's name. [Token exchange](#upstream-identity) is the better choice: it
 gives the upstream a token of its own. If you only take the header out, the
 next sync sets it again. A sync does not change proxies created on the
 Dashboard, unless a submission adopted them.
+
+Tyk refuses the OAuth 2.1 calls of a server with `stripAuthorizationData`. If
+another sign-in method is in use there, AI Studio leaves the setting on,
+because it may keep that method's credential from the upstream. If the server
+has the header `Connection: Authorization` too, or exchanges the token on every
+call, administrators get the notification *OAuth 2.1 calls refused by Tyk*;
+otherwise it is in the list above. To have the calls accepted, remove the other
+sign-in method. On a full-mode connection, the next sync then takes the setting
+out. A push leaves the setting on in the same way and shows a warning.
+
+**Connections that are not in full mode.** AI Studio does not change the proxies
+there. The notification *MCP servers to check for client credentials* names the
+servers registered or submitted in AI Studio to check, and the credential to
+look for: the client's Tyk key, its OAuth 2.1 token, or both. Check what each
+upstream gets, and whether it may have it. *OAuth 2.1 calls refused by Tyk* also
+names the servers there. To have their calls accepted, change the server at Tyk
+in this order:
+
+1. Remove any other sign-in method in use.
+2. Add the global request header `Connection: Authorization` if it is missing,
+   unless Tyk [exchanges the token](#upstream-identity) on every call.
+3. Take `stripAuthorizationData` out.
+
+Or put the connection in full mode and remove the other sign-in method; the next
+sync does the rest.
+
+If a server there exchanges the token on every call but has the header
+`Connection: Authorization`, the upstream does not get the exchanged token
+either. Administrators get a notification; remove the header at Tyk.
 
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
@@ -864,16 +901,18 @@ the MCP server behind the proxy. The server's page shows which one is in use.
 **Token exchange** swaps the caller's token at your identity provider and
 sends the result upstream. It is for remote MCP servers with OAuth 2.1
 consumer authentication, because the caller's token is what gets exchanged.
-It replaces a static upstream header.
+It replaces a static upstream header. The server also has to [accept tokens for
+the upstream's audience](#accept-tokens-for-the-upstream-s-audience).
 
 | Field | Meaning |
 |---|---|
 | Grant | **Token exchange (RFC 8693)**, or **JWT bearer delegation at the identity provider (RFC 7523)**, which sends the caller's token as the assertion. The second one is not Tyk's own upstream JWT bearer, where the gateway signs an assertion and no user is involved. |
 | Token endpoint | Where the gateway exchanges the token. |
-| Token issuers | Optional: the issuers whose tokens this provider exchanges. |
+| Token issuers | The issuers whose tokens this provider exchanges. If you leave it empty when you register the server, AI Studio enters the issuers of the server's authorization servers. A push does not fill it in. |
 | Client authentication | A client secret (basic or post), or **Private key JWT** with the ID of a certificate stored in Tyk. |
 | Client id, Client secret | The gateway's own client at the identity provider. |
-| Audience, Scopes, Timeout | Optional: what to ask for, and how long to wait, such as `15s`. |
+| Audience | The upstream's audience, which the exchanged token carries. No other MCP server may use it. The review step asks you to [accept it](#accept-tokens-for-the-upstream-s-audience). Administrators only. |
+| Scopes, Timeout | Optional: what to ask for, and how long to wait, such as `15s`. |
 
 **Delegation (Tyk 5.17)** also sends an *actor token* that names the agent. Use
 it with the **Token exchange (RFC 8693)** grant only: Tyk does not support actor
@@ -889,6 +928,116 @@ tokens with the JWT bearer grant.
 Secrets are write-only. They go to Tyk, and AI Studio neither stores nor shows
 them. A reference such as `env://NAME`, `secrets://name`, `vault://path` or
 `consul://path` is passed on for Tyk to resolve.
+
+#### Accept tokens for the upstream's audience
+
+Tyk checks the token more than once during a call, and after the exchange it
+checks the exchanged token. Token exchange therefore works only if the server
+accepts tokens for the upstream's audience next to its own. An administrator
+has to accept these audiences by name, because this has two limits:
+
+- **A client that has a token for the upstream can call the server.** It needs
+  no token made for this server. Check at your identity provider who can get
+  one.
+- **Analytics do not name the calling agent, and its calls are not booked to an
+  App.** Do not use token exchange where you need usage or cost for each App.
+
+You accept them when you register the server, and when a push turns token
+exchange on or adds an audience to it. If a server does not accept an audience
+that its token exchange already asks for, accept it with a push in the same way.
+AI Studio works out the list from the finished definition, with the connection's
+API template and your overrides. A checkbox names the audiences:
+
+- when you register a server, on the **Review and create** step. **Create** stays
+  off until you tick it;
+- in the **Definition** section of the server's page, after **Validate
+  definition**. It names only the audiences that the server does not accept yet.
+  Any edit or new validation clears it.
+
+Only an administrator can accept them. The `mcp-servers: execute` permission is
+not enough: for a custom role that has it, the checkbox is off.
+
+In the API, a dry run of `POST /mcp-servers/register` or
+`POST /mcp-servers/{id}/push` (`?dry_run=1`) returns the list as
+`upstream_audiences`. For a push, these are only the audiences that the server
+does not accept yet. Send exactly the names from the list as
+`accepted_upstream_audiences`, at the top level of the request, next to its other
+fields:
+
+```json
+{"accepted_upstream_audiences": ["https://crm.example.com"]}
+```
+
+- AI Studio refuses a registration without the names, and any request with names
+  other than the ones on that list. It says which ones it needs. This
+  also happens if an edit at Tyk or a changed template changed the list after the
+  dry run.
+- A push without the field accepts no new audience. It is refused if it turns
+  token exchange on or changes its audiences so that the server has to accept
+  another one. If the push itself turns token exchange off or changes its
+  audience, the audience that is no longer needed is taken out, with or without
+  the field.
+- If the dry run returns no list, leave the field out.
+- Anyone but an administrator who sends names gets a `403`, in a dry run too.
+
+AI Studio refuses token exchange if a provider names no audience, also with the
+JWT bearer grant, or if an audience is the server's own or its endpoint, is used
+by another MCP server, or is a URL that is not valid or has a credential or a
+fragment in it. In the same way, a new server cannot use an audience that another
+server accepts for its upstream. AI Studio compares the servers it knows; check
+at your identity provider that nothing else uses the audience.
+
+On a server created on the Tyk Dashboard, AI Studio does not set the accepted
+audiences. Add them to the allowed audiences of the server's JWT scheme there.
+
+A submission cannot accept audiences. If the connection's API template turns
+token exchange on, AI Studio refuses to validate the submission or to create its
+proxy, whatever its sign-in method. Register the server on the **MCP servers**
+page instead, or use a template without token exchange.
+
+If the definition of a new server turns token exchange on but the server does not
+use OAuth 2.1 sign-in, AI Studio does not check the audiences. The review step
+then shows a warning that lists them.
+
+The exchanged token also has to pass the server's other checks, or Tyk refuses
+the calls:
+
+- it must come from one of the server's own authorization servers;
+- if the server requires scopes, it must carry them. Request them in **Scopes**
+  too.
+
+Tyk also refuses the client's token if no provider names its issuer. AI Studio
+shows a warning with the issuers that are missing, when you register the server
+and when you push. Add them to the issuers of a provider.
+
+The server's page shows warnings under **Upstream identity**: which upstream
+audiences the server accepts, which it does not accept, so that Tyk refuses the
+calls, and whether Tyk exchanges the token of every call. The API returns them as
+`upstream_warnings` in the server's details. If you add a second JWT scheme to
+the server at Tyk, these warnings can be wrong or missing; check the accepted
+audiences at Tyk then.
+
+A sync does not change the accepted audiences. It notifies the administrators
+about a server that:
+
+- does not accept its upstream's audience: Tyk refuses its calls. Accept the
+  audience in the **Definition** section of the server's page;
+- shares the audience with another MCP server: a token for one can work at the
+  other. Give each an audience of its own;
+- still accepts the audience after token exchange was turned off, or its
+  audience changed, on the Tyk Dashboard. Remove the audience from the allowed
+  audiences of the server's JWT scheme there. A later push does not remove it,
+  because AI Studio cannot tell why it is on the list.
+
+**Calls without an exchange.** Tyk does not exchange the token of every call if
+a provider with the RFC 8693 grant has no default audience, if a path or tool
+needs no sign-in, or if the definition has another OAuth 2.1 scheme without
+token exchange, even one that is switched off. AI Studio then keeps the header
+`Connection: Authorization` on the proxy. Neither the client's token nor an
+exchanged one reaches the upstream, and administrators get a notification. Set
+the default audience of each provider, require the sign-in everywhere and remove
+the other scheme, or turn token exchange off. Once every call is exchanged, the
+next push or full-mode sync takes the header out.
 
 ### Tool names and descriptions
 
@@ -959,7 +1108,9 @@ definition:
   that AI Studio does not know are kept;
 - every masked value you left alone keeps its live value. In a list, such as
   the token exchange providers, a value belongs to the entry with the same
-  name and endpoints, so you can remove, add or reorder entries. If you rename
+  name and endpoints, so you can remove, add or reorder entries. An entry
+  without a name is matched by its endpoints and client ID. If two entries
+  match, AI Studio refuses the push until you enter the real values. If you rename
   an entry or change one of its endpoints, enter its secrets again; AI Studio
   refuses the push otherwise;
 - the push is refused if the proxy changed on the Dashboard since you loaded
@@ -1197,6 +1348,8 @@ Every other call is counted for its server only. That includes:
 - calls with a token to a server that uses plain JWT instead of OAuth 2.1;
 - calls with a token to a server that sends an actor token upstream: the agent
   is then the actor, which Tyk does not write to its analytics;
+- calls to a server with token exchange, because the record does not name the
+  calling agent. See [the limits](#accept-tokens-for-the-upstream-s-audience);
 - calls with a token through an aggregator;
 - calls to servers with client certificates or without authentication.
 
@@ -1236,7 +1389,7 @@ the `read` action on `analytics`.
 | Resource | Group | Actions | Notes |
 |---|---|---|---|
 | `tyk-connections` | Settings | read, write, delete, execute | execute: activate, disable, probe, sync now. Sensitive and privileged. |
-| `mcp-servers` | Context management | read, write, delete, execute, publish | write: presentation, catalogs, bundle; publish: portal visibility; execute: register, discover an upstream's tools, push, prepare for aggregators, link, create policies, download a handoff with the credential. |
+| `mcp-servers` | Context management | read, write, delete, execute, publish | write: presentation, catalogs, bundle; publish: portal visibility; execute: register, discover an upstream's tools, push, prepare for aggregators, link, create policies, download a handoff with the credential. Not included, administrators only: [accepting the upstream's audiences](#accept-tokens-for-the-upstream-s-audience) and choosing the access policy for OAuth 2.1 tokens. |
 | `mcp-credentials` | AI Portal | read, write, delete, execute | execute: mint, rotate, suspend, resume, revoke, apply a widening change. Sensitive and privileged. |
 
 Portal actions (binding servers, minting a key for one's own App) are
