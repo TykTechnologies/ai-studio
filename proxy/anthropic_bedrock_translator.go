@@ -188,6 +188,9 @@ func anthropicErrorTypeFor(status int) string {
 func (p *Proxy) handleBedrockAnthropicMessages(w http.ResponseWriter, r *http.Request, a llmAttempt, req *AnthropicMessagesRequest, input *bedrockruntime.ConverseInput, reqBody []byte) {
 	relay := &loopbackRelay{}
 	output, err := p.newBedrockLoopbackClient(r, a).Converse(bedrockLoopbackContext(r.Context(), r, relay), input)
+	if err == nil && output.StopReason == "" { // the conversion makes it "end_turn"
+		err = noFinishReason(r.Context(), models.BEDROCK)
+	}
 	if err != nil {
 		f := classifyBedrockError(err, nil).withLoopback(relay)
 		respondAnthropicAttemptFailure(w, f, "Bedrock Converse failed")
@@ -818,7 +821,10 @@ func (s *anthropicStreamState) handleEvent(event types.ConverseStreamOutput) {
 		s.emitBlockStop(idx)
 
 	case *types.ConverseStreamOutputMemberMessageStop:
-		s.stopReason = bedrockVendor.ConvertConverseStopReasonAnthropic(v.Value.StopReason)
+		// An empty one stays empty: the stream then counts as cut off.
+		if v.Value.StopReason != "" {
+			s.stopReason = bedrockVendor.ConvertConverseStopReasonAnthropic(v.Value.StopReason)
+		}
 
 	case *types.ConverseStreamOutputMemberMetadata:
 		if v.Value.Usage != nil {

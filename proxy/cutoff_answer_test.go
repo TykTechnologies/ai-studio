@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -239,7 +240,7 @@ func TestCutOffAnswer_BedrockBreaksAfterMessageStop(t *testing.T) {
 }
 
 // A Bedrock answer whose stop reason is missing or empty is not complete,
-// streamed or buffered.
+// streamed or buffered, on /ai/ and on /anthropic/.
 func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 	t.Parallel()
 	const text = `{"output":{"message":{"role":"assistant","content":[{"text":"hello"}]}}`
@@ -262,6 +263,22 @@ func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 				resp, got = v.harness(t, serve, true).post("/ai/primary/v1/chat/completions", body)
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
 				assert.Equal(t, "fallback", resp.Header.Get(hdrServedLLM))
+			})
+			t.Run(name+"/anthropic "+kind, func(t *testing.T) {
+				t.Parallel()
+				v := cutOffVendors(t)[4]
+				h := v.harness(t, v.answers(tc.streamed, tc.buffered), false)
+				resp, body := h.post("/anthropic/primary/v1/messages", fmt.Sprintf(
+					`{"model":"gpt-4o","max_tokens":64,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, kind == "streamed"))
+				got := string(body)
+				assert.Contains(t, got, `"type":"error"`)
+				assert.NotContains(t, got, `"stop_reason":"`)
+				assert.NotContains(t, got, "message_stop")
+				if kind == "streamed" {
+					assert.Contains(t, got, "hello")
+					return
+				}
+				assert.Equal(t, http.StatusBadGateway, resp.StatusCode, got)
 			})
 		}
 	}
