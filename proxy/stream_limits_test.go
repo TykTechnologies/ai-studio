@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -116,7 +117,7 @@ func TestStreamLimits_SlowClient(t *testing.T) {
 	for _, route := range endRoutes()[1:3] {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
-			const events = 200
+			const events = 100 // more than the gateway can write ahead of the client
 			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
 				big := strings.Repeat("some words ", 6000)
 				if v.buffered == "" {
@@ -139,7 +140,15 @@ func TestStreamLimits_SlowClient(t *testing.T) {
 			for i, kv := 0, route.auth(h); i+1 < len(kv); i += 2 {
 				req.Header.Set(kv[i], kv[i+1])
 			}
-			resp, err := http.DefaultClient.Do(req)
+			client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err == nil {
+					err = conn.(*net.TCPConn).SetReadBuffer(64 << 10)
+				}
+				return conn, err
+			}}}
+			defer client.CloseIdleConnections()
+			resp, err := client.Do(req)
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			time.Sleep(1500 * time.Millisecond)
