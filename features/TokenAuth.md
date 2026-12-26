@@ -115,12 +115,14 @@ A verified subject is the Studio user linked to it in `user_external_identities`
   - **No approval needed:** the App's key is activated before the binding is written; the answer is READY with the App, so the first request is served.
   - **Approval needed** (the settings default, overridden per mapping; any matched mapping requiring approval wins): the App is made inactive and flagged (`oauth2_pending_approval`) before the binding is written, and the binding is pending. If it cannot be deactivated it is deleted and the client refused. Admins are notified once per client (deduplicated notification id, linking to the App). The answer is PENDING (only for an App in the edge's namespace or global; otherwise REFUSED).
   - An approved client whose App or key is inactive is refused.
+  - **An agent's App (`agent_app_id` in the request, instead of an issuer and client):** READY with the App when it is a live agent App of the edge's namespace or a global one, else REFUSED. Provisions nothing. The edge asks for the agent of a verified SVID whose binding it was sent as live, when it does not hold the App (`fetchAgentApp`), so an agent approved since the last configuration push is served without one.
   - **Later tokens from the same client:** whether a pending App still needs approval is judged on what it was provisioned with, never on the token asking. Turning approval off approves a waiting App on its client's next request once none of its mappings require approval; if a mapping was removed, it stays pending.
 - **Approve:** all or nothing: activates the App and its key, clears the governance flag and approves the binding; on failure the binding is pending again and the App inactive and flagged. Activating a pending App from the Apps UI counts as approval. **Reject** deletes the App (and its binding).
 - **Edge caching of answers** (`microgateway/internal/services/token_client_resolver.go`):
   - PENDING is kept for 10 minutes (asked again at once if the approval setting changes), REFUSED for 1 minute, a failed call for 10 s. An older hub (Unimplemented) is treated as a refusal.
   - READY is kept for at most 1 s, from when the answer arrived, and only while no binding table has been applied since the hub was asked, so a revocation is refused within the revocation bound.
   - A pending or refused answer about an unbound client holds while it is still unbound. One given while the table named the client (its App missing on the edge) holds only while the table is unchanged.
+  - An answer that brings no agent App holds for the same times, and only while no binding table has been applied since. For an SVID, a refusal (also an older hub's) is `invalid_token` and a failed call a retryable 503.
   - A kept answer is served without waiting on a call in flight. Whether the edge holds an App is cached per configuration generation, misses included.
   - An edge without a database refuses a resolved client (`unknown_client`).
 

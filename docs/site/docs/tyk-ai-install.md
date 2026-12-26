@@ -231,12 +231,12 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 - **On macOS**, the system asks for the keychain's password. When a tool asks `tyk-ai` for a token, `tyk-ai` waits only about three seconds, and then ends with `security did not answer in time; is the keychain locked?`
 - **On Linux**, `tyk-ai` says `the keyring is locked`. Unlock the keyring by signing in on the desktop of that machine.
 
-**If the keychain cannot keep a new sign-in, `tyk-ai login` stops**, whatever the reason. It ends the new sign-in in AI Studio, gives the reason, and prints the command with `--in-file`. `tyk-ai setup` does the same when it signs you in. It has no `--in-file` of its own: run the printed command, then `tyk-ai setup` again. If the keychain does not answer, that takes about a minute. Besides a keychain that you cannot unlock, you need `--in-file` in these cases:
+**If the keychain cannot keep a new sign-in, `tyk-ai login` and `tyk-ai setup` stop**, whatever the reason. They give the reason and print the same command with `--in-file`. A keychain that does not work at all is reported before you approve anything. Whether it is locked is sometimes only found out after the approval: `tyk-ai` then ends the new sign-in in AI Studio. If the keychain does not answer, `tyk-ai` waits about a minute for it. Besides a keychain that you cannot unlock, you need `--in-file` in these cases:
 
 - on Windows, an SSH session that you opened with a key
 - on Linux, a server that has `secret-tool` but no keyring service running
 
-Only on a machine without a keychain program does `tyk-ai login` use a file by itself, with a warning.
+Only on a machine without a keychain program do they use a file by themselves, with a warning.
 
 **If the keychain cannot save a renewed token**, the sign-in moves to a file, with a warning, and stays there until the next `tyk-ai login`.
 
@@ -246,6 +246,8 @@ Only on a machine without a keychain program does `tyk-ai login` use a file by i
 tyk-ai login --agent claude-code --studio https://studio.example.com --in-file
 ```
 
+`tyk-ai setup claude-code --studio https://studio.example.com --in-file` does it together with the setup. If you are signed in already and `tyk-ai` can read that sign-in, `setup` leaves it where it is.
+
 - Programs that you run can read this file. Other users of the machine cannot, apart from its administrators.
 - `tyk-ai` remembers the choice for this sign-in. Its other commands need no extra option. To go back to the keychain, unlock it and run `tyk-ai login` without `--in-file`.
 - **An older sign-in in the locked keychain stays valid in AI Studio** until it expires. `tyk-ai` cannot read it, so it cannot end it, and prints a warning. A later `tyk-ai logout` ends only the new sign-in. To end the old one, see [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in).
@@ -254,7 +256,7 @@ tyk-ai login --agent claude-code --studio https://studio.example.com --in-file
 
 ## What was tested
 
-**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring, and so were `tyk-ai login`, `token`, `setup`, `logout` and `login --in-file` with that keyring locked, and `tyk-ai login` with no keyring service running. That was in a container, with a test server in place of AI Studio.
+**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0. Keeping the sign-in in a keyring was tested on Ubuntu 24.04 with GNOME Keyring, and so were `tyk-ai login`, `token`, `setup`, `logout` and `login --in-file` with that keyring locked, and `tyk-ai login` with no keyring service running. That was in a container, with a test server in place of AI Studio. That `tyk-ai setup` reports a keyring without a D-Bus session or without a keyring service before the sign-in was tried on Debian 12, also in a container.
 
 **macOS:** macOS 26 on Apple silicon, with a `tyk-ai` that was built for the test, not one from a release. These worked:
 
@@ -281,7 +283,7 @@ The policies in this test only set the gateway and the token helper. Permissions
 - Windows 10 and 11, Windows on ARM, WSL, and a machine in a Windows domain
 - on Windows: the settings window for the `PATH`, the warning about unsigned files, and `--in-file`
 - on Linux: another keyring than GNOME Keyring, such as KWallet, and `--in-file` in a real SSH session
-- `tyk-ai setup` with a keychain that cannot keep the sign-in
+- on macOS and Windows: `tyk-ai setup` with a keychain that cannot keep the sign-in
 - the ADMX template
 - OpenCode on Windows
 - the files for Linux on ARM and for Intel Macs, and the macOS and Windows files from a release

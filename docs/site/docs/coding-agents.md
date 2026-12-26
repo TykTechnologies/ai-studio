@@ -73,7 +73,7 @@ For the session, the agent's own session ID comes first, then `X-Tyk-Session-Id`
 
 **We recommend this for every Claude Code user.** Without it, AI Studio sees a session's calls but not its turns, and can't tell a compaction or a side request from a normal call.
 
-Claude Code sends its [gateway hint headers](https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers) to a custom base URL only if you turn them on. Set this variable, for example in the `env` block of the managed settings:
+Claude Code sends its [gateway hint headers](https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers) to a custom base URL only if you turn them on. The [setup from the Portal](./coding-agent-setup.md) does that, unless an assigned policy leaves out `hints` in its `headers` section. To set it yourself, add this variable to the `env` block of the managed settings or of your own `~/.claude/settings.json`:
 
 ```json
 {
@@ -133,9 +133,21 @@ You can also filter by `app_id`, `user_id` (`0` for an unknown user), `project_i
 
 ## Proxy logs
 
-The proxy logs on an App's or a model provider's page show the agent type, its version and source, and the session under the time of each call. You can filter by agent type, agent type source and session ID. In the API, the filters are `agent_type_id`, `agent_type_source` and `session_id`.
+The proxy logs on an App's or a model provider's page show the agent type, its version and source, and the session under the time of each call. They also show the [managed policy](./coding-agent-policies.md) the client was set up with: its ID, its version and whether that was verified. Hover over the policy to see its checksum.
 
-**The log export ignores these three filters.** It exports the calls of every agent and session that match the rest of the export.
+A call from a version you don't accept is marked **Version too old** or **Version blocked** ([Version rules](#version-rules)).
+
+You can filter by agent type, agent type source and session ID. **Only agent versions too old or blocked** keeps the marked calls, also those without a session. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id` and `agent_version_flagged=true`.
+
+**Not every call has the mark and the checksum.** Both come with the usage that is recorded for a call. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they have both. These calls have neither, and the filter doesn't find them:
+
+- Requests that only count tokens, with Anthropic and OpenAI.
+- Refused or failed calls to OpenAI's Responses API, which Codex uses.
+- Streaming calls in Amazon Bedrock's own API format that failed at Bedrock.
+- Failed calls whose answer the gateway can't read, such as an HTML error page.
+- Calls refused because of their key, their App or their agent type.
+
+**The log export ignores these filters.** It exports the calls of every agent and session that match the rest of the export.
 
 ## Agent types
 
@@ -168,7 +180,7 @@ If several match, the whole name wins, then the longest beginning.
 
 ### Version rules
 
-Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session (`agent_version_flag` in the API: `below_min` or `blocked`).
+Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session and in the [proxy logs](#proxy-logs) (`agent_version_flag` in the API: `below_min` or `blocked`).
 
 - A new rule takes up to a minute to apply. Earlier calls are not flagged.
 - A pre-release suffix is ignored for the minimum: `2.1.0-beta` counts as `2.1.0`.
