@@ -26,7 +26,10 @@ type tieredResponse struct {
 	tier string
 }
 
-var _ models.IPriceAdjustedResponse = tieredResponse{}
+var (
+	_ models.IPriceAdjustedResponse = tieredResponse{}
+	_ models.ICacheTTLResponse      = tieredResponse{}
+)
 
 func (t tieredResponse) ServiceTier() string      { return t.tier }
 func (t tieredResponse) PriceMultiplier() float64 { return 1 }
@@ -34,6 +37,12 @@ func (t tieredResponse) PriceMultiplier() float64 { return 1 }
 // GetReasoningTokens passes on what the wrapped reply reports, which the
 // embedded interface hides.
 func (t tieredResponse) GetReasoningTokens() *int { return models.ReasoningTokens(t.ITokenResponse) }
+
+// GetCacheWrite1hPromptTokens passes on what the wrapped reply says, as
+// GetReasoningTokens.
+func (t tieredResponse) GetCacheWrite1hPromptTokens() int {
+	return models.CacheWrite1hPromptTokens(t.ITokenResponse)
+}
 
 // MissingUsage passes on what the wrapped reply says, as GetReasoningTokens.
 func (t tieredResponse) MissingUsage() (prompt, completion bool) {

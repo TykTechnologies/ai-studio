@@ -21,6 +21,18 @@ func (d *AnthropicOutputTokensDetails) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+func (d *AnthropicCacheCreation) UnmarshalJSON(b []byte) error {
+	type plain AnthropicCacheCreation
+	*d = AnthropicCacheCreation(lenient[plain](b))
+	return nil
+}
+
+func (d *CacheWriteTokensDetails) UnmarshalJSON(b []byte) error {
+	type plain CacheWriteTokensDetails
+	*d = CacheWriteTokensDetails(lenient[plain](b))
+	return nil
+}
+
 // lenient is b as a T, or the zero T when b is not one.
 func lenient[T any](b []byte) T {
 	var v, zero T

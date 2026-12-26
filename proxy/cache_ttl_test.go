@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/responses"
+	openaiVendor "github.com/TykTechnologies/midsommar/v2/vendors/openai"
 )
 
 // Prices for the 1 hour cache write tests, per token: a 5 minute write at
@@ -113,6 +114,33 @@ func TestBuildChatRecord_Anthropic1hCacheWrites(t *testing.T) {
 			assert.Equal(t, ttlWrite, rec.CacheWritePromptTokens)
 			assert.Equal(t, tc.want1h, rec.CacheWrite1hPromptTokens)
 			assert.InDelta(t, tc.cost, rec.Cost, 1e-6)
+		})
+	}
+}
+
+// OpenAI's 12 hour cache writes are stored as the long part of the cache
+// writes and billed at the price for it. Without that price they bill at the
+// cache write price, and without that one at the input price.
+func TestBuildChatRecord_OpenAI12hCacheWrites(t *testing.T) {
+	const model = "gpt-5.6-luna"
+	llm := &models.LLM{ID: 1, Vendor: models.OPENAI}
+	// 12,000 input tokens: 4,000 read, 3,000 written for 30 minutes and 4,000
+	// for 12 hours; 1,000 are in no cache.
+	usage := &openaiVendor.ResponsesUsage{Model: model, InputTokens: 12000, OutputTokens: 100, CachedTokens: 4000, CacheWriteTokens: 7000, CacheWrite12hTokens: 4000}
+	for name, tc := range map[string]struct{ write, write12h, usd float64 }{
+		"both prices":          {1.25e-6, 2.5e-6, 0.00100 + 0.00040 + 0.00375 + 0.01000 + 0.00060},
+		"no 12 hour price":     {1.25e-6, 0, 0.00100 + 0.00040 + 0.00375 + 0.00500 + 0.00060},
+		"no cache write price": {0, 0, 0.00100 + 0.00040 + 0.00300 + 0.00400 + 0.00060},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := new(MockService)
+			svc.On("GetModelPriceByModelNameAndVendor", model, string(models.OPENAI)).Return(&models.ModelPrice{ModelName: model, Vendor: string(models.OPENAI),
+				CPIT: 1e-6, CPT: 6e-6, CacheReadPT: 0.1e-6, CacheWritePT: tc.write, CacheWrite1hPT: tc.write12h, Currency: "USD"}, nil)
+			rec := buildChatRecordFor(svc, llm, &models.App{ID: 1}, usage, model, time.Now())
+			assert.Equal(t, 1000, rec.PromptTokens)
+			assert.Equal(t, 7000, rec.CacheWritePromptTokens)
+			assert.Equal(t, 4000, rec.CacheWrite1hPromptTokens)
+			assert.InDelta(t, tc.usd*10000, rec.Cost, 1e-6)
 		})
 	}
 }

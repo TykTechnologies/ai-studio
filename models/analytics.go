@@ -93,7 +93,7 @@ type LLMChatRecord struct {
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
 	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
-	// written with the 1 hour cache TTL (ICacheTTLResponse), priced at
+	// written with the 1 hour cache TTL (12 hours for OpenAI; ICacheTTLResponse), priced at
 	// ModelPrice.CacheWrite1hPT; the rest are 5 minute writes. 0 when the
 	// vendor reported no split, and NULL on older rows.
 	CacheWrite1hPromptTokens int `gorm:"column:cache_write_1h_prompt_tokens"`
