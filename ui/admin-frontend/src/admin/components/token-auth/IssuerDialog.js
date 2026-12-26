@@ -368,7 +368,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
             {draft.groups_claim.trim() && (
               <Box sx={{ mt: 2 }}>
                 <Typography variant="body2" sx={{ mb: 1 }}>
-                  Group mapping (claim value to team; applied on every request)
+                  Group mapping (claim value to team). Microgateways use a change after the next configuration push.
                 </Typography>
                 {draft.group_mapping.map((g, i) => (
                   <Stack direction="row" spacing={1} key={g.key} sx={{ mb: 1 }} alignItems="flex-start">

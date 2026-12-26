@@ -73,7 +73,7 @@ export const AppProjectField = ({ workspaceId, value, onChange, error = '' }) =>
   const current = value === null || value === undefined ? '' : Number(value);
   return (
     <FormControl fullWidth error={Boolean(error)}>
-      <InputLabel id="app-project-label">Charge to project</InputLabel>
+      <InputLabel id="app-project-label" shrink>Charge to project</InputLabel>
       <Select
         labelId="app-project-label"
         label="Charge to project"
@@ -81,6 +81,7 @@ export const AppProjectField = ({ workspaceId, value, onChange, error = '' }) =>
         onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
         data-testid="app-project-select"
         displayEmpty
+        notched
       >
         <MenuItem value="">None</MenuItem>
         {projects.map((p) => (
