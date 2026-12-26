@@ -37,7 +37,12 @@ SESSION_TIMEOUT=24h
 ENABLE_RATE_LIMITING=true
 
 # Gateway defaults
-GATEWAY_TIMEOUT=30s
+# Limits only calls that are not streamed
+GATEWAY_TIMEOUT=5m
+# Streamed calls: the longest silence from the vendor, and the longest whole
+# stream. Values need a unit; the first must not be above the second.
+GATEWAY_STREAM_IDLE_TIMEOUT=5m
+GATEWAY_STREAM_MAX_DURATION=30m
 GATEWAY_ENABLE_FILTERS=true
 GATEWAY_ENABLE_ANALYTICS=true
 
