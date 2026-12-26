@@ -115,7 +115,7 @@ Redaction rules live in a `redactor` built once per service from the built-in li
 `redactor.computeDiff(before, after)`:
 - normalises driver values (`[]byte`, `time.Time`, integers) so SQLite and PostgreSQL produce the same diff;
 - skips `created_at`, `updated_at`, `deleted_at`, `session_token`, heartbeat columns;
-- redacts sensitive keys (by name fragment) but still reports them as changed;
+- redacts sensitive keys (by name fragment, and by table for `secrets.value` and a token issuer's `request_headers`) but still reports them as changed;
 - parses JSON-valued string columns and redacts nested keys;
 - caps output at `MaxBodyBytes`, dropping the largest fields into `_truncated_fields`.
 
@@ -127,7 +127,7 @@ Path policy: audited prefixes `/api/v1/`, `/common/`, `/auth/`, `/oauth/`, `/api
 
 Method policy: `POST/PUT/PATCH/DELETE` always; `GET` only when `RecordReads` or the route is an auth event; `OPTIONS`/`HEAD` never.
 
-Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live.
+Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live. `redactBody` returns only a JSON object or array of at most `MaxBodyBytes`; of any other body the dump holds `body_bytes` (and `truncated` when it is over the limit), and the error column names the size.
 
 Actor: `c.Get("user")` after the chain, plus `auth_method` from the context; on auth routes without a user, the email from the login payload. `Login`/`SSO Login` with status ≥ 400 becomes `Login Failed`/`SSO Login Failed`.
 
