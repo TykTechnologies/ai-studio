@@ -112,6 +112,7 @@ Also recorded:
   - Every response is `Cache-Control: no-store`.
   - Personal data, such as the end user or an external id, is sent only in POST bodies, never in URLs.
 - **Content access is audited and fails closed.** Payload reads, previews, content search, exports and purges need the ENT audit trail to accept a record. If it doesn't: reads return 503, previews return `audit_unavailable`, and purges are refused.
+- **Verification of `on_behalf_of` (TAS-119).** The session object (list, detail, JSON export) has `on_behalf_of_verification`, derived from the session's spans (`jsonv1/verification.go`, no column). One call that was not verified makes the session not verified; `verified` needs every call for the subject to say so; otherwise it is absent, also for a session without stored spans (sampling). The list and the header mark the name (`Unverified.js`, with `sayMissing` for the absent case); the span drawer marks each span's own.
 - **Export.**
   - JSON v1 is built in `jsonv1/`; its schema is `pkg/agenttrace/traceschema/agent-trace-v1.json`.
   - Markdown is built in `export/markdown.go`.

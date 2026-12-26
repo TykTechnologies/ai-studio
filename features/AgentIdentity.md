@@ -103,7 +103,7 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 ## Delegation policy (`pkg/delegation`, `proxy/delegation.go`)
 
-Effective access is the App's grants intersected with the user's group entitlements. The gateway and the preview share the same code.
+Effective access is the App's grants intersected with the user's group entitlements. The gateway and the preview share the same code. The preview also refuses every permission, with `agent_off`, when the agent is not served; `services.AppsNotServed` decides that for the preview and for the snapshot sent to edges.
 
 - **Applies when** `Identity.Delegated` is set: an agent's token acting for a resolved user, a token acting as its own user (R12), or a token issued for an ID-JAG. Personal keys, sign-in tokens and OAuth consent tokens are not narrowed, by design.
 - **Admins** are unrestricted on the user side. The App's grants still bound them.
