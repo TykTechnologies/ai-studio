@@ -124,7 +124,7 @@ func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+
 // CommunityPolicyNote is what an admin has to know about every policy in the
 // Community Edition.
 const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
-	"The setup adds the gateway's address and the key where the policy says nothing about them. " +
+	"The setup adds the gateway's address where the policy has none, and users set their own key. " +
 	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
 
 // reportAssigned is reportPolicy for an assigned policy. In the Community
