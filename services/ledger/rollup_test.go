@@ -290,6 +290,39 @@ func TestRoll_ByHand(t *testing.T) {
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryUserInput, " ")])
 }
 
+// A call can write to the cache for 5 minutes and for an hour. Each kind of content
+// has its share of the hour's tokens, in whole ones that add up to the call's.
+func TestRoll_BothCacheLifetimes(t *testing.T) {
+	g := newGateway(t)
+	g.read, g.write = 13, 1<<30
+	g.call(user("find it"), toolCall("t1", "mcp__jira__search"), toolResult("t1", strings.Repeat("x", 98)),
+		toolCall("t2", "Read"), toolResult("t2", strings.Repeat("y", 41)), assistant("done"))
+	c := &g.rows.calls[0]
+	written := c.CacheWriteTokens
+	for hour := range written + 1 {
+		c.CacheWrite1hTokens = hour
+		got := g.roll()
+		for name, usage := range map[string][]models.LedgerUsage{"session": got.session.Usage, "turn": got.turns[0].Usage} {
+			var kinds, sum int64
+			for _, u := range usage {
+				if u.CacheWriteTokens == 0 {
+					require.Nil(t, u.CacheWrite1hTokens)
+					continue
+				}
+				kinds++
+				require.NotNil(t, u.CacheWrite1hTokens)
+				part := *u.CacheWrite1hTokens
+				require.GreaterOrEqual(t, part, int64(0))
+				require.LessOrEqual(t, part, u.CacheWriteTokens, "%s, %d of %d: %v", name, hour, written, u)
+				require.InDelta(t, float64(u.CacheWriteTokens)*float64(hour)/float64(written), part, 1)
+				sum += part
+			}
+			require.Greater(t, kinds, int64(4))
+			require.Equal(t, hour, sum, "%s, of %d written", name, written)
+		}
+	}
+}
+
 // Some servers count the ids of tool calls, so they come again: in another
 // thread, and in the same one.
 func TestRoll_ToolCallIDsComeAgain(t *testing.T) {
