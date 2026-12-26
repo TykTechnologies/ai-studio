@@ -82,10 +82,7 @@ func (s *whatIfScope) hourWrites(db *gorm.DB, model string, written int64) (hour
 	if s.period != nil {
 		q := db.Model(&models.LLMChatRecord{}).Where("time_stamp >= ? AND time_stamp < ?", s.period.From, s.period.To).Where(models.NotOwnCallSQL(""))
 		if s.period.ProjectID != nil {
-			q = q.Where("project_id = ?", *s.period.ProjectID)
-		}
-		if s.period.AgentType != nil {
-			q = q.Where("agent_type_id = ?", *s.period.AgentType)
+			q = q.Where("COALESCE(project_id, 0) = ?", *s.period.ProjectID) // 0 is no project
 		}
 		scopes = append(scopes, q)
 	}
@@ -94,13 +91,24 @@ func (s *whatIfScope) hourWrites(db *gorm.DB, model string, written int64) (hour
 	}
 	var all struct{ Written, Hour int64 }
 	for _, q := range scopes {
-		got := all
+		var got []struct {
+			AgentTypeID, AgentTypeSource string
+			Written, Hour                int64
+		}
 		if err := q.Where("name = ? AND COALESCE(NULLIF(currency, ''), 'USD') = ?", model, s.currency).
-			Select("COALESCE(SUM(cache_write_prompt_tokens), 0) AS written, COALESCE(SUM(cache_write_1h_prompt_tokens), 0) AS hour").
-			Scan(&got).Error; err != nil {
+			Select("COALESCE(agent_type_id, '') AS agent_type_id, COALESCE(agent_type_source, '') AS agent_type_source, " +
+				"COALESCE(SUM(cache_write_prompt_tokens), 0) AS written, COALESCE(SUM(cache_write_1h_prompt_tokens), 0) AS hour").
+			Group("1, 2").Scan(&got).Error; err != nil {
 			return 0, false, err
 		}
-		all.Written, all.Hour = all.Written+got.Written, all.Hour+got.Hour
+		for _, g := range got {
+			// A record can have the agent type as it was declared.
+			var r models.LLMChatRecord
+			r.AgentTypeID, r.AgentTypeSource = g.AgentTypeID, g.AgentTypeSource
+			if s.period == nil || s.period.AgentType == nil || agentTypeOf(&r) == *s.period.AgentType {
+				all.Written, all.Hour = all.Written+g.Written, all.Hour+g.Hour
+			}
+		}
 	}
 	switch {
 	case all.Written < written: // records are gone

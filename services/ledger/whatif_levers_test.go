@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -90,6 +92,7 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.ModelPrice{}).Where("model_name = ?", "m").Updates(&models.ModelPrice{CacheWrite1hPT: price.CacheWrite1hPT}).Error)
 		flat := models.ModelPrice{ModelName: "flat", Vendor: "anthropic", CPIT: 1e-7, CPT: 5e-7, Currency: "USD"}
 		require.NoError(t, db.Create(&flat).Error)
+		var declared bool
 		id := func(name string, hours ...bool) uint { // whether each call writes for an hour
 			g := h.session(name)
 			g.at, g.write = today().Add(time.Hour), 1<<30
@@ -97,6 +100,9 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 				g.call(user(name), user(strings.Repeat("x", 100*(i+1))), assistant("a"))
 				c, r := &g.rows.calls[i], &g.rows.records[i]
 				require.Positive(t, c.CacheWriteTokens)
+				if declared {
+					r.AgentTypeID, r.AgentTypeSource, r.ProjectID = "my-agent", string(authidentity.AgentTypeDeclared), new(uint(7))
+				}
 				if hour {
 					c.CacheWrite1hTokens, r.CacheWrite1hPromptTokens = c.CacheWriteTokens, r.CacheWritePromptTokens
 				}
@@ -125,6 +131,16 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		same("mixed", sessions(mixed))
 		same("several", sessions(short, long, mixed))
 		same("period", theDay())
+
+		declared = true
+		id("declared", true, false)
+		project, none, agent := theDay(), theDay(), theDay()
+		project.ProjectID, none.ProjectID = new(uint(7)), new(uint(0))
+		agent.AgentType = analytics.DeclaredAgentTypeID("my-agent")
+		require.NotEqual(t, "my-agent", agent.AgentType)
+		same("a project", project)
+		same("no project", none)
+		same("an agent type that was declared", agent)
 
 		// A call that is in no rollup yet: only what holds for every call is known.
 		change := func(session string, columns models.LLMChatRecord) {
