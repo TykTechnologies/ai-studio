@@ -787,7 +787,7 @@ OAuth 2.1 settings, authorization servers, audience or security requirements.
 Delete the proxy and register it again. The upstream token exchange can be
 changed, and with it the only audiences a push does change: a push can [accept
 the upstream's audience](#accept-tokens-for-the-upstream-s-audience), and takes
-it out when it turns token exchange off.
+it out when it turns token exchange off or changes its audience.
 
 **Proxies from earlier releases.** An OAuth 2.1 proxy AI Studio registered
 before 2.4 has no token validation, so Tyk refuses every external token on it.
@@ -908,7 +908,7 @@ the upstream's audience](#accept-tokens-for-the-upstream-s-audience).
 |---|---|
 | Grant | **Token exchange (RFC 8693)**, or **JWT bearer delegation at the identity provider (RFC 7523)**, which sends the caller's token as the assertion. The second one is not Tyk's own upstream JWT bearer, where the gateway signs an assertion and no user is involved. |
 | Token endpoint | Where the gateway exchanges the token. |
-| Token issuers | The issuers whose tokens this provider exchanges. If you leave it empty, AI Studio enters the issuers of the server's authorization servers. |
+| Token issuers | The issuers whose tokens this provider exchanges. If you leave it empty when you register the server, AI Studio enters the issuers of the server's authorization servers. A push does not fill it in. |
 | Client authentication | A client secret (basic or post), or **Private key JWT** with the ID of a certificate stored in Tyk. |
 | Client id, Client secret | The gateway's own client at the identity provider. |
 | Audience | The upstream's audience, which the exchanged token carries. No other MCP server may use it. The review step asks you to [accept it](#accept-tokens-for-the-upstream-s-audience). Administrators only. |
@@ -974,8 +974,9 @@ fields:
   dry run.
 - A push without the field accepts no new audience. It is refused if it turns
   token exchange on or changes its audiences so that the server has to accept
-  another one. An audience that token exchange no longer asks for is taken out,
-  with or without the field.
+  another one. If the push itself turns token exchange off or changes its
+  audience, the audience that is no longer needed is taken out, with or without
+  the field.
 - If the dry run returns no list, leave the field out.
 - Anyone but an administrator who sends names gets a `403`, in a dry run too.
 
@@ -1025,7 +1026,8 @@ about a server that:
   other. Give each an audience of its own;
 - still accepts the audience after token exchange was turned off, or its
   audience changed, on the Tyk Dashboard. Remove the audience from the allowed
-  audiences of the server's JWT scheme there; a push does not remove it.
+  audiences of the server's JWT scheme there. A later push does not remove it,
+  because AI Studio cannot tell why it is on the list.
 
 **Calls without an exchange.** Tyk does not exchange the token of every call if
 a provider with the RFC 8693 grant has no default audience, if a path or tool
