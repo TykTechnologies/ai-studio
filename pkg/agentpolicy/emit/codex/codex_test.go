@@ -114,7 +114,13 @@ func TestCredentialModes(t *testing.T) {
 			"client_id":                "codex", "scopes": []any{"llm"},
 		}, p["gateway_oauth"])
 		assert.NotContains(t, p, "auth")
-		assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings["credential.mode"])
+		assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnRequires}, r.warnings["credential.mode"])
+
+		// "codex login" signs in to the gateway only if the settings are served.
+		for d, count := range map[emit.Delivery]int{emit.Machine: 1, emit.User: 1, emit.Served: 0} {
+			r = mustCompile(t, d, gw+`,"credential":{"mode":"`+mode+`"}`)
+			assert.Equal(t, count, strings.Count(r.messages, `"codex login" signs in to OpenAI`), d)
+		}
 	}
 
 	r = mustCompile(t, emit.Machine, gw+`,"credential":{"enforcement":"lock","mode":"static"}`)
@@ -125,6 +131,14 @@ func TestCredentialModes(t *testing.T) {
 	assert.Empty(t, r.files)
 	for _, f := range []emit.Field{"credential.mode", "headers.project", "headers.agent_type"} {
 		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings[f], f)
+	}
+}
+
+// A default model that is left out is not one that the user can change.
+func TestDefaultModelLeftOut(t *testing.T) {
+	for model, want := range map[string]emit.WarningCode{"gpt-5": emit.WarnNotLockable, "claude-opus-5-6": emit.WarnNotWritten} {
+		r := mustCompile(t, emit.Machine, gw+`,"models":{"enforcement":"lock","default":"`+model+`"}`)
+		assert.Equal(t, []emit.WarningCode{want}, r.warnings["models.default"], model)
 	}
 }
 
@@ -642,6 +656,8 @@ func TestWindowsSandbox(t *testing.T) {
 				assert.Equal(t, elevated, r.files[file]["windows"])
 				assert.Contains(t, r.warnings[tc.field], emit.WarnMayFail)
 				assert.Equal(t, 1, strings.Count(r.messages, "codex sandbox setup --elevated"))
+				assert.Contains(t, r.messages, "the setup works only for the user it was last run for")
+				assert.Contains(t, r.messages, "whose names start with .sandbox")
 				assert.Contains(t, r.messages, "Even then, Codex works there only in a desktop session")
 			})
 		}

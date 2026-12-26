@@ -355,6 +355,7 @@ func (c *compiler) credential(def settings, mode agentpolicy.CredentialMode) err
 		def["gateway_oauth"] = c.oauth(login)
 		if c.in.Delivery != emit.Served { // which says so already
 			c.out.Warn(emit.WarnRequires, field, "Codex's built-in sign-in needs an operating system keyring. Without one, such as on a server or in CI, use the token helper.")
+			c.out.Warn(emit.WarnRequires, field, "Start \"codex\" to sign in. \"codex login\" signs in to OpenAI, not to the gateway.")
 		}
 	case mode == agentpolicy.CredentialHelper:
 		helper, err := emit.TokenCommand(c.in)
@@ -514,8 +515,9 @@ func (c *compiler) windows() {
 		field, why = "sandbox.mode", "a locked sandbox denies reading a path"
 	}
 	c.out.WarnWindows(emit.WarnMayFail, field, "Only on native Windows, not on macOS, Linux or WSL2: "+why+", which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. "+
-		"An administrator must set up its elevated sandbox for each user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". "+
-		"Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it.")
+		"An administrator must set up its elevated sandbox for the user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". "+
+		"Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it. "+
+		"On a machine that several people use, the setup works only for the user it was last run for, because Codex uses the same Windows accounts for all of them. If a setup fails, delete the folders in the user's .codex folder whose names start with .sandbox, then repeat it.")
 }
 
 // profiles limits the user to the policy's own permission profiles. The older
