@@ -192,7 +192,7 @@ Each change has its own table: **As recorded** next to **With the change (estima
 - **All figures are estimates.** Only what the calls cost is calculated. An agent with a shortened result might have made other calls.
 - **Don't add up the savings.** Each change is calculated on its own.
 - **Use another model compares costs only.** Whether its answers would have been good enough is not known. A model without a price for cached tokens is calculated with its input price for them; the list of prices then shows **Not set**.
-- **Prompt cache writes for 5 minutes and for 1 hour** keep their own prices with another model. As with every change, only the covered calls count, and the page says how many of the calls those are.
+- **Prompt cache writes for 5 minutes and for 1 hour** keep their own prices with another model.
 - **Compare covered calls with all calls** here too: "Estimated from 80 of 100 calls" means that 20 calls are in no figure except the number of calls.
 - **What a change is calculated from** is above its table: the summaries of sessions and days, or the detailed records of each call.
 - **Model prices used** lists the prices as they were when the result was calculated. If you change a [model price](./model-prices.md) later, a saved result stays as it is. You need the permission to read model prices to see the list, also for your own results. Results that needed no price have no list.
