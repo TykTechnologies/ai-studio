@@ -65,6 +65,77 @@ func TestCreateMemberApp(t *testing.T) {
 	assert.Empty(t, apps)
 }
 
+// A project sign-in rests on the member App. Suspending the member, or rotating
+// their key, ends all its sign-ins at once, on the edges too, and a reactivated
+// member has the same key and signs in again (d5wx.450).
+func TestMemberAppEndsSignIns(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		do      func(*Service, uint) error
+		sameKey bool
+	}{
+		"suspended, then reactivated": {func(svc *Service, appID uint) error {
+			if err := svc.SetMemberAppActive(ctx, appID, false, models.CredentialSuspendedMembership); err != nil {
+				return err
+			}
+			return svc.SetMemberAppActive(ctx, appID, true, "")
+		}, true},
+		"key rotated": {func(svc *Service, appID uint) error {
+			_, err := svc.RotateMemberAppKey(ctx, appID)
+			return err
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, app, owner, _ := memberAppFixture(t)
+			require.NoError(t, models.EnsureSignInClients(svc.DB))
+			require.NoError(t, svc.DB.Create(&models.ProjectMember{ProjectID: *app.ProjectID, Kind: models.ProjectMemberKindUser,
+				UserID: owner.ID, AppID: &app.ID, Status: models.ProjectMemberActive}).Error)
+			tokens := NewOAuthTokenService(svc.DB, time.Hour, time.Hour)
+			signIn := func() *IssuedTokens {
+				row, code, err := NewAuthCodeService(svc.DB).CreateAuthCode(CreateAuthCodeArgs{
+					ClientID: models.SignInClientID(models.AgentTypeClaudeCode), UserID: owner.ID, RedirectURI: "http://127.0.0.1/callback",
+					Scope: models.SignInScope, ExpiresIn: time.Minute, CodeChallenge: "c", CodeChallengeMethod: "S256",
+					AppID: &app.ID, ProjectID: app.ProjectID,
+				})
+				require.NoError(t, err)
+				issued, err := tokens.RedeemAuthCode(code, row)
+				require.NoError(t, err)
+				return issued
+			}
+			signIns := []*IssuedTokens{signIn(), signIn()}
+			bus := eventbridge.NewBus()
+			events := make(chan eventbridge.Event, 4)
+			bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) { events <- ev })
+			svc.EventBus = bus
+
+			require.NoError(t, c.do(svc, app.ID))
+
+			select {
+			case ev := <-events:
+				revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+				require.NoError(t, err)
+				require.Len(t, revoked.Hashes, len(signIns), "the edges drop the access tokens")
+			case <-time.After(5 * time.Second):
+				t.Fatal("no oauth.tokens.revoked event for the edges")
+			}
+			for _, issued := range signIns {
+				_, err := svc.GetValidAccessTokenByToken(issued.AccessToken)
+				require.Error(t, err)
+				rt, err := tokens.FindRefreshToken(issued.RefreshToken)
+				require.NoError(t, err)
+				_, err = tokens.Refresh(issued.RefreshToken, rt)
+				require.ErrorIs(t, err, ErrRefreshTokenRevoked)
+			}
+			key, err := svc.GetCredentialByID(app.CredentialID)
+			require.NoError(t, err)
+			require.True(t, key.Active)
+			require.Equal(t, c.sameKey, key.Secret == app.Credential.Secret)
+			_, err = svc.GetValidAccessTokenByToken(signIn().AccessToken)
+			require.NoError(t, err, "the user can sign in again")
+		})
+	}
+}
+
 func TestMemberAppGuard(t *testing.T) {
 	svc, app, owner, llm := memberAppFixture(t)
 	other := createTestAppUser(t, svc, "other@example.test", "Olaf")
