@@ -232,7 +232,7 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 		rows[hubListAgents] = &pb.TokenBindingTable{Agents: sortedAgents(st.pushed), AgentsSet: !st.pushedHeld, ReadAt: readAtProto(st.pushedAt)}
 	}
 	if unchecked && !st.unchecked {
-		log.Info().Msg("The control plane has sent its agents: agent Apps and tokens are checked again")
+		log.Info().Msg("The control plane has sent its agents: agent Apps and tokens are no longer refused with 503")
 		// The row may be the one that could not be read.
 		rows[hubListSentAgents] = sentListLocked()
 	}
