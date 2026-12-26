@@ -25,20 +25,6 @@ export const attrsOf = (s) => (s && s.attributes && typeof s.attributes === "obj
 /** How a span's on-behalf-of subject was established; undefined when the span does not say. */
 export const subjectVerification = (span) => attrsOf(span)["tyk.identity.subject.verification"];
 
-// Weakest first.
-const UNVERIFIED = ["declared", "asserted"];
-
-/**
- * How a session's on-behalf-of subject was established. The session itself
- * does not say, so this is the weakest its loaded spans say for that name:
- * one unverified call is enough to mark it.
- */
-export const sessionSubjectVerification = (session, spans) => {
-  if (!session?.on_behalf_of) return undefined;
-  const said = new Set((spans || []).filter((s) => s.on_behalf_of === session.on_behalf_of).map(subjectVerification));
-  return UNVERIFIED.find((v) => said.has(v)) || (said.has("verified") ? "verified" : undefined);
-};
-
 /**
  * A list attribute's names: the gateway stores lists such as
  * tyk.tools.offered as a JSON array string (jyx.51). Anything that is not a

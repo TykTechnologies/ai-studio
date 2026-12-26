@@ -6,7 +6,7 @@ import Unverified from "./Unverified";
  * Who a proxied call was for and the agent that made it, when an edge auth
  * plugin said (a delegated token's subject and its act/azp). Rendered under a
  * proxy log row's timestamp; nothing when neither is set. A subject that was
- * only declared or asserted is marked as such. Audit information:
+ * not verified is marked as such. Audit information:
  * the App and its owner are still who the call is billed and authorised as.
  */
 const OnBehalfOfCaption = ({ attributes }) => {

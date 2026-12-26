@@ -14,6 +14,8 @@ describe("OnBehalfOfCaption", () => {
     ["verified", ""],
     ["declared", " (declared, not verified)"],
     ["asserted", " (asserted by the agent)"],
+    ["none", " (not verified)"],
+    ["something new", " (not verified)"],
     [undefined, ""],
   ])("marks a subject whose verification is %s", (subject_verification, mark) => {
     render(<OnBehalfOfCaption attributes={{ on_behalf_of: "alice", acting_agent: "7", identity: { subject_verification } }} />);

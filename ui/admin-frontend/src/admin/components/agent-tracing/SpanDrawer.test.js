@@ -44,6 +44,8 @@ describe("SpanDrawer identity rows", () => {
     ["verified", ""],
     ["declared", "(declared, not verified)"],
     ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
     [undefined, ""],
   ])("marks a subject whose verification is %s", async (verification, mark) => {
     const attributes = verification ? { "tyk.identity.subject.verification": verification } : {};

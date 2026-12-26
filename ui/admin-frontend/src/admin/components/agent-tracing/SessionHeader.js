@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Chip, Menu, MenuItem, Stack, Tooltip, Typography } from "@mui/material";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
@@ -6,8 +6,6 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
-import { sessionSubjectVerification } from "./spanModel";
-import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
@@ -47,9 +45,8 @@ const download = (blob, filename) => {
 };
 
 export const SessionHeader = ({ onNotify }) => {
-  const { detail, viewer, spans } = useSessionDetail();
+  const { detail, viewer } = useSessionDetail();
   const s = detail.session;
-  const verification = useMemo(() => sessionSubjectVerification(s, spans), [s, spans]);
   const [anchor, setAnchor] = useState(null);
 
   const runExport = async (format, content) => {
@@ -124,13 +121,13 @@ export const SessionHeader = ({ onNotify }) => {
       <Stack direction="row" spacing={4} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
         <Fact label="App">{sessionAppLabel(s)}</Fact>
         <Fact label="User">
-          <SessionUser session={s} masked={!viewer.can_read_content} verification={verification} />
+          <SessionUser session={s} masked={!viewer.can_read_content} />
         </Fact>
         {s.on_behalf_of && (
           <Fact label="On behalf of">
             <span data-testid="session-on-behalf-of">
               {s.on_behalf_of}
-              {!viewer.can_read_content && " (pseudonym)"} <Unverified verification={verification} />
+              {!viewer.can_read_content && " (pseudonym)"}
             </span>
           </Fact>
         )}

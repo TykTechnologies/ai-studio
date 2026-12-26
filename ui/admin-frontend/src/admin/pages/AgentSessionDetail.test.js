@@ -167,8 +167,10 @@ describe("AgentSessionDetail", () => {
     ["verified", ""],
     ["declared", "(declared, not verified)"],
     ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
     [undefined, ""],
-  ])("marks a subject whose verification is %s in the header and the drawer", async (verification, mark) => {
+  ])("marks a subject whose verification is %s in the drawer", async (verification, mark) => {
     const d = detail();
     d.session = { ...d.session, on_behalf_of: "jane" };
     agentTracingService.getSession.mockResolvedValue(d);
@@ -179,9 +181,6 @@ describe("AgentSessionDetail", () => {
     renderPage();
     await loaded();
     const shown = `jane ${mark}`.trim();
-    await waitFor(() => expect(screen.getByTestId("session-on-behalf-of").textContent.trim()).toBe(shown));
-    // The User fact falls back to the same subject.
-    expect(screen.getByTestId("session-header")).toHaveTextContent(`User${shown}`);
     fireEvent.click(row(ids.llm1));
     const drawer = await screen.findByRole("dialog");
     await waitFor(() => expect(drawer).toHaveTextContent(`On behalf of${shown}`));

@@ -247,7 +247,7 @@ const Actor = ({ rec }) => {
         {rec.actor_type && rec.actor_type !== "user" && (
           <Chip label={actorTypeLabel(rec.actor_type)} size="small" variant="outlined" />
         )}
-        <Unverified verification={rec.actor_verification} />
+        {name && <Unverified verification={rec.actor_verification} />}
       </Box>
       {rec.on_behalf_of && (
         <Typography variant="caption" color="text.secondary" display="block">

@@ -152,6 +152,8 @@ describe("LLMDetails slowest requests", () => {
     ["verified", ""],
     ["declared", "(declared, not verified)"],
     ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
     [undefined, ""],
   ])("marks a proxy log's on-behalf-of subject whose verification is %s", async (subject_verification, mark) => {
     const gets = apiClient.get.getMockImplementation();
