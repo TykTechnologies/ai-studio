@@ -299,6 +299,7 @@ func TestConvertFinishReason(t *testing.T) {
 		{"stop_sequence", "stop"},
 		{"max_tokens", "length"},
 		{"model_context_window_exceeded", "length"},
+		{"refusal", "content_filter"},
 		{"tool_use", "tool_calls"},
 		{"FinishReasonStop", "stop"},
 		{"FinishReasonMaxTokens", "length"},

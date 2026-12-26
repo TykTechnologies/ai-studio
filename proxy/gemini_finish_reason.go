@@ -39,7 +39,10 @@ var (
 func safetyStops(sdk, lacking map[string]int32, names ...string) map[string]bool {
 	stops := map[string]bool{}
 	for _, name := range names {
-		stops[name], stops[strconv.Itoa(int(sdk[name]))] = true, true
+		stops[name] = true
+		if number, ok := sdk[name]; ok { // else 0 would stand for it: unspecified
+			stops[strconv.Itoa(int(number))] = true
+		}
 	}
 	for name, number := range lacking {
 		stops[name], stops[strconv.Itoa(int(number))] = true, true

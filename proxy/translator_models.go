@@ -830,7 +830,7 @@ func knownFinishReason(reason string) (converted string, known bool) {
 		return "length", true
 	case "tool_calls", "tool_use":
 		return "tool_calls", true
-	case "content_filter", "content_filtered", "FinishReasonSafety":
+	case "content_filter", "content_filtered", "refusal", "FinishReasonSafety":
 		return "content_filter", true
 	default:
 		return "stop", false

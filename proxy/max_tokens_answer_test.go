@@ -38,6 +38,11 @@ func TestMaxTokensAnswer_SaysLength(t *testing.T) {
 		})
 	}
 
+	t.Run("anthropic refusal", func(t *testing.T) { // not cut short, but no normal end either
+		t.Parallel()
+		assertFinishReason(t, vendors[1], anthropic("refusal"), "", "content_filter")
+	})
+
 	// So does one that filled the model's context window.
 	const window = "model_context_window_exceeded"
 	for _, v := range vendors {

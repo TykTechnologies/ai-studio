@@ -42,8 +42,11 @@ func nameUnknownFinishReasons(chunk []byte, known map[string]int32, safetyStops 
 	}
 	// replace is what to send the SDK for reason, nil to leave it.
 	replace := func(reason any) any {
-		if reason != nil && safetyStops[fmt.Sprint(reason)] {
-			return safetyStopNumber
+		switch reason.(type) {
+		case string, float64, json.Number:
+			if safetyStops[fmt.Sprint(reason)] {
+				return safetyStopNumber
+			}
 		}
 		name, ok := reason.(string)
 		if !ok || name == "" {
