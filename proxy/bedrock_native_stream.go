@@ -286,7 +286,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				for _, ev := range events {
 					textBuffer.observe(ev)
 				}
-				clientGone = true
+				clientGone, end = true, goneStreamEnd(r)
 				break
 			}
 			var delta strings.Builder
@@ -341,7 +341,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if len(release) > 0 {
 				textBuffer.sent = textBuffer.passed
 				if _, werr := w.Write(release); werr != nil {
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				flush()
@@ -356,7 +356,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 		if readErr != nil {
 			end = failedStreamEnd(r, readErr)
-			if errors.Is(r.Context().Err(), context.Canceled) {
+			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
 				clientGone = true
 			} else {
 				log.Error().Ctx(r.Context()).Err(readErr).Msg("Bedrock stream error")
@@ -442,9 +442,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		lost = !ended || unsent
 	case ended:
 		end = streamCompleted
-	case clientGone:
-		end = goneStreamEnd(r)
-	default:
+	case !clientGone:
 		end = streamVendorBroke
 	}
 	if !upstreamBroke && end.cutOff() {

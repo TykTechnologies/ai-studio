@@ -2616,7 +2616,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					for _, ev := range events {
 						textBuffer.observe(ev)
 					}
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				chunk = nil
@@ -2711,7 +2711,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			if len(chunk) > 0 {
 				textBuffer.sent = textBuffer.passed // a write that fails may have sent some of it
 				if _, werr := w.Write(chunk); werr != nil {
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				sent += len(chunk)
@@ -2727,7 +2727,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 		if readErr != nil {
 			end = failedStreamEnd(r, readErr)
-			if errors.Is(r.Context().Err(), context.Canceled) {
+			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
 				// The caller hung up: the server cancelled the request
 				// context, which cancelled the upstream read with it. That is
 				// the usual way a departed client shows up here, before any
@@ -2868,9 +2868,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if upstreamBroke {
 		lost = unsent || !streamWhole(fullResponse.Bytes(), cut)
 	} else if !streamEnded(fullResponse.Bytes(), cut) {
-		if clientGone {
-			end = goneStreamEnd(r)
-		} else {
+		if !clientGone {
 			// The upstream closed the stream cleanly but before its end event:
 			// it was cut short, as if the connection had broken.
 			end = streamVendorBroke

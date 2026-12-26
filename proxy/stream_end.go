@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
@@ -66,7 +67,8 @@ func failedStreamEnd(r *http.Request, err error) streamEnd {
 	return streamVendorBroke
 }
 
-// goneStreamEnd is why a stream ended whose client is no longer there.
+// goneStreamEnd is why a stream ended whose client is no longer there. Ask when
+// that shows, not after the checks that follow.
 func goneStreamEnd(r *http.Request) streamEnd {
 	if limitPassed(r) {
 		return streamTimedOut
@@ -91,7 +93,10 @@ func noteStreamEnd(r *http.Request, vendor string, end streamEnd) {
 const hdrInternalStreamEnd = "X-Tyk-Internal-Stream-End"
 
 // hopEnd is why the answer of one loopback request was cut off, if it was.
-type hopEnd struct{ end atomic.Value } // streamEnd
+type hopEnd struct {
+	end       atomic.Value // streamEnd
+	cancelled atomic.Int64 // when the inner hop's request was cancelled, in Unix nanoseconds
+}
 
 func (h *hopEnd) get() streamEnd {
 	if h == nil {
@@ -124,10 +129,12 @@ func withHopEnd(r *http.Request) *http.Request {
 	if key == "" || !IsInternalHop(r) {
 		return r
 	}
-	hop, ok := hopEnds.Load(key)
+	v, ok := hopEnds.Load(key)
 	if !ok {
 		return r
 	}
+	hop := v.(*hopEnd)
+	context.AfterFunc(r.Context(), func() { hop.cancelled.CompareAndSwap(0, time.Now().UnixNano()) })
 	return r.WithContext(context.WithValue(r.Context(), hopEndKey{}, hop))
 }
 

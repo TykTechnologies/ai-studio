@@ -293,8 +293,13 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		f := classifyBedrockError(streamErr, r.Context()).withLoopback(relay)
 		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
 		if !st.sentStart {
-			// Nothing was sent: the status can still say it.
-			respondAnthropicAttemptFailure(w, f, "the Bedrock stream failed before it completed")
+			// Nothing was sent: the status can still say it. The error's own
+			// text may be the vendor's, which no filter has read.
+			const failed = "the Bedrock stream failed before it completed"
+			if f.inner == nil {
+				f.inner = &APIError{Message: failed}
+			}
+			respondAnthropicAttemptFailure(w, f, failed)
 			return
 		}
 		// End it with an error event, never with the message_stop that would
