@@ -115,12 +115,19 @@ func parseStreamingCompletionResponse(ctx context.Context, r *http.Response, pay
 				return nil, fmt.Errorf("streaming func returned an error: %w", err)
 			}
 		}
-		// The last event describes the whole answer.
-		response.Model = event.Model
-		response.LogID = event.LogID
-		response.Stop = event.Stop
-		response.StopReason = event.StopReason
-		finished = finished || event.StopReason != ""
+		// The last event describes the whole answer. An event after the stop
+		// reason, such as a ping, does not clear it.
+		if event.Model != "" {
+			response.Model = event.Model
+		}
+		if event.LogID != "" {
+			response.LogID = event.LogID
+		}
+		if event.StopReason != "" {
+			response.Stop = event.Stop
+			response.StopReason = event.StopReason
+			finished = true
+		}
 	}
 	// Tyk: without a stop reason the stream was cut off. Upstream only logged
 	// a read error and returned what had arrived.

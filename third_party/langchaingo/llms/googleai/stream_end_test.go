@@ -4,8 +4,10 @@ package googleai
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +86,54 @@ func TestStreamError_DeadlineReportedByTheServer(t *testing.T) {
 	err := StreamError(context.Background(), status.Error(codes.DeadlineExceeded, "Deadline Exceeded"))
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.NotErrorIs(t, StreamError(context.Background(), status.Error(codes.Unavailable, "down")), context.DeadlineExceeded)
+}
+
+// A finish reason the SDK has no name for still ends the answer. Studio Chat's
+// client is used (WithThoughtSignatures); the proxy's goes through the same
+// NewSignatureCarrier.
+func TestStream_FinishReasonsTheSDKDoesNotKnow(t *testing.T) {
+	for reason, want := range map[string]string{
+		`"PROHIBITED_CONTENT"`:        "FinishReasonOther",
+		`"UNEXPECTED_TOOL_CALL"`:      "FinishReasonOther",
+		`"ADDED_NEXT_YEAR"`:           "FinishReasonOther",
+		`"MAX_TOKENS"`:                "FinishReasonMaxTokens",
+		`8`:                           "FinishReason(8)",
+		`"FINISH_REASON_UNSPECIFIED"`: "",
+		`0`:                           "",
+	} {
+		for name, content := range map[string]string{
+			"with content":    `"content":{"role":"model","parts":[{"text":" world"}]},`,
+			"without content": "",
+		} {
+			t.Run(reason+" "+name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{` + content + `"finishReason":` + reason + `}]}]`))
+				}))
+				defer srv.Close()
+				g, err := New(context.Background(), WithAPIKey("k"), WithThoughtSignatures(), func(o *Options) {
+					o.ClientOptions = append(o.ClientOptions, option.WithEndpoint(srv.URL))
+				})
+				require.NoError(t, err)
+				resp, err := g.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")},
+					llms.WithModel("gemini-2.0-flash"), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }))
+				if want == "" {
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					return
+				}
+				require.NoError(t, err)
+				assert.Contains(t, resp.Choices[0].Content, "hello")
+				assert.Equal(t, content != "", strings.HasSuffix(resp.Choices[0].Content, " world"))
+				assert.Equal(t, want, resp.Choices[0].StopReason)
+			})
+		}
+	}
+}
+
+func TestNameUnknownFinishReasons_KeepsTheRest(t *testing.T) {
+	in := `{"candidates":[{"content":{"parts":[{"text":"\"finishReason\":\"SPII\""}]},"finishReason":"SPII","index":0}],"usageMetadata":{"totalTokenCount":9007199254740993}}`
+	assert.JSONEq(t, strings.Replace(in, `"finishReason":"SPII"`, `"finishReason":"OTHER"`, 1), string(nameUnknownFinishReasons([]byte(in), nil)))
+	for _, same := range []string{`{"candidates":[{"finishReason":"STOP"}]}`, `{"finishReason":"SPII"}`, `{"candidates":"finishReason"}`, `{"candidates":[{"finishReason":`} {
+		assert.Equal(t, same, string(nameUnknownFinishReasons([]byte(same), nil)))
+	}
 }

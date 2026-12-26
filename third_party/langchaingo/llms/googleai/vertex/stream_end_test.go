@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -128,4 +130,37 @@ func TestStream_CutOffGRPC(t *testing.T) {
 		assert.Equal(t, "hello", resp.Choices[0].Content)
 		assert.Equal(t, "FinishReasonMaxTokens", resp.Choices[0].StopReason)
 	})
+}
+
+// Over REST a finish reason the SDK has no name for still ends the answer, and
+// one it knows keeps its name.
+func TestStream_FinishReasonsTheSDKDoesNotKnowREST(t *testing.T) {
+	for reason, want := range map[string]string{
+		"ADDED_NEXT_YEAR":    "FinishReasonOther",
+		"PROHIBITED_CONTENT": "FinishReasonProhibitedContent",
+	} {
+		for name, content := range map[string]string{
+			"with content":    `"content":{"role":"model","parts":[{"text":" world"}]},`,
+			"without content": "",
+		} {
+			t.Run(reason+" "+name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{` + content + `"finishReason":"` + reason + `"}]}]`))
+				}))
+				defer srv.Close()
+				v, err := New(context.Background(), googleai.WithCloudProject("p"), googleai.WithCloudLocation("global"),
+					googleai.WithThoughtSignatures(), googleai.WithRest(), func(o *googleai.Options) {
+						o.ClientOptions = append(o.ClientOptions, option.WithEndpoint(srv.URL), option.WithoutAuthentication())
+					})
+				require.NoError(t, err)
+				defer func() { _ = v.Close() }()
+				resp, err := v.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")},
+					llms.WithModel("gemini-2.0-flash"), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }))
+				require.NoError(t, err)
+				assert.Contains(t, resp.Choices[0].Content, "hello")
+				assert.Equal(t, want, resp.Choices[0].StopReason)
+			})
+		}
+	}
 }

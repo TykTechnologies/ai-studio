@@ -160,3 +160,18 @@ func TestShimStream_ToolCalls(t *testing.T) {
 		})
 	}
 }
+
+// A Gemini answer that ends with a finish reason Google's SDK has no name for
+// is complete on /ai/, streamed and buffered.
+func TestShimStream_GeminiFinishReasonUnknownToTheSDK(t *testing.T) {
+	t.Parallel()
+	body := `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2}}]`
+	h := shimHarness(t, shimCase{vendor: models.GOOGLEAI, contentType: "application/json"}, body)
+	for _, request := range []string{shimRequest, strings.Replace(shimRequest, `"stream":true`, `"stream":false`, 1)} {
+		resp, got := h.post("/ai/primary/v1/chat/completions", request)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+		assert.Contains(t, string(got), "hello")
+		assert.Contains(t, string(got), `"finish_reason":"stop"`)
+		assert.NotContains(t, string(got), `"error"`)
+	}
+}

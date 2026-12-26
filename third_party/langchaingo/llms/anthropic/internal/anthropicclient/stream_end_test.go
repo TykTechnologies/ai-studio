@@ -83,7 +83,7 @@ func TestStream_EndMarkers(t *testing.T) {
 	require.ErrorContains(t, err, "received error event")
 	require.ErrorContains(t, err, "Overloaded")
 
-	comp, err := parseStreamingCompletionResponse(context.Background(), brokenAfter(partialCompletion+completionStop), &completionPayload{StreamingFunc: noop})
+	comp, err := parseStreamingCompletionResponse(context.Background(), brokenAfter(partialCompletion+completionStop+"data: {}\n\n"), &completionPayload{StreamingFunc: noop})
 	require.NoError(t, err)
 	assert.Equal(t, CompletionResponsePayload{Completion: "hello", Model: "claude-2", StopReason: "stop_sequence"}, *comp)
 
