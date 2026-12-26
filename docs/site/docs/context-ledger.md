@@ -97,6 +97,7 @@ Not covered are:
 - **Amazon Bedrock's own API**, such as Converse, called directly;
 - **Google's Interactions API** and legacy text completions;
 - **calls that refer to context the vendor stores**, such as `previous_response_id` and `conversation` (OpenAI), `cachedContent` (Google) or a Bedrock prompt. The gateway can't see that context;
+- **background responses** (OpenAI Responses with `"background": true`). Their cost and the spend are still right;
 - **calls whose tokens the vendor did not report**, such as a stream that was cut short;
 - **calls through `/ai/`, `/anthropic/` or `/v1` whose translated body a filter or plugin changed;**
 - **calls above a limit:** more than 16 MiB of request and response, or 20,000 blocks. Of a very long session, only the first 10,000 calls are broken down, or fewer if they have more than 100,000 blocks;
