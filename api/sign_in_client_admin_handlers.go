@@ -206,7 +206,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
+// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json

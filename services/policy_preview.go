@@ -57,15 +57,19 @@ type AgentPolicyReport struct {
 	// forbids: the agent can still do it (not_enforced), or the user can
 	// loosen it (not_lockable).
 	NotEnforced []emit.Warning `json:"not_enforced"`
+	// MayFail are those of Warnings about a case in which the agent does not
+	// work with the policy's settings (may_fail).
+	MayFail []emit.Warning `json:"may_fail"`
 	// NeedsConfirmation: where the pack is assigned to this agent type, the
 	// policy is only put in force if the admin confirms it, because of
-	// NotEnforced, or because the policy has locks and this agent type gets no
-	// settings from it.
+	// NotEnforced or MayFail, or because the policy has locks and this agent
+	// type gets no settings from it.
 	NeedsConfirmation bool `json:"needs_confirmation"`
 }
 
 // PolicyConfirmationError refuses to put a policy in force until the admin
-// confirms the agent types that do not enforce all of it.
+// confirms the agent types that do not enforce all of it, or may not work
+// with it.
 type PolicyConfirmationError struct{ Reports []AgentPolicyReport }
 
 func (e *PolicyConfirmationError) Error() string {
@@ -73,14 +77,14 @@ func (e *PolicyConfirmationError) Error() string {
 	for _, r := range e.Reports {
 		types = append(types, r.AgentType)
 	}
-	return "Nothing was changed. These agent types do not enforce all that the policy locks: " +
+	return "Nothing was changed. These agent types do not enforce all that the policy locks, or may not work with it: " +
 		strings.Join(types, ", ") + ". To use the policy for them anyway, confirm each of these agent types."
 }
 
 // reportPolicy compiles in and says what becomes of it. The result is nil if
 // it is refused. An error is not about the policy.
 func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
-	r := AgentPolicyReport{AgentType: in.AgentType, Delivery: in.Delivery, Warnings: []emit.Warning{}, NotEnforced: []emit.Warning{}}
+	r := AgentPolicyReport{AgentType: in.AgentType, Delivery: in.Delivery, Warnings: []emit.Warning{}, NotEnforced: []emit.Warning{}, MayFail: []emit.Warning{}}
 	locked := in.Policy.Locked()
 	res, err := policyEmitters.Compile(in)
 	if err != nil {
@@ -98,13 +102,19 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 	}
 	r.Warnings = res.Warnings
 	for _, w := range res.Warnings {
+		if w.Code == emit.WarnMayFail {
+			r.MayFail = append(r.MayFail, w)
+		}
 		if unenforced(w.Code) && emit.Restricts(w.Field, in.Policy) && slices.Contains(locked, w.Field.Section()) {
 			r.NotEnforced = append(r.NotEnforced, w)
 		}
 	}
-	r.NeedsConfirmation = len(r.NotEnforced) > 0
+	r.NeedsConfirmation = r.needsConfirmation()
 	return r, res
 }
+
+// needsConfirmation is NeedsConfirmation of an agent type with settings.
+func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+len(r.MayFail) > 0 }
 
 // unenforced says whether a warning with code about a locked restriction
 // means that it does not hold.
@@ -160,9 +170,6 @@ func checkConfirmed(v *models.PolicyPackVersion, assignments []models.AgentPolic
 	policy, err := agentpolicy.Parse([]byte(v.Content))
 	if err != nil {
 		return err
-	}
-	if len(policy.Locked()) == 0 {
-		return nil
 	}
 	var missing []AgentPolicyReport
 	for _, t := range assignedAgentTypes(assignments) {

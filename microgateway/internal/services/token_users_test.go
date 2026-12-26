@@ -38,12 +38,13 @@ import (
 //	cc:<client>                 a client-credentials token (no subject)
 //	act:<subject>:<client>:<actor> a delegated token with a verified actor
 //	                               (no subject: one without a person)
+//	                               "<id>@<issuer>": the act names its issuer
 type userValidator struct{}
 
 func (userValidator) Update(tokenauth.Config) {}
 
 func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*tokenauth.Result, error) {
-	parts := strings.Split(tokenauth.BearerToken(credential), ":")
+	parts := strings.SplitN(tokenauth.BearerToken(credential), ":", 4)
 	res := &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t"}
 	switch {
 	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted"):
@@ -55,15 +56,21 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: v}, Client: &authidentity.Client{ID: parts[2]}}
 		res.Subject = parts[1]
 	case len(parts) == 4 && parts[0] == "act":
-		res.ClientID, res.Subject, res.Actor = parts[2], parts[1], parts[3]
+		actor, issuer, named := strings.Cut(parts[3], "@")
+		if named {
+			issuer = "https://" + issuer
+		} else {
+			issuer = tokenUserIssuerURL
+		}
+		res.ClientID, res.Subject, res.Actor = parts[2], parts[1], actor
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified},
-			Actor: &authidentity.Principal{ID: parts[3], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[2]}}
+			Actor: &authidentity.Principal{Issuer: issuer, ID: actor, Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[2]}}
 		if parts[1] == "" {
 			res.Identity.Subject = nil
 		}
 	case len(parts) == 2 && parts[0] == "cc":
 		res.ClientID = parts[1]
-		res.Identity = &authidentity.IdentityContext{Actor: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[1]}}
+		res.Identity = &authidentity.IdentityContext{Actor: &authidentity.Principal{Issuer: tokenUserIssuerURL, ID: parts[1], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[1]}}
 	default:
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
 	}

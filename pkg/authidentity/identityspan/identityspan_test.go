@@ -69,6 +69,7 @@ func TestAttributes_Delegated(t *testing.T) {
 		AttrManagedPolicyID:           "eng-default",
 		AttrManagedPolicyVersion:      "7",
 		AttrManagedPolicyVerification: "verified",
+		AttrManagedPolicyChecksum:     "sha256:4be1",
 		AttrDelegationMode:            "on_behalf_of",
 		AttrIdentityUserID:            "118",
 		AttrConversationID:            "sess-1",
@@ -90,12 +91,11 @@ func TestAttributes_Delegated(t *testing.T) {
 	assert.EqualValues(t, 2, got[AttrDelegationDepth].AsInt64())
 	assert.Len(t, got, len(want)+1)
 
-	// Never the jti (raw or hashed), and never a checksum or anything that
-	// is not a section 8 attribute.
+	// Never the jti (raw or hashed), and never anything that is not a
+	// section 8 attribute.
 	for k, v := range got {
 		assert.NotContains(t, v.Emit(), "raw-jti-value", k)
 		assert.NotContains(t, v.Emit(), "hmac-sha256:", k)
-		assert.NotContains(t, v.Emit(), "sha256:4be1", k)
 	}
 }
 

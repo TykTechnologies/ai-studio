@@ -78,14 +78,15 @@ describe("MyAgentDetail", () => {
     expect(within(client).getByText("approved")).toBeInTheDocument();
   });
 
-  it("shows my own agent as mine, without spend in the Community Edition", async () => {
-    answer({ data: agent(2, { name: "release-bot", bindings: undefined }), spend_tracked: false });
+  it("shows my own agent as mine, without a budget in the Community Edition", async () => {
+    answer({ data: agent(2, { name: "release-bot", bindings: undefined, access: access() }), spend_tracked: false });
     renderAt();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
     expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
     expect(screen.getByTestId("my-agent-owner")).toHaveTextContent("You");
     expect(screen.getByTestId("my-agent-project")).toHaveTextContent("None");
-    expect(screen.getByTestId("my-agent-spend")).toHaveTextContent("— of $20.00");
+    expect(screen.getByTestId("my-agent-access-intro")).toHaveTextContent("A call can still be refused, for example for how it signed in.");
+    expect(document.body).not.toHaveTextContent(/budget|spend this period|\$/i);
     expect(screen.getByTestId("my-agent-no-bindings")).toBeInTheDocument();
   });
 

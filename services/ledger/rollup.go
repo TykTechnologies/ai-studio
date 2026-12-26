@@ -158,6 +158,9 @@ type ledger struct {
 	// and the namespaces of those names.
 	called map[string]bool
 	kinds  []kind
+	// keys are those the hashes were made with, by id, for the insights. Only
+	// loaded for a session with messages that the gateway changed.
+	keys map[int32]*contextledger.Key
 	// Reused by usage, for each call.
 	context, static, blocks []*block
 	tokens                  []int64

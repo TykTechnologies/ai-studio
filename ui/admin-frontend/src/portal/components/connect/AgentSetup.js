@@ -35,7 +35,7 @@ const SECTIONS = {
 
 // Warnings that the user should read before using the setup. The others only
 // say how the agent differs from the policy.
-const IMPORTANT = ["requires", "recommended", "not_enforced"];
+const IMPORTANT = ["requires", "recommended", "not_enforced", "may_fail"];
 
 const Step = ({ number, title, children }) => (
   <Box sx={{ mt: 2 }}>

@@ -145,6 +145,9 @@ const (
 	// WarnRequires: it only works under a condition that the compiler cannot
 	// check, which the message names.
 	WarnRequires WarningCode = "requires"
+	// WarnMayFail: in the case that the message names, the agent does not work
+	// with these settings.
+	WarnMayFail WarningCode = "may_fail"
 	// WarnRecommended: the message names a setting the admin should add.
 	WarnRecommended WarningCode = "recommended"
 )
@@ -155,7 +158,9 @@ type Warning struct {
 	// Field is empty when the whole policy is concerned.
 	Field Field `json:"field,omitempty"`
 	// Versions are the ones concerned, zero for all that were asked for.
-	Versions Range  `json:"versions,omitzero"`
+	Versions Range `json:"versions,omitzero"`
+	// Platform is the only one concerned, such as "windows", empty for all.
+	Platform string `json:"platform,omitempty"`
 	Message  string `json:"message"`
 }
 
@@ -268,6 +273,11 @@ func (o *Output) Unenforced(f Field, message string) {
 // Warn adds a warning that depends on more than the capability matrix.
 func (o *Output) Warn(code WarningCode, f Field, message string) {
 	o.warnings = append(o.warnings, Warning{Code: code, Field: f, Message: message})
+}
+
+// WarnWindows is Warn for what only concerns native Windows.
+func (o *Output) WarnWindows(code WarningCode, f Field, message string) {
+	o.warnings = append(o.warnings, Warning{Code: code, Field: f, Platform: "windows", Message: message})
 }
 
 // AgentTypes are the agent types that r has an emitter for, sorted.

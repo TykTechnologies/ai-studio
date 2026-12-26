@@ -152,7 +152,7 @@ func (a *TokenAuthenticator) AuthenticateCertificateAndToken(ctx context.Context
 	if named, err := a.actingAgent(&acting, 0); err != nil {
 		return nil, err
 	} else if named != agent {
-		return nil, mismatch("the SPIFFE ID is also bound to another agent under the token's issuer")
+		return nil, mismatch("the SPIFFE ID is now bound to another agent")
 	}
 	return a.boundWithActor(ctx, &acting, res, appID, client.user, credential)
 }

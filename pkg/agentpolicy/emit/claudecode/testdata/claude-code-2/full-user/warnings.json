@@ -15,11 +15,6 @@
     "message": "Put the gateway URL and the token helper in the machine file, and lock the gateway."
   },
   {
-    "code": "ignored",
-    "field": "headers.hints",
-    "message": "The client ignores this setting silently. Claude Code reads it from managed settings only."
-  },
-  {
     "code": "unsupported",
     "field": "mcp.required",
     "message": "The agent has no such setting. Claude Code reads it from managed settings only."

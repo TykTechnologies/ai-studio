@@ -11,5 +11,10 @@
     "code": "not_lockable",
     "field": "credential.mode",
     "message": "The policy locks this, but a token in the user's own environment replaces the helper's."
+  },
+  {
+    "code": "not_lockable",
+    "field": "credential.mode",
+    "message": "The /login command is turned off, but with the token helper Claude Code cannot refuse a personal sign-in with \"claude auth login\". The helper's token is still the one that it sends. To refuse personal sign-ins, use the gateway login."
   }
 ]

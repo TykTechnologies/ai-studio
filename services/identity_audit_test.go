@@ -255,6 +255,12 @@ func TestRecordIdentityDenial(t *testing.T) {
 	assert.Empty(t, rec.ActorType+rec.UserEmail+rec.UserName+rec.OnBehalfOf)
 	assert.Equal(t, []string{"none", "none"}, []string{rec.ActorVerification, rec.SubjectVerification})
 	assert.Equal(t, "plain", diffOf(t, rec)["app"]["new"])
+	rec = record(nil, func(d *identityaudit.Denial) {
+		d.AppID, d.AgentID, d.ActorID, d.ActorIssuer = plain.ID, 0, "coder", "https://other.example"
+	})
+	assert.Equal(t, []string{models.AuditActorAgent, "coder"}, []string{rec.ActorType, rec.UserName})
+	assert.Equal(t, "https://other.example", diffOf(t, rec)["actor_issuer"]["new"], "an actor with an agent's name that is not that agent")
+	assert.NotContains(t, diffOf(t, rec), "agent_id")
 	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.ActorID = plain.ID, 0, "other-bot" })
 	assert.Equal(t, []string{models.AuditActorAgent, "other-bot", "00u-alice"}, []string{rec.ActorType, rec.UserName, rec.OnBehalfOf})
 

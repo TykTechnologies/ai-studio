@@ -128,3 +128,6 @@ token = 'git'
 
 [[rules.prefix_rules.pattern]]
 token = 'push'
+
+[windows]
+allowed_sandbox_implementations = ['elevated']
