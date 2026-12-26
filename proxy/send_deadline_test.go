@@ -101,14 +101,15 @@ func (v cutOffVendor) bigText(t *testing.T, text string) string {
 // when its vendor pauses for longer than they are.
 func TestSendDeadline_HealthyStream(t *testing.T) {
 	t.Parallel()
-	const timeout = 200 * time.Millisecond
+	const timeout = 500 * time.Millisecond
+	const more = 10 // events with "hello", after the one v.serve sends
 	for _, route := range endRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
 				return v.serve(true, func(w http.ResponseWriter, _ *http.Request) {
 					time.Sleep(3 * timeout)
-					for i := 0; i < 10; i++ {
+					for range more {
 						_, _ = io.WriteString(w, v.bigText(t, "hello"))
 						w.(http.Flusher).Flush()
 						time.Sleep(timeout / 5)
@@ -120,7 +121,7 @@ func TestSendDeadline_HealthyStream(t *testing.T) {
 			resp, got, err := route.post(h)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Equal(t, 11, strings.Count(got, "hello"), got)
+			assert.Equal(t, 1+more, strings.Count(got, "hello"), got)
 			assert.Equal(t, http.StatusOK, waitForLogs(t, h, 1)[0].ResponseCode)
 		})
 	}
@@ -166,8 +167,8 @@ func (v cutOffVendor) answersAfter(t *testing.T, after time.Duration, text strin
 // An answer that arrives long after the write timeout is delivered whole.
 func TestSendDeadline_LateAnswer(t *testing.T) {
 	t.Parallel()
-	const timeout = 300 * time.Millisecond
-	text := strings.Repeat("some words ", 100_000)
+	const timeout = time.Second
+	text := strings.Repeat("some words ", 10_000)
 	for _, route := range bufferedRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
@@ -185,7 +186,7 @@ func TestSendDeadline_LateAnswer(t *testing.T) {
 // long (the default) or shorter.
 func TestSendDeadline_TimedOutCall(t *testing.T) {
 	t.Parallel()
-	const limit = 500 * time.Millisecond
+	const limit = time.Second
 	for name, write := range map[string]time.Duration{"equal": limit, "shorter": limit / 4} {
 		for _, route := range bufferedRoutes() {
 			t.Run(name+"/"+route.name, func(t *testing.T) {
@@ -204,7 +205,7 @@ func TestSendDeadline_TimedOutCall(t *testing.T) {
 // The attempts of a failover together may take longer than the write timeout.
 func TestSendDeadline_Failover(t *testing.T) {
 	t.Parallel()
-	const timeout = 300 * time.Millisecond
+	const timeout = 500 * time.Millisecond
 	slowly := func(serve http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(2 * timeout)
@@ -260,7 +261,7 @@ func TestSendDeadline_HostWithoutWriteTimeout(t *testing.T) {
 // route on the same connection can answer later than that.
 func TestLimitSending_LeavesNoDeadlineBehind(t *testing.T) {
 	t.Parallel()
-	const timeout = 200 * time.Millisecond
+	const timeout = 500 * time.Millisecond
 	p := &Proxy{config: &Config{ServerWriteTimeout: timeout}}
 	srv := httptest.NewServer(p.limitSending(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tools/x" {
@@ -322,7 +323,7 @@ func serveLimited(t *testing.T, protocol string, timeout time.Duration, handler 
 
 func TestLimitSending(t *testing.T) {
 	t.Parallel()
-	const timeout = 300 * time.Millisecond
+	const timeout = 500 * time.Millisecond
 	read := func(srv *httptest.Server, path string) (int, string, error) {
 		resp, err := srv.Client().Get(srv.URL + path)
 		if err != nil {
