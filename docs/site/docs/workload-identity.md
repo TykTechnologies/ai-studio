@@ -16,6 +16,8 @@ A workload that has a [SPIFFE](https://spiffe.io) identity, for example from SPI
 3. **Turn token authentication on** for the endpoint, and leave its accepted issuers empty. An endpoint that names its issuers refuses every SVID.
 4. **For X.509-SVIDs**, tell the Microgateway where client certificates come from: [its own TLS listener](#mutual-tls-on-the-microgateway), or [a load balancer in front of it](#behind-a-load-balancer).
 
+[Push the configuration](./edge-gateways.md#push-configuration) to the Microgateways after steps 1 and 3. A new or newly approved Agent, and its binding, then need no push: they reach connected Microgateways within seconds. Both AI Studio and the Microgateway must run 2.4 or later for that.
+
 To let only attested workloads in, set the endpoint's [minimum assurance](./agent-identity.md#identity-requirements-enterprise) to `attested`. An endpoint without token authentication accepts no SVID, so a minimum of `attested` there refuses everybody.
 
 ## Mutual TLS on the Microgateway
