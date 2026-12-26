@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -453,7 +454,7 @@ func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status s
 		return err
 	}
 	if statusChanged && audited {
-		s.auditAgentStatus(ctx, app.ID, previous, status, 0, true)
+		s.auditAgentStatus(ctx, app.ID, previous, status, audit.ActingUserFrom(ctx), true)
 	}
 	defer s.syncAppMCPGrantsIn(ctx, app.ID)
 	if next.active {

@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
@@ -514,7 +515,7 @@ func (a *API) setProjectArchived(archived bool) gin.HandlerFunc {
 			op = svc.Archive
 		}
 		var p *models.Project
-		err := a.service.SyncMCPGrantsOnce(c.Request.Context(), func(ctx context.Context) (err error) {
+		err := a.service.SyncMCPGrantsOnce(audit.WithActingUser(c.Request.Context(), currentUserID(c)), func(ctx context.Context) (err error) {
 			p, err = op(ctx, actingUser(c), stored.ID)
 			return err
 		})

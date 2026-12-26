@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -304,7 +305,9 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 	// A half-made member is not left by a cancelled request.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), portalAgentMemberTimeout)
 	defer cancel()
-	m, err := pm.AddPendingAgentMember(ctx, user, *in.ProjectID, projects.AgentMemberInput{
+	// Only the registration is the user's act: a member withdrawn below is
+	// not recorded as rejected by them.
+	m, err := pm.AddPendingAgentMember(audit.WithActingUser(ctx, user.ID), user, *in.ProjectID, projects.AgentMemberInput{
 		Name: in.Name, AgentType: in.AgentType, MinAssurance: in.MinAssurance,
 	})
 	if err != nil {
