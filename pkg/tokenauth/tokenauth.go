@@ -60,7 +60,8 @@ var Adapters = []string{AdapterGeneric, AdapterEntra}
 // with no act claim names a human subject.
 const (
 	// SubjectModeAuto: a human only when the subject differs from the
-	// client (client id claim, client_id and azp).
+	// client (client id claim, client_id and azp) and the token is not
+	// recognized as a service token of Keycloak, Auth0 or Entra.
 	SubjectModeAuto = "auto"
 	// SubjectModeAlways: the subject is always a human.
 	SubjectModeAlways = "always"
