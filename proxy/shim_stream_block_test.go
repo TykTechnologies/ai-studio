@@ -112,6 +112,18 @@ func TestShimStream_FinalPassBlockReachesTheClient(t *testing.T) {
 	}
 }
 
+// The same when Gemini's last chunk has a finish reason and no content: the
+// driver stops there, and the block comes after it.
+func TestShimStream_FinalPassBlockAfterAChunkWithoutContent(t *testing.T) {
+	t.Parallel()
+	f := forbiddenResponseGuardrail()
+	f.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
+	body := "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"FORBIDDEN\"}]}}]}\n,\r\n" +
+		"{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":2}}\n]"
+	status, got := shimPost(t, shimHarness(t, shimCase{name: "google", vendor: models.GOOGLEAI, contentType: "application/json"}, body, f))
+	assertBlocked(t, status, got)
+}
+
 // The unified /v1 route goes through the same bridge: a block there reaches
 // the client too, and so does one on a non-streaming /ai/ request (the
 // bridge streams its inner hop either way).
