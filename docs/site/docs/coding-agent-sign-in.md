@@ -168,7 +168,7 @@ Name the helper in the machine file, as shown in [Use a token helper instead](./
 Things to know:
 
 - **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
-- **Tokens are kept in the system's keychain.** On a machine without a keychain program they go to a file that only the user can read, and `tyk-ai` prints a warning. If there is one but it cannot keep the sign-in, `tyk-ai login` stops and names `--in-file`.
+- **Tokens are kept in the system's keychain.** On a machine without a keychain program they go to a file that only the user can read, and `tyk-ai` prints a warning. If there is one but it cannot keep the sign-in, `tyk-ai login` and `tyk-ai setup` stop and name `--in-file`.
 - **A locked keychain does not end the sign-in.** Unlock it and run the command again. If you cannot, for example over SSH, sign in with `tyk-ai login --agent <tool> --studio https://studio.example.com --in-file`. See [If the keychain is locked](./tyk-ai-install.md#if-the-keychain-is-locked).
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.

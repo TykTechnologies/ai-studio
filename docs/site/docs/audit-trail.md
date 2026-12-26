@@ -72,13 +72,14 @@ Requests to the gateway are not part of the audit trail, with two exceptions: th
 
 Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
 
-Such a record has method `SYSTEM`, the status the caller got (`401` for a refused token, else `403`), and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
+Such a record has method `SYSTEM`, the status the caller got (`401` for a refused token, else `403`), and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent. If the request is no registered agent's, it is the actor that the token or an auth plugin names, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
 
 | Field | Description |
 |---|---|
 | `code` | The error code. |
 | `app_id`, `app` | The App the request authenticated as. |
 | `agent_id` | The agent's App ID. |
+| `actor_issuer` | The issuer of the actor's ID, when the actor is not one of your registered agents and its issuer is known. Such an actor can have the same name as an agent; the record then has no `agent_id`. |
 | `on_behalf_of_issuer` | The issuer of the subject's ID. |
 | `edge_id`, `edge_namespace` | The Microgateway that refused the request. Missing when it was AI Studio's own gateway. |
 | `suppressed_since_last_record` | How many like refusals were not recorded one by one. |

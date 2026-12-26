@@ -83,7 +83,8 @@ A tool result is paid for more than once. The agent sends it to the model, and t
 The **Screening hits** tab lists what [filters](./filters.md) and [guardrails](./guardrails.md) flagged in the session, latest first. **View event** opens the [compliance event](./compliance-events.md).
 
 - **One finding is one hit.** The agent sends its whole context every time, so a guardrail flags the same result again in each later request. **Requests** says in how many.
-- **For a tool result, the hit names the tool** and when the result was sent. The **Tool calls** tab then shows it as flagged.
+- **For a tool result, the hit names the tool** and when the result was first sent. If the call that first sent it is known, the tool is a link to what the context of that call was made of. The **Tool calls** tab shows the result as flagged.
+- **A message and a tool result are two hits,** even if one compliance event is about both.
 - **Blocked requests are included,** although the model never got them.
 - **Script filters:** an event is listed only if the script copies `input.context.request_id` to the event's metadata, as `request_id`. Guardrails always do.
 - **In a session with more than 5,000 events,** the oldest are left out. The page says so.
@@ -154,6 +155,11 @@ The limits are fixed.
 
 **A miss without one of these causes is not listed.** Vendors sometimes miss their cache for no visible reason. AI Studio also can't see that the API key behind a model provider changed, which empties the cache too.
 
+**Some changes by the gateway cannot be proven, and are not listed.** Of the messages as the agent sent them, before a filter changed any, AI Studio keeps one hash for all together, not one for each message. This leaves two cases that are not listed:
+
+- **The filter also changed the newest messages of the call,** for example by adding the time to the last message of every call.
+- **The change shows only against an older call.** AI Studio compares a call with up to 4 calls before it in the same thread, with the same provider and model.
+
 ## What-if
 
 **Coding agents → What-if** estimates what recorded calls would have cost with something changed. It calculates from the ledger only: no model is called, and nothing changes for your agents.
@@ -186,11 +192,12 @@ Each change has its own table: **As recorded** next to **With the change (estima
 - **All figures are estimates.** Only what the calls cost is calculated. An agent with a shortened result might have made other calls.
 - **Don't add up the savings.** Each change is calculated on its own.
 - **Use another model compares costs only.** Whether its answers would have been good enough is not known. A model without a price for cached tokens is calculated with its input price for them; the list of prices then shows **Not set**.
+- **Prompt cache writes for 5 minutes and for 1 hour** keep their own prices with another model. If the other model has a price of its own for 1 hour, AI Studio must know how much of each the calls wrote. It can't always tell, for example when only a part of the calls is covered and they used both lifetimes. The change is then not calculated.
 - **Compare covered calls with all calls** here too: "Estimated from 80 of 100 calls" means that 20 calls are in no figure except the number of calls.
 - **What a change is calculated from** is above its table: the summaries of sessions and days, or the detailed records of each call.
 - **Model prices used** lists the prices as they were when the result was calculated. If you change a [model price](./model-prices.md) later, a saved result stays as it is. You need the permission to read model prices to see the list, also for your own results. Results that needed no price have no list.
 - **A result has one currency,** the one with the most covered calls. Calls in another currency are listed as not included.
-- **Not calculated** comes with the reason, for example a missing model price. It doesn't mean that the change saves nothing.
+- **Not calculated** comes with the reason, for example a missing model price, no MCP tools in the calls, or no calls of the model to replace. It doesn't mean that the change saves nothing.
 - **Very new calls** can be missing in the line **Recorded** although the changes include them. Calculate again after a few minutes.
 
 ### Share a result
