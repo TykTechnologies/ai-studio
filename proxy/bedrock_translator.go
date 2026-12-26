@@ -113,6 +113,10 @@ func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Reques
 		return nil, relay, classifyBedrockError(fmt.Errorf("Bedrock Converse failed: %w", err), ctx).withLoopback(relay)
 	}
 
+	if output.StopReason == "" { // the conversion makes it "stop"
+		return nil, relay, classifyBedrockError(noFinishReason(ctx, models.BEDROCK), ctx).withLoopback(relay)
+	}
+
 	// Convert Converse response to OpenAI format. The model echoed is the one
 	// that answered.
 	respBody, err := json.Marshal(converseOutputToOpenAI(output, a.model))
@@ -317,7 +321,10 @@ func (p *Proxy) bedrockPumpStream(
 		case *types.ConverseStreamOutputMemberMessageStop:
 			// Sent once the stream has ended: a client that has a finish
 			// reason takes the answer for complete.
-			finishReason = bedrockVendor.ConvertConverseStopReason(v.Value.StopReason)
+			// An empty one stays empty, so that it counts as cut off below.
+			if v.Value.StopReason != "" {
+				finishReason = bedrockVendor.ConvertConverseStopReason(v.Value.StopReason)
+			}
 
 		case *types.ConverseStreamOutputMemberMetadata:
 			if v.Value.Usage != nil {

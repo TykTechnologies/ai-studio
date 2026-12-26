@@ -238,6 +238,35 @@ func TestCutOffAnswer_BedrockBreaksAfterMessageStop(t *testing.T) {
 	assert.Contains(t, string(body), "hello")
 }
 
+// A Bedrock answer whose stop reason is missing or empty is not complete,
+// streamed or buffered.
+func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
+	t.Parallel()
+	const text = `{"output":{"message":{"role":"assistant","content":[{"text":"hello"}]}}`
+	for name, tc := range map[string]struct{ streamed, buffered string }{
+		"empty":   {bedrockStreamEnd(t, ""), bedrockAnswer("")},
+		"missing": {string(bedrockFrame(t, "messageStop", map[string]any{})), text + `}`},
+	} {
+		for kind, body := range map[string]string{"streamed": failoverStreamBody, "buffered": failoverChatBody} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+				v := cutOffVendors(t)[4]
+				serve := v.answers(tc.streamed, tc.buffered)
+				resp, got := v.harness(t, serve, false).post("/ai/primary/v1/chat/completions", body)
+				assertNotComplete(t, resp.StatusCode, string(got))
+				if kind == "streamed" {
+					assert.Contains(t, string(got), "hello")
+					return
+				}
+				assert.Equal(t, http.StatusBadGateway, resp.StatusCode, string(got))
+				resp, got = v.harness(t, serve, true).post("/ai/primary/v1/chat/completions", body)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+				assert.Equal(t, "fallback", resp.Header.Get(hdrServedLLM))
+			})
+		}
+	}
+}
+
 // The buffered bridges leave the failed row the native hop records: 504 for a
 // limit, also when the vendor never answers, and 502 for a vendor that broke.
 func TestCutOffAnswer_BufferedBridgesAreLogged(t *testing.T) {

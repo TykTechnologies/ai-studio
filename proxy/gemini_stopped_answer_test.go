@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	vc "github.com/TykTechnologies/midsommar/v2/pkg/testinfra/vendorconformance"
 )
 
 // A Gemini or Vertex answer that max tokens or a safety stop cut short says so
@@ -137,4 +138,25 @@ func TestGeminiSafetyStops_MatchTheSDKs(t *testing.T) {
 		}
 	}
 	assert.Nil(t, geminiSafetyStops(models.OPENAI))
+}
+
+// The conformance suite compares a vendor's own answer with the gateway's, so
+// its normalizer has to read the vendor's finish reasons as /ai/ and /v1 do.
+func TestFinishReasons_MatchTheConformanceNormalizer(t *testing.T) {
+	t.Parallel()
+	for _, vendor := range []models.Vendor{models.GOOGLEAI, models.VERTEX} {
+		for reason := range geminiSafetyStops(vendor) {
+			if _, err := strconv.Atoi(reason); err == nil {
+				continue // the suite asks for names
+			}
+			env, err := vc.Normalize(vc.FormatGeminiGenerate, []byte(`{"candidates":[{"finishReason":"`+reason+`"}]}`))
+			require.NoError(t, err)
+			assert.Equal(t, "content_filter", env.FinishReason, "%s: %s", vendor, reason)
+		}
+	}
+	for _, reason := range []string{"end_turn", "stop_sequence", "max_tokens", "model_context_window_exceeded", "tool_use", "refusal"} {
+		env, err := vc.Normalize(vc.FormatAnthropicMessage, []byte(`{"stop_reason":"`+reason+`"}`))
+		require.NoError(t, err)
+		assert.Equal(t, convertFinishReason(reason), env.FinishReason, reason)
+	}
 }
