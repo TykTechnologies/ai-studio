@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"regexp"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -114,6 +115,14 @@ func proxyLogFilterQuery(c *gin.Context) (f analytics.ProxyLogFilter, ok bool) {
 	}
 	if v := c.Query("session_id"); v != "" {
 		f.SessionID = &v
+	}
+	if v := c.Query("agent_version_flagged"); v != "" {
+		flagged, err := strconv.ParseBool(v)
+		if err != nil {
+			analyticsBadRequest(c, "agent_version_flagged must be true or false")
+			return f, false
+		}
+		f.VersionFlagged = flagged
 	}
 	return f, true
 }

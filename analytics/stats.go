@@ -3,6 +3,7 @@ package analytics
 import (
 	"database/sql/driver"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1318,7 +1319,7 @@ func proxyLogSearch(query *gorm.DB, search string) *gorm.DB {
 
 // GetProxyLogsForAppID returns paginated proxy logs for a specific app
 // Optional search parameter: a request id, or text in request_body or response_body
-func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint, page, pageSize int, search string, filters ...ProxyLogFilter) ([]models.ProxyLog, int64, error) {
+func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint, page, pageSize int, search string) ([]models.ProxyLog, int64, error) {
 	var proxyLogs []models.ProxyLog
 	var totalCount int64
 
@@ -1330,13 +1331,9 @@ func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint,
 	if search != "" {
 		query = proxyLogSearch(query, search)
 	}
-	query, err := filterProxyLogs(query, filters)
-	if err != nil {
-		return nil, 0, err
-	}
 
 	// Count total records
-	err = query.Count(&totalCount).Error
+	err := query.Count(&totalCount).Error
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1355,6 +1352,33 @@ func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint,
 	return proxyLogs, totalCount, nil
 }
 
+// GetProxyLogsWithLatencyForApp returns paginated proxy logs for a specific
+// app, newest first, each with the fields of its chat record.
+// GetProxyLogsForAppID is the same list without them, for callers that page
+// through the logs (log export).
+// Optional search parameter: a request id, or text in request_body or response_body
+func GetProxyLogsWithLatencyForApp(db *gorm.DB, startDate, endDate time.Time, appID uint, page, pageSize int, search string, filter ProxyLogFilter) ([]ProxyLogLatency, int64, error) {
+	q := db.Model(&models.ProxyLog{}).
+		Where("proxy_logs.app_id = ? AND proxy_logs.time_stamp >= ? AND proxy_logs.time_stamp < ?", appID, startDate, endDate)
+	if search != "" {
+		q = proxyLogSearch(q, search)
+	}
+	q, err := filterProxyLogs(q, []ProxyLogFilter{filter})
+	if err != nil {
+		return nil, 0, err
+	}
+	q = q.Session(&gorm.Session{})
+	var totalCount int64
+	if err := q.Count(&totalCount).Error; err != nil || totalCount == 0 {
+		return nil, 0, err
+	}
+	rows, err := proxyLogsNewestPage(db, q, filter.VersionFlagged, (page-1)*pageSize, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, totalCount, nil
+}
+
 // Proxy log orders for GetProxyLogsWithLatencyForLLM.
 const (
 	// ProxyLogSortTime is newest first (the default).
@@ -1370,8 +1394,9 @@ func ValidProxyLogSort(sort string) bool {
 	return sort == "" || sort == ProxyLogSortTime || sort == ProxyLogSortLatency
 }
 
-// ProxyLogLatency is a proxy log with the latency of its chat record
-// (TAS-135 LP11): LatencyMS is the record's end-to-end total_time_ms and
+// ProxyLogLatency is a proxy log with what only its chat record has: the
+// latency, and the version flag and managed policy checksum of a coding agent
+// (empty when unknown). For the latency (TAS-135 LP11): LatencyMS is the record's end-to-end total_time_ms and
 // TTFTMS its time to first token (streams only). Both are nil for an
 // attempt without a chat record: a failed failover rung, a refusal, or a
 // row without a request id.
@@ -1379,6 +1404,9 @@ type ProxyLogLatency struct {
 	models.ProxyLog
 	LatencyMS *int64 `gorm:"column:latency_ms"`
 	TTFTMS    *int64 `gorm:"column:ttft_ms"`
+
+	AgentVersionFlag      models.AgentVersionFlag `gorm:"column:agent_version_flag"`
+	ManagedPolicyChecksum string                  `gorm:"column:managed_policy_checksum"`
 }
 
 // proxyLogsForLLM is the proxy logs of one LLM in [startDate, endDate),
@@ -1430,7 +1458,7 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 	}
 	q = q.Session(&gorm.Session{})
 	var totalCount int64
-	if err := q.Count(&totalCount).Error; err != nil {
+	if err := q.Count(&totalCount).Error; err != nil || totalCount == 0 {
 		return nil, 0, err
 	}
 
@@ -1439,7 +1467,7 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 	if sort == ProxyLogSortLatency {
 		proxyLogs, err = proxyLogsSlowestPage(db, q, llmID, offset, pageSize)
 	} else {
-		proxyLogs, err = proxyLogsNewestPage(db, q, llmID, offset, pageSize)
+		proxyLogs, err = proxyLogsNewestPage(db, q, slices.ContainsFunc(filters, func(f ProxyLogFilter) bool { return f.VersionFlagged }), offset, pageSize)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -1457,14 +1485,15 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 // latest by id is taken. A total_time_ms or ttft_ms of 0 or less was not
 // measured (older rows, native batch, async results): it reads as NULL, so
 // it shows "–" and sorts last like an attempt without a record, never as
-// the fastest. It reads only llmID's records with a request id, the only
-// ones the join can match.
-func proxyLogChatRecords(db *gorm.DB, llmID uint) *gorm.DB {
+// the fastest. It reads only records with a request id, the only ones a
+// proxy log can match; callers narrow it to an LLM or to request ids.
+func proxyLogChatRecords(db *gorm.DB) *gorm.DB {
 	return db.Session(&gorm.Session{NewDB: true}).Table("llm_chat_records c").
-		Select("c.request_id, c.llm_id, "+
-			"CASE WHEN c.total_time_ms > 0 THEN c.total_time_ms END AS total_time_ms, "+
-			"CASE WHEN c.ttft_ms > 0 THEN c.ttft_ms END AS ttft_ms").
-		Where("c.llm_id = ? AND c.request_id <> '' AND c.deleted_at IS NULL AND "+models.NotOwnCallSQL("c."), llmID).
+		Select("c.request_id, c.llm_id, " +
+			"CASE WHEN c.total_time_ms > 0 THEN c.total_time_ms END AS total_time_ms, " +
+			"CASE WHEN c.ttft_ms > 0 THEN c.ttft_ms END AS ttft_ms, " +
+			"c.agent_version_flag, c.managed_policy_checksum").
+		Where("c.request_id <> '' AND c.deleted_at IS NULL AND " + models.NotOwnCallSQL("c.")).
 		Where("NOT EXISTS (SELECT 1 FROM llm_chat_records c2 WHERE c2.request_id = c.request_id AND c2.llm_id = c.llm_id" +
 			" AND c2.deleted_at IS NULL AND " + models.NotOwnCallSQL("c2.") + " AND c2.id > c.id)")
 }
@@ -1488,62 +1517,89 @@ func proxyLogSlowestOrder(latency, t string) string {
 }
 
 // proxyLogsNewestPage is a page of q's rows (proxy logs of llmID), newest
-// first, each with its chat record's latency. The page is read from
-// proxy_logs alone (the time index), then the latency is looked up for that
+// first, each with its chat record's fields. The page is read from
+// proxy_logs alone (the time index), then the records are looked up for that
 // page's request ids only, so the cost does not depend on how many chat
 // records the LLM has or on the planner flattening a joined subquery.
-func proxyLogsNewestPage(db, q *gorm.DB, llmID uint, offset, limit int) ([]ProxyLogLatency, error) {
+//
+// flagged is that q keeps only flagged calls. They can be rare, and walking
+// the time index until a page is full would then look up every call of the
+// range (Postgres, 500k calls and none flagged: 6 s). Their ids are picked
+// first, in an order no index serves, which costs about as much as the count.
+func proxyLogsNewestPage(db, q *gorm.DB, flagged bool, offset, limit int) ([]ProxyLogLatency, error) {
 	var logs []models.ProxyLog
+	if flagged {
+		var ids []uint
+		if err := q.Order("COALESCE(proxy_logs.time_stamp, proxy_logs.created_at) DESC, proxy_logs.id DESC").
+			Offset(offset).Limit(limit).Pluck("proxy_logs.id", &ids).Error; err != nil || len(ids) == 0 {
+			return nil, err
+		}
+		q, offset = db.Session(&gorm.Session{NewDB: true}).Where("proxy_logs.id IN ?", ids), 0
+	}
 	if err := q.Order(proxyLogNewestOrder("proxy_logs")).Offset(offset).Limit(limit).Find(&logs).Error; err != nil {
 		return nil, err
 	}
+	return withChatRecords(db, logs)
+}
+
+// withChatRecords is each of logs with its chat record's fields.
+func withChatRecords(db *gorm.DB, logs []models.ProxyLog) ([]ProxyLogLatency, error) {
 	ids := make([]string, 0, len(logs))
 	for _, l := range logs {
 		if l.RequestID != "" {
 			ids = append(ids, l.RequestID)
 		}
 	}
-	type latency struct {
-		RequestID   string `gorm:"column:request_id"`
-		TotalTimeMS *int64 `gorm:"column:total_time_ms"`
-		TTFTMS      *int64 `gorm:"column:ttft_ms"`
+	type attempt struct {
+		RequestID string
+		LLMID     uint
 	}
-	byID := map[string]latency{}
+	type record struct {
+		RequestID             string `gorm:"column:request_id"`
+		LLMID                 uint   `gorm:"column:llm_id"`
+		TotalTimeMS           *int64 `gorm:"column:total_time_ms"`
+		TTFTMS                *int64 `gorm:"column:ttft_ms"`
+		AgentVersionFlag      models.AgentVersionFlag
+		ManagedPolicyChecksum string
+	}
+	byAttempt := map[attempt]record{}
 	if len(ids) > 0 {
-		var found []latency
-		if err := proxyLogChatRecords(db, llmID).Where("c.request_id IN ?", ids).Scan(&found).Error; err != nil {
+		var found []record
+		if err := proxyLogChatRecords(db).Where("c.request_id IN ?", ids).Scan(&found).Error; err != nil {
 			return nil, err
 		}
 		for _, f := range found {
-			byID[f.RequestID] = f
+			byAttempt[attempt{f.RequestID, f.LLMID}] = f
 		}
 	}
 	rows := make([]ProxyLogLatency, len(logs))
 	for i, l := range logs {
 		rows[i].ProxyLog = l
 		if l.RequestID != "" {
-			if f, ok := byID[l.RequestID]; ok {
-				rows[i].LatencyMS, rows[i].TTFTMS = f.TotalTimeMS, f.TTFTMS
-			}
+			f := byAttempt[attempt{l.RequestID, l.LLMID}]
+			rows[i].LatencyMS, rows[i].TTFTMS = f.TotalTimeMS, f.TTFTMS
+			rows[i].AgentVersionFlag, rows[i].ManagedPolicyChecksum = f.AgentVersionFlag, f.ManagedPolicyChecksum
 		}
 	}
 	return rows, nil
 }
 
 // proxyLogsSlowestPage is the page of q's rows in proxyLogSlowestOrder, each
-// joined to its chat record's latency, read narrow first: the page's ids and
+// joined to its chat record, read narrow first: the page's ids and
 // latencies are picked from the join without the wide body columns, then
 // only those rows are read whole. Sorting every row of the range with its bodies spilled
 // gigabytes to disk on Postgres (35 days, 3M rows: 6.5 s, against about 4 s
 // narrow first; LP11, recorded in the epic DESIGN).
 func proxyLogsSlowestPage(db, q *gorm.DB, llmID uint, offset, limit int) ([]ProxyLogLatency, error) {
-	top := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db, llmID)).
-		Select("proxy_logs.id AS id, proxy_logs.time_stamp AS time_stamp, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms").
+	top := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db).Where("c.llm_id = ?", llmID)).
+		Select("proxy_logs.id AS id, proxy_logs.time_stamp AS time_stamp, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms, " +
+			"r.agent_version_flag AS agent_version_flag, r.managed_policy_checksum AS managed_policy_checksum").
 		Order(proxyLogSlowestOrder("r.total_time_ms", "proxy_logs")).Offset(offset).Limit(limit)
 	var rows []ProxyLogLatency
 	err := db.Session(&gorm.Session{NewDB: true}).Table("proxy_logs").
 		Joins("JOIN (?) top ON top.id = proxy_logs.id", top).
-		Select("proxy_logs.*, top.latency_ms AS latency_ms, top.ttft_ms AS ttft_ms").
+		Select("proxy_logs.*, top.latency_ms AS latency_ms, top.ttft_ms AS ttft_ms, " +
+			"top.agent_version_flag AS agent_version_flag, top.managed_policy_checksum AS managed_policy_checksum").
 		Order(proxyLogSlowestOrder("top.latency_ms", "top")).
 		Scan(&rows).Error
 	return rows, err
