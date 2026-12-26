@@ -69,15 +69,17 @@ Targets subscribe with glob patterns:
 |---|---|
 | `system.llm.*` | `system.llm.created`, `system.llm.updated`, `system.llm.deleted` |
 | `system.*.deleted` | every deletion |
-| `*` | everything |
+| `*` | everything, except AI Studio's internal events |
 | `asset_catalog.*` | topics published by the asset catalog plugin |
 | `guardrail.alert.*` | every [guardrail alert](./guardrails.md#alerts-log-and-raise-event) (`guardrail.alert.<name>`) |
 | `guardrail.outcome.*` | every [guardrail outcome event](./guardrails.md#outcome-events-blocked-quarantined-softened-by-the-judge): `guardrail.outcome.blocked`, `.quarantined` and `.judge_softened` |
 | `cost.anomaly.*` | every [spend anomaly event](./spend-anomaly-events.md): `cost.anomaly.opened`, `.escalated`, `.status_changed` and `.resolved` |
+| `budget.team.*` | every team budget alert: `budget.team.threshold` and `.over_allocated` |
+| `budget.project.*` | every project budget alert: `budget.project.threshold`, `.member_threshold` and `.over_allocated` |
 
 The target editor lists the platform's system topics, the guardrail alert
 topics configured on filters and exceptions, the guardrail outcome topics,
-the spend anomaly topics, and every topic seen on the bus
+the spend anomaly topics, the budget alert topics, and every topic seen on the bus
 in the last 30 days. A guardrail's **Create a webhook for this event** link
 opens a new target already subscribed to its alert.
 
@@ -111,7 +113,26 @@ status, if any, as the actor. Its object is the event's whole payload; see
 [Spend anomaly events](./spend-anomaly-events.md#webhooks) for the fields.
 Only AI Studio raises `cost.anomaly.*`.
 
-`link` is the Compliance page's path that opens the event
+A budget alert (`budget.team.*` or `budget.project.*`) arrives with object type
+`group` for a team or `project`, the topic's last part (`threshold`,
+`member_threshold` or `over_allocated`) as its action, and the team's or
+project's id as its object id. The actor is set only for
+`budget.project.over_allocated`: the user who made the change. Its object is
+the event's whole payload:
+
+- Every alert: `team_id` and `team_name`, or `project_id` and `project_name`,
+  and `timestamp`.
+- `threshold`: the `threshold` in percent, `spent`, `budget`, `period_start` and
+  `period_end`. A team's also has `enforcement`; a project's has `hard_block`
+  and `period`.
+- `member_threshold`: `app_id`, `app_name`, `user_id`, `user_name`, the
+  `threshold` in percent, `spent`, `allocation`, `period_start` and `period_end`.
+- `over_allocated`: `allocated` and `budget`. A project's also has `user_id`.
+
+`budget.sync`, which AI Studio sends to its Microgateways, is internal. No
+webhook gets it, not even one for `*` or `budget.*`.
+
+On a guardrail alert or outcome event, `link` is the Compliance page's path that opens the event
 (`/admin/compliance?event=<id>`); `url` is the same link in full, built from
 `SITE_URL`, and is left out when `SITE_URL` is not set. The Slack preset adds
 an **Open in AI Studio** link to it, so anyone who sees the message can click
@@ -136,18 +157,24 @@ Choose a preset or write a template:
     compliance event. It never includes the flagged text or the request's
     content, not even the masked excerpts an alert can carry. It links to
     the event in AI Studio, where reading it needs permission.
+  - For a budget alert: the project or team, the member and their App if it is
+    about an allocation, the threshold, what was spent of which amount, and the
+    period. An over-allocation says what the allocations add up to and the
+    budget instead. When `SITE_URL` is set, it links to the project or team.
   - For a change to an object: the user who made it, the change, and the
     object. When `SITE_URL` is set, it links to the object's page (except
     for a deleted object).
-- **minimal** – identifiers only.
+- **minimal** – identifiers only. For a budget alert it also has `budget`: whose
+  budget it is, the limit, and the threshold and what was spent, or what is
+  `allocated`.
 - **custom** – a Go `text/template` that must render to JSON. Use
   **Preview** in the editor to render it against a sample event.
 
 **Preview** renders a sample event for one of the target's own topics: the
 first one, or the one you pick under **Preview topic** when the target has
 several. A guardrail topic gets a sample guardrail alert or outcome,
-shaped like a real one and with its **Open in AI Studio** link. A wildcard
-gets a sample of a matching topic.
+shaped like a real one and with its **Open in AI Studio** link. A budget topic
+gets a sample budget alert. A wildcard gets a sample of a matching topic.
 
 Example custom template:
 
@@ -164,6 +191,13 @@ A template can use `.Summary`, the words the Slack preset is built from:
 `.Summary.Link`. In a Slack message, pass names and other free text through
 `slackEscape`, which escapes `&`, `<` and `>`, so a name cannot add a link or
 an `@channel` mention.
+
+For a budget alert, a template can use `.Budget`, which has the same names for
+teams, projects and members: `.Budget.threshold`, `.Budget.spent` and
+`.Budget.limit` (the budget, or the member's allocation), or
+`.Budget.allocated` and `.Budget.limit` for `over_allocated`. It also has the
+id and name of the team or project and, for `member_threshold`, of the member and
+their App. It is empty for other events.
 
 A template can use `.StudioLink`: the AI Studio page the event links to, set
 only for guardrail alerts and outcome events (topics only AI Studio raises)
