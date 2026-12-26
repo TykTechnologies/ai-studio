@@ -396,13 +396,12 @@ func TestUserDelivery(t *testing.T) {
 		"sandbox":{"enforcement":"lock","mode":"workspace_write"},
 		"headers":{"enforcement":"lock","hints":true}`)
 	assert.Equal(t, map[string]any{
-		"env": map[string]any{"ANTHROPIC_BASE_URL": "https://gw/x"}, "apiKeyHelper": helper,
+		"env": map[string]any{"ANTHROPIC_BASE_URL": "https://gw/x", "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1"}, "apiKeyHelper": helper,
 		"availableModels": []any{"m"}, "allowedMcpServers": []any{}, "sandbox": map[string]any{"enabled": true},
 	}, r.files[UserFile])
-	assert.Equal(t, []emit.WarningCode{emit.WarnIgnored}, r.warnings["headers.hints"])
 	assert.Contains(t, r.warnings["credential.mode"], emit.WarnRequires)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["models.deny"])
-	for _, f := range []emit.Field{"gateway.base_urls.anthropic", "credential.mode", "models.allow", "mcp.allow", "hooks.commands", "sandbox.mode"} {
+	for _, f := range []emit.Field{"gateway.base_urls.anthropic", "credential.mode", "models.allow", "mcp.allow", "hooks.commands", "sandbox.mode", "headers.hints"} {
 		assert.Contains(t, r.warnings[f], emit.WarnNotLockable, f)
 	}
 }

@@ -73,10 +73,6 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	}
 	const onlyManaged = "Claude Code reads it from managed settings only."
 	openAI := emit.Capability{Support: emit.Unsupported, Note: "Claude Code only speaks the Anthropic format."}
-	hints := managed(emit.LockOnly)
-	if user {
-		hints = emit.Capability{Support: emit.Ignored, Note: onlyManaged}
-	}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        machine(emit.Lockable),
 		"gateway.base_urls.openai":           openAI,
@@ -102,7 +98,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"sandbox.mode":          managed(emit.Lockable),
 		"sandbox.network.allow": managed(emit.Lockable),
 		"sandbox.network.deny":  managed(emit.LockOnly),
-		"headers.hints":         hints,
+		"headers.hints":         managed(emit.LockOnly),
 		"headers.project":       machine(emit.LockOnly),
 		"headers.agent_type":    machine(emit.LockOnly),
 	}
@@ -705,7 +701,7 @@ func (c *compiler) headers() error {
 	// Hints also go to a base URL or a cloud provider that is set elsewhere
 	// (https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers),
 	// so they do not need the gateway to be in these settings.
-	if h.Hints && c.Managed() {
+	if h.Hints {
 		c.main.env("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1")
 		c.Wrote("headers.hints", h.Enforcement)
 	}
