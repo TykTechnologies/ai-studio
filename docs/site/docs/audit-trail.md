@@ -39,9 +39,9 @@ Recording happens after the handler completes, off the request path: records are
 | `status` | HTTP response status. |
 | `resource_type`, `resource_id`, `resource_name` | The object touched, e.g. `llm` / `12` / `gpt-4-prod`. The name is resolved from the row (name, email, variable name, ...) so a deleted object is still identifiable. |
 | `diff` | Field-level changes. See below. |
-| `error` | The error message from the response body when the request failed. |
+| `error` | The error message from the response body when the request failed. If that body is not JSON or is too large, its size. |
 | `duration_ms` | Handler time. |
-| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. |
+| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. A body over `AUDIT_MAX_BODY_BYTES`, or one that is not a JSON object or array, is recorded by its size only (`body_bytes`). Of a request body over 1 MiB, or of a file upload, not even the size is recorded. |
 
 ### Who acted, and for whom
 
@@ -120,7 +120,7 @@ For any resource backed by a database row, the middleware snapshots the row befo
 
 ### Redaction
 
-Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table is always redacted. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
+Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table and the `request_headers` setting of a token issuer are always redacted, in changes and in recorded bodies. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
 
 ---
 
