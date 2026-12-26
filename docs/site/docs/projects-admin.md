@@ -155,7 +155,7 @@ A flagged call is marked **Not expected by the project**, or **No agent type** i
 There is no notification for:
 
 - calls without an agent type, because any SDK or script makes such calls;
-- refused calls. They were stopped, and are in the App's proxy logs.
+- calls refused because of their agent type. They were stopped, and are in the App's proxy logs.
 
 > **This does not stop someone who uses a project key in another tool.** With a key, the agent type comes from headers that any client can send, so such a call is only flagged. To have calls refused, have your users [sign in from their coding tools](./coding-agent-sign-in.md).
 

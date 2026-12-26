@@ -139,7 +139,7 @@ A call from a version you don't accept is marked **Version too old** or **Versio
 
 You can filter by agent type, agent type source and session ID. Two more filters keep only marked calls, also those without a session: **Only agent versions too old or blocked**, and **Only agent types unexpected or missing**. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id`, `agent_version_flagged=true` and `agent_type_mismatch=true`.
 
-**Only a call with recorded usage has these marks and the checksum.** A call has none of them, and the two filters don't find it, when it was refused before it reached the model provider, failed there, or was answered without usage, such as a request to count tokens.
+**Only a call with recorded usage has the mark and the checksum.** A call has neither, and the filter doesn't find it, when it was refused before it reached the model provider, failed there, or was answered without usage, such as a request to count tokens.
 
 **The log export ignores these filters.** It exports the calls of every agent and session that match the rest of the export.
 
