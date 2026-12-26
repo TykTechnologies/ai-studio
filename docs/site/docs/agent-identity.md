@@ -254,7 +254,7 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `on_behalf_of_not_permitted` | `X-Tyk-User-Id` names a user the caller [may not name](#let-an-agent-name-the-user-it-acts-for), and the Microgateway is set to reject that. |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, the user is disabled, or the user has no project and the token's client has no App. |
 
 ## Headers a client can send
 
