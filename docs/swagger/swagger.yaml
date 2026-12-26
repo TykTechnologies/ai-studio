@@ -11592,6 +11592,14 @@ definitions:
         type: string
       value:
         type: string
+      verification:
+        description: |-
+          Verification is how the user of dimension on_behalf_of was
+          established: "verified", or "declared", "asserted" or "none" when any
+          call of theirs in the window was not verified. Empty for the other
+          dimensions, and when a call does not say (older records) and none is
+          known to be unverified.
+        type: string
     type: object
   models.TeamCostRow:
     properties:

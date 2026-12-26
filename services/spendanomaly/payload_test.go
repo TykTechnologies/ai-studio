@@ -19,7 +19,7 @@ var payloadFields = map[string][]string{
 	"":               {"schema_version", "event_id", "anomaly_id", "topic", "occurred_at", "type", "status", "resolve_reason", "scope", "window", "metric", "currency", "expected", "band_upper", "actual", "projected", "deviation_pct", "new_activity", "excess", "severity", "confidence", "driver", "contributors", "related_scopes", "budget", "change", "edition", "url"},
 	"scope":          {"type", "id", "name", "external_id"},
 	"window":         {"granularity", "start", "end", "early_signal"},
-	"contributors":   {"dimension", "value", "expected", "actual"},
+	"contributors":   {"dimension", "value", "verification", "expected", "actual"},
 	"related_scopes": {"type", "id", "name"},
 	"budget":         {"has_budget", "limit", "pct_used"},
 	"change":         {"action", "actor_id", "reason", "starts_at", "ends_at"},
@@ -46,7 +46,7 @@ func TestPayloadFieldAllowlist(t *testing.T) {
 		Status: models.SpendAnomalyStatusResolved, ResolveReason: models.SpendResolveManual,
 		Severity: "high", Confidence: "normal", Expected: 2000, BandUpper: 12000, Actual: 15000, Projected: 30000,
 		DeviationPct: &dev, Excess: 13000, Driver: "mix",
-		Contributors:  []Contributor{{Dimension: "model", Value: "gpt-4o", Expected: 1000, Actual: 14000}},
+		Contributors:  []Contributor{{Dimension: DimOnBehalfOf, Value: "jane", Verification: "declared", Expected: 1000, Actual: 14000}},
 		RelatedScopes: []RelatedScope{{Type: "llm", ID: 2, Name: "OpenAI"}},
 		Budget:        &Budget{HasBudget: true, Limit: ptr(100.0), PctUsed: ptr(30.0)},
 	}
@@ -76,6 +76,7 @@ func TestPayloadFieldAllowlist(t *testing.T) {
 	assert.Equal(t, "https://studio.example.com/admin/spend-anomalies/3", ev.URL, "url uses SITE_URL")
 	assert.InDelta(t, 3.0, *ev.Projected, 1e-9)
 	assert.Equal(t, EditionEnterprise, ev.Edition)
+	assert.Equal(t, "declared", ev.Contributors[0].Verification)
 }
 
 // The url is empty unless SITE_URL is an absolute http(s) URL.

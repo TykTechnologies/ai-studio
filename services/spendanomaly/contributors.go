@@ -274,6 +274,37 @@ type breakdownAcc struct {
 type breakdown struct {
 	n    int // baseline samples
 	dims map[string]map[string]*breakdownAcc
+	// verification is how each on_behalf_of subject was established, over
+	// the subject's records in the window (addVerification).
+	verification map[string]string
+}
+
+// addVerification adds what one record says about an on_behalf_of subject.
+// A subject with any record that was not verified is not verified, whatever
+// the others say; between two such values the first of declared, asserted and
+// the rest counts, so the order of the rows does not matter. With a record
+// that does not say, the subject is not known to be verified either: "".
+func (b *breakdown) addVerification(subject, verification string) {
+	if subject == "" {
+		return
+	}
+	rank := func(v string) int {
+		switch authidentity.Verification(v) {
+		case authidentity.VerificationVerified:
+			return 0
+		case "":
+			return 1
+		case authidentity.VerificationAsserted:
+			return 3
+		case authidentity.VerificationDeclared:
+			return 4
+		}
+		return 2
+	}
+	have, ok := b.verification[subject]
+	if r, h := rank(verification), rank(have); !ok || r > h || r == h && verification < have {
+		b.verification[subject] = verification
+	}
 }
 
 func (b *breakdown) add(dim, value string, bucket int, v float64) {
@@ -317,7 +348,11 @@ func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 		for v, a := range values {
 			exp := a.expected()
 			if excess := a.actual - exp; excess > 0 {
-				items = append(items, item{Contributor{Dimension: dim, Value: displayValue(rc, dim, v), Expected: exp, Actual: a.actual}, excess, len(values) > 1})
+				c := Contributor{Dimension: dim, Value: displayValue(rc, dim, v), Expected: exp, Actual: a.actual}
+				if dim == DimOnBehalfOf {
+					c.Verification = b.verification[v]
+				}
+				items = append(items, item{c, excess, len(values) > 1})
 			}
 		}
 	}
@@ -493,36 +528,38 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 	case ScopeTeam:
 		conds, args = append(conds, "team_id = ?"), append(args, j.cand.Scope.ID)
 	}
-	cols := "name, vendor, app_id, llm_id, user_id, on_behalf_of, acting_agent, interaction_type, service_tier, project_id, agent_type_id, agent_type_source"
+	cols := "name, vendor, app_id, llm_id, user_id, on_behalf_of, subject_verification, acting_agent, interaction_type, service_tier, project_id, agent_type_id, agent_type_source"
 	sql := "SELECT " + cases.String() + " AS bucket, " + cols + ", " +
 		"SUM(cost) AS cost, SUM(prompt_tokens) AS prompt, SUM(response_tokens) AS response, " +
 		"SUM(cache_read_prompt_tokens) AS cache_read, SUM(cache_write_prompt_tokens) AS cache_write, COUNT(*) AS requests " +
 		"FROM llm_chat_records WHERE " + strings.Join(conds, " AND ") + " GROUP BY bucket, " + cols
 	var rows []struct {
-		Bucket          int
-		Name            string
-		Vendor          string
-		AppID           uint
-		LLMID           uint `gorm:"column:llm_id"`
-		UserID          uint
-		OnBehalfOf      string
-		ActingAgent     string
-		InteractionType string
-		ServiceTier     string
-		ProjectID       uint
-		AgentTypeID     string
-		AgentTypeSource string
-		Cost            float64
-		Prompt          float64
-		Response        float64
-		CacheRead       float64
-		CacheWrite      float64
-		Requests        float64
+		Bucket     int
+		Name       string
+		Vendor     string
+		AppID      uint
+		LLMID      uint `gorm:"column:llm_id"`
+		UserID     uint
+		OnBehalfOf string
+		// Of on_behalf_of; NULL on older records.
+		SubjectVerification string
+		ActingAgent         string
+		InteractionType     string
+		ServiceTier         string
+		ProjectID           uint
+		AgentTypeID         string
+		AgentTypeSource     string
+		Cost                float64
+		Prompt              float64
+		Response            float64
+		CacheRead           float64
+		CacheWrite          float64
+		Requests            float64
 	}
 	if err := db.Raw(sql, args...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load spend anomaly contributors: %w", err)
 	}
-	b := &breakdown{n: len(j.starts), dims: map[string]map[string]*breakdownAcc{}}
+	b := &breakdown{n: len(j.starts), dims: map[string]map[string]*breakdownAcc{}, verification: map[string]string{}}
 	m := j.cand.Metric
 	for _, r := range rows {
 		var v float64
@@ -541,6 +578,9 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 			b.add(DimUser, strconv.FormatUint(uint64(r.UserID), 10), r.Bucket, v)
 		}
 		b.add(DimOnBehalfOf, r.OnBehalfOf, r.Bucket, v)
+		if r.Bucket == 0 {
+			b.addVerification(r.OnBehalfOf, r.SubjectVerification)
+		}
 		b.add(DimActingAgent, r.ActingAgent, r.Bucket, v)
 		b.add(DimInteractionType, r.InteractionType, r.Bucket, v)
 		b.add(DimServiceTier, r.ServiceTier, r.Bucket, v)
