@@ -25,8 +25,7 @@ func (h *failoverHarness) setTriggers(triggers models.LLMFailoverTriggers) {
 // failoverVendors are OpenAI, whose driver streams, and Bedrock, whose stream
 // the bridge pumps itself.
 func failoverVendors(t *testing.T) []cutOffVendor {
-	all := cutOffVendors(t)
-	return []cutOffVendor{all[0], all[4]}
+	return []cutOffVendor{cutOffVendorOf(t, models.OPENAI), cutOffVendorOf(t, models.BEDROCK)}
 }
 
 // after waits before it answers as next does.
@@ -121,7 +120,7 @@ func TestStreamAttempt_DurationLimitIsShared(t *testing.T) {
 				t.Parallel()
 				h := v.harness(t, vendorIdles, true)
 				if timeout > 0 { // the fallback is reached, and does not end
-					openAI := cutOffVendors(t)[0]
+					openAI := cutOffVendorOf(t, models.OPENAI)
 					h.fallbackVendor.server.Config.Handler = openAI.serve(true, openAI.neverEnds)
 				}
 				h.setTriggers(models.LLMFailoverTriggers{AttemptTimeoutSecond: timeout})

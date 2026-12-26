@@ -120,7 +120,7 @@ func TestStreamLimits_CutOff(t *testing.T) {
 // being idle.
 func TestStreamLimits_SlowClient(t *testing.T) {
 	t.Parallel()
-	for _, route := range endRoutes()[1:3] {
+	for _, route := range endRoutesOf(t, "llm/call openai", "native bedrock") {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			const events = 100 // more than the gateway can write ahead of the client
