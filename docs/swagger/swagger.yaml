@@ -9805,6 +9805,7 @@ definitions:
     - not_written
     - not_enforced
     - requires
+    - may_fail
     - recommended
     type: string
     x-enum-varnames:
@@ -9817,6 +9818,7 @@ definitions:
     - WarnNotWritten
     - WarnNotEnforced
     - WarnRequires
+    - WarnMayFail
     - WarnRecommended
   entitlements.Feature:
     properties:
@@ -13285,12 +13287,19 @@ definitions:
         items:
           $ref: '#/definitions/emit.File'
         type: array
+      may_fail:
+        description: |-
+          MayFail are those of Warnings about a case in which the agent does not
+          work with the policy's settings (may_fail).
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
       needs_confirmation:
         description: |-
           NeedsConfirmation: where the pack is assigned to this agent type, the
           policy is only put in force if the admin confirms it, because of
-          NotEnforced, or because the policy has locks and this agent type gets no
-          settings from it.
+          NotEnforced or MayFail, or because the policy has locks and this agent
+          type gets no settings from it.
         type: boolean
       not_enforced:
         description: |-
@@ -13319,12 +13328,19 @@ definitions:
         type: string
       delivery:
         $ref: '#/definitions/emit.Delivery'
+      may_fail:
+        description: |-
+          MayFail are those of Warnings about a case in which the agent does not
+          work with the policy's settings (may_fail).
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
       needs_confirmation:
         description: |-
           NeedsConfirmation: where the pack is assigned to this agent type, the
           policy is only put in force if the admin confirms it, because of
-          NotEnforced, or because the policy has locks and this agent type gets no
-          settings from it.
+          NotEnforced or MayFail, or because the policy has locks and this agent
+          type gets no settings from it.
         type: boolean
       not_enforced:
         description: |-

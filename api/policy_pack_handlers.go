@@ -48,7 +48,8 @@ type PolicyDocumentInput struct {
 }
 
 // PolicyConfirmation names the agent types for which the admin accepts that
-// they do not enforce all that the policy locks, or let the user loosen it.
+// they do not enforce all that the policy locks, let the user loosen it, or may
+// not work with the policy.
 // Without one that is needed, the answer is a 409 with a
 // PolicyConfirmationResponse.
 type PolicyConfirmation struct {

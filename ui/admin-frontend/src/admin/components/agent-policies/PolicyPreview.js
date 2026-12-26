@@ -53,7 +53,7 @@ const Heading = ({ children }) => (
 const isIn = (list, w) => (list || []).some((o) => o.code === w.code && o.field === w.field && o.message === w.message);
 
 const AgentPreview = ({ agent, currentVersion }) => {
-  const others = (agent.warnings || []).filter((w) => !isIn(agent.not_enforced, w));
+  const others = (agent.warnings || []).filter((w) => !isIn(agent.not_enforced, w) && !isIn(agent.may_fail, w));
   return (
     <Box data-testid={`preview-${agent.agent_type}`}>
       <Typography variant="body2" color="text.secondary">
@@ -68,6 +68,12 @@ const AgentPreview = ({ agent, currentVersion }) => {
         <Alert severity="warning" sx={{ mt: 1 }}>
           Locked in the policy, but not enforced:
           <WarningList warnings={agent.not_enforced} />
+        </Alert>
+      )}
+      {agent.may_fail?.length > 0 && (
+        <Alert severity="warning" sx={{ mt: 1 }}>
+          The agent may not work:
+          <WarningList warnings={agent.may_fail} />
         </Alert>
       )}
       {others.length > 0 && (

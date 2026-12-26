@@ -145,6 +145,9 @@ const (
 	// WarnRequires: it only works under a condition that the compiler cannot
 	// check, which the message names.
 	WarnRequires WarningCode = "requires"
+	// WarnMayFail: in the case that the message names, the agent does not work
+	// with these settings.
+	WarnMayFail WarningCode = "may_fail"
 	// WarnRecommended: the message names a setting the admin should add.
 	WarnRecommended WarningCode = "recommended"
 )

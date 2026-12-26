@@ -146,6 +146,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	c.hooks()
 	c.telemetry()
 	c.sandbox()
+	c.windows()
 
 	if in.Delivery == emit.Served {
 		c.add(ServedRequirementsFile, ServedConfigFile, c.main)
@@ -157,15 +158,16 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 // lists: of the prefix rules that match, the strictest decides, and every
 // hook of an event runs.
 var lists = map[string]emit.ListMerge{
-	"allowed_model_providers":                emit.Union,
-	"config_server.oauth.scopes":             emit.Union,
-	"hooks.*":                                emit.Union,
-	"model_providers.*.gateway_oauth.scopes": emit.Union,
-	"permissions.filesystem.deny_read":       emit.Union,
-	"rules.prefix_rules":                     emit.Union,
-	"mcp_servers.*.args":                     emit.Ordered,
-	"mcp_servers.*.identity.command.args":    emit.Ordered,
-	"model_providers.*.auth.args":            emit.Ordered,
+	"allowed_model_providers":                 emit.Union,
+	"config_server.oauth.scopes":              emit.Union,
+	"hooks.*":                                 emit.Union,
+	"model_providers.*.gateway_oauth.scopes":  emit.Union,
+	"permissions.filesystem.deny_read":        emit.Union,
+	"rules.prefix_rules":                      emit.Union,
+	"windows.allowed_sandbox_implementations": emit.Union,
+	"mcp_servers.*.args":                      emit.Ordered,
+	"mcp_servers.*.identity.command.args":     emit.Ordered,
+	"model_providers.*.auth.args":             emit.Ordered,
 }
 
 func (c *compiler) add(requirements, config string, f files) {
@@ -210,6 +212,8 @@ type compiler struct {
 	main, machine files
 	// workspaceDeny is the paths in the workspace that may not be read.
 	workspaceDeny settings
+	// locksOnly means that LockPath is the only path that may not be read.
+	locksOnly bool
 }
 
 // configServer makes the client fetch the served settings. It signs in for
@@ -473,6 +477,7 @@ func (c *compiler) sandbox() {
 		c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still start Codex with more folders in the workspace, and approve single commands to run with more access. Codex's automatic review can approve them too, if the user turns it on.")
 		if req := c.main.requirements.table("permissions"); req["filesystem"] == nil && len(c.workspaceDeny) == 0 {
 			req["filesystem"] = settings{"deny_read": []string{LockPath}}
+			c.locksOnly = true
 			c.out.Warn(emit.WarnRequires, mode, "The policy denies reading no path, so "+LockPath+" is denied. It need not exist. Don't remove this entry.")
 		}
 		if s.Mode == agentpolicy.SandboxWorkspaceWrite && s.Network == nil {
@@ -492,6 +497,24 @@ func (c *compiler) sandbox() {
 	}
 	c.Wrote(mode, s.Enforcement)
 	c.network(s, profiles)
+}
+
+// windows rules out the sandbox of native Windows that cannot enforce denied
+// paths, in which Codex would refuse to run. Other systems ignore the setting.
+// https://learn.chatgpt.com/docs/windows/windows-sandbox
+func (c *compiler) windows() {
+	req := c.main.requirements
+	perms, _ := req["permissions"].(settings)
+	if perms["filesystem"] == nil && len(c.workspaceDeny) == 0 {
+		return
+	}
+	req["windows"] = settings{"allowed_sandbox_implementations": []string{"elevated"}}
+	field, why := emit.Field("permissions.deny"), "the policy denies reading files"
+	if c.locksOnly {
+		field, why = "sandbox.mode", "a locked sandbox denies reading a path"
+	}
+	c.out.Warn(emit.WarnMayFail, field, "Only on native Windows, not on macOS, Linux or WSL2: "+why+", which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. "+
+		"Its elevated sandbox needs an administrator's approval for each user, in Codex or beforehand with \"codex sandbox setup --elevated\". Until it is set up, Codex runs there only if Windows has the newer MXC sandbox and Codex is set to use it.")
 }
 
 // profiles limits the user to the policy's own permission profiles. The older

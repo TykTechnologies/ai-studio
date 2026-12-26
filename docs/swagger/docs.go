@@ -56072,6 +56072,7 @@ const docTemplate = `{
                 "not_written",
                 "not_enforced",
                 "requires",
+                "may_fail",
                 "recommended"
             ],
             "x-enum-varnames": [
@@ -56084,6 +56085,7 @@ const docTemplate = `{
                 "WarnNotWritten",
                 "WarnNotEnforced",
                 "WarnRequires",
+                "WarnMayFail",
                 "WarnRecommended"
             ]
         },
@@ -60873,8 +60875,15 @@ const docTemplate = `{
                         "$ref": "#/definitions/emit.File"
                     }
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -60906,8 +60915,15 @@ const docTemplate = `{
                 "delivery": {
                     "$ref": "#/definitions/emit.Delivery"
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {

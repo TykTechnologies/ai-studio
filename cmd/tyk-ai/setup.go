@@ -154,7 +154,7 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 		say("They follow your organization's policy %s, version %s.%s", oneLine(s.Policy.PackID), oneLine(s.Policy.PackVersion), locked)
 	}
 	for _, w := range s.Warnings {
-		if w.Code == "requires" || w.Code == "recommended" || w.Code == "not_enforced" { // others say what a policy cannot do here
+		if w.Code == "requires" || w.Code == "recommended" || w.Code == "not_enforced" || w.Code == "may_fail" { // others say what a policy cannot do here
 			say("Note: %s", oneLine(w.Message))
 		}
 	}

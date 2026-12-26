@@ -142,7 +142,7 @@ func needed(t *testing.T, err error) (out []string) {
 	var confirm *PolicyConfirmationError
 	require.ErrorAs(t, err, &confirm)
 	for _, r := range confirm.Reports {
-		assert.True(t, r.NeedsConfirmation && (len(r.NotEnforced) > 0 || r.Refused != ""), r.AgentType)
+		assert.True(t, r.NeedsConfirmation && (len(r.NotEnforced)+len(r.MayFail) > 0 || r.Refused != ""), r.AgentType)
 		assert.Contains(t, err.Error(), r.AgentType)
 		out = append(out, r.AgentType)
 	}
@@ -198,8 +198,12 @@ func TestPolicyConfirmation(t *testing.T) {
 			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
 		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
-		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
+		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["shell:curl *"],"enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
+		"may not work": {`{"schema_version":1,"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex}},
+		"may not work, without a lock": {`{"schema_version":1,"permissions":{"deny":["read:.env"]}}`,
+			[]models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: codex}}, nil, []string{codex}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkConfirmed(&models.PolicyPackVersion{Content: c.policy}, c.assignments, c.confirmed)
@@ -216,12 +220,12 @@ func TestPolicyConfirmation(t *testing.T) {
 // confirmation or does not. A new code or a new warning has to be put on one
 // side here.
 func TestPolicyConfirmation_EveryWarning(t *testing.T) {
-	const notEnforced, notLockable, partial, alwaysLocked, requires = emit.WarnNotEnforced, emit.WarnNotLockable, emit.WarnPartial, emit.WarnAlwaysLocked, emit.WarnRequires
+	const notEnforced, notLockable, partial, alwaysLocked, requires, mayFail = emit.WarnNotEnforced, emit.WarnNotLockable, emit.WarnPartial, emit.WarnAlwaysLocked, emit.WarnRequires, emit.WarnMayFail
 	codes := map[emit.WarningCode]bool{
 		notEnforced: true, notLockable: true,
 		partial: false, alwaysLocked: false, requires: false,
 		emit.WarnUnsupported: false, emit.WarnIgnored: false, emit.WarnUnsupportedVersion: false,
-		emit.WarnNotWritten: false, emit.WarnRecommended: false,
+		emit.WarnNotWritten: false, emit.WarnRecommended: false, mayFail: true,
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "../pkg/agentpolicy/emit/emit.go", nil, 0)
 	require.NoError(t, err)
@@ -239,7 +243,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		require.NoError(t, err)
 		want, ok := codes[emit.WarningCode(code)]
 		assert.True(t, ok, "%s: does it ask for a confirmation?", code)
-		assert.Equal(t, want, unenforced(emit.WarningCode(code)), code)
+		assert.Equal(t, want, unenforced(emit.WarningCode(code)) || emit.WarningCode(code) == mayFail, code)
 		return true
 	})
 	assert.Equal(t, len(codes), declared)
@@ -250,12 +254,12 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 	for sections, want := range map[string]map[string]warnings{
 		`"sandbox":{"enforcement":"lock","mode":"workspace_write"}`: {
 			"claude_code": {mode: {notLockable, requires}},
-			"codex":       {mode: {notLockable, requires, partial}},
+			"codex":       {mode: {notLockable, requires, partial, mayFail}},
 			"opencode":    {mode: {notEnforced}},
 		},
 		`"sandbox":{"enforcement":"lock","mode":"read_only"` + network + `}`: {
 			"claude_code": {mode: {notLockable, requires, notEnforced}},
-			"codex":       {mode: {notLockable, requires}, hosts: {emit.WarnNotWritten}, noHosts: {emit.WarnNotWritten}},
+			"codex":       {mode: {notLockable, requires, mayFail}, hosts: {emit.WarnNotWritten}, noHosts: {emit.WarnNotWritten}},
 			"opencode":    {mode: {notEnforced}, hosts: {notEnforced}, noHosts: {notEnforced}},
 		},
 		`"sandbox":{"enforcement":"lock","mode":"off"` + network + `}`: {
@@ -265,7 +269,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		},
 		`"sandbox":{"enforcement":"lock","mode":"workspace_write","network":{"deny":["b.example.com"]}}`: {
 			"claude_code": {mode: {notLockable, requires}, noHosts: {notLockable}},
-			"codex":       {mode: {notLockable, requires}},
+			"codex":       {mode: {notLockable, requires, mayFail}},
 			"opencode":    {mode: {notEnforced}, noHosts: {notEnforced}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`: {
@@ -311,7 +315,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		},
 		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete_*"]}`: {
 			"claude_code": {},
-			"codex":       {"permissions.deny": {notEnforced, partial}},
+			"codex":       {"permissions.deny": {notEnforced, partial, mayFail}},
 			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {requires, partial, requires}},
 		},
 	} {
@@ -328,7 +332,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 				if emit.Restricts(w.Field, policy) {
 					got[w.Field] = append(got[w.Field], w.Code)
 					counted = counted || codes[w.Code]
-					assert.Equal(t, codes[w.Code], slices.Contains(r.NotEnforced, w), "%s: %s: %+v", agentType, sections, w)
+					assert.Equal(t, codes[w.Code], slices.Contains(r.NotEnforced, w) || slices.Contains(r.MayFail, w), "%s: %s: %+v", agentType, sections, w)
 				}
 			}
 			assert.Equal(t, want, got, "%s: %s", agentType, sections)

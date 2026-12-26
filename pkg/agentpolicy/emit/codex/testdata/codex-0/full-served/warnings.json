@@ -68,6 +68,11 @@
     "message": "Codex on Linux searches the folder before the * for files to block, and does not start if the user cannot read one of its subfolders."
   },
   {
+    "code": "may_fail",
+    "field": "permissions.deny",
+    "message": "Only on native Windows, not on macOS, Linux or WSL2: the policy denies reading files, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. Its elevated sandbox needs an administrator's approval for each user, in Codex or beforehand with \"codex sandbox setup --elevated\". Until it is set up, Codex runs there only if Windows has the newer MXC sandbox and Codex is set to use it."
+  },
+  {
     "code": "not_lockable",
     "field": "sandbox.mode",
     "message": "The policy locks this, but the user can still start Codex with more folders in the workspace, and approve single commands to run with more access. Codex's automatic review can approve them too, if the user turns it on."
