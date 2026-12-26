@@ -157,6 +157,8 @@ func TestTokenReuseIsAudited(t *testing.T) {
 		again := f.signInTool(t)
 		rec, all = only(t, "OAuth Sign-In Revoked")
 		assert.NotEmpty(t, details(rec)["refused_at"])
+		assert.NotEmpty(t, details(rec)["replacement_until"])
+		assert.Equal(t, f.refreshRow(t, again.RefreshToken).FamilyID, details(rec)["new_sign_in"])
 		assert.Contains(t, rec.Error, "signed in again")
 		secretFree(t, all, first.RefreshToken, third.RefreshToken, again.RefreshToken, third.AccessToken, again.AccessToken)
 		status, _, _ = f.refreshTool(third.RefreshToken)
@@ -164,6 +166,38 @@ func TestTokenReuseIsAudited(t *testing.T) {
 		status, _, _ = f.refreshTool(again.RefreshToken)
 		assert.Equal(t, http.StatusOK, status)
 		assert.Empty(t, trail.recs)
+		revoked := f.refreshRow(t, first.RefreshToken)
+		by := f.refreshRow(t, again.RefreshToken)
+
+		// Then on the first machine, whose sign-in was revoked.
+		status, _, _ = f.refreshTool(again.RefreshToken)
+		assert.Equal(t, http.StatusBadRequest, status)
+		trail.recs = nil
+		replacement := f.signInTool(t)
+		rec, all = only(t, "OAuth Sign-In Kept")
+		assert.Contains(t, rec.Error, "replaces a sign-in")
+		var d map[string]any
+		require.NoError(t, json.Unmarshal([]byte(rec.Diff), &d))
+		assert.Equal(t, by.FamilyID, d["sign_in"])
+		assert.Equal(t, revoked.FamilyID, d["replaced_sign_in"])
+		assert.Equal(t, f.refreshRow(t, replacement.RefreshToken).FamilyID, d["new_sign_in"])
+		assert.NotEmpty(t, d["refused_at"])
+		secretFree(t, all, again.RefreshToken, replacement.RefreshToken, again.AccessToken, replacement.AccessToken)
+
+		// One that had run out cannot be replaced, and its record says nothing of it.
+		status, _, _ = f.refreshTool(replacement.RefreshToken)
+		require.Equal(t, http.StatusOK, status)
+		status, _, _ = f.refreshTool(replacement.RefreshToken)
+		require.Equal(t, http.StatusBadRequest, status)
+		require.NoError(t, f.db.Model(&models.RefreshToken{}).Where("user_id = ?", f.user.ID).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+		trail.recs = nil
+		f.signInTool(t)
+		require.Len(t, trail.recs, 2, "both marked sign-ins")
+		for _, rec := range trail.recs {
+			assert.Equal(t, "OAuth Sign-In Revoked", rec.Action)
+			assert.NotContains(t, rec.Error+string(rec.Diff), "replace")
+		}
+		trail.recs = nil
 	})
 
 	t.Run("an authorization code", func(t *testing.T) {
@@ -188,6 +222,7 @@ func TestTokenReuseIsAudited(t *testing.T) {
 
 	t.Run("a revoked token", func(t *testing.T) {
 		tok := f.signInTool(t)
+		trail.recs = nil // what became of the sign-ins above
 		_, err := services.NewOAuthTokenService(f.db, 0, 0).RevokeUser(f.user.ID)
 		require.NoError(t, err)
 		status, _, _ := f.refreshTool(tok.RefreshToken)

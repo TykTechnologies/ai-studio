@@ -460,10 +460,11 @@ const (
 	//     on an App's key at its last check (midsommar-clean-a298). Additive:
 	//     older code ignores it, and without it the first check after the
 	//     upgrade records it.
-	// 96: refresh_tokens.reuse_refused_at (nullable) and its partial index
-	//     (midsommar-clean-d5wx.450, TAS-102): a used refresh token of Claude
-	//     Code's sign-in client was refused. Additive: older code revokes the
-	//     sign-in of such a token at once, and ignores the mark when the user
+	// 96: refresh_tokens.reuse_refused_at and replacement_until (nullable) and
+	//     their partial indexes (midsommar-clean-d5wx.450, TAS-102): a used
+	//     refresh token of Claude Code's sign-in client was refused, and a
+	//     sign-in revoked for it may be replaced. Additive: older code revokes
+	//     the sign-in of such a token at once, and ignores both when the user
 	//     signs in again.
 	SchemaVersion          = 96
 	MinReaderSchemaVersion = 94

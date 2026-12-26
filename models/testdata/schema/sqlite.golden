@@ -2579,6 +2579,7 @@ TABLE refresh_tokens
   column `used_at` datetime
   column `revoked_at` datetime
   column `reuse_refused_at` datetime
+  column `replacement_until` datetime
   column `agent_type` varchar(64) NOT NULL DEFAULT ""
   column `project_id` integer
   column `policy_id` varchar(255) NOT NULL DEFAULT ""
@@ -2586,6 +2587,7 @@ TABLE refresh_tokens
   column `created_at` datetime
   index CREATE INDEX `idx_refresh_tokens_app_id` ON `refresh_tokens`(`app_id`)
   index CREATE INDEX `idx_refresh_tokens_family_id` ON `refresh_tokens`(`family_id`)
+  index CREATE INDEX `idx_refresh_tokens_replacement_until` ON `refresh_tokens`(`replacement_until`) WHERE replacement_until IS NOT NULL
   index CREATE INDEX `idx_refresh_tokens_reuse_refused_at` ON `refresh_tokens`(`reuse_refused_at`) WHERE reuse_refused_at IS NOT NULL
   index CREATE UNIQUE INDEX `idx_refresh_tokens_token_hash` ON `refresh_tokens`(`token_hash`)
 TABLE registered_plugins

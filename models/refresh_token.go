@@ -26,9 +26,14 @@ type RefreshToken struct {
 	// RevokedAt is set when the family is revoked.
 	RevokedAt *time.Time
 	// ReuseRefusedAt is when this token, used before, was last refused without
-	// revoking its family. A sign-in soon after revokes the family
+	// revoking its family. A sign-in within days revokes the family
 	// (services.OAuthTokenService). In UTC: SQLite compares times as text.
 	ReuseRefusedAt *time.Time `gorm:"index:idx_refresh_tokens_reuse_refused_at,where:reuse_refused_at IS NOT NULL"`
+	// ReplacementUntil is set on the refused token of a family that such a
+	// sign-in revoked while it could still be renewed: until then, one sign-in of the user with this client
+	// replaces the revoked one, and revokes nothing itself. That sign-in clears
+	// it. In UTC.
+	ReplacementUntil *time.Time `gorm:"index:idx_refresh_tokens_replacement_until,where:replacement_until IS NOT NULL"`
 	// SignInBinding is set on a token a sign-in client was issued. A
 	// rotation keeps AgentType and ProjectID and re-reads the policy.
 	SignInBinding `gorm:"embedded"`

@@ -2752,6 +2752,7 @@ TABLE refresh_tokens
   constraint refresh_tokens_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_refresh_tokens_app_id ON refresh_tokens USING btree (app_id)
   index CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens USING btree (family_id)
+  index CREATE INDEX idx_refresh_tokens_replacement_until ON refresh_tokens USING btree (replacement_until) WHERE (replacement_until IS NOT NULL)
   index CREATE INDEX idx_refresh_tokens_reuse_refused_at ON refresh_tokens USING btree (reuse_refused_at) WHERE (reuse_refused_at IS NOT NULL)
   index CREATE UNIQUE INDEX idx_refresh_tokens_token_hash ON refresh_tokens USING btree (token_hash)
   index CREATE UNIQUE INDEX refresh_tokens_pkey ON refresh_tokens USING btree (id)
@@ -2766,6 +2767,7 @@ TABLE refresh_tokens
   column used_at timestamp with time zone(timestamptz) nullable=YES
   column revoked_at timestamp with time zone(timestamptz) nullable=YES
   column reuse_refused_at timestamp with time zone(timestamptz) nullable=YES
+  column replacement_until timestamp with time zone(timestamptz) nullable=YES
   column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column policy_id character varying(varchar) nullable=NO len=255 default=''::character varying

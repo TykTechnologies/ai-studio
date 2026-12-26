@@ -42,7 +42,7 @@ var ErrRefreshTokenRevoked = fmt.Errorf("%w (before this request)", ErrRefreshTo
 
 // ErrRefreshTokenRefused is returned for a refresh token of Claude Code's
 // sign-in client that was already exchanged. Its family stays, marked: see
-// endMarkedSignIns. invalid_grant. ErrRefreshTokenRefusedAgain is the
+// markedSignIns. invalid_grant. ErrRefreshTokenRefusedAgain is the
 // ErrRefreshTokenRefused of a token that was refused before; of several
 // requests with one used token, one gets ErrRefreshTokenRefused alone.
 var (
@@ -52,7 +52,13 @@ var (
 
 // reuseWindow is how long after a refused refresh token a new sign-in of the
 // same user with the same client revokes the sign-in the token belongs to.
-const reuseWindow = time.Hour
+// It covers a session that was left open over a weekend and was refused in the
+// background.
+const reuseWindow = 72 * time.Hour
+
+// replacementTTL is how long the replacement for a sign-in revoked in this way
+// stays open: longer than most users stay away from one of their machines.
+const replacementTTL = 14 * 24 * time.Hour
 
 // ErrSignInEnded is returned for a refresh token of a sign-in client whose
 // sign-in is older than the maximum lifetime (WithSignInLifetime). The user
@@ -71,7 +77,9 @@ var ErrSignInEnded = errors.New("the sign-in has reached its maximum lifetime")
 // session that was idle presents a used one, is refused and then takes the
 // current one from the credential file. So the family stays and is marked.
 // Only a user whose client has no current token left signs in again, which
-// revokes it.
+// revokes it. So does a sign-in on another machine, and the user then has to
+// sign in on the first one again. That sign-in replaces the revoked one and
+// revokes nothing, else the machines would sign each other out in turn.
 type OAuthTokenService struct {
 	db         *gorm.DB
 	accessTTL  time.Duration
@@ -112,6 +120,8 @@ type IssuedTokens struct {
 	Scope        string
 	// EndedSignIns are the earlier sign-ins that this one revoked.
 	EndedSignIns []EndedSignIn
+	// KeptSignIns are the ones it would have revoked, had it not replaced one.
+	KeptSignIns []KeptSignIn
 
 	// policyClient is set for an agent that gets its settings from Studio.
 	policyClient *models.PolicyClient
@@ -120,10 +130,23 @@ type IssuedTokens struct {
 // EndedSignIn is a sign-in that a new one of the same user and client
 // revoked, because a used refresh token of it had been refused shortly before.
 type EndedSignIn struct {
-	// Token is the refresh token refused last; its ReuseRefusedAt is set.
+	// Token is the refresh token refused last; its ReuseRefusedAt is set, and
+	// ReplacementUntil when the sign-in can be replaced.
 	Token models.RefreshToken
+	// By is the token family of the new sign-in.
+	By string
 
 	accessTokens []models.AccessToken // the deleted ones
+}
+
+// KeptSignIn is a sign-in that a new one of the same user and client left
+// alone, although a used refresh token of it had been refused shortly before:
+// the new one replaces a revoked one.
+type KeptSignIn struct {
+	// Token is the refresh token refused last; its ReuseRefusedAt is set.
+	Token models.RefreshToken
+	// By is the token family of the new sign-in, Replaces of the revoked one.
+	By, Replaces string
 }
 
 // tokenGrant is what a family's tokens are bound to.
@@ -171,19 +194,36 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 	return issued, nil
 }
 
-// signIn issues the first tokens of grant's new family on tx, and revokes the
-// marked families of its user and client. The caller calls signedIn once tx has
-// committed.
+// signIn issues the first tokens of grant's new family on tx. It uses up a
+// replacement of its user and client, or else revokes their marked families.
+// The caller calls signedIn once tx has committed.
 func (s *OAuthTokenService) signIn(tx *gorm.DB, grant tokenGrant) (*IssuedTokens, error) {
-	ended, err := s.endMarkedSignIns(tx, grant)
+	now, err := databaseNow(tx)
 	if err != nil {
+		return nil, err
+	}
+	replaces, err := takeReplacement(tx, grant, now)
+	if err != nil {
+		return nil, fmt.Errorf("looking for a sign-in to replace: %w", err)
+	}
+	marked, err := markedSignIns(tx, grant, now)
+	if err != nil {
+		return nil, fmt.Errorf("reading the sign-ins with a refused refresh token: %w", err)
+	}
+	var ended []EndedSignIn
+	var kept []KeptSignIn
+	if replaces != "" {
+		for _, rt := range marked {
+			kept = append(kept, KeptSignIn{Token: rt, By: grant.familyID, Replaces: replaces})
+		}
+	} else if ended, err = endSignIns(tx, marked, grant.familyID, now); err != nil {
 		return nil, fmt.Errorf("revoking the sign-ins with a refused refresh token: %w", err)
 	}
 	issued, err := s.issue(tx, grant)
 	if err != nil {
 		return nil, err
 	}
-	issued.EndedSignIns = ended
+	issued.EndedSignIns, issued.KeptSignIns = ended, kept
 	return issued, nil
 }
 
@@ -195,21 +235,47 @@ func (s *OAuthTokenService) signedIn(issued *IssuedTokens) {
 	recordPolicyToken(s.db, issued.policyClient)
 }
 
-// endMarkedSignIns revokes, on tx, every family of grant's user and client of
-// which a used refresh token was refused within reuseWindow. A session that is
-// refused goes on with the current token when its client has it. If the user
-// has to sign in instead, someone else may hold it.
-func (s *OAuthTokenService) endMarkedSignIns(tx *gorm.DB, grant tokenGrant) ([]EndedSignIn, error) {
-	now, err := databaseNow(tx)
-	if err != nil {
-		return nil, err
+// takeReplacement uses up, on tx, one open replacement of grant's user and
+// client, and returns the revoked family it stands for, "" when there is none.
+// The conditional update has each replacement serve one sign-in.
+func takeReplacement(tx *gorm.DB, grant tokenGrant, now time.Time) (string, error) {
+	var open []models.RefreshToken
+	if err := tx.Select("id", "family_id").
+		Where("user_id = ? AND client_id = ? AND replacement_until > ?", grant.userID, grant.clientID, now).
+		Order("replacement_until, id").Find(&open).Error; err != nil {
+		return "", err
 	}
-	var marked []models.RefreshToken
+	for _, rt := range open {
+		res := tx.Model(&models.RefreshToken{}).
+			Where("id = ? AND replacement_until IS NOT NULL", rt.ID).Update("replacement_until", nil)
+		if res.Error != nil {
+			return "", res.Error
+		}
+		if res.RowsAffected > 0 {
+			return rt.FamilyID, nil
+		}
+	}
+	return "", nil
+}
+
+// markedSignIns returns, for every family of grant's user and client of which
+// a used refresh token was refused within reuseWindow, the token refused last.
+// A session that is refused goes on with the current token when its client has
+// it. If the user has to sign in again, it did not: somebody else may hold it.
+func markedSignIns(tx *gorm.DB, grant tokenGrant, now time.Time) ([]models.RefreshToken, error) {
+	var refused []models.RefreshToken
 	if err := tx.Where("user_id = ? AND client_id = ? AND reuse_refused_at >= ? AND revoked_at IS NULL",
 		grant.userID, grant.clientID, now.Add(-reuseWindow)).
-		Order("family_id, reuse_refused_at DESC").Find(&marked).Error; err != nil {
+		Order("family_id, reuse_refused_at DESC").Find(&refused).Error; err != nil {
 		return nil, err
 	}
+	return slices.CompactFunc(refused, func(a, b models.RefreshToken) bool { return a.FamilyID == b.FamilyID }), nil
+}
+
+// endSignIns revokes, on tx, the families of marked for the new sign-in by,
+// and opens a replacement for each that could still be renewed. The user
+// loses nothing with one that had run out.
+func endSignIns(tx *gorm.DB, marked []models.RefreshToken, by string, now time.Time) ([]EndedSignIn, error) {
 	if len(marked) == 0 {
 		return nil, nil
 	}
@@ -221,20 +287,47 @@ func (s *OAuthTokenService) endMarkedSignIns(tx *gorm.DB, grant tokenGrant) ([]E
 	if err := lockUnrevoked(tx, "family_id IN ?", families); err != nil {
 		return nil, err
 	}
+	renewable, err := renewableFamilies(tx, families, now)
+	if err != nil {
+		return nil, err
+	}
 	var ended []EndedSignIn
-	for i, rt := range marked {
-		if i > 0 && rt.FamilyID == marked[i-1].FamilyID {
-			continue
-		}
+	for _, rt := range marked {
 		accessTokens, n, err := revokeIn(tx, "family_id = ?", rt.FamilyID)
 		if err != nil {
 			return nil, err
 		}
-		if n > 0 { // else another request revoked it meanwhile
-			ended = append(ended, EndedSignIn{Token: rt, accessTokens: accessTokens})
+		if n == 0 { // another request revoked it meanwhile
+			continue
 		}
+		if renewable[rt.FamilyID] {
+			until := now.Add(replacementTTL)
+			if err := tx.Model(&models.RefreshToken{}).Where("id = ?", rt.ID).Update("replacement_until", until).Error; err != nil {
+				return nil, err
+			}
+			rt.ReplacementUntil = &until
+		}
+		ended = append(ended, EndedSignIn{Token: rt, By: by, accessTokens: accessTokens})
 	}
 	return ended, nil
+}
+
+// renewableFamilies returns those of families that have a refresh token left
+// that is neither used, revoked nor expired. The caller holds their locks.
+func renewableFamilies(tx *gorm.DB, families []string, now time.Time) (map[string]bool, error) {
+	var unused []models.RefreshToken
+	if err := tx.Select("family_id", "expires_at").
+		Where("family_id IN ? AND used_at IS NULL AND revoked_at IS NULL", families).Find(&unused).Error; err != nil {
+		return nil, err
+	}
+	renewable := make(map[string]bool, len(families))
+	for _, rt := range unused {
+		// Not in SQL: expires_at is in local time, and SQLite compares text.
+		if now.Before(rt.ExpiresAt) {
+			renewable[rt.FamilyID] = true
+		}
+	}
+	return renewable, nil
 }
 
 // databaseNow is the database's clock on Postgres, so that replicas compare

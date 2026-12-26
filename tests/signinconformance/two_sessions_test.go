@@ -19,7 +19,7 @@ import (
 // one sign-in (d5wx.450). Each holds its tokens in memory, so one presents a
 // refresh token that another has used, and is refused. All go on without
 // another sign-in. A sign-in of the same user soon after such a refusal ends
-// this one.
+// this one, and the next one replaces it and ends nothing.
 func TestClaudeCodeTwoSessions(t *testing.T) {
 	servers := map[string]string{"one Studio": ""}
 	if url := os.Getenv("SIGNIN_POSTGRES_URL"); url != "" {
@@ -94,8 +94,24 @@ func testTwoSessions(t *testing.T, server string) {
 	// The user signs in once more, as on another machine.
 	access, refresh := s.front.tokens()
 	require.Equal(t, http.StatusOK, s.models(t, access))
-	other := s.deviceToken(t)
+	other, otherRefresh := s.deviceTokens(t)
 	s.waitRefused(t, access)
 	require.Equal(t, http.StatusBadRequest, s.refresh(t, refresh), "the first sign-in goes on")
 	require.Equal(t, http.StatusOK, s.models(t, other))
+
+	// Then again on the first machine, after a refusal on the other one, which
+	// stays signed in.
+	require.Equal(t, http.StatusOK, s.refresh(t, otherRefresh))
+	require.Equal(t, http.StatusBadRequest, s.refresh(t, otherRefresh))
+	replacement, replacementRefresh := s.deviceTokens(t)
+	require.Equal(t, http.StatusOK, s.models(t, replacement))
+	time.Sleep(5 * time.Second) // a revocation reaches the edge within a second or two
+	require.Equal(t, http.StatusOK, s.models(t, other), "the replacement ended the other sign-in")
+
+	// That replacement is used up: the next sign-in ends both.
+	require.Equal(t, http.StatusOK, s.refresh(t, replacementRefresh))
+	require.Equal(t, http.StatusBadRequest, s.refresh(t, replacementRefresh))
+	s.deviceToken(t)
+	s.waitRefused(t, other)
+	s.waitRefused(t, replacement)
 }

@@ -1569,7 +1569,7 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process authorization code."})
 		return
 	}
-	a.reportEndedSignIns(c, issued)
+	a.reportSignIn(c, issued)
 	writeIssuedTokens(c, issued)
 }
 
@@ -1725,13 +1725,18 @@ func (a *API) reportTokenReuse(c *gin.Context, what, presentedBy string, rt *mod
 		What: what, PresentedBy: presentedBy, Token: rt, TokenRequest: tokenRequest(c)})
 }
 
-// reportEndedSignIns logs, and records in the audit trail, the earlier
-// sign-ins that the new one revoked.
-func (a *API) reportEndedSignIns(c *gin.Context, issued *services.IssuedTokens) {
+// reportSignIn logs, and records in the audit trail, which earlier sign-ins the
+// new one revoked, or left alone because it replaces one.
+func (a *API) reportSignIn(c *gin.Context, issued *services.IssuedTokens) {
 	for _, e := range issued.EndedSignIns {
 		log.Printf("Token endpoint: user %d signed in again with client %s soon after a used refresh token of token family %s was refused; that family is revoked",
 			e.Token.UserID, e.Token.ClientID, e.Token.FamilyID)
 		a.service.AuditEndedSignIn(c.Request.Context(), e, tokenRequest(c))
+	}
+	for _, k := range issued.KeptSignIns {
+		log.Printf("Token endpoint: user %d signed in again with client %s soon after a used refresh token of token family %s was refused; that family stays, the new one replaces family %s",
+			k.Token.UserID, k.Token.ClientID, k.Token.FamilyID, k.Replaces)
+		a.service.AuditKeptSignIn(c.Request.Context(), k, tokenRequest(c))
 	}
 }
 

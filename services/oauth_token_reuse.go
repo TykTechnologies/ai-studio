@@ -53,7 +53,7 @@ func (s *Service) AuditTokenReuse(ctx context.Context, r TokenReuse) {
 	}
 	if r.Refused {
 		rec.Action = "OAuth Token Refused"
-		rec.Error = "a used " + r.What + " was refused; the sign-in stays. This is normal when several sessions share a sign-in. If the user signs in again with this client within an hour, this sign-in is revoked"
+		rec.Error = "a used " + r.What + " was refused; the sign-in stays. This is normal when several sessions share a sign-in. If the user signs in again with this client within 72 hours, this sign-in is revoked, unless the new one replaces a sign-in that was revoked in this way"
 	}
 	s.auditSignIn(ctx, rec, r.Token, r.TokenRequest, map[string]any{"reused": r.What, "presented_by": r.PresentedBy})
 }
@@ -61,16 +61,38 @@ func (s *Service) AuditTokenReuse(ctx context.Context, r TokenReuse) {
 // AuditEndedSignIn records in the audit trail that the sign-in made with
 // request at revoked e.
 func (s *Service) AuditEndedSignIn(ctx context.Context, e EndedSignIn, at TokenRequest) {
-	details := map[string]any{}
-	if t := e.Token.ReuseRefusedAt; t != nil {
-		details["refused_at"] = t.UTC().Format(time.RFC3339)
-	}
-	s.auditSignIn(ctx, &models.AuditRecord{
+	rec := &models.AuditRecord{
 		RequestID: fmt.Sprintf("oauth-sign-in-revoked-%d-%d", e.Token.ID, time.Now().UnixNano()),
 		Action:    "OAuth Sign-In Revoked",
 		Status:    http.StatusOK,
-		Error:     "a used refresh token of this sign-in was refused, and the user signed in again with this client within an hour",
-	}, &e.Token, at, details)
+		Error:     "a used refresh token of this sign-in was refused, and the user signed in again with this client within 72 hours",
+	}
+	details := map[string]any{"refused_at": auditTime(e.Token.ReuseRefusedAt), "new_sign_in": e.By}
+	if e.Token.ReplacementUntil != nil {
+		rec.Error += ". The user can replace this sign-in once without another one being revoked"
+		details["replacement_until"] = auditTime(e.Token.ReplacementUntil)
+	}
+	s.auditSignIn(ctx, rec, &e.Token, at, details)
+}
+
+// AuditKeptSignIn records in the audit trail that the sign-in made with
+// request at left k alone.
+func (s *Service) AuditKeptSignIn(ctx context.Context, k KeptSignIn, at TokenRequest) {
+	s.auditSignIn(ctx, &models.AuditRecord{
+		RequestID: fmt.Sprintf("oauth-sign-in-kept-%d-%d", k.Token.ID, time.Now().UnixNano()),
+		Action:    "OAuth Sign-In Kept",
+		Status:    http.StatusOK,
+		Error:     "a used refresh token of this sign-in was refused, and the user signed in again with this client within 72 hours. This sign-in stays, because the new one replaces a sign-in that was revoked before",
+	}, &k.Token, at, map[string]any{
+		"refused_at": auditTime(k.Token.ReuseRefusedAt), "new_sign_in": k.By, "replaced_sign_in": k.Replaces,
+	})
+}
+
+func auditTime(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // auditSignIn completes and stores rec, which is about the sign-in of token.

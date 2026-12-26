@@ -85,6 +85,28 @@ func (s *signIns) mark(t *testing.T, first *services.IssuedTokens) *services.Iss
 	return current
 }
 
+// closeReplacements uses up what earlier sign-ins of user left open.
+func (s *signIns) closeReplacements(t *testing.T, user uint) {
+	t.Helper()
+	require.NoError(t, s.db.Model(&models.RefreshToken{}).Where("user_id = ?", user).Update("replacement_until", nil).Error)
+}
+
+// ranOut moves the expiry of every refresh token of issued's sign-in to the
+// past, as at its maximum lifetime, or when nobody renewed it in time.
+func (s *signIns) ranOut(t *testing.T, issued *services.IssuedTokens) {
+	t.Helper()
+	require.NoError(t, s.db.Model(&models.RefreshToken{}).Where("family_id = ?", s.row(t, issued.RefreshToken).FamilyID).
+		Update("expires_at", time.Now().Add(-time.Minute)).Error)
+}
+
+// open is how many replacements user has left.
+func (s *signIns) open(t *testing.T, user uint) int {
+	t.Helper()
+	var n int64
+	require.NoError(t, s.db.Model(&models.RefreshToken{}).Where("user_id = ? AND replacement_until > ?", user, time.Now().UTC()).Count(&n).Error)
+	return int(n)
+}
+
 func (s *signIns) alive(t *testing.T, issued *services.IssuedTokens) bool {
 	t.Helper()
 	_, err := services.NewAccessTokenService(s.db).GetValidAccessTokenByToken(issued.AccessToken)
@@ -102,7 +124,7 @@ func (s *signIns) refusedAgo(t *testing.T, refresh string, d time.Duration) {
 
 // d5wx.450: Claude Code's sessions share a sign-in, and one that was idle
 // presents a refresh token that another has used. It is refused, and the sign-in
-// stays, unless the user has to sign in again within the hour.
+// stays, unless the user signs in again within 72 hours.
 func TestClaudeCodeUsedRefreshToken_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newSignIns(t, db)
@@ -126,9 +148,9 @@ func TestClaudeCodeUsedRefreshToken_Postgres(t *testing.T) {
 			require.NoError(t, err, "the current token still works")
 		})
 
-		t.Run("the hour counts from the latest refusal", func(t *testing.T) {
+		t.Run("the 72 hours count from the latest refusal", func(t *testing.T) {
 			first, _ := s.marked(t, s.user(t, "b@example.com"))
-			s.refusedAgo(t, first.RefreshToken, 2*time.Hour)
+			s.refusedAgo(t, first.RefreshToken, 73*time.Hour)
 			_, err := s.refresh(t, first.RefreshToken)
 			require.ErrorIs(t, err, services.ErrRefreshTokenRefusedAgain)
 			require.WithinDuration(t, time.Now(), *s.row(t, first.RefreshToken).ReuseRefusedAt, time.Minute)
@@ -137,7 +159,7 @@ func TestClaudeCodeUsedRefreshToken_Postgres(t *testing.T) {
 		for name, c := range map[string]struct {
 			ago   time.Duration
 			ended bool
-		}{"59 minutes later": {59 * time.Minute, true}, "61 minutes later": {61 * time.Minute, false}} {
+		}{"71 hours later": {71 * time.Hour, true}, "73 hours later": {73 * time.Hour, false}} {
 			t.Run("a new sign-in "+name, func(t *testing.T) {
 				user := s.user(t, name+"@example.com")
 				first, current := s.marked(t, user)
@@ -241,6 +263,219 @@ func TestClaudeCodeUsedRefreshToken_Postgres(t *testing.T) {
 	})
 }
 
+// d5wx.450: a machine whose sign-in was revoked for a refused token can sign in
+// again without another one being revoked, else a user's machines would sign
+// each other out in turn.
+func TestClaudeCodeReplacement_Postgres(t *testing.T) {
+	const claude = models.AgentTypeClaudeCode
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s := newSignIns(t, db)
+		family := func(issued *services.IssuedTokens) string { return s.row(t, issued.RefreshToken).FamilyID }
+
+		t.Run("three machines settle", func(t *testing.T) {
+			user := s.user(t, "three@example.com")
+			signIn := func(ended, kept, open int) *services.IssuedTokens {
+				t.Helper()
+				issued := s.signIn(t, user, claude)
+				require.Len(t, issued.EndedSignIns, ended)
+				require.Len(t, issued.KeptSignIns, kept)
+				require.Equal(t, open, s.open(t, user))
+				return s.mark(t, issued) // several sessions on each machine
+			}
+			signIn(0, 0, 0)      // A
+			b := signIn(1, 0, 1) // ends A
+			a := signIn(0, 1, 0) // replaces A
+			require.True(t, s.alive(t, b))
+			c := signIn(2, 0, 2) // ends A and B
+			require.False(t, s.alive(t, a))
+			require.False(t, s.alive(t, b))
+			a = signIn(0, 1, 1)
+			b = signIn(0, 2, 0)
+			for _, machine := range []*services.IssuedTokens{a, b, c} {
+				require.True(t, s.alive(t, machine))
+			}
+			signIn(3, 0, 3) // the marks of the kept ones still count
+		})
+
+		t.Run("says what was revoked, kept and replaced", func(t *testing.T) {
+			user := s.user(t, "says@example.com")
+			first, _ := s.marked(t, user)
+			second := s.signIn(t, user, claude)
+			ended := second.EndedSignIns[0]
+			require.Equal(t, family(second), ended.By)
+			require.WithinDuration(t, time.Now().Add(14*24*time.Hour), *ended.Token.ReplacementUntil, time.Minute)
+			require.WithinDuration(t, *ended.Token.ReplacementUntil, *s.row(t, first.RefreshToken).ReplacementUntil, time.Millisecond)
+
+			s.mark(t, second)
+			third := s.signIn(t, user, claude)
+			require.Len(t, third.KeptSignIns, 1)
+			kept := third.KeptSignIns[0]
+			require.Equal(t, family(third), kept.By)
+			require.Equal(t, family(first), kept.Replaces)
+			require.Equal(t, family(second), kept.Token.FamilyID)
+			require.NotNil(t, kept.Token.ReuseRefusedAt)
+		})
+
+		t.Run("is used up when nothing is marked", func(t *testing.T) {
+			user := s.user(t, "unmarked@example.com")
+			s.marked(t, user)
+			second := s.signIn(t, user, claude)
+			require.Empty(t, s.signIn(t, user, claude).KeptSignIns)
+			require.Zero(t, s.open(t, user))
+			s.mark(t, second)
+			require.Len(t, s.signIn(t, user, claude).EndedSignIns, 1)
+		})
+
+		for name, c := range map[string]struct {
+			left time.Duration
+			open bool
+		}{"in its last minute": {time.Minute, true}, "a minute late": {-time.Minute, false}} {
+			t.Run(name, func(t *testing.T) {
+				user := s.user(t, name+"@example.com")
+				first, _ := s.marked(t, user)
+				s.mark(t, s.signIn(t, user, claude))
+				require.NoError(t, db.Model(&models.RefreshToken{}).Where("id = ?", s.row(t, first.RefreshToken).ID).
+					Update("replacement_until", time.Now().UTC().Add(c.left)).Error)
+				issued := s.signIn(t, user, claude)
+				if c.open {
+					require.Empty(t, issued.EndedSignIns)
+					require.Len(t, issued.KeptSignIns, 1)
+				} else {
+					require.Len(t, issued.EndedSignIns, 1)
+					require.Empty(t, issued.KeptSignIns)
+				}
+			})
+		}
+
+		t.Run("is the user's and the client's own", func(t *testing.T) {
+			user, other := s.user(t, "own@example.com"), s.user(t, "other@example.com")
+			s.marked(t, user)
+			s.signIn(t, user, claude)
+			s.marked(t, other)
+			require.Len(t, s.signIn(t, other, claude).EndedSignIns, 1)
+			s.signIn(t, user, models.AgentTypeCodex)
+			require.Equal(t, 1, s.open(t, user))
+		})
+
+		t.Run("comes only from this rule", func(t *testing.T) {
+			user := s.user(t, "rule@example.com")
+			first, _ := s.marked(t, user)
+			_, err := s.tokens.RevokeFamily(family(first))
+			require.NoError(t, err)
+			s.marked(t, user)
+			_, err = s.tokens.RevokeUser(user)
+			require.NoError(t, err)
+			require.Zero(t, s.open(t, user))
+		})
+
+		t.Run("not for a sign-in at its maximum lifetime", func(t *testing.T) {
+			user := s.user(t, "limit@example.com")
+			first, current := s.marked(t, user)
+			start := time.Now().Add(-721 * time.Hour)
+			require.NoError(t, db.Model(&models.RefreshToken{}).Where("family_id = ?", family(first)).
+				Updates(map[string]any{"created_at": start, "expires_at": start.Add(720 * time.Hour)}).Error)
+			_, err := s.refresh(t, current.RefreshToken)
+			require.ErrorIs(t, err, services.ErrSignInEnded)
+			_, err = s.refresh(t, first.RefreshToken)
+			require.ErrorIs(t, err, services.ErrRefreshTokenRefused)
+
+			again := s.signIn(t, user, claude)
+			require.Len(t, again.EndedSignIns, 1)
+			require.Nil(t, again.EndedSignIns[0].Token.ReplacementUntil)
+			require.Zero(t, s.open(t, user))
+			require.False(t, s.alive(t, current), "its access tokens end all the same")
+		})
+
+		t.Run("not for a sign-in whose last token expired unused", func(t *testing.T) {
+			user := s.user(t, "unused@example.com")
+			first, current := s.marked(t, user)
+			require.NoError(t, db.Model(&models.RefreshToken{}).Where("id = ?", s.row(t, current.RefreshToken).ID).
+				Update("expires_at", time.Now().Add(-time.Minute)).Error)
+			require.True(t, time.Now().Before(s.row(t, first.RefreshToken).ExpiresAt), "the used one does not count")
+			require.Len(t, s.signIn(t, user, claude).EndedSignIns, 1)
+			require.Zero(t, s.open(t, user))
+		})
+
+		t.Run("one sign-in ran out, the other did not", func(t *testing.T) {
+			user := s.user(t, "mixed@example.com")
+			a, b := s.signIn(t, user, claude), s.signIn(t, user, claude)
+			s.mark(t, a)
+			bNow := s.mark(t, b)
+			s.ranOut(t, a)
+
+			// Signing in on A again ends B, which gets the only replacement.
+			a = s.signIn(t, user, claude)
+			require.Len(t, a.EndedSignIns, 2)
+			require.False(t, s.alive(t, bNow))
+			require.Equal(t, 1, s.open(t, user))
+			require.NotNil(t, s.row(t, b.RefreshToken).ReplacementUntil)
+			aNow := s.mark(t, a)
+
+			again := s.signIn(t, user, claude)
+			require.Empty(t, again.EndedSignIns)
+			require.Len(t, again.KeptSignIns, 1)
+			require.Equal(t, family(b), again.KeptSignIns[0].Replaces)
+			require.True(t, s.alive(t, aNow))
+			require.True(t, s.alive(t, again))
+		})
+
+		t.Run("a device sign-in uses it", func(t *testing.T) {
+			user := s.user(t, "device@example.com")
+			s.marked(t, user)
+			s.mark(t, s.signIn(t, user, claude))
+			grants := services.NewDeviceGrantService(db, s.tokens)
+			start, err := grants.Start(models.SignInClientID(claude), models.SignInScope)
+			require.NoError(t, err)
+			require.NoError(t, grants.ApproveSignIn(start.UserCode, user, s.appID, nil))
+			issued, err := grants.Poll(start.DeviceCode, models.SignInClientID(claude), nil)
+			require.NoError(t, err)
+			require.Len(t, issued.KeptSignIns, 1)
+			require.Zero(t, s.open(t, user))
+		})
+	})
+}
+
+// Sign-ins that meet on one replacement: one uses it and revokes nothing, one
+// revokes the marked sign-in, which gives another replacement.
+func TestClaudeCodeConcurrentReplacements_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		// Two services stand for two replicas.
+		s, replica := newSignIns(t, db), newSignIns(t, db)
+		const n = 6
+		pgtest.WarmPool(t, db, n)
+		for round := range 10 {
+			user := s.user(t, time.Now().Format("150405.000000000")+"@example.com")
+			s.marked(t, user)
+			second := s.signIn(t, user, models.AgentTypeClaudeCode)
+			current := s.mark(t, second)
+			require.Equal(t, 1, s.open(t, user))
+			codes, rows := make([]string, n), make([]*models.AuthCode, n)
+			for i := range n {
+				codes[i], rows[i] = s.code(t, user, models.SignInClientID(models.AgentTypeClaudeCode), nil)
+			}
+			issued := make([]*services.IssuedTokens, n)
+			for _, err := range pgtest.Concurrently(n, func(i int) (err error) {
+				issued[i], err = []*signIns{s, replica}[i%2].tokens.RedeemAuthCode(codes[i], rows[i])
+				return err
+			}) {
+				require.NoError(t, err)
+			}
+			ended := 0
+			for _, one := range issued {
+				ended += len(one.EndedSignIns)
+				require.True(t, s.alive(t, one))
+				if len(one.EndedSignIns) > 0 {
+					require.Empty(t, one.KeptSignIns)
+				}
+			}
+			require.Equal(t, 1, ended, "round %d", round)
+			require.False(t, s.alive(t, current))
+			// The first replacement is used up; the second may be too.
+			require.LessOrEqual(t, s.open(t, user), 1)
+		}
+	})
+}
+
 // SQLite compares times as text, so they have to be in one time zone.
 func TestClaudeCodeUsedRefreshToken_TimeZones(t *testing.T) {
 	s := newSignIns(t, apitesting.SetupTestDB(t))
@@ -258,7 +493,8 @@ func TestClaudeCodeUsedRefreshToken_TimeZones(t *testing.T) {
 
 			time.Local = zones[0]
 			first, current = s.marked(t, user)
-			s.refusedAgo(t, first.RefreshToken, 61*time.Minute)
+			s.refusedAgo(t, first.RefreshToken, 72*time.Hour+time.Minute)
+			s.closeReplacements(t, user)
 			time.Local = zones[1]
 			require.Empty(t, s.signIn(t, user, models.AgentTypeClaudeCode).EndedSignIns)
 			require.True(t, s.alive(t, current))
@@ -300,6 +536,7 @@ func TestClaudeCodeSignInAfterRefusal_AllOrNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, issued.EndedSignIns, 1)
 	require.False(t, s.alive(t, current))
+	require.Equal(t, 1, s.open(t, user), "none from the one rolled back")
 	select {
 	case ev := <-events:
 		revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
@@ -308,6 +545,17 @@ func TestClaudeCodeSignInAfterRefusal_AllOrNothing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no oauth.tokens.revoked event")
 	}
+
+	// A replacement stays open when the sign-in that takes it is rolled back.
+	code, row = s.code(t, user, models.SignInClientID(models.AgentTypeClaudeCode), nil)
+	broken = true
+	_, err = s.tokens.RedeemAuthCode(code, row)
+	require.ErrorContains(t, err, "disk full")
+	require.Equal(t, 1, s.open(t, user))
+	broken = false
+	_, err = s.tokens.RedeemAuthCode(code, row)
+	require.NoError(t, err)
+	require.Zero(t, s.open(t, user))
 }
 
 // A refusal that cannot be recorded is an error, not a refusal: the client
@@ -422,6 +670,10 @@ func TestClaudeCodeConcurrentRevocations_Postgres(t *testing.T) {
 		for i := range firsts {
 			firsts[i] = s.signIn(t, user, models.AgentTypeClaudeCode)
 		}
+		// One replacement is open: one sign-in uses it, the others revoke.
+		s.mark(t, firsts[3])
+		firsts[3] = s.signIn(t, user, models.AgentTypeClaudeCode)
+		require.Equal(t, 1, s.open(t, user))
 		for i := range firsts { // rewrites the rows in another order
 			current := s.mark(t, firsts[len(firsts)-1-i])
 			_, err := s.refresh(t, current.RefreshToken)
