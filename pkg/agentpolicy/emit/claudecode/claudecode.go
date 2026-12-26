@@ -342,7 +342,11 @@ func (c *compiler) gateway() error {
 			c.out.Warn(emit.WarnRequires, credField, "Put the gateway URL and the token helper in the machine file, and lock the gateway.")
 		}
 		if c.Locks(cred.Section) {
+			// Claude Code runs no helper if forceLoginMethod is set.
+			// https://code.claude.com/docs/en/authentication#restrict-login-to-your-organization
+			c.main.env("DISABLE_LOGIN_COMMAND", "1")
 			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but a token in the user's own environment replaces the helper's.")
+			c.out.Warn(emit.WarnNotLockable, credField, "The /login command is turned off, but with the token helper Claude Code cannot refuse a personal sign-in with \"claude auth login\". The helper's token is still the one that it sends. To refuse personal sign-ins, use the gateway login.")
 		}
 	case agentpolicy.CredentialOAuth:
 		c.out.Partial(credField, "Claude Code has no OAuth login for a gateway other than its gateway login. Use gateway_login.")
