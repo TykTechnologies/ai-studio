@@ -16,7 +16,7 @@ A standalone agent can reach no models, tools or data sources until an administr
 
 While an agent's key is switched off, AI Studio's gateways refuse its calls, whichever identity they use. To stop an agent, suspend it: that also switches off its key, and resuming the agent switches the key back on, unless it was already off before. Suspending does not stop its calls to MCP servers whose access only the identity provider governs: block those in the identity provider. The key of a suspended agent cannot be switched on by hand (409): resume the agent instead.
 
-An owner cannot undo an administrator's suspension. When an administrator suspends a standalone agent, even one its owner already suspended, the portal says so, offers no **Resume**, and answers a resume request with 409. Only an administrator can reactivate it. On an agent its owner suspended, the admin agent page offers **Block resume** to do this. The same holds for a project's agent: when someone with `projects` write suspends it, a Lead or Coordinator of the project cannot resume it.
+An owner cannot undo an administrator's suspension. When an administrator suspends a standalone agent, even one its owner already suspended, the portal says so, offers no **Resume**, and answers a resume request with 409. Only an administrator can reactivate it. On an agent its owner suspended, the admin agent page offers **Block resume** to do this. A project's agent is held in the same way when someone with `projects` write suspends it: a Lead of the project cannot resume it. There is no **Block resume** for it.
 
 The new routes are:
 

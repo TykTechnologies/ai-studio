@@ -164,6 +164,8 @@ Connected Microgateways get a change of status within a second or two, without a
 
 These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
+Only an administrator can undo an administrator's suspension, of a standalone agent as well as of a project's agent.
+
 The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
 
 ## Assurance levels
