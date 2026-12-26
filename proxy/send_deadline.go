@@ -32,6 +32,10 @@ func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handl
 				warnNoSendLimit.Do(func() {
 					log.Warn().Msg("The host's response writer can't set a write deadline: a client that stops reading an LLM answer is not cut off. A writer that wraps the server's needs an Unwrap method")
 				})
+			} else {
+				warnDeadlineFailed.Do(func() {
+					log.Warn().Err(err).Msg("Setting the write deadline of an LLM answer failed: the server's own write timeout applies to it. Logged once")
+				})
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -48,7 +52,7 @@ func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handl
 	})
 }
 
-var warnNoSendLimit sync.Once
+var warnNoSendLimit, warnDeadlineFailed sync.Once
 
 type sendLimiter struct {
 	http.ResponseWriter
@@ -65,17 +69,21 @@ func (s *sendLimiter) SetWriteDeadline(t time.Time) error {
 	return s.rc.SetWriteDeadline(t)
 }
 
+// send does nothing if it can't set the deadline: without one, a client that
+// stops reading would hold it up for good.
 func (s *sendLimiter) send(what func() error) error {
 	if s.taken {
 		return what()
 	}
 	start := time.Now()
-	_ = s.rc.SetWriteDeadline(start.Add(s.left))
+	if err := s.rc.SetWriteDeadline(start.Add(s.left)); err != nil {
+		return err
+	}
 	err := what()
 	s.left -= time.Since(start)
 	if err == nil {
 		// HTTP/2 resets the stream at the deadline, also between two writes.
-		_ = s.rc.SetWriteDeadline(time.Time{})
+		err = s.rc.SetWriteDeadline(time.Time{})
 	}
 	return err
 }

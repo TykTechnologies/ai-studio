@@ -302,6 +302,73 @@ func TestSendDeadline_WriterWithoutDeadlines(t *testing.T) {
 	}
 }
 
+// brokenDeadlines is a host's writer that sets its first works deadlines and
+// then fails.
+type brokenDeadlines struct {
+	*httptest.ResponseRecorder
+	works int
+}
+
+func (w *brokenDeadlines) SetWriteDeadline(time.Time) error {
+	if w.works--; w.works < 0 {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+// Nothing is written without a deadline, and a stream ends then.
+func TestSendDeadline_WriterWhoseDeadlinesFail(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		works           int
+		first, second   int // bytes the two writes report
+		firstErr, flush error
+	}{
+		// The first deadline is the one limitSending clears.
+		{"before a write", 1, 0, 0, io.ErrClosedPipe, io.ErrClosedPipe},
+		{"after a write", 2, 5, 0, io.ErrClosedPipe, io.ErrClosedPipe},
+		{"before the next write", 3, 5, 0, nil, io.ErrClosedPipe},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := &brokenDeadlines{httptest.NewRecorder(), tc.works}
+			p := &Proxy{config: &Config{}}
+			p.limitSending(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				n, err := w.Write([]byte("first"))
+				assert.Equal(t, tc.first, n)
+				assert.ErrorIs(t, err, tc.firstErr)
+				n, err = w.Write([]byte("second"))
+				assert.Equal(t, tc.second, n)
+				assert.ErrorIs(t, err, io.ErrClosedPipe)
+				assert.ErrorIs(t, http.NewResponseController(w).Flush(), tc.flush)
+			}), "/v1/").ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/llm/x", nil))
+			assert.Equal(t, "first"[:tc.first], w.Body.String())
+			assert.False(t, w.Flushed)
+		})
+	}
+	for _, route := range endRoutesOf(t, "native openai", "native bedrock") {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			const limit = 10 * time.Second
+			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, vendorIdles) })
+			h.limit(limit)
+			req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(route.body))
+			req.Header.Set("Authorization", "Bearer "+h.apiKey)
+			req.Header.Set("Content-Type", "application/json")
+			for i, kv := 0, route.auth(h); i+1 < len(kv); i += 2 {
+				req.Header.Set(kv[i], kv[i+1])
+			}
+			w := &brokenDeadlines{httptest.NewRecorder(), 1}
+			start := time.Now()
+			serveWithRecorder(h.proxy.Handler(), h.recorder).ServeHTTP(w, req)
+			assert.Less(t, time.Since(start), limit, "the stream went on until its limit")
+			assert.Empty(t, w.Body.String())
+			waitForLogs(t, h, 1)
+		})
+	}
+}
+
 // serveLimited runs handler behind limitSending on a server with that write
 // timeout. protocol is "http/1", "http/1 tls" or "http/2".
 func serveLimited(t *testing.T, protocol string, timeout time.Duration, handler http.HandlerFunc) *httptest.Server {
