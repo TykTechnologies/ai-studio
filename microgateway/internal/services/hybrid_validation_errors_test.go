@@ -41,6 +41,7 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "got %v", err)
 			assert.False(t, errors.Is(err, coresvc.ErrAppInactive))
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 		})
 	}
 
@@ -49,8 +50,31 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: "Invalid token"}})
 		_, err := h.ValidateAPIToken("tok-bad")
 		require.Error(t, err)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 		assert.False(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable))
 		assert.False(t, errors.Is(err, coresvc.ErrAppInactive))
+	})
+
+	t.Run("a rejection for another reason is no verdict on the key", func(t *testing.T) {
+		h := newStaleGraceService(t, 0)
+		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: "namespace not licensed"}})
+		_, err := h.ValidateAPIToken("tok-namespace")
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+	})
+
+	t.Run("a key switched off on the synced list", func(t *testing.T) {
+		h := newStaleGraceService(t, 0)
+		list, err := NewCredentialSync(h.db, time.Hour)
+		require.NoError(t, err)
+		h.SetCredentialSync(list)
+		key := h.cacheKey("tok-off")
+		list.Learned(key, 7, true)
+		list.Learned(key, 0, false)
+		list.lastSuccess.Store(time.Now().UnixNano())
+		_, err = h.ValidateAPIToken("tok-off")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	})
 
 	t.Run("inactive App rejection is marked as such", func(t *testing.T) {

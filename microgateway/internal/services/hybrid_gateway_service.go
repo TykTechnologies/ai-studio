@@ -227,7 +227,7 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 	}
 	if !row.Active || row.Deleted {
 		c.counted(ValidationLocal)
-		return nil, fmt.Errorf("invalid token: the credential is not active"), true
+		return nil, fmt.Errorf("invalid token: the credential is not active: %w", coresvc.ErrCredentialKnownBad), true
 	}
 	// A personal project key has no App: the gateway resolves it to one of
 	// its user's project Apps (EdgeProjects.ResolveRequest).
@@ -366,6 +366,11 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 				}
 				return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable)
 			}
+			if resp.ErrorMessage == coresvc.CredentialInvalidMessage {
+				return nil, fmt.Errorf("invalid token: %w", coresvc.ErrCredentialKnownBad)
+			}
+			// Any other reason (the namespace has no license) says nothing
+			// about the key.
 			return nil, fmt.Errorf("invalid token: %s", resp.ErrorMessage)
 		}
 

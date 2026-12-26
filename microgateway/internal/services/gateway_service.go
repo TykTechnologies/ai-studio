@@ -9,6 +9,7 @@ import (
 	internalauth "github.com/TykTechnologies/midsommar/microgateway/internal/auth"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -209,7 +210,7 @@ func (s *DatabaseGatewayService) ValidateAPIToken(token string) (*TokenValidatio
 
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("invalid or expired token")
+			return nil, fmt.Errorf("invalid or expired token: %w", coresvc.ErrCredentialKnownBad)
 		}
 		return nil, fmt.Errorf("token validation failed: %w", err)
 	}
@@ -222,12 +223,12 @@ func (s *DatabaseGatewayService) ValidateAPIToken(token string) (*TokenValidatio
 	// GatewayServiceInterface, not a layer over providers.DatabaseProvider.
 	// A request served by this path is verified exactly once, here.
 	if !internalauth.SecureTokenEquals(apiToken.TokenHash, tokenHash) {
-		return nil, fmt.Errorf("invalid or expired token")
+		return nil, fmt.Errorf("invalid or expired token: %w", coresvc.ErrCredentialKnownBad)
 	}
 
 	// Check expiration
 	if apiToken.ExpiresAt != nil && apiToken.ExpiresAt.Before(time.Now()) {
-		return nil, fmt.Errorf("token expired")
+		return nil, fmt.Errorf("token expired: %w", coresvc.ErrCredentialKnownBad)
 	}
 
 	// Check if app is active
