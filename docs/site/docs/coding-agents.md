@@ -143,6 +143,7 @@ You can filter by agent type, agent type source and session ID. **Only agent ver
 
 - Requests that only count tokens, with Anthropic and OpenAI.
 - Refused or failed calls to OpenAI's Responses API, which Codex uses.
+- Streaming calls in Amazon Bedrock's own API format that failed at Bedrock.
 - Failed calls whose answer the gateway can't read, such as an HTML error page.
 - Calls refused because of their key, their App or their agent type.
 
