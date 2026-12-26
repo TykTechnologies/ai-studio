@@ -525,7 +525,7 @@ sudo yum update tyk-ai-studio-ee
 sudo yum update tyk-microgateway-ee  # if installed
 ```
 
-> **Note:** Package upgrades will **not** overwrite your configuration in `/etc/default/`. The services are automatically restarted after upgrade.
+> **Note:** Package upgrades will **not** overwrite a configuration file in `/etc/default/` that you have edited, so new defaults do not reach it: check the upgrade notes of the release. For an unattended upgrade with `apt-get`, add `-o Dpkg::Options::=--force-confold`, or it stops at the question about the edited file. The services are automatically restarted after upgrade.
 
 ---
 
