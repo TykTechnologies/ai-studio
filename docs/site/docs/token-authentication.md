@@ -71,7 +71,7 @@ Bind the client with **Tenant ID** = the directory (tenant) ID and **Client ID**
 
 Use the Entra adapter even if you only have service clients. Entra puts the service principal's ID, not the client ID, in `sub`, so the generic adapter would take it for a person.
 
-**For Entra agents: add the optional claims.** This step is required for every Entra agent, whichever [binding](./agent-identity.md#identity-bindings) it has. Entra puts the [claims that identify an agent](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims) into an access token only when the API application asks for them. Open the API application's registration, choose **Manifest**, and add these four to `optionalClaims.accessToken`:
+**For Entra agents: add the optional claims.** This step is required for every Entra agent. Entra puts the [claims that identify an agent](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims) into an access token only when the API application asks for them. Open the API application's registration, choose **Manifest**, and add these four entries to `optionalClaims.accessToken`:
 
 | Claim | What it says |
 |---|---|
@@ -80,20 +80,18 @@ Use the Entra adapter even if you only have service clients. Entra puts the serv
 | `xms_sub_fct` | What the subject is: a person or an agent's own user account |
 | `xms_par_app_azp` | The agent identity's blueprint |
 
-If the manifest already lists optional claims, keep them and add these.
-
 ```json
-"optionalClaims": {
-  "accessToken": [
-    { "name": "idtyp" },
-    { "name": "xms_act_fct" },
-    { "name": "xms_sub_fct" },
-    { "name": "xms_par_app_azp" }
-  ]
-}
+{ "name": "idtyp" },
+{ "name": "xms_act_fct" },
+{ "name": "xms_sub_fct" },
+{ "name": "xms_par_app_azp" }
 ```
 
-When the client of a token for a user is bound as an Entra agent and the token lacks the claims that identify the agent, the gateway refuses the token with 401 `invalid_token`. The gateway's log and the [audit trail](./audit-trail.md#refused-gateway-requests) name the missing claims.
+Leave all other entries of `optionalClaims` as they are, `idToken` and `saml2Token` included.
+
+An agent whose App has a `token_client` [binding](./agent-identity.md#identity-bindings) works once these claims are set. Give it an `entra_agent` binding as well, so that the gateway refuses its tokens for a user when they lack the claims that identify the agent.
+
+When the client of a token for a user is bound as an Entra agent and the token lacks the claims that identify the agent, or they say that the client is no agent identity, the gateway refuses the token with 401 `invalid_token`. The gateway's log and the [audit trail](./audit-trail.md#refused-gateway-requests) say which claims are missing or don't fit.
 
 Version 1 tokens have the issuer `https://sts.windows.net/<tenant-id>/`, the Application ID URI as audience and the client in `appid`. To accept them instead, use those values. The Entra adapter reads `appid` when there is no `azp`; with the generic adapter, set the client ID claim to `appid`.
 
@@ -338,7 +336,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. A tok
 | `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
-| `agent_unproven` | The client of a token for a user is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. |
+| `agent_unproven` | The client of a token for a user is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. Or the claims say that the client is no agent identity: check that the binding names one. |
 
 ### Identity and project refusals
 
