@@ -6,6 +6,7 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
+import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
@@ -127,7 +128,7 @@ export const SessionHeader = ({ onNotify }) => {
           <Fact label="On behalf of">
             <span data-testid="session-on-behalf-of">
               {s.on_behalf_of}
-              {!viewer.can_read_content && " (pseudonym)"}
+              {!viewer.can_read_content && " (pseudonym)"} <Unverified verification={s.on_behalf_of_verification} sayMissing />
             </span>
           </Fact>
         )}
