@@ -34,8 +34,8 @@ A hit is what compliance events with the same filter, event type, action and too
 
 - **Events of a session** are found by the request IDs of its chat records and, for blocked requests, of its proxy logs. The last 5,000 are read.
 - **`request_id` is in every guardrail event.** A script has to write it to the metadata itself.
-- **Several things in one event:** a guardrail writes one event per detector and action, with the `kinds` of what it found. The event counts for the hit of each tool call in `tool_refs` and, if `kinds` has anything but `tool_call` and `tool_result`, for the hit without a tool call.
-- **UI:** `SessionScreeningHits.js` links a hit to the call that first sent the result, as insights do.
+- **Several things in one event:** a guardrail writes one event per detector and action, with the `kinds` of what it found. The event counts for the hit of each tool call in `tool_refs` and, if `kinds` has anything but `tool_call` and `tool_result`, for the hit without a tool call. An event without `tool_refs` always counts for that one, for example one of a script filter.
+- **UI:** `SessionScreeningHits.js` links a hit to the call that first sent the result, as insights do, if that call is known.
 - **Tool calls:** a guardrail's event has `tool_refs`, the ledger's keyed hashes of the tool call IDs. No content is stored to make the join. If the ledger doesn't have the request, as when it was blocked, the hit goes to the nearest result with the same reference, or to none if several threads have one.
 - **Needs `compliance` read** in addition to `analytics` read. Without it, `screening_hits` of a tool call is null.
 
