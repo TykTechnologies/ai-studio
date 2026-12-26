@@ -1208,6 +1208,7 @@ TABLE ledger_daily_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `updated_at` datetime
   constraint PRIMARY KEY (`day`,`user_id`,`app_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
   autoindex origin=pk unique=1 (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
@@ -1303,6 +1304,7 @@ TABLE ledger_session_days
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   constraint PRIMARY KEY (`app_id`,`user_id`,`day`,`session_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
   autoindex origin=pk unique=1 (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
   index CREATE INDEX `idx_ledger_session_days_day` ON `ledger_session_days`(`day`)
@@ -1331,6 +1333,7 @@ TABLE ledger_session_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `reasoning_tokens` integer NOT NULL DEFAULT 0
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `usage` text
@@ -1375,6 +1378,7 @@ TABLE ledger_turn_rollups
   column `apportioned_tokens` integer NOT NULL DEFAULT 0
   column `cost_nanos` integer NOT NULL DEFAULT 0
   column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `cache_write_1h_tokens` integer
   column `reasoning_tokens` integer NOT NULL DEFAULT 0
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `usage` text

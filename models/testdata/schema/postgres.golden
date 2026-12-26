@@ -1283,6 +1283,7 @@ TABLE ledger_daily_rollups
   column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
   column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_tokens bigint(int8) nullable=YES precision=64 scale=0
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE ledger_fingerprint_categories
   constraint ledger_fingerprint_categories_pkey PRIMARY KEY (fingerprint_id, taxonomy_version_id)
@@ -1384,6 +1385,7 @@ TABLE ledger_session_days
   column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
   column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_tokens bigint(int8) nullable=YES precision=64 scale=0
 TABLE ledger_session_rollups
   constraint ledger_session_rollups_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_ledger_session_rollups_agent_type ON ledger_session_rollups USING btree (agent_type, started_at)
@@ -1418,6 +1420,7 @@ TABLE ledger_session_rollups
   column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
   column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_tokens bigint(int8) nullable=YES precision=64 scale=0
   column reasoning_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column currency character varying(varchar) nullable=NO len=8 default=''::character varying
   column usage text(text) nullable=YES
@@ -1460,6 +1463,7 @@ TABLE ledger_turn_rollups
   column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
   column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_tokens bigint(int8) nullable=YES precision=64 scale=0
   column reasoning_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column currency character varying(varchar) nullable=NO len=8 default=''::character varying
   column usage text(text) nullable=YES

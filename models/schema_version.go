@@ -469,7 +469,12 @@ const (
 	// 97: idx_llm_chat_records_unexpected_agent_type (partial,
 	//     models.ConcurrentIndexes; midsommar-clean-d5wx.502, TAS-107): the
 	//     calls from an agent type their project doesn't expect. Additive.
-	SchemaVersion          = 97
+	// 98: cache_write_1h_tokens (nullable) in ledger_daily_rollups,
+	//     ledger_session_days, ledger_session_rollups and ledger_turn_rollups
+	//     (midsommar-clean-d5wx.508, TAS-106): the part of the cache writes
+	//     that is kept for an hour. Additive: older code writes NULL there,
+	//     which is read as not known.
+	SchemaVersion          = 98
 	MinReaderSchemaVersion = 94
 )
 
