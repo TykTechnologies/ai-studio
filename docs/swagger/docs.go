@@ -63019,7 +63019,7 @@ const docTemplate = `{
                     }
                 },
                 "token_audience": {
-                    "description": "TokenAudience is the audience an OAuth 2.1 client's token must carry.\nEmpty means the proxy's endpoint URL, which Studio also publishes as\nthe protected resource (RFC 9728 resource, RFC 8707). Tyk validates\nthe token against the authorization servers' JWKS (their RFC 8414\nmetadata); one that issues opaque tokens is refused.",
+                    "description": "TokenAudience is the audience an OAuth 2.1 client's token must carry.\nEmpty means the proxy's endpoint URL. The protected resource that\nStudio publishes (RFC 9728 resource, RFC 8707) is the endpoint URL,\nwhatever the audience. Tyk validates the token against the\nauthorization servers' JWKS (their RFC 8414 metadata); one that issues\nopaque tokens is refused.",
                     "type": "string"
                 },
                 "tool_catalogue_ids": {
