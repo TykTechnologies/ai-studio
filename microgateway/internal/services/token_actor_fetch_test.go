@@ -167,3 +167,84 @@ func TestActorApp_WhileTheControlPlaneAnswers(t *testing.T) {
 	f = newActorFixture(t)
 	assert.ErrorIs(t, during(func() { installAgentApps(nil, time.Time{}, time.Time{}) }), coresvc.ErrCredentialCheckUnavailable)
 }
+
+// TAS-84 znqr.587: the acting agent's App is fetched the same way when the
+// token's client is bound to another App: the request stays that App's, and
+// the proxy needs the agent's grants to limit it.
+func TestActorApp_OfAnotherAppsClient(t *testing.T) {
+	const token, stranger = "act:alice:bound-cli:fetched-sub", "act:alice:bound-cli:someone"
+	fixture := func(t *testing.T) *resolverFixture {
+		t.Helper()
+		f := newActorFixture(t)
+		client := &database.App{Name: "Client", IsActive: true}
+		client.ID = 5
+		require.NoError(t, f.a.db.Create(client).Error)
+		require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: {AppID: 5}})))
+		require.NoError(t, f.store.ApplyUserLinks(true, []*pb.TokenUserLink{agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}})}))
+		return f
+	}
+	holds := func(t *testing.T, f *resolverFixture) bool {
+		t.Helper()
+		var n int64
+		require.NoError(t, f.a.db.Model(&database.App{}).Where("id = ?", 60).Count(&n).Error)
+		return n > 0
+	}
+
+	t.Run("fetched once", func(t *testing.T) {
+		f := fixture(t)
+		f.hub.delay = 50 * time.Millisecond
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				got, err := f.auth(token)
+				if assert.NoError(t, err) {
+					assert.EqualValues(t, 5, got.AppID, "the client's App")
+					assert.EqualValues(t, 42, got.ForUserID)
+				}
+			})
+		}
+		wg.Wait()
+		_, err := f.auth(token)
+		require.NoError(t, err)
+		require.Equal(t, 1, f.hub.count())
+		assert.EqualValues(t, 60, f.hub.asked[0].AgentAppId)
+		assert.True(t, holds(t, f))
+	})
+	t.Run("refused by the control plane", func(t *testing.T) {
+		f := fixture(t)
+		f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+			return &pb.ProvisionTokenClientResponse{Reason: "not live"}, nil
+		}
+		for range 3 {
+			got, err := f.auth(token)
+			require.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+			assert.Nil(t, got)
+		}
+		assert.Equal(t, 1, f.hub.count())
+		assert.False(t, holds(t, f), "nothing is stored")
+	})
+	t.Run("no usable agent", func(t *testing.T) {
+		f := fixture(t)
+		got, err := f.auth(stranger)
+		require.NoError(t, err, "an actor that is no agent")
+		assert.EqualValues(t, 5, got.AppID)
+		actorStatus(models.AgentStatusSuspended)
+		_, err = f.auth(token)
+		var e *authidentity.Error
+		require.ErrorAs(t, err, &e)
+		assert.Equal(t, authidentity.ErrAgentSuspended, e.Code)
+		assert.Zero(t, f.hub.count())
+	})
+	t.Run("suspended while the control plane answers", func(t *testing.T) {
+		f := fixture(t)
+		ready := f.hub.answer
+		f.hub.answer = func(req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+			actorStatus(models.AgentStatusSuspended)
+			return ready(req)
+		}
+		_, err := f.auth(token)
+		var e *authidentity.Error
+		require.ErrorAs(t, err, &e)
+		assert.Equal(t, authidentity.ErrAgentSuspended, e.Code)
+	})
+}

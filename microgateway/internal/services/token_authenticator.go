@@ -205,7 +205,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// Not bound: the token's verified actor may be an agent of its own, which
 	// the request then runs as.
 	if !ok {
-		agentID, err := a.actorApp(ctx, res)
+		agentID, err := a.actorApp(ctx, res, 0)
 		if err != nil {
 			return nil, err
 		}

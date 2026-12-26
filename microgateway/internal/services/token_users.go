@@ -345,13 +345,14 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32
 	return 0, nil
 }
 
-// actorApp is the agent App that a token of an unbound client runs as: its
-// actingAgent (contract section 2, TAS-84 znqr.308). One that this edge does
+// actorApp is the token's actingAgent, with its App on this edge: the App that
+// a token of an unbound client runs as (contract section 2, TAS-84 znqr.308),
+// or whose grants also limit a request of clientApp. One that this edge does
 // not hold yet is fetched from the control plane (fetchAgentApp), which only a
 // verified actor bound to a usable agent can cause. Until the edge has it the
-// answer is a retryable 503, never the user's own access.
-func (a *TokenAuthenticator) actorApp(ctx context.Context, res *tokenauth.Result) (uint32, error) {
-	appID, held, err := a.heldActor(res)
+// answer is a retryable 503, never the access of the user or of clientApp.
+func (a *TokenAuthenticator) actorApp(ctx context.Context, res *tokenauth.Result, clientApp uint32) (uint32, error) {
+	appID, held, err := a.heldActor(res, clientApp)
 	if err != nil || appID == 0 || held {
 		return appID, err
 	}
@@ -362,7 +363,7 @@ func (a *TokenAuthenticator) actorApp(ctx context.Context, res *tokenauth.Result
 	}
 	// The control plane may have suspended the agent, or bound the actor to
 	// another one, meanwhile.
-	if appID, held, err = a.heldActor(res); err != nil {
+	if appID, held, err = a.heldActor(res, clientApp); err != nil {
 		return 0, err
 	}
 	if appID == 0 || !held {
@@ -372,10 +373,13 @@ func (a *TokenAuthenticator) actorApp(ctx context.Context, res *tokenauth.Result
 }
 
 // heldActor is the token's actingAgent, 0 when there is none, and whether
-// this edge holds its App.
-func (a *TokenAuthenticator) heldActor(res *tokenauth.Result) (appID uint32, held bool, err error) {
-	if appID, err = a.actingAgent(res, 0); err != nil || appID == 0 {
+// this edge holds its App, as it does clientApp.
+func (a *TokenAuthenticator) heldActor(res *tokenauth.Result, clientApp uint32) (appID uint32, held bool, err error) {
+	if appID, err = a.actingAgent(res, clientApp); err != nil || appID == 0 {
 		return 0, false, err
+	}
+	if appID == clientApp {
+		return appID, true, nil
 	}
 	held, err = a.hasApp(appID)
 	return appID, held, err
@@ -407,7 +411,7 @@ func (a *TokenAuthenticator) boundWithActor(ctx context.Context, res, token *tok
 	var acting uint32
 	if user.subject != "" || res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.ID != res.ClientID {
 		var err error
-		if acting, err = a.actingAgent(res, appID); err != nil {
+		if acting, err = a.actorApp(ctx, res, appID); err != nil {
 			return nil, err
 		}
 	}
