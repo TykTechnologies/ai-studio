@@ -12,6 +12,8 @@
   <dict>
     <key>ANTHROPIC_BASE_URL</key>
     <string>https://ai.example.com/x/claude-code</string>
+    <key>DISABLE_LOGIN_COMMAND</key>
+    <string>1</string>
     <key>NODE_TLS_REJECT_UNAUTHORIZED</key>
     <string>1</string>
   </dict>

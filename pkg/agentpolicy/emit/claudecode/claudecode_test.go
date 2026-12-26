@@ -137,6 +137,35 @@ func TestCredentialModes(t *testing.T) {
 	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnNotLockable}, r.warnings["credential.mode"])
 }
 
+// With a locked token helper, the user is offered no personal sign-in. Claude
+// Code would not run the helper with a forced login method.
+func TestLockedHelperTurnsOffLogin(t *testing.T) {
+	const own = `"gateway":{"base_urls":{"anthropic":"https://gw/x"}},"credential":{"enforcement":"%s","mode":"%s"}`
+	for _, tc := range []struct {
+		delivery          emit.Delivery
+		enforcement, mode string
+		off               bool
+	}{
+		{emit.Machine, "lock", "helper", true},
+		{emit.Machine, "default", "helper", false},
+		{emit.Machine, "lock", "static", false},
+		{emit.Machine, "lock", "gateway_login", false},
+		{emit.Served, "lock", "helper", false}, // the gateway login replaces it
+		{emit.User, "lock", "helper", false},
+	} {
+		r := mustCompile(t, tc.delivery, fmt.Sprintf(own, tc.enforcement, tc.mode))
+		name := fmt.Sprint(tc)
+		for file, settings := range r.files {
+			env, _ := settings["env"].(map[string]any)
+			assert.Equal(t, tc.off, env["DISABLE_LOGIN_COMMAND"] == "1", "%s: %s", name, file)
+			if tc.mode == "helper" && tc.delivery != emit.Served {
+				assert.NotContains(t, settings, "forceLoginMethod", name)
+			}
+		}
+		assert.Equal(t, tc.off, strings.Contains(r.messages, "claude auth login"), name)
+	}
+}
+
 // lockedGateway are the recommendations for a locked gateway: the company's
 // proxy and certificate settings, and locked hooks.
 var lockedGateway = map[emit.Field][]emit.WarningCode{"": {emit.WarnRecommended, emit.WarnRecommended}}

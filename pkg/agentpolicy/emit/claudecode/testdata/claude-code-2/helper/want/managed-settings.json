@@ -5,6 +5,7 @@
   "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
   "env": {
     "ANTHROPIC_BASE_URL": "https://ai.example.com/x/claude-code",
+    "DISABLE_LOGIN_COMMAND": "1",
     "NODE_TLS_REJECT_UNAUTHORIZED": "1"
   }
 }
