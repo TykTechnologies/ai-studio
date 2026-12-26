@@ -762,13 +762,9 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 
 	var content strings.Builder
 	var toolCalls []map[string]interface{}
-	stopReason := ""
 
 	for _, c := range group {
 		content.WriteString(c.Content)
-		if stopReason == "" {
-			stopReason = c.StopReason
-		}
 		for _, toolCall := range c.ToolCalls {
 			if toolCall.FunctionCall == nil {
 				continue
@@ -805,7 +801,7 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 
 	choice.Message.Content = content.String()
 	choice.Message.ToolCalls = toolCalls
-	choice.FinishReason = convertFinishReason(stopReason)
+	choice.FinishReason = convertFinishReason(groupStopReason(group))
 	// A turn that produced tool calls must say so, whatever the block-level
 	// stop reason was: clients branch on finish_reason to decide whether to run
 	// a tool and send the result back.
@@ -815,11 +811,13 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 	return choice
 }
 
-// Helper to convert finish reasons
+// convertFinishReason maps a vendor's stop reason, as its driver gives it, to
+// OpenAI's. An empty one is an answer whose vendor may send none: a missing
+// reason is refused before this (hasFinishReason).
 func convertFinishReason(reason string) string {
 	// Map langchaingo/vendor stop reasons to OpenAI format
 	switch reason {
-	case "stop", "end_turn":
+	case "stop", "end_turn", "stop_sequence", "FinishReasonStop", "":
 		return "stop"
 	case "length", "max_tokens":
 		return "length"
@@ -828,6 +826,7 @@ func convertFinishReason(reason string) string {
 	case "content_filter", "content_filtered":
 		return "content_filter"
 	default:
+		slog.Warn("finish reason is not known, reported as stop", "finish_reason", reason)
 		return "stop"
 	}
 }

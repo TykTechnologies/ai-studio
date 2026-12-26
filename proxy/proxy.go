@@ -1465,7 +1465,9 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				respondWithError(w, respStatus, credMsg, err, false)
 				return
 			}
-			respStatus = loopbackAwareTransportStatus(req, err)
+			// r, not req: the markers of a loopback hop are stripped from
+			// what goes to the vendor.
+			respStatus = loopbackAwareTransportStatus(r, err)
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to make upstream request", err), err, false)
 		},
 	}

@@ -376,6 +376,7 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 				respondStreamBlocked(w, msg)
 				return
 			}
+			resp, err = wholeAnswer(actx, attemptRelay, a.conf.Vendor, req.CompletionCount(), resp, err)
 			if err == nil {
 				cancel()
 				served, relay = a, attemptRelay
@@ -630,11 +631,15 @@ func (p *Proxy) handleChatCompletionStream(
 		}
 
 		if a.conf.Vendor == models.BEDROCK {
-			// A Bedrock rung pumps its own stream: once it opens, the response
-			// is committed to it and it writes everything through [DONE].
-			opened, whole, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
-			if opened {
+			// A Bedrock rung pumps its own stream: once it has written
+			// something, the response is committed to it and it writes
+			// everything through [DONE].
+			committed, whole, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
+			if committed {
 				recordBridgedLedgerCall(r, contextledger.FormatOpenAI, whole, reqBody, tee.written())
+				if fail.err != nil {
+					p.captureOuterFailure(r, requestFilterFormatOpenAI, a, tried, fail.statusOr(http.StatusBadGateway), reqBody)
+				}
 				if answer != nil {
 					p.captureOuterCall(r, a, tried, http.StatusOK, reqBody, answer)
 				}
@@ -664,6 +669,7 @@ func (p *Proxy) handleChatCompletionStream(
 			p.failStreamBlocked(w, flusher, framesSent, msg)
 			return
 		}
+		resp, err = wholeAnswer(actx, relay, a.conf.Vendor, req.CompletionCount(), resp, err)
 		if err == nil {
 			cancel()
 			served = a
@@ -692,24 +698,20 @@ func (p *Proxy) handleChatCompletionStream(
 	groups := groupContentChoices(resp.Choices, req.CompletionCount())
 	usage := extractTokenUsageFromContentResponse(resp, conf.Vendor, req.CompletionCount())
 
-	finishReason := "stop"
-	toolCalls := 0
-	if len(groups) > 0 {
-		merged := newChatCompletionChoice(0, groups[0])
-		finishReason = merged.FinishReason
-		toolCalls = len(merged.Message.ToolCalls)
+	merged := newChatCompletionChoice(0, groups[0]) // wholeAnswer: there is one
+	finishReason := merged.FinishReason
+	toolCalls := len(merged.Message.ToolCalls)
 
-		// A tool-only turn never reaches the streaming callback, so this may be
-		// the first frame of the stream - which is why delta.role is decided by
-		// framesSent rather than assumed to have gone out with the text.
-		for i, call := range merged.Message.ToolCalls {
-			delta := ChatCompletionDelta{ToolCalls: []ChatCompletionToolCallDelta{
-				toolCallDelta(i, call),
-			}}
-			if err := send(newChunk(delta)); err != nil {
-				log.Error().Ctx(r.Context()).Err(err).Msg("failed to send tool call chunk")
-				break
-			}
+	// A tool-only turn never reaches the streaming callback, so this may be
+	// the first frame of the stream - which is why delta.role is decided by
+	// framesSent rather than assumed to have gone out with the text.
+	for i, call := range merged.Message.ToolCalls {
+		delta := ChatCompletionDelta{ToolCalls: []ChatCompletionToolCallDelta{
+			toolCallDelta(i, call),
+		}}
+		if err := send(newChunk(delta)); err != nil {
+			log.Error().Ctx(r.Context()).Err(err).Msg("failed to send tool call chunk")
+			break
 		}
 	}
 
