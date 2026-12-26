@@ -213,6 +213,9 @@ func checkSums(t testing.TB, got rollups) {
 		addAmounts(&usage, u.LedgerAmounts)
 	}
 	s := got.session.LedgerTotals
+	assert.Nil(t, s.CacheWrite1hTokens, "only the usage has it")
+	assert.Equal(t, usage.CacheWrite1hTokens, byDay.CacheWrite1hTokens)
+	s.CacheWrite1hTokens, byTurn.CacheWrite1hTokens = usage.CacheWrite1hTokens, usage.CacheWrite1hTokens
 	assert.Equal(t, s.LedgerAmounts, usage, "usage")
 	for name, part := range map[string]models.LedgerTotals{"turns": byTurn, "days": byDay} {
 		assert.Equal(t, s.Calls, part.Calls, name)
@@ -269,7 +272,7 @@ func TestRoll_ByHand(t *testing.T) {
 		assert.Equal(t, want, got)
 	}
 	near(models.LedgerAmounts{Blocks: 1, Bytes: 97, UncachedTokens: 100, CostNanos: 100_000}, by[contextledger.CategoryMCPResult])
-	near(models.LedgerAmounts{Blocks: 1, Bytes: 2, CacheWriteTokens: c, OutputTokens: c, CostNanos: 7000 * c}, by[contextledger.CategoryToolCall])
+	near(models.LedgerAmounts{Blocks: 1, Bytes: 2, CacheWriteTokens: c, CacheWrite1hTokens: new(int64(0)), OutputTokens: c, CostNanos: 7000 * c}, by[contextledger.CategoryToolCall])
 	near(models.LedgerAmounts{OutputTokens: 10, CostNanos: 50_000}, by[contextledger.CategoryAnswer])
 	prompt := by[contextledger.CategorySystemPrompt]
 	n := prompt.UncachedTokens

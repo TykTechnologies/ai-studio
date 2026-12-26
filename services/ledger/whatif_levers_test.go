@@ -92,6 +92,10 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.ModelPrice{}).Where("model_name = ?", "m").Updates(&models.ModelPrice{CacheWrite1hPT: price.CacheWrite1hPT}).Error)
 		flat := models.ModelPrice{ModelName: "flat", Vendor: "anthropic", CPIT: 1e-7, CPT: 5e-7, Currency: "USD"}
 		require.NoError(t, db.Create(&flat).Error)
+		charge := func(r *models.LLMChatRecord) {
+			r.Cost = models.ChatRecordCostTTL("anthropic", price.CPT, price.CPIT, price.CacheWritePT, price.CacheWrite1hPT, price.CacheReadPT,
+				r.PromptTokens, r.ResponseTokens, r.CacheWritePromptTokens, r.CacheWrite1hPromptTokens, r.CacheReadPromptTokens)
+		}
 		var declared bool
 		id := func(name string, hours ...bool) uint { // whether each call writes for an hour
 			g := h.session(name)
@@ -106,8 +110,7 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 				if hour {
 					c.CacheWrite1hTokens, r.CacheWrite1hPromptTokens = c.CacheWriteTokens, r.CacheWritePromptTokens
 				}
-				r.Cost = models.ChatRecordCostTTL("anthropic", price.CPT, price.CPIT, price.CacheWritePT, price.CacheWrite1hPT, price.CacheReadPT,
-					r.PromptTokens, r.ResponseTokens, r.CacheWritePromptTokens, r.CacheWrite1hPromptTokens, r.CacheReadPromptTokens)
+				charge(r)
 			}
 			h.put(g.arrived())
 			h.work()
@@ -160,7 +163,66 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		same("no project", none)
 		same("an agent type that was declared", agent)
 
-		// A call that is in no rollup yet: only what holds for every call is known.
+		// Calls without a breakdown, of the mixed session and of the whole period.
+		covered := whatIf(t, db, theDay(), to("m")).Levers[0].Baseline
+		more := func(id, session string, recorded bool, hour int) {
+			g := h.session(session)
+			g.at, g.write = today().Add(2*time.Hour), 1<<30
+			g.call(user("more"), assistant("a"))
+			r := &g.rows.records[0]
+			r.RequestID, r.CacheWrite1hPromptTokens = id, r.CacheWritePromptTokens*hour
+			charge(r)
+			g.rows.calls[0].RequestID, g.rows.calls[0].CacheWrite1hTokens = r.RequestID, int64(r.CacheWrite1hPromptTokens)
+			rows := g.arrived()
+			if !recorded {
+				rows.calls, rows.blocks = nil, nil
+			}
+			h.put(rows)
+		}
+		more("off", "mixed", false, 1) // the ledger was off
+		h.work()
+		more("late-1", "mixed", true, 0) // not broken down yet
+		more("late-2", "long", true, 1)
+		same("mixed, and calls without a breakdown", sessions(mixed))
+		same("several, and calls without a breakdown", sessions(short, long, mixed))
+		same("period, and calls without a breakdown", theDay())
+		same("a project, and calls without a breakdown", project)
+		now := whatIf(t, db, theDay(), to("m")).Levers[0].Baseline
+		assert.Equal(t, covered.CoveredCalls, now.CoveredCalls)
+		assert.Equal(t, covered.Calls+1, now.Calls, "the one that is in a rollup")
+		h.work()
+		same("all broken down", theDay())
+		same("mixed, all broken down", sessions(mixed))
+
+		// Without the part for an hour, one call that is not covered is too many.
+		require.NoError(t, db.Unscoped().Where("request_id = ?", "off").Delete(&models.LLMChatRecord{}).Error)
+
+		// As a version before schema 98 writes rollups: first one session, and this
+		// version adds its day up.
+		null := func(table string) *gorm.DB {
+			return db.Table(table).Where("cache_write_tokens > 0").Session(&gorm.Session{})
+		}
+		require.NoError(t, null("ledger_session_days").Where("session_id = ?", "short").Update("cache_write_1h_tokens", nil).Error)
+		require.NoError(t, writeDay(db, 1, 2, today(), h.at))
+		var unknown int64
+		require.NoError(t, null("ledger_daily_rollups").Where("cache_write_1h_tokens IS NULL").Count(&unknown).Error)
+		assert.Positive(t, unknown, "the sum with an old row is not known, and not less")
+		same("period, one session is old", theDay())
+		require.NoError(t, null("ledger_daily_rollups").Update("cache_write_1h_tokens", nil).Error)
+		for _, name := range []string{"short", "long", "mixed"} {
+			rollup, _ := h.stored(name)
+			for i := range rollup.Usage {
+				rollup.Usage[i].CacheWrite1hTokens = nil
+			}
+			require.NoError(t, db.Model(&rollup).Select("Usage").Updates(&rollup).Error)
+		}
+		same("5 minutes, old", sessions(short))
+		same("an hour, old", sessions(long))
+		same("mixed, old", sessions(mixed))
+		same("several, old", sessions(short, long, mixed))
+		same("period, old", theDay())
+
+		// Then a call that is in no rollup: only what holds for every call is known.
 		change := func(session string, columns models.LLMChatRecord) {
 			var r models.LLMChatRecord
 			require.NoError(t, db.Where("session_id = ?", session).First(&r).Error)

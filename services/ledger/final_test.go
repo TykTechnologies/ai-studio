@@ -83,7 +83,11 @@ func TestFinal_Postgres(t *testing.T) {
 				assert.Equal(t, want.session.LedgerTotals, s.LedgerTotals)
 				calls, sum := covered(h.days())
 				assert.Equal(t, int64(3), calls)
-				assert.Equal(t, s.LedgerAmounts, sum)
+				require.NotNil(t, sum.CacheWrite1hTokens)
+				assert.Zero(t, *sum.CacheWrite1hTokens)
+				own := s.LedgerAmounts
+				own.CacheWrite1hTokens = sum.CacheWrite1hTokens // the session has it in its usage
+				assert.Equal(t, own, sum)
 
 				h.put(only(g.rows, 4, 6))
 				h.work()
