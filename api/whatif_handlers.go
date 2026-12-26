@@ -118,8 +118,8 @@ type WhatIfPrice struct {
 	Vendor         string  `json:"vendor"`
 	CPT            float64 `json:"cpt"`               // for each output token
 	CPIT           float64 `json:"cpit"`              // for each input token
-	CacheWritePT   float64 `json:"cache_write_pt"`    // for each token kept for 5 minutes
-	CacheWrite1hPT float64 `json:"cache_write_1h_pt"` // for each token kept for an hour
+	CacheWritePT   float64 `json:"cache_write_pt"`    // for each token kept for 5 minutes (OpenAI: 30 minutes)
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt"` // for each token kept for an hour (OpenAI: 12 hours)
 	CacheReadPT    float64 `json:"cache_read_pt"`     // for each token
 	Currency       string  `json:"currency"`
 }

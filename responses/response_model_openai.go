@@ -146,6 +146,17 @@ type ChatMessage struct { //nolint:musttag
 type PromptTokensDetails struct {
 	CachedTokens     int `json:"cached_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
+	// CacheWriteTokensDetails splits cache_write_tokens by lifetime (OpenAI's
+	// Responses API).
+	CacheWriteTokensDetails CacheWriteTokensDetails `json:"cache_write_tokens_details,omitzero"`
+}
+
+// CacheWriteTokensDetails is how many tokens OpenAI wrote to the prompt cache
+// for 12 hours; the rest of cache_write_tokens are 30 minute writes. The 12
+// hour writes are recorded and priced as the long cache writes
+// (models.ICacheTTLResponse).
+type CacheWriteTokensDetails struct {
+	TTL12hTokens int `json:"ttl_12h_tokens"`
 }
 
 // CompletionTokensDetails breaks a chat completion's completion_tokens down.
@@ -197,6 +208,11 @@ func (o *OpenAIResponse) GetModel() string {
 
 func (o *OpenAIResponse) GetCacheWritePromptTokens() int {
 	return o.Usage.PromptTokensDetails.CacheWriteTokens
+}
+
+// GetCacheWrite1hPromptTokens is the 12 hour part (CacheWriteTokensDetails).
+func (o *OpenAIResponse) GetCacheWrite1hPromptTokens() int {
+	return o.Usage.PromptTokensDetails.CacheWriteTokensDetails.TTL12hTokens
 }
 
 func (o *OpenAIResponse) GetCacheReadPromptTokens() int {
@@ -277,6 +293,14 @@ func (o *OpenAIStreamingResponse) GetCacheWritePromptTokens() int {
 		return 0
 	}
 	return o.Usage.PromptTokensDetails.CacheWriteTokens
+}
+
+// GetCacheWrite1hPromptTokens is the 12 hour part (CacheWriteTokensDetails).
+func (o *OpenAIStreamingResponse) GetCacheWrite1hPromptTokens() int {
+	if o.Usage == nil {
+		return 0
+	}
+	return o.Usage.PromptTokensDetails.CacheWriteTokensDetails.TTL12hTokens
 }
 
 func (o *OpenAIStreamingResponse) GetCacheReadPromptTokens() int {

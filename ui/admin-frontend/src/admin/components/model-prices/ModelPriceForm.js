@@ -40,6 +40,7 @@ import {
   getVendorLogo,
   getVendorCodes,
 } from "../../utils/vendorLogos";
+import { longCacheWriteLabel, longCacheWriteTooltip, longCacheWriteUnset } from "../../utils/longCacheWrites";
 import {
   ManagedEditBanner,
   ManagedReadOnlyNotice,
@@ -375,7 +376,7 @@ const ModelPriceForm = () => {
             <Grid item xs={12}>
               <TooltipTextField
                 fullWidth
-                label="Cost per Million Cache Write Tokens, 1 Hour"
+                label={longCacheWriteLabel(price.vendor)}
                 name="cache_write_1h_pt_million"
                 type="number"
                 inputProps={{ step: 0.01, min: 0, inputMode: "decimal" }}
@@ -386,7 +387,8 @@ const ModelPriceForm = () => {
                     value: e.target.value.replace(',', '.')
                   }
                 })}
-                tooltip="The cost per million tokens written to the cache with the 1 hour TTL (Anthropic and Bedrock bill these at 2x the input price). Leave at 0 to bill them at the cache write price."
+                helperText={Number(displayPrice.cache_write_1h_pt_million) ? "" : longCacheWriteUnset(price.vendor)}
+                tooltip={longCacheWriteTooltip(price.vendor)}
               />
             </Grid>
             <Grid item xs={12}>

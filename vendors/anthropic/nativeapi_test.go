@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 )
 
@@ -179,6 +180,23 @@ func TestSplitBatchAcceptsFreeFormCaseVariants(t *testing.T) {
 	require.Len(t, items, 1)
 	_, err = splitCountTokens([]byte(`{"model":"m","messages":[],"tools":[{"name":"t","input_schema":{"properties":{"id":{},"ID":{}}}}]}`))
 	require.NoError(t, err)
+}
+
+// A batch result's 1 hour cache writes are the long part of its cache writes,
+// as in an answer outside a batch.
+func TestViewResultLine_CacheWrites1h(t *testing.T) {
+	for creation, want := range map[string]int{
+		`,"cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":700}`: 700,
+		`,"cache_creation":null`:   0,
+		`,"cache_creation":"none"`: 0,
+		``:                         0,
+	} {
+		v, err := viewResultLine([]byte(`{"custom_id":"a","result":{"type":"succeeded","message":{"model":"m",` +
+			`"usage":{"input_tokens":9,"output_tokens":6,"cache_creation_input_tokens":900` + creation + `}}}}`))
+		require.NoError(t, err)
+		assert.Equal(t, 900, v.Usage.GetCacheWritePromptTokens())
+		assert.Equal(t, want, models.CacheWrite1hPromptTokens(v.Usage), creation)
+	}
 }
 
 // A batch result's thinking tokens are its reasoning tokens; nil when the

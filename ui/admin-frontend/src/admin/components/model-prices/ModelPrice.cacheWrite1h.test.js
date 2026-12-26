@@ -20,14 +20,14 @@ jest.mock("react-router-dom", () => ({
   useNavigate: () => mockNavigate,
 }));
 
-const stored = (cacheWrite1h) => ({
+const stored = (cacheWrite1h, vendor = "bedrock") => ({
   data: {
     data: {
       type: "model-prices",
       id: "7",
       attributes: {
         model_name: "anthropic.claude-sonnet-4-5",
-        vendor: "bedrock",
+        vendor,
         cpt: 0.000015,
         cpit: 0.000003,
         cache_write_pt: 0.00000375,
@@ -99,6 +99,26 @@ describe("Model price 1 hour cache write price (TAS-47)", () => {
   it("says an unset 1 hour price bills at the cache write price", async () => {
     apiClient.get.mockResolvedValue(stored(0));
     renderAt("/admin/model-prices/7", <ModelPriceDetail />);
-    expect(await screen.findByText("Not set (billed at the cache write price)")).toBeInTheDocument();
+    expect(await screen.findByText(/^Not set: 1-hour cache writes are billed at the cache write price, so their recorded cost is too low/)).toBeInTheDocument();
+  });
+
+  it("names OpenAI's price after its 12 hour cache writes", async () => {
+    apiClient.get.mockResolvedValue(stored(0, "openai"));
+    const { unmount } = renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
+    const field = await screen.findByLabelText(/Cost per Million Cache Write Tokens, 12 Hours/);
+    const unset = /^Not set: 12-hour cache writes are billed at the cache write price, so their recorded cost is too low/;
+    expect(screen.getByText(unset)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "0.5" } });
+    expect(screen.queryByText(unset)).not.toBeInTheDocument();
+    unmount();
+
+    const view = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    expect(await screen.findByText("Cost per Million Cache Write Tokens, 12 Hours:")).toBeInTheDocument();
+    expect(screen.getByText(unset)).toBeInTheDocument();
+    view.unmount();
+
+    apiClient.get.mockResolvedValue(stored(0, "ollama"));
+    renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    expect(await screen.findByText("Not set")).toBeInTheDocument();
   });
 });

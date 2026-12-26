@@ -333,6 +333,7 @@ func viewBatchLine(line []byte) (nativeapi.ResultView, error) {
 		OutputTokens:             out,
 		CacheCreationInputTokens: cache.CacheWriteTokens,
 		CacheReadInputTokens:     cache.CachedTokens,
+		CacheWrite1hInputTokens:  cache.CacheWriteTokensDetails.TTL12hTokens,
 		ReasoningTokens:          reasoning,
 		Tier:                     "batch",
 		Multiplier:               BatchPriceMultiplier,

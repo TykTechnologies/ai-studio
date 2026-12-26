@@ -271,6 +271,7 @@ func responseObjectUsage(obj []byte) (nativeapi.Usage, bool, error) {
 		OutputTokens:             r.Usage.OutputTokens,
 		CacheCreationInputTokens: r.Usage.InputTokensDetails.CacheWriteTokens,
 		CacheReadInputTokens:     r.Usage.InputTokensDetails.CachedTokens,
+		CacheWrite1hInputTokens:  r.Usage.InputTokensDetails.CacheWriteTokensDetails.TTL12hTokens,
 		ReasoningTokens:          r.Usage.OutputTokensDetails.ReasoningTokens,
 		Tier:                     normalizeServiceTier(r.ServiceTier),
 		Billed:                   true,
@@ -285,6 +286,7 @@ type ResponsesUsage struct {
 	InputTokens, OutputTokens int
 	CachedTokens              int
 	CacheWriteTokens          int
+	CacheWrite12hTokens       int  // part of CacheWriteTokens, kept for 12 hours
 	ReasoningTokens           *int // part of OutputTokens; nil when not reported
 	ToolCalls                 int
 	// Tier is the service tier the response reports, normalised
@@ -292,7 +294,10 @@ type ResponsesUsage struct {
 	Tier string
 }
 
-var _ models.IPriceAdjustedResponse = (*ResponsesUsage)(nil)
+var (
+	_ models.IPriceAdjustedResponse = (*ResponsesUsage)(nil)
+	_ models.ICacheTTLResponse      = (*ResponsesUsage)(nil)
+)
 
 // ServiceTier and PriceMultiplier: a tiered response is billed at list price
 // unless the LLM overrides the tier (LLM.PriceMultipliers), as a background
@@ -308,6 +313,10 @@ func (u *ResponsesUsage) GetModel() string               { return u.Model }
 func (u *ResponsesUsage) GetCacheWritePromptTokens() int { return u.CacheWriteTokens }
 func (u *ResponsesUsage) GetCacheReadPromptTokens() int  { return u.CachedTokens }
 func (u *ResponsesUsage) GetReasoningTokens() *int       { return u.ReasoningTokens }
+
+// GetCacheWrite1hPromptTokens is the 12 hour part of the cache writes
+// (responses.CacheWriteTokensDetails).
+func (u *ResponsesUsage) GetCacheWrite1hPromptTokens() int { return u.CacheWrite12hTokens }
 
 // responsesPathKind tells the Responses API paths the synchronous chain
 // forwards apart: "create" (POST /v1/responses), "compact", "input_tokens",
@@ -334,13 +343,14 @@ func usageOf(r responseObject) *ResponsesUsage {
 		return nil
 	}
 	u := &ResponsesUsage{
-		Model:            r.Model,
-		InputTokens:      r.Usage.InputTokens,
-		OutputTokens:     r.Usage.OutputTokens,
-		CachedTokens:     r.Usage.InputTokensDetails.CachedTokens,
-		CacheWriteTokens: r.Usage.InputTokensDetails.CacheWriteTokens,
-		ReasoningTokens:  r.Usage.OutputTokensDetails.ReasoningTokens,
-		Tier:             normalizeServiceTier(r.ServiceTier),
+		Model:               r.Model,
+		InputTokens:         r.Usage.InputTokens,
+		OutputTokens:        r.Usage.OutputTokens,
+		CachedTokens:        r.Usage.InputTokensDetails.CachedTokens,
+		CacheWriteTokens:    r.Usage.InputTokensDetails.CacheWriteTokens,
+		CacheWrite12hTokens: r.Usage.InputTokensDetails.CacheWriteTokensDetails.TTL12hTokens,
+		ReasoningTokens:     r.Usage.OutputTokensDetails.ReasoningTokens,
+		Tier:                normalizeServiceTier(r.ServiceTier),
 	}
 	for _, o := range r.Output {
 		if strings.HasSuffix(o.Type, "_call") {
