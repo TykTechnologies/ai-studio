@@ -695,3 +695,52 @@ func TestClaudeCodeConcurrentRevocations_Postgres(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in that ends several marked ones locks all their refresh tokens in the
+// order of their ids, as RevokeUser does, not one sign-in after the other: two
+// that meet would deadlock.
+func TestClaudeCodeSignInLocksMarkedTogether_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	s := newSignIns(t, db)
+	user := s.user(t, "order@example.com")
+	older, newer := s.signIn(t, user, models.AgentTypeClaudeCode), s.signIn(t, user, models.AgentTypeClaudeCode)
+	s.mark(t, older)
+	s.mark(t, newer)
+	// By family, the newer one comes first.
+	for issued, family := range map[*services.IssuedTokens]string{older: "b", newer: "a"} {
+		old := s.row(t, issued.RefreshToken).FamilyID
+		for _, table := range []any{&models.RefreshToken{}, &models.AccessToken{}} {
+			require.NoError(t, db.Model(table).Where("family_id = ?", old).Update("family_id", family).Error)
+		}
+	}
+	code, row := s.code(t, user, models.SignInClientID(models.AgentTypeClaudeCode), nil)
+
+	lock := func(tx *gorm.DB, family, how string) error {
+		var ids []uint
+		return tx.Raw("SELECT id FROM refresh_tokens WHERE family_id = ? ORDER BY id FOR UPDATE "+how, family).Scan(&ids).Error
+	}
+	holder := db.Begin()
+	require.NoError(t, holder.Error)
+	defer holder.Rollback()
+	var pid int
+	require.NoError(t, holder.Raw("SELECT pg_backend_pid()").Scan(&pid).Error)
+	require.NoError(t, lock(holder, "b", ""))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.tokens.RedeemAuthCode(code, row)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", pid).Scan(&waiting).Error
+		return err == nil && waiting == 1
+	}, 30*time.Second, 20*time.Millisecond, "the sign-in waits for the older one's tokens")
+
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return lock(tx, "a", "NOWAIT") }),
+		"it holds the newer one's while it waits for the older one's")
+	require.NoError(t, holder.Rollback().Error)
+	require.NoError(t, <-done)
+	require.False(t, s.alive(t, older))
+	require.False(t, s.alive(t, newer))
+}
