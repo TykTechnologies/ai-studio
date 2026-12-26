@@ -133,9 +133,15 @@ You can also filter by `app_id`, `user_id` (`0` for an unknown user), `project_i
 
 ## Proxy logs
 
-The proxy logs on an App's or a model provider's page show the agent type, its version and source, and the session under the time of each call. You can filter by agent type, agent type source and session ID. In the API, the filters are `agent_type_id`, `agent_type_source` and `session_id`.
+The proxy logs on an App's or a model provider's page show the agent type, its version and source, and the session under the time of each call. They also show the [managed policy](./coding-agent-policies.md) the client was set up with: its ID, its version and whether that was verified. Hover over the policy to see its checksum.
 
-**The log export ignores these three filters.** It exports the calls of every agent and session that match the rest of the export.
+A call from a version you don't accept is marked **Version too old** or **Version blocked** ([Version rules](#version-rules)).
+
+You can filter by agent type, agent type source and session ID. **Only agent versions too old or blocked** keeps the marked calls, also those without a session. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id` and `agent_version_flagged=true`.
+
+**Only a call that was answered has the mark and the checksum.** A call that was refused before it reached the model provider, or that failed there, has neither, and the filter doesn't find it.
+
+**The log export ignores these filters.** It exports the calls of every agent and session that match the rest of the export.
 
 ## Agent types
 
@@ -168,7 +174,7 @@ If several match, the whole name wins, then the longest beginning.
 
 ### Version rules
 
-Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session (`agent_version_flag` in the API: `below_min` or `blocked`).
+Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session and in the [proxy logs](#proxy-logs) (`agent_version_flag` in the API: `below_min` or `blocked`).
 
 - A new rule takes up to a minute to apply. Earlier calls are not flagged.
 - A pre-release suffix is ignored for the minimum: `2.1.0-beta` counts as `2.1.0`.

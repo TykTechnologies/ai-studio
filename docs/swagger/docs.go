@@ -3482,6 +3482,12 @@ const docTemplate = `{
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter",
+                        "name": "agent_version_flagged",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3581,6 +3587,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter",
+                        "name": "agent_version_flagged",
                         "in": "query"
                     }
                 ],
@@ -56751,6 +56763,17 @@ const docTemplate = `{
                 "AgentTypeStatusDiscovered"
             ]
         },
+        "models.AgentVersionFlag": {
+            "type": "string",
+            "enum": [
+                "below_min",
+                "blocked"
+            ],
+            "x-enum-varnames": [
+                "AgentVersionBelowMin",
+                "AgentVersionBlocked"
+            ]
+        },
         "models.AppBudgetUsageResponse": {
             "type": "object",
             "properties": {
@@ -57170,6 +57193,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "identity_contract_version": {
+                    "type": "string"
+                },
+                "managed_policy_checksum": {
+                    "description": "ManagedPolicyChecksum is set on proxy logs only, from the chat record.",
                     "type": "string"
                 },
                 "managed_policy_id": {
@@ -58137,6 +58164,14 @@ const docTemplate = `{
             "properties": {
                 "acting_agent": {
                     "type": "string"
+                },
+                "agent_version_flag": {
+                    "description": "AgentVersionFlag marks a call from an agent version the catalog does\nnot accept, from the attempt's chat record: below_min or blocked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentVersionFlag"
+                        }
+                    ]
                 },
                 "app_id": {
                     "type": "integer"
