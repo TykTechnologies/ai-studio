@@ -38,22 +38,26 @@ func TestMaxTokensAnswer_SaysLength(t *testing.T) {
 		})
 	}
 
-	t.Run("anthropic refusal", func(t *testing.T) { // not cut short, but no normal end either
-		t.Parallel()
-		assertFinishReason(t, vendors[1], anthropic("refusal"), "", "content_filter")
-	})
-
-	// So does one that filled the model's context window.
-	const window = "model_context_window_exceeded"
-	for _, v := range vendors {
-		end, ok := map[string]string{"anthropic": anthropic(window), "bedrock": bedrockStreamEnd(t, window)}[v.name]
-		if !ok {
-			continue
+	// So does one that filled the model's context window. A refusal is not cut
+	// short, but no normal end either.
+	for _, tc := range []struct{ vendor, sent, want string }{
+		{"anthropic", "model_context_window_exceeded", "length"},
+		{"bedrock", "model_context_window_exceeded", "length"},
+		{"anthropic", "refusal", "content_filter"},
+	} {
+		for _, v := range vendors {
+			if v.name != tc.vendor {
+				continue
+			}
+			end := anthropic(tc.sent)
+			if v.vendor == models.BEDROCK {
+				end = bedrockStreamEnd(t, tc.sent)
+			}
+			t.Run(tc.vendor+" "+tc.sent, func(t *testing.T) {
+				t.Parallel()
+				assertFinishReason(t, v, end, bedrockAnswer(tc.sent), tc.want)
+			})
 		}
-		t.Run(v.name+" context window", func(t *testing.T) {
-			t.Parallel()
-			assertFinishReason(t, v, end, bedrockAnswer(window), "length")
-		})
 	}
 }
 

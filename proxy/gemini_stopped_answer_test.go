@@ -34,13 +34,15 @@ func TestGeminiStoppedAnswer_FinishReason(t *testing.T) {
 		models.GOOGLEAI: {
 			"length": {"MAX_TOKENS": "2", "MAX_TOKENS name": `"MAX_TOKENS"`},
 			"content_filter": {"SAFETY": "3", "BLOCKLIST": "7", "PROHIBITED_CONTENT": "8", "SPII": "9", "IMAGE_SAFETY": "11", "IMAGE_PROHIBITED_CONTENT": "14",
+				"LANGUAGE": "6", "IMAGE_RECITATION": "17",
 				"SAFETY name": `"SAFETY"`, "SPII name": `"SPII"`},
-			"stop": {"STOP": "1", "OTHER": "5", "LANGUAGE": "6", "added later": "99", "added later, name": `"ADDED_LATER"`},
+			"stop": {"STOP": "1", "OTHER": "5", "added later": "99", "added later, name": `"ADDED_LATER"`},
 		},
 		models.VERTEX: {
-			"length":         {"MAX_TOKENS": "2"},
-			"content_filter": {"SAFETY": "3", "BLOCKLIST": "6", "PROHIBITED_CONTENT": "7", "SPII": "8", "MODEL_ARMOR": "10", "BLOCKLIST name": `"BLOCKLIST"`},
-			"stop":           {"STOP": "1", "OTHER": "5", "MALFORMED_FUNCTION_CALL": "9", "added later": "99"},
+			"length": {"MAX_TOKENS": "2"},
+			"content_filter": {"SAFETY": "3", "BLOCKLIST": "6", "PROHIBITED_CONTENT": "7", "SPII": "8", "MODEL_ARMOR": "10", "BLOCKLIST name": `"BLOCKLIST"`,
+				"IMAGE_SAFETY name": `"IMAGE_SAFETY"`, "IMAGE_PROHIBITED_CONTENT name": `"IMAGE_PROHIBITED_CONTENT"`, "IMAGE_RECITATION name": `"IMAGE_RECITATION"`},
+			"stop": {"STOP": "1", "OTHER": "5", "MALFORMED_FUNCTION_CALL": "9", "added later": "99"},
 		},
 	} {
 		for want, sent := range byReason {
@@ -82,6 +84,34 @@ func TestGeminiStoppedAnswer_FinishReason(t *testing.T) {
 	}
 }
 
+// An answer stopped for recitation is an error, streamed and buffered.
+func TestGeminiStoppedAnswer_RecitationIsAnError(t *testing.T) {
+	t.Parallel()
+	const model = "gemini-2.5-flash"
+	for _, vendor := range []models.Vendor{models.GOOGLEAI, models.VERTEX} {
+		for _, finish := range []string{"4", `"RECITATION"`} {
+			t.Run(string(vendor)+"/"+finish, func(t *testing.T) {
+				t.Parallel()
+				h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]},"finishReason":`+finish+`}]}]`)
+				}, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+					primary.Vendor, primary.DefaultModel = vendor, model
+					primary.Failover = models.LLMFailover{}
+					if vendor == models.VERTEX {
+						primary.APIKey = vertexTestToken
+						primary.APIEndpoint += vertexEndpointSuffix
+					}
+				})
+				for _, stream := range []string{"", `"stream":true,`} {
+					resp, body := h.post("/ai/primary/v1/chat/completions", `{"model":"`+model+`",`+stream+`"messages":[{"role":"user","content":"hi"}]}`)
+					assertNotComplete(t, resp.StatusCode, string(body))
+				}
+			})
+		}
+	}
+}
+
 // The safety stops are the reasons expected here, by name and by number, and
 // every number is the one in the vendor's SDK, where the SDK has the reason.
 func TestGeminiSafetyStops_MatchTheSDKs(t *testing.T) {
@@ -93,10 +123,11 @@ func TestGeminiSafetyStops_MatchTheSDKs(t *testing.T) {
 		models.GOOGLEAI: {generativelanguagepb.Candidate_FinishReason_value, map[string]bool{
 			"SAFETY": true, "3": true, "BLOCKLIST": true, "7": true, "PROHIBITED_CONTENT": true, "8": true, "SPII": true, "9": true,
 			"IMAGE_SAFETY": true, "11": true, "IMAGE_PROHIBITED_CONTENT": true, "14": true,
+			"LANGUAGE": true, "6": true, "IMAGE_RECITATION": true, "17": true,
 		}},
 		models.VERTEX: {aiplatformpb.Candidate_FinishReason_value, map[string]bool{
 			"SAFETY": true, "3": true, "BLOCKLIST": true, "6": true, "PROHIBITED_CONTENT": true, "7": true, "SPII": true, "8": true,
-			"MODEL_ARMOR": true, "10": true,
+			"MODEL_ARMOR": true, "10": true, "IMAGE_SAFETY": true, "IMAGE_PROHIBITED_CONTENT": true, "IMAGE_RECITATION": true,
 		}},
 	} {
 		stops := geminiSafetyStops(vendor)
