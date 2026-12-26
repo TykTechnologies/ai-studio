@@ -33,7 +33,7 @@ type UnexpectedAgentType struct {
 	LastCall time.Time
 
 	recordedAs string // the agent type on the latest call's record
-	window     Range
+	start, end time.Time
 }
 
 // LastApp is the id of the latest call's App. It is read on its own: grouping
@@ -41,7 +41,7 @@ type UnexpectedAgentType struct {
 // one agent type.
 func (u *UnexpectedAgentType) LastApp(db *gorm.DB) (uint, error) {
 	var ids []uint
-	err := unexpectedCalls(db, u.window).Where("project_id = ? AND agent_type_id = ?", u.ProjectID, u.recordedAs).
+	err := unexpectedCalls(db, u.start, u.end).Where("project_id = ? AND agent_type_id = ?", u.ProjectID, u.recordedAs).
 		Order("time_stamp DESC").Limit(1).Pluck("app_id", &ids).Error
 	if err != nil || len(ids) == 0 {
 		return 0, err
@@ -56,11 +56,11 @@ func (u *UnexpectedAgentType) Verified() bool {
 }
 
 // UnexpectedAgentTypes lists the unexpected agent types of the calls recorded
-// in [r.Start, r.End), without those the project has come to expect since. Of
-// each project at most maxUnexpectedAgentTypes per UTC day of LastCall are
+// in [start, end) in all projects, without those the project has come to expect
+// since. Of each project at most maxUnexpectedAgentTypes per UTC day of LastCall are
 // listed, verified ones first, then those seen first. Calls without an agent
 // type are not unexpected but unknown, and refused calls have no record.
-func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
+func UnexpectedAgentTypes(db *gorm.DB, start, end time.Time) ([]UnexpectedAgentType, error) {
 	var all []models.Project
 	if err := db.Select("id", "name", "expected_agent_types").Where("expected_agent_types IS NOT NULL").
 		Order("id").Find(&all).Error; err != nil {
@@ -76,7 +76,7 @@ func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
 	}
 	// Normally none: then this is the only query on the records.
 	var called []uint
-	if err := unexpectedCalls(db, r).Where("project_id IN ?", ids).Distinct().Pluck("project_id", &called).Error; err != nil {
+	if err := unexpectedCalls(db, start, end).Where("project_id IN ?", ids).Distinct().Pluck("project_id", &called).Error; err != nil {
 		return nil, err
 	}
 	var out []UnexpectedAgentType
@@ -84,7 +84,7 @@ func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
 		if !slices.Contains(called, p.ID) {
 			continue
 		}
-		types, err := unexpectedAgentTypesOf(db, p, r)
+		types, err := unexpectedAgentTypesOf(db, p, start, end)
 		if err != nil {
 			return nil, err
 		}
@@ -93,14 +93,14 @@ func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
 	return out, nil
 }
 
-func unexpectedCalls(db *gorm.DB, r Range) *gorm.DB {
-	return records(db, r).
+func unexpectedCalls(db *gorm.DB, start, end time.Time) *gorm.DB {
+	return records(db, Range{Start: start, End: end}).
 		Where("agent_type_mismatch = ? AND agent_type_id <> ''", models.AgentTypeMismatchUnexpected).
 		Where(models.NotOwnCallSQL(""))
 }
 
-func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, r Range) ([]UnexpectedAgentType, error) {
-	rows, err := unexpectedCalls(db, r).
+func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, start, end time.Time) ([]UnexpectedAgentType, error) {
+	rows, err := unexpectedCalls(db, start, end).
 		Select("agent_type_id, COALESCE(agent_type_source, ''), COUNT(*), MAX(time_stamp)").
 		Where("project_id = ?", p.ID).
 		Group("agent_type_id, COALESCE(agent_type_source, '')").
@@ -114,7 +114,7 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, r Range) ([]Unexpecte
 	var out []UnexpectedAgentType // in the order of the rows
 	index := map[string]int{}     // of an agent type in out
 	for rows.Next() {
-		u := UnexpectedAgentType{ProjectID: p.ID, ProjectName: p.Name, Expected: p.ExpectedAgentTypes, window: r}
+		u := UnexpectedAgentType{ProjectID: p.ID, ProjectName: p.Name, Expected: p.ExpectedAgentTypes, start: start, end: end}
 		var last any
 		if err := rows.Scan(&u.AgentType, &u.Source, &u.Calls, &last); err != nil {
 			return nil, err

@@ -9,27 +9,37 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/notifications"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
-	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-const (
+// Variable for tests.
+var (
 	unexpectedAgentTypesDelay = time.Minute
 	unexpectedAgentTypesEvery = 10 * time.Minute
+)
+
+const (
 	// unexpectedAgentTypesWindow is how far back calls are looked at; an edge
 	// can send its records late.
 	unexpectedAgentTypesWindow = 24 * time.Hour
+	// unexpectedAgentTypeEmails bounds the emails waiting to be sent: a run
+	// can report many projects at once.
+	unexpectedAgentTypeEmails = 4096
 )
 
 // RunUnexpectedAgentTypeAlerts reports unexpected agent types until ctx ends,
-// on the leader replica only (replicas.IsLeader; a notification's id is unique,
-// so a change of leader repeats nothing). It reads the records instead of
+// on the leader replica only (a notification's id is unique, so a change of
+// leader repeats nothing). isLeader asks this Studio's own lease: pkg/replicas
+// answers true once Stop has disconnected the cluster. It reads the records instead of
 // watching the calls: a headless control plane stores its edges' calls too, but
 // has no notifications. notifier is the one with the mail server: the service's
 // own NotificationService sends no email.
-func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context, notifier *NotificationService) {
+func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context, isLeader func() bool, notifier *NotificationService) {
+	emails := notifications.NewEmailQueue(unexpectedAgentTypeEmails, notifications.EmailSendTimeout)
+	defer emails.Stop()
 	timer := time.NewTimer(unexpectedAgentTypesDelay)
 	defer timer.Stop()
 	for {
@@ -38,8 +48,8 @@ func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context, notifier *No
 			return
 		case <-timer.C:
 		}
-		if replicas.IsLeader() {
-			if err := s.NotifyUnexpectedAgentTypes(ctx, notifier, time.Now()); err != nil && ctx.Err() == nil {
+		if isLeader() {
+			if err := s.NotifyUnexpectedAgentTypes(ctx, notifier, emails, time.Now()); err != nil && ctx.Err() == nil {
 				slog.Warn("unexpected agent types could not be reported", "error", err)
 			}
 		}
@@ -50,10 +60,11 @@ func (s *Service) RunUnexpectedAgentTypeAlerts(ctx context.Context, notifier *No
 // NotifyUnexpectedAgentTypes tells the administrators and a project's Leads
 // about each agent type that called the project's LLMs although the project
 // does not expect it (projects.UnexpectedAgentTypes): once per project, agent
-// type and UTC day of its latest call.
-func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, notifier *NotificationService, now time.Time) error {
+// type and UTC day of its latest call. The emails go through the queue, so a
+// mail server that doesn't answer holds up nothing here.
+func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, notifier *NotificationService, emails *notifications.EmailQueue, now time.Time) error {
 	db := s.DB.WithContext(ctx)
-	found, err := projects.UnexpectedAgentTypes(db, projects.Range{Start: now.Add(-unexpectedAgentTypesWindow).UTC(), End: now.UTC()})
+	found, err := projects.UnexpectedAgentTypes(db, now.Add(-unexpectedAgentTypesWindow).UTC(), now.UTC())
 	if err != nil {
 		return err
 	}
@@ -88,7 +99,11 @@ func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, notifier *Noti
 		}
 		title, content, err := s.unexpectedAgentTypeText(ctx, u)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			slog.Warn("unexpected agent type not reported", "project_id", u.ProjectID, "error", err)
+			continue
 		}
 		for _, user := range users {
 			if ctx.Err() != nil {
@@ -98,11 +113,16 @@ func (s *Service) NotifyUnexpectedAgentTypes(ctx context.Context, notifier *Noti
 			if user.IsAdmin {
 				link = fmt.Sprintf("/admin/projects/%d", u.ProjectID)
 			}
-			if _, err := notifier.SendOne(&models.Notification{
+			n := &models.Notification{
 				NotificationID: unexpectedAgentTypeNotificationID(u, user),
 				Type:           "project", Title: title, Content: content, Link: link, UserID: user.ID,
-			}, false); err != nil {
+			}
+			created, err := notifier.SendOne(n, true)
+			if err != nil {
 				slog.Warn("unexpected agent type notification not sent", "project_id", u.ProjectID, "user_id", user.ID, "error", err)
+			}
+			if created {
+				emails.Add(n.NotificationID, n.UserID, func() error { return notifier.EmailOne(n) })
 			}
 		}
 	}
@@ -146,7 +166,11 @@ func (s *Service) unexpectedAgentTypeText(ctx context.Context, u projects.Unexpe
 		trust = "The agent type was detected from the request; it is not verified."
 	}
 	name, agentType := EscapeMarkdown(u.ProjectName), EscapeMarkdown(u.AgentType)
-	content = fmt.Sprintf("Project %s received LLM calls from the agent type %s, which is not one of its expected agent types (%s). %s\n\nLatest call: %s UTC, App %s.\n\nIf this agent type may be used, add it to the project's expected agent types.",
-		name, agentType, EscapeMarkdown(strings.Join(u.Expected, ", ")), trust, u.LastCall.Format("2006-01-02 15:04"), EscapeMarkdown(app.Name))
+	from := ""
+	if app.Name != "" {
+		from = ", App " + EscapeMarkdown(app.Name)
+	}
+	content = fmt.Sprintf("Project %s received LLM calls from the agent type %s, which is not one of its expected agent types (%s). %s\n\nLatest call: %s UTC%s.\n\nIf this agent type may be used, add it to the project's expected agent types.",
+		name, agentType, EscapeMarkdown(strings.Join(u.Expected, ", ")), trust, u.LastCall.Format("2006-01-02 15:04"), from)
 	return fmt.Sprintf("Unexpected agent type in project %s: %s", name, agentType), content, nil
 }

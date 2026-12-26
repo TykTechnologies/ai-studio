@@ -860,7 +860,7 @@ func New(opts Options) (_ *Studio, err error) {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
-		safe.Loop("unexpected agent type alerts", backgroundCtx.Done(), func() { service.RunUnexpectedAgentTypeAlerts(backgroundCtx, notificationService) })
+		safe.Loop("unexpected agent type alerts", backgroundCtx.Done(), func() { service.RunUnexpectedAgentTypeAlerts(backgroundCtx, s.leadership.IsLeader, notificationService) })
 	}()
 
 	// Replace the log export service NewServiceWithOCI built without SMTP,

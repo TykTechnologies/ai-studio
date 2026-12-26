@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/notifications"
+	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -36,6 +39,9 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		}
 		admin, lead := user("admin", true, true, false), user("lead", false, false, false)
 		quiet := user("quiet admin", true, false, false)
+		user("silent admin", true, false, false) // and no Lead
+		robot := &models.User{Name: "robot", Email: "robot@example.com", AccountType: models.AccountTypeService}
+		create(robot)
 		coordinator, gone := user("coordinator", false, false, false), user("gone", false, false, true)
 
 		project := func(code string, expected ...string) uint {
@@ -45,7 +51,7 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		}
 		eng, other, open := project("eng", "claude_code"), project("other", "claude_code"), project("open")
 		for u, role := range map[uint]string{admin.ID: models.ProjectRoleLead, lead.ID: models.ProjectRoleLead,
-			coordinator.ID: models.ProjectRoleCoordinator, gone.ID: models.ProjectRoleLead} {
+			coordinator.ID: models.ProjectRoleCoordinator, gone.ID: models.ProjectRoleLead, robot.ID: models.ProjectRoleLead} {
 			create(&models.ProjectRole{ProjectID: eng, UserID: u, Role: role})
 		}
 		// A Lead is told although they switched the administrators' notifications off.
@@ -85,11 +91,14 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		// The service's own notifications have no mail server, as in Studio.
 		s := &Service{DB: db, NotificationService: NewNotificationService(db, "", "", 0, "", "", nil)}
 		notifier := NewNotificationService(db, "from@example.com", "smtp.example.com", 587, "user", "pass", mailed)
+		emails := notifications.NewEmailQueue(notifications.EmailQueueSize, notifications.EmailSendTimeout)
+		defer emails.Stop()
 		run := func(at time.Time) (out []sent, content []string) {
 			t.Helper()
 			var before int64
 			require.NoError(t, db.Model(&models.Notification{}).Count(&before).Error)
-			require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, at))
+			require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, emails, at))
+			emails.Wait()
 			var rows []models.Notification
 			require.NoError(t, db.Order("id").Offset(int(before)).Limit(1000).Find(&rows).Error)
 			for _, n := range rows {
@@ -120,7 +129,10 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		reads, writes := map[string]int{}, 0
 		require.NoError(t, db.Callback().Query().After("gorm:query").Register("count_reads", func(tx *gorm.DB) { reads[tx.Statement.Table]++ }))
 		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("count_writes", func(*gorm.DB) { writes++ }))
-		require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, now.Add(10*time.Minute)))
+		require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, emails, now.Add(10*time.Minute)))
+		emails.Wait()
+		require.NoError(t, db.Callback().Query().Remove("count_reads")) // the emails of later runs read too, on their own goroutine
+		require.NoError(t, db.Callback().Create().Remove("count_writes"))
 		assert.Zero(t, writes)
 		assert.Zero(t, reads["apps"])
 		assert.Equal(t, 1, reads["notifications"])
@@ -170,4 +182,80 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		assert.Contains(t, got[2].title, "cursor")
 		assert.Contains(t, content[2], "App Bot.")
 	})
+}
+
+// The worker with a mail server that accepts connections and never greets: the
+// mail library has no time limit for that. And with a lease that is not held.
+func TestRunUnexpectedAgentTypeAlerts(t *testing.T) {
+	delay, every := unexpectedAgentTypesDelay, unexpectedAgentTypesEvery
+	unexpectedAgentTypesDelay, unexpectedAgentTypesEvery = time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { unexpectedAgentTypesDelay, unexpectedAgentTypesEvery = delay, every })
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	accepted := make(chan net.Conn, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.Create(&models.User{Name: "admin", Email: "admin@example.com", IsAdmin: true, NotificationsEnabled: true}).Error)
+	p := &models.Project{Name: "eng", BudgetCode: "eng", ExpectedAgentTypes: []string{"claude_code"}}
+	require.NoError(t, db.Create(p).Error)
+	call := func(agentType string) {
+		t.Helper()
+		require.NoError(t, db.Create(&models.LLMChatRecord{ProjectID: &p.ID, TimeStamp: time.Now().UTC(), InteractionType: models.ProxyInteraction,
+			AnalyticsIdentity: models.AnalyticsIdentity{AgentTypeID: agentType, AgentTypeSource: "detected"},
+			AgentCall:         models.AgentCall{AgentTypeMismatch: models.AgentTypeMismatchUnexpected}}).Error)
+	}
+	count := func() (n int64) {
+		require.NoError(t, db.Model(&models.Notification{}).Count(&n).Error)
+		return n
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	notifier := NewNotificationService(db, "from@example.com", "127.0.0.1", port, "user", "pass", mail.NewDialer("127.0.0.1", port, "user", "pass"))
+	s := &Service{DB: db}
+	start := func(leads bool) (stop func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.RunUnexpectedAgentTypeAlerts(ctx, func() bool { return leads }, notifier)
+		}()
+		return func() {
+			t.Helper()
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the worker does not stop")
+			}
+		}
+	}
+
+	call("codex")
+	require.True(t, replicas.IsLeader(), "no backend is connected, as while Studio stops")
+	stop := start(false)
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	assert.Zero(t, count())
+
+	stop = start(true)
+	select {
+	case c := <-accepted:
+		defer c.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("no email was tried")
+	}
+	call("cursor") // while the first email hangs
+	assert.Eventually(t, func() bool { return count() == 2 }, 5*time.Second, 20*time.Millisecond)
+	stop()
+	assert.Empty(t, accepted, "the first email still hangs")
 }

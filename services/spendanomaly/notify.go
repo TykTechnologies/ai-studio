@@ -7,16 +7,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"text/template"
 	"time"
 
-	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/notifications"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/detect"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/rs/zerolog"
 )
 
 const (
@@ -29,14 +27,6 @@ const (
 	overflowType = "spend_anomaly_overflow"
 	// notificationTemplate is the body template in templates/.
 	notificationTemplate = "spend_anomaly.tmpl"
-	// emailQueueSize bounds the emails waiting for the email worker; past
-	// it an email is dropped and logged.
-	emailQueueSize = 256
-	// emailSendTimeout is how long the worker waits for one email. The
-	// mail library's own 10 s timeout does not cover the server's greeting,
-	// so a server that accepts the connection and never greets would hold
-	// the send forever; the worker gives up on it and goes on.
-	emailSendTimeout = time.Minute
 )
 
 // Notifier records one notification for one user (services.
@@ -62,12 +52,8 @@ type Notifier interface {
 // notification ("N more", EC-26).
 //
 // The in-app record is written on the publisher's path; the email is sent
-// by a worker of its own from a bounded queue, so an SMTP server that is
-// slow or never answers delays only the emails, never the events. When the
-// queue is full the email is dropped and logged, as a failed send is. The
-// worker waits emailSendTimeout for a send; past it the send is abandoned
-// and logged, and while it is still running the emails taken from the
-// queue are dropped, so at most one send is ever left behind.
+// by an EmailQueue, so an SMTP server that is slow or never answers delays
+// only the emails, never the events.
 type Notifications struct {
 	db       *gorm.DB
 	notifier Notifier
@@ -75,14 +61,8 @@ type Notifications struct {
 	email bool
 	tmpl  *template.Template
 	now   Clock
-	// mail holds the emails for the worker (nil without SMTP); done stops
-	// the worker.
-	mail     chan *models.Notification
-	done     chan struct{}
-	stopOnce sync.Once
-	// queued counts the queued emails not sent yet (tests wait on it).
-	queued      sync.WaitGroup
-	sendTimeout time.Duration
+	// mail sends the emails (nil without SMTP).
+	mail *notifications.EmailQueue
 }
 
 var _ Subscriber = (*Notifications)(nil)
@@ -91,7 +71,7 @@ var _ Subscriber = (*Notifications)(nil)
 // SMTP is configured. It fails when the body template does not parse (a
 // deployment can replace templates/spend_anomaly.tmpl).
 func NewNotifications(db *gorm.DB, notifier Notifier, email bool) (*Notifications, error) {
-	return newNotifications(db, notifier, email, emailQueueSize, emailSendTimeout)
+	return newNotifications(db, notifier, email, notifications.EmailQueueSize, notifications.EmailSendTimeout)
 }
 
 func newNotifications(db *gorm.DB, notifier Notifier, email bool, queue int, sendTimeout time.Duration) (*Notifications, error) {
@@ -103,64 +83,17 @@ func newNotifications(db *gorm.DB, notifier Notifier, email bool, queue int, sen
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", notificationTemplate, err)
 	}
-	n := &Notifications{db: db, notifier: notifier, email: email, tmpl: tmpl, now: time.Now, done: make(chan struct{}), sendTimeout: sendTimeout}
+	n := &Notifications{db: db, notifier: notifier, email: email, tmpl: tmpl, now: time.Now}
 	if email {
-		n.mail = make(chan *models.Notification, queue)
-		go n.sendEmails()
+		n.mail = notifications.NewEmailQueue(queue, sendTimeout)
 	}
 	return n, nil
 }
 
-// Stop stops the email worker; emails still queued are not sent. A send in
-// progress, or abandoned, finishes on its own when the SMTP exchange ends.
+// Stop stops the email worker; emails still queued are not sent.
 func (n *Notifications) Stop() {
-	n.stopOnce.Do(func() { close(n.done) })
-}
-
-func (n *Notifications) sendEmails() {
-	// abandoned is closed when the send given up on ends (nil: none).
-	var abandoned chan struct{}
-	for {
-		select {
-		case <-n.done:
-			return
-		case m := <-n.mail:
-			n.emailOne(m, &abandoned)
-			n.queued.Done()
-		}
-	}
-}
-
-// emailOne sends m and waits sendTimeout for it, unless an abandoned send
-// is still running: then m is dropped.
-func (n *Notifications) emailOne(m *models.Notification, abandoned *chan struct{}) {
-	warn := func() *zerolog.Event {
-		return logger.Log.Warn().Str("notification_id", m.NotificationID).Uint("user_id", m.UserID)
-	}
-	if *abandoned != nil {
-		select {
-		case <-*abandoned:
-			*abandoned = nil
-		default:
-			warn().Msg("Spend anomaly email dropped: an earlier send to the SMTP server has not finished")
-			return
-		}
-	}
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		if err := n.notifier.EmailOne(m); err != nil {
-			logger.Log.Warn().Err(err).Str("notification_id", m.NotificationID).Msg("Spend anomaly email not sent")
-		}
-	}()
-	timer := time.NewTimer(n.sendTimeout)
-	defer timer.Stop()
-	select {
-	case <-finished:
-	case <-timer.C:
-		*abandoned = finished
-		warn().Dur("timeout", n.sendTimeout).Msg("Spend anomaly email abandoned: the SMTP server did not answer in time")
-	case <-n.done:
+	if n.mail != nil {
+		n.mail.Stop()
 	}
 }
 
@@ -171,14 +104,7 @@ func (n *Notifications) send(m *models.Notification) error {
 	if err != nil || !created || n.mail == nil {
 		return err
 	}
-	n.queued.Add(1)
-	select {
-	case n.mail <- m:
-	default:
-		n.queued.Done()
-		logger.Log.Warn().Str("notification_id", m.NotificationID).Uint("user_id", m.UserID).
-			Msg("Spend anomaly email dropped: the email queue is full (is the SMTP server answering?)")
-	}
+	n.mail.Add(m.NotificationID, m.UserID, func() error { return n.notifier.EmailOne(m) })
 	return nil
 }
 
