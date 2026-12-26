@@ -87,12 +87,16 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
 
+### Sign-in in the Community Edition
+
+The Community Edition has no sign-in for coding agents, so `credential` can only have the mode `static`, or be left out. With another mode, Claude Code and Codex get no settings. The preview says so, and AI Studio asks you to confirm before you publish, roll back or assign.
+
 ## Publish and assign a policy
 
 Open **Coding agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
-2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version.
+2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address and the key where the policy says nothing about them.
 3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
 4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
 
