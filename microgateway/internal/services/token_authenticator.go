@@ -188,7 +188,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		if len(setting.IssuerIDs) > 0 {
 			return nil, refuseWorkload(tokenauth.ReasonUnknownIssuer, "the endpoint accepts only the issuers it names, so no JWT-SVID")
 		}
-		return a.authenticateWorkload(res)
+		return a.authenticateWorkload(ctx, res)
 	}
 	client, err := a.tokenClient(res)
 	if err != nil {

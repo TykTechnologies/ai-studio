@@ -144,12 +144,7 @@ func (m *MockLLMBackend) handleChatCompletion(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	// Build response
-	response := BuildChatCompletionResponse(model)
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write(response)
+	WriteChatCompletion(w, body, BuildChatCompletionResponse(model))
 }
 
 // handleHealthCheck handles health check requests.

@@ -343,6 +343,7 @@ const ProjectWizard = () => {
                 onChange={(v) => setBudget({ ...budget, monthly_budget: v })}
                 period={budget.budget_period}
                 onPeriodChange={(v) => setBudget({ ...budget, budget_period: v })}
+                alertOnly={budget.enforcement === 'alert_only'}
                 emptyLabel="No ceiling"
                 emptyHelp="The project's spend is not capped; member allocations still apply."
                 testIdPrefix="project-ceiling"

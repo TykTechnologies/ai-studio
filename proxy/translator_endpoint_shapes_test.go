@@ -185,10 +185,7 @@ func serveOpenAI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"gpt-4o",` +
-		`"choices":[{"index":0,"message":{"role":"assistant","content":"This is a test!"},"finish_reason":"stop"}],` +
-		`"usage":{"prompt_tokens":6,"completion_tokens":5,"total_tokens":11}}`))
+	serveOpenAIText("This is a test!")(w, r)
 }
 
 const openAIChatBody = `{"model":"any","messages":[{"role":"user","content":"Say this is a test!"}]}`
