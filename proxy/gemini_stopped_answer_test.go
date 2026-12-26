@@ -3,8 +3,11 @@ package proxy
 import (
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 
+	"cloud.google.com/go/ai/generativelanguage/apiv1beta/generativelanguagepb"
+	"cloud.google.com/go/aiplatform/apiv1beta1/aiplatformpb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -77,4 +80,30 @@ func TestGeminiStoppedAnswer_FinishReason(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The safety stops are the reasons expected here, by name and by number, and
+// every number is the one in the vendor's SDK, where the SDK has the reason.
+func TestGeminiSafetyStops_MatchTheSDKs(t *testing.T) {
+	t.Parallel()
+	for vendor, tc := range map[models.Vendor]struct {
+		sdk  map[string]int32
+		want map[string]bool
+	}{
+		models.GOOGLEAI: {generativelanguagepb.Candidate_FinishReason_value, map[string]bool{
+			"SAFETY": true, "3": true, "BLOCKLIST": true, "7": true, "PROHIBITED_CONTENT": true, "8": true, "SPII": true, "9": true,
+			"IMAGE_SAFETY": true, "11": true, "IMAGE_PROHIBITED_CONTENT": true, "14": true,
+		}},
+		models.VERTEX: {aiplatformpb.Candidate_FinishReason_value, map[string]bool{
+			"SAFETY": true, "3": true, "BLOCKLIST": true, "6": true, "PROHIBITED_CONTENT": true, "7": true, "SPII": true, "8": true,
+			"MODEL_ARMOR": true, "10": true,
+		}},
+	} {
+		stops := geminiSafetyStops(vendor)
+		assert.Equal(t, tc.want, stops, vendor)
+		for name, number := range tc.sdk {
+			assert.Equal(t, stops[name], stops[strconv.Itoa(int(number))], "%s: %s is %d in the SDK", vendor, name, number)
+		}
+	}
+	assert.Nil(t, geminiSafetyStops(models.OPENAI))
 }
