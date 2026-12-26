@@ -492,6 +492,13 @@ type TokenExchangeInput struct {
 	Audience         string   `json:"audience"`
 	Scopes           []string `json:"scopes"`
 	Timeout          string   `json:"timeout"`
+	// AcceptUpstreamAudience is the administrator's choice that the proxy
+	// also accepts tokens for Audience, the upstream's own: Tyk checks the
+	// exchanged token once more, so token exchange needs it. Two limits come
+	// with it: a client that has a token for the upstream can call the proxy
+	// with it, and analytics do not name the calling agent. Refused when
+	// another MCP server uses the audience as well.
+	AcceptUpstreamAudience bool `json:"accept_upstream_audience"`
 	// Actor turns impersonation into delegation (Tyk 5.17,
 	// token_exchange_actor).
 	Actor *ActorTokenInput `json:"actor,omitempty"`
@@ -571,6 +578,10 @@ type PushInput struct {
 	Definition             json.RawMessage `json:"definition"`
 	ExpectedHash           string          `json:"expected_hash"`
 	ConfirmDashboardOrigin bool            `json:"confirm_dashboard_origin"`
+	// AcceptUpstreamAudience is TokenExchangeInput's, for a push that turns
+	// token exchange on or changes its audience. A push without it leaves
+	// the audiences that the proxy accepts as they are.
+	AcceptUpstreamAudience bool `json:"accept_upstream_audience"`
 }
 
 // SourceAPI is a Tyk OAS API that can back a REST-to-MCP proxy.
