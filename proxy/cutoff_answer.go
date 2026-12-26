@@ -51,9 +51,9 @@ func noFinishReason(ctx context.Context, vendor models.Vendor) error {
 }
 
 // mayLackFinishReason reports whether a whole answer of vendor can come
-// without one: Ollama's driver reports none, and needs the vendor's done
-// marker; OpenAI-compatible servers may send [DONE] alone, which the driver
-// needs then.
+// without one: older Ollama servers send no done_reason, and the driver needs
+// their done marker; OpenAI-compatible servers may send [DONE] alone, which
+// the driver needs then.
 func mayLackFinishReason(vendor models.Vendor) bool {
 	return vendor == models.OLLAMA || vendor == models.OPENAI
 }
