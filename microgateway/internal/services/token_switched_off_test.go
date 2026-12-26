@@ -75,7 +75,7 @@ func (e *switchedOffEdge) restart(t *testing.T) {
 	e.a = a
 	e.auth = func(token string) (*TokenAuthentication, error) {
 		if token == "svid" {
-			return a.authenticateWorkload(&tokenauth.Result{SPIFFEID: switchedOffSPIFFE, Identity: attestedWorkload(switchedOffSPIFFE)})
+			return a.authenticateWorkload(context.Background(), &tokenauth.Result{SPIFFEID: switchedOffSPIFFE, Identity: attestedWorkload(switchedOffSPIFFE)})
 		}
 		return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
 	}

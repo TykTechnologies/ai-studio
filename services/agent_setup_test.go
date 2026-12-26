@@ -2,11 +2,13 @@ package services
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,9 +47,9 @@ func (f *setupFixture) assign(t *testing.T, policy string) {
 		_, err := f.packs.Create("p", "P", "")
 		require.NoError(t, err)
 	}
-	_, err := f.packs.Publish("p", []byte(policy), 1)
+	_, err := f.packs.Publish("p", []byte(policy), 1, policyAgentTypes...)
 	require.NoError(t, err)
-	_, err = f.packs.Assign("", &f.project.ID, "p")
+	_, err = f.packs.Assign("", &f.project.ID, "p", policyAgentTypes...)
 	require.NoError(t, err)
 }
 
@@ -77,6 +79,10 @@ func warningText(s AgentSetup) string {
 	return strings.Join(out, "\n")
 }
 
+func warnsOfHints(s AgentSetup) bool {
+	return slices.ContainsFunc(s.Warnings, func(w emit.Warning) bool { return w.Field == "headers.hints" })
+}
+
 func TestAgentSetupWithoutPolicy(t *testing.T) {
 	f := newSetupFixture(t)
 	// One that the project may not use.
@@ -104,7 +110,8 @@ func TestAgentSetupWithoutPolicy(t *testing.T) {
 		"apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
 		"env": {
 			"ANTHROPIC_BASE_URL": "https://gw.example.com/llm/call/my-claude",
-			"ANTHROPIC_CUSTOM_HEADERS": "X-Tyk-Project: ALPHA\nX-Tyk-Agent-Type: claude_code"
+			"ANTHROPIC_CUSTOM_HEADERS": "X-Tyk-Project: ALPHA\nX-Tyk-Agent-Type: claude_code",
+			"CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1"
 		}
 	}`, claude.Files[0].Content)
 
@@ -113,6 +120,7 @@ func TestAgentSetupWithoutPolicy(t *testing.T) {
 	for _, want := range []string{"'https://gw.example.com/llm/call/gpt/v1'", "X-Tyk-Project = 'ALPHA'", "command = 'tyk-ai'", "model_provider = 'tyk'"} {
 		assert.Contains(t, codex.Files[0].Content, want)
 	}
+	assert.False(t, warnsOfHints(claude) || warnsOfHints(codex), "the default asks for nothing that the agent lacks")
 }
 
 // An App has no project, and here no sign-in: the user brings the App's key.
@@ -131,6 +139,7 @@ func TestAgentSetupForApp(t *testing.T) {
 		assert.Nil(t, s.Policy, "a project's policy is not for Apps")
 		assert.NotContains(t, s.Files[0].Content, "X-Tyk-Project", "a gateway without projects refuses it")
 		assert.Contains(t, s.Files[0].Content, "X-Tyk-Agent-Type")
+		assert.Equal(t, s.AgentType == models.AgentTypeClaudeCode, strings.Contains(s.Files[0].Content, "HINT_HEADERS"))
 		assert.NotContains(t, s.Files[0].Content, "tyk-ai")
 		assert.Empty(t, s.SignInCommand)
 		assert.Empty(t, s.SetupCommand)
@@ -145,9 +154,9 @@ func TestAgentSetupForApp(t *testing.T) {
 	_, err := f.packs.Create("all", "All", "")
 	require.NoError(t, err)
 	assign := func(policy string) {
-		_, err := f.packs.Publish("all", []byte(policy), 1)
+		_, err := f.packs.Publish("all", []byte(policy), 1, policyAgentTypes...)
 		require.NoError(t, err)
-		_, err = f.packs.Assign(models.AgentTypeClaudeCode, nil, "all")
+		_, err = f.packs.Assign(models.AgentTypeClaudeCode, nil, "all", policyAgentTypes...)
 		require.NoError(t, err)
 	}
 	assign(`{"schema_version":1,"headers":{"project":true,"agent_type":true}}`)
@@ -204,7 +213,14 @@ func TestAgentSetupWithPolicy(t *testing.T) {
 		assert.Contains(t, claude.Files[0].Content, want)
 	}
 	assert.NotContains(t, claude.Files[0].Content, "X-Tyk-Project", "the policy sets no headers")
+	assert.NotContains(t, claude.Files[0].Content, "HINT_HEADERS", "the policy sets no headers")
 	assert.NotEmpty(t, codex.Unavailable)
+
+	f.assign(t, `{"schema_version":1,"headers":{"hints":true}}`)
+	claude, _ = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.Contains(t, claude.Files[0].Content, `"CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1"`)
+	assert.False(t, warnsOfHints(claude))
 
 	// Its own address and credential win.
 	f.assign(t, `{"schema_version":1,"credential":{"mode":"static"},"gateway":{"base_urls":{"anthropic":"https://own.example.com/a"}}}`)
@@ -217,6 +233,12 @@ func TestAgentSetupWithPolicy(t *testing.T) {
 	assert.Equal(t, "ANTHROPIC_AUTH_TOKEN", claude.KeyEnv)
 	assert.Contains(t, warningText(claude), "asks for a long-lived key, although sign-in is available")
 	assert.NotContains(t, warningText(claude), "environment variable", "KeyEnv says it")
+
+	// The other vendor's default model is left out.
+	f.assign(t, `{"schema_version":1,"models":{"default":"gpt-5.6-luna"}}`)
+	claude, _ = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.NotContains(t, claude.Files[0].Content, "gpt-5.6-luna")
 
 	// After the gateway login the agent needs no address.
 	f.in.ProviderIDs = nil

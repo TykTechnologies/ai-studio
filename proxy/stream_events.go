@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
@@ -612,7 +613,7 @@ func (d streamDialect) ends(ev streamEvent) bool {
 			FinishReason *string `json:"finish_reason"`
 		} `json:"choices"`
 		Candidates []struct {
-			FinishReason string `json:"finishReason"`
+			FinishReason requestformat.GeminiFinishReason `json:"finishReason"`
 		} `json:"candidates"`
 	}
 	if json.Unmarshal(data, &e) != nil {

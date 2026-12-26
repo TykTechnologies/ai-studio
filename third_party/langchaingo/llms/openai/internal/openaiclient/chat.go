@@ -367,6 +367,11 @@ const (
 	FinishReasonNull          FinishReason = "null"
 )
 
+// isSet reports whether r says why the answer ended. Tyk: not in upstream.
+func (r FinishReason) isSet() bool {
+	return r != "" && r != FinishReasonNull
+}
+
 func (r FinishReason) MarshalJSON() ([]byte, error) {
 	if r == FinishReasonNull || r == "" {
 		return []byte("null"), nil
@@ -389,7 +394,9 @@ type ChatUsage struct {
 	TotalTokens         int `json:"total_tokens"`
 	PromptTokensDetails struct {
 		CachedTokens int `json:"cached_tokens"`
-		AudioTokens  int `json:"audio_tokens"`
+		// Tyk: not in upstream.
+		CacheWriteTokens int `json:"cache_write_tokens"`
+		AudioTokens      int `json:"audio_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails struct {
 		ReasoningTokens          int `json:"reasoning_tokens"`
@@ -418,7 +425,9 @@ type Usage struct {
 	TotalTokens         int `json:"total_tokens"`
 	PromptTokensDetails struct {
 		CachedTokens int `json:"cached_tokens"`
-		AudioTokens  int `json:"audio_tokens"`
+		// Tyk: not in upstream.
+		CacheWriteTokens int `json:"cache_write_tokens"`
+		AudioTokens      int `json:"audio_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails struct {
 		ReasoningTokens          int `json:"reasoning_tokens"`
@@ -565,20 +574,25 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	scanner := bufio.NewScanner(r.Body)
 	responseChan := make(chan StreamedChatResponsePayload)
 
-	// Create a context that can be cancelled to stop the goroutine
-	readerCtx, cancelReader := context.WithCancel(ctx)
-	defer cancelReader()
+	// Tyk: the reader stops when this function returns, not when ctx is done.
+	// It used to select on ctx too, so at a deadline it could drop the error
+	// and close the channel, and the partial answer was returned as complete.
+	// The body's read fails when ctx is done, which ends the loop below.
+	stopped := make(chan struct{})
+	defer close(stopped)
+	send := func(p StreamedChatResponsePayload) bool {
+		select {
+		case <-stopped:
+			return false
+		case responseChan <- p:
+			return true
+		}
+	}
 
 	go func() {
 		defer close(responseChan)
+		finished := false // Tyk: a choice carried its finish reason
 		for scanner.Scan() {
-			// Check if context is cancelled
-			select {
-			case <-readerCtx.Done():
-				return
-			default:
-			}
-
 			line := scanner.Text()
 			if line == "" {
 				continue
@@ -608,10 +622,7 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			// a caller can relay it.
 			var streamErr errorMessage
 			if json.Unmarshal([]byte(data), &streamErr) == nil && streamErr.Error.Message != "" {
-				select {
-				case <-readerCtx.Done():
-				case responseChan <- StreamedChatResponsePayload{Error: fmt.Errorf("stream error event: %s", data)}:
-				}
+				send(StreamedChatResponsePayload{Error: fmt.Errorf("stream error event: %s", data)})
 				return
 			}
 			var streamPayload StreamedChatResponsePayload
@@ -622,24 +633,22 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
-			// Non-blocking send with context check
-			select {
-			case <-readerCtx.Done():
+			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
+				finished = true
+			}
+			if !send(streamPayload) {
 				return
-			case responseChan <- streamPayload:
 			}
 		}
-		if err := scanner.Err(); err != nil {
-			select {
-			case <-readerCtx.Done():
-				return
-			case responseChan <- StreamedChatResponsePayload{Error: fmt.Errorf("error reading streaming response: %w", err)}:
-			}
-			return
+		// Tyk: no [DONE]. Some compatible vendors leave it out, so a finish
+		// reason followed by a clean close also ends the answer. Anything
+		// else is a stream that was cut off.
+		if err := scanner.Err(); err != nil || !finished {
+			send(StreamedChatResponsePayload{Error: fmt.Errorf("error reading streaming response: %w", llms.StreamCutOffError(ctx, err))})
 		}
 	}()
 	// Combine response
-	return combineStreamingChatResponse(readerCtx, payload, responseChan)
+	return combineStreamingChatResponse(ctx, payload, responseChan)
 }
 
 func combineStreamingChatResponse(
@@ -668,6 +677,7 @@ func combineStreamingChatResponse(
 			response.Usage.TotalTokens = streamResponse.Usage.TotalTokens
 			response.Usage.PromptTokensDetails.AudioTokens = streamResponse.Usage.PromptTokensDetails.AudioTokens
 			response.Usage.PromptTokensDetails.CachedTokens = streamResponse.Usage.PromptTokensDetails.CachedTokens
+			response.Usage.PromptTokensDetails.CacheWriteTokens = streamResponse.Usage.PromptTokensDetails.CacheWriteTokens // Tyk: not in upstream
 			response.Usage.CompletionTokensDetails.AudioTokens = streamResponse.Usage.CompletionTokensDetails.AudioTokens
 			response.Usage.CompletionTokensDetails.AcceptedPredictionTokens = streamResponse.Usage.CompletionTokensDetails.AcceptedPredictionTokens
 			response.Usage.CompletionTokensDetails.RejectedPredictionTokens = streamResponse.Usage.CompletionTokensDetails.RejectedPredictionTokens
@@ -681,7 +691,11 @@ func combineStreamingChatResponse(
 		chunk := []byte(choice.Delta.Content)
 		reasoningChunk := []byte(choice.Delta.ReasoningContent) // TODO: not sure if there will be any reasoning related to function call later, so just pass it here
 		response.Choices[0].Message.Content += choice.Delta.Content
-		response.Choices[0].FinishReason = choice.FinishReason
+		// Tyk: keep the finish reason when a later chunk (OpenRouter's usage
+		// chunk) has a choice without one.
+		if choice.FinishReason.isSet() {
+			response.Choices[0].FinishReason = choice.FinishReason
+		}
 		response.Choices[0].Message.ReasoningContent += choice.Delta.ReasoningContent
 
 		if choice.Delta.FunctionCall != nil {

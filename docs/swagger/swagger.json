@@ -5907,7 +5907,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. When the agent uses a token whose client is bound to another App, the request is also held to that App's grants, which can only reduce what is listed here. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
+                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. When the agent uses a token whose client is bound to another App, the request is also held to that App's grants, which can only reduce what is listed here. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user, so nothing it serves is effective (reason subject_not_provisioned; MCP servers, which it does not serve, keep theirs). An agent that is suspended or revoked, or whose App, key or owner is switched off, has every call refused: agent_off says which (suspended, revoked, app_off, key_off, owner_disabled), and nothing is effective (reason agent_suspended). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -10471,7 +10471,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they only send the agent to the App's model provider. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
+                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they send the agent to the App's model provider and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
                 "produces": [
                     "application/json"
                 ],
@@ -12548,7 +12548,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
+                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they send the agent to the project's model provider, name the project, and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -28127,7 +28127,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -28681,7 +28681,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -28798,7 +28798,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -28920,7 +28920,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
+                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -32780,7 +32780,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
+                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -54467,7 +54467,7 @@
                     "type": "boolean"
                 },
                 "skipped": {
-                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, no_price, no_cache_lifetime,\nraw_expired, too_many_tools or currency. It has no figures then.",
+                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,\ncache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools\nor currency. It has no figures then.",
                     "type": "string"
                 }
             }
@@ -56044,6 +56044,10 @@
                 "message": {
                     "type": "string"
                 },
+                "platform": {
+                    "description": "Platform is the only one concerned, such as \"windows\", empty for all.",
+                    "type": "string"
+                },
                 "versions": {
                     "description": "Versions are the ones concerned, zero for all that were asked for.",
                     "allOf": [
@@ -56066,6 +56070,7 @@
                 "not_written",
                 "not_enforced",
                 "requires",
+                "may_fail",
                 "recommended"
             ],
             "x-enum-varnames": [
@@ -56078,6 +56083,7 @@
                 "WarnNotWritten",
                 "WarnNotEnforced",
                 "WarnRequires",
+                "WarnMayFail",
                 "WarnRecommended"
             ]
         },
@@ -60867,8 +60873,15 @@
                         "$ref": "#/definitions/emit.File"
                     }
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -60900,8 +60913,15 @@
                 "delivery": {
                     "$ref": "#/definitions/emit.Delivery"
                 },
+                "may_fail": {
+                    "description": "MayFail are those of Warnings about a case in which the agent does not\nwork with the policy's settings (may_fail).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -61158,6 +61178,10 @@
                 "admin": {
                     "description": "Admin: the user is an admin, unrestricted whatever their groups.",
                     "type": "boolean"
+                },
+                "agent_off": {
+                    "description": "AgentOff is why every call of the agent is refused (agent_suspended),\nwhatever the permissions: it is \"suspended\" or \"revoked\", or its App\n(\"app_off\"), its key (\"key_off\") or its owner (\"owner_disabled\") is\nswitched off. Empty while the agent is served.",
+                    "type": "string"
                 },
                 "app_id": {
                     "type": "integer"
@@ -61559,7 +61583,7 @@
                     "type": "string"
                 },
                 "note": {
-                    "description": "Note is WholeProjectNote, if the pack is assigned that way.",
+                    "description": "Note is WholeProjectNote, if the pack is assigned that way, after\nCommunityPolicyNote in the Community Edition.",
                     "type": "string"
                 },
                 "version": {

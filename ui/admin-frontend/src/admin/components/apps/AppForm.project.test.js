@@ -145,6 +145,9 @@ describe("AppForm projects", () => {
     renderForm(publisher);
     const select = await screen.findByTestId("app-project-select");
     await waitFor(() => expect(select).toHaveTextContent("Atlas (CC-7)"));
+    // "None" stands in the empty field, so the label never sits on it.
+    expect(document.getElementById("app-project-label")).toHaveAttribute("data-shrink", "true");
+    expect(document.getElementById("appform-user-label")).toHaveTextContent("*");
     expect(screen.queryByTestId("managed-by-project-banner")).not.toBeInTheDocument();
     expect(apiClient.get).toHaveBeenCalledWith("/projects", { params: { status: "active", page_size: 500, workspace_id: 2 } });
 

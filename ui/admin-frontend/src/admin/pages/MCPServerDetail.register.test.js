@@ -127,12 +127,12 @@ describe("MCPServerDetail registration controls", () => {
     const body = { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false };
     fireEvent.click(screen.getByTestId("validate-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", body));
-    expect(await screen.findByTestId("page-error")).toHaveTextContent("accept it first");
+    expect(await screen.findByTestId("definition-error")).toHaveTextContent("accept it first");
     await waitFor(() => expect(screen.getByTestId("validate-definition")).toBeEnabled());
     fireEvent.click(screen.getByTestId("accept-upstream-audience"));
     fireEvent.click(screen.getByTestId("validate-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", { ...body, accept_upstream_audience: true }));
-    expect(screen.queryByTestId("page-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("definition-error")).not.toBeInTheDocument();
     // Without an audience there is nothing to accept.
     fireEvent.change(editor, { target: { value: JSON.stringify(exchanging(undefined)) } });
     expect(screen.queryByTestId("accept-upstream-audience")).not.toBeInTheDocument();
@@ -165,6 +165,34 @@ describe("MCPServerDetail registration controls", () => {
     const doc = { "x-tyk-api-gateway": { server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled: true, providers: [{ defaultTarget: { audience: "api://a" } }] } } } } } } };
     fireEvent.change(editor, { target: { value: JSON.stringify(doc) } });
     expect(!!screen.queryByTestId("accept-upstream-audience")).toBe(offered);
+  });
+
+  it("shows a refused validation or push at the editor until the next attempt", async () => {
+    mockGets();
+    const refuse = (detail) => apiClient.post.mockRejectedValueOnce({ response: { data: { errors: [{ detail }] } } });
+    renderDetail();
+    const editor = await screen.findByTestId("definition-editor");
+    expect(screen.getByText(/If you rename an entry or change its endpoint, enter its real secrets\./)).toBeInTheDocument();
+
+    refuse("The upstream URL is not allowed.");
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    expect(await screen.findByTestId("definition-error")).toHaveTextContent("The upstream URL is not allowed.");
+
+    refuse("The proxy changed on the Dashboard.");
+    fireEvent.click(screen.getByTestId("push-definition"));
+    await waitFor(() => expect(screen.getByTestId("definition-error")).toHaveTextContent("The proxy changed on the Dashboard."));
+    expect(screen.queryByTestId("page-error")).not.toBeInTheDocument();
+
+    apiClient.post.mockResolvedValueOnce({ data: { server: { ...server, definition_hash: "hash-2" }, warnings: [] } });
+    fireEvent.click(screen.getByTestId("push-definition"));
+    expect(await screen.findByText("Pushed to the Dashboard")).toBeInTheDocument();
+    expect(screen.queryByTestId("definition-error")).not.toBeInTheDocument();
+
+    apiClient.post.mockClear();
+    fireEvent.change(editor, { target: { value: "{" } });
+    fireEvent.click(screen.getByTestId("push-definition"));
+    expect(await screen.findByTestId("definition-error")).toHaveTextContent("not valid JSON");
+    expect(apiClient.post).not.toHaveBeenCalled();
   });
 
   it("requires the confirmation for Dashboard-origin proxies and hides delete", async () => {

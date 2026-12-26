@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // ContractVersion is the identity contract version this package follows
@@ -116,6 +117,20 @@ type Principal struct {
 // Verified reports whether p is present and verified.
 func (p *Principal) Verified() bool {
 	return p != nil && p.ID != "" && p.Verification == VerificationVerified
+}
+
+// IssuedBy reports whether issuer, a token issuer's URL, is the one that names
+// p (rule R2: act.iss, else the token's iss). It is compared as a token's iss
+// is, without trailing slashes; an unknown issuer ("") names nobody. An issuer
+// speaks for its own identities only: a principal it says is another issuer's
+// matches none of its bindings.
+func (p *Principal) IssuedBy(issuer string) bool {
+	issuer = comparableIssuer(issuer)
+	return p != nil && issuer != "" && comparableIssuer(p.Issuer) == issuer
+}
+
+func comparableIssuer(issuer string) string {
+	return strings.TrimRight(strings.TrimSpace(issuer), "/")
 }
 
 // Client is the OAuth client a token was issued to. It is recorded apart

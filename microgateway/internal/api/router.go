@@ -650,7 +650,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 	if agents == nil {
 		agents = services.InstalledAgents
 	}
-	resolveAgent := newResolveAgentHook(agents, services.TokenIssuerID)
+	resolveAgent := newResolveAgentHook(agents, services.TokenIssuer)
 	// Limits the warnings of refusals that repeat on every request, per
 	// refusal and plugin.
 	refusalWarnings := &warnlimit.Limiter{}

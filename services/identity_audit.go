@@ -288,6 +288,10 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	case d.ActorID != "":
 		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, models.BoundTraceIdentity(d.ActorID), subject
 		rec.ActorVerification = auditVerification(d.ActorVerification)
+		// Its name alone may read like an agent's here: say whose it is.
+		if d.ActorIssuer != "" {
+			facts["actor_issuer"] = models.BoundTraceIdentity(d.ActorIssuer)
+		}
 	case d.UserID != 0:
 		setAuditUser(db, rec, d.UserID)
 		rec.ActorVerification = auditVerification(d.SubjectVerification)
@@ -344,7 +348,7 @@ func BoundEdgeDenial(d *identityaudit.Denial) bool {
 	d.Suppressed = min(d.Suppressed, math.MaxInt32)
 	d.RequestID = models.BoundAuditText(d.RequestID, 64)
 	d.Detail = models.BoundAuditText(d.Detail, maxDenialDetail)
-	for _, id := range []*string{&d.ActorID, &d.SubjectID, &d.SubjectIssuer} {
+	for _, id := range []*string{&d.ActorID, &d.ActorIssuer, &d.SubjectID, &d.SubjectIssuer} {
 		*id = models.BoundTraceIdentity(*id)
 	}
 	if d.ActorVerification != "" {

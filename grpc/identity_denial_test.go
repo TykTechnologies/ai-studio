@@ -211,7 +211,7 @@ func TestIdentityDenialIntake(t *testing.T) {
 		// room in JSON.
 		long := strings.Repeat("\x01", 1<<20)
 		d := identityaudit.Denial{Code: authidentity.ErrInsufficientIdentityAssurance, Detail: long, AppID: math.MaxUint32, AgentID: math.MaxUint32, UserID: math.MaxUint32,
-			ActorID: long, SubjectID: long, SubjectIssuer: long, ActorVerification: authidentity.Verification(long), SubjectVerification: authidentity.Verification(long),
+			ActorID: long, ActorIssuer: long, SubjectID: long, SubjectIssuer: long, ActorVerification: authidentity.Verification(long), SubjectVerification: authidentity.Verification(long),
 			ResourceType: "semantic_router", ResourceID: math.MaxUint32, RequestID: long, Suppressed: math.MaxInt32}
 		require.True(t, services.BoundEdgeDenial(&d))
 		server.handleIdentityDenialFrame(conn, payload(d))

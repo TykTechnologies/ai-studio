@@ -92,7 +92,7 @@ const ClientDialog = ({ client, projects, onClose, onSaved }) => {
             label="Access token lifetime (seconds)"
             value={ttl}
             onChange={(e) => setTtl(e.target.value)}
-            helperText="300 to 86400. Agents refresh it; a revoked token stays usable on an edge until it expires."
+            helperText="300 to 86400. Agents refresh it. A Microgateway that has lost its connection to AI Studio accepts a revoked token until it expires."
           />
           <TextField
             select

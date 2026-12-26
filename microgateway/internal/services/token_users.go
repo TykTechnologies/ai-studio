@@ -301,8 +301,10 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 
 // actingAgent is the agent App that the token's verified actor is bound to,
 // 0 when there is none. A suspended or revoked agent is refused, and so is an
-// actor that is a client whose App is switched off. While the edge cannot
-// read the agents it last held, any verified actor is a retryable 503.
+// actor that is a client whose App is switched off. An actor that another
+// issuer names is bound to nothing here (contract R2). While the edge cannot
+// read the agents it last held, or no longer has the token's issuer (removed
+// while the token was validated), any verified actor is a retryable 503.
 //
 // So is one that the binding table has as an agent before the registry does:
 // the proxy limits the request to the acting agent's grants by the registry,
@@ -310,7 +312,12 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 // is bound to, if any, whose access the request has anyway.
 func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32) (uint32, error) {
 	registry := InstalledAgents()
-	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
+	issuer := installedIssuer(res.IssuerID).GetIssuerUrl()
+	req := agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, IssuerURL: issuer, TenantID: res.TenantID}
+	if req.IssuerUnknown() {
+		return 0, fmt.Errorf("the token's actor may be an agent, and its issuer %d is no longer installed: %w", res.IssuerID, coresvc.ErrCredentialCheckUnavailable)
+	}
+	agent, kind := registry.ActorAgent(req)
 	if agent != nil && !agent.Usable() {
 		return 0, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
@@ -320,9 +327,10 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32
 	if agent != nil && kind != models.AppBindingTokenClient {
 		return uint32(agent.AppID), nil
 	}
-	if res.Identity != nil && res.Identity.Actor.Verified() {
-		// An actor that is a client: the binding table decides, as for the
-		// token's own client. It changes before the registry does.
+	if res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.IssuedBy(issuer) {
+		// An actor that is a client of the token's issuer: the binding table
+		// decides, as for the token's own client. It changes before the
+		// registry does.
 		b, ok := a.bindings.Lookup(uint32(res.IssuerID), res.TenantID, res.Identity.Actor.ID)
 		if b.Off {
 			return 0, a.clientAppOff(res, b.AppID)

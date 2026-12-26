@@ -98,9 +98,13 @@ export const getAppActivity = async (ids) => {
 export const errorDetail = (error, fallback) =>
   error?.response?.data?.errors?.[0]?.detail || fallback;
 
+/** What the API says is wrong with one field ("" when the error is not about it). */
+export const fieldErrorDetail = (error, field) =>
+  error?.response?.data?.errors?.find((e) => e?.source?.pointer === `/data/attributes/${field}`)?.detail || "";
+
 /**
  * What an agent of the App, acting for the user, may reach (TAS-84
- * znqr.25): { unrestricted, linked, permissions: [{ kind, id, name,
+ * znqr.25): { unrestricted, linked, agent_off, permissions: [{ kind, id, name,
  * entitled, effective, reason }] }.
  */
 export const getEffectivePermissions = async (id, userId) =>

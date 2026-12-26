@@ -40,6 +40,11 @@ import { P } from '../../rbac/permissions';
 import { withBase } from '../../../runtimeConfig';
 import NotFound from '../../pages/NotFound';
 
+const formatDate = (value) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : '–';
+};
+
 const AgentDetail = () => {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -47,6 +52,7 @@ const AgentDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   // An agent in another Workspace (or deleted) answers 404: the page shows
   // the standard not-found panel.
   const [notFound, setNotFound] = useState(false);
@@ -143,25 +149,26 @@ const AgentDetail = () => {
         setTestLoading(false);
       });
       
+      // Two kinds of event arrive here: an error the server sent, which has
+      // data, and a lost connection, which has none.
       eventSource.addEventListener('error', (event) => {
-        const data = JSON.parse(event.data);
-        setTestMessages(prev => [...prev, {
-          type: 'error',
-          content: data.content || 'Unknown error',
-        }]);
         setTestLoading(false);
-      });
-      
-      eventSource.onerror = (error) => {
-        console.error('SSE connection error:', error);
+        if (event.data) {
+          const data = JSON.parse(event.data);
+          setTestMessages(prev => [...prev, {
+            type: 'error',
+            content: data.content || 'Unknown error',
+          }]);
+          return;
+        }
         setTestConnected(false);
         setTestSessionId('');
         setTestMessages(prev => [...prev, {
           type: 'error',
           content: 'Connection lost. Please refresh and try again.',
         }]);
-      };
-      
+      });
+
     } catch (err) {
       console.error('Error establishing test connection:', err);
       setTestMessages(prev => [...prev, {
@@ -192,12 +199,19 @@ const AgentDetail = () => {
     navigate(`/admin/agents/edit/${id}`);
   };
 
+  const openDeleteDialog = () => {
+    setDeleteError('');
+    setDeleteDialogOpen(true);
+  };
+
   const handleDelete = async () => {
+    setDeleteError('');
     try {
       await agentService.deleteAgent(id);
       navigate('/admin/agents');
     } catch (err) {
-      setError(err.message);
+      // Shown in the dialog, which covers the page.
+      setDeleteError(err.message);
     }
   };
 
@@ -236,26 +250,7 @@ const AgentDetail = () => {
     }]);
 
     try {
-      const baseURL = withBase('/api/v1');
-
-      // Send message with session ID as query parameter
-      // Admin uses cookie auth, no Authorization header needed
-      const response = await fetch(`${baseURL}/agents/${id}/message?session_id=${testSessionId}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include', // Include cookies for auth
-        body: JSON.stringify({
-          message: userMessage,
-          history: [],
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData?.errors?.[0]?.detail || 'Failed to send message');
-      }
+      await agentService.sendMessage(id, testSessionId, userMessage);
 
       // Response will come through the SSE connection, not here
       // The content/done/error events will update the messages
@@ -340,7 +335,7 @@ const AgentDetail = () => {
           <Can permission={P.AGENTS_DELETE} workspaceId={agent.workspaceId}>
             <DangerButton
               startIcon={<DeleteIcon />}
-              onClick={() => setDeleteDialogOpen(true)}
+              onClick={openDeleteDialog}
             >
               Delete
             </DangerButton>
@@ -386,7 +381,7 @@ const AgentDetail = () => {
                       Created
                     </Typography>
                     <Typography variant="body1">
-                      {new Date(agent.createdAt).toLocaleString()}
+                      {formatDate(agent.createdAt)}
                     </Typography>
                   </Box>
                 </Box>
@@ -631,7 +626,18 @@ const AgentDetail = () => {
       <ConfirmationDialog
         open={deleteDialogOpen}
         title="Delete Managed Agent"
-        message={`Are you sure you want to delete the managed agent "${agent.name}"? This action cannot be undone.`}
+        message={
+          <>
+            {`Are you sure you want to delete the managed agent "${agent.name}"? This action cannot be undone.`}
+            {deleteError && (
+              <Alert severity="error" sx={{ mt: 2 }}>
+                {deleteError}
+              </Alert>
+            )}
+          </>
+        }
+        buttonLabel="Delete"
+        primaryButtonComponent="danger"
         onConfirm={handleDelete}
         onCancel={() => setDeleteDialogOpen(false)}
       />

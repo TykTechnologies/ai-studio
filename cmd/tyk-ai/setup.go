@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/settings"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
 )
@@ -78,6 +79,7 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 	project := fs.String("project", "", "the budget code of the project to set up; without it, the one that you signed in for")
 	provider := fs.String("provider", "", "the model provider to use, by name or ID, if the project has several")
 	browser := fs.Bool("browser", false, "sign in with a browser on this machine instead of a code")
+	inFile := fs.Bool("in-file", false, "if it has to sign in, keep the sign-in in a file, not in the system's keychain; programs you run can read it")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: tyk-ai setup <agent> --studio <url> [flags]")
 		fs.PrintDefaults()
@@ -108,14 +110,30 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 	}
 	if err == nil {
 		t = current
+	}
+	a.logins.InFile = *inFile
+	a.logins.InFileCommand = t.Command("setup")
+	for _, f := range []struct{ name, value string }{{"project", *project}, {"provider", *provider}} {
+		if f.value != "" {
+			a.logins.InFileCommand += " --" + f.name + ` "` + f.value + `"`
+		}
+	}
+	if *browser {
+		a.logins.InFileCommand += " --browser"
+	}
+	a.logins.InFileCommand += " --in-file"
+	if err == nil {
 		_, err = a.logins.Token(ctx, t, 0)
 	}
-	if errors.Is(err, login.ErrNotLoggedIn) || errors.Is(err, login.ErrLoginEnded) {
+	noStore := errors.Is(err, login.ErrUnreadable) || errors.Is(err, secret.ErrLocked)
+	if errors.Is(err, login.ErrNotLoggedIn) || errors.Is(err, login.ErrLoginEnded) || noStore && *inFile {
 		signIn := a.logins.LoginDevice
 		if *browser {
 			signIn = a.logins.LoginBrowser
 		}
 		err = signIn(ctx, t)
+	} else if errors.Is(err, login.ErrUnreadable) {
+		err = fmt.Errorf("%w. To sign in again and keep that in a file, run: %s", err, a.logins.InFileCommand)
 	}
 	if err != nil {
 		return err
@@ -154,7 +172,7 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 		say("They follow your organization's policy %s, version %s.%s", oneLine(s.Policy.PackID), oneLine(s.Policy.PackVersion), locked)
 	}
 	for _, w := range s.Warnings {
-		if w.Code == "requires" || w.Code == "recommended" || w.Code == "not_enforced" { // others say what a policy cannot do here
+		if w.Code == "requires" || w.Code == "recommended" || w.Code == "not_enforced" || w.Code == "may_fail" { // others say what a policy cannot do here
 			say("Note: %s", oneLine(w.Message))
 		}
 	}

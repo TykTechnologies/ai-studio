@@ -72,7 +72,7 @@ func llmAndPluginRoutes(t *testing.T, db *gorm.DB) func(t *testing.T, tokenAuth 
 		cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: tokenAuth, IdentityDenied: identityDenied,
 			// A Microgateway always has the policy point.
 			PostAuth:     func(http.ResponseWriter, *http.Request, uint) bool { return false },
-			ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID)})
+			ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuer)})
 		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 43, PluginName: "parity-ep", RequireAuth: true}}
 		router := gin.New()
 		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, TokenAuth: tokenAuth, AppProjects: adapter,
@@ -165,7 +165,7 @@ func TestPluginEndpoint_RefusesAsTheLLMRoutes(t *testing.T) {
 	onBoth := llmAndPluginRoutes(t, db)
 
 	verified := func(id string) *authidentity.Principal {
-		return &authidentity.Principal{ID: id, Verification: authidentity.VerificationVerified}
+		return &authidentity.Principal{Issuer: "https://idp.example.test", ID: id, Verification: authidentity.VerificationVerified}
 	}
 	const inactiveText, unavailable = "app is inactive", "credential_check_unavailable"
 	for _, tc := range []struct {
@@ -270,7 +270,7 @@ func TestPluginEndpoint_RefusesSwitchedOffAsTheLLMRoutes(t *testing.T) {
 		if id == "" {
 			return nil
 		}
-		return &authidentity.Principal{ID: id, Verification: authidentity.VerificationVerified}
+		return &authidentity.Principal{Issuer: issuerURL, ID: id, Verification: authidentity.VerificationVerified}
 	}
 	type token struct{ subject, actor, client string }
 	send := func(t *testing.T, tok token, status int, code string) {

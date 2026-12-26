@@ -165,6 +165,8 @@ it("shows each change with its coverage, what is left out and why one is skipped
         lever({ id: "model_routing", params: { from: "a", to_vendor: "openai", to_model: "b" }, quality_unknown: true, projected: figures({ cost: 5 }) }),
         lever({ id: "budget", params: { amount: 2, per: "day" }, items: [{ name: "2026-12-01", cost: 1.5 }], item_count: 1 }),
         lever({ id: "compression", skipped: "not_available", baseline: null, projected: null }),
+        lever({ id: "model_routing", params: { from: "x", to_vendor: "openai", to_model: "b" }, skipped: "model_not_used", baseline: null, projected: null }),
+        lever({ skipped: "no_mcp_tools", baseline: null, projected: null }),
       ],
     }),
   };
@@ -173,6 +175,8 @@ it("shows each change with its coverage, what is left out and why one is skipped
   expect(unused).toHaveTextContent("$4.00$3.00 (-25.0%)");
   expect(screen.getAllByText(/Estimated from 8 of 10 calls\./).length).toBeGreaterThan(1);
   expect(screen.getByText(/Whole MCP servers, not single tools/)).toBeInTheDocument();
+  expect(screen.getByText("Not calculated. No calls of the model x in this scope.")).toBeInTheDocument();
+  expect(screen.getByText("Not calculated. These calls had no MCP tools.")).toBeInTheDocument();
   expect(screen.getByText("The first 1 of 60.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "session 7" })).toHaveAttribute("href", "/admin/coding-sessions/7");
   expect(screen.getByText(/The details of the calls are no longer kept/)).toBeInTheDocument();

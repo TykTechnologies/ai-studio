@@ -10,6 +10,8 @@ jest.mock("../../admin/utils/pubClient", () => ({
   __esModule: true,
   default: { get: jest.fn() },
 }));
+let mockEdition = null;
+jest.mock("../../admin/context/EditionContext", () => ({ useEditionOptional: () => mockEdition }));
 jest.mock("../../config", () => ({ getConfig: () => ({}) }));
 jest.mock("../../admin/hooks/useSystemFeatures", () => () => ({
   features: { feature_portal: true, feature_gateway: true },
@@ -99,6 +101,7 @@ const mockApi = ({ appsResponse = apps, usageResponse = usage, catalogResponse =
 describe("PortalDashboard", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockEdition = null;
     mockApi();
   });
 
@@ -161,6 +164,18 @@ describe("PortalDashboard", () => {
     // The title bar has its own Create app; this is the empty state's.
     fireEvent.click(within(screen.getByTestId("overview-apps")).getByRole("button", { name: "Create app" }));
     expect(screen.getByTestId("location")).toHaveTextContent("/portal/app/new");
+  });
+
+  it("shows the budget column in the Enterprise Edition only", async () => {
+    mockEdition = { loading: false, isEnterprise: true };
+    const { unmount } = renderDashboard();
+    expect(await screen.findByRole("columnheader", { name: "Budget this month" })).toBeInTheDocument();
+    unmount();
+    mockEdition = { loading: false, isEnterprise: false };
+    renderDashboard();
+    expect(await screen.findByRole("table", { name: "Your apps" })).toHaveTextContent("17 requests in 30 days");
+    expect(screen.queryByRole("columnheader", { name: "Budget this month" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("budget-cell")).not.toBeInTheDocument();
   });
 
   it("shows the budget without spend when spending is not tracked", async () => {

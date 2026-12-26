@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"regexp"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -37,6 +38,10 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 	startDate, endDate, err := getDateRange(c)
 	if err != nil {
 		analyticsBadRequest(c, err.Error())
+		return
+	}
+	if !startDate.Before(endDate) {
+		analyticsBadRequest(c, "end_date must not be before start_date")
 		return
 	}
 	groupBy := c.Query("group_by")
@@ -114,6 +119,14 @@ func proxyLogFilterQuery(c *gin.Context) (f analytics.ProxyLogFilter, ok bool) {
 	}
 	if v := c.Query("session_id"); v != "" {
 		f.SessionID = &v
+	}
+	if v := c.Query("agent_version_flagged"); v != "" {
+		flagged, err := strconv.ParseBool(v)
+		if err != nil {
+			analyticsBadRequest(c, "agent_version_flagged must be true or false")
+			return f, false
+		}
+		f.VersionFlagged = flagged
 	}
 	return f, true
 }

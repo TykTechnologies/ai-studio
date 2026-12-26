@@ -79,6 +79,12 @@
     "message": "Codex enforces this only in the policy's own sandboxes, so the user can choose between a read-only and a workspace sandbox, but no other."
   },
   {
+    "code": "may_fail",
+    "field": "permissions.deny",
+    "platform": "windows",
+    "message": "Only on native Windows, not on macOS, Linux or WSL2: the policy denies reading files, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. An administrator must set up its elevated sandbox for each user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it."
+  },
+  {
     "code": "always_locked",
     "field": "permissions.deny",
     "message": "The policy lets the user change this, but the agent only takes it as locked."

@@ -28,11 +28,12 @@ func TestRecordContentMessage_CostMatchesChatRecordCost(t *testing.T) {
 		{
 			vendor: models.OPENAI,
 			genInfo: map[string]any{
-				"PromptTokens":       usage.prompt + usage.cacheRead,
-				"CompletionTokens":   usage.response,
-				"PromptCachedTokens": usage.cacheRead,
+				"PromptTokens":           usage.prompt + usage.cacheRead + usage.cacheWrite,
+				"CompletionTokens":       usage.response,
+				"PromptCachedTokens":     usage.cacheRead,
+				"PromptCacheWriteTokens": usage.cacheWrite,
 			},
-			want: breakdownTokens{prompt: usage.prompt, response: usage.response, cacheRead: usage.cacheRead},
+			want: usage,
 		},
 		{
 			vendor: models.GOOGLEAI,

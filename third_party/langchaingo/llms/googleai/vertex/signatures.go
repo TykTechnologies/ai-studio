@@ -27,7 +27,7 @@ import (
 // opts select REST (genai.WithREST), else gRPC interceptors.
 func signatureOptions(ctx context.Context, opts []option.ClientOption) ([]option.ClientOption, error) {
 	if usesREST(opts) {
-		o, err := googleai.SignatureHTTPClientOption(ctx, opts)
+		o, err := googleai.SignatureHTTPClientOption(ctx, opts, pb.Candidate_FinishReason_value)
 		if err != nil {
 			return nil, err
 		}

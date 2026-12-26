@@ -161,7 +161,8 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 
 // DefinitionEditor edits the masked definition and pushes it to the
 // Dashboard. Masked values are restored server-side from the live document.
-const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience = false, platform = "Dashboard" }) => {
+// Its errors show at the buttons: the page's alert is far above them.
+const DefinitionEditor = ({ server, onPushed, onNotice, acceptsAudience = false, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   // The audiences the administrator accepted; another edit asks again.
@@ -172,24 +173,27 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience
   const acceptAudience = exchange && accepted === audiences;
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [error, setError] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
     setAccepted(null);
+    setError(null);
   }, [server]);
   const parsed = () => {
     try {
       return JSON.parse(text);
     } catch {
-      onError("The definition is not valid JSON.");
+      setError("The definition is not valid JSON.");
       return null;
     }
   };
   const run = async (dryRun) => {
+    setError(null);
+    setPreview(null);
     const doc = parsed();
     if (!doc) return;
     setBusy(true);
-    onError(null);
     try {
       const res = await apiClient.post(`/mcp-servers/${server.id}/push${dryRun ? "?dry_run=1" : ""}`, {
         definition: doc,
@@ -208,7 +212,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience
         onPushed(res.data.server, res.data.warnings || []);
       }
     } catch (err) {
-      onError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
+      setError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
     } finally {
       setBusy(false);
     }
@@ -219,7 +223,8 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience
         {platform === "Gateway"
           ? "AI Studio keeps this proxy on every gateway node: the push is refused if it changed on the gateways since this page loaded. Leave"
           : "The Dashboard is the source of truth: the push is refused if the proxy changed there since this page loaded. Leave"}{" "}
-        masked values (***) in place; they are restored from the live definition and never shown here.
+        masked values (***) in place; they are restored from the live definition and never shown here. If you rename an
+        entry or change its endpoint, enter its real secrets.
       </Typography>
       {platform === "Gateway" && (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="secret-ref-hint">
@@ -245,6 +250,11 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience
           {w}
         </Alert>
       ))}
+      {error && (
+        <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError(null)} data-testid="definition-error">
+          {error}
+        </Alert>
+      )}
       <Box sx={{ display: "flex", gap: 2, mt: 2 }}>
         <SecondaryOutlineButton onClick={() => run(true)} disabled={busy} data-testid="validate-definition">
           Validate definition
@@ -1024,7 +1034,6 @@ const MCPServerDetail = () => {
                 server={server}
                 platform={platform}
                 acceptsAudience={acceptsAudience}
-                onError={setError}
                 onNotice={notify}
                 onPushed={(s, warnings) => {
                   setServer(s);

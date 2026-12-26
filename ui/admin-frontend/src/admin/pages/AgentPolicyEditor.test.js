@@ -188,6 +188,31 @@ describe("AgentPolicyEditor form", () => {
   });
 });
 
+describe("AgentPolicyEditor sign-in modes", () => {
+  const modes = ["Its built-in gateway login", "A helper command (tyk-ai token)", "Its built-in OAuth login"];
+  const manage = () =>
+    fireEvent.change(section("credential").getByLabelText("Sign-in to the gateway: enforcement"), { target: { value: "default" } });
+
+  it("offers only the user's own key in the Community Edition", async () => {
+    mockEnterprise = false;
+    await renderEditor();
+    manage();
+    for (const name of modes) {
+      expect(section("credential").getByRole("option", { name: `${name} (Enterprise)` })).toBeDisabled();
+    }
+    openJSON();
+    expect(JSON.parse(json().value).credential).toEqual({ mode: "static", enforcement: "default" });
+  });
+
+  it("offers all of them in the Enterprise Edition", async () => {
+    await renderEditor();
+    manage();
+    for (const name of modes) expect(section("credential").getByRole("option", { name })).toBeEnabled();
+    openJSON();
+    expect(JSON.parse(json().value).credential).toEqual({ mode: "gateway_login", enforcement: "default" });
+  });
+});
+
 describe("AgentPolicyEditor preview", () => {
   it("shows each agent type with its files, differences and changes", async () => {
     const lost = { code: "not_enforced", field: "sandbox.mode", message: "It can still write." };
@@ -281,6 +306,23 @@ describe("AgentPolicyEditor publish", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("Version 6 is now the current version.")).toBeInTheDocument();
     expect(sent("versions")).toHaveLength(1);
+  });
+
+  it("asks for a confirmation if an agent may not work with the policy", async () => {
+    const blocked = { code: "may_fail", field: "permissions.deny", message: "It needs a sandbox on Windows." };
+    const codex = agent({ agent_type: "codex", warnings: [blocked], may_fail: [blocked] });
+    preview = () => answer({ current_version: "1", agents: [codex] });
+    publish = () => Promise.reject({ response: { status: 409, data: { needs_confirmation: [codex] } } });
+    await renderEditor();
+    const shown = within(await screen.findByTestId("preview-codex", undefined, { timeout: 3000 }));
+    expect(shown.getByRole("alert")).toHaveTextContent("The agent may not work:permissions.deny It needs a sandbox on Windows.");
+    expect(shown.getAllByText(/It needs a sandbox/)).toHaveLength(1);
+    const dialog = await openDialog();
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    const asked = await screen.findByTestId("confirm-codex");
+    expect(asked).toHaveTextContent("The agent may not work:permissions.deny It needs a sandbox on Windows.");
+    expect(asked).not.toHaveTextContent("not enforced");
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 
   it("checks the version again after a confirmation, and sends the same policy", async () => {

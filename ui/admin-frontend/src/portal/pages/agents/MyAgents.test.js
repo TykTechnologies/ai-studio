@@ -65,6 +65,15 @@ const choose = async (label, option) => {
 describe("MyAgents", () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it("shows no budget in the Community Edition, which enforces none", async () => {
+    routes([mine], { spend_tracked: false });
+    renderPage();
+    expect(await screen.findByTestId("my-agent-1")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Agent", "Owner", "Agent type", "Status", "Last seen"]);
+    expect(within(screen.getByTestId("my-agent-1")).getAllByRole("cell")).toHaveLength(5);
+    expect(document.body).not.toHaveTextContent(/budget|spend this period|\$/i);
+  });
+
   it("lists my agents and my projects' agents with owner, type, status, spend and last seen", async () => {
     routes();
     renderPage();
@@ -180,12 +189,11 @@ describe("MyAgents", () => {
 
 describe("my agents formatting", () => {
   it("spend against the allocation", () => {
-    expect(spendText(usage(), true)).toBe("$3.00 of $20.00 (15%)");
-    expect(spendText(usage({ monthly_budget: null, percentage: null }), true)).toBe("$3.00 (no limit)");
-    expect(spendText(usage(), false)).toBe("— of $20.00");
-    expect(spendText(usage({ mixed_currency_spend: { EUR: 2, USD: 1 } }), true)).toMatch(/mixed currencies\) of /);
-    expect(spendText(usage({ mixed_currency_spend: { EUR: 2, USD: 1 } }), true)).not.toMatch(/%/);
-    expect(spendText(null, true)).toBe("—");
+    expect(spendText(usage())).toBe("$3.00 of $20.00 (15%)");
+    expect(spendText(usage({ monthly_budget: null, percentage: null }))).toBe("$3.00 (no limit)");
+    expect(spendText(usage({ mixed_currency_spend: { EUR: 2, USD: 1 } }))).toMatch(/mixed currencies\) of /);
+    expect(spendText(usage({ mixed_currency_spend: { EUR: 2, USD: 1 } }))).not.toMatch(/%/);
+    expect(spendText(null)).toBe("—");
   });
 
   it("owner and last seen", () => {

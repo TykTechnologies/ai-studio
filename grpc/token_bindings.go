@@ -415,57 +415,6 @@ func suspendedAgentApps(agents []*pb.AgentAppConfig) []uint32 {
 	return tokenbinding.AgentStatus(ids)
 }
 
-// appState is what decides whether an App's key and its clients' tokens
-// are served (appServed).
-type appState struct {
-	AppID         uint
-	Kind          string
-	AgentStatus   string
-	IsActive      bool
-	CredentialID  uint
-	OwnerDisabled *bool // nil: no owner
-}
-
-// appStateColumns selects an appState from apps joined by joinAppOwner.
-const appStateColumns = "apps.id AS app_id, apps.kind, apps.agent_status, apps.is_active, apps.credential_id, users.disabled AS owner_disabled"
-
-// joinAppOwner joins an App's owner as users: none for an App its project
-// owns, whose user_id only records its creator (models.App.OwnerUserID).
-func joinAppOwner(q *gorm.DB) *gorm.DB {
-	return q.Joins("LEFT JOIN users ON users.id = apps.user_id AND apps.owner_type <> ? AND users.deleted_at IS NULL", models.AppOwnerProject)
-}
-
-// appServed returns whether each of apps is served: active, not a suspended
-// or revoked agent (models.App.AgentUsable), its credential (if it has one)
-// active and its owner (if any is left) not disabled.
-func appServed(db *gorm.DB, apps []appState) (func(appState) bool, error) {
-	// Which credentials are active: read through the Credential model, by
-	// ID and state only (never the secret). Each is listed once.
-	var credIDs []uint
-	seen := map[uint]bool{}
-	for _, a := range apps {
-		if a.CredentialID != 0 && !seen[a.CredentialID] {
-			seen[a.CredentialID] = true
-			credIDs = append(credIDs, a.CredentialID)
-		}
-	}
-	active := map[uint]bool{}
-	for ids := range slices.Chunk(credIDs, 500) {
-		var on []uint
-		if err := db.Model(&models.Credential{}).Where("id IN ? AND active = ?", ids, true).Pluck("id", &on).Error; err != nil {
-			return nil, err
-		}
-		for _, id := range on {
-			active[id] = true
-		}
-	}
-	return func(a appState) bool {
-		app := models.App{Kind: a.Kind, AgentStatus: a.AgentStatus}
-		return a.IsActive && app.AgentUsable() &&
-			(a.CredentialID == 0 || active[a.CredentialID]) && (a.OwnerDisabled == nil || !*a.OwnerDisabled)
-	}, nil
-}
-
 // tokenUserLinks lists the token user links of a canonical namespace
 // (TAS-84 znqr.27, identity contract R12): the links of the users who are
 // not service accounts, under an enabled issuer. Each says whether the user
@@ -740,13 +689,13 @@ func liveSPIFFEBindings(db *gorm.DB, namespace string, agents []*pb.AgentAppConf
 }
 
 // approvedBinding is a binding approvedBindings found; Off when its App is
-// not served (appServed).
+// not served (services.AppsNotServed).
 type approvedBinding struct {
 	IssuerID uint
 	TenantID string
 	ClientID string
-	State    appState `gorm:"embedded"`
-	Off      bool     `gorm:"-"`
+	State    services.AppState `gorm:"embedded"`
+	Off      bool              `gorm:"-"`
 }
 
 // approvedBindings reads the approved bindings of kind of the Apps a
@@ -757,24 +706,24 @@ type approvedBinding struct {
 // narrow adds to the query.
 func approvedBindings(db *gorm.DB, namespace, kind string, narrow func(*gorm.DB) *gorm.DB) ([]approvedBinding, error) {
 	var rows []approvedBinding
-	q := narrow(joinAppOwner(db.Model(&models.AppTokenBinding{}).
+	q := narrow(services.JoinAppOwner(db.Model(&models.AppTokenBinding{}).
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL")).
 		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ?", kind, models.TokenBindingApproved).
 		Where("(apps.namespace = '' OR apps.namespace = ?)", namespace))
 	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id",
-		appStateColumns).Scan(&rows).Error; err != nil {
+		services.AppStateColumns).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	states := make([]appState, len(rows))
+	states := make([]services.AppState, len(rows))
 	for i, r := range rows {
 		states[i] = r.State
 	}
-	served, err := appServed(db, states)
+	notServed, err := services.AppsNotServed(db, states)
 	if err != nil {
 		return nil, err
 	}
 	for i := range rows {
-		rows[i].Off = !served(rows[i].State)
+		rows[i].Off = notServed(rows[i].State) != ""
 	}
 	return rows, nil
 }

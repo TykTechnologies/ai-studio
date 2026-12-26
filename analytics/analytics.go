@@ -375,7 +375,7 @@ func RecordProjectContentMessage(
 
 	// Get cache token information from the response if available. Value types
 	// differ by provider (Google's are int32), and OpenAI reports its cached
-	// prompt tokens as PromptCachedTokens.
+	// prompt tokens as PromptCachedTokens and PromptCacheWriteTokens.
 	if usageInfo == nil && len(cr.Choices) > 0 {
 		usageInfo = cr.Choices[0].GenerationInfo
 	}
@@ -387,6 +387,9 @@ func RecordProjectContentMessage(
 		rec.CacheReadPromptTokens = generationInfoInt(info, "CacheReadInputTokens")
 		if rec.CacheReadPromptTokens == 0 && vendor == models.OPENAI {
 			rec.CacheReadPromptTokens = generationInfoInt(info, "PromptCachedTokens")
+		}
+		if rec.CacheWritePromptTokens == 0 && vendor == models.OPENAI {
+			rec.CacheWritePromptTokens = generationInfoInt(info, "PromptCacheWriteTokens")
 		}
 	}
 

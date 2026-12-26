@@ -39,7 +39,11 @@ beforeEach(() => {
       });
     }
     if (url === "/apps/9/effective-permissions" && opts?.params?.user_id === "6") {
-      return preview({ unrestricted: true, linked: false, permissions: [] });
+      return preview({
+        unrestricted: true,
+        linked: false,
+        permissions: [{ kind: "llm", id: 1, name: "Fast", entitled: true, effective: false, reason: "subject_not_provisioned" }],
+      });
     }
     if (url === "/apps/9/effective-permissions" && opts?.params?.user_id === "7") {
       return preview({
@@ -53,12 +57,12 @@ beforeEach(() => {
   });
 });
 
-const renderPanel = () =>
-  render(
-    <ThemeProvider theme={testTheme}>
-      <AgentEffectivePermissions appId="9" />
-    </ThemeProvider>
-  );
+const panel = (app) => (
+  <ThemeProvider theme={testTheme}>
+    <AgentEffectivePermissions app={app} />
+  </ThemeProvider>
+);
+const renderPanel = () => render(panel({ id: "9" }));
 
 const pick = async (name) => {
   const input = within(screen.getByTestId("effective-permissions-user")).getByRole("combobox");
@@ -90,7 +94,47 @@ describe("AgentEffectivePermissions", () => {
     await pick("bob@example.com");
     expect(await screen.findByText(/Group-based access is not enabled/)).toBeInTheDocument();
     expect(screen.getByTestId("effective-permissions-unlinked")).toBeInTheDocument();
-    expect(screen.getByText("This agent's App is granted nothing.")).toBeInTheDocument();
+    const row = within(screen.getByTestId("effective-llm-1"));
+    expect(row.getByText("Refused: the user has no linked token identity")).toBeInTheDocument();
+    expect(row.queryByText("Allowed")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("effective-permissions-off")).not.toBeInTheDocument();
+  });
+
+  it("says when the App is granted nothing", async () => {
+    const gets = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) =>
+      url === "/users" ? gets(url, opts) : preview({ unrestricted: true, linked: true, permissions: [] })
+    );
+    renderPanel();
+    await pick("Alice");
+    expect(await screen.findByText("This agent's App is granted nothing.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["suspended", "This agent is suspended."],
+    ["revoked", "This agent is revoked."],
+    ["app_off", "This agent's App is switched off."],
+    ["key_off", "This agent's key is switched off."],
+    ["owner_disabled", "This agent's owner is disabled."],
+  ])("reads again when the App changes and shows everything refused: %s", async (off, text) => {
+    const { rerender } = renderPanel();
+    await pick("Alice");
+    expect(within(await screen.findByTestId("effective-llm-1")).getByText("Allowed")).toBeInTheDocument();
+    const gets = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) =>
+      url === "/users"
+        ? gets(url, opts)
+        : preview({
+            unrestricted: false,
+            linked: true,
+            agent_off: off,
+            permissions: [{ kind: "llm", id: 1, name: "Fast", entitled: true, effective: false, reason: "agent_suspended" }],
+          })
+    );
+    rerender(panel({ id: "9" }));
+    expect(await screen.findByText(`${text} Microgateways refuse all its calls (agent_suspended).`)).toBeInTheDocument();
+    expect(within(screen.getByTestId("effective-llm-1")).getByText("Refused: the agent is switched off")).toBeInTheDocument();
+    expect(screen.queryByText("Allowed")).not.toBeInTheDocument();
   });
 
   it("says an admin is unrestricted", async () => {
@@ -99,6 +143,22 @@ describe("AgentEffectivePermissions", () => {
     expect(await screen.findByTestId("effective-permissions-unrestricted")).toHaveTextContent(/^Unrestricted \(admin\)/);
     expect(screen.queryByText(/Group-based access is not enabled/)).not.toBeInTheDocument();
     expect(within(screen.getByTestId("effective-llm-1")).getByText("Allowed")).toBeInTheDocument();
+  });
+
+  it("does not keep the last user's permissions when the next read fails", async () => {
+    renderPanel();
+    await pick("Alice");
+    await screen.findByTestId("effective-permissions-table");
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) =>
+      opts?.params?.user_id === "6" ? Promise.reject({ response: { status: 500, data: { errors: [{ detail: "database is down" }] } } }) : answer(url, opts),
+    );
+    await pick("bob@example.com");
+    expect(await screen.findByText("database is down")).toBeInTheDocument();
+    expect(screen.queryByTestId("effective-permissions-table")).not.toBeInTheDocument();
+    await pick("Root");
+    expect(await screen.findByTestId("effective-permissions-table")).toBeInTheDocument();
+    expect(screen.queryByText("database is down")).not.toBeInTheDocument();
   });
 
   it("shows the API's error", async () => {

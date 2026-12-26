@@ -12,8 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// routing is LeverRouting. The rollups do not have cache writes for an hour
-// apart, so at the other price all are for 5 minutes.
+// routing is LeverRouting.
 type routing struct {
 	From     string `json:"from"`
 	ToVendor string `json:"to_vendor"`
@@ -31,7 +30,10 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 		}
 	}
 	if moved.UncachedTokens+moved.CacheReadTokens+moved.CacheWriteTokens+moved.OutputTokens == 0 {
-		out.Skipped = models.WhatIfNoCalls
+		out.Skipped = models.WhatIfModelNotUsed
+		if s.otherModels[m.From] {
+			out.Skipped = models.WhatIfCurrency
+		}
 		return nil
 	}
 	var prices []models.ModelPrice
@@ -50,7 +52,19 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 	stored := p
 	// Without a price for the cache, its tokens are not free.
 	p.CacheReadPT, p.CacheWritePT = cmp.Or(p.CacheReadPT, p.CPIT), cmp.Or(p.CacheWritePT, p.CPIT)
-	cost := listCost(p, moved.UncachedTokens, moved.OutputTokens, moved.CacheReadTokens, moved.CacheWriteTokens, 0)
+	var hour int64
+	if moved.CacheWriteTokens > 0 && models.CacheWrite1hPriceFor(p.CacheWritePT, p.CacheWrite1hPT) != p.CacheWritePT {
+		var known bool
+		var err error
+		if hour, known, err = s.hourWrites(db, m.From, moved.CacheWriteTokens); err != nil {
+			return err
+		}
+		if !known {
+			out.Skipped = models.WhatIfCacheSplit
+			return nil
+		}
+	}
+	cost := listCost(p, moved.UncachedTokens, moved.OutputTokens, moved.CacheReadTokens, moved.CacheWriteTokens, hour)
 	if cost == 0 { // a price below 0 or far too high: the model is not free
 		out.Skipped = models.WhatIfNoPrice
 		return nil
@@ -60,6 +74,86 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 	projected.CostNanos += cost - moved.CostNanos
 	out.Baseline, out.Projected, out.QualityUnknown = &baseline, &projected, true
 	return nil
+}
+
+// cacheWrites are tokens written to the cache, and those of them that are kept for
+// an hour.
+type cacheWrites struct{ all, hour int64 }
+
+// hourWrites are how many of the written tokens, which the covered calls of a model
+// wrote to the cache, are kept for an hour. The rollups do not have them apart, the
+// chat records do. Those can have calls that are not covered or not in a rollup yet,
+// so known is false when the calls differ and the records have more tokens.
+func (s *whatIfScope) hourWrites(db *gorm.DB, model string, written int64) (hour int64, known bool, err error) {
+	w, read := s.recorded[model]
+	if !read {
+		if w, err = s.recordedWrites(db, model); err != nil {
+			return 0, false, err
+		}
+		s.recorded[model] = w
+	}
+	switch {
+	case w.all < written: // records are gone
+		return 0, false, nil
+	case w.hour == 0:
+		return 0, true, nil
+	case w.hour == w.all:
+		return written, true, nil
+	}
+	return w.hour, w.all == written, nil
+}
+
+// recordedWrites are the cache writes in the chat records of a model's calls that
+// can be covered: those with a session.
+func (s *whatIfScope) recordedWrites(db *gorm.DB, model string) (w cacheWrites, err error) {
+	q := db.Model(&models.LLMChatRecord{}).Where(models.NotOwnCallSQL("")).Where("app_id <> 0 AND session_id <> '' AND name = ?", model)
+	columns := "currency, agent_type_id, agent_type_source"
+	sessions := map[models.SessionKey]bool{}
+	if f := s.period; f != nil {
+		if isSQLite(db) {
+			// It has the time as text in its writer's zone. The wider range is for the
+			// index.
+			const zones = 15 * time.Hour
+			q = q.Where("time_stamp >= ? AND time_stamp < ? AND strftime('%Y-%m-%d', time_stamp) >= ? AND strftime('%Y-%m-%d', time_stamp) < ?",
+				f.From.Add(-zones), f.To.Add(zones), f.From.Format(time.DateOnly), f.To.Format(time.DateOnly))
+		} else {
+			q = q.Where("time_stamp >= ? AND time_stamp < ?", f.From, f.To)
+		}
+		if f.ProjectID != nil && *f.ProjectID == 0 {
+			q = q.Where("(project_id IS NULL OR project_id = 0)")
+		} else if f.ProjectID != nil {
+			q = q.Where("project_id = ?", *f.ProjectID)
+		}
+	} else {
+		columns = "currency, app_id, identity_user_id, session_id"
+		var apps []uint
+		var ids []string
+		for _, one := range s.sessions {
+			apps, ids = append(apps, one.AppID), append(ids, one.SessionID)
+			sessions[models.SessionKey{AppID: one.AppID, UserID: one.UserID, SessionID: one.SessionID}] = true
+		}
+		q = q.Where("app_id IN ? AND session_id IN ?", apps, ids)
+	}
+	var groups []struct {
+		models.LLMChatRecord
+		Written, Hour int64
+	}
+	if err := q.Select(columns + ", COALESCE(SUM(cache_write_prompt_tokens), 0) AS written, COALESCE(SUM(cache_write_1h_prompt_tokens), 0) AS hour").
+		Group(columns).Scan(&groups).Error; err != nil {
+		return w, err
+	}
+	for i := range groups {
+		g := &groups[i]
+		r := &g.LLMChatRecord
+		switch {
+		case currencyOf(r) != s.currency,
+			s.period == nil && !sessions[models.SessionKey{AppID: r.AppID, UserID: userOf(r), SessionID: r.SessionID}],
+			s.period != nil && s.period.AgentType != nil && agentTypeOf(r) != *s.period.AgentType:
+			continue
+		}
+		w.all, w.hour = w.all+g.Written, w.hour+g.Hour
+	}
+	return w, nil
 }
 
 // listCost is what tokens cost at a list price. hour is the part of write that
