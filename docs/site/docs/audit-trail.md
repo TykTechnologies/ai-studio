@@ -39,9 +39,9 @@ Recording happens after the handler completes, off the request path: records are
 | `status` | HTTP response status. |
 | `resource_type`, `resource_id`, `resource_name` | The object touched, e.g. `llm` / `12` / `gpt-4-prod`. The name is resolved from the row (name, email, variable name, ...) so a deleted object is still identifiable. |
 | `diff` | Field-level changes. See below. |
-| `error` | The error message from the response body when the request failed. |
+| `error` | The error message from the response body when the request failed. If that body is not JSON or is too large, its size. |
 | `duration_ms` | Handler time. |
-| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. |
+| `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. A body over `AUDIT_MAX_BODY_BYTES`, or one that is not a JSON object or array, is recorded by its size only (`body_bytes`). |
 
 ### Who acted, and for whom
 
