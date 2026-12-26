@@ -346,21 +346,39 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32
 }
 
 // actorApp is the agent App that a token of an unbound client runs as: its
-// actingAgent (contract section 2, TAS-84 znqr.308). One whose App this edge
-// does not hold is a retryable 503, never the user's own access.
-func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
-	appID, err := a.actingAgent(res, 0)
-	if err != nil || appID == 0 {
+// actingAgent (contract section 2, TAS-84 znqr.308). One that this edge does
+// not hold yet is fetched from the control plane (fetchAgentApp), which only a
+// verified actor bound to a usable agent can cause. Until the edge has it the
+// answer is a retryable 503, never the user's own access.
+func (a *TokenAuthenticator) actorApp(ctx context.Context, res *tokenauth.Result) (uint32, error) {
+	appID, held, err := a.heldActor(res)
+	if err != nil || appID == 0 || held {
+		return appID, err
+	}
+	if err := a.fetchAgentApp(ctx, uint(appID)); err != nil {
+		// Its refusal is a workload's (invalid_token). This token is valid,
+		// and the edge's own list has the agent as usable.
+		return 0, fmt.Errorf("the acting agent's App %d is not on this gateway yet: %w: %v", appID, coresvc.ErrCredentialCheckUnavailable, err)
+	}
+	// The control plane may have suspended the agent, or bound the actor to
+	// another one, meanwhile.
+	if appID, held, err = a.heldActor(res); err != nil {
 		return 0, err
 	}
-	held, err := a.hasApp(appID)
-	if err != nil {
-		return 0, err
-	}
-	if !held {
-		return 0, fmt.Errorf("the acting agent's App %d is not on this gateway yet: %w", appID, coresvc.ErrCredentialCheckUnavailable)
+	if appID == 0 || !held {
+		return 0, fmt.Errorf("the token's acting agent changed while its App was fetched: %w", coresvc.ErrCredentialCheckUnavailable)
 	}
 	return appID, nil
+}
+
+// heldActor is the token's actingAgent, 0 when there is none, and whether
+// this edge holds its App.
+func (a *TokenAuthenticator) heldActor(res *tokenauth.Result) (appID uint32, held bool, err error) {
+	if appID, err = a.actingAgent(res, 0); err != nil || appID == 0 {
+		return 0, false, err
+	}
+	held, err = a.hasApp(appID)
+	return appID, held, err
 }
 
 // bound serves a token whose client, or whose actor, is bound to appID, as
