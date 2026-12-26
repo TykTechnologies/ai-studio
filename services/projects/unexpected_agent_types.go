@@ -29,9 +29,24 @@ type UnexpectedAgentType struct {
 	// verified call if there is one.
 	Source authidentity.AgentTypeSource
 	Calls  int64
-	// LastCall is the time (UTC) of the latest call, and AppID its App.
+	// LastCall is the time (UTC) of the latest call.
 	LastCall time.Time
-	AppID    uint
+
+	recordedAs string // the agent type on the latest call's record
+	window     Range
+}
+
+// LastApp is the id of the latest call's App. It is read on its own: grouping
+// the calls by App too would fill maxUnexpectedAgentTypeRows with the Apps of
+// one agent type.
+func (u *UnexpectedAgentType) LastApp(db *gorm.DB) (uint, error) {
+	var ids []uint
+	err := unexpectedCalls(db, u.window).Where("project_id = ? AND agent_type_id = ?", u.ProjectID, u.recordedAs).
+		Order("time_stamp DESC").Limit(1).Pluck("app_id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
 }
 
 // Verified reports whether a call's agent type was verified, not only
@@ -51,9 +66,22 @@ func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
 		Order("id").Find(&all).Error; err != nil {
 		return nil, err
 	}
+	all = slices.DeleteFunc(all, func(p models.Project) bool { return len(p.ExpectedAgentTypes) == 0 })
+	if len(all) == 0 {
+		return nil, nil
+	}
+	ids := make([]uint, len(all))
+	for i, p := range all {
+		ids[i] = p.ID
+	}
+	// Normally none: then this is the only query on the records.
+	var called []uint
+	if err := unexpectedCalls(db, r).Where("project_id IN ?", ids).Distinct().Pluck("project_id", &called).Error; err != nil {
+		return nil, err
+	}
 	var out []UnexpectedAgentType
 	for _, p := range all {
-		if len(p.ExpectedAgentTypes) == 0 {
+		if !slices.Contains(called, p.ID) {
 			continue
 		}
 		types, err := unexpectedAgentTypesOf(db, p, r)
@@ -65,12 +93,17 @@ func UnexpectedAgentTypes(db *gorm.DB, r Range) ([]UnexpectedAgentType, error) {
 	return out, nil
 }
 
+func unexpectedCalls(db *gorm.DB, r Range) *gorm.DB {
+	return records(db, r).
+		Where("agent_type_mismatch = ? AND agent_type_id <> ''", models.AgentTypeMismatchUnexpected).
+		Where(models.NotOwnCallSQL(""))
+}
+
 func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, r Range) ([]UnexpectedAgentType, error) {
-	rows, err := records(db, r).
-		Select("agent_type_id, COALESCE(agent_type_source, ''), app_id, COUNT(*), MAX(time_stamp)").
-		Where("project_id = ? AND agent_type_mismatch = ? AND agent_type_id <> ''", p.ID, models.AgentTypeMismatchUnexpected).
-		Where(models.NotOwnCallSQL("")).
-		Group("agent_type_id, COALESCE(agent_type_source, ''), app_id").
+	rows, err := unexpectedCalls(db, r).
+		Select("agent_type_id, COALESCE(agent_type_source, ''), COUNT(*), MAX(time_stamp)").
+		Where("project_id = ?", p.ID).
+		Group("agent_type_id, COALESCE(agent_type_source, '')").
 		Order("MAX(CASE WHEN agent_type_source IN ('" + string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "') THEN 0 ELSE 1 END), MIN(time_stamp), agent_type_id").
 		Limit(maxUnexpectedAgentTypeRows).Rows()
 	if err != nil {
@@ -79,23 +112,24 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, r Range) ([]Unexpecte
 	defer rows.Close()
 	rule := AgentTypeRule{Expected: p.ExpectedAgentTypes}
 	var out []UnexpectedAgentType // in the order of the rows
+	index := map[string]int{}     // of an agent type in out
 	for rows.Next() {
-		u := UnexpectedAgentType{ProjectID: p.ID, ProjectName: p.Name, Expected: p.ExpectedAgentTypes}
+		u := UnexpectedAgentType{ProjectID: p.ID, ProjectName: p.Name, Expected: p.ExpectedAgentTypes, window: r}
 		var last any
-		if err := rows.Scan(&u.AgentType, &u.Source, &u.AppID, &u.Calls, &last); err != nil {
+		if err := rows.Scan(&u.AgentType, &u.Source, &u.Calls, &last); err != nil {
 			return nil, err
 		}
 		at := timeOf(last)
 		if flag, _ := rule.Check(&authidentity.AgentType{ID: u.AgentType, Source: u.Source}); at == nil || flag != models.AgentTypeMismatchUnexpected {
 			continue
 		}
-		u.LastCall = *at
+		u.LastCall, u.recordedAs = *at, u.AgentType
 		if u.Source == authidentity.AgentTypeDeclared {
 			u.AgentType = cmp.Or(models.DiscoveredAgentTypeID(u.AgentType), u.AgentType)
 		}
-		i := slices.IndexFunc(out, func(o UnexpectedAgentType) bool { return o.AgentType == u.AgentType })
-		if i < 0 {
-			out = append(out, u)
+		i, ok := index[u.AgentType]
+		if !ok {
+			index[u.AgentType], out = len(out), append(out, u)
 			continue
 		}
 		o := &out[i]
@@ -104,7 +138,7 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, r Range) ([]Unexpecte
 			o.Source = u.Source
 		}
 		if u.LastCall.After(o.LastCall) {
-			o.LastCall, o.AppID = u.LastCall, u.AppID
+			o.LastCall, o.recordedAs = u.LastCall, u.recordedAs
 		}
 	}
 	if err := rows.Err(); err != nil {

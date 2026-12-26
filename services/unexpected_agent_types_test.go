@@ -35,7 +35,7 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			return u
 		}
 		admin, lead := user("admin", true, true, false), user("lead", false, false, false)
-		user("quiet admin", true, false, false)
+		quiet := user("quiet admin", true, false, false)
 		coordinator, gone := user("coordinator", false, false, false), user("gone", false, false, true)
 
 		project := func(code string, expected ...string) uint {
@@ -48,6 +48,8 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 			coordinator.ID: models.ProjectRoleCoordinator, gone.ID: models.ProjectRoleLead} {
 			create(&models.ProjectRole{ProjectID: eng, UserID: u, Role: role})
 		}
+		// A Lead is told although they switched the administrators' notifications off.
+		create(&models.ProjectRole{ProjectID: other, UserID: quiet.ID, Role: models.ProjectRoleLead})
 		credential := &models.Credential{KeyID: "bot"}
 		create(credential)
 		app := &models.App{Name: "Bot", UserID: lead.ID, CredentialID: credential.ID}
@@ -101,30 +103,44 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		assert.Equal(t, []sent{
 			{admin.ID, codex, adminLink}, {lead.ID, codex, leadLink},
 			{admin.ID, "Unexpected agent type in project Team *other*: acme_bot", fmt.Sprintf("/admin/projects/%d", other)},
+			{quiet.ID, "Unexpected agent type in project Team *other*: acme_bot", fmt.Sprintf("/admin/projects/%d", other)},
 		}, got)
 		assert.Equal(t, "Project Team *eng* received LLM calls from the agent type codex, which is not one of its expected agent types (claude_code). "+
 			"The agent type was detected from the request; it is not verified.\n\nLatest call: 2026-12-26 00:36 UTC, App Bot.\n\n"+
 			"If this agent type may be used, add it to the project's expected agent types.", content[0])
 		assert.Contains(t, content[2], "The agent type is verified.")
 
-		assert.Equal(t, mailedTo{admin.Email, lead.Email, admin.Email}, *mailed)
+		assert.Equal(t, mailedTo{admin.Email, lead.Email, admin.Email, quiet.Email}, *mailed)
 		*mailed = nil
 		require.NoError(t, models.SetEmailNotificationsEnabled(db, admin.ID, false))
 
 		// Not again: neither for more calls of the day, nor the next day for
 		// yesterday's.
 		call(eng, ago(0), "codex", "detected", unexpected)
+		reads, writes := map[string]int{}, 0
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("count_reads", func(tx *gorm.DB) { reads[tx.Statement.Table]++ }))
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("count_writes", func(*gorm.DB) { writes++ }))
+		require.NoError(t, s.NotifyUnexpectedAgentTypes(context.Background(), notifier, now.Add(10*time.Minute)))
+		assert.Zero(t, writes)
+		assert.Zero(t, reads["apps"])
+		assert.Equal(t, 1, reads["notifications"])
+		assert.Empty(t, *mailed)
+		// A Lead added during the day still gets theirs.
+		late := user("late lead", false, false, false)
+		create(&models.ProjectRole{ProjectID: eng, UserID: late.ID, Role: models.ProjectRoleLead})
 		got, _ = run(now.Add(10 * time.Minute))
-		assert.Empty(t, got)
+		assert.Equal(t, []sent{{late.ID, codex, leadLink}}, got)
+		assert.Equal(t, mailedTo{late.Email}, *mailed)
+		*mailed = nil
 		got, _ = run(now.Add(23*time.Hour + 30*time.Minute))
 		assert.Empty(t, got)
 		// A call of the next day is reported.
 		call(eng, now.Add(23*time.Hour+10*time.Minute), "codex", "declared", unexpected)
 		got, content = run(now.Add(23*time.Hour + 30*time.Minute))
-		assert.Equal(t, []sent{{admin.ID, codex, adminLink}, {lead.ID, codex, leadLink}}, got)
+		assert.Equal(t, []sent{{admin.ID, codex, adminLink}, {lead.ID, codex, leadLink}, {late.ID, codex, leadLink}}, got)
 		assert.Contains(t, content[0], "The client named this agent type itself; it is not verified.")
 
-		assert.Equal(t, mailedTo{lead.Email}, *mailed, "the administrator switched emails off")
+		assert.Equal(t, mailedTo{lead.Email, late.Email}, *mailed, "the administrator switched emails off")
 
 		// Any name can be declared: at most ten a day, the verified one first.
 		later := now.Add(72 * time.Hour)
@@ -133,9 +149,25 @@ func TestNotifyUnexpectedAgentTypes_Postgres(t *testing.T) {
 		}
 		call(other, later.Add(-time.Minute), "real", "registry", unexpected)
 		got, _ = run(later)
-		require.Len(t, got, 10)
+		require.Len(t, got, 2*10) // two recipients
 		assert.Equal(t, "Unexpected agent type in project Team *other*: real", got[0].title)
+		assert.Contains(t, got[19].title, "08", "then those seen first")
 		got, _ = run(later.Add(10 * time.Minute))
 		assert.Empty(t, got)
+
+		// One agent type in very many Apps does not hide another.
+		later = later.Add(72 * time.Hour)
+		var many []models.LLMChatRecord
+		for i := range 1001 {
+			many = append(many, models.LLMChatRecord{ProjectID: &other, AppID: uint(1000 + i), TimeStamp: later.Add(-time.Hour), InteractionType: models.ProxyInteraction,
+				AnalyticsIdentity: models.AnalyticsIdentity{AgentTypeID: "codex", AgentTypeSource: "detected"},
+				AgentCall:         models.AgentCall{AgentTypeMismatch: unexpected}})
+		}
+		require.NoError(t, db.CreateInBatches(many, 100).Error)
+		call(other, later.Add(-time.Minute), "cursor", "detected", unexpected)
+		got, content = run(later)
+		require.Len(t, got, 2*2)
+		assert.Contains(t, got[2].title, "cursor")
+		assert.Contains(t, content[2], "App Bot.")
 	})
 }
