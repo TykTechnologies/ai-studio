@@ -8,6 +8,7 @@ package agentregistry
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -48,8 +49,9 @@ type Key struct {
 type Registry struct {
 	agents   map[uint]*Agent
 	bindings map[Key]*Agent
-	// entra is the Entra agent bindings by issuer and value (EntraAgent).
-	entra map[Key]*Agent
+	// anyTenant is the token subject and Entra agent bindings without their
+	// tenant (EntraAgent, OtherTenant).
+	anyTenant map[Key]*Agent
 	// unresolved is the Apps known to be agents that agents does not hold.
 	unresolved map[uint]bool
 	// unchecked: the gateway could not read which agents are suspended
@@ -69,7 +71,7 @@ var ErrUnresolved = errors.New("the App is an agent whose configuration has not 
 // App id are left out, and a binding repeated across agents (the hub keeps
 // them unique) resolves to none of them.
 func New(cfgs []*pb.AgentAppConfig) *Registry {
-	r := &Registry{agents: map[uint]*Agent{}, bindings: map[Key]*Agent{}, entra: map[Key]*Agent{}}
+	r := &Registry{agents: map[uint]*Agent{}, bindings: map[Key]*Agent{}, anyTenant: map[Key]*Agent{}}
 	repeated := map[Key]bool{}
 	for _, c := range cfgs {
 		if c == nil || c.AppId == 0 {
@@ -87,10 +89,10 @@ func New(cfgs []*pb.AgentAppConfig) *Registry {
 				repeated[k] = true
 			}
 			r.bindings[k] = a
-			if k.Kind == models.AppBindingEntraAgent {
+			if slices.Contains(subjectKinds, k.Kind) {
 				k.TenantID = ""
-				if r.entra[k] == nil {
-					r.entra[k] = a
+				if r.anyTenant[k] == nil {
+					r.anyTenant[k] = a
 				}
 			}
 		}
@@ -176,7 +178,47 @@ func (r *Registry) EntraAgent(issuerID uint, value string) *Agent {
 	if r == nil || value == "" {
 		return nil
 	}
-	return r.entra[Key{Kind: models.AppBindingEntraAgent, IssuerID: issuerID, Value: value}]
+	return r.anyTenant[Key{Kind: models.AppBindingEntraAgent, IssuerID: issuerID, Value: value}]
+}
+
+// subjectKinds are the bindings that name an agent by its ID from the issuer.
+var subjectKinds = []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent}
+
+// OtherTenant returns the agent App that the request's verified actor, else
+// its subject, is bound to with another tenant than the token's, or with none,
+// or nil. An actor that a binding with the token's tenant names, of any kind,
+// is that binding's agent.
+//
+// It is for refusing the token: only a binding with the token's tenant makes a
+// request run as the agent (Resolve).
+func (r *Registry) OtherTenant(req Request) *Agent {
+	if r == nil || req.Identity == nil || req.IssuerID == 0 {
+		return nil
+	}
+	if actor := req.Identity.Actor; actor.Verified() && actor.IssuedBy(req.IssuerURL) {
+		if a, _ := r.fromActor(req); a == nil {
+			if a := r.otherTenant(req, actor.ID); a != nil {
+				return a
+			}
+		}
+	}
+	if subject := req.Identity.Subject; subject.Verified() {
+		return r.otherTenant(req, subject.ID)
+	}
+	return nil
+}
+
+func (r *Registry) otherTenant(req Request, id string) *Agent {
+	var other *Agent
+	for _, kind := range subjectKinds {
+		if r.Bound(Key{Kind: kind, IssuerID: req.IssuerID, TenantID: req.TenantID, Value: id}) != nil {
+			return nil
+		}
+		if other == nil && id != "" {
+			other = r.anyTenant[Key{Kind: kind, IssuerID: req.IssuerID, Value: id}]
+		}
+	}
+	return other
 }
 
 // Request is what an authenticated request presents, for resolving its
@@ -235,7 +277,7 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 		return nil, nil
 	}
 	if req.IssuerID != 0 && id.Subject.Verified() {
-		for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent} {
+		for _, kind := range subjectKinds {
 			if r.Bound(Key{Kind: kind, IssuerID: req.IssuerID, TenantID: req.TenantID, Value: id.Subject.ID}) != nil {
 				return nil, authidentity.NewError(authidentity.ErrInvalidToken, ReasonSubjectIsAgent)
 			}

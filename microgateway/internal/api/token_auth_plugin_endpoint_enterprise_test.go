@@ -113,6 +113,9 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	t.Cleanup(store.Close)
+	// The control plane's first message, without agents.
+	t.Cleanup(services.ForgetAgents)
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.FromProto([]*pb.TokenBinding{
 		{IssuerId: 4, TenantId: "t", ClientId: "client-a", AppId: 7301},
 		{IssuerId: 4, TenantId: "t", ClientId: "client-off", AppId: 7302},

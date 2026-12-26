@@ -56,6 +56,14 @@ func agentsList(cfgs ...*pb.AgentAppConfig) *pb.TokenBindingTable {
 
 func noLists() *pb.TokenBindingTable { return &pb.TokenBindingTable{Full: true} }
 
+// tellNoAgents is the first message of a control plane that sends no agents:
+// from then on, a verified actor that is not known as an agent is none.
+func tellNoAgents(t *testing.T, store *TokenBindingStore) {
+	t.Helper()
+	require.NoError(t, store.ApplyAgentLists(noLists()))
+	t.Cleanup(ForgetAgents)
+}
+
 // holdSnapshotAgents applies a new snapshot with cfgs.
 func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) {
 	installAgentApps(cfgs, nextHubTime(), time.Time{})

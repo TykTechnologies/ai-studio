@@ -286,6 +286,9 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 	if err := a.unprovenAgent(res); err != nil {
 		return c, err
 	}
+	if err := agentOfOtherTenant(res); err != nil {
+		return c, err
+	}
 	if c.user = a.tokenUser(res); c.user.link.Disabled {
 		return c, userDisabled(res, c.appID)
 	}
@@ -320,10 +323,33 @@ func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result) error {
 	if !agent.Usable() {
 		return refusedToken(&refused, agent.AppID, agentSuspended(agent.AppID))
 	}
-	answer := authidentity.NewError(authidentity.ErrInvalidToken, string(tokenauth.ReasonAgentUnproven)+": "+token.Detail).ForApp(agent.AppID)
+	return agentTokenRefused(&refused, agent, tokenauth.ReasonAgentUnproven, token.Detail)
+}
+
+// agentOfOtherTenant refuses a token that names an agent whose binding has
+// another tenant than the token, or none (agentregistry.Registry.OtherTenant).
+// While the edge cannot read the agents it last held, one it does not find is
+// left to the checks of the actor.
+func agentOfOtherTenant(res *tokenauth.Result) error {
+	agent := InstalledAgents().OtherTenant(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID,
+		IssuerURL: installedIssuer(res.IssuerID).GetIssuerUrl(), TenantID: res.TenantID})
+	switch {
+	case agent == nil:
+		return nil
+	case !agent.Usable():
+		return refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
+	}
+	return agentTokenRefused(res, agent, tokenauth.ReasonAgentTenant,
+		"the tenant ID of the agent's identity binding is not the token's: check the binding, and if it is wrong, remove it and add it with the agent's tenant ID")
+}
+
+// agentTokenRefused is the refusal of a token of agent's as invalid_token,
+// which the audit trail records with detail.
+func agentTokenRefused(res *tokenauth.Result, agent *agentregistry.Agent, reason tokenauth.Reason, detail string) error {
+	answer := authidentity.NewError(authidentity.ErrInvalidToken, string(reason)+": "+detail).ForApp(agent.AppID)
 	answer.Audit = true
-	return refusedToken(&refused, agent.AppID, &answeredRefusal{answer: answer,
-		refusal: &tokenauth.RefusalError{Reason: tokenauth.ReasonAgentUnproven, IssuerSlug: res.IssuerSlug, Err: errors.New(token.Detail)}})
+	return refusedToken(res, agent.AppID, &answeredRefusal{answer: answer,
+		refusal: &tokenauth.RefusalError{Reason: reason, IssuerSlug: res.IssuerSlug, Err: errors.New(detail)}})
 }
 
 // clientAppOff refuses a client bound to an App that is not served now: an
