@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,12 +161,12 @@ func TestKeptStream_EndlessEvent(t *testing.T) {
 // hashed is the size and hash of what is written to it.
 type hashed struct {
 	hash.Hash
-	n int
+	n atomic.Int64
 }
 
 func newHashed() *hashed { return &hashed{Hash: sha256.New()} }
 
-func (h *hashed) Write(b []byte) (int, error) { h.n += len(b); return h.Hash.Write(b) }
+func (h *hashed) Write(b []byte) (int, error) { h.n.Add(int64(len(b))); return h.Hash.Write(b) }
 
 func (l longWire) sum(size int) *hashed {
 	h := newHashed()
@@ -205,6 +206,13 @@ func (l longWire) harness(t *testing.T, serve http.HandlerFunc, filters ...*mode
 // stream sends the call and hashes the answer without keeping it.
 func (l longWire) stream(t *testing.T, h *failoverHarness) (*http.Response, *hashed, error) {
 	t.Helper()
+	got := newHashed()
+	resp, err := l.streamTo(t, h, got)
+	return resp, got, err
+}
+
+func (l longWire) streamTo(t *testing.T, h *failoverHarness, got *hashed) (*http.Response, error) {
+	t.Helper()
 	path, body := l.route()
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, strings.NewReader(body))
 	require.NoError(t, err)
@@ -216,9 +224,8 @@ func (l longWire) stream(t *testing.T, h *failoverHarness) (*http.Response, *has
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	got := newHashed()
 	_, err = io.Copy(got, resp.Body)
-	return resp, got, err
+	return resp, err
 }
 
 func heapInUse() uint64 {
@@ -237,16 +244,25 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 	for _, l := range longWires(t, 4000) {
 		t.Run(l.name, func(t *testing.T) {
 			var before, during uint64
-			h := l.harness(t, l.serve(size, func() { during = heapInUse() }))
+			want, got := l.sum(size), newHashed()
+			// Measured when the client has all but the end: the gateway is idle
+			// then, and what its work allocates and drops is not counted.
+			sent := want.n.Load() - int64(len(l.end))
+			h := l.harness(t, l.serve(size, func() {
+				for wait := time.Now().Add(time.Minute); got.n.Load() < sent && time.Now().Before(wait); {
+					time.Sleep(time.Millisecond)
+				}
+				assert.Equal(t, sent, got.n.Load(), "the client gets events as they come")
+				during = heapInUse()
+			}))
 			h.proxy.config.MaxResponseBytes = limit
 			before = heapInUse()
-			resp, got, err := l.stream(t, h)
+			resp, err := l.streamTo(t, h, got)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			want := l.sum(size)
-			assert.Equal(t, want.n, got.n)
+			assert.Equal(t, want.n.Load(), got.n.Load())
 			assert.Equal(t, want.Sum(nil), got.Sum(nil))
-			assert.Less(t, int64(during)-int64(before), int64(3*limit), "heap growth while the stream runs")
+			assert.Less(t, int64(during)-int64(before), int64(2*limit), "heap growth while the stream runs")
 
 			recs, logs := h.usage()
 			require.Len(t, recs, 1)
