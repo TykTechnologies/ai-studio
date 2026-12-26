@@ -846,23 +846,28 @@ const LLMDetails = () => {
             <Grid item xs={9}>
               <PrivacyLevelChip score={llm.attributes.privacy_score} />
             </Grid>
-            <Grid item xs={3}>
-              <FieldLabel>{budgetLabel(llm.attributes.budget_period)}:</FieldLabel>
-            </Grid>
-            <Grid item xs={9}>
-              <FieldValue>
-                {formatBudgetDisplay({
-                  monthlyBudget: llm.attributes.monthly_budget,
-                  budgetPeriod: llm.attributes.budget_period,
-                  currentUsage: budgetUsageData?.current_usage,
-                  percentage: budgetUsageData?.percentage,
-                  budgetStartDate: llm.attributes.budget_start_date || budgetUsageData?.start_date,
-                  periodStart: budgetUsageData?.period_start,
-                  periodEnd: budgetUsageData?.period_end,
-                  currency: budgetUsageData?.currency
-                })}
-              </FieldValue>
-            </Grid>
+            {/* The Community Edition enforces no budget. */}
+            {isEnterprise && (
+              <>
+                <Grid item xs={3}>
+                  <FieldLabel>{budgetLabel(llm.attributes.budget_period)}:</FieldLabel>
+                </Grid>
+                <Grid item xs={9}>
+                  <FieldValue>
+                    {formatBudgetDisplay({
+                      monthlyBudget: llm.attributes.monthly_budget,
+                      budgetPeriod: llm.attributes.budget_period,
+                      currentUsage: budgetUsageData?.current_usage,
+                      percentage: budgetUsageData?.percentage,
+                      budgetStartDate: llm.attributes.budget_start_date || budgetUsageData?.start_date,
+                      periodStart: budgetUsageData?.period_start,
+                      periodEnd: budgetUsageData?.period_end,
+                      currency: budgetUsageData?.currency
+                    })}
+                  </FieldValue>
+                </Grid>
+              </>
+            )}
             {Object.keys(llm.attributes.price_multipliers || {}).length > 0 && (
               <>
                 <Grid item xs={3}>

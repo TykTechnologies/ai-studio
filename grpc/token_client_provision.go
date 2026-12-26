@@ -8,6 +8,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"google.golang.org/grpc/codes"
@@ -145,14 +146,16 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 }
 
 // readyAgentApp answers READY, with the App, when appID is an agent App that
-// the edges of namespace serve (as liveSPIFFEBindings); nil when it is not.
+// the edges of namespace serve; nil when it is not. How the agent signs in is
+// not looked at: the edge asks for one whose binding it was sent as live, and
+// gets every App of its namespace with the configuration anyway.
 func (s *ControlServer) readyAgentApp(namespace string, appID uint32) (*pb.ProvisionTokenClientResponse, error) {
 	failed := func(err error) error {
 		logger.Log.Error().Err(err).Uint32("app_id", appID).Msg("Reading an agent App's state failed")
 		return status.Error(codes.Internal, "reading the agent App failed")
 	}
-	var states []appState
-	if err := joinAppOwner(s.db.Model(&models.App{})).Select(appStateColumns).
+	var states []services.AppState
+	if err := services.JoinAppOwner(s.db.Model(&models.App{})).Select(services.AppStateColumns).
 		Where("apps.id = ? AND apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", appID, models.AppKindAgent, models.CanonicalNamespace(namespace)).
 		Scan(&states).Error; err != nil {
 		return nil, failed(err)
@@ -160,11 +163,11 @@ func (s *ControlServer) readyAgentApp(namespace string, appID uint32) (*pb.Provi
 	if len(states) == 0 {
 		return nil, nil
 	}
-	served, err := appServed(s.db, states)
+	notServed, err := services.AppsNotServed(s.db, states)
 	if err != nil {
 		return nil, failed(err)
 	}
-	if !served(states[0]) {
+	if notServed(states[0]) != "" {
 		return nil, nil
 	}
 	return s.readyApp(appID)

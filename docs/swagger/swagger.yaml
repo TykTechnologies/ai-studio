@@ -13520,6 +13520,13 @@ definitions:
       admin:
         description: 'Admin: the user is an admin, unrestricted whatever their groups.'
         type: boolean
+      agent_off:
+        description: |-
+          AgentOff is why every call of the agent is refused (agent_suspended),
+          whatever the permissions: it is "suspended" or "revoked", or its App
+          ("app_off"), its key ("key_off") or its owner ("owner_disabled") is
+          switched off. Empty while the agent is served.
+        type: string
       app_id:
         type: integer
       linked:
@@ -19165,10 +19172,14 @@ paths:
         is entitled to everything (admin); either way the user is unrestricted and
         the App''s grants apply as they are. linked is false when the user has no
         token identity, or the App''s namespace is not licensed (its edges are sent
-        no token identities): a Microgateway then refuses agent tokens for the user
-        (subject_not_provisioned). Agent Apps only: any other App is answered 400
-        app_not_agent (its tokens are served as the App, with its grants). Needs users:read
-        as well as apps:read.'
+        no token identities): a Microgateway then refuses agent tokens for the user,
+        so nothing it serves is effective (reason subject_not_provisioned; MCP servers,
+        which it does not serve, keep theirs). An agent that is suspended or revoked,
+        or whose App, key or owner is switched off, has every call refused: agent_off
+        says which (suspended, revoked, app_off, key_off, owner_disabled), and nothing
+        is effective (reason agent_suspended). Agent Apps only: any other App is answered
+        400 app_not_agent (its tokens are served as the App, with its grants). Needs
+        users:read as well as apps:read.'
       parameters:
       - description: App ID
         in: path

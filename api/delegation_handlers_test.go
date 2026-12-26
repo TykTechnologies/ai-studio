@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 )
 
@@ -78,9 +79,56 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 	assert.True(t, resp.Data.Admin)
 	assert.True(t, resp.Data.Unrestricted, "an admin is unrestricted, in either edition")
 	for _, p := range resp.Data.Permissions {
-		assert.True(t, p.Effective, "%s: the App's grants bound an admin", p.Name)
+		assert.True(t, p.Entitled, "%s: the App's grants bound an admin", p.Name)
+		assert.False(t, p.Effective, "%s: Microgateways do not know the user", p.Name)
+		assert.Equal(t, delegation.ReasonNotProvisioned, p.Reason)
 	}
 	assert.Len(t, resp.Data.Permissions, 3, "but only the App's grants")
+
+	// Every call of an agent that is not served is refused, whoever for.
+	assert.Empty(t, resp.Data.AgentOff)
+	set := func(model any, column string, value any) func() {
+		return func() { require.NoError(t, db.Model(model).UpdateColumn(column, value).Error) }
+	}
+	key, err := models.NewCredential()
+	require.NoError(t, err)
+	key.Active = true
+	require.NoError(t, db.Create(key).Error)
+	set(agent, "credential_id", key.ID)()
+	owner := &models.User{Name: "Owner", Email: "owner@example.com"}
+	require.NoError(t, db.Create(owner).Error)
+	set(agent, "user_id", owner.ID)()
+	for _, tc := range []struct {
+		off      string
+		do, undo func()
+	}{
+		{"", func() {}, func() {}}, // its key on
+		{models.AgentStatusSuspended, set(agent, "agent_status", models.AgentStatusSuspended), set(agent, "agent_status", models.AgentStatusActive)},
+		{models.AgentStatusRevoked, set(agent, "agent_status", models.AgentStatusRevoked), set(agent, "agent_status", models.AgentStatusActive)},
+		{services.AppOff, set(agent, "is_active", false), set(agent, "is_active", true)},
+		{services.AppKeyOff, set(key, "active", false), set(key, "active", true)},
+		{services.AppOwnerDisabled, set(owner, "disabled", true), set(owner, "disabled", false)},
+	} {
+		tc.do()
+		for _, u := range []*models.User{member, admin} {
+			code, body = get(admin, fmt.Sprintf("/api/v1/apps/%d/effective-permissions?user_id=%d", agent.ID, u.ID))
+			require.Equal(t, http.StatusOK, code, string(body))
+			resp = EffectivePermissionsResponse{}
+			require.NoError(t, json.Unmarshal(body, &resp))
+			assert.Equal(t, tc.off, resp.Data.AgentOff)
+			require.Len(t, resp.Data.Permissions, 3)
+			for _, p := range resp.Data.Permissions {
+				if tc.off != "" {
+					assert.False(t, p.Effective, "%s: %s", tc.off, p.Name)
+					assert.Equal(t, delegation.ReasonAgentSuspended, p.Reason, tc.off)
+				}
+			}
+			if tc.off == "" && u == member {
+				assert.True(t, resp.Data.Permissions[0].Effective, "served")
+			}
+		}
+		tc.undo()
+	}
 
 	code, _ = get(member, path)
 	assert.Equal(t, http.StatusForbidden, code, "no apps:read")

@@ -166,7 +166,7 @@ func AppsInTokenApprovals(db *gorm.DB) func(*gorm.DB) *gorm.DB {
 // administrator switched off reads the same as one never switched on, as
 // the portal's Apps show it. Another approved identity makes no difference:
 // approving it switches the key on, and the gateways refuse an agent whose
-// key is off by every identity (appServed in grpc/token_bindings.go).
+// key is off by every identity (services.AppsNotServed).
 func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
 	out := map[uint]bool{}
 	if len(apps) == 0 {

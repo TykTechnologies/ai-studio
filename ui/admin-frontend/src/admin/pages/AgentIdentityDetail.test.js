@@ -102,6 +102,7 @@ describe("AgentIdentityDetail", () => {
       "EUR 2.00, USD 1.00 (mixed currencies) of $50.00",
     ],
   ])("shows spend in the period's currency: %s", async (_, usage, text) => {
+    mockEnterprise = true;
     svc.getBudgetUsage.mockResolvedValue(usage);
     renderDetail();
     await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent(text));
@@ -109,15 +110,15 @@ describe("AgentIdentityDetail", () => {
     expect(screen.getByTestId("agent-spend").textContent.includes("%")).toBe(!usage.mixed_currency_spend);
   });
 
-  it("shows the agent, its spend against its allocation and when it was last seen", async () => {
+  it("shows the agent and when it was last seen, and no spend in the Community Edition", async () => {
     renderDetail();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("coding")).toBeInTheDocument();
     expect(screen.getByText("jwt")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent("$12.50 of $50.00 (25%)"));
-    expect(screen.getByTestId("agent-last-seen")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString());
-    expect(svc.getBudgetUsage).toHaveBeenCalledWith("9");
+    await waitFor(() => expect(screen.getByTestId("agent-last-seen")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString()));
+    expect(screen.queryByText("Spend this period")).not.toBeInTheDocument();
+    expect(svc.getBudgetUsage).not.toHaveBeenCalled();
     expect(svc.getLastSeen).toHaveBeenCalledWith("9");
     expect(screen.getByRole("link", { name: "App details and recent requests" })).toHaveAttribute("href", "/admin/apps/9");
     // Traces and projects are Enterprise.
@@ -352,6 +353,26 @@ describe("AgentIdentityDetail", () => {
         expect(svc.updateAgent).toHaveBeenCalledWith("9", { may_assert_subject: true, assert_subject_pattern: "*@acme.com" })
       );
       expect(await screen.findByText("*@acme.com")).toBeInTheDocument();
+    });
+
+    it("shows what is wrong with the pattern at the field until it is changed", async () => {
+      mockFullAdmin = true;
+      const detail = 'invalid pattern: "bob@*": use an exact value or *@domain';
+      svc.updateAgent.mockRejectedValue({
+        response: { status: 400, data: { errors: [{ title: "Bad Request", detail, source: { pointer: "/data/attributes/assert_subject_pattern" } }] } },
+      });
+      renderDetail();
+      const dlg = await openEdit();
+      fireEvent.click(screen.getByTestId("agent-may-assert"));
+      const field = screen.getByLabelText("Users it may name");
+      fireEvent.change(field, { target: { value: "bob@*" } });
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(field).toBeInvalid());
+      expect(field).toHaveAccessibleDescription(detail);
+      expect(within(dlg).queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "bob" } });
+      expect(field).toBeValid();
+      expect(within(dlg).queryByText(detail)).not.toBeInTheDocument();
     });
 
     it("does not offer it to anyone else, who sees the setting", async () => {

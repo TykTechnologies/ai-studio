@@ -163,6 +163,30 @@ describe("AgentSessionDetail", () => {
     expect(drawer).not.toHaveTextContent("On behalf of");
   });
 
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a subject whose verification is %s in the drawer", async (verification, mark) => {
+    const d = detail();
+    d.session = { ...d.session, on_behalf_of: "jane" };
+    agentTracingService.getSession.mockResolvedValue(d);
+    const attributes = verification ? { "tyk.identity.subject.verification": verification } : {};
+    const list = spans.map((sp) => (sp.span_id === ids.llm1 ? { ...sp, on_behalf_of: "jane", attributes } : sp));
+    agentTracingService.listSpans.mockResolvedValue({ data: list, next_cursor: null, resources: [] });
+    agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: list.find((sp) => sp.span_id === id), events: [], resources: [] }));
+    renderPage();
+    await loaded();
+    const shown = `jane ${mark}`.trim();
+    fireEvent.click(row(ids.llm1));
+    const drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent(`On behalf of${shown}`));
+    expect(/not verified|asserted by/.test(drawer.textContent)).toBe(Boolean(mark));
+  });
+
   it("labels the on-behalf-of subject as a pseudonym for a viewer without content access", async () => {
     const d = detail({ can_read_content: false, can_export: false });
     d.session = { ...d.session, on_behalf_of: "0123456789abcdef0123456789abcdef" };

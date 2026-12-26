@@ -5913,7 +5913,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. When the agent uses a token whose client is bound to another App, the request is also held to that App's grants, which can only reduce what is listed here. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
+                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. When the agent uses a token whose client is bound to another App, the request is also held to that App's grants, which can only reduce what is listed here. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user, so nothing it serves is effective (reason subject_not_provisioned; MCP servers, which it does not serve, keep theirs). An agent that is suspended or revoked, or whose App, key or owner is switched off, has every call refused: agent_off says which (suspended, revoked, app_off, key_off, owner_disabled), and nothing is effective (reason agent_suspended). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -61164,6 +61164,10 @@ const docTemplate = `{
                 "admin": {
                     "description": "Admin: the user is an admin, unrestricted whatever their groups.",
                     "type": "boolean"
+                },
+                "agent_off": {
+                    "description": "AgentOff is why every call of the agent is refused (agent_suspended),\nwhatever the permissions: it is \"suspended\" or \"revoked\", or its App\n(\"app_off\"), its key (\"key_off\") or its owner (\"owner_disabled\") is\nswitched off. Empty while the agent is served.",
+                    "type": "string"
                 },
                 "app_id": {
                     "type": "integer"

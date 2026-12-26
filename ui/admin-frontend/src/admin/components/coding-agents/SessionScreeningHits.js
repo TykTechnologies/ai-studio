@@ -7,6 +7,7 @@ import { complianceEventPath } from "../agent-tracing/ComplianceEventLink";
 import { formatTokens } from "../agent-tracing/sessionFilters";
 import { codingSessionService } from "../../services/codingSessionService";
 import { apiError, formatTime } from "./format";
+import { callPath } from "./InsightTable";
 
 const SEVERITY_COLORS = { critical: "error", warning: "warning", info: "info" };
 
@@ -76,7 +77,13 @@ const SessionScreeningHits = ({ id }) => {
       sx: { wordBreak: "break-all" },
       renderCell: (h) => (
         <>
-          {h.tool || "–"}
+          {h.tool_call?.call_id ? (
+            <Link component={RouterLink} to={callPath(id, h.tool_call.call_id)}>
+              {h.tool || "Unknown"}
+            </Link>
+          ) : (
+            h.tool || "–"
+          )}
           {h.tool_call && (
             <Typography variant="caption" color="text.secondary" component="div">
               {[

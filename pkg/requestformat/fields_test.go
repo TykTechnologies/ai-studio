@@ -207,8 +207,8 @@ func TestParseUsage(t *testing.T) {
 		want               Usage
 	}{
 		{"openai chat", "openai",
-			`{"id":"c","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"prompt_tokens_details":{"cached_tokens":4}}}`,
-			Usage{InputTokens: 12, OutputTokens: 5, TotalTokens: 17, CacheReadTokens: 4, Reported: true}},
+			`{"id":"c","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":3}}}`,
+			Usage{InputTokens: 12, OutputTokens: 5, TotalTokens: 17, CacheReadTokens: 4, CacheWriteTokens: 3, Reported: true}},
 		{"openai chat stream", "openai",
 			"data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}],\"usage\":null}\n\n" +
 				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2,\"total_tokens\":11}}\n\n" +
@@ -218,8 +218,8 @@ func TestParseUsage(t *testing.T) {
 			"data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n",
 			Usage{}},
 		{"openai responses", "openai",
-			`{"object":"response","metadata":{"usage":"mine"},"usage":{"input_tokens":30,"output_tokens":8,"total_tokens":38,"input_tokens_details":{"cached_tokens":10}}}`,
-			Usage{InputTokens: 30, OutputTokens: 8, TotalTokens: 38, CacheReadTokens: 10, Reported: true}},
+			`{"object":"response","metadata":{"usage":"mine"},"usage":{"input_tokens":30,"output_tokens":8,"total_tokens":38,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":15}}}`,
+			Usage{InputTokens: 30, OutputTokens: 8, TotalTokens: 38, CacheReadTokens: 10, CacheWriteTokens: 15, Reported: true}},
 		{"openai responses stream", "openai",
 			"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\n" +
 				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":30,\"output_tokens\":8,\"total_tokens\":38}}}\n\n",
