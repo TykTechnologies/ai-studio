@@ -17782,8 +17782,8 @@ paths:
           A call has the version flag and the policy checksum if usage was recorded
           for it. Most refused and failed calls have a record with zero usage. Requests
           that only count tokens, refused or failed calls to OpenAI's Responses API,
-          and failed calls whose answer cannot be read have neither, and this filter
-          does not find them
+          failed streaming calls in Bedrock's own API format, and failed calls whose
+          answer cannot be read have neither, and this filter does not find them
         in: query
         name: agent_version_flagged
         type: boolean
@@ -17870,8 +17870,8 @@ paths:
           A call has the version flag and the policy checksum if usage was recorded
           for it. Most refused and failed calls have a record with zero usage. Requests
           that only count tokens, refused or failed calls to OpenAI's Responses API,
-          and failed calls whose answer cannot be read have neither, and this filter
-          does not find them
+          failed streaming calls in Bedrock's own API format, and failed calls whose
+          answer cannot be read have neither, and this filter does not find them
         in: query
         name: agent_version_flagged
         type: boolean
