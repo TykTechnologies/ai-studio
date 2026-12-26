@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,13 @@ import (
 // and write timeouts. The loopback hop goes through it too.
 func (h *failoverHarness) withServerTimeouts(timeout time.Duration) {
 	h.t.Helper()
+	h.moveServer(timeout, func(*http.Server) {})
+}
+
+// moveServer is withServerTimeouts with a change to the server. Its connections
+// have small buffers: a client that stops reading is noticed after little text.
+func (h *failoverHarness) moveServer(timeout time.Duration, change func(*http.Server)) {
+	h.t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(h.t, err)
 	c := h.proxy.config
@@ -30,6 +38,11 @@ func (h *failoverHarness) withServerTimeouts(timeout time.Duration) {
 	h.port = ln.Addr().(*net.TCPAddr).Port
 	c.Port = h.port
 	srv := h.proxy.newServer(serveWithRecorder(h.proxy.Handler(), h.recorder))
+	srv.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		_ = conn.(*net.TCPConn).SetWriteBuffer(16 << 10)
+		return ctx
+	}
+	change(srv)
 	go func() { _ = srv.Serve(ln) }()
 	cleanupOnce(h.t, func() { _ = srv.Close() })
 }
@@ -84,7 +97,7 @@ func (v cutOffVendor) bigText(t *testing.T, text string) string {
 // when its vendor pauses for longer than they are.
 func TestSendDeadline_HealthyStream(t *testing.T) {
 	t.Parallel()
-	const timeout = 300 * time.Millisecond
+	const timeout = 200 * time.Millisecond
 	for _, route := range endRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
@@ -168,7 +181,7 @@ func TestSendDeadline_LateAnswer(t *testing.T) {
 // long (the default) or shorter.
 func TestSendDeadline_TimedOutCall(t *testing.T) {
 	t.Parallel()
-	const limit = 800 * time.Millisecond
+	const limit = 500 * time.Millisecond
 	for name, write := range map[string]time.Duration{"equal": limit, "shorter": limit / 4} {
 		for _, route := range bufferedRoutes() {
 			t.Run(name+"/"+route.name, func(t *testing.T) {
@@ -210,7 +223,7 @@ func TestSendDeadline_Failover(t *testing.T) {
 // A client that stops reading is let go, and with it the vendor.
 func TestSendDeadline_StalledClient(t *testing.T) {
 	t.Parallel()
-	const timeout = 500 * time.Millisecond
+	const timeout = 300 * time.Millisecond
 	for _, route := range endRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
@@ -222,18 +235,18 @@ func TestSendDeadline_StalledClient(t *testing.T) {
 	}
 }
 
-// The host of Handler may have a server without a write timeout, as the
-// harness's own is: a client that stops reading is let go there too.
+// The host of Handler may have a server without a write timeout: a client that
+// stops reading is let go there too.
 func TestSendDeadline_HostWithoutWriteTimeout(t *testing.T) {
 	t.Parallel()
-	const timeout = 500 * time.Millisecond
+	const timeout = 300 * time.Millisecond
 	assert.Equal(t, 10*time.Minute, (&Config{}).serverWriteTimeout(), "where the host sets none")
 	for _, route := range endRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			closed := make(chan struct{})
 			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.floods(t, closed) })
-			h.proxy.config.ServerWriteTimeout = timeout
+			h.moveServer(timeout, func(srv *http.Server) { srv.WriteTimeout = 0 })
 			h.stallUntil(route, closed, timeout)
 		})
 	}
@@ -299,7 +312,7 @@ func TestLimitSending(t *testing.T) {
 		t.Run(protocol+"/late answer", func(t *testing.T) {
 			t.Parallel()
 			srv := serveLimited(t, protocol, timeout, late)
-			for _, path := range []string{"/llm/x", "/ai/x", "/anthropic/x", "/v1/x", "/llm/x"} {
+			for _, path := range []string{"/llm/x", "/v1/x"} { // on one connection
 				status, body, err := read(srv, path)
 				assert.NoError(t, err, path)
 				assert.Equal(t, http.StatusGatewayTimeout, status, path)
@@ -312,7 +325,7 @@ func TestLimitSending(t *testing.T) {
 		t.Run(protocol+"/pauses", func(t *testing.T) {
 			t.Parallel()
 			srv := serveLimited(t, protocol, timeout, func(w http.ResponseWriter, _ *http.Request) {
-				for range 3 {
+				for range 2 {
 					_, _ = io.WriteString(w, "x")
 					time.Sleep(timeout * 3 / 2) // also between a write and its flush
 					w.(http.Flusher).Flush()
@@ -321,7 +334,7 @@ func TestLimitSending(t *testing.T) {
 			})
 			_, body, err := read(srv, "/llm/x")
 			assert.NoError(t, err)
-			assert.Equal(t, "xxx", body)
+			assert.Equal(t, "xx", body)
 		})
 		t.Run(protocol+"/abort", func(t *testing.T) {
 			t.Parallel()

@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"errors"
 	"net/http"
-	"strings"
+	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 // limitSending replaces the server's write deadline on the LLM routes. That
@@ -19,12 +22,17 @@ import (
 // that can't set one.
 func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLLMPath(r.URL.Path, unifiedPrefix) {
+		if !isHopPath(r.URL.Path, unifiedPrefix) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		rc := http.NewResponseController(w)
-		if rc.SetWriteDeadline(time.Time{}) != nil {
+		if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+			if errors.Is(err, http.ErrNotSupported) {
+				warnNoSendLimit.Do(func() {
+					log.Warn().Msg("The host's response writer can't set a write deadline: a client that stops reading an LLM answer is not cut off. A writer that wraps the server's needs an Unwrap method")
+				})
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -38,10 +46,7 @@ func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handl
 	})
 }
 
-func isLLMPath(path, unifiedPrefix string) bool {
-	return strings.HasPrefix(path, "/llm/") || strings.HasPrefix(path, "/ai/") || strings.HasPrefix(path, "/anthropic/") ||
-		unifiedPrefix != "" && strings.HasPrefix(path, unifiedPrefix)
-}
+var warnNoSendLimit sync.Once
 
 type sendLimiter struct {
 	http.ResponseWriter

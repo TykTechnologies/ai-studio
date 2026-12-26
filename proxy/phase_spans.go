@@ -111,6 +111,7 @@ func setHopAttributes(span trace.Span, attrs func() []attribute.KeyValue) {
 // isHopPath reports whether a request on path is served by a handler that
 // calls startProxySpan: the LLM pass-through, the /ai/ and /anthropic/
 // bridges and the unified router (unifiedPrefix, "" when it is off).
+// limitSending covers the same paths.
 func isHopPath(path, unifiedPrefix string) bool {
 	return strings.HasPrefix(path, "/llm/") || strings.HasPrefix(path, "/ai/") ||
 		strings.HasPrefix(path, "/anthropic/") ||
