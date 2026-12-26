@@ -27,19 +27,8 @@ func (w workspaceAdmins) ResolveGrants(ctx context.Context, user *models.User) (
 	return w.Service.ResolveGrants(ctx, user)
 }
 
-// oldAggregators is a service from before AggregatorPreparer.
-type oldAggregators struct {
-	tykmcp.Service
-	saved int
-}
-
-func (o *oldAggregators) SetAppAggregator(context.Context, tykmcp.Actor, uint, uint, bool) (*tykmcp.AppAggregatorView, error) {
-	o.saved++
-	return &tykmcp.AppAggregatorView{}, nil
-}
-
 type preparer struct {
-	oldAggregators
+	tykmcp.Service
 	asked      []uint // Workspaces to ask for
 	allowed    []uint
 	savedBy    tykmcp.Actor
@@ -101,7 +90,7 @@ func TestAggregatorPreparation_PermissionPerWorkspace(t *testing.T) {
 		servers[ws] = srv
 	}
 	all := []uint{w1.ID, w2.ID, def, 0} // 0 is the Default, as stored by older versions
-	svc := &preparer{oldAggregators: oldAggregators{Service: tykmcp.NewCommunityService()}, asked: all}
+	svc := &preparer{Service: tykmcp.NewCommunityService(), asked: all}
 	api.service.TykMCP = svc
 
 	for _, tc := range []struct {
@@ -136,7 +125,6 @@ func TestAggregatorPreparation_PermissionPerWorkspace(t *testing.T) {
 			}
 		})
 	}
-	assert.Zero(t, svc.saved)
 
 	path := "/api/v1/mcp-servers/" + uintStr(servers[w2.ID].ID) + "/prepare-aggregator"
 	w := apitest.PerformAuthRequest(api.router, "GET", path, nil, wsAdmin.APIKey)
@@ -146,16 +134,28 @@ func TestAggregatorPreparation_PermissionPerWorkspace(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, apitest.PerformAuthRequest(api.router, "POST", "/api/v1/mcp-servers/9999/prepare-aggregator", nil, admin.APIKey).Code)
 }
 
-// With a service that has no preparation, saving works as it did.
+// saver is a service that saves aggregators but does not leave the change of a
+// server's proxy to those who may push it.
+type saver struct {
+	tykmcp.Service
+	saved int
+}
+
+func (s *saver) SetAppAggregator(context.Context, tykmcp.Actor, uint, uint, bool) (*tykmcp.AppAggregatorView, error) {
+	s.saved++
+	return &tykmcp.AppAggregatorView{}, nil
+}
+
+// Without AggregatorPreparer nothing is saved or prepared.
 func TestAggregatorPreparation_NotImplemented(t *testing.T) {
 	api, admin, owner := setupAuthzAPI(t)
-	svc := &oldAggregators{Service: tykmcp.NewCommunityService()}
+	svc := &saver{Service: tykmcp.NewCommunityService()}
 	api.service.TykMCP = svc
 	app := &models.App{Name: "App", UserID: owner.ID}
 	require.NoError(t, app.Create(api.service.DB))
 	w := apitest.PerformAuthRequest(api.router, "PUT", "/common/apps/"+uintStr(app.ID)+"/mcp/aggregators/1", map[string]bool{"enabled": true}, owner.APIKey)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, 1, svc.saved)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Zero(t, svc.saved)
 	srv := &models.MCPServer{Name: "S", Slug: "s"}
 	require.NoError(t, api.service.DB.Create(srv).Error)
 	for _, method := range []string{"GET", "POST"} {
