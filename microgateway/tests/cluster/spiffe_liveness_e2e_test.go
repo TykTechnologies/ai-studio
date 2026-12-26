@@ -268,17 +268,6 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 	})
 }
 
-// countingResolver counts what the control plane is asked.
-type countingResolver struct {
-	services.TokenClientResolver
-	asked atomic.Int32
-}
-
-func (c *countingResolver) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
-	c.asked.Add(1)
-	return c.TokenClientResolver.ProvisionTokenClient(ctx, req)
-}
-
 // TAS-84 znqr.575: an agent approved after the edge's last configuration push
 // is served on the first request with either SVID, without a push: the edge
 // gets its App from the control plane, which it asks once.

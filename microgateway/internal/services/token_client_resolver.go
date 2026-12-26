@@ -419,7 +419,8 @@ func (a *TokenAuthenticator) fetchAgentAppOnce(ctx context.Context, appID uint32
 	if err := storePulledApp(a.db, resp.App); err != nil {
 		return tokenClientErrorTTL, fmt.Errorf("the agent App %d could not be stored: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
 	}
+	// Not noteAgentApp: the control plane's agent list has it already and
+	// decides, also once it no longer does.
 	a.appStored(appID)
-	a.bindings.noteAgentApp(appID)
 	return 0, nil
 }
