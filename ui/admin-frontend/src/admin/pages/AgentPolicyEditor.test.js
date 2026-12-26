@@ -188,6 +188,31 @@ describe("AgentPolicyEditor form", () => {
   });
 });
 
+describe("AgentPolicyEditor sign-in modes", () => {
+  const modes = ["Its built-in gateway login", "A helper command (tyk-ai token)", "Its built-in OAuth login"];
+  const manage = () =>
+    fireEvent.change(section("credential").getByLabelText("Sign-in to the gateway: enforcement"), { target: { value: "default" } });
+
+  it("offers only the user's own key in the Community Edition", async () => {
+    mockEnterprise = false;
+    await renderEditor();
+    manage();
+    for (const name of modes) {
+      expect(section("credential").getByRole("option", { name: `${name} (Enterprise)` })).toBeDisabled();
+    }
+    openJSON();
+    expect(JSON.parse(json().value).credential).toEqual({ mode: "static", enforcement: "default" });
+  });
+
+  it("offers all of them in the Enterprise Edition", async () => {
+    await renderEditor();
+    manage();
+    for (const name of modes) expect(section("credential").getByRole("option", { name })).toBeEnabled();
+    openJSON();
+    expect(JSON.parse(json().value).credential).toEqual({ mode: "gateway_login", enforcement: "default" });
+  });
+});
+
 describe("AgentPolicyEditor preview", () => {
   it("shows each agent type with its files, differences and changes", async () => {
     const lost = { code: "not_enforced", field: "sandbox.mode", message: "It can still write." };

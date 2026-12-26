@@ -47,10 +47,13 @@ func TestPolicyPreview(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex}, agentTypes(p))
 	assert.Empty(t, p.CurrentVersion)
-	assert.Empty(t, p.Note)
+	delivery, note := emit.Served, ""
+	if !config.IsEnterprise() {
+		delivery, note = emit.User, CommunityPolicyNote
+	}
+	assert.Equal(t, note, p.Note)
 	assert.Len(t, p.Checksum, 64)
-	for i, delivery := range []emit.Delivery{emit.Served, emit.Served} {
-		a := p.Agents[i]
+	for _, a := range p.Agents {
 		assert.Equal(t, delivery, a.Delivery, a.AgentType)
 		assert.NotEmpty(t, a.Files, a.AgentType)
 		assert.NotEmpty(t, a.Changes, a.AgentType)
@@ -101,7 +104,7 @@ func TestPolicyPreview(t *testing.T) {
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
 	require.NoError(t, err)
 	require.Len(t, p.Agents, 3)
-	assert.Equal(t, WholeProjectNote, p.Note, "it is assigned to a project too")
+	assert.Equal(t, strings.TrimSpace(note+" "+WholeProjectNote), p.Note, "it is assigned to a project too")
 	for _, a := range p.Agents {
 		if a.AgentType == models.AgentTypeGeneric {
 			assert.Equal(t, emit.ErrNoEmitter.Error(), a.Refused)
@@ -176,6 +179,9 @@ func TestPolicyPreview_LockedGatewayWithoutURL(t *testing.T) {
 
 // Without the edition's check of locks, for both editions.
 func TestPolicyConfirmation(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("only the Enterprise Edition has locks and serves settings")
+	}
 	id := uint(4)
 	claude, codex, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGeneric
 	const sandbox, allowed = policySandbox, `{"schema_version":1,"models":{"allow":["claude-opus-5-6"],"enforcement":"lock"}}`
@@ -220,6 +226,9 @@ func TestPolicyConfirmation(t *testing.T) {
 // confirmation or does not. A new code or a new warning has to be put on one
 // side here.
 func TestPolicyConfirmation_EveryWarning(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("only the Enterprise Edition has locks")
+	}
 	const notEnforced, notLockable, partial, alwaysLocked, requires, mayFail = emit.WarnNotEnforced, emit.WarnNotLockable, emit.WarnPartial, emit.WarnAlwaysLocked, emit.WarnRequires, emit.WarnMayFail
 	codes := map[emit.WarningCode]bool{
 		notEnforced: true, notLockable: true,
@@ -498,4 +507,53 @@ func TestPolicyPreview_WholeProject(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []any{"m"}, model)
+}
+
+// The Community Edition has no sign-in: the preview shows the user's own
+// settings, and a policy that needs sign-in has to be confirmed.
+func TestPolicyPreview_Community(t *testing.T) {
+	if config.IsEnterprise() {
+		t.Skip("about the Community Edition")
+	}
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	both := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex}
+	doc := func(mode string) []byte {
+		return []byte(`{"schema_version":1,"credential":{"mode":"` + mode + `"},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`)
+	}
+
+	for _, mode := range []string{"gateway_login", "helper", "oauth"} {
+		p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc(mode)}))
+		require.NoError(t, err)
+		require.Equal(t, both, agentTypes(p))
+		for _, a := range p.Agents {
+			assert.Contains(t, a.Refused, "needs the Enterprise Edition", "%s: %s", mode, a.AgentType)
+			assert.True(t, a.NeedsConfirmation, a.AgentType)
+			assert.Empty(t, a.Files, a.AgentType)
+		}
+	}
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc("static")}))
+	require.NoError(t, err)
+	for i, file := range []string{"settings.json", "config.toml"} {
+		assert.Empty(t, p.Agents[i].Refused)
+		require.Len(t, p.Agents[i].Files, 1)
+		assert.Equal(t, file, p.Agents[i].Files[0].Name)
+	}
+
+	// Assigning and publishing ask first.
+	_, err = s.Publish("eng", doc("helper"), 1)
+	require.NoError(t, err, "not assigned")
+	for _, agentType := range both {
+		_, err = s.Assign(agentType, nil, "eng")
+		assert.Equal(t, []string{agentType}, needed(t, err))
+		_, err = s.Assign(agentType, nil, "eng", agentType)
+		require.NoError(t, err)
+	}
+	_, err = s.Publish("eng", doc("oauth"), 1)
+	assert.Equal(t, both, needed(t, err))
+	_, err = s.Publish("eng", doc("static"), 1)
+	require.NoError(t, err)
+	_, err = s.Rollback("eng", "1")
+	assert.Equal(t, both, needed(t, err))
 }

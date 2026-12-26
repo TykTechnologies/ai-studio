@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
@@ -35,8 +36,12 @@ func policyNotOffered(agentType string) error {
 // policyAgentTypes are the agent types that get settings from a policy.
 var policyAgentTypes = slices.DeleteFunc(policyEmitters.AgentTypes(), func(t string) bool { return !policyOffered(t) })
 
-// policyDelivery is how agentType gets the policy that is assigned to it.
+// policyDelivery is how agentType gets the policy that is assigned to it. In
+// the Community Edition that is only the setup in the Portal.
 func policyDelivery(agentType string) emit.Delivery {
+	if !config.IsEnterprise() {
+		return emit.User
+	}
 	if slices.Contains(managedAgentTypes, agentType) {
 		return emit.Served
 	}
@@ -63,7 +68,7 @@ type AgentPolicyReport struct {
 	// NeedsConfirmation: where the pack is assigned to this agent type, the
 	// policy is only put in force if the admin confirms it, because of
 	// NotEnforced or MayFail, or because the policy has locks and this agent
-	// type gets no settings from it.
+	// type gets no settings from it, or needs sign-in without having it.
 	NeedsConfirmation bool `json:"needs_confirmation"`
 }
 
@@ -115,6 +120,26 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 
 // needsConfirmation is NeedsConfirmation of an agent type with settings.
 func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+len(r.MayFail) > 0 }
+
+// CommunityPolicyNote is what an admin has to know about every policy in the
+// Community Edition.
+const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
+	"The setup adds the gateway's address and the key where the policy says nothing about them. " +
+	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
+
+// reportAssigned is reportPolicy for an assigned policy. In the Community
+// Edition nobody can sign in, so a policy that needs it is refused.
+func reportAssigned(in emit.Input) (AgentPolicyReport, *emit.Result) {
+	c := in.Policy.Credential
+	if config.IsEnterprise() || c == nil || c.Mode == agentpolicy.CredentialStatic || !slices.Contains(policyAgentTypes, in.AgentType) {
+		return reportPolicy(in)
+	}
+	return AgentPolicyReport{
+		AgentType: in.AgentType, Delivery: in.Delivery, Warnings: []emit.Warning{}, NotEnforced: []emit.Warning{}, MayFail: []emit.Warning{},
+		Refused:           fmt.Sprintf("the credential mode %q needs sign-in, which needs the Enterprise Edition. Use \"static\", or leave out the credential section.", c.Mode),
+		NeedsConfirmation: true,
+	}, nil
+}
 
 // unenforced says whether a warning with code about a locked restriction
 // means that it does not hold.
@@ -176,7 +201,7 @@ func checkConfirmed(v *models.PolicyPackVersion, assignments []models.AgentPolic
 		if slices.Contains(confirmed, t) {
 			continue
 		}
-		r, _ := reportPolicy(emit.Input{
+		r, _ := reportAssigned(emit.Input{
 			Policy: policy, AgentType: t, Delivery: policyDelivery(t),
 			AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
 		})
@@ -228,7 +253,8 @@ type PolicyPreview struct {
 	CurrentVersion string               `json:"current_version,omitempty"`
 	Checksum       string               `json:"checksum"`
 	Agents         []AgentPolicyPreview `json:"agents"`
-	// Note is WholeProjectNote, if the pack is assigned that way.
+	// Note is WholeProjectNote, if the pack is assigned that way, after
+	// CommunityPolicyNote in the Community Edition.
 	Note string `json:"note,omitempty"`
 }
 
@@ -295,6 +321,9 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	if whole {
 		out.Note = WholeProjectNote
 	}
+	if !config.IsEnterprise() {
+		out.Note = strings.TrimSpace(CommunityPolicyNote + " " + out.Note)
+	}
 	types := in.AgentTypes
 	if len(types) == 0 {
 		types = append(slices.Clone(policyAgentTypes), assigned...)
@@ -318,14 +347,14 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 		direct := slices.Contains(assigned, t)
 		a := AgentPolicyPreview{Assigned: direct || whole, Files: []emit.File{}}
 		var now, before *emit.Result
-		if a.AgentPolicyReport, now = reportPolicy(input); now != nil {
+		if a.AgentPolicyReport, now = reportAssigned(input); now != nil {
 			a.Files = now.Files
 		}
 		if whole && !direct {
 			a.NeedsConfirmation = false // out.Note says it
 		}
 		if input.Policy = current; current != nil {
-			_, before = reportPolicy(input)
+			_, before = reportAssigned(input)
 		}
 		a.Changes = emit.Diff(before, now)
 		out.Agents = append(out.Agents, a)
