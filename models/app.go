@@ -530,9 +530,21 @@ func (a *App) CountByUserID(db *gorm.DB, userID uint) (int64, error) {
 	return count, err
 }
 
+// LicensedApps limits an App query to the Apps that count toward the
+// license's App limit: every App not deleted, except the revoked agents of a
+// project. Those stay for the reports, cannot be deleted and never become
+// active again (ErrAgentRevoked). A state that can be left, such as
+// suspended, still counts: leaving it passes no limit check.
+func LicensedApps(db *gorm.DB) *gorm.DB {
+	return db.Where("NOT (apps.kind = ? AND apps.managed_by_project = ? AND apps.agent_status = ?)",
+		AppKindAgent, true, AgentStatusRevoked)
+}
+
+// GetAppCount returns the number of Apps that count toward the license
+// (LicensedApps).
 func (a *Apps) GetAppCount(db *gorm.DB) (int64, error) {
 	var count int64
-	err := db.Model(&App{}).Count(&count).Error
+	err := db.Model(&App{}).Scopes(LicensedApps).Count(&count).Error
 
 	return count, err
 }
