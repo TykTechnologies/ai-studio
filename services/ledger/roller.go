@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
@@ -52,7 +53,8 @@ type roller struct {
 	limit  sizeLimit
 
 	prices   atomic.Pointer[priceList]
-	repriced atomic.Bool // stored costs changed
+	keys     atomic.Pointer[map[int32]*contextledger.Key] // see fingerprintKeys
+	repriced atomic.Bool                                  // stored costs changed
 
 	mu      sync.Mutex
 	waiting [][]models.LedgerRollRequest // groups
@@ -146,6 +148,7 @@ func (r *roller) keep(ctx context.Context) error {
 		return err
 	}
 	r.prices.Store(&prices)
+	r.keys.Store(nil)
 	if r.repriced.Swap(false) {
 		on, err := models.LedgerEnabled(db)
 		if err == nil && on {
@@ -371,6 +374,11 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 	}
 	if records := agentCalls(rows); len(records) > 0 {
 		l := sessionLedger{newLedger(rows, records), records, prices.of}
+		if slices.ContainsFunc(rows.calls, func(c models.LedgerCall) bool { return c.ChainHashReceived != nil }) {
+			if l.keys, err = r.fingerprintKeys(db); err != nil {
+				return rollups{}, err
+			}
+		}
 		got = l.roll()
 		got.insights, got.judged = judge(l, prices.cheaper, rules), true
 	}
@@ -379,6 +387,19 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 		err = addLater(db, req, rows.records, &got)
 	}
 	return got, err
+}
+
+// fingerprintKeys are models.LedgerKeys, read again each keepInterval.
+func (r *roller) fingerprintKeys(db *gorm.DB) (map[int32]*contextledger.Key, error) {
+	if keys := r.keys.Load(); keys != nil {
+		return *keys, nil
+	}
+	keys, err := models.LedgerKeys(db)
+	if err != nil {
+		return nil, err
+	}
+	r.keys.Store(&keys)
+	return keys, nil
 }
 
 // isOver reports a session above the size limit, once.

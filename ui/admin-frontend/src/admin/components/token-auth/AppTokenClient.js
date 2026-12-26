@@ -224,9 +224,10 @@ export const AppTokenClientSection = ({ client, appId }) => {
 };
 
 /** Why the App awaits approval. */
-const pendingText = (binding, spiffeIds) => {
+const pendingText = (binding, { ids, known }) => {
   if (!binding) {
-    const identity = spiffeIds?.length ? `SPIFFE ID ${spiffeIds.join(", ")}` : "a SPIFFE ID or a generated key";
+    // Without a client it was registered with one or the other.
+    const identity = ids?.length ? `SPIFFE ID ${ids.join(", ")}` : known ? "a generated key" : "a SPIFFE ID or a generated key";
     return `This agent was registered in the portal with ${identity} and awaits approval: its calls are refused until it is approved. Review its identity and what it was granted before approving.`;
   }
   if (!binding.auto_provisioned)
@@ -235,25 +236,26 @@ const pendingText = (binding, spiffeIds) => {
 };
 
 /**
- * The SPIFFE IDs an App awaits approval for: null while they load, [] when
- * there are none or they cannot be read (the API decides anyway).
+ * The SPIFFE IDs an App awaits approval for: ids is null while they load, []
+ * when there are none or they cannot be read (the API decides anyway); known
+ * says that they were read.
  */
 const usePendingSpiffeIds = (appId, active) => {
-  const [ids, setIds] = useState(null);
+  const [state, setState] = useState({ ids: null, known: false });
   useEffect(() => {
     if (!active) {
-      setIds([]);
+      setState({ ids: [], known: false });
       return undefined;
     }
     let live = true;
     listBindings(appId)
-      .then((list) => live && setIds(list.filter((b) => b.kind === "spiffe" && b.approval_status === PENDING).map((b) => b.value)))
-      .catch(() => live && setIds([]));
+      .then((list) => live && setState({ ids: list.filter((b) => b.kind === "spiffe" && b.approval_status === PENDING).map((b) => b.value), known: true }))
+      .catch(() => live && setState({ ids: [], known: false }));
     return () => {
       live = false;
     };
   }, [appId, active]);
-  return ids;
+  return state;
 };
 
 /** The template Apps' names, each linked; "App N" when it cannot be read. */
@@ -288,7 +290,8 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
   const templates = binding?.provisioned_template_ids || [];
   const names = useAppNames(templates);
   const { isAdmin } = usePermissions();
-  const spiffeIds = usePendingSpiffeIds(appId, !binding?.auto_provisioned);
+  const pendingSpiffe = usePendingSpiffeIds(appId, !binding?.auto_provisioned);
+  const spiffeIds = pendingSpiffe.ids;
   // Approving a SPIFFE ID takes an administrator, as adding one does.
   const needsAdmin = !isAdmin && spiffeIds?.length > 0;
   const [busy, setBusy] = useState(false);
@@ -312,7 +315,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
   return (
     <Alert severity="warning" data-testid="token-client-pending" sx={{ mb: 2 }}>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        {pendingText(binding, spiffeIds)}
+        {pendingText(binding, pendingSpiffe)}
       </Typography>
       {binding?.auto_provisioned ? (
         <>

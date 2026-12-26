@@ -1,16 +1,24 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -76,6 +84,7 @@ type fakeGateway struct {
 	body   map[string]any
 	status int
 	reply  string
+	url    string
 }
 
 func useFakeGateway(t *testing.T, status int, reply string) *fakeGateway {
@@ -91,13 +100,151 @@ func useFakeGateway(t *testing.T, status int, reply string) *fakeGateway {
 		w.WriteHeader(g.status)
 		_, _ = w.Write([]byte(g.reply))
 	}))
-	prev := agentProxyBaseURL
-	agentProxyBaseURL = srv.URL
-	t.Cleanup(func() {
-		agentProxyBaseURL = prev
-		srv.Close()
-	})
+	t.Cleanup(srv.Close)
+	g.url = srv.URL
+	useAgentGateway(t, &config.AppConf{AgentGateway: srv.URL})
 	return g
+}
+
+func useAgentGateway(t *testing.T, conf *config.AppConf) {
+	t.Helper()
+	prev := config.Get("")
+	config.Set(conf)
+	t.Cleanup(func() { config.Set(prev) })
+}
+
+// agentCalls makes each of the two calls an agent plugin has, and returns its
+// error message ("" when it succeeded).
+func agentCalls(t *testing.T, f agentFixture) map[string]func() string {
+	return map[string]func() string{
+		"/ai/jev/v1/chat/completions": func() string {
+			stream := &fakeCallLLMStream{ctx: f.ctx}
+			require.NoError(t, f.server.CallLLM(&pb.CallLLMRequest{LlmId: uint32(f.held.ID), Model: "jev-latest"}, stream))
+			require.Len(t, stream.sent, 1)
+			assert.Equal(t, stream.sent[0].Success, stream.sent[0].ErrorMessage == "")
+			return stream.sent[0].ErrorMessage
+		},
+		"/ai/jev/v1/decisions": func() string {
+			resp, err := f.server.CallDecision(f.ctx, &pb.CallDecisionRequest{LlmId: uint32(f.held.ID), RequestJson: `{"input":"x","questions":[]}`})
+			require.NoError(t, err)
+			assert.Equal(t, resp.Success, resp.ErrorMessage == "")
+			return resp.ErrorMessage
+		},
+	}
+}
+
+// Without AGENT_GATEWAY_URL agent calls go to the embedded gateway's port, with
+// it to that gateway, under its base path.
+func TestAgentCalls_Gateway(t *testing.T) {
+	f := seedAgent(t, models.ServiceScopeLLMsProxy)
+	for path, call := range agentCalls(t, f) {
+		t.Run(path, func(t *testing.T) {
+			g := useFakeGateway(t, http.StatusOK, `{}`)
+			u, err := url.Parse(g.url)
+			require.NoError(t, err)
+			port, err := strconv.Atoi(u.Port())
+			require.NoError(t, err)
+
+			useAgentGateway(t, &config.AppConf{ProxyPort: port, ProxyURL: "http://127.0.0.1:1"})
+			assert.Empty(t, call())
+			assert.Equal(t, path, g.path)
+			assert.Equal(t, "Bearer s3cret", g.auth)
+
+			useAgentGateway(t, &config.AppConf{ProxyPort: 1, AgentGateway: g.url + "/base"})
+			assert.Empty(t, call())
+			assert.Equal(t, "/base"+path, g.path)
+			assert.Equal(t, "Bearer s3cret", g.auth)
+		})
+	}
+}
+
+// A gateway that redirects does not get the App's credential sent on, not even
+// to another port of its own host, and one that repeats the credential does
+// not get it into an error.
+func TestAgentCalls_KeepTheCredential(t *testing.T) {
+	f := seedAgent(t, models.ServiceScopeLLMsProxy)
+	for path, call := range agentCalls(t, f) {
+		t.Run(path, func(t *testing.T) {
+			other := useFakeGateway(t, http.StatusOK, `{}`)
+			redirecting := httptest.NewServer(http.RedirectHandler(other.url, http.StatusTemporaryRedirect))
+			defer redirecting.Close()
+			useAgentGateway(t, &config.AppConf{AgentGateway: redirecting.URL})
+			assert.Contains(t, call(), "status 307")
+			assert.Empty(t, other.path, "the redirect was followed")
+
+			useFakeGateway(t, http.StatusBadRequest, `{"error":{"message":"bad header: Bearer s3cret"}}`)
+			message := call()
+			assert.Contains(t, message, "bad header")
+			assert.NotContains(t, message, "s3cret")
+		})
+	}
+}
+
+// Neither the plugin nor the log gets a gateway's whole error page, and neither
+// gets the credential in it.
+func TestAgentCalls_ShortenTheError(t *testing.T) {
+	f := seedAgent(t, models.ServiceScopeLLMsProxy)
+	var logged bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logged)
+	t.Cleanup(func() { log.Logger = prev })
+	page := "Bearer s3cret " + strings.Repeat("é", 1<<20)
+	for path, call := range agentCalls(t, f) {
+		for name, answer := range map[string]struct {
+			status int
+			body   string
+		}{
+			"page":     {http.StatusBadGateway, page},
+			"envelope": {http.StatusBadGateway, `{"error":{"message":"` + page + `"}}`},
+			"not JSON": {http.StatusOK, page},
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				logged.Reset()
+				useFakeGateway(t, answer.status, answer.body)
+				message := call()
+				if answer.status != http.StatusOK {
+					assert.Contains(t, message, "Bearer [credential]")
+					assert.Contains(t, message, "[shortened]")
+				}
+				for _, text := range []string{message, logged.String()} {
+					assert.Less(t, len(text), 2*maxAnswerExcerptBytes)
+					assert.True(t, utf8.ValidString(text))
+					assert.NotContains(t, text, "s3cret")
+				}
+				if strings.HasSuffix(path, "/completions") {
+					assert.Contains(t, logged.String(), "Bearer [credential]")
+				}
+			})
+		}
+	}
+}
+
+// An answer too large to read is an error, not a cut-off success.
+func TestCallAgentGateway_TooLarge(t *testing.T) {
+	app := &models.App{Credential: models.Credential{Secret: "s3cret"}}
+	useFakeGateway(t, http.StatusOK, "12345")
+	_, out, err := callAgentGateway(context.Background(), app, "/", nil, 5)
+	require.NoError(t, err)
+	assert.Equal(t, "12345", string(out))
+	_, _, err = callAgentGateway(context.Background(), app, "/", nil, 4)
+	assert.ErrorContains(t, err, "larger than 4 bytes")
+}
+
+func TestAgentCalls_UnknownApp(t *testing.T) {
+	f := seedAgent(t, models.ServiceScopeLLMsProxy)
+	for path, call := range agentCalls(t, f) {
+		t.Run(path, func(t *testing.T) {
+			g := useFakeGateway(t, http.StatusUnauthorized, `{"error":{"message":"Invalid or expired bearer token"}}`)
+			message := call()
+			assert.Contains(t, message, "Invalid or expired bearer token")
+			assert.Contains(t, message, "AGENT_GATEWAY_URL")
+
+			u, _ := url.Parse(g.url)
+			port, _ := strconv.Atoi(u.Port())
+			useAgentGateway(t, &config.AppConf{ProxyPort: port})
+			assert.NotContains(t, call(), "AGENT_GATEWAY_URL", "the embedded gateway has no such setting to check")
+		})
+	}
 }
 
 func TestCallDecision_AccessChecks(t *testing.T) {
@@ -151,9 +298,7 @@ func TestCallDecision_GoesThroughTheGatewayAsTheAgentsApp(t *testing.T) {
 	})
 
 	t.Run("an unreachable gateway is a failed call, not an RPC error", func(t *testing.T) {
-		prev := agentProxyBaseURL
-		agentProxyBaseURL = "http://127.0.0.1:1"
-		defer func() { agentProxyBaseURL = prev }()
+		useAgentGateway(t, &config.AppConf{AgentGateway: "http://127.0.0.1:1"})
 		resp, err := f.server.CallDecision(f.ctx, &pb.CallDecisionRequest{
 			LlmId: uint32(f.held.ID), RequestJson: `{"input":"x","questions":[{"type":"predicate","name":"q"}]}`,
 		})

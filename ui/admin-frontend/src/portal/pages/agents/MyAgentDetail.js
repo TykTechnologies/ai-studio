@@ -29,7 +29,7 @@ import {
 } from "../../services/myAgentsService";
 
 // One of my agents (znqr.69): owner, project, type, assurance, status, spend
-// this period against its allocation, last seen, and the identities bound to
+// this period against its allocation (Enterprise Edition), last seen, and the identities bound to
 // it (identifiers only; the API never sends a secret).
 
 const Field = ({ label, children, testId }) => (
@@ -119,7 +119,7 @@ const MyAgentDetail = () => {
       {back}
       <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
         <Typography variant="h4">{agent.name}</Typography>
-        <MyAgentStatusChip status={agent.agent_status} />
+        <MyAgentStatusChip agent={agent} />
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
@@ -178,7 +178,7 @@ const MyAgentDetail = () => {
           </Alert>
         )
       )}
-      {off && <NotStopped agent={agent} action={off} />}
+      {(agent.awaiting_approval || off) && <NotStopped agent={agent} action={agent.awaiting_approval ? "awaiting_approval" : off} />}
       {canSuspend && agent.suspend_in === "unknown" && (
         <Alert severity="warning" sx={{ mb: 2 }} data-testid="my-agent-suspend-unknown">
           It is not known whether suspending this agent in AI Studio stops everything it can reach, because what it can reach could not be read.
@@ -199,15 +199,17 @@ const MyAgentDetail = () => {
         )}
         <Field label="Agent type">{agent.agent_type || "None"}</Field>
         <Field label="Minimum assurance">{agent.min_assurance || "None"}</Field>
-        <Field label="Spend this period" testId="my-agent-spend">
-          {spendText(agent.usage, body.spend_tracked)}
-        </Field>
+        {body.spend_tracked && (
+          <Field label="Spend this period" testId="my-agent-spend">
+            {spendText(agent.usage)}
+          </Field>
+        )}
         <Field label="Last seen" testId="my-agent-last-seen">
           {lastSeenText(agent)}
         </Field>
       </Grid>
 
-      <MyAgentAccess agent={agent} />
+      <MyAgentAccess agent={agent} hasBudget={Boolean(body.spend_tracked)} />
 
       <Typography variant="h6" gutterBottom>
         Identities

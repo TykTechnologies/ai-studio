@@ -759,17 +759,17 @@ func suspendedAgentApp(appID uint) *authidentity.Error {
 	return nil
 }
 
-// TokenIssuerID returns the id of the installed token issuer slug names
-// (0 when none is).
-func TokenIssuerID(slug string) uint {
+// TokenIssuer returns the id and URL of the installed token issuer slug
+// names (0 and "" when none is).
+func TokenIssuer(slug string) (id uint, url string) {
 	snap := installedTokenAuth.Load()
 	if snap == nil || slug == "" {
-		return 0
+		return 0, ""
 	}
 	for _, is := range snap.issuers {
 		if is.Slug == slug {
-			return uint(is.Id)
+			return uint(is.Id), is.IssuerUrl
 		}
 	}
-	return 0
+	return 0, ""
 }

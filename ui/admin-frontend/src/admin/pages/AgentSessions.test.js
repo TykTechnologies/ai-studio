@@ -163,6 +163,39 @@ describe("AgentSessions", () => {
     expect(screen.queryByTestId("end-user-pseudonym")).not.toBeInTheDocument();
   });
 
+  it("shows the acting agent when no agent is named, and never the App owner as the user", async () => {
+    agentTracingService.listSessions.mockResolvedValue({
+      data: [session({ agent_names: [], models: ["gpt-4.1"], acting_agent: "agent-42" })],
+      next_cursor: null,
+    });
+    renderPage();
+    expect(await screen.findByText("agent-42")).toBeInTheDocument();
+    expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("App owner")).toBeInTheDocument();
+  });
+
+  it("marks an on-behalf-of user who was not verified", async () => {
+    const jane = { user_name: "", user_id: null, end_user: "", on_behalf_of: "jane" };
+    agentTracingService.listSessions.mockResolvedValue({
+      data: [
+        session({ ...jane, id: "0192a3b4-0000-7000-8000-000000000001", on_behalf_of_verification: "declared" }),
+        session({ ...jane, id: "0192a3b4-0000-7000-8000-000000000002", on_behalf_of: "joe", on_behalf_of_verification: "verified" }),
+      ],
+      next_cursor: null,
+    });
+    render(
+      <PermissionsContext.Provider value={{ can: (perm) => perm === "trace-content:read" }}>
+        <ThemeProvider theme={testTheme}>
+          <MemoryRouter initialEntries={["/admin/agent-sessions"]}>
+            <AgentSessions />
+          </MemoryRouter>
+        </ThemeProvider>
+      </PermissionsContext.Provider>,
+    );
+    expect(await screen.findByRole("cell", { name: "jane (declared, not verified)" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "joe" })).toBeInTheDocument();
+  });
+
   it("warns when sessions are incomplete because captures were dropped", async () => {
     agentTracingService.listSessions.mockResolvedValue({
       data: [session({ totals: { ...session().totals, dropped_count: 4 } })],

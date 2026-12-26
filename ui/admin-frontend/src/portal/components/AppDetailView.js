@@ -124,9 +124,10 @@ const AppDetailView = () => {
 
   const { id } = useParams();
   const navigate = useNavigate();
-  // The Enterprise Edition has this on the Project page instead.
   const edition = useEditionOptional();
-  const offersAgentSetup = Boolean(edition && !edition.loading && !edition.isEnterprise);
+  const isCommunity = Boolean(edition && !edition.loading && !edition.isEnterprise);
+  // The Enterprise Edition has this on the Project page instead.
+  const offersAgentSetup = isCommunity;
   const loadAgentSetup = useCallback((providerId) => getAppAgentSetup(id, providerId), [id]);
 
   const fetchAnalyticsData = useCallback(async (start, end) => {
@@ -702,51 +703,56 @@ const AppDetailView = () => {
               </Grid>
             </React.Fragment>
           ))}
-          <Grid item xs={3}>
-            {/* The portal's app builder has no budget field, so a budget on a
-                portal App was never chosen by the developer: it is the
-                platform's DEFAULT_APP_BUDGET applied on creation (or a value an
-                administrator set later). Say where it came from rather than
-                presenting "$100" as something the developer decided. */}
-            <FieldLabel>
-              {hasBudget && budgetFromTeam
-                ? `Budget (${budgetPeriod}, from your team):`
-                : hasBudget && Number(budget) > 0 && budgetIsPlatformDefault
-                  ? `Budget (${budgetPeriod}, platform default):`
-                  : `Budget (${budgetPeriod}):`}
-            </FieldLabel>
-          </Grid>
-          <Grid item xs={9}>
-            <Box>
-              <FieldValue>
-                {!hasBudget
-                  ? 'No budget limit'
-                  : Number(budget) === 0
-                    ? '$0: requests are refused'
-                    : `$${budget}`}
-              </FieldValue>
-              {hasBudget && budgetFromTeam && (
-                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                  Allocated from your team&apos;s budget. Ask an administrator if you need more.
-                </Typography>
-              )}
-              {hasBudget && Number(budget) > 0 && budgetIsPlatformDefault && (
-                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                  Applied automatically from the platform&apos;s default app budget.
-                  An administrator can change it.
-                </Typography>
-              )}
-              {budgetUsageData?.mixed_currency_spend && Object.keys(budgetUsageData.mixed_currency_spend).length > 0 ? (
-                <Typography variant="body2" color="error" sx={{ mt: 1 }}>
-                  Mixed currencies this period ({formatCurrencySpend(budgetUsageData.mixed_currency_spend)}). Costs are not converted, so the budget refuses requests until the period ends.
-                </Typography>
-              ) : budgetUsageData?.current_usage != null && budgetUsageData?.start_date && (
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                  Current usage: {budgetUsageData.currency && budgetUsageData.currency !== "USD" ? `${budgetUsageData.currency} ` : "$"}{budgetUsageData.current_usage.toFixed(2)} ({budgetUsageData.percentage?.toFixed(1) || 0}%) since {new Date(budgetUsageData.start_date).toLocaleDateString() || 'N/A'}
-                </Typography>
-              )}
-            </Box>
-          </Grid>
+          {/* The Community Edition has no budgets and tracks no spend against them. */}
+          {!isCommunity && (
+            <>
+              <Grid item xs={3}>
+                {/* The portal's app builder has no budget field, so a budget on a
+                    portal App was never chosen by the developer: it is the
+                    platform's DEFAULT_APP_BUDGET applied on creation (or a value an
+                    administrator set later). Say where it came from rather than
+                    presenting "$100" as something the developer decided. */}
+                <FieldLabel>
+                  {hasBudget && budgetFromTeam
+                    ? `Budget (${budgetPeriod}, from your team):`
+                    : hasBudget && Number(budget) > 0 && budgetIsPlatformDefault
+                      ? `Budget (${budgetPeriod}, platform default):`
+                      : `Budget (${budgetPeriod}):`}
+                </FieldLabel>
+              </Grid>
+              <Grid item xs={9}>
+                <Box>
+                  <FieldValue>
+                    {!hasBudget
+                      ? 'No budget limit'
+                      : Number(budget) === 0
+                        ? '$0: requests are refused'
+                        : `$${budget}`}
+                  </FieldValue>
+                  {hasBudget && budgetFromTeam && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      Allocated from your team&apos;s budget. Ask an administrator if you need more.
+                    </Typography>
+                  )}
+                  {hasBudget && Number(budget) > 0 && budgetIsPlatformDefault && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      Applied automatically from the platform&apos;s default app budget.
+                      An administrator can change it.
+                    </Typography>
+                  )}
+                  {budgetUsageData?.mixed_currency_spend && Object.keys(budgetUsageData.mixed_currency_spend).length > 0 ? (
+                    <Typography variant="body2" color="error" sx={{ mt: 1 }}>
+                      Mixed currencies this period ({formatCurrencySpend(budgetUsageData.mixed_currency_spend)}). Costs are not converted, so the budget refuses requests until the period ends.
+                    </Typography>
+                  ) : budgetUsageData?.current_usage != null && budgetUsageData?.start_date && (
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                      Current usage: {budgetUsageData.currency && budgetUsageData.currency !== "USD" ? `${budgetUsageData.currency} ` : "$"}{budgetUsageData.current_usage.toFixed(2)} ({budgetUsageData.percentage?.toFixed(1) || 0}%) since {new Date(budgetUsageData.start_date).toLocaleDateString() || 'N/A'}
+                    </Typography>
+                  )}
+                </Box>
+              </Grid>
+            </>
+          )}
         </Grid>
 
         <Divider sx={{ my: 3 }} />

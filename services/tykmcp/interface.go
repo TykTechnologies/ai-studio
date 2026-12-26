@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -44,6 +45,14 @@ var (
 	ErrInUse                 = errors.New("the connection still has live credentials")
 	ErrUpstreamDiscovery     = errors.New("could not list the MCP server's tools")
 )
+
+// ErrSubmissionExchangesTokens refuses a submission, in its check and on
+// approval, if the API template of its connection turns token exchange on,
+// whatever the sign-in method (RegisterPreview.ExchangesTokens): a submission
+// has no way to accept the audiences.
+func ErrSubmissionExchangesTokens(connection string) error {
+	return fmt.Errorf("%w: the API template of connection %q turns token exchange on, and a submission cannot accept the audiences that come with it. Register the server on the MCP servers page instead, or use a template without token exchange", ErrValidation, connection)
+}
 
 // Actor is the administrator or portal user performing an operation.
 type Actor struct {
@@ -197,9 +206,24 @@ type MintInput struct {
 	ConnectionID uint `json:"connection_id"`
 }
 
+// KeyLimitsNote starts the part of a credential's last_error that says which
+// servers do not have their own limit on the key. The key itself works.
+const KeyLimitsNote = "Limits: "
+
+// SkippedForLimits is the reason of a SkippedServer that could not have its own
+// limit on the key. App owners read it; last_error has the details.
+const SkippedForLimits = "it cannot have its own limit on this key; an administrator can see why"
+
 // SkippedServer is a bound server the key could not cover.
 type SkippedServer struct {
 	ID     uint   `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// LeftoverPolicy is a policy AI Studio made that stays at Tyk.
+type LeftoverPolicy struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
@@ -443,6 +467,13 @@ type RegisterInput struct {
 	// may be set). A Tyk Gateway
 	// validates it in the dry run; a Dashboard validates it on create.
 	GatewayOverrides json.RawMessage `json:"gateway_overrides,omitempty" swaggertype:"object"`
+
+	// AcceptedUpstreamAudiences are the audiences of the upstream that the
+	// administrator accepts: the names that the preview returned as
+	// RegisterPreview.UpstreamAudiences. The server is not registered with
+	// other names than those its token exchange needs. Administrators only
+	// (the API answers anyone else 403); never taken from a submission.
+	AcceptedUpstreamAudiences []string `json:"accepted_upstream_audiences,omitempty"`
 }
 
 // UpstreamIdentityInput chooses how the proxy authenticates to the
@@ -537,6 +568,18 @@ type RegisterPreview struct {
 	Rendered    json.RawMessage `json:"rendered,omitempty"`
 	Warnings    []string        `json:"warnings"`
 	EndpointURL string          `json:"endpoint_url,omitempty"`
+	// UpstreamAudiences are the audiences that the administrator has to
+	// accept by name (AcceptedUpstreamAudiences) for this definition, as
+	// Tyk checks the exchanged token once more: after it the proxy also
+	// accepts tokens that were issued for them. Two limits come with it: a
+	// client that has a token for the upstream can call the proxy with it,
+	// and analytics do not name the calling agent. Set in a dry run only;
+	// empty if there is nothing to accept. In a push they are those that
+	// the proxy does not accept yet.
+	UpstreamAudiences []string `json:"upstream_audiences,omitempty"`
+	// ExchangesTokens: the definition has token exchange on, for any sign-in
+	// method. For the check of a submission, not part of the API.
+	ExchangesTokens bool `json:"-"`
 	// DashboardValidated is true only on a Tyk Gateway connection, whose
 	// nodes validate dry runs. Dashboard 5.14 persists dry runs instead of
 	// validating them, so a Dashboard preview is Studio's own render and
@@ -556,6 +599,13 @@ type PushInput struct {
 	Definition             json.RawMessage `json:"definition"`
 	ExpectedHash           string          `json:"expected_hash"`
 	ConfirmDashboardOrigin bool            `json:"confirm_dashboard_origin"`
+	// AcceptedUpstreamAudiences are the names that the dry run returned as
+	// RegisterPreview.UpstreamAudiences, for a push that turns token
+	// exchange on or changes its audiences. Without them, or with others, a
+	// push that needs an audience accepted is refused; audiences that token
+	// exchange no longer asks for are withdrawn without a choice.
+	// Administrators only (the API answers anyone else 403).
+	AcceptedUpstreamAudiences []string `json:"accepted_upstream_audiences,omitempty"`
 }
 
 // SourceAPI is a Tyk OAS API that can back a REST-to-MCP proxy.
@@ -701,8 +751,9 @@ type Service interface {
 	CreateConnection(ctx context.Context, actor Actor, in ConnectionInput) (*models.TykConnectionResponse, error)
 	UpdateConnection(ctx context.Context, actor Actor, id uint, p ConnectionPatch) (*models.TykConnectionResponse, error)
 	// DeleteConnection refuses while live credentials exist unless force is set,
-	// in which case every key is revoked first.
-	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) error
+	// in which case every key is revoked first. It returns the policies AI
+	// Studio made at Tyk for the connection that it could not delete there.
+	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) ([]LeftoverPolicy, error)
 	// ActivateConnection probes the Dashboard and, when it is reachable, makes
 	// the connection usable.
 	ActivateConnection(ctx context.Context, actor Actor, id uint) (*models.TykConnectionResponse, error)

@@ -32,7 +32,7 @@ import RelationshipPicker from "../components/common/relationship-picker";
 import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, SecondaryOutlineButton } from "../styles/sharedStyles";
 import { apiErrorDetail, preStyle } from "./webhookShared";
 import { TykUpsell, TykDisabledNotice, productName, tykSupports } from "./tykShared";
-import { UpstreamIdentityFields, ToolOverridesFields, buildUpstreamIdentity, initialUpstream, upstreamIdentityProblem } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudiences, UpstreamIdentityFields, ToolOverridesFields, buildUpstreamIdentity, initialUpstream, upstreamIdentityProblem } from "./MCPUpstreamIdentity";
 import { TOOL_VS_MCP_SERVER } from "../components/tools/toolsVsMcpServers";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
@@ -305,6 +305,9 @@ const MCPServerRegister = () => {
   const [catalogues, setCatalogues] = useState([]);
   const [opsLoading, setOpsLoading] = useState(false);
   const [preview, setPreview] = useState(null);
+  // Whether the administrator accepts the audiences that the preview lists.
+  const [accepted, setAccepted] = useState(false);
+  const audiences = preview?.upstream_audiences || [];
   const [busy, setBusy] = useState(false);
   // Tool discovery for remote servers: Studio asks the upstream for its
   // tools/list. It goes stale when the URL or credential changes.
@@ -492,6 +495,7 @@ const MCPServerRegister = () => {
       try {
         const res = await apiClient.post("/mcp-servers/register?dry_run=1", buildPayload(form, discoveredTools, connection));
         setPreview(res.data);
+        setAccepted(false);
         setStep(3);
       } catch (err) {
         if (showWorkspaceError(err)) return;
@@ -508,7 +512,10 @@ const MCPServerRegister = () => {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiClient.post("/mcp-servers/register", buildPayload(form, discoveredTools, connection));
+      const res = await apiClient.post("/mcp-servers/register", {
+        ...buildPayload(form, discoveredTools, connection),
+        ...(accepted ? { accepted_upstream_audiences: audiences } : {}),
+      });
       navigate(`/admin/mcp-servers/${res.data.server.id}`);
     } catch (err) {
       if (showWorkspaceError(err)) return;
@@ -871,6 +878,7 @@ const MCPServerRegister = () => {
                   {wng}
                 </Alert>
               ))}
+              {audiences.length > 0 && <AcceptUpstreamAudiences audiences={audiences} checked={accepted} onChange={setAccepted} />}
               <Box component="pre" sx={{ ...preStyle, maxHeight: 400 }} data-testid="preview-definition">
                 {JSON.stringify(preview.definition, null, 2)}
               </Box>
@@ -887,7 +895,7 @@ const MCPServerRegister = () => {
               {step === 2 ? "Validate and review" : "Next"}
             </PrimaryButton>
           ) : (
-            <PrimaryButton variant="contained" onClick={create} disabled={busy} data-testid="create">
+            <PrimaryButton variant="contained" onClick={create} disabled={busy || (audiences.length > 0 && !accepted)} data-testid="create">
               {`Create on the ${product}`}
             </PrimaryButton>
           )}

@@ -214,13 +214,13 @@ func TestBatchAsync(t *testing.T) {
 func TestViewBatchLine(t *testing.T) {
 	chat := `{"id":"batch_req_1","custom_id":"a","response":{"status_code":200,"request_id":"req_1","body":` +
 		`{"model":"gpt-4o-2024-08-06","choices":[{"message":{"role":"assistant","content":"hi"}}],` +
-		`"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":40}}}},"error":null}`
+		`"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":30}}}},"error":null}`
 	v, err := viewBatchLine([]byte(chat))
 	require.NoError(t, err)
 	assert.Equal(t, "a", v.Key)
 	assert.Equal(t, "gpt-4o-2024-08-06", v.Model)
 	assert.NotNil(t, v.Message)
-	assert.Equal(t, nativeapi.Usage{Model: "gpt-4o-2024-08-06", InputTokens: 100, OutputTokens: 20, CacheReadInputTokens: 40,
+	assert.Equal(t, nativeapi.Usage{Model: "gpt-4o-2024-08-06", InputTokens: 100, OutputTokens: 20, CacheReadInputTokens: 40, CacheCreationInputTokens: 30,
 		Tier: "batch", Multiplier: 0.5, Billed: true}, v.Usage)
 	batchRT, _ := nativeSpec.Resource(ResourceBatch)
 	u, ok, err := batchRT.Async.LineUsage([]byte(chat))
@@ -229,11 +229,12 @@ func TestViewBatchLine(t *testing.T) {
 	assert.Equal(t, v.Usage, u)
 
 	resp := `{"id":"r","custom_id":"b","response":{"status_code":200,"body":{"object":"response","model":"gpt-4o",` +
-		`"usage":{"input_tokens":7,"output_tokens":3,"input_tokens_details":{"cached_tokens":1}}}}}`
+		`"usage":{"input_tokens":7,"output_tokens":3,"input_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}}}}`
 	v, err = viewBatchLine([]byte(resp))
 	require.NoError(t, err)
 	assert.Equal(t, 7, v.Usage.InputTokens)
 	assert.Equal(t, 1, v.Usage.CacheReadInputTokens)
+	assert.Equal(t, 2, v.Usage.CacheCreationInputTokens)
 
 	emb := `{"id":"r","custom_id":"c","response":{"status_code":200,"body":{"object":"list","model":"text-embedding-3-small","usage":{"prompt_tokens":5,"total_tokens":5}}}}`
 	v, err = viewBatchLine([]byte(emb))

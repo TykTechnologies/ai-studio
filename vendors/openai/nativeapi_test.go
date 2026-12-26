@@ -67,7 +67,7 @@ func responseJSON(t *testing.T, mut func(map[string]any)) []byte {
 		},
 		"usage": map[string]any{
 			"input_tokens": 100, "output_tokens": 20,
-			"input_tokens_details":  map[string]any{"cached_tokens": 40},
+			"input_tokens_details":  map[string]any{"cached_tokens": 40, "cache_write_tokens": 30},
 			"output_tokens_details": map[string]any{"reasoning_tokens": 5},
 		},
 	}
@@ -109,7 +109,7 @@ func TestResponseAsync(t *testing.T) {
 	require.True(t, ok)
 	reasoning := 5
 	assert.Equal(t, nativeapi.Usage{Model: "gpt-4o-2024-08-06", InputTokens: 100, OutputTokens: 20,
-		CacheReadInputTokens: 40, ReasoningTokens: &reasoning, Tier: "", Billed: true}, u, `"default" is list price: recorded as no tier`)
+		CacheReadInputTokens: 40, CacheCreationInputTokens: 30, ReasoningTokens: &reasoning, Tier: "", Billed: true}, u, `"default" is list price: recorded as no tier`)
 	assert.Equal(t, 1.0, u.PriceMultiplier(), "background responses are billed at the list price")
 
 	_, ok, err = a.ObjectUsage(responseJSON(t, func(o map[string]any) { o["status"] = "cancelled"; o["usage"] = nil }))
@@ -147,6 +147,7 @@ func TestAnalyzeResponsesAPI(t *testing.T) {
 	assert.Equal(t, "gpt-4o-2024-08-06", resp.GetModel())
 	assert.Equal(t, 100, resp.GetPromptTokens(), "input_tokens includes the cached tokens, as prompt_tokens does")
 	assert.Equal(t, 40, resp.GetCacheReadPromptTokens())
+	assert.Equal(t, 30, resp.GetCacheWritePromptTokens())
 	assert.Equal(t, 20, resp.GetResponseTokens())
 	assert.Equal(t, 1, resp.GetToolCount())
 
@@ -194,6 +195,8 @@ func TestAnalyzeResponsesAPIStream(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	assert.Equal(t, 100, resp.GetPromptTokens())
+	assert.Equal(t, 40, resp.GetCacheReadPromptTokens())
+	assert.Equal(t, 30, resp.GetCacheWritePromptTokens())
 	assert.Equal(t, 20, resp.GetResponseTokens())
 
 	bg := "event: response.queued\n" +

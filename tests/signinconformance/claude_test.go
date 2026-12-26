@@ -178,6 +178,12 @@ func describe(t *testing.T, s *stack, bin string) {
 // returns the access token.
 func (s *stack) deviceToken(t *testing.T) string {
 	t.Helper()
+	access, _ := s.deviceTokens(t)
+	return access
+}
+
+func (s *stack) deviceTokens(t *testing.T) (access, refresh string) {
+	t.Helper()
 	post := func(path string, form url.Values, out any) {
 		res, err := http.PostForm(s.studio+claudePath+path, form)
 		require.NoError(t, err)
@@ -192,11 +198,12 @@ func (s *stack) deviceToken(t *testing.T) string {
 	post("/oauth/device_authorization", url.Values{}, &start)
 	s.approve(t, start.UserCode)
 	var tok struct {
-		AccessToken string `json:"access_token"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
 	}
 	post("/oauth/token", url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {start.DeviceCode}}, &tok)
 	require.NotEmpty(t, tok.AccessToken)
-	return tok.AccessToken
+	return tok.AccessToken, tok.RefreshToken
 }
 
 // claudeWithToken runs one prompt in a new Claude Code that is given the token

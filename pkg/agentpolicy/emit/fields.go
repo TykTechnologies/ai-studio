@@ -72,9 +72,10 @@ const (
 // restrictions has every field: TestRestrictions fails until someone decides
 // about a new one.
 var restrictions = map[Field]restriction{
-	"client_version.max":                 unrestricted,
-	"client_version.min":                 unrestricted,
-	"credential.mode":                    unrestricted,
+	"client_version.max": unrestricted,
+	"client_version.min": unrestricted,
+	// Locked, it forbids any other credential.
+	"credential.mode":                    forbids,
 	"gateway.base_urls.anthropic":        unrestricted,
 	"gateway.base_urls.openai":           unrestricted,
 	"gateway.base_urls.openai_responses": unrestricted,

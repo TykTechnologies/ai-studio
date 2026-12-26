@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -360,7 +361,7 @@ func (a *API) addProjectAgentMember(c *gin.Context) {
 }
 
 // @Summary Change a project's agent member
-// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.
+// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; one suspended with projects write (an administrator) is reactivated only with projects write (409 for a project role); allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json
@@ -400,7 +401,21 @@ func (a *API) updateProjectAgentMember(c *gin.Context) {
 	if !a.approvePendingAgentByPatch(c, am, p, appID, &body.Data) {
 		return
 	}
-	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
+	// Projects write makes this an administrator's change: a suspension then
+	// holds the agent, and only such a change lifts it. A project role alone
+	// does not, whatever route its holder takes.
+	ctx := audit.WithActingUser(c.Request.Context(), currentUserID(c))
+	suspend := full && body.Data.Status != nil && *body.Data.Status == models.ProjectMemberSuspended
+	if suspend {
+		ctx = services.WithAgentStatusByAdmin(ctx, models.AgentStatusSuspended)
+	} else if full && body.Data.Status != nil && *body.Data.Status == models.ProjectMemberActive {
+		ctx = services.WithAgentStatusByAdmin(ctx, models.AgentStatusActive)
+	}
+	m, err := am.UpdateAgentMember(ctx, actingUser(c), p.ID, appID, body.Data)
+	if err == nil && suspend {
+		// Also when it was suspended already (by the Lead, say).
+		err = a.service.HoldAgentMember(ctx, appID)
+	}
 	if writeAgentError(c, err) {
 		return
 	}
@@ -455,7 +470,7 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
+	if err := am.RemoveAgentMember(audit.WithActingUser(c.Request.Context(), currentUserID(c)), actingUser(c), p.ID, appID); err != nil {
 		writeProjectError(c, err)
 		return
 	}

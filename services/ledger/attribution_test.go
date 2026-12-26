@@ -19,7 +19,9 @@ import (
 
 func rawLedger(rows sessionRows) sessionLedger {
 	records := agentCalls(rows)
-	return sessionLedger{newLedger(rows, records), records, priced}
+	l := newLedger(rows, records)
+	l.keys = map[int32]*contextledger.Key{1: testKey}
+	return sessionLedger{l, records, priced}
 }
 
 // checkAttribution checks that the calls and tool results of a session add up to

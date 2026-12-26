@@ -353,6 +353,11 @@ type ProvisionTokenClientRequest struct {
 	TenantId      string                 `protobuf:"bytes,4,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	ClientId      string                 `protobuf:"bytes,5,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	Permissions   []string               `protobuf:"bytes,6,rep,name=permissions,proto3" json:"permissions,omitempty"` // the token's permissions claim
+	// agent_app_id asks for an agent App instead of a client: one the edge was
+	// sent a live binding of (a workload's SPIFFE ID) and does not hold. The
+	// answer is READY, with the App, or REFUSED. An older control plane
+	// answers REFUSED, as the request names no client.
+	AgentAppId    uint32 `protobuf:"varint,7,opt,name=agent_app_id,json=agentAppId,proto3" json:"agent_app_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -427,6 +432,13 @@ func (x *ProvisionTokenClientRequest) GetPermissions() []string {
 		return x.Permissions
 	}
 	return nil
+}
+
+func (x *ProvisionTokenClientRequest) GetAgentAppId() uint32 {
+	if x != nil {
+		return x.AgentAppId
+	}
+	return 0
 }
 
 // ProvisionTokenClientResponse says what the edge does with the client.
@@ -7413,14 +7425,16 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"\x06SYNCED\x10\x01\x12\v\n" +
 	"\aREFUSED\x10\x02\x12\x11\n" +
-	"\rINVALID_TOKEN\x10\x03\"\xd6\x01\n" +
+	"\rINVALID_TOKEN\x10\x03\"\xf8\x01\n" +
 	"\x1bProvisionTokenClientRequest\x12\x17\n" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12%\n" +
 	"\x0eedge_namespace\x18\x02 \x01(\tR\redgeNamespace\x12\x1b\n" +
 	"\tissuer_id\x18\x03 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x04 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x05 \x01(\tR\bclientId\x12 \n" +
-	"\vpermissions\x18\x06 \x03(\tR\vpermissions\"\x88\x02\n" +
+	"\vpermissions\x18\x06 \x03(\tR\vpermissions\x12 \n" +
+	"\fagent_app_id\x18\a \x01(\rR\n" +
+	"agentAppId\"\x88\x02\n" +
 	"\x1cProvisionTokenClientResponse\x12I\n" +
 	"\x06status\x18\x01 \x01(\x0e21.microgateway.ProvisionTokenClientResponse.StatusR\x06status\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\x12)\n" +

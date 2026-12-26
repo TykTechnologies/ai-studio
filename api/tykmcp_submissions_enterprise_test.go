@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -14,6 +15,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// exchangingService previews a server with token exchange that has no upstream
+// audience to accept.
+type exchangingService struct{ tykmcp.Service }
+
+func (exchangingService) RegisterServer(context.Context, tykmcp.Actor, tykmcp.RegisterInput, bool) (*tykmcp.RegisterPreview, *models.MCPServerResponse, error) {
+	return &tykmcp.RegisterPreview{ExchangesTokens: true}, nil, nil
+}
 
 func TestTykMCPEnterprise_SubmissionFlow(t *testing.T) {
 	h := setupTykMCPEnterpriseAPI(t)
@@ -92,6 +101,15 @@ func TestTykMCPEnterprise_SubmissionFlow(t *testing.T) {
 	w = apitest.PerformAuthRequest(r, "GET", "/api/v1/submissions/"+tykIDStr(subID), nil, adminKey)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.NotContains(t, w.Body.String(), "UPSTREAM-SECRET", "redacted for reviewers too")
+
+	// The check refuses a template that turns token exchange on, as approval
+	// does.
+	real := h.api.service.TykMCP
+	h.api.service.TykMCP = exchangingService{real}
+	w = apitest.PerformAuthRequest(r, "POST", "/api/v1/submissions/"+tykIDStr(subID)+"/test", nil, adminKey)
+	h.api.service.TykMCP = real
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Register the server on the MCP servers page")
 
 	approve := map[string]interface{}{"data": map[string]interface{}{"attributes": map[string]interface{}{"final_privacy_score": 35, "review_notes": "ok", "gateway_tags": []string{}, "publish": true}}}
 	w = apitest.PerformAuthRequest(r, "POST", "/api/v1/submissions/"+tykIDStr(subID)+"/approve", approve, adminKey)

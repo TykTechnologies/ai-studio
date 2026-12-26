@@ -55,7 +55,7 @@ func (groupsValidator) Validate(_ context.Context, credential string, _ []uint) 
 	case p[3] == "left-out":
 		claims["_claim_names"] = map[string]any{"groups": "src1"}
 	case delegated:
-		id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationVerified}
+		id.Actor = &authidentity.Principal{Issuer: tokenUserIssuerURL, ID: actor, Verification: authidentity.VerificationVerified}
 	default:
 		groups := []any{}
 		for _, g := range strings.Split(p[3], ",") {

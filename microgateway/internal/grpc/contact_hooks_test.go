@@ -118,7 +118,9 @@ func TestFullCredentialSync_StartsFromLastKnownGoodAfterALongRun(t *testing.T) {
 		t.Skip("runs for a few seconds")
 	}
 	t.Cleanup(services.SetControlContactWriteInterval(0))
-	const maxAge = 3 * time.Second
+	// Well above what the restart below takes on a busy machine: the last
+	// contact, kept to the second, is that old when the second edge starts.
+	const maxAge = 10 * time.Second
 	withMaxAge := func(hs *config.HubSpokeConfig) { hs.LastKnownGoodMaxAge = maxAge }
 	path := filepath.Join(t.TempDir(), "edge.db")
 	cp := &ackingControl{}

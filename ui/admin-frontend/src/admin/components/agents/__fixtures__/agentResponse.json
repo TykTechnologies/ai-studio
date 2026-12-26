@@ -1,0 +1,132 @@
+{
+  "data": {
+    "ID": 0,
+    "CreatedAt": "2026-12-26T05:52:35.9698292Z",
+    "UpdatedAt": "2026-12-26T05:52:35.9698292Z",
+    "DeletedAt": null,
+    "id": 1,
+    "workspace_id": 1,
+    "name": "Agent",
+    "slug": "agent",
+    "description": "",
+    "plugin_id": 1,
+    "plugin": {
+      "ID": 0,
+      "CreatedAt": "0001-01-01T00:00:00Z",
+      "UpdatedAt": "0001-01-01T00:00:00Z",
+      "DeletedAt": null,
+      "id": 1,
+      "workspace_id": 0,
+      "name": "rate-limiter",
+      "description": "",
+      "command": "file:///nonexistent/rate-limiter",
+      "checksum": "",
+      "config": {
+        "backend": {
+          "redis": {
+            "host": "cache:6379",
+            "password": "[redacted]"
+          }
+        },
+        "redis_addr": "redis:6379",
+        "redis_password": "[redacted]",
+        "secret_encryption_key": "[redacted]",
+        "vault_token": "[redacted]"
+      },
+      "hook_type": "post_auth",
+      "hook_types": [
+        "post_auth",
+        "studio_ui",
+        "agent"
+      ],
+      "hook_types_customized": false,
+      "is_active": true,
+      "created_at": "2026-12-26T05:52:35.949266855Z",
+      "updated_at": "2026-12-26T05:52:35.949266855Z",
+      "deleted_at": null,
+      "namespace": "",
+      "oci_reference": "",
+      "manifest": {
+        "id": "com.example.rate-limiter",
+        "name": "rate-limiter"
+      },
+      "service_access_authorized": false,
+      "service_scopes": null,
+      "allow_internal_host": false
+    },
+    "app_id": 1,
+    "config": {
+      "redis_addr": "agent:6379",
+      "redis_password": "[redacted]"
+    },
+    "groups": [],
+    "is_active": true,
+    "namespace": "",
+    "created_at": "2026-12-26T05:52:35.9698292Z",
+    "updated_at": "2026-12-26T05:52:35.9698292Z",
+    "app": {
+      "ID": 0,
+      "CreatedAt": "2026-12-26T05:52:35.969208914Z",
+      "UpdatedAt": "2026-12-26T05:52:35.969208914Z",
+      "DeletedAt": null,
+      "id": 1,
+      "workspace_id": 0,
+      "external_id": "",
+      "managed_by": "",
+      "name": "agent-app",
+      "description": "",
+      "user_id": 1,
+      "credential_id": 1,
+      "Credential": {
+        "ID": 0,
+        "CreatedAt": "0001-01-01T00:00:00Z",
+        "UpdatedAt": "0001-01-01T00:00:00Z",
+        "DeletedAt": null,
+        "id": 0,
+        "key_id": "",
+        "secret": "",
+        "active": false,
+        "kind": "",
+        "user_id": null,
+        "suspended_reason": ""
+      },
+      "monthly_budget": null,
+      "budget_start_date": null,
+      "budget_period": "",
+      "is_orphaned": false,
+      "is_active": true,
+      "team_id": null,
+      "project_id": null,
+      "managed_by_project": false,
+      "kind": "app",
+      "owner_type": "user",
+      "namespace": "",
+      "tags": null,
+      "tracing": {},
+      "guardrail_capability": "",
+      "guardrail_capability_reset_by": null,
+      "guardrail_capability_reset_at": null,
+      "llms": [
+        {
+          "id": 1,
+          "name": "gpt",
+          "vendor": "openai"
+        }
+      ],
+      "tools": [
+        {
+          "id": 1,
+          "name": "Weather",
+          "tool_type": "REST"
+        }
+      ],
+      "datasources": [
+        {
+          "id": 1,
+          "name": "Manual",
+          "db_source_type": "pgvector"
+        }
+      ]
+    }
+  }
+}

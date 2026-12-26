@@ -364,6 +364,7 @@ func (o *LLM) GenerateContent(ctx context.Context, messages []llms.MessageConten
 				"ThinkingContent":                    c.Message.ReasoningContent,                           // Standardized field
 				"ThinkingTokens":                     result.Usage.CompletionTokensDetails.ReasoningTokens, // Standardized field
 				"PromptCachedTokens":                 result.Usage.PromptTokensDetails.CachedTokens,
+				"PromptCacheWriteTokens":             result.Usage.PromptTokensDetails.CacheWriteTokens, // Tyk: not in upstream
 				"CompletionAudioTokens":              result.Usage.CompletionTokensDetails.AudioTokens,
 				"CompletionReasoningTokens":          result.Usage.CompletionTokensDetails.ReasoningTokens,
 				"CompletionAcceptedPredictionTokens": result.Usage.CompletionTokensDetails.AcceptedPredictionTokens,

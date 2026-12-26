@@ -183,7 +183,12 @@ type EffectivePermissions struct {
 	// App's namespace is licensed (its edges are sent links at all). A
 	// Microgateway refuses an agent token for a user without one
 	// (subject_not_provisioned) whatever the permissions.
-	Linked      bool                    `json:"linked"`
+	Linked bool `json:"linked"`
+	// AgentOff is why every call of the agent is refused (agent_suspended),
+	// whatever the permissions: it is "suspended" or "revoked", or its App
+	// ("app_off"), its key ("key_off") or its owner ("owner_disabled") is
+	// switched off. Empty while the agent is served.
+	AgentOff    string                  `json:"agent_off,omitempty"`
 	Permissions []delegation.Permission `json:"permissions"`
 }
 
@@ -220,8 +225,20 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 	// refused by all of them.
 	linked := slices.ContainsFunc(links, func(l EdgeTokenUserLink) bool { return !l.Disabled }) &&
 		s.EntitlementsService().IsNamespaceLicensed(s.DB, models.CanonicalNamespace(app.Namespace))
+	off, err := appNotServed(s.DB, app.ID)
+	if err != nil {
+		return nil, err
+	}
+	perms := delegation.Preview(GrantedResources(app), e)
+	// The first reason the gateway refuses a call for.
+	switch {
+	case off != "":
+		delegation.Refuse(perms, delegation.ReasonAgentSuspended)
+	case !linked:
+		delegation.Refuse(perms, delegation.ReasonNotProvisioned)
+	}
 	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: linked,
-		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
+		AgentOff: off, Permissions: perms}, nil
 }
 
 // EdgeTokenUserLink is a user's token identity as the control plane sends

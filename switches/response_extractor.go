@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 )
 
 // ErrNoResponseText marks an ExtractResponseText error for a response that
@@ -448,7 +449,7 @@ func FinishReason(body []byte) string {
 			FinishReason *string `json:"finish_reason"`
 		} `json:"choices"`
 		Candidates []struct {
-			FinishReason *string `json:"finishReason"`
+			FinishReason requestformat.GeminiFinishReason `json:"finishReason"`
 		} `json:"candidates"`
 	}
 	if json.Unmarshal(body, &b) != nil {
@@ -477,7 +478,8 @@ func FinishReason(body []byte) string {
 		add("finish_reason", c.FinishReason)
 	}
 	for _, c := range b.Candidates {
-		add("finishReason", c.FinishReason)
+		reason := string(c.FinishReason)
+		add("finishReason", &reason)
 	}
 	return strings.Join(out, ", ")
 }
