@@ -242,11 +242,11 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`, and `invalid_token` for an Entra agent's token without its [optional claims](./token-authentication.md#microsoft-entra-id): see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`, and `invalid_token` when the client of a token for a user is bound as an Entra agent and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
-| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. Or it is a token for a user whose client is bound as an Entra agent, and it lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id). |
+| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. Or it is a token for a user whose client is bound as an Entra agent, and it lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity. |
 | 401 | `insufficient_user_authentication` | The user must sign in with a stronger method. `WWW-Authenticate` lists the accepted `acr_values` (RFC 9470). |
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
