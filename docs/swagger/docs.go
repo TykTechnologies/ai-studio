@@ -10477,7 +10477,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they only send the agent to the App's model provider. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
+                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they send the agent to the App's model provider and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
                 "produces": [
                     "application/json"
                 ],
@@ -12554,7 +12554,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
+                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they send the agent to the project's model provider, name the project, and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -60887,7 +60887,7 @@ const docTemplate = `{
                     }
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -60927,7 +60927,7 @@ const docTemplate = `{
                     }
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -61589,7 +61589,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "note": {
-                    "description": "Note is WholeProjectNote, if the pack is assigned that way.",
+                    "description": "Note is WholeProjectNote, if the pack is assigned that way, after\nCommunityPolicyNote in the Community Edition.",
                     "type": "string"
                 },
                 "version": {

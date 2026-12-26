@@ -365,7 +365,11 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Equal(t, "claude_code", v.Agents[0].AgentType)
 	assert.NotEmpty(t, v.Agents[0].Warnings)
 	assert.False(t, v.Agents[0].NeedsConfirmation, "a default")
-	assert.Empty(t, v.Note)
+	note := ""
+	if !config.IsEnterprise() {
+		note = services.CommunityPolicyNote
+	}
+	assert.Equal(t, note, v.Note)
 
 	// To a whole project, the answers say which types get no settings.
 	project := &models.Project{Name: "Payments", BudgetCode: "PAY-1"}
@@ -375,5 +379,5 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Contains(t, body, `"pack_id":"eng"`)
 	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
 	assert.Len(t, v.Agents, 2)
-	assert.Equal(t, services.WholeProjectNote, v.Note)
+	assert.Equal(t, strings.TrimSpace(note+" "+services.WholeProjectNote), v.Note)
 }
