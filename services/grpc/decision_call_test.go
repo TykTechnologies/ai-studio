@@ -175,6 +175,17 @@ func TestAgentCalls_KeepTheCredential(t *testing.T) {
 	}
 }
 
+// An answer too large to read is an error, not a cut-off success.
+func TestCallAgentGateway_TooLarge(t *testing.T) {
+	app := &models.App{Credential: models.Credential{Secret: "s3cret"}}
+	useFakeGateway(t, http.StatusOK, "12345")
+	_, out, err := callAgentGateway(context.Background(), app, "/", nil, 5)
+	require.NoError(t, err)
+	assert.Equal(t, "12345", string(out))
+	_, _, err = callAgentGateway(context.Background(), app, "/", nil, 4)
+	assert.ErrorContains(t, err, "larger than 4 bytes")
+}
+
 func TestAgentCalls_UnknownApp(t *testing.T) {
 	f := seedAgent(t, models.ServiceScopeLLMsProxy)
 	for path, call := range agentCalls(t, f) {

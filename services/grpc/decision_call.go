@@ -33,7 +33,7 @@ var agentGatewayClient = &http.Client{
 
 // callAgentGateway posts an agent call as app and returns the answer's status
 // and body, the credential taken out of the body should the gateway repeat it.
-// maxBytes bounds the body; 0 is no limit.
+// A body of more than maxBytes is an error.
 func callAgentGateway(ctx context.Context, app *models.App, path string, body []byte, maxBytes int64) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.Get("").AgentGatewayURL()+path, bytes.NewReader(body))
 	if err != nil {
@@ -47,13 +47,12 @@ func callAgentGateway(ctx context.Context, app *models.App, path string, body []
 		return 0, nil, fmt.Errorf("proxy call failed: %w", err)
 	}
 	defer resp.Body.Close()
-	from := io.Reader(resp.Body)
-	if maxBytes > 0 {
-		from = io.LimitReader(from, maxBytes)
-	}
-	out, err := io.ReadAll(from)
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if int64(len(out)) > maxBytes {
+		return resp.StatusCode, nil, fmt.Errorf("failed to read response: it is larger than %d bytes", maxBytes)
 	}
 	return resp.StatusCode, bytes.ReplaceAll(out, []byte(app.Credential.Secret), []byte("[credential]")), nil
 }
@@ -67,8 +66,15 @@ func agentGatewayHint(statusCode int) string {
 	return " (check that the gateway at AGENT_GATEWAY_URL can see the agent's App and has the LLM: both must be available in its namespace)"
 }
 
-// maxDecisionCallBytes bounds a CallDecision response read from the gateway.
-const maxDecisionCallBytes = 8 << 20
+// maxDecisionCallBytes and maxLLMCallBytes bound the answers read from the
+// gateway.
+const (
+	maxDecisionCallBytes = 8 << 20
+	maxLLMCallBytes      = 64 << 20
+)
+
+// maxLoggedAnswerBytes bounds how much of a gateway's error goes into the log.
+const maxLoggedAnswerBytes = 4 << 10
 
 // agentLLMForPlugin loads the agent configuration of plugin (its App, with
 // LLMs and credential) and the LLM it may call. It is the access check every

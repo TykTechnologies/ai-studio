@@ -1134,7 +1134,7 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 
 	// Call the gateway's OpenAI shim endpoint (/ai/)
 	// This ensures all proxy middleware (analytics, budget, filters, plugins) are applied
-	statusCode, bodyBytes, err := callAgentGateway(ctx, agentConfig.App, "/ai/"+llmSlug+"/v1/chat/completions", requestJSON, 0)
+	statusCode, bodyBytes, err := callAgentGateway(ctx, agentConfig.App, "/ai/"+llmSlug+"/v1/chat/completions", requestJSON, maxLLMCallBytes)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to call LLM proxy")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
@@ -1151,7 +1151,7 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 	if statusCode != http.StatusOK {
 		log.Error().
 			Int("status_code", statusCode).
-			Str("response_body", string(bodyBytes)).
+			Bytes("response_body", bodyBytes[:min(len(bodyBytes), maxLoggedAnswerBytes)]).
 			Msg("LLM proxy returned error")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
 			Success:      false,
@@ -1166,7 +1166,7 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 	// Parse OpenAI completion response
 	var openAIResp map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &openAIResp); err != nil {
-		log.Error().Err(err).Str("body", string(bodyBytes)).Msg("Failed to parse OpenAI response")
+		log.Error().Err(err).Bytes("body", bodyBytes[:min(len(bodyBytes), maxLoggedAnswerBytes)]).Msg("Failed to parse OpenAI response")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
 			Success:      false,
 			ErrorMessage: fmt.Sprintf("failed to parse response: %v", err),
