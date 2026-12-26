@@ -85,7 +85,7 @@ An issuer's adapter turns the claims of a validated token into the identity cont
 
   `azp` is read as `appid` when absent (v1 tokens). Facets are tested by code, never by presence.
 
-  **Claims of an agent:** Entra puts the facet claims into a token only when the API's app registration lists them as optional claims. For a token with a subject, the validator says in `Result.UnprovenAgent` which of `xms_act_fct` and `xms_sub_fct` are missing, or that `xms_act_fct` names no agent identity. The edge and the hub refuse such a token (`agent_unproven`) when the client is bound as an `entra_agent`. The refusal is in the audit trail ([AuditTrail.md](AuditTrail.md)).
+  **Claims of an agent:** Entra puts the facet claims into a token only when the API's app registration lists them as optional claims. For a token with a subject, the validator says in `Result.UnprovenAgent` which of `xms_act_fct` and `xms_sub_fct` are missing, or that `xms_act_fct` names no agent identity. The edge and the hub refuse such a token (`agent_unproven`) when the client is bound as an `entra_agent`. The refusal is in the audit trail ([AuditTrail.md](AuditTrail.md)). Until the control plane has first sent an edge its agents, the edge answers a token that lacks these claims with 503 (`credential_check_unavailable`), unless it already knows the client as an agent.
 
 ## User resolution (`services/token_user.go`, `microgateway/internal/services/token_users.go`)
 
