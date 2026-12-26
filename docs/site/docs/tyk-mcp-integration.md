@@ -792,17 +792,22 @@ and AI Studio shows a warning.
 **Changing it later.** A push cannot change the proxy's OAuth 2.1 settings,
 authorization servers, token audience or security requirements. Delete the proxy
 and register it again. Two other changes do affect which tokens it accepts: the
-upstream token exchange and the listen path.
+upstream token exchange and the endpoint URL.
 
 *Token exchange:* a push can [accept the upstream's
 audience](#accept-tokens-for-the-upstream-s-audience), and takes it out when it
 turns token exchange off or changes its audience.
 
-*Listen path:* the proxy then publishes its new endpoint URL.
+*Endpoint URL:* with a new listen path or custom domain, the proxy publishes its
+new endpoint URL.
 If the old one was the token audience, as it is by default, Tyk requires the new
 one from then on and refuses tokens for the old one; the preview says so. Any
-other audience stays. The push is refused if another MCP server accepts tokens
-for the new URL. With [Microsoft Entra ID](#sign-in-with-microsoft-entra-id),
+other audience stays. The push is refused if another MCP server uses the new
+URL, for example as its endpoint or token audience, or if the proxy's own token
+exchange targets it. If the endpoint URL is the token audience, a push also
+cannot move it to a host other than its present one and those of the
+connection's gateway URLs. To use another domain, delete the proxy and register
+it again with that domain. With [Microsoft Entra ID](#sign-in-with-microsoft-entra-id),
 add the new URL as an Application ID URI.
 
 **Proxies from earlier releases.** An OAuth 2.1 proxy AI Studio registered
