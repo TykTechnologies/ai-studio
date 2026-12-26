@@ -73,7 +73,7 @@ For the session, the agent's own session ID comes first, then `X-Tyk-Session-Id`
 
 **We recommend this for every Claude Code user.** Without it, AI Studio sees a session's calls but not its turns, and can't tell a compaction or a side request from a normal call.
 
-Claude Code sends its [gateway hint headers](https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers) to a custom base URL only if you turn them on. Set this variable, for example in the `env` block of the managed settings:
+Claude Code sends its [gateway hint headers](https://code.claude.com/docs/en/llm-gateway-protocol#gateway-hint-headers) to a custom base URL only if you turn them on. The [setup from the Portal](./coding-agent-setup.md) does that, unless an assigned policy leaves out `hints` in its `headers` section. To set it yourself, add this variable to the `env` block of the managed settings or of your own `~/.claude/settings.json`:
 
 ```json
 {
