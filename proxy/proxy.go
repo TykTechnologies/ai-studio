@@ -224,7 +224,9 @@ type Config struct {
 	StreamMaxDuration time.Duration
 
 	// Server timeouts for the standalone proxy HTTP server (used by proxy.Start()).
-	// These are not used when the proxy is mounted into another server.
+	// When the proxy is mounted into another server, only ServerWriteTimeout is
+	// used: it limits how long a client of an LLM route may take to receive what
+	// is sent (see limitSending). Set it to that server's WriteTimeout.
 	// Zero values use defaults: ReadTimeout=5m, WriteTimeout=10m, IdleTimeout=5m.
 	ServerReadTimeout  time.Duration
 	ServerWriteTimeout time.Duration
@@ -782,7 +784,7 @@ func (p *Proxy) createHandler() http.Handler {
 	if p.config != nil && p.config.ServerTiming {
 		h = serverTimingMiddleware(h)
 	}
-	return requestStartMiddleware(h, unifiedPathPrefix)
+	return p.limitSending(requestStartMiddleware(h, unifiedPathPrefix), unifiedPathPrefix)
 }
 
 // requestStartMiddleware notes when the request arrived, so the analytics

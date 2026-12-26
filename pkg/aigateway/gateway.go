@@ -79,6 +79,11 @@ type Config struct {
 	// Defaults to 30 minutes if zero.
 	StreamMaxDuration time.Duration
 
+	// WriteTimeout is the WriteTimeout of the server the gateway is mounted
+	// into. On the LLM routes it limits the time spent sending to the client,
+	// not the wait for the vendor. Defaults to 10 minutes if zero.
+	WriteTimeout time.Duration
+
 	// UnifiedRouterBasePath moves the OpenRouter-style single-endpoint ingress
 	// ({base}/chat/completions, {base}/completions, {base}/models) off its default
 	// "/v1". Set it when embedding the gateway in a host that already owns "/v1",
@@ -198,6 +203,7 @@ func NewWithAnalytics(
 		LLMTimeout:            config.LLMTimeout,
 		StreamIdleTimeout:     config.StreamIdleTimeout,
 		StreamMaxDuration:     config.StreamMaxDuration,
+		ServerWriteTimeout:    config.WriteTimeout,
 		UnifiedRouterBasePath: config.UnifiedRouterBasePath,
 		DisableUnifiedRouter:  config.DisableUnifiedRouter,
 		ServerTiming:          config.ServerTiming,
