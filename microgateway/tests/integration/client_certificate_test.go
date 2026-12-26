@@ -117,7 +117,7 @@ func (d *denials) nestedWorkloadRefusal(t *testing.T, llm uint) {
 	assert.NotEmpty(t, got[0].RequestID)
 	got[0].RequestID, got[0].Detail = "", ""
 	assert.Equal(t, identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 21, AgentID: 21,
-		ActorID: nestedWorkloadID, ActorVerification: authidentity.VerificationVerified,
+		ActorID: nestedWorkloadID, ActorIssuer: "spiffe://example.org", ActorVerification: authidentity.VerificationVerified,
 		ResourceType: proxy.AuthTargetLLM, ResourceID: llm}, got[0])
 }
 

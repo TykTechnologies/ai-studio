@@ -55,7 +55,7 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		AuthPluginsAttached: pluginAuth.attached,
 		PostAuth:            createPostAuthHook(serviceContainer, pluginManager, llms),
 		// Agent Apps (TAS-84 znqr.12): the snapshot's agent registry.
-		ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID),
+		ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuer),
 		// ID-JAG tokens (TAS-84 znqr.39): the Agent App their client is
 		// bound to, from the same registry.
 		OAuthClientAgent: newOAuthClientAgentHook(services.InstalledAgents),

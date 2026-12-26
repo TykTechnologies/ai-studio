@@ -178,7 +178,7 @@ func TestPluginEndpoint_AgentFromActorOrClient(t *testing.T) {
 	agenttrace.SetEnabled(true)
 	t.Cleanup(func() { agenttrace.SetSink(nil); agenttrace.SetEnabled(false) })
 	verified := func(id string) *authidentity.Principal {
-		return &authidentity.Principal{ID: id, Verification: authidentity.VerificationVerified}
+		return &authidentity.Principal{Issuer: "https://idp.example.test", ID: id, Verification: authidentity.VerificationVerified}
 	}
 	for _, tc := range []struct {
 		name, client string
@@ -191,6 +191,8 @@ func TestPluginEndpoint_AgentFromActorOrClient(t *testing.T) {
 		{"suspended client", "bad-client", verified("alice"), nil, http.StatusForbidden, "agent_suspended"},
 		{"below the actor's minimum assurance", "client", verified("alice"), verified("strict-actor"), http.StatusForbidden, "insufficient_identity_assurance"},
 		{"active actor", "client", verified("alice"), verified("good-actor"), http.StatusOK, ""},
+		{"an actor of that name that another issuer names", "client", verified("alice"),
+			&authidentity.Principal{Issuer: "https://other.example.test", ID: "strict-actor", Verification: authidentity.VerificationVerified}, http.StatusOK, ""},
 		{"no agent", "client", verified("alice"), verified("someone"), http.StatusOK, ""},
 		{"an agent as the human subject", "client", verified("good-actor"), nil, http.StatusUnauthorized, "invalid_token"},
 	} {
