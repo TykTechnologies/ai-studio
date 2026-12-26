@@ -13,13 +13,13 @@ import (
 // znqr.12): the request's Agent, from the agent registry of the snapshot
 // last applied (services.InstalledAgents), goes on its identity, and a
 // suspended or revoked one is refused. registry returns the registry to
-// use, and issuerID the id of the token issuer a slug names
-// (services.TokenIssuerID).
-func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(slug string) uint) func(*http.Request, *proxy.AuthIdentity) error {
+// use, and issuer the id and URL of the token issuer a slug names
+// (services.TokenIssuer).
+func newResolveAgentHook(registry func() *agentregistry.Registry, issuer func(slug string) (uint, string)) func(*http.Request, *proxy.AuthIdentity) error {
 	return func(r *http.Request, id *proxy.AuthIdentity) error {
 		req := agentregistry.Request{Identity: &id.IdentityContext, OAuthClient: id.Method == proxy.AuthMethodOAuth}
 		if id.Method == proxy.AuthMethodToken {
-			req.IssuerID = issuerID(id.Claims[proxy.ClaimTokenIssuer])
+			req.IssuerID, req.IssuerURL = issuer(id.Claims[proxy.ClaimTokenIssuer])
 			req.TenantID = id.Claims[proxy.ClaimTokenTenantID]
 		}
 		agent, err := registry().Resolve(req)

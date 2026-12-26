@@ -91,6 +91,44 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	assert.EqualValues(t, botApp, got.AppID, "the agent's own token")
 	assert.Zero(t, got.ForUserID)
 
+	// Contract R2: the actor is (act.iss or iss, act.sub). Bindings of the
+	// token's issuer are for the actors that issuer names as its own; any other
+	// actor is no agent here, also one of a suspended agent's name.
+	for _, actor := range []string{"support-bot", "entra-bot", "bot-client"} {
+		for _, issuer := range []string{"idp.example.test", "idp.example.test/"} {
+			got, err = auth("act:alice:chat-ui:" + actor + "@" + issuer)
+			require.NoError(t, err, "%s of %s", actor, issuer)
+			assert.EqualValues(t, botApp, got.AppID, "%s of %s", actor, issuer)
+			assert.EqualValues(t, edgeUser, got.ForUserID, "%s of %s", actor, issuer)
+		}
+	}
+	for _, actor := range []string{"support-bot", "entra-bot", "bot-client", "idle-bot", "idle-client", "new-bot"} {
+		foreign := actor + "@other.example.test"
+		got, err = auth("act:alice:chat-ui:" + foreign)
+		require.NoError(t, err, foreign)
+		assert.EqualValues(t, 1, got.AppID, "%s: alice's own access, as with any actor that is no agent", foreign)
+		assert.EqualValues(t, edgeUser, got.UserID, foreign)
+		got, err = auth("act:alice:bound-cli:" + foreign)
+		require.NoError(t, err, foreign)
+		assert.EqualValues(t, 5, got.AppID, foreign)
+		assert.Zero(t, got.ForUserID, "%s: no agent acting", foreign)
+		_, err = auth("act::chat-ui:" + foreign)
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err), "%s, without a user", foreign)
+		_, err = auth("act:dave:chat-ui:" + foreign)
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "%s, for a person who is no user", foreign)
+	}
+	// The client is bound by the token's own issuer, so its App's access is
+	// the client's, whoever the actor claims to be: as with a stranger.
+	for token, app := range map[string]uint32{"act:alice:bot-client:entra-bot@other.example.test": botApp,
+		"act::bot-client:bot-client@other.example.test": botApp, "act::bound-cli:bound-cli@other.example.test": 5} {
+		got, err = auth(token)
+		require.NoError(t, err, token)
+		assert.EqualValues(t, app, got.AppID, token)
+	}
+	require.Len(t, asks.all(), 1, "the hub is asked to provision dave")
+	asks = &provisionRequests{}
+	a.SetUserProvisionRequester(asks.publish)
+
 	for _, actor := range []string{"idle-bot", "idle-client"} {
 		_, err = auth("act:alice:chat-ui:" + actor)
 		assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), actor)

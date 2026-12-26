@@ -20,7 +20,7 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 	db := setupToolsSyncTestDB(t)
 	sync := NewEdgeSyncService(db, "")
 	snap := exceptionSnapshot()
-	snap.TokenIssuers = []*pb.TokenIssuerConfig{{Id: 4, Slug: "idp", Name: "IdP", Enabled: true}}
+	snap.TokenIssuers = []*pb.TokenIssuerConfig{{Id: 4, Slug: "idp", Name: "IdP", IssuerUrl: "https://idp.example", Enabled: true}}
 	snap.AgentApps = []*pb.AgentAppConfig{
 		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: "spiffe://x/bot"}}},
 		{AppId: 11, Status: models.AgentStatusActive},
@@ -29,8 +29,12 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 	require.NotNil(t, InstalledAgents().Agent(10))
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 	assert.NotNil(t, InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: "spiffe://x/bot"}))
-	assert.Equal(t, uint(4), TokenIssuerID("idp"))
-	assert.Zero(t, TokenIssuerID("other"))
+	id, url := TokenIssuer("idp")
+	assert.Equal(t, uint(4), id)
+	assert.Equal(t, "https://idp.example", url)
+	id, url = TokenIssuer("other")
+	assert.Zero(t, id)
+	assert.Empty(t, url)
 
 	snap = exceptionSnapshot()
 	// The hub sends a suspended agent App inactive, for edges without the

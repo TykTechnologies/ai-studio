@@ -151,10 +151,12 @@ func (r *Registry) Bound(k Key) *Agent {
 type Request struct {
 	// Identity is the request's identity context.
 	Identity *authidentity.IdentityContext
-	// IssuerID and TenantID are the token issuer and tenant of a natively
-	// token-authenticated request (0 and "" otherwise).
-	IssuerID uint
-	TenantID string
+	// IssuerID, IssuerURL and TenantID are the token issuer and tenant of a
+	// natively token-authenticated request (0 and "" otherwise). An actor
+	// that another issuer names matches none of this issuer's bindings.
+	IssuerID  uint
+	IssuerURL string
+	TenantID  string
 	// OAuthClient is set when Identity.Client is a client of Studio's own
 	// OAuth server (oauth_client and cimd bindings) rather than a token
 	// issuer's client.
@@ -225,16 +227,16 @@ func (r *Registry) ActorAgent(req Request) (agent *Agent, kind string) {
 	return r.fromActor(req)
 }
 
-// fromActor is the agent the verified actor is bound to: under a token
-// issuer as a token subject, an Entra agent or a client (a client acting
-// for itself is the actor); as a SPIFFE ID when a workload identity
-// authenticated.
+// fromActor is the agent the verified actor is bound to: under the token
+// issuer, when that is the issuer that names the actor, as a token subject,
+// an Entra agent or a client (a client acting for itself is the actor); as a
+// SPIFFE ID when a workload identity authenticated.
 func (r *Registry) fromActor(req Request) (*Agent, string) {
 	actor := req.Identity.Actor
 	if !actor.Verified() {
 		return nil, ""
 	}
-	if req.IssuerID != 0 {
+	if req.IssuerID != 0 && actor.IssuedBy(req.IssuerURL) {
 		for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent, models.AppBindingTokenClient} {
 			if a := r.Bound(Key{Kind: kind, IssuerID: req.IssuerID, TenantID: req.TenantID, Value: actor.ID}); a != nil {
 				return a, kind
