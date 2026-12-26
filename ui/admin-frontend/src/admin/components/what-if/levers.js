@@ -64,8 +64,8 @@ const REASONS = {
   no_calls: "There are no covered calls to calculate with.",
   model_not_used: "No calls of that model in this scope.",
   no_mcp_tools: "These calls had no MCP tools.",
-  mixed_lifetimes:
-    "Some calls kept the prompt cache for 5 minutes and some for 1 hour, and how much each wrote is not known for exactly these calls.",
+  cache_split:
+    "The model has different prices for keeping the prompt cache for 5 minutes and for 1 hour, and how much of each these calls wrote is not known.",
   no_price: "The model prices do not have all that is needed.",
   no_cache_lifetime: "No call wrote to a cache whose lifetime can be chosen.",
   raw_expired: "The details of the calls are no longer kept.",

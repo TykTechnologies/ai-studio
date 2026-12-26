@@ -239,8 +239,10 @@ func TestWhatIf_CurrencyOfCoveredCalls(t *testing.T) {
 	h := newHub(t, db)
 	h.put(agentSession(h, "a", "Read", "mcp__wiki__page").arrived())
 	h.work()
-	require.NoError(t, db.Create(&models.LedgerDailyRollup{Day: today(), AppID: 1, UserID: 2, Currency: "EUR", Calls: 100}).Error)
-	run := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverUnusedMCP})
+	require.NoError(t, db.Create(&models.LedgerDailyRollup{Day: today(), AppID: 1, UserID: 2, Currency: "EUR", Model: "other", Calls: 100}).Error)
+	run := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverUnusedMCP},
+		models.WhatIfLever{ID: LeverRouting, Params: map[string]any{"from": "other", "to_vendor": "anthropic", "to_model": "m"}})
+	assert.Equal(t, models.WhatIfCurrency, run.Levers[1].Skipped, "the model was used")
 	assert.Equal(t, "USD", run.Currency)
 	assert.Equal(t, int64(3), run.Baseline.CoveredCalls)
 	assert.Equal(t, []models.WhatIfLeftOut{{Calls: 100, Reason: models.WhatIfCurrency}}, run.Baseline.LeftOut)

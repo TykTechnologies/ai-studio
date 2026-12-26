@@ -87,7 +87,7 @@ type WhatIfLeverResult struct {
 	Level contextledger.Level `json:"level" swaggertype:"string"`
 	// Skipped is why it was not applied, "" when it was: not_available,
 	// needs_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,
-	// mixed_lifetimes, no_price, no_cache_lifetime, raw_expired, too_many_tools
+	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools
 	// or currency. It has no figures then.
 	Skipped models.WhatIfReason `json:"skipped" swaggertype:"string"`
 	// QualityUnknown says that nothing here tells whether the answers would do.

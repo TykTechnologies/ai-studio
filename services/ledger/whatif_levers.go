@@ -31,6 +31,9 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 	}
 	if moved.UncachedTokens+moved.CacheReadTokens+moved.CacheWriteTokens+moved.OutputTokens == 0 {
 		out.Skipped = models.WhatIfModelNotUsed
+		if s.otherModels[m.From] {
+			out.Skipped = models.WhatIfCurrency
+		}
 		return nil
 	}
 	var prices []models.ModelPrice
@@ -57,7 +60,7 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 			return err
 		}
 		if !known {
-			out.Skipped = models.WhatIfMixedLifetime
+			out.Skipped = models.WhatIfCacheSplit
 			return nil
 		}
 	}
@@ -73,52 +76,84 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 	return nil
 }
 
+// cacheWrites are tokens written to the cache, and those of them that are kept for
+// an hour.
+type cacheWrites struct{ all, hour int64 }
+
 // hourWrites are how many of the written tokens, which the covered calls of a model
 // wrote to the cache, are kept for an hour. The rollups do not have them apart, the
 // chat records do. Those can have calls that are not covered or not in a rollup yet,
 // so known is false when the calls differ and the records have more tokens.
 func (s *whatIfScope) hourWrites(db *gorm.DB, model string, written int64) (hour int64, known bool, err error) {
-	var scopes []*gorm.DB
-	if s.period != nil {
-		q := db.Model(&models.LLMChatRecord{}).Where("time_stamp >= ? AND time_stamp < ?", s.period.From, s.period.To).Where(models.NotOwnCallSQL(""))
-		if s.period.ProjectID != nil {
-			q = q.Where("COALESCE(project_id, 0) = ?", *s.period.ProjectID) // 0 is no project
-		}
-		scopes = append(scopes, q)
-	}
-	for _, one := range s.sessions {
-		scopes = append(scopes, requestOf(models.SessionKey{AppID: one.AppID, UserID: one.UserID, SessionID: one.SessionID}).Records(db))
-	}
-	var all struct{ Written, Hour int64 }
-	for _, q := range scopes {
-		var got []struct {
-			AgentTypeID, AgentTypeSource string
-			Written, Hour                int64
-		}
-		if err := q.Where("name = ? AND COALESCE(NULLIF(currency, ''), 'USD') = ?", model, s.currency).
-			Select("COALESCE(agent_type_id, '') AS agent_type_id, COALESCE(agent_type_source, '') AS agent_type_source, " +
-				"COALESCE(SUM(cache_write_prompt_tokens), 0) AS written, COALESCE(SUM(cache_write_1h_prompt_tokens), 0) AS hour").
-			Group("1, 2").Scan(&got).Error; err != nil {
+	w, read := s.recorded[model]
+	if !read {
+		if w, err = s.recordedWrites(db, model); err != nil {
 			return 0, false, err
 		}
-		for _, g := range got {
-			// A record can have the agent type as it was declared.
-			var r models.LLMChatRecord
-			r.AgentTypeID, r.AgentTypeSource = g.AgentTypeID, g.AgentTypeSource
-			if s.period == nil || s.period.AgentType == nil || agentTypeOf(&r) == *s.period.AgentType {
-				all.Written, all.Hour = all.Written+g.Written, all.Hour+g.Hour
-			}
-		}
+		s.recorded[model] = w
 	}
 	switch {
-	case all.Written < written: // records are gone
+	case w.all < written: // records are gone
 		return 0, false, nil
-	case all.Hour == 0:
+	case w.hour == 0:
 		return 0, true, nil
-	case all.Hour == all.Written:
+	case w.hour == w.all:
 		return written, true, nil
 	}
-	return all.Hour, all.Written == written, nil
+	return w.hour, w.all == written, nil
+}
+
+// recordedWrites are the cache writes in the chat records of a model's calls that
+// can be covered: those with a session.
+func (s *whatIfScope) recordedWrites(db *gorm.DB, model string) (w cacheWrites, err error) {
+	q := db.Model(&models.LLMChatRecord{}).Where(models.NotOwnCallSQL("")).Where("app_id <> 0 AND session_id <> '' AND name = ?", model)
+	columns := "currency, agent_type_id, agent_type_source"
+	sessions := map[models.SessionKey]bool{}
+	if f := s.period; f != nil {
+		if isSQLite(db) {
+			// It has the time as text in its writer's zone. The wider range is for the
+			// index.
+			const zones = 15 * time.Hour
+			q = q.Where("time_stamp >= ? AND time_stamp < ? AND strftime('%Y-%m-%d', time_stamp) >= ? AND strftime('%Y-%m-%d', time_stamp) < ?",
+				f.From.Add(-zones), f.To.Add(zones), f.From.Format(time.DateOnly), f.To.Format(time.DateOnly))
+		} else {
+			q = q.Where("time_stamp >= ? AND time_stamp < ?", f.From, f.To)
+		}
+		if f.ProjectID != nil && *f.ProjectID == 0 {
+			q = q.Where("(project_id IS NULL OR project_id = 0)")
+		} else if f.ProjectID != nil {
+			q = q.Where("project_id = ?", *f.ProjectID)
+		}
+	} else {
+		columns = "currency, app_id, identity_user_id, session_id"
+		var apps []uint
+		var ids []string
+		for _, one := range s.sessions {
+			apps, ids = append(apps, one.AppID), append(ids, one.SessionID)
+			sessions[models.SessionKey{AppID: one.AppID, UserID: one.UserID, SessionID: one.SessionID}] = true
+		}
+		q = q.Where("app_id IN ? AND session_id IN ?", apps, ids)
+	}
+	var groups []struct {
+		models.LLMChatRecord
+		Written, Hour int64
+	}
+	if err := q.Select(columns + ", COALESCE(SUM(cache_write_prompt_tokens), 0) AS written, COALESCE(SUM(cache_write_1h_prompt_tokens), 0) AS hour").
+		Group(columns).Scan(&groups).Error; err != nil {
+		return w, err
+	}
+	for i := range groups {
+		g := &groups[i]
+		r := &g.LLMChatRecord
+		switch {
+		case currencyOf(r) != s.currency,
+			s.period == nil && !sessions[models.SessionKey{AppID: r.AppID, UserID: userOf(r), SessionID: r.SessionID}],
+			s.period != nil && s.period.AgentType != nil && agentTypeOf(r) != *s.period.AgentType:
+			continue
+		}
+		w.all, w.hour = w.all+g.Written, w.hour+g.Hour
+	}
+	return w, nil
 }
 
 // listCost is what tokens cost at a list price. hour is the part of write that

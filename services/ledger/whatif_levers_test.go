@@ -131,6 +131,24 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		same("mixed", sessions(mixed))
 		same("several", sessions(short, long, mixed))
 		same("period", theDay())
+		// Calls that no rollup counts, or only as not covered.
+		for name, change := range map[string]func(*models.LLMChatRecord){
+			"no session":          func(r *models.LLMChatRecord) { r.SessionID, r.AgentTypeID = "", "" },
+			"only an agent type":  func(r *models.LLMChatRecord) { r.SessionID, r.AgentTypeID = "", "codex" },
+			"no App":              func(r *models.LLMChatRecord) { r.AppID = 0 },
+			"the gateway's own":   func(r *models.LLMChatRecord) { r.InteractionType = models.GuardrailJudgeInteraction },
+			"the day before":      func(r *models.LLMChatRecord) { r.TimeStamp = today().Add(-time.Minute) },
+			"the day after":       func(r *models.LLMChatRecord) { r.TimeStamp = today().AddDate(0, 0, 1) },
+			"in another currency": func(r *models.LLMChatRecord) { r.Currency = "EUR" },
+		} {
+			var r models.LLMChatRecord
+			require.NoError(t, db.Where("session_id = ?", "short").First(&r).Error)
+			r.ID = 0
+			change(&r)
+			require.NoError(t, db.Create(&r).Error)
+			same("period, with a call: "+name, theDay())
+			require.NoError(t, db.Unscoped().Delete(&r).Error)
+		}
 
 		declared = true
 		id("declared", true, false)
@@ -156,13 +174,38 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		same("an hour, and more records", sessions(long))
 		for name, scope := range map[string]models.WhatIfScope{"session": sessions(mixed), "period": theDay()} {
 			run := whatIf(t, db, scope, to("m"), to("flat"))
-			assert.Equal(t, models.WhatIfMixedLifetime, run.Levers[0].Skipped, name)
+			assert.Equal(t, models.WhatIfCacheSplit, run.Levers[0].Skipped, name)
 			assert.Nil(t, run.Levers[0].Projected, name)
 			assert.Empty(t, run.Levers[1].Skipped, "one price for both: "+name)
 		}
 		// Records that are gone.
 		require.NoError(t, db.Unscoped().Where("session_id = ?", "short").Delete(&models.LLMChatRecord{}).Error)
-		assert.Equal(t, models.WhatIfMixedLifetime, whatIf(t, db, sessions(short), to("m")).Levers[0].Skipped)
+		assert.Equal(t, models.WhatIfCacheSplit, whatIf(t, db, sessions(short), to("m")).Levers[0].Skipped)
+	})
+}
+
+// SQLite keeps a time as text in the zone of its writer. A day is one of UTC.
+func TestWhatIf_RoutingWriterZone_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := newHub(t, db)
+		require.NoError(t, db.Model(&models.ModelPrice{}).Where("model_name = ?", "m").Update("cache_write_1h_pt", 4e-6).Error)
+		for name, zone := range map[string]int{"east": 13, "west": -11} {
+			for hour, at := range map[string]time.Duration{"first": 0, "last": 23 * time.Hour, "before": -time.Hour, "after": 24 * time.Hour} {
+				g := h.session(name + hour)
+				g.at, g.write = today().Add(at), 1<<30
+				g.call(user(name+hour), user("x"), assistant("a"))
+				g.call(user(name+hour), user("xx"), assistant("a"))
+				g.rows.calls[0].CacheWrite1hTokens, g.rows.records[0].CacheWrite1hPromptTokens = g.rows.calls[0].CacheWriteTokens, g.rows.records[0].CacheWritePromptTokens
+				for i := range g.rows.records {
+					g.rows.records[i].TimeStamp = g.rows.records[i].TimeStamp.In(time.FixedZone("", zone*3600))
+				}
+				h.put(g.arrived())
+			}
+		}
+		h.work()
+		l := whatIf(t, db, theDay(), models.WhatIfLever{ID: LeverRouting, Params: map[string]any{"from": "m", "to_vendor": "anthropic", "to_model": "m"}}).Levers[0]
+		assert.Empty(t, l.Skipped)
+		assert.EqualValues(t, 8, l.Baseline.CoveredCalls)
 	})
 }
 
