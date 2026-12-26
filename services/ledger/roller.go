@@ -371,6 +371,11 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 	}
 	if records := agentCalls(rows); len(records) > 0 {
 		l := sessionLedger{newLedger(rows, records), records, prices.of}
+		if slices.ContainsFunc(rows.calls, func(c models.LedgerCall) bool { return c.ChainHashReceived != nil }) {
+			if l.keys, err = models.LedgerKeys(db); err != nil {
+				return rollups{}, err
+			}
+		}
 		got = l.roll()
 		got.insights, got.judged = judge(l, prices.cheaper, rules), true
 	}

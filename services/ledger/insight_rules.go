@@ -40,7 +40,7 @@ const (
 // nothing here explains is no insight: the vendors miss their caches at times,
 // and a changed vendor credential cannot be seen.
 func cacheMisses(s *judged) (out []finding) {
-	last, used := map[messages]*call{}, map[cache]*call{}
+	last, used := map[messages]*call{}, map[cache][]*call{}
 	found := map[string]*finding{}
 	for _, r := range s.records {
 		s.check()
@@ -49,9 +49,19 @@ func cacheMisses(s *judged) (out []finding) {
 			continue
 		}
 		in := cache{c.ThreadID, c.LLMID, c.Vendor, c.Model}
-		lastUse := used[in]
-		before := goesOnFrom(c, lastUse, last)
-		last[messages{c.ThreadID, string(c.ChainHash)}], used[in] = c, c
+		recent := used[in]
+		before, byTheGateway := goesOnFrom(c, last), false
+		for _, b := range recent {
+			if (before == nil || b.MessageBlocks > before.MessageBlocks) && gatewayChangedMessages(b, c, s.keys[c.KeyID]) {
+				before, byTheGateway = b, true
+			}
+		}
+		var lastUse *call
+		if len(recent) > 0 {
+			lastUse = recent[0]
+		}
+		last[messages{c.ThreadID, string(c.ChainHash)}] = c
+		used[in] = append([]*call{c}, recent[:min(len(recent), recentCalls-1)]...)
 		if before == nil {
 			continue
 		}
@@ -59,7 +69,7 @@ func cacheMisses(s *judged) (out []finding) {
 		if missed < missedTokens {
 			continue
 		}
-		cause, by, changed := missCause(before, lastUse, c)
+		cause, by, changed := missCause(before, lastUse, c, byTheGateway)
 		if cause == "" {
 			continue
 		}
@@ -90,14 +100,14 @@ type (
 	}
 )
 
+// recentCalls is how many calls to the same cache are looked at for one whose
+// messages the gateway changed. A harness makes calls of its own in between.
+const recentCalls = 4
+
 // goesOnFrom is the earlier call whose messages a call starts with, all of them,
-// nil for none: what follows a compaction is a new prompt. The call before in the
-// same cache counts too when the gateway changed the messages of one of them.
-// last has the last call with the same messages.
-func goesOnFrom(c, before *call, last map[messages]*call) *call {
-	if before != nil && gatewayChangedMessages(before, c) {
-		return before
-	}
+// as they were sent to the vendor, nil for none: what follows a compaction is a
+// new prompt. last has the last call with the same messages.
+func goesOnFrom(c *call, last map[messages]*call) *call {
 	if c.Delta != contextledger.DeltaFirst {
 		if c.Delta == contextledger.DeltaRewrite {
 			return nil
@@ -114,29 +124,47 @@ func goesOnFrom(c, before *call, last map[messages]*call) *call {
 }
 
 // gatewayChangedMessages reports whether a call does not start with the messages
-// that the one before sent although the caller had sent the same ones. The rows
-// prove that only when the gateway left the messages of the call alone, or when
-// both calls have as many; a hash made with another key proves nothing either.
-func gatewayChangedMessages(before, c *call) bool {
-	if c.ChainHashReceived != nil && c.MessageBlocks != before.MessageBlocks {
+// that an earlier one sent although the caller had sent the same ones. Of what the
+// caller sent, only a hash of all messages is stored. It is that of the earlier
+// call and the messages added since if the caller changed nothing and the gateway
+// left the added ones alone; else nothing is proven. key is the one the hashes
+// were made with, nil when it is not known.
+func gatewayChangedMessages(before, c *call, key *contextledger.Key) bool {
+	n := before.MessageBlocks
+	if n == 0 || n > c.MessageBlocks || before.ChainHashReceived == nil && c.ChainHashReceived == nil {
 		return false
 	}
-	for from, n := c, c.MessageBlocks; from != nil; from, n = from.parent, min(n, from.KeptBlocks) {
+	// The last of the messages both have, and those added.
+	blocks := make([]*block, c.MessageBlocks-n+1)
+	for from, end := c, c.MessageBlocks; from != nil && end >= n; from, end = from.parent, min(end, from.KeptBlocks) {
 		for _, b := range from.input {
-			if b.Ordinal == before.MessageBlocks-1 && b.Ordinal < n {
-				return !bytes.Equal(b.ChainHash, before.ChainHash) &&
-					bytes.Equal(received(c.ChainHashReceived, b.ChainHash), received(before.ChainHashReceived, before.ChainHash))
+			if b.Ordinal >= n-1 && b.Ordinal < end {
+				blocks[b.Ordinal-n+1] = b
 			}
 		}
 	}
-	return false
+	if slices.Contains(blocks, nil) || bytes.Equal(blocks[0].ChainHash, before.ChainHash) {
+		return false
+	}
+	had := received(before.ChainHashReceived, before.ChainHash)
+	if c.ChainHashReceived == nil {
+		return bytes.Equal(blocks[0].ChainHash, had)
+	}
+	if key == nil {
+		return false
+	}
+	chain := contextledger.Hash(had)
+	for _, b := range blocks[1:] {
+		chain = key.Chain(chain, contextledger.Hash(b.Fingerprint))
+	}
+	return bytes.Equal(chain[:], c.ChainHashReceived)
 }
 
 // missCause tells why a call did not read what the one before had left in the
 // cache, "" when nothing explains it. changed are the parts of the request that
 // differ, of those that by changed. lastUse is the last call before it in the same
-// cache.
-func missCause(before, lastUse, c *call) (cause, by string, changed []string) {
+// cache. messagesChanged is gatewayChangedMessages for before.
+func missCause(before, lastUse, c *call, messagesChanged bool) (cause, by string, changed []string) {
 	changed = []string{}
 	if before.LLMID != c.LLMID || before.Vendor != c.Vendor || before.Model != c.Model {
 		return missOtherModel, "", changed
@@ -166,7 +194,7 @@ func missCause(before, lastUse, c *call) (cause, by string, changed []string) {
 		return c.SettingsDigest, received(c.SettingsDigestReceived, c.SettingsDigest)
 	})
 	part("prompt_cache_key", func(c *call) (sent, had []byte) { return c.PromptCacheKey, c.PromptCacheKeyReceived })
-	if gatewayChangedMessages(before, c) {
+	if messagesChanged {
 		gateway = append(gateway, "messages")
 	}
 	lifetime, known := cacheLifetimeOf(before)
