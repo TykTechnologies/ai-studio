@@ -3485,8 +3485,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter",
+                        "description": "Only calls from an agent version the catalog does not accept. The version flag, the type mismatch and the policy checksum are part of a call's recorded usage: a call refused before it reached the vendor, or that failed there, has none of them and is not found by this filter",
                         "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Found under the same condition as agent_version_flagged",
+                        "name": "agent_type_mismatch",
                         "in": "query"
                     }
                 ],
@@ -3591,8 +3597,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter",
+                        "description": "Only calls from an agent version the catalog does not accept. The version flag, the type mismatch and the policy checksum are part of a call's recorded usage: a call refused before it reached the vendor, or that failed there, has none of them and is not found by this filter",
                         "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Found under the same condition as agent_version_flagged",
+                        "name": "agent_type_mismatch",
                         "in": "query"
                     }
                 ],
@@ -56746,6 +56758,21 @@ const docTemplate = `{
                 "AgentTypeKindCodingAgent"
             ]
         },
+        "models.AgentTypeMismatch": {
+            "type": "string",
+            "enum": [
+                "unexpected",
+                "unknown"
+            ],
+            "x-enum-comments": {
+                "AgentTypeMismatchUnexpected": "not one of the expected types",
+                "AgentTypeMismatchUnknown": "no agent type"
+            },
+            "x-enum-varnames": [
+                "AgentTypeMismatchUnexpected",
+                "AgentTypeMismatchUnknown"
+            ]
+        },
         "models.AgentTypeStatus": {
             "type": "string",
             "enum": [
@@ -58164,6 +58191,14 @@ const docTemplate = `{
             "properties": {
                 "acting_agent": {
                     "type": "string"
+                },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch marks a call whose agent type its project does not\nexpect, from the same record: unexpected, or unknown without a type.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeMismatch"
+                        }
+                    ]
                 },
                 "agent_version_flag": {
                     "description": "AgentVersionFlag marks a call from an agent version the catalog does\nnot accept, from the attempt's chat record: below_min or blocked.",

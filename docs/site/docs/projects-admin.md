@@ -148,7 +148,14 @@ What happens to a call:
 | Another type that the client only declared, or that was detected | Served and flagged | Served and flagged |
 | None | Served and flagged | Served and flagged |
 
-A flagged call is marked **Not expected by the project** among the calls of its [coding session](./coding-agents.md#coding-sessions). A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+A flagged call is marked **Not expected by the project**, or **No agent type** if it has none, among the calls of its [coding session](./coding-agents.md#coding-sessions) and in the [proxy logs](./coding-agents.md#proxy-logs) of its App and model provider. A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+
+**Notifications.** Administrators who have notifications on, and the project's Leads, get one notification (in-app and by email) for each unexpected agent type per project and day (UTC). It names the type, says whether it was verified, and gives the time and App of the latest call. AI Studio checks for such calls every 10 minutes and reports at most 10 agent types per project and day.
+
+There is no notification for:
+
+- calls without an agent type, because any SDK or script makes such calls;
+- refused calls. They were stopped, and are in the App's proxy logs.
 
 > **This does not stop someone who uses a project key in another tool.** With a key, the agent type comes from headers that any client can send, so such a call is only flagged. To have calls refused, have your users [sign in from their coding tools](./coding-agent-sign-in.md).
 
