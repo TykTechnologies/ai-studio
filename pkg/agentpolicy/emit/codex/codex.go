@@ -372,7 +372,7 @@ func (c *compiler) credential(def settings, mode agentpolicy.CredentialMode) err
 
 func (c *compiler) models() {
 	m := c.policy.Models
-	if m == nil || m.Default == "" {
+	if m == nil || m.Default == "" || !c.out.DefaultModel(m.Default, "Codex", emit.VendorOpenAI) {
 		return
 	}
 	c.main.config["model"] = m.Default

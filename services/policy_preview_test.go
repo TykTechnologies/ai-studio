@@ -524,3 +524,43 @@ func TestPolicyPreview_WholeProject(t *testing.T) {
 	}
 	assert.Equal(t, []any{"m"}, model)
 }
+
+// One policy goes to both agents, but each only gets a default model that its
+// wire format is for.
+func TestDefaultModelForEachAgent(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  map[string][]emit.WarningCode // an agent type without an entry gets no default
+	}{
+		{"claude-haiku-5-5", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: nil}},
+		{"gpt-5.6-luna", map[string][]emit.WarningCode{models.AgentTypeCodex: nil}},
+		{"company-default", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: {emit.WarnRequires}, models.AgentTypeCodex: {emit.WarnRequires}}},
+	} {
+		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"models":{"default":"` + tc.model + `"}}`))
+		require.NoError(t, err)
+		for _, agentType := range policyAgentTypes {
+			for _, delivery := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+				name := tc.model + " " + agentType + " " + string(delivery)
+				r, res := reportPolicy(emit.Input{
+					Policy: policy, AgentType: agentType, Delivery: delivery,
+					AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType),
+				})
+				require.NotNil(t, res, "%s: %s", name, r.Refused)
+				written := slices.ContainsFunc(res.Files, func(f emit.File) bool { return strings.Contains(f.Content, tc.model) })
+				var codes []emit.WarningCode
+				for _, w := range r.Warnings {
+					if w.Field == "models.default" {
+						codes = append(codes, w.Code)
+					}
+				}
+				want, usable := tc.want[agentType]
+				if !usable {
+					want = []emit.WarningCode{emit.WarnNotWritten}
+				}
+				assert.Equal(t, usable, written, name)
+				assert.Equal(t, want, codes, name)
+				assert.False(t, r.NeedsConfirmation, name)
+			}
+		}
+	}
+}

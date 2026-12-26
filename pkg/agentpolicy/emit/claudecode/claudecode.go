@@ -460,7 +460,7 @@ func (c *compiler) models() {
 	case m.Default == "":
 	case alias(m.Default):
 		c.out.Partial("models.default", fmt.Sprintf("It is left out, because %q is not a model's name to Claude Code, which would choose one itself.", m.Default))
-	default:
+	case c.out.DefaultModel(m.Default, "Claude Code", emit.VendorAnthropic):
 		c.main["model"] = m.Default
 		c.Wrote("models.default", m.Enforcement)
 	}
