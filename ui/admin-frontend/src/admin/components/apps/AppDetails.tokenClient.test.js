@@ -128,3 +128,14 @@ it("has no OAuth client panel in the Community Edition", async () => {
   expect(screen.queryByTestId("token-client-panel")).not.toBeInTheDocument();
   expect(apiClient.get).not.toHaveBeenCalledWith("/apps/7/token-binding");
 });
+
+it("shows the App's budget in the Enterprise Edition only", async () => {
+  const { unmount } = renderDetails();
+  expect(await screen.findByText(/^Budget.*:$/)).toBeInTheDocument();
+  unmount();
+  mockEnterprise = false;
+  renderDetails();
+  await screen.findAllByText("Billing Copilot");
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/analytics/budget-usage-for-app", expect.anything()));
+  expect(screen.queryByText(/^Budget.*:$/)).not.toBeInTheDocument();
+});
