@@ -96,7 +96,7 @@ func UnexpectedAgentTypes(db *gorm.DB, start, end time.Time) ([]UnexpectedAgentT
 
 func unexpectedCalls(db *gorm.DB, start, end time.Time) *gorm.DB {
 	return records(db, Range{Start: start, End: end}).
-		Where("agent_type_mismatch = ? AND agent_type_id <> ''", models.AgentTypeMismatchUnexpected).
+		Where(models.UnexpectedAgentTypeSQL + " AND agent_type_id <> ''").
 		Where(models.NotOwnCallSQL(""))
 }
 
