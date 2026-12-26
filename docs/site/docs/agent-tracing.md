@@ -286,7 +286,7 @@ A session closes after its idle timeout, and a later call reopens it.
 
 AI Studio marks a name that was not verified: "(asserted by the agent)", "(declared, not verified)" or "(not verified)". A proxy log entry or a span that doesn't record how the name was established has no mark. A session is marked as soon as one of its calls for that user was not verified; calls for other users in the same session do not count. The sessions list, the session detail and the JSON export say so in `on_behalf_of_verification`. "(verification not recorded)" means that AI Studio doesn't know how the name was established, for example because the session was recorded before 2.4, its calls went through an older Microgateway, or its calls were not stored because of sampling.
 
-The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+The session keeps the first pair it sees, as it keeps the first end user. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -407,9 +407,11 @@ curl https://studio.example.com/llm/rest/my-llm/v1/chat/completions \
 
 **Agent Sessions** in the admin UI lists sessions with filters for:
 
-- time, App, user, status and source;
+- time, App, App owner, status and source;
 - models, tools and agents;
 - errors, cost, tokens and duration.
+
+**User** is who the session was for: the [`on_behalf_of` user](#sessions), or else the end user the client declared. It is a dash when neither is known. The person who owns the App is shown separately, as **App owner**. The session detail also shows the declared end user, as **End user**, when it differs from the `on_behalf_of` user. The agents column shows the acting agent when the client named no agent.
 
 A session opens as:
 

@@ -113,6 +113,7 @@ Also recorded:
   - Personal data, such as the end user or an external id, is sent only in POST bodies, never in URLs.
 - **Content access is audited and fails closed.** Payload reads, previews, content search, exports and purges need the ENT audit trail to accept a record. If it doesn't: reads return 503, previews return `audit_unavailable`, and purges are refused.
 - **Verification of `on_behalf_of` (TAS-119).** The session object (list, detail, JSON export) has `on_behalf_of_verification`, derived from the session's spans (`jsonv1/verification.go`, no column). Only calls for the session's own subject count, since a session that a client declares can hold calls for others. One such call that was not verified makes the session not verified; `verified` needs all of them to say so; otherwise it is absent, also for a session without stored spans (sampling). The list and the header mark the name (`Unverified.js`, with `sayMissing` for the absent case); the span drawer marks each span's own.
+- **Who a session was for (TAS-129).** User is `on_behalf_of`, else `end_user`, else a dash (`SessionUser.js`), never the App owner, who has a label and a filter of their own ("App owner", query parameter `user`). The header adds "End user" when it differs from `on_behalf_of`. The list's agents column falls back to `acting_agent`.
 - **Export.**
   - JSON v1 is built in `jsonv1/`; its schema is `pkg/agenttrace/traceschema/agent-trace-v1.json`.
   - Markdown is built in `export/markdown.go`.
