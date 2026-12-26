@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -108,7 +109,7 @@ func plainJoinPage(t *testing.T, db *gorm.DB, from, to time.Time, llm uint, orde
 	t.Helper()
 	var rows []ProxyLogLatency
 	require.NoError(t, proxyLogsForLLM(db, from, to, llm, "").
-		Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db, llm)).
+		Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db).Where("c.llm_id = ?", llm)).
 		Select("proxy_logs.*, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms").
 		Order(order).Offset(offset).Limit(limit).Scan(&rows).Error)
 	return rows
@@ -280,4 +281,83 @@ func TestValidProxyLogSort(t *testing.T) {
 		assert.True(t, ValidProxyLogSort(s), s)
 	}
 	assert.False(t, ValidProxyLogSort("cost"))
+}
+
+// A call's version flag and policy checksum come from its own attempt's chat
+// record, in both lists and both orders, and the flagged filter needs no
+// session.
+func TestProxyLogAgentFields_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, Migrate(db))
+		now := time.Now().UTC().Truncate(time.Second)
+		const app, llm, other = 3, 7, 8
+		add := func(llmID uint, id string, record *models.LLMChatRecord) {
+			require.NoError(t, db.Create(&models.ProxyLog{AppID: app, LLMID: llmID, RequestID: id, TimeStamp: now, RequestBody: id}).Error)
+			if record != nil {
+				record.AppID, record.LLMID, record.RequestID, record.TimeStamp = app, llmID, id, now
+				require.NoError(t, db.Create(record).Error)
+			}
+		}
+		call := func(flag models.AgentVersionFlag, checksum string) *models.LLMChatRecord {
+			return &models.LLMChatRecord{TotalTimeMS: 10, InteractionType: models.ProxyInteraction,
+				AgentCall: models.AgentCall{AgentVersionFlag: flag, ManagedPolicyChecksum: checksum}}
+		}
+		add(llm, "old", call(models.AgentVersionBelowMin, "sha256:a"))
+		add(llm, "blocked", call(models.AgentVersionBlocked, ""))
+		add(llm, "fine", call("", "sha256:b"))
+		add(llm, "no record", nil)
+		add(llm, "", nil)
+		// Written without a request id: belongs to no proxy log.
+		orphan := call(models.AgentVersionBelowMin, "sha256:x")
+		orphan.AppID, orphan.LLMID, orphan.TimeStamp = app, llm, now
+		require.NoError(t, db.Create(orphan).Error)
+		// A failover: only the attempt on other answered.
+		add(llm, "failover", nil)
+		add(other, "failover", call(models.AgentVersionBelowMin, "sha256:c"))
+		// The gateway's own call with the request's id says nothing about it.
+		judge := call(models.AgentVersionBelowMin, "sha256:j")
+		judge.InteractionType = models.GuardrailJudgeInteraction
+		add(llm, "judged", judge)
+
+		from, to := now.Add(-time.Hour), now.Add(time.Hour)
+		type fields struct {
+			llm      uint
+			id       string
+			flag     models.AgentVersionFlag
+			checksum string
+		}
+		read := func(rows []ProxyLogLatency, n int64, err error) []fields {
+			require.NoError(t, err)
+			assert.EqualValues(t, len(rows), n)
+			out := make([]fields, len(rows))
+			for i, r := range rows {
+				out[i] = fields{r.LLMID, r.RequestID, r.AgentVersionFlag, r.ManagedPolicyChecksum}
+			}
+			return out
+		}
+		flagged := []fields{{llm, "old", models.AgentVersionBelowMin, "sha256:a"}, {llm, "blocked", models.AgentVersionBlocked, ""}}
+		all := append([]fields{{llm, "fine", "", "sha256:b"}, {llm, "no record", "", ""}, {llm, "", "", ""},
+			{llm, "failover", "", ""}, {llm, "judged", "", ""}}, flagged...)
+		onOther := fields{other, "failover", models.AgentVersionBelowMin, "sha256:c"}
+		only := ProxyLogFilter{VersionFlagged: true}
+
+		for _, sort := range []string{ProxyLogSortTime, ProxyLogSortLatency} {
+			assert.ElementsMatch(t, all, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort)), sort)
+			assert.ElementsMatch(t, flagged, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort, only)), sort)
+		}
+		// Pages of one, newest first, and the total stays the total.
+		var paged []fields
+		for page := 1; page <= 3; page++ {
+			rows, n, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, 1, "", "", only)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, n)
+			paged = append(paged, read(rows, int64(len(rows)), nil)...)
+			_, n, err = GetProxyLogsWithLatencyForApp(db, from, to, app, page, 1, "", only)
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, n)
+		}
+		assert.Equal(t, []fields{flagged[1], flagged[0]}, paged)
+		assert.ElementsMatch(t, append(all, onOther), read(GetProxyLogsWithLatencyForApp(db, from, to, app, 1, 20, "", ProxyLogFilter{})))
+		assert.ElementsMatch(t, append(flagged, onOther), read(GetProxyLogsWithLatencyForApp(db, from, to, app, 1, 20, "", only)))
+	})
 }

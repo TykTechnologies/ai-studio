@@ -398,6 +398,9 @@ type ProxyLogAttributes struct {
 	// absent for an attempt without a chat record and on other endpoints.
 	LatencyMS *int64 `json:"latency_ms,omitempty"`
 	TTFTMS    *int64 `json:"ttft_ms,omitempty"`
+	// AgentVersionFlag marks a call from an agent version the catalog does
+	// not accept, from the attempt's chat record: below_min or blocked.
+	AgentVersionFlag AgentVersionFlag `json:"agent_version_flag,omitempty"`
 	// Identity is the request's identity in the contract's section 9 field
 	// names; absent for a row written without an identity context.
 	Identity *IdentityExport `json:"identity,omitempty"`

@@ -33,6 +33,15 @@ describe("ProxyLogAgentFilters", () => {
     expect(seen.size).toBe(count);
   });
 
+  it("asks for flagged versions only, without a session", async () => {
+    render(<Harness seen={new Set()} />);
+    const box = screen.getByLabelText("Only agent versions too old or blocked");
+    await userEvent.click(box);
+    await waitFor(() => expect(params()).toEqual({ agent_version_flagged: true }));
+    await userEvent.click(box);
+    await waitFor(() => expect(params()).toEqual({}));
+  });
+
   it("does not send an agent type the API would refuse", async () => {
     render(<Harness seen={new Set()} />);
     await userEvent.type(screen.getByLabelText("Session ID"), "x");
@@ -51,6 +60,27 @@ describe("AgentCaption", () => {
     );
     expect(screen.getByText("Agent type: codex 1.2.3 (declared by the client)")).toBeInTheDocument();
     expect(screen.getByText("Session: s1")).toBeInTheDocument();
+  });
+
+  it("marks a version the catalog does not accept, without a session", () => {
+    render(<AgentCaption attributes={{ agent_version_flag: "below_min", identity: { agent_type_id: "codex", agent_type_version: "0.1" } }} />);
+    expect(screen.getByText("Agent type: codex 0.1")).toBeInTheDocument();
+    expect(screen.getByText("Version too old")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["verified", "Policy: eng v7 (verified)"],
+    ["declared", "Policy: eng v7 (declared, not verified)"],
+    ["something new", "Policy: eng v7 (not verified)"],
+    [undefined, "Policy: eng v7"],
+  ])("shows the managed policy and how sure it is: %s", async (managed_policy_verification, text) => {
+    const checksum = "sha256:2d711642b726b04401627ca9fbac32f5";
+    const identity = { managed_policy_id: "eng", managed_policy_version: "7", managed_policy_checksum: checksum, managed_policy_verification };
+    render(<AgentCaption attributes={{ identity }} />);
+    const line = screen.getByTestId("agent-policy");
+    expect(line.textContent.trim()).toBe(text);
+    await userEvent.hover(line);
+    expect(await screen.findByText(`Policy checksum: ${checksum}`)).toBeInTheDocument();
   });
 
   it("is empty for a row without them", () => {
