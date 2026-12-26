@@ -20,6 +20,10 @@ func isDryRun(c *gin.Context) bool {
 	return v
 }
 
+// acceptUpstreamAudienceAdminOnly is the 403 for anyone else who accepts the
+// upstream's audience, in a registration or a push, with or without dry_run.
+const acceptUpstreamAudienceAdminOnly = "Only an administrator may set accept_upstream_audience (the server also accepts tokens issued for the upstream)"
+
 // registerMCPServer godoc
 // @Summary Create an MCP proxy on the Tyk Dashboard (full-mode connections)
 // @Description With ?dry_run=1 the Dashboard validates the rendered definition and a masked preview is returned; otherwise the proxy is created and catalogued.
@@ -65,6 +69,10 @@ func (a *API) registerMCPServer(c *gin.Context) {
 	// unset, Studio creates and owns a policy for the proxy alone.
 	if strings.TrimSpace(in.JWTPolicyID) != "" &&
 		!requireInternalHostAdmin(c, "Only an administrator may set jwt_policy_id (the access policy for OAuth 2.1 tokens)") {
+		return
+	}
+	if ui := in.UpstreamIdentity; ui != nil && ui.TokenExchange != nil && ui.TokenExchange.AcceptUpstreamAudience &&
+		!requireInternalHostAdmin(c, acceptUpstreamAudienceAdminOnly) {
 		return
 	}
 	// The wizard's discovery list is capped where it is listed (1,000
@@ -150,6 +158,9 @@ func (a *API) pushMCPServer(c *gin.Context) {
 	var in tykmcp.PushInput
 	if err := c.ShouldBindJSON(&in); err != nil || len(in.Definition) == 0 {
 		webhookBadRequest(c, "definition is required")
+		return
+	}
+	if in.AcceptUpstreamAudience && !requireInternalHostAdmin(c, acceptUpstreamAudienceAdminOnly) {
 		return
 	}
 	dryRun := isDryRun(c)

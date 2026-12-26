@@ -497,7 +497,8 @@ type TokenExchangeInput struct {
 	// exchanged token once more, so token exchange needs it. Two limits come
 	// with it: a client that has a token for the upstream can call the proxy
 	// with it, and analytics do not name the calling agent. Refused when
-	// another MCP server uses the audience as well.
+	// another MCP server uses the audience as well. Administrators only (the
+	// API answers anyone else 403); never taken from a submission.
 	AcceptUpstreamAudience bool `json:"accept_upstream_audience"`
 	// Actor turns impersonation into delegation (Tyk 5.17,
 	// token_exchange_actor).
@@ -579,8 +580,10 @@ type PushInput struct {
 	ExpectedHash           string          `json:"expected_hash"`
 	ConfirmDashboardOrigin bool            `json:"confirm_dashboard_origin"`
 	// AcceptUpstreamAudience is TokenExchangeInput's, for a push that turns
-	// token exchange on or changes its audience. A push without it leaves
-	// the audiences that the proxy accepts as they are.
+	// token exchange on or changes its audience. Without it, or with false,
+	// a push that needs another audience accepted is refused, and audiences
+	// that token exchange no longer asks for are withdrawn. Administrators
+	// only (403).
 	AcceptUpstreamAudience bool `json:"accept_upstream_audience"`
 }
 
