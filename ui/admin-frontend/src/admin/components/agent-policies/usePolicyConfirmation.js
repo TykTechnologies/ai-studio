@@ -20,7 +20,7 @@ const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
   const toggle = (id) => setChecked((old) => (old.includes(id) ? old.filter((t) => t !== id) : [...old, id]));
   return (
     <Dialog open onClose={onCancel} fullWidth maxWidth="md">
-      <DialogTitle>Not everything that this policy locks is enforced</DialogTitle>
+      <DialogTitle>Confirm the policy for these agents</DialogTitle>
       <DialogContent>
         {reports.map((r) => {
           const name = agentTypeName(r.agent_type, catalog);
@@ -30,7 +30,18 @@ const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
                 {name}
               </Typography>
               {r.refused && <Typography variant="body2">It gets no settings: {r.refused}</Typography>}
-              <WarningList warnings={r.not_enforced} />
+              {r.not_enforced?.length > 0 && (
+                <>
+                  <Typography variant="body2">Locked in the policy, but not enforced:</Typography>
+                  <WarningList warnings={r.not_enforced} />
+                </>
+              )}
+              {r.may_fail?.length > 0 && (
+                <>
+                  <Typography variant="body2">The agent may not work:</Typography>
+                  <WarningList warnings={r.may_fail} />
+                </>
+              )}
               <FormControlLabel
                 control={<Checkbox checked={checked.includes(r.agent_type)} onChange={() => toggle(r.agent_type)} />}
                 label={`I accept this for ${name}`}
@@ -52,10 +63,11 @@ const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
 /**
  * For requests that put a policy in force. The API answers 409 with
  * needs_confirmation if an agent type does not enforce all that the policy
- * locks. run(request) then asks, and calls request again with the agent types
- * that the admin confirmed so far. It returns what request returns, or null if the
- * admin cancelled, and passes on every other error. request must send the
- * same policy each time. Render dialog in the page.
+ * locks, or may not work with it. run(request) then asks, and calls request
+ * again with the agent types that the admin confirmed so far. It returns what
+ * request returns, or null if the admin cancelled, and passes on every other
+ * error. request must send the same policy each time. Render dialog in the
+ * page.
  */
 const usePolicyConfirmation = () => {
   const catalog = useAgentTypeCatalog();

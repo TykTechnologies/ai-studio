@@ -325,12 +325,33 @@ func TestActorAgent(t *testing.T) {
 			resolved, err := r.Resolve(req)
 			assert.Equal(t, own, agent != nil, "%s of %q", id, iss)
 			assert.Equal(t, own, kind != "", "%s of %q", id, iss)
-			assert.Equal(t, own, resolved != nil || err != nil, "%s of %q: Resolve agrees", id, iss)
+			switch {
+			case !own:
+				assert.NoError(t, err, "%s of %q", id, iss)
+				assert.Nil(t, resolved, "%s of %q: Resolve agrees", id, iss)
+			case !agent.Usable():
+				var refused *authidentity.Error
+				require.ErrorAs(t, err, &refused, "%s of %q", id, iss)
+				assert.Equal(t, authidentity.ErrAgentSuspended, refused.Code, "%s of %q", id, iss)
+			default:
+				require.NoError(t, err, "%s of %q", id, iss)
+				assert.Same(t, agent, resolved, "%s of %q: Resolve agrees", id, iss)
+			}
 		}
 	}
-	// An issuer that is not installed has no URL to match.
-	agent, _ := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{Actor: verified("sub-10")}})
+	// Nobody can say whose the actor is when the issuer's URL is not known:
+	// refused, never served as if no agent acted.
+	gone := Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("sub-10")}}
+	agent, _ := r.ActorAgent(gone)
 	assert.Nil(t, agent)
+	assert.True(t, gone.IssuerUnknown())
+	_, err := r.Resolve(gone)
+	assert.ErrorIs(t, err, ErrUnresolved)
+	gone.Identity = &authidentity.IdentityContext{AppID: 99, Client: &authidentity.Client{ID: "client-10"}}
+	assert.False(t, gone.IssuerUnknown(), "no actor")
+	own, err := r.Resolve(gone)
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, own.AppID, "the client is bound by the issuer's id")
 	// A workload's SPIFFE ID is no subject of the token beside its certificate.
 	workload := verified("spiffe://example.org/bot")
 	workload.Issuer = "spiffe://example.org"

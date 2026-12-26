@@ -233,3 +233,40 @@ func TestAgentApps_ActorOfAnotherIssuerAccessAndRecords(t *testing.T) {
 		})
 	}
 }
+
+// Once an issuer's removal has reached the gateway, its tokens get the normal
+// refusal, not the retryable answer of a removal during validation.
+func TestAgentApps_ActorOfARemovedIssuer(t *testing.T) {
+	idp := newTestIDP(t)
+	created := timestamppb.New(time.Now().Add(-time.Hour))
+	edge := setupTokenAuthEdge(t, idp, func(s *pb.ConfigurationSnapshot) {
+		s.Apps = append(s.Apps, &pb.AppConfig{Id: 9, Name: "support-bot", IsActive: true, LlmIds: []uint32{2}, CreatedAt: created, UpdatedAt: created})
+		s.AgentApps = []*pb.AgentAppConfig{{AppId: 9, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+			{Kind: models.AppBindingTokenSubject, IssuerId: 4, TenantId: "tenant-1", Value: "support-bot"}}}}
+	})
+	require.NoError(t, edge.store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, IssuerKey: models.TokenIssuerLinkKey(tokenAuthIssuerURL, "", ""),
+		Subject: "alice@example.test", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}}}}))
+	tokens := map[string]string{}
+	for _, client := range []string{"client-a", "chat-ui"} {
+		tokens[client] = idp.token(t, map[string]any{"azp": client, "act": map[string]any{"sub": "support-bot"}})
+	}
+	send := func(client string) (int, string) {
+		t.Helper()
+		status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-keys/v1/chat/completions", tokens[client], `{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`)
+		return status, string(body)
+	}
+	for client := range tokens {
+		status, body := send(client)
+		require.Equal(t, http.StatusOK, status, "%s: %s", client, body)
+	}
+
+	edge.snapshot.TokenIssuers = nil
+	edge.snapshot.Version, edge.snapshot.Checksum = edge.snapshot.Version+"-removed", "issuer-removed"
+	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.snapshot))
+	for client := range tokens {
+		for range 2 {
+			status, body := send(client)
+			assert.Equal(t, http.StatusUnauthorized, status, "%s: %s", client, body)
+		}
+	}
+}

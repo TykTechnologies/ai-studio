@@ -124,6 +124,7 @@ func changedSubjectAssertion(in *AppInput, stored *models.App) (may *bool, patte
 // reports whether it did.
 func writeAgentError(c *gin.Context, err error) bool {
 	var ee *services.BindingEditionError
+	var pe *models.SubjectPatternError
 	switch {
 	case err == nil:
 		return false
@@ -135,6 +136,10 @@ func writeAgentError(c *gin.Context, err error) bool {
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
+	case errors.As(err, &pe):
+		e := FieldError{Title: "Bad Request", Detail: pe.Error()}
+		e.Source.Pointer = "/data/attributes/assert_subject_pattern"
+		c.JSON(http.StatusBadRequest, FieldErrorResponse{Errors: []FieldError{e}})
 	case errors.Is(err, models.ErrInvalidAppKind), errors.Is(err, models.ErrInvalidBinding):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	default:

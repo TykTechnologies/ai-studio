@@ -281,12 +281,15 @@ const AppList = () => {
     { field: "description", headerName: "Description", sortable: true, renderCell: (app) => app.attributes.description },
     { field: "user_id", headerName: "User", sortable: true, renderCell: (app) => getUserDisplay(app) },
     { field: "approval_status", headerName: "Status", sortable: true, renderCell: (app) => getApprovalStatus(app) },
-    {
-      field: "monthly_budget",
-      headerName: "Budget",
-      sortable: true,
-      renderCell: (app) => appBudgetText(app),
-    },
+    // The Community Edition enforces no budget.
+    ...(isEnterprise
+      ? [{
+          field: "monthly_budget",
+          headerName: "Budget",
+          sortable: true,
+          renderCell: (app) => appBudgetText(app),
+        }]
+      : []),
     ...(workspaceColumn ? [workspaceColumn] : []),
   ];
 
@@ -419,8 +422,12 @@ const AppList = () => {
       <ConfirmationDialog
         open={Boolean(approveApp)}
         title="Approve App Credentials"
-        message={`Approve credentials for "${approveApp?.attributes?.name ?? ""}"? Budget: ${approveApp ? appBudgetText(approveApp) : ""}.`}
-        confirmText="The app can use the API, within this budget, at once. Change the budget in the app first if it is not right."
+        message={`Approve credentials for "${approveApp?.attributes?.name ?? ""}"?${isEnterprise && approveApp ? ` Budget: ${appBudgetText(approveApp)}.` : ""}`}
+        confirmText={
+          isEnterprise
+            ? "The app can use the API, within this budget, at once. Change the budget in the app first if it is not right."
+            : "The app can use the API at once."
+        }
         buttonLabel="Approve Credentials"
         onConfirm={handleApproveCredentials}
         onCancel={() => setApproveApp(null)}

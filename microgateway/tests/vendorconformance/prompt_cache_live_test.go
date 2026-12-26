@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	vc "github.com/TykTechnologies/midsommar/v2/pkg/testinfra/vendorconformance"
 )
 
@@ -227,6 +228,66 @@ func TestPromptCacheLive(t *testing.T) {
 			return before, after
 		}))
 	})
+}
+
+// The usage record has the tokens that a Responses call wrote to the cache and
+// read from it, as OpenAI's answer has them.
+func TestPromptCacheLive_ResponsesUsage(t *testing.T) {
+	h := setup(t)
+	v, ok := h.cfg.Vendor("openai")
+	if !ok {
+		t.Skip("no credentials for openai")
+	}
+	var llm mgwdb.LLM
+	require.NoError(t, h.db.Where("slug = ?", v.Slug()).First(&llm).Error)
+	url := fmt.Sprintf("%s/llm/call/%s/%sresponses", h.baseURL, v.Slug(), strings.TrimSuffix(nativePath(v), "chat/completions"))
+	type usage struct {
+		Input   int `json:"input_tokens"`
+		Output  int `json:"output_tokens"`
+		Details struct {
+			Read  int `json:"cached_tokens"`
+			Write int `json:"cache_write_tokens"`
+		} `json:"input_tokens_details"`
+	}
+	prefix, wrote := rand.Text(), 0
+	for _, stream := range []bool{false, true, true} { // the later ones may read what the first wrote
+		nonce := rand.Text()
+		body := fmt.Sprintf(`{"model":%q,"stream":%v,"max_output_tokens":16,"prompt_cache_key":%q,"instructions":%q,"input":"Say yes. %s"}`,
+			v.Models[vc.ModelLatest], stream, prefix, cachePrefixText(prefix), nonce)
+		ctx, cancel := h.CallContext(t.Context())
+		defer cancel()
+		var u usage
+		if stream {
+			got, resp, err := h.postStream(ctx, url, []byte(body), nil)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.Status, bodyExcerpt(resp.Body))
+			for _, f := range got.DataFrames() {
+				var ev struct {
+					Response struct{ Usage *usage } `json:"response"`
+				}
+				if json.Unmarshal(f.Raw, &ev) == nil && ev.Response.Usage != nil {
+					u = *ev.Response.Usage
+				}
+			}
+		} else {
+			answer, _ := cachePost(t, h, url, body, nil)
+			var r struct{ Usage usage }
+			require.NoError(t, json.Unmarshal(answer, &r))
+			u = r.Usage
+		}
+		require.Positive(t, u.Input, "the answer has its usage")
+		t.Logf("stream=%v: %+v", stream, u)
+		wrote += u.Details.Write
+		ev := waitForLoggedRequestOn(t, h, llm.ID, nonce)
+		assert.Equal(t, u.Details.Write, ev.CacheWritePromptTokens, "cache write")
+		assert.Equal(t, u.Details.Read, ev.CacheReadPromptTokens, "cache read")
+		assert.Equal(t, u.Input-u.Details.Write-u.Details.Read, ev.PromptTokens, "the rest of the prompt")
+		assert.Equal(t, u.Output, ev.ResponseTokens, "output")
+		time.Sleep(cachePause)
+	}
+	if wrote == 0 {
+		t.Skip("inconclusive: OpenAI reported no cache write")
+	}
 }
 
 // readsCache fails a gateway that changes the prefix in the same way each time,

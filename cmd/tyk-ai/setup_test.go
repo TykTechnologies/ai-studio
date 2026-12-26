@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 )
 
 func setupBody(t *testing.T, over map[string]any) string {
@@ -131,6 +135,73 @@ func TestSetup(t *testing.T) {
 	assert.Contains(t, errOut, "policy eng, version 3. Do not change: models.")
 	assert.NotContains(t, errOut, "ANTHROPIC_API_KEY is set")
 	assert.JSONEq(t, `{"model":"mine","env":{"ANTHROPIC_BASE_URL":"https://gw/other"}}`, read(t, path))
+}
+
+// noStore is a keyring that does not work.
+type noStore struct{ err error }
+
+func (noStore) Name() string                                  { return "none" }
+func (s noStore) Get(context.Context, string) (string, error) { return "", s.err }
+func (s noStore) Set(context.Context, string, string) error   { return s.err }
+func (s noStore) Delete(context.Context, string) error        { return s.err }
+
+// workingStore is one that works.
+type workingStore map[string]string
+
+func (workingStore) Name() string { return "none" }
+func (s workingStore) Get(_ context.Context, key string) (string, error) {
+	if v, ok := s[key]; ok {
+		return v, nil
+	}
+	return "", secret.ErrNotFound
+}
+func (s workingStore) Set(_ context.Context, key, v string) error { s[key] = v; return nil }
+func (s workingStore) Delete(_ context.Context, key string) error { delete(s, key); return nil }
+
+// Without a keyring that works setup stops before the user approves anything,
+// and names the command that does without one.
+func TestSetup_InFile(t *testing.T) {
+	f, home := newSetupFixture(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	args := []string{"setup", "claude-code", "--studio", f.studio.URL, "--project", "alpha", "--provider", "Main"}
+	command := `run: tyk-ai setup --agent claude-code --studio "` + f.studio.URL + `" --project "alpha" --provider "Main" --in-file` + "\n"
+	stops := func(why string) {
+		t.Helper()
+		code, _, errOut := f.run(args...)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, errOut, why)
+		assert.True(t, strings.HasSuffix(errOut, command), errOut)
+		assert.NotContains(t, errOut, "BCDF-GHJK")
+		assert.NoFileExists(t, settings)
+		files, err := filepath.Glob(filepath.Join(f.dir.Logins(), "*.secret"))
+		require.NoError(t, err)
+		assert.Empty(t, files)
+	}
+	f.store = noStore{errors.New("no D-Bus")}
+	stops("the sign-in could not be saved (no D-Bus)")
+
+	// The same with a sign-in from before in that keyring.
+	f.store = workingStore{}
+	f.signIn()
+	f.store = noStore{errors.New("no D-Bus")}
+	stops("could not read the saved token: no D-Bus")
+
+	f.store = noStore{secret.ErrLocked}
+	code, _, errOut := f.run(args...)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "the keyring is locked. Unlock it, or keep the sign-in in a file: tyk-ai setup --agent claude-code")
+
+	// The command that it names.
+	f.store = noStore{errors.New("no D-Bus")}
+	code, _, errOut = f.run("setup", "--agent", "claude-code", "--studio", f.studio.URL, "--project", "alpha", "--provider", "Main", "--in-file")
+	require.Zero(t, code, errOut)
+	assert.Contains(t, errOut, "BCDF-GHJK")
+	assert.Contains(t, errOut, "in a file that programs you run can read")
+	assert.FileExists(t, settings)
+
+	// Later commands need no flag, and there is no second sign-in.
+	assert.NotContains(t, f.sets(), "BCDF-GHJK")
+	assert.NotContains(t, f.sets("--in-file"), "BCDF-GHJK")
 }
 
 func TestSetup_Project(t *testing.T) {

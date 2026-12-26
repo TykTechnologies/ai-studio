@@ -144,7 +144,7 @@ describe("AgentSessionDetail", () => {
   // viewer without content access sees the subject as a pseudonym.
   it("shows on behalf of and the acting agent in the header and the drawer", async () => {
     const d = detail();
-    d.session = { ...d.session, on_behalf_of: "jane@example.com", acting_agent: "42" };
+    d.session = { ...d.session, on_behalf_of: "jane@example.com", acting_agent: "42", on_behalf_of_verification: "verified" };
     agentTracingService.getSession.mockResolvedValue(d);
     const list = spans.map((sp) => (sp.span_id === ids.llm1 ? { ...sp, on_behalf_of: "jane@example.com", acting_agent: "42" } : sp));
     agentTracingService.listSpans.mockResolvedValue({ data: list, next_cursor: null, resources: [] });
@@ -161,6 +161,35 @@ describe("AgentSessionDetail", () => {
     drawer = await screen.findByRole("dialog");
     await waitFor(() => expect(drawer).toHaveTextContent("web_search"));
     expect(drawer).not.toHaveTextContent("On behalf of");
+  });
+
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a subject whose verification is %s in the header and the drawer", async (verification, mark) => {
+    const d = detail();
+    // X-Tyk-User-Id sets the end user and the subject. The session says it, not the loaded spans.
+    d.session = { ...d.session, user_name: "", end_user: "jane", on_behalf_of: "jane", on_behalf_of_verification: verification };
+    agentTracingService.getSession.mockResolvedValue(d);
+    const attributes = verification ? { "tyk.identity.subject.verification": verification } : {};
+    const list = spans.map((sp) => (sp.span_id === ids.llm1 ? { ...sp, on_behalf_of: "jane", attributes } : sp));
+    agentTracingService.listSpans.mockResolvedValue({ data: list, next_cursor: null, resources: [] });
+    agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: list.find((sp) => sp.span_id === id), events: [], resources: [] }));
+    renderPage();
+    await loaded();
+    const shown = `jane ${mark}`.trim();
+    // A session stands for many calls: it says so when that is not known.
+    const inHeader = verification ? shown : "jane (verification not recorded)";
+    expect(screen.getByTestId("session-on-behalf-of").textContent.trim()).toBe(inHeader);
+    expect(screen.getByTestId("session-header")).toHaveTextContent(`User${inHeader}`);
+    fireEvent.click(row(ids.llm1));
+    const drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent(`On behalf of${shown}`));
+    expect(/not verified|asserted by/.test(drawer.textContent)).toBe(Boolean(mark));
   });
 
   it("labels the on-behalf-of subject as a pseudonym for a viewer without content access", async () => {

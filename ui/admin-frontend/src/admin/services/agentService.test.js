@@ -390,85 +390,24 @@ describe('AgentService', () => {
     });
   });
 
-  describe('sendMessageWithSSE', () => {
-    beforeEach(() => {
-      // Mock localStorage
-      Object.defineProperty(window, 'localStorage', {
-        value: {
-          getItem: jest.fn(() => 'test-token'),
-        },
-        writable: true,
-      });
-
-      // Mock fetch
-      global.fetch = jest.fn();
-
-      // Mock apiClient.defaults
-      apiClient.defaults = { baseURL: 'http://localhost:8080' };
+  describe('sendMessage', () => {
+    test('posts through the API client, which adds the CSRF token', async () => {
+      apiClient.post.mockResolvedValueOnce({ data: {} });
+      await agentService.sendMessage(5, 'a b', 'Hello');
+      expect(apiClient.post).toHaveBeenCalledWith('/agents/5/message?session_id=a%20b', { message: 'Hello', history: [] });
     });
 
-    afterEach(() => {
-      delete global.fetch;
-    });
-
-    test('should send message with correct payload', async () => {
-      const mockBody = { getReader: jest.fn() }; // Mock ReadableStream-like object
-      const mockResponse = {
-        ok: true,
-        body: mockBody,
-      };
-      global.fetch.mockResolvedValueOnce(mockResponse);
-
-      const payload = {
-        message: 'Hello',
-        history: [],
-        session_id: 'session-123',
-      };
-
-      await agentService.sendMessageWithSSE(1, payload);
-
-      expect(global.fetch).toHaveBeenCalledWith(
-        'http://localhost:8080/agents/1/message',
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer test-token',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        }
-      );
-    });
-
-    test('should throw error on non-ok response', async () => {
-      const mockResponse = {
-        ok: false,
-        statusText: 'Internal Server Error',
-      };
-      global.fetch.mockResolvedValueOnce(mockResponse);
-
-      await expect(
-        agentService.sendMessageWithSSE(1, { message: 'Hello', history: [], session_id: '' })
-      ).rejects.toThrow('Failed to send message: Internal Server Error');
-    });
-
-    test('should return response body on success', async () => {
-      const mockBody = { getReader: jest.fn() }; // Mock ReadableStream-like object
-      const mockResponse = {
-        ok: true,
-        body: mockBody,
-      };
-      global.fetch.mockResolvedValueOnce(mockResponse);
-
-      const result = await agentService.sendMessageWithSSE(1, {
-        message: 'Hello',
-        history: [],
-        session_id: '',
-      });
-
-      expect(result).toBe(mockBody);
+    test.each([
+      ['a JSON error', { status: 404, data: { errors: [{ detail: 'No active session found' }] } }, 'No active session found'],
+      ['a plain-text error', { status: 403, data: 'Forbidden - CSRF token not found in request\n' }, 'Forbidden - CSRF token not found in request'],
+      ['an HTML error page', { status: 502, data: '<html><body>Bad Gateway</body></html>' }, 'Failed to send message (HTTP 502)'],
+      ['no response', undefined, 'Failed to send message'],
+    ])('gives a readable message for %s', async (_, response, message) => {
+      apiClient.post.mockRejectedValueOnce({ response });
+      await expect(agentService.sendMessage(5, 's', 'Hello')).rejects.toThrow(new Error(message));
     });
   });
+
   describe('Workspaces', () => {
     it('createAgent sends workspace_id only when one is chosen', async () => {
       apiClient.post.mockResolvedValue({ data: { data: { id: 1, name: 'A' } } });

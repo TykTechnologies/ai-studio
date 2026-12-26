@@ -78,6 +78,20 @@ func TestAgentSubjectAssertion_Admin(t *testing.T) {
 		w = do(http.MethodPatch, path, map[string]any{"assert_subject_pattern": bad})
 		assert.Equal(t, http.StatusBadRequest, w.Code, "%q: %s", bad, w.Body.String())
 	}
+	// The error is about the field, in words of its own.
+	for method, body := range map[string]map[string]any{
+		http.MethodPatch: {"assert_subject_pattern": "bob@*"},
+		http.MethodPost:  {"name": "namer", "kind": "agent", "user_id": 1, "assert_subject_pattern": "bob@*"},
+	} {
+		at := path
+		if method == http.MethodPost {
+			at = "/api/v1/apps"
+		}
+		w = do(method, at, body)
+		assert.Equal(t, http.StatusBadRequest, w.Code, method)
+		assert.JSONEq(t, `{"errors":[{"title":"Bad Request","detail":"invalid pattern: \"bob@*\": use an exact value or *@domain",
+			"source":{"pointer":"/data/attributes/assert_subject_pattern"}}]}`, w.Body.String(), method)
+	}
 	assert.Equal(t, "*@acme.com,bob", stored().AssertSubjectPattern)
 	w = do(http.MethodPost, "/api/v1/apps", map[string]any{"kind": "app", "may_assert_subject": true})
 	assert.Equal(t, http.StatusBadRequest, w.Code, "not an agent")

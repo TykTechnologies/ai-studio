@@ -49,7 +49,7 @@ esac
 `
 
 func TestStores(t *testing.T) {
-	const value = `{"access_token":"mcpat_secret-one","refresh_token":"mcprt_secret 'two' \"$x"}`
+	const value = `{"access_token":"mcpat_secret-one","refresh_token":"mcprt_secret 'number-two' \"$x"}`
 	for name, make := range map[string]func(t *testing.T) (Store, string){
 		"keychain":       func(t *testing.T) (Store, string) { b, l := fakeTool(t, fakeSecurity); return NewKeychain(b), l },
 		"secret-service": func(t *testing.T) (Store, string) { b, l := fakeTool(t, fakeSecretTool); return NewSecretTool(b), l },
@@ -80,7 +80,7 @@ func TestStores(t *testing.T) {
 				b, err := os.ReadFile(log)
 				require.NoError(t, err)
 				require.Contains(t, string(b), "claude-code-1", "the log works")
-				for _, secret := range []string{"secret-one", "two", base64.StdEncoding.EncodeToString([]byte(value))[:20]} {
+				for _, secret := range []string{"secret-one", "number-two", base64.StdEncoding.EncodeToString([]byte(value))[:20]} {
 					assert.NotContains(t, string(b), secret)
 				}
 			}

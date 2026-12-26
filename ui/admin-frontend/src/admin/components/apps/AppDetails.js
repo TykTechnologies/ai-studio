@@ -178,7 +178,7 @@ const AppDetails = () => {
   const [tokenUsageAndCostData, setTokenUsageAndCostData] = useState(null);
   const [budgetUsageData, setBudgetUsageData] = useState(null);
   const [appInteractionsData, setAppInteractionsData] = useState(null);
-  const [proxyLogs, setProxyLogs] = useState([]);
+  const [proxyLogs, setProxyLogs] = useState(null); // null: not known
   const [exportModalOpen, setExportModalOpen] = useState(false);
   // ?log_search= opens the logs on one request (the Compliance page links a
   // guardrail event's request id here); ?logs_from=&logs_to= on a spend
@@ -225,6 +225,8 @@ const AppDetails = () => {
   // Define fetchProxyLogs before the useEffect that uses it
   const fetchProxyLogs = useCallback(async () => {
     if (!canReadProxyLogs) return;
+    // An empty list says nothing about the new filters until they are answered.
+    setProxyLogs((logs) => (logs?.length ? logs : null));
     try {
       const params = {
         start_date: startDate,
@@ -248,6 +250,7 @@ const AppDetails = () => {
       );
     } catch (error) {
       console.error("Error fetching proxy logs", error);
+      setProxyLogs(null);
     }
   }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, updatePaginationData, canReadProxyLogs]);
 
@@ -960,44 +963,47 @@ const AppDetails = () => {
                 <Typography variant="body2">No managed agents using this app.</Typography>
               )}
             </Grid>
-            <Grid item xs={3}>
-              <FieldLabel>{budgetLabel(app.attributes.budget_period)}:</FieldLabel>
-            </Grid>
-            <Grid item xs={9}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                <FieldValue>
-                  {formatBudgetDisplay({
-                    monthlyBudget: app.attributes.monthly_budget,
-                    budgetPeriod: app.attributes.budget_period,
-                    currentUsage: budgetUsageData?.current_usage,
-                    percentage: budgetUsageData?.percentage,
-                    budgetStartDate: app.attributes.budget_start_date || budgetUsageData?.start_date,
-                    periodStart: budgetUsageData?.start_date,
-                    periodEnd: budgetUsageData?.period_end,
-                    currency: budgetUsageData?.currency
-                  })}
-                  {budgetUsageData?.mixed_currency_spend && Object.keys(budgetUsageData.mixed_currency_spend).length > 0 && (
-                    <Typography variant="caption" display="block" color="error">
-                      Mixed currencies this period: {Object.entries(budgetUsageData.mixed_currency_spend)
-                        .sort(([a], [b]) => a.localeCompare(b))
-                        .map(([currency, amount]) => `${currency} ${Number(amount).toFixed(2)}`)
-                        .join(", ")}. Costs are not converted, so the budget refuses requests until the period ends.
-                    </Typography>
-                  )}
-                </FieldValue>
-                {app.attributes.monthly_budget && isEnterprise && canOnApp(P.APPS_WRITE) && (
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    onClick={() => setResetBudgetDialogOpen(true)}
-                  >
-                    Reset Budget
-                  </Button>
-                )}
-              </Box>
-            </Grid>
+            {/* The Community Edition has no budgets and tracks no spend against them. */}
             {isEnterprise && (
-              <AppTeamBudgetRow app={app} FieldLabel={FieldLabel} FieldValue={FieldValue} />
+              <>
+                <Grid item xs={3}>
+                  <FieldLabel>{budgetLabel(app.attributes.budget_period)}:</FieldLabel>
+                </Grid>
+                <Grid item xs={9}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                    <FieldValue>
+                      {formatBudgetDisplay({
+                        monthlyBudget: app.attributes.monthly_budget,
+                        budgetPeriod: app.attributes.budget_period,
+                        currentUsage: budgetUsageData?.current_usage,
+                        percentage: budgetUsageData?.percentage,
+                        budgetStartDate: app.attributes.budget_start_date || budgetUsageData?.start_date,
+                        periodStart: budgetUsageData?.start_date,
+                        periodEnd: budgetUsageData?.period_end,
+                        currency: budgetUsageData?.currency
+                      })}
+                      {budgetUsageData?.mixed_currency_spend && Object.keys(budgetUsageData.mixed_currency_spend).length > 0 && (
+                        <Typography variant="caption" display="block" color="error">
+                          Mixed currencies this period: {Object.entries(budgetUsageData.mixed_currency_spend)
+                            .sort(([a], [b]) => a.localeCompare(b))
+                            .map(([currency, amount]) => `${currency} ${Number(amount).toFixed(2)}`)
+                            .join(", ")}. Costs are not converted, so the budget refuses requests until the period ends.
+                        </Typography>
+                      )}
+                    </FieldValue>
+                    {app.attributes.monthly_budget && canOnApp(P.APPS_WRITE) && (
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={() => setResetBudgetDialogOpen(true)}
+                      >
+                        Reset Budget
+                      </Button>
+                    )}
+                  </Box>
+                </Grid>
+                <AppTeamBudgetRow app={app} FieldLabel={FieldLabel} FieldValue={FieldValue} />
+              </>
             )}
           </Grid>
         </Section>
@@ -1141,7 +1147,7 @@ const AppDetails = () => {
           </Box>
           <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
-            <Table sx={{ tableLayout: "fixed", width: "100%" }}>
+            <Table sx={{ tableLayout: "fixed", width: "100%", minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "15%" }}>
@@ -1217,10 +1223,10 @@ const AppDetails = () => {
                       </StyledTableCell>
                     </StyledTableRow>
                   ))
-                ) : (
+                ) : proxyLogs && (
                   <TableRow>
                     <StyledTableCell colSpan={6} align="center">
-                      No proxy logs available for the selected period.
+                      No proxy logs for the selected period and filters.
                     </StyledTableCell>
                   </TableRow>
                 )}

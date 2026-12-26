@@ -120,6 +120,36 @@ describe("LLMDetails slowest requests", () => {
     expect(PROXY_LOG_LATENCY_TOOLTIP).toMatch(/not zero, and it sorts last/);
   });
 
+  it.each([
+    [["proxy-logs:read"], 1],
+    [[], 0],
+  ])("says when no proxy log matches, but only to those who may read them: %j", async (permissions, shown) => {
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/analytics/proxy-logs-for-llm" ? Promise.resolve({ data: { data: [], meta: { total_count: 0, total_pages: 0 } } }) : get(url, config),
+    );
+    renderWith(identity(permissions));
+    await screen.findByTestId("performance-section");
+    await waitFor(() => expect(screen.queryAllByText("No proxy logs for the selected period and filters.")).toHaveLength(shown));
+  });
+
+  it("does not say so while the logs load, or when they cannot be read", async () => {
+    const get = apiClient.get.getMockImplementation();
+    let fail;
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/analytics/proxy-logs-for-llm" ? new Promise((_, reject) => (fail = reject)) : get(url, config),
+    );
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    renderWith(identity(["proxy-logs:read"]));
+    await screen.findByTestId("performance-section");
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(screen.queryByText(/^No proxy logs/)).not.toBeInTheDocument();
+    fail(new Error("no"));
+    await waitFor(() => expect(logged).toHaveBeenCalledWith("Error fetching proxy logs", expect.any(Error)));
+    expect(screen.queryByText(/^No proxy logs/)).not.toBeInTheDocument();
+    logged.mockRestore();
+  });
+
   it("View slowest requests opens Proxy Logs on the range, slowest first, from page 1", async () => {
     renderWith(identity(["proxy-logs:read"]));
     await waitFor(() => expect(logCalls().length).toBeGreaterThan(0));
@@ -146,5 +176,25 @@ describe("LLMDetails slowest requests", () => {
     // once it has been made the proxy logs would have been asked for too.
     await waitFor(() => expect(apiClient.get.mock.calls.some(([url]) => url === "/analytics/usage")).toBe(true));
     expect(logCalls()).toHaveLength(0);
+  });
+
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a proxy log's on-behalf-of subject whose verification is %s", async (subject_verification, mark) => {
+    const gets = apiClient.get.getMockImplementation();
+    const row = logRow(1, { on_behalf_of: "alice@example.com", identity: { subject_verification } });
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-llm"
+        ? Promise.resolve({ data: { data: [row], meta: { total_count: 1, total_pages: 1 } } })
+        : gets(url),
+    );
+    renderWith(identity(["proxy-logs:read"]));
+    expect(await screen.findByText("For: alice@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("on-behalf-of")).toHaveTextContent(new RegExp(`^For: alice@example\\.com ?${mark.replace(/[()]/g, "\\$&")}$`));
   });
 });

@@ -21,6 +21,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
 )
 
@@ -41,6 +42,8 @@ type policyFixture struct {
 	// setup answers for the setup, by query.
 	setup map[string]string
 	env   map[string]string
+	// store is the system's secret store, nil for none.
+	store secret.Store
 }
 
 const (
@@ -92,7 +95,7 @@ func newPolicyFixture(t *testing.T) *policyFixture {
 func (f *policyFixture) app() (a *app, out, errOut *bytes.Buffer) {
 	out, errOut = &bytes.Buffer{}, &bytes.Buffer{}
 	return &app{stdout: out, stderr: errOut, getenv: func(k string) string { return f.env[k] },
-		logins: &login.Manager{Dir: f.dir, HTTP: httpx.New(), Now: func() time.Time { return f.now },
+		logins: &login.Manager{Dir: f.dir, System: f.store, HTTP: httpx.New(), Now: func() time.Time { return f.now },
 			Message: func(s string) { errOut.WriteString(s + "\n") }}}, out, errOut
 }
 

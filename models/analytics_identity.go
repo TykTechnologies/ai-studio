@@ -207,8 +207,10 @@ type IdentityExport struct {
 	ManagedPolicyID           string `json:"managed_policy_id,omitempty"`
 	ManagedPolicyVersion      string `json:"managed_policy_version,omitempty"`
 	ManagedPolicyVerification string `json:"managed_policy_verification,omitempty"`
-	SessionID                 string `json:"session_id,omitempty"`
-	IdentityContractVersion   string `json:"identity_contract_version"`
+	// ManagedPolicyChecksum is set on proxy logs only, from the chat record.
+	ManagedPolicyChecksum   string `json:"managed_policy_checksum,omitempty"`
+	SessionID               string `json:"session_id,omitempty"`
+	IdentityContractVersion string `json:"identity_contract_version"`
 	// PriorActors are the actors before acting_agent in a delegation chain,
 	// most recent first. Information only: no policy reads them.
 	PriorActors []authidentity.PriorActor `json:"prior_actors,omitempty"`

@@ -29,7 +29,8 @@ import { listMyProjects } from "../../services/projectsPortalService";
 import RegisterAgentDialog from "./RegisterAgentDialog";
 
 // My agents (znqr.69, TAS-132): the agents the user owns and their projects'
-// agents, with spend against allocation and last seen. Filters and paging
+// agents, with last seen and, in the Enterprise Edition, spend against
+// allocation. Filters and paging
 // run on the server. Not the Managed Agents (agent plugin) pages.
 
 const PAGE_SIZE = 25;
@@ -196,7 +197,7 @@ const MyAgents = () => {
                 <TableCell>Owner</TableCell>
                 <TableCell>Agent type</TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell>Spend this period</TableCell>
+                {result.spend_tracked && <TableCell>Spend this period</TableCell>}
                 <TableCell>Last seen</TableCell>
               </TableRow>
             </TableHead>
@@ -224,7 +225,7 @@ const MyAgents = () => {
                       <AdminSuspendedChip agent={a} />
                     </Box>
                   </TableCell>
-                  <TableCell>{spendText(a.usage, result.spend_tracked)}</TableCell>
+                  {result.spend_tracked && <TableCell>{spendText(a.usage)}</TableCell>}
                   <TableCell>{lastSeenText(a)}</TableCell>
                 </TableRow>
               ))}

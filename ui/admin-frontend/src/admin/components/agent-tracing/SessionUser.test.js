@@ -32,6 +32,36 @@ describe("SessionUser", () => {
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
   });
 
+  it("marks an unverified on-behalf-of subject, not the end user the client declared", () => {
+    const { container, rerender } = render(
+      <SessionUser session={{ on_behalf_of: "jane", on_behalf_of_verification: "declared" }} masked={false} />,
+    );
+    expect(container).toHaveTextContent("jane (declared, not verified)");
+    rerender(<SessionUser session={{ on_behalf_of: PSEUDONYM, on_behalf_of_verification: "asserted" }} masked />);
+    expect(container).toHaveTextContent(`${PSEUDONYM} (pseudonym) (asserted by the agent)`);
+    rerender(<SessionUser session={{ on_behalf_of: "jane", on_behalf_of_verification: "verified" }} masked={false} />);
+    expect(container).toHaveTextContent(/^jane ?$/);
+    rerender(<SessionUser session={{ end_user: "alice", on_behalf_of: "jane", on_behalf_of_verification: "declared" }} masked={false} />);
+    expect(container).toHaveTextContent(/^alice ?$/);
+  });
+
+  it.each([
+    ["verified", ""],
+    [undefined, "(verification not recorded)"],
+    ["none", "(not verified)"],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+  ])("marks an end user who is also the on-behalf-of subject: %s", (verification, mark) => {
+    // The whole text.
+    const text = (t) => new RegExp(`^${t.trim().replace(/[()]/g, "\\$&")} ?$`);
+    const { container, rerender } = render(
+      <SessionUser session={{ end_user: "alice", on_behalf_of: "alice", on_behalf_of_verification: verification }} masked={false} />,
+    );
+    expect(container).toHaveTextContent(text(`alice ${mark}`));
+    rerender(<SessionUser session={{ end_user: PSEUDONYM, on_behalf_of: PSEUDONYM, on_behalf_of_verification: verification }} masked />);
+    expect(container).toHaveTextContent(text(`${PSEUDONYM} (pseudonym) ${mark}`));
+  });
+
   it("falls back to the Studio user id, then a dash", () => {
     const { rerender } = render(<SessionUser session={{ user_id: 3 }} masked />);
     expect(screen.getByText("User 3")).toBeInTheDocument();

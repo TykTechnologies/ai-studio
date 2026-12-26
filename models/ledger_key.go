@@ -44,9 +44,34 @@ func CurrentLedgerKey(db *gorm.DB) (id uint32, secret []byte, err error) {
 			return 0, nil, errors.New("the context ledger's new fingerprint key was not stored")
 		}
 	}
-	secret, err = base64.StdEncoding.DecodeString(secrets.DecryptValue(keys[0].SecretEncrypted))
-	if err != nil || len(secret) != contextledger.KeySize {
-		return 0, nil, ErrLedgerKeyUnusable // DecryptValue has logged why
+	if secret, err = keys[0].secret(); err != nil {
+		return 0, nil, err
 	}
 	return uint32(keys[0].ID), secret, nil
+}
+
+// LedgerKeys returns the fingerprint keys by id, without those that are not
+// usable.
+func LedgerKeys(db *gorm.DB) (map[int32]*contextledger.Key, error) {
+	var stored []LedgerKey
+	if err := db.Find(&stored).Error; err != nil {
+		return nil, err
+	}
+	keys := map[int32]*contextledger.Key{}
+	for _, k := range stored {
+		if secret, err := k.secret(); err == nil {
+			if key, err := contextledger.NewKey(uint32(k.ID), secret); err == nil {
+				keys[k.ID] = key
+			}
+		}
+	}
+	return keys, nil
+}
+
+func (k *LedgerKey) secret() ([]byte, error) {
+	secret, err := base64.StdEncoding.DecodeString(secrets.DecryptValue(k.SecretEncrypted))
+	if err != nil || len(secret) != contextledger.KeySize {
+		return nil, ErrLedgerKeyUnusable // DecryptValue has logged why
+	}
+	return secret, nil
 }
