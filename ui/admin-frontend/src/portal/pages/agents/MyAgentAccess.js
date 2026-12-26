@@ -87,10 +87,10 @@ export const NotStopped = ({ agent, action }) => {
 
 // The gateways named here are AI Studio's own: a Tyk Gateway decides for
 // itself about an MCP server that AI Studio does not govern (NotStopped).
-const introText = (status) => {
+const introText = (status, hasBudget) => {
   switch (status) {
     case "active":
-      return "A call can still be refused, for example over the agent's budget or for how it signed in.";
+      return `A call can still be refused, for example ${hasBudget ? "over the agent's budget or " : ""}for how it signed in.`;
     case "revoked":
       return "The agent is revoked for good, so AI Studio's gateways refuse its calls. This is what it was given.";
     default:
@@ -98,7 +98,7 @@ const introText = (status) => {
   }
 };
 
-const MyAgentAccess = ({ agent }) => {
+const MyAgentAccess = ({ agent, hasBudget }) => {
   const { access, agent_status: status } = agent;
   return (
     <Box sx={{ mb: 3 }}>
@@ -112,7 +112,7 @@ const MyAgentAccess = ({ agent }) => {
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid="my-agent-access-intro">
-            {introText(status)}
+            {introText(status, hasBudget)}
           </Typography>
           {status !== "active" && <NotStopped agent={agent} action={status === "revoked" ? "revoke" : "suspend"} />}
           <Section
