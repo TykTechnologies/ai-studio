@@ -174,7 +174,7 @@ AI Studio also revokes tokens when the access they rest on ends:
 
 On edges these tokens stop working when the `oauth.tokens.revoked` event arrives, normally within a second or two. An edge that misses the event drops them at its next configuration snapshot, or when they expire (`OAUTH_ACCESS_TOKEN_TTL`, 1 hour by default), whichever comes first.
 
-**Two concurrent refreshes with the same refresh token count as reuse**, except for Claude Code's sign-in client. Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
+**Two concurrent refreshes with the same refresh token count as reuse.** This paragraph is about every client except Claude Code's sign-in client, which has [rules of its own](#claude-code-s-sign-in-client). Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
 
 ### Claude Code's sign-in client
 
@@ -191,7 +191,7 @@ In the Enterprise Edition, the audit trail shows:
 | Action | Meaning |
 |---|---|
 | **OAuth Token Refused** | A used refresh token was refused, and the sign-in stays. One entry for each token. This is normal when several sessions run side by side, and by itself no sign of a problem |
-| **OAuth Sign-In Revoked** | The user signed in again within 72 hours, and this earlier sign-in was revoked. `refused_at` is the time of the refusal, `new_sign_in` the sign-in that caused it. `replacement_until` is how long it can be replaced, and is missing if it can't be |
+| **OAuth Sign-In Revoked** | The user signed in again within 72 hours, and this earlier sign-in was revoked. `refused_at` is the time of the refusal, `new_sign_in` the sign-in that caused it. `replacement_until` is the time until which it can be replaced, and is missing if it can't be |
 | **OAuth Sign-In Kept** | The user signed in again within 72 hours, but this earlier sign-in stays, because the new one (`new_sign_in`) replaces a revoked one (`replaced_sign_in`) |
 
 `sign_in` in the details is the same in all entries about one sign-in, and `new_sign_in` and `replaced_sign_in` use the same IDs. If a refusal looks suspicious, for example from an unknown address, end the sign-in by hand: [If a token may have been stolen](./coding-agent-sign-in.md#if-a-token-may-have-been-stolen) has the steps and the limits of this rule. [Several Claude Code sessions on one sign-in](./coding-agent-sign-in.md#several-claude-code-sessions-on-one-sign-in) explains this for users, and [End a sign-in](./coding-agent-sign-in.md#end-a-sign-in) how to end one at once.

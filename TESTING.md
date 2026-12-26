@@ -314,7 +314,7 @@ SIGNIN_RUN=TestCodex make test-signin-conformance # one agent
 
 This also covers token renewal, two sessions of Claude Code on one sign-in,
 sign-out and an outage of Studio. With `SIGNIN_POSTGRES_URL` (the URL of a
-Postgres server, as an administrator), the two sessions also run against two
+Postgres server, with a user that may create databases), the two sessions also run against two
 Studio replicas. Except with
 `SIGNIN_RUN=TestCodex`, it needs `claude` on the `PATH` too.
 `tests/signinconformance/doc.go` lists all settings, including the ones that
