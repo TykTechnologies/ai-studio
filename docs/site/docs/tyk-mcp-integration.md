@@ -845,6 +845,15 @@ each list of servers, not at every sync. A proxy that exchanges the token on
 every call does not need the header. It is on the list only if something is wrong
 with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
 
+To send the upstream the client's token as well, replace the header on the Tyk
+Dashboard with another `Connection` header, such as `Connection: keep-alive`.
+AI Studio then refuses pushes of this server's definition as long as that
+header is there. Do this only for an upstream that may use the token in the
+user's name. [Token exchange](#upstream-identity) is the better choice: it
+gives the upstream a token of its own. If you only take the header out, the
+next sync sets it again. A sync does not change proxies created on the
+Dashboard, unless a submission adopted them.
+
 Tyk refuses the OAuth 2.1 calls of a server with `stripAuthorizationData`. If
 another sign-in method is in use there, AI Studio leaves the setting on,
 because it may keep that method's credential from the upstream. If the server
@@ -873,15 +882,6 @@ sync does the rest.
 If a server there exchanges the token on every call but has the header
 `Connection: Authorization`, the upstream does not get the exchanged token
 either. Administrators get a notification; remove the header at Tyk.
-
-To send the upstream the client's token as well, replace the header on the Tyk
-Dashboard with another `Connection` header, such as `Connection: keep-alive`.
-AI Studio then refuses pushes of this server's definition as long as that
-header is there. Do this only for an upstream that may use the token in the
-user's name. [Token exchange](#upstream-identity) is the better choice: it
-gives the upstream a token of its own. If you only take the header out, the
-next sync sets it again. A sync does not change proxies created on the
-Dashboard, unless a submission adopted them.
 
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
@@ -959,15 +959,17 @@ not enough: for a custom role that has it, the checkbox is off.
 
 In the API, a dry run of `POST /mcp-servers/register` or
 `POST /mcp-servers/{id}/push` (`?dry_run=1`) returns the list as
-`upstream_audiences`. Send exactly these names as `accepted_upstream_audiences`,
-at the top level of the request:
+`upstream_audiences`. For a push, these are only the audiences that the server
+does not accept yet. Send exactly the names from the list as
+`accepted_upstream_audiences`, at the top level of the request, next to its other
+fields:
 
 ```json
-"accepted_upstream_audiences": ["https://crm.example.com"]
+{"accepted_upstream_audiences": ["https://crm.example.com"]}
 ```
 
 - AI Studio refuses a registration without the names, and any request with names
-  other than the ones the definition needs. It says which ones it needs. This
+  other than the ones on that list. It says which ones it needs. This
   also happens if an edit at Tyk or a changed template changed the list after the
   dry run.
 - A push without the field accepts no new audience. It is refused if it turns
