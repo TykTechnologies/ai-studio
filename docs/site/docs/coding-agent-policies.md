@@ -377,6 +377,8 @@ Agents differ in what they can lock. This table is for a locked section in the m
 
 "The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
 
+**The default model goes only to the agent it is for.** Claude Code gets no OpenAI model as its default, and Codex no Claude model. The agent then starts with its own default, and the preview says so. AI Studio goes by the model's name. If the name does not tell, as with a custom name, both agents get it, with a warning: check that the gateway offers it in each agent's format. To set a default for each agent, use a separate policy for each.
+
 When a policy asks for something an agent cannot do, that rule is left out and the rest applies. AI Studio logs a warning with the pack, the version and the field when it first serves that version.
 
 ### Claude Code
