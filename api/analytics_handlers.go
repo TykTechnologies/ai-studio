@@ -988,7 +988,8 @@ func (a *API) getAppsForModel(c *gin.Context) {
 // @Param agent_type_id query string false "Only this agent type of the catalog"
 // @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected"
 // @Param session_id query string false "Only the session with this id of the harness"
-// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter"
+// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag, the type mismatch and the policy checksum are part of a call's recorded usage: a call refused before it reached the vendor, or that failed there, has none of them and is not found by this filter"
+// @Param agent_type_mismatch query bool false "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Found under the same condition as agent_version_flagged"
 // @Success 200 {object} models.PaginatedProxyLogs
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 500 {object} models.ErrorResponse
@@ -1084,7 +1085,7 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 // fields.
 func newProxyLogResponse(log analytics.ProxyLogLatency) models.ProxyLogResponse {
 	r := models.NewProxyLogResponse(log.ProxyLog)
-	r.Attributes.AgentVersionFlag = log.AgentVersionFlag
+	r.Attributes.AgentVersionFlag, r.Attributes.AgentTypeMismatch = log.AgentVersionFlag, log.AgentTypeMismatch
 	if r.Attributes.Identity != nil {
 		r.Attributes.Identity.ManagedPolicyChecksum = log.ManagedPolicyChecksum
 	}
@@ -1106,7 +1107,8 @@ func newProxyLogResponse(log analytics.ProxyLogLatency) models.ProxyLogResponse 
 // @Param agent_type_id query string false "Only this agent type of the catalog"
 // @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected"
 // @Param session_id query string false "Only the session with this id of the harness"
-// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter"
+// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag, the type mismatch and the policy checksum are part of a call's recorded usage: a call refused before it reached the vendor, or that failed there, has none of them and is not found by this filter"
+// @Param agent_type_mismatch query bool false "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Found under the same condition as agent_version_flagged"
 // @Success 200 {object} models.PaginatedProxyLogs
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 500 {object} models.ErrorResponse

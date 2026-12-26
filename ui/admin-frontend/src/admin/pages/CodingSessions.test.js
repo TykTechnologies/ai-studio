@@ -209,7 +209,7 @@ describe("CodingSessionDetail", () => {
     expect(await within(table).findByText("Detected from the request")).toBeInTheDocument();
     expect(within(table).getByText("Declared by the client · Not expected by the project")).toBeInTheDocument();
     expect(within(table).getByText("Unknown")).toBeInTheDocument();
-    expect(within(table).getByText("Not expected by the project")).toBeInTheDocument();
+    expect(within(table).getByText("No agent type")).toBeInTheDocument();
   });
 
   it("has no log links and no client session id with only analytics", async () => {

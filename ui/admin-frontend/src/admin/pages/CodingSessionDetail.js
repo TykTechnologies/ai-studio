@@ -10,7 +10,17 @@ import SessionScreeningHits from "../components/coding-agents/SessionScreeningHi
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
-import { SOURCE_LABELS, agentTypeName, apiError, formatMoney, formatTime, usageCost, usageSum } from "../components/coding-agents/format";
+import {
+  SOURCE_LABELS,
+  TYPE_MISMATCH_LABELS,
+  VERSION_FLAG_LABELS,
+  agentTypeName,
+  apiError,
+  formatMoney,
+  formatTime,
+  usageCost,
+  usageSum,
+} from "../components/coding-agents/format";
 import { formatDuration, formatTokens } from "../components/agent-tracing/sessionFilters";
 import { codingSessionService } from "../services/codingSessionService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
@@ -25,7 +35,6 @@ import NotFound from "./NotFound";
 // they are read when their tab is opened.
 
 const CLASS_LABELS = { main: "Main", subagent: "Sub-agent", compaction: "Compaction", auxiliary: "Auxiliary" };
-const FLAG_LABELS = { below_min: "Version too old", blocked: "Version blocked" };
 
 const Fact = ({ label, children }) => (
   <Grid item xs={6} md={3}>
@@ -165,9 +174,8 @@ const CodingSessionDetail = () => {
           <Typography variant="caption" color="text.secondary" component="div">
             {[
               SOURCE_LABELS[c.agent_type_source],
-              FLAG_LABELS[c.agent_version_flag],
-              // Also for a call without an agent type, which reads "Unknown".
-              c.agent_type_mismatch && "Not expected by the project",
+              VERSION_FLAG_LABELS[c.agent_version_flag],
+              TYPE_MISMATCH_LABELS[c.agent_type_mismatch],
             ]
               .filter(Boolean)
               .join(" · ")}
