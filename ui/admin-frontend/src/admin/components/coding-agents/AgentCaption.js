@@ -3,13 +3,11 @@ import { Box, Tooltip, Typography } from "@mui/material";
 import Unverified from "../common/Unverified";
 import { SOURCE_LABELS, VERSION_FLAG_LABELS } from "./format";
 
-// The start of a checksum such as sha256:2d71..., as the policy's page shows it.
-const shortChecksum = (checksum) => checksum.replace(/^[a-z0-9]+:/i, "").slice(0, 12);
-
 /**
  * A proxy log row's agent type, version, where the type came from, session and
- * managed policy, under its timestamp. A version the catalog does not accept
- * and a policy that was not verified are marked. Nothing for a row without them.
+ * managed policy (its checksum on hover), under its timestamp. A version the
+ * catalog does not accept and a policy that was not verified are marked.
+ * Nothing for a row without them.
  */
 const AgentCaption = ({ attributes }) => {
   const { agent_type_id: type, agent_type_version: version, agent_type_source: source, session_id: session } =
@@ -41,21 +39,19 @@ const AgentCaption = ({ attributes }) => {
         </Typography>
       )}
       {policy && (
-        <Typography variant="caption" color="text.secondary" component="div">
-          Policy: {policy}
-          {policyVersion && ` version ${policyVersion}`}
-          {verification === "verified" ? " (verified)" : <> <Unverified verification={verification} /></>}
-          {checksum && (
-            <>
-              {" "}
-              <Tooltip title={`Policy checksum: ${checksum}`} describeChild>
-                <Box component="span" tabIndex={0} sx={{ fontFamily: "monospace" }}>
-                  {shortChecksum(checksum)}
-                </Box>
-              </Tooltip>
-            </>
-          )}
-        </Typography>
+        <Tooltip title={checksum ? `Policy checksum: ${checksum}` : ""} describeChild>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="div"
+            tabIndex={checksum ? 0 : undefined}
+            data-testid="agent-policy"
+          >
+            Policy: {policy}
+            {policyVersion && ` v${policyVersion}`}
+            {verification === "verified" ? " (verified)" : <> <Unverified verification={verification} /></>}
+          </Typography>
+        </Tooltip>
       )}
     </Box>
   );

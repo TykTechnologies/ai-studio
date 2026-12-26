@@ -69,17 +69,17 @@ describe("AgentCaption", () => {
   });
 
   it.each([
-    ["verified", "Policy: eng version 7 (verified)"],
-    ["declared", "Policy: eng version 7 (declared, not verified)"],
-    ["something new", "Policy: eng version 7 (not verified)"],
-    [undefined, "Policy: eng version 7"],
+    ["verified", "Policy: eng v7 (verified)"],
+    ["declared", "Policy: eng v7 (declared, not verified)"],
+    ["something new", "Policy: eng v7 (not verified)"],
+    [undefined, "Policy: eng v7"],
   ])("shows the managed policy and how sure it is: %s", async (managed_policy_verification, text) => {
     const checksum = "sha256:2d711642b726b04401627ca9fbac32f5";
     const identity = { managed_policy_id: "eng", managed_policy_version: "7", managed_policy_checksum: checksum, managed_policy_verification };
     render(<AgentCaption attributes={{ identity }} />);
-    const caption = screen.getByTestId("agent-caption");
-    expect(caption.textContent.replace(/\s+/g, " ")).toBe(`${text} 2d711642b726`);
-    await userEvent.hover(screen.getByText("2d711642b726"));
+    const line = screen.getByTestId("agent-policy");
+    expect(line.textContent.trim()).toBe(text);
+    await userEvent.hover(line);
     expect(await screen.findByText(`Policy checksum: ${checksum}`)).toBeInTheDocument();
   });
 

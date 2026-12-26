@@ -178,7 +178,7 @@ const AppDetails = () => {
   const [tokenUsageAndCostData, setTokenUsageAndCostData] = useState(null);
   const [budgetUsageData, setBudgetUsageData] = useState(null);
   const [appInteractionsData, setAppInteractionsData] = useState(null);
-  const [proxyLogs, setProxyLogs] = useState([]);
+  const [proxyLogs, setProxyLogs] = useState(null); // null: not known
   const [exportModalOpen, setExportModalOpen] = useState(false);
   // ?log_search= opens the logs on one request (the Compliance page links a
   // guardrail event's request id here); ?logs_from=&logs_to= on a spend
@@ -225,6 +225,8 @@ const AppDetails = () => {
   // Define fetchProxyLogs before the useEffect that uses it
   const fetchProxyLogs = useCallback(async () => {
     if (!canReadProxyLogs) return;
+    // An empty list says nothing about the new filters until they are answered.
+    setProxyLogs((logs) => (logs?.length ? logs : null));
     try {
       const params = {
         start_date: startDate,
@@ -248,6 +250,7 @@ const AppDetails = () => {
       );
     } catch (error) {
       console.error("Error fetching proxy logs", error);
+      setProxyLogs(null);
     }
   }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, updatePaginationData, canReadProxyLogs]);
 
@@ -1217,7 +1220,7 @@ const AppDetails = () => {
                       </StyledTableCell>
                     </StyledTableRow>
                   ))
-                ) : (
+                ) : proxyLogs && (
                   <TableRow>
                     <StyledTableCell colSpan={6} align="center">
                       No proxy logs for the selected period and filters.

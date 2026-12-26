@@ -126,11 +126,28 @@ describe("LLMDetails slowest requests", () => {
   ])("says when no proxy log matches, but only to those who may read them: %j", async (permissions, shown) => {
     const get = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url, config) =>
-      url === "/analytics/proxy-logs-for-llm" ? Promise.resolve({ data: { data: [] }, headers: {} }) : get(url, config),
+      url === "/analytics/proxy-logs-for-llm" ? Promise.resolve({ data: { data: [], meta: { total_count: 0, total_pages: 0 } } }) : get(url, config),
     );
     renderWith(identity(permissions));
     await screen.findByTestId("performance-section");
     await waitFor(() => expect(screen.queryAllByText("No proxy logs for the selected period and filters.")).toHaveLength(shown));
+  });
+
+  it("does not say so while the logs load, or when they cannot be read", async () => {
+    const get = apiClient.get.getMockImplementation();
+    let fail;
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/analytics/proxy-logs-for-llm" ? new Promise((_, reject) => (fail = reject)) : get(url, config),
+    );
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    renderWith(identity(["proxy-logs:read"]));
+    await screen.findByTestId("performance-section");
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(screen.queryByText(/^No proxy logs/)).not.toBeInTheDocument();
+    fail(new Error("no"));
+    await waitFor(() => expect(logged).toHaveBeenCalledWith("Error fetching proxy logs", expect.any(Error)));
+    expect(screen.queryByText(/^No proxy logs/)).not.toBeInTheDocument();
+    logged.mockRestore();
   });
 
   it("View slowest requests opens Proxy Logs on the range, slowest first, from page 1", async () => {
