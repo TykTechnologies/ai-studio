@@ -332,7 +332,20 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 type BindingEditionError struct{ Kind string }
 
 func (e *BindingEditionError) Error() string {
-	return fmt.Sprintf("%s identity bindings are an Enterprise Edition feature (token, SPIFFE and CIMD bindings need it; key and OAuth client bindings do not) - visit https://tyk.io/ai-studio/pricing for more information", e.Kind)
+	what, ok := enterpriseBindingNames[e.Kind]
+	if !ok {
+		what = e.Kind
+	}
+	return fmt.Sprintf("Identifying an App by %s is an Enterprise Edition feature; in the Community Edition an App is identified by its key or by a client of AI Studio's own OAuth server - visit https://tyk.io/ai-studio/pricing for more information", what)
+}
+
+// enterpriseBindingNames are the Enterprise binding kinds as users know them.
+var enterpriseBindingNames = map[string]string{
+	models.AppBindingTokenClient:  "an identity provider's client",
+	models.AppBindingTokenSubject: "the subject of an identity provider's token",
+	models.AppBindingEntraAgent:   "a Microsoft Entra agent identity",
+	models.AppBindingSPIFFE:       "a SPIFFE ID",
+	models.AppBindingCIMD:         "a client ID metadata document",
 }
 
 // Status is the HTTP status of the refusal.

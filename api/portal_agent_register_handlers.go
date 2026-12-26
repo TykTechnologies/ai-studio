@@ -297,7 +297,7 @@ func portalAgentLeads(c *gin.Context, projectID uint) bool {
 }
 
 // @Summary Suspend one of my agents
-// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.
+// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent (a project's too), and for an agent member awaiting approval.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
@@ -371,6 +371,11 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 			detail = "only a Lead of the agent's project can suspend or resume it"
 		}
 		simpleError(c, http.StatusForbidden, "Forbidden", detail)
+		return
+	}
+	if app.AgentStatus == models.AgentStatusRevoked {
+		// For a project's agent too, which has no membership left to change.
+		writePortalAgentError(c, models.ErrAgentRevoked)
 		return
 	}
 	if app.ManagedByProject {

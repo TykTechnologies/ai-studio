@@ -36,11 +36,15 @@ import RegisterAgentDialog from "./RegisterAgentDialog";
 const PAGE_SIZE = 25;
 const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 
-export const MyAgentStatusChip = ({ status }) => (
-  <Chip size="small" variant="outlined" label={status || "unknown"} color={STATUS_COLORS[status] || "default"} />
-);
+// The agent's status, unless it awaits approval (AwaitingApprovalChip): its
+// stored status is then "active" for a user's agent and "suspended" for a
+// project's, and neither is what the user should read (znqr.576).
+export const MyAgentStatusChip = ({ agent }) =>
+  agent.awaiting_approval ? null : (
+    <Chip size="small" variant="outlined" label={agent.agent_status || "unknown"} color={STATUS_COLORS[agent.agent_status] || "default"} />
+  );
 
-// Shown beside the status while an administrator has not approved the
+// Shown instead of the status while an administrator has not approved the
 // agent: its calls are refused until then (znqr.70).
 export const AwaitingApprovalChip = ({ agent }) =>
   agent?.awaiting_approval ? (
@@ -220,7 +224,7 @@ const MyAgents = () => {
                   <TableCell>{a.agent_type || "None"}</TableCell>
                   <TableCell>
                     <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                      <MyAgentStatusChip status={a.agent_status} />
+                      <MyAgentStatusChip agent={a} />
                       <AwaitingApprovalChip agent={a} />
                       <AdminSuspendedChip agent={a} />
                     </Box>
