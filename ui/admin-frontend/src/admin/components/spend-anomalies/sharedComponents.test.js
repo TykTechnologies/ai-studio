@@ -91,10 +91,10 @@ describe("ContributorsList", () => {
       />
     );
     const items = screen.getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent(/^On behalf of: jane \(declared, not verified\)\$/);
-    expect(items[1]).toHaveTextContent(/^On behalf of: joe ?\$/);
-    expect(items[3]).toHaveTextContent(/^Acting agent: bot ?\$/);
-    expect(items[2]).toHaveTextContent(/^On behalf of: kim \(verification not recorded\)\$/);
+    expect(items[0]).toHaveTextContent(/^On behalf of: jane \(declared, not verified\)\$2\.00/);
+    expect(items[1]).toHaveTextContent(/^On behalf of: joe ?\$2\.00/);
+    expect(items[3]).toHaveTextContent(/^Acting agent: bot ?\$2\.00/);
+    expect(items[2]).toHaveTextContent(/^On behalf of: kim \(verification not recorded\)\$2\.00/);
   });
 
   it("shows the mass-event state for an empty list", () => {
