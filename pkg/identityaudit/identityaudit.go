@@ -89,12 +89,27 @@ func Audited(code string) bool {
 	return false
 }
 
+// Records reports whether the audit trail records refusal e: one with an
+// Audited code, or an agent's that asks for it.
+func Records(e *authidentity.Error) bool {
+	return Audited(e.Code) || e.Audit && e.Code == authidentity.ErrInvalidToken && e.AppID != 0
+}
+
+// Recordable is Records for a report: an invalid token only as an agent's.
+func (d *Denial) Recordable() bool {
+	return Audited(d.Code) || d.Code == authidentity.ErrInvalidToken && d.AgentID != 0
+}
+
 // New is the denial for refusal e of the request of ctx, whose caller is c
 // (nil when it has none).
 func New(ctx context.Context, e *authidentity.Error, c *authidentity.IdentityContext) Denial {
 	d := Denial{Code: e.Code, Detail: e.Detail, RequestID: requestid.FromContext(ctx)}
 	if c != nil {
 		d.SetIdentity(c)
+	}
+	if e.Audit {
+		// Refused before the request had an App or Agent.
+		d.AppID, d.AgentID = e.AppID, e.AppID
 	}
 	return d
 }

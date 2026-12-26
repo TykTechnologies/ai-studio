@@ -196,23 +196,24 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 	return &TokenAuthentication{AppID: agent.AppID, Result: res}, nil
 }
 
-// workloadError is a refused SVID: answered with the contract's
-// invalid_token, and still the validator's refusal, whose reason goes on the
-// auth span and in the refusal metric like any other token's.
-type workloadError struct {
+// answeredRefusal is a refused token that is answered with an identity error:
+// a refused SVID with the contract's invalid_token, for one. It is still a
+// token refusal, whose reason goes on the auth span and in the refusal metric
+// like any other token's.
+type answeredRefusal struct {
 	answer  *authidentity.Error
 	refusal *tokenauth.RefusalError
 }
 
-func (e *workloadError) Error() string   { return e.answer.Error() }
-func (e *workloadError) Unwrap() []error { return []error{e.answer, e.refusal} }
+func (e *answeredRefusal) Error() string   { return e.answer.Error() }
+func (e *answeredRefusal) Unwrap() []error { return []error{e.answer, e.refusal} }
 
 // workloadRefusal answers a refused SVID with the contract's
 // invalid_token; other refusals are returned as they are.
 func workloadRefusal(err error) error {
 	var r *tokenauth.RefusalError
 	if errors.As(err, &r) && r.SPIFFE {
-		return &workloadError{answer: authidentity.NewError(authidentity.ErrInvalidToken, r.Error()), refusal: r}
+		return &answeredRefusal{answer: authidentity.NewError(authidentity.ErrInvalidToken, r.Error()), refusal: r}
 	}
 	return err
 }

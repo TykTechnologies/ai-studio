@@ -11,9 +11,11 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
@@ -281,10 +283,43 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 		return c, a.clientAppOff(res, binding.AppID)
 	}
 	c.bound, c.appID = ok, binding.AppID
+	if err := a.unprovenAgent(res, ok); err != nil {
+		return c, err
+	}
 	if c.user = a.tokenUser(res); c.user.link.Disabled {
 		return c, userDisabled(res, c.appID)
 	}
 	return c, nil
+}
+
+// unprovenAgent refuses a token without the claims that identify an agent
+// (tokenauth.UnprovenAgent) when its client is bound as an Entra agent. The
+// registry answers from memory. While the edge cannot read the agents it last
+// held, a client the binding table does not have (inTable) gets a retryable 503.
+func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result, inTable bool) error {
+	token := res.UnprovenAgent
+	if token == nil {
+		return nil
+	}
+	registry := InstalledAgents()
+	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingEntraAgent, IssuerID: res.IssuerID, TenantID: res.TenantID, Value: token.ClientID})
+	if agent == nil {
+		if registry.Unchecked() && !inTable {
+			return fmt.Errorf("the token's client may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+		}
+		return nil
+	}
+	// The refusal names the agent, and no subject.
+	refused := *res
+	refused.Identity = &authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT, Client: &authidentity.Client{ID: res.ClientID},
+		Actor: &authidentity.Principal{Issuer: installedIssuer(res.IssuerID).GetIssuerUrl(), ID: token.ClientID, Verification: authidentity.VerificationVerified}}
+	if !agent.Usable() {
+		return refusedToken(&refused, agent.AppID, agentSuspended(agent.AppID))
+	}
+	answer := authidentity.NewError(authidentity.ErrInvalidToken, string(tokenauth.ReasonAgentUnproven)+": "+token.Detail).ForApp(agent.AppID)
+	answer.Audit = true
+	return refusedToken(&refused, agent.AppID, &answeredRefusal{answer: answer,
+		refusal: &tokenauth.RefusalError{Reason: tokenauth.ReasonAgentUnproven, IssuerSlug: res.IssuerSlug, Err: errors.New(token.Detail)}})
 }
 
 // clientAppOff refuses a client bound to an App that is not served now: an

@@ -35,6 +35,8 @@ import (
 //
 //	user:<subject>:<client>     a token with a verified subject
 //	asserted:<subject>:<client> the same subject, asserted
+//	entra:<subject>:<client>    the same without the claims that identify an
+//	                            agent (UnprovenAgent)
 //	cc:<client>                 a client-credentials token (no subject)
 //	act:<subject>:<client>:<actor> a delegated token with a verified actor
 //	                               (no subject: one without a person)
@@ -47,7 +49,7 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 	parts := strings.SplitN(tokenauth.BearerToken(credential), ":", 4)
 	res := &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t"}
 	switch {
-	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted"):
+	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted" || parts[0] == "entra"):
 		v := authidentity.VerificationVerified
 		if parts[0] == "asserted" {
 			v = authidentity.VerificationAsserted
@@ -55,6 +57,9 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		res.ClientID = parts[2]
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: v}, Client: &authidentity.Client{ID: parts[2]}}
 		res.Subject = parts[1]
+		if parts[0] == "entra" {
+			res.UnprovenAgent = &tokenauth.UnprovenAgent{ClientID: parts[2], Detail: "the token lacks xms_act_fct"}
+		}
 	case len(parts) == 4 && parts[0] == "act":
 		actor, issuer, named := strings.Cut(parts[3], "@")
 		if named {

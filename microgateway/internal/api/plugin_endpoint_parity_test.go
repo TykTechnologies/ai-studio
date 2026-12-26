@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -68,6 +69,14 @@ func llmAndPluginRoutes(t *testing.T, db *gorm.DB) func(t *testing.T, tokenAuth 
 		t.Helper()
 		var denied []identityaudit.Denial
 		identityDenied := func(d identityaudit.Denial) { denied = append(denied, d) }
+		recorded := identityaudit.Audited(code)
+		hook := tokenAuth
+		tokenAuth = func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult {
+			res := hook(r, target, authorization)
+			var ie *authidentity.Error
+			recorded = recorded || errors.As(res.Err, &ie) && identityaudit.Records(ie)
+			return res
+		}
 		cv := proxy.NewCredentialValidator(adapter, p)
 		cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: tokenAuth, IdentityDenied: identityDenied,
 			// A Microgateway always has the policy point.
@@ -94,7 +103,7 @@ func llmAndPluginRoutes(t *testing.T, db *gorm.DB) func(t *testing.T, tokenAuth 
 				assert.Equal(t, code, refusalText(rr.Body.Bytes()), "%s: %s", route, rr.Body.String())
 			}
 		}
-		if identityaudit.Audited(code) {
+		if recorded {
 			// Both tell the audit trail the same, but for what was called.
 			require.Len(t, denied, 2)
 			resources := map[string]uint{}
@@ -194,6 +203,25 @@ func TestPluginEndpoint_RefusesAsTheLLMRoutes(t *testing.T) {
 			}
 			onBoth(t, tokenAuth, tc.project, tc.status, tc.code)
 		})
+	}
+}
+
+// A refused token of an agent (Error.Audit) is answered with the generic
+// invalid_token on both routes, and both tell the audit trail why, for the
+// agent; the same refusal without an agent is not recorded.
+func TestPluginEndpoint_AgentTokenRefusalIsRecorded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_agent_refusal_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	require.NoError(t, db.Create(&database.LLM{Name: "Mock", Slug: "mock", Vendor: "openai", Endpoint: "http://127.0.0.1:1", DefaultModel: "gpt-4", IsActive: true}).Error)
+	onBoth := llmAndPluginRoutes(t, db)
+	for _, audit := range []bool{true, false} {
+		ie := authidentity.NewError(authidentity.ErrInvalidToken, "agent_unproven: the token lacks xms_act_fct").ForApp(20)
+		ie.Audit = audit
+		onBoth(t, func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, Reason: tokenauth.ReasonAgentUnproven, IssuerSlug: "idp", ClientID: "client", AppID: 20, Err: ie}
+		}, "", http.StatusUnauthorized, authidentity.ErrInvalidToken)
 	}
 }
 
