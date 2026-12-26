@@ -217,6 +217,12 @@ describe("Issuers", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Never a person" }));
     expect(mode).toHaveTextContent(/^Never a person$/);
     expect(mode).toHaveAccessibleDescription(/^For tokens without an act claim\. The client acts for itself/);
+    // The Entra adapter never reads the mode; the choice is kept.
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Identity adapter" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Microsoft Entra ID (with Agent ID)" }));
+    expect(mode).toHaveAttribute("aria-disabled", "true");
+    expect(mode).toHaveTextContent(/^Never a person$/);
+    expect(mode).toHaveAccessibleDescription(/^Not used with the Entra adapter/);
   });
 
   it("creates an issuer that provisions users and maps their groups to teams", async () => {

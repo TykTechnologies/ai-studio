@@ -261,7 +261,12 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               label="Subject mode"
               value={draft.subject_mode}
               onChange={(e) => set("subject_mode", e.target.value)}
-              helperText={`For tokens without an act claim. ${SUBJECT_MODES.find(([value]) => value === draft.subject_mode)?.[2] || ""}`}
+              disabled={draft.adapter === "entra"}
+              helperText={
+                draft.adapter === "entra"
+                  ? "Not used with the Entra adapter, which reads this from Entra's own claims."
+                  : `For tokens without an act claim. ${SUBJECT_MODES.find(([value]) => value === draft.subject_mode)?.[2] || ""}`
+              }
             >
               {SUBJECT_MODES.map(([value, label]) => (
                 <MenuItem key={value} value={value}>
