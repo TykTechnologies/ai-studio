@@ -12,7 +12,7 @@ An Enterprise licence limits how much of AI Studio a deployment may use. This pa
 | **Apps** | Each App, however it was created, except the App of a project's agent that was removed or rejected. |
 | **LLMs** | Each LLM, active or not, however it was created. |
 
-A limit is a number or unlimited. Disabling a user frees their seats; deleting an App or an LLM frees its slot, and so does removing an agent from its project. Suspending an agent does not, and neither does removing a person from a project: they can come back with the same App. Revoking an agent outside a project does not free its slot until you delete its App.
+A limit is a number or unlimited. Disabling a user frees their seats; deleting an App or an LLM frees its slot, and so does removing or rejecting a project's agent. Suspending an agent does not, and neither does removing a person from a project: they can come back with the same App. Revoking any other agent does not free its slot until you delete its App.
 
 The default OpenAI and Anthropic LLMs that AI Studio adds on first start count towards the LLM limit. If the limit leaves no room for one, it is not added and AI Studio logs a warning; a default LLM you delete is not added again.
 

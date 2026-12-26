@@ -168,6 +168,10 @@ why AI Studio fetches the asset (`GET /api/assets/{id}`) and merges it
 itself. The probe records `template_read`; a template that cannot be fetched
 fails registration closed rather than creating an ungoverned proxy.
 
+For [OAuth 2.1](#oauth-2-1-consumer-authentication), the template can also set the
+default token audience: the first entry of `allowedAudiences` in its `jwtAuth`
+security scheme takes the place of the proxy's endpoint URL.
+
 ### Segmented gateways and MDCB
 
 Where gateways are segmented, a proxy is only loaded by gateways whose tags
@@ -1094,8 +1098,10 @@ and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
 as it masks `upstream.authentication`, the value of every header added by
 a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
-secrets, introspection and token exchange client secrets, and a token endpoint
-URL that contains a credential). Header values are
+secrets, introspection and token exchange client secrets, a token endpoint
+URL that contains a credential, and a token exchange provider's `customParams`
+with a name like that of a credential, such as `requested_token_use`). Header
+values are
 masked whatever the header is called, so a harmless one such as `X-Region`
 shows `***` too. The one exception is `Connection: Authorization`, which AI
 Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID
