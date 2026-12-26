@@ -14,20 +14,20 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // ApplyMemberAppBudgets gives member Apps (by App id) their budgets through
 // tx (projects.Deps.ApplyMemberAppBudgets). They are written directly rather
 // than through UpdateApp, whose writes do not take a transaction, so one
-// failure leaves every App as it was.
-func (s *Service) ApplyMemberAppBudgets(_ context.Context, tx *gorm.DB, budgets map[uint]projects.MemberAppBudget) (func(), error) {
+// failure leaves every App as it was. The App events name actorID, who made
+// the change.
+func (s *Service) ApplyMemberAppBudgets(_ context.Context, tx *gorm.DB, budgets map[uint]projects.MemberAppBudget, actorID uint) (func(), error) {
 	if len(budgets) == 0 {
 		return func() {}, nil
 	}
 	ids := slices.Sorted(maps.Keys(budgets))
 	var apps []models.App
-	if err := forUpdate(tx).Select("id", "team_id", "monthly_budget").
+	if err := lockRows(tx).Select("id", "team_id", "monthly_budget").
 		Where("id IN ? AND managed_by_project = ?", ids, true).Order("id").Find(&apps).Error; err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Service) ApplyMemberAppBudgets(_ context.Context, tx *gorm.DB, budgets 
 		}
 		for _, id := range ids {
 			if app, err := s.GetAppByID(id); err == nil {
-				s.SystemEvents.EmitAppUpdated(app, id, app.UserID)
+				s.SystemEvents.EmitAppUpdated(app, id, actorID)
 			}
 		}
 	}, nil
@@ -89,8 +89,8 @@ func checkTeamAllocations(tx *gorm.DB, apps []models.App, budgets map[uint]proje
 		}
 	}
 	for _, teamID := range slices.Sorted(maps.Keys(raised)) {
-		// Locked, so that two projects cannot both take what is left.
-		tb, err := models.GetTeamBudget(forUpdate(tx), teamID)
+		// Locked, so that two project changes cannot both take what is left.
+		tb, err := models.GetTeamBudget(lockRows(tx), teamID)
 		if err != nil {
 			return err
 		}
@@ -122,13 +122,4 @@ func allocationOf(monthlyBudget *float64) float64 {
 		return 0
 	}
 	return math.Max(0, *monthlyBudget)
-}
-
-// forUpdate locks the rows read through it. SQLite, which knows no such lock,
-// has one writer at a time.
-func forUpdate(tx *gorm.DB) *gorm.DB {
-	if tx.Dialector.Name() != "postgres" {
-		return tx
-	}
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"})
 }

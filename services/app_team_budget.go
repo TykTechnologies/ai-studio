@@ -58,15 +58,16 @@ func (s *Service) attributeNewApp(app *models.App, o appOptions) (bool, error) {
 	}
 	fromTeam, err := s.TeamBudget.AllocateForNewApp(app)
 	if err != nil {
-		return false, teamBudgetError(err, o)
+		return false, teamBudgetError(err, o.projectHost)
 	}
 	return fromTeam, nil
 }
 
-// teamBudgetError maps team budget validation failures onto 400s. The projects
-// service gets them as they are: what its caller may see is up to the route.
-func teamBudgetError(err error, o appOptions) error {
-	if o.projectHost {
+// teamBudgetError maps team budget validation failures onto 400s. A call that
+// comes from the projects service gets a refused allocation as it is: the
+// project routes have their own answer for it.
+func teamBudgetError(err error, fromProjects bool) error {
+	if fromProjects && errors.Is(err, team_budget.ErrAllocationExceedsPool) {
 		return err
 	}
 	if errors.Is(err, team_budget.ErrAllocationExceedsPool) || errors.Is(err, team_budget.ErrValidation) {

@@ -162,11 +162,11 @@ func writeProjectErrorIfKnown(c *gin.Context, err error) bool {
 		simpleError(c, http.StatusNotFound, "Not Found", "Project invite not found")
 	case errors.Is(err, projects.ErrInviteClosed):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, projects.ErrValidation), errors.Is(err, models.ErrInvalidExternalID), errors.Is(err, models.ErrInvalidManagedBy):
-		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, team_budget.ErrAllocationExceedsPool):
 		logger.Warnf("projects: %s (id %q): %v", c.FullPath(), c.Param("id"), err)
 		simpleError(c, http.StatusBadRequest, "Bad Request", teamBudgetRefusal(c, err))
+	case errors.Is(err, projects.ErrValidation), errors.Is(err, models.ErrInvalidExternalID), errors.Is(err, models.ErrInvalidManagedBy):
+		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
 		errors.Is(err, models.ErrExternalIDImmutable):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())

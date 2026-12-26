@@ -67,7 +67,7 @@ func TestWriteProjectError_TeamBudget(t *testing.T) {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			authz.WithContext(c, authz.NewContext(1, false, func() (authz.Set, error) { return tc.perms, nil }))
-			writeProjectError(c, err)
+			writeProjectError(c, fmt.Errorf("%w: %w", projects.ErrValidation, err)) // first, whatever wraps it
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 			assert.Equal(t, tc.amounts, strings.Contains(w.Body.String(), "12.34"), w.Body.String())
 			assert.Equal(t, tc.amounts, strings.Contains(w.Body.String(), "Ops"), w.Body.String())

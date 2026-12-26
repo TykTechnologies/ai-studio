@@ -2,12 +2,16 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
@@ -65,13 +69,15 @@ func TestApplyMemberAppBudgets_Postgres(t *testing.T) {
 					for id, v := range to {
 						budgets[id] = projects.MemberAppBudget{MonthlyBudget: v, Period: "weekly"}
 					}
-					return db.Transaction(func(tx *gorm.DB) error {
-						after, err := svc.ApplyMemberAppBudgets(context.Background(), tx, budgets)
-						if err == nil {
-							after()
-						}
+					var after func()
+					err := db.Transaction(func(tx *gorm.DB) (err error) {
+						after, err = svc.ApplyMemberAppBudgets(context.Background(), tx, budgets, 0)
 						return err
 					})
+					if err == nil {
+						after()
+					}
+					return err
 				}
 				require.NoError(t, db.Model(&models.App{}).Where("id IN ?", []uint{a, b, c, d}).UpdateColumn("monthly_budget", nil).Error)
 				require.NoError(t, apply(start))
@@ -96,15 +102,76 @@ func TestApplyMemberAppBudgets_Postgres(t *testing.T) {
 		// member App refuses all.
 		now := time.Now().UTC().Truncate(time.Second)
 		budgets := map[uint]projects.MemberAppBudget{d: {MonthlyBudget: amount(2), Period: "daily", StartDate: &now}}
-		_, err := svc.ApplyMemberAppBudgets(context.Background(), db, budgets)
+		bus := eventbridge.NewBus()
+		svc.SystemEvents = NewSystemEventEmitter(bus, "control")
+		by := make(chan uint, 1)
+		bus.Subscribe(TopicAppUpdated, func(ev eventbridge.Event) {
+			var payload ObjectEventPayload
+			assert.NoError(t, json.Unmarshal(ev.Payload, &payload))
+			by <- payload.UserID
+		})
+		editor := owner.ID + 1000
+		after, err := svc.ApplyMemberAppBudgets(context.Background(), db, budgets, editor)
 		require.NoError(t, err)
+		after()
+		select {
+		case id := <-by:
+			assert.Equal(t, editor, id, "the event names who made the change")
+		case <-time.After(5 * time.Second):
+			t.Error("no App event")
+		}
 		var got models.App
 		require.NoError(t, db.First(&got, d).Error)
 		assert.Equal(t, "daily", got.BudgetPeriod)
 		require.NotNil(t, got.BudgetStartDate)
 		assert.True(t, now.Equal(*got.BudgetStartDate))
+
+		// A failure at the last App leaves the first as it was.
+		last := app(free, amount(3), true)
+		err = db.Transaction(func(tx *gorm.DB) error {
+			_, err := svc.ApplyMemberAppBudgets(context.Background(), tx, map[uint]projects.MemberAppBudget{
+				d: {MonthlyBudget: amount(7), Period: "daily"}, last: {Period: "fortnightly"},
+			}, 0)
+			return err
+		})
+		require.ErrorIs(t, err, projects.ErrValidation)
+		require.NoError(t, db.First(&got, d).Error)
+		assert.Equal(t, amount(2), got.MonthlyBudget)
+
 		budgets[app(free, nil, false)] = projects.MemberAppBudget{}
-		_, err = svc.ApplyMemberAppBudgets(context.Background(), db, budgets)
+		_, err = svc.ApplyMemberAppBudgets(context.Background(), db, budgets, 0)
 		assert.True(t, errors.Is(err, projects.ErrConflict), "%v", err)
 	})
+}
+
+// fullTeamBudget is a team budget with no room.
+type fullTeamBudget struct{ team_budget.Service }
+
+func (fullTeamBudget) ValidateAllocation(*models.App, *float64, *uint) error {
+	return fmt.Errorf("%w: requested 5.00", team_budget.ErrAllocationExceedsPool)
+}
+
+// Moving a member App to a team without room is a 400 for the App API. The
+// projects service gets the error itself.
+func TestUpdateApp_MemberAppTeamWithoutRoom(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db)
+	svc.TeamBudget = fullTeamBudget{svc.TeamBudget}
+	g := &models.Group{Name: "Full"}
+	require.NoError(t, db.Create(g).Error)
+	cred, err := models.NewCredential()
+	require.NoError(t, err)
+	require.NoError(t, db.Create(cred).Error)
+	budget := 5.0
+	app := &models.App{Name: "a", UserID: 1, MonthlyBudget: &budget, ManagedByProject: true, CredentialID: cred.ID}
+	require.NoError(t, db.Create(app).Error)
+	move := func(opts ...AppOption) error {
+		_, err := svc.UpdateApp(app.ID, "a", "", 1, nil, nil, nil, &budget, nil, nil, append(opts, WithAppTeam(g.ID))...)
+		return err
+	}
+
+	var refused helpers.ErrorResponse
+	require.ErrorAs(t, move(), &refused)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode)
+	require.ErrorIs(t, move(asProjectHost()), team_budget.ErrAllocationExceedsPool)
 }
