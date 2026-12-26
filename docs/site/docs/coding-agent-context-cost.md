@@ -192,11 +192,12 @@ Each change has its own table: **As recorded** next to **With the change (estima
 - **All figures are estimates.** Only what the calls cost is calculated. An agent with a shortened result might have made other calls.
 - **Don't add up the savings.** Each change is calculated on its own.
 - **Use another model compares costs only.** Whether its answers would have been good enough is not known. A model without a price for cached tokens is calculated with its input price for them; the list of prices then shows **Not set**.
+- **Prompt cache writes for 5 minutes and for 1 hour** keep their own prices with another model. If the other model has a price of its own for 1 hour, AI Studio must know how much of each the calls wrote. It can't always tell, for example when only a part of the calls is covered and they used both lifetimes. The change is then not calculated.
 - **Compare covered calls with all calls** here too: "Estimated from 80 of 100 calls" means that 20 calls are in no figure except the number of calls.
 - **What a change is calculated from** is above its table: the summaries of sessions and days, or the detailed records of each call.
 - **Model prices used** lists the prices as they were when the result was calculated. If you change a [model price](./model-prices.md) later, a saved result stays as it is. You need the permission to read model prices to see the list, also for your own results. Results that needed no price have no list.
 - **A result has one currency,** the one with the most covered calls. Calls in another currency are listed as not included.
-- **Not calculated** comes with the reason, for example a missing model price. It doesn't mean that the change saves nothing.
+- **Not calculated** comes with the reason, for example a missing model price, no MCP tools in the calls, or no calls of the model to replace. It doesn't mean that the change saves nothing.
 - **Very new calls** can be missing in the line **Recorded** although the changes include them. Calculate again after a few minutes.
 
 ### Share a result

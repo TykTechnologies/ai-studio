@@ -84,10 +84,10 @@ A run recalculates recorded calls from the database alone. A test runs the engin
 
 | Lever | Level | How |
 |---|---|---|
-| `unused_mcp_tools` | `rollup`, `ledger` if all sessions have their raw rows | Without definitions of servers (`rollup`) or tools (`ledger`) that no call in the scope used |
+| `unused_mcp_tools` | `rollup`, `ledger` if all sessions have their raw rows | Without definitions of servers (`rollup`) or tools (`ledger`) that no call in the scope used. `no_mcp_tools` if there were none |
 | `truncate_tool_results` | `ledger` | A cut result costs in proportion to what is left of it, in every call |
 | `cache_lifetime` | `ledger` | All cache writes get the price of the chosen lifetime. Per thread, model and provider, after a pause of 5 to 60 minutes: with 60, what a call shares with its parent is read, if the last write had a part for 5 minutes. With 5, everything is written again, if the thread had written for an hour |
-| `model_routing` | `rollup` | List price of the other model for the same tokens. All cache writes count as 5-minute writes. `quality_unknown` is set. A price that gives a cost of 0 is `no_price` |
+| `model_routing` | `rollup` | List price of the other model for the same tokens. The rollups do not have 1-hour cache writes apart, so if that model has its own price for them, their number comes from the scope's `llm_chat_records` with a session. It is `cache_split` if those records have fewer tokens written to the cache than the covered calls, or if they have more and only a part is for 1 hour. No covered call of the model is `model_not_used`. `quality_unknown` is set. A price that gives a cost of 0 is `no_price` |
 | `budget` | `rollup`, periods only | The day on which the budget is reached counts in proportion to its cost |
 | `compression` | `payload` | Always skipped with `not_available` |
 
