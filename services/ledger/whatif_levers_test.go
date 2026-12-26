@@ -209,12 +209,16 @@ func TestWhatIf_RoutingCacheLifetimes_Postgres(t *testing.T) {
 		assert.Positive(t, unknown, "the sum with an old row is not known, and not less")
 		same("period, one session is old", theDay())
 		require.NoError(t, null("ledger_daily_rollups").Update("cache_write_1h_tokens", nil).Error)
-		for _, name := range []string{"short", "long", "mixed"} {
+		for _, name := range []string{"long", "short", "mixed"} {
 			rollup, _ := h.stored(name)
 			for i := range rollup.Usage {
 				rollup.Usage[i].CacheWrite1hTokens = nil
 			}
 			require.NoError(t, db.Model(&rollup).Select("Usage").Updates(&rollup).Error)
+			if name == "long" { // what is known of the others is not all that was written for an hour
+				same("an old session, then new ones", sessions(long, short, mixed))
+				same("new sessions, then an old one", sessions(short, mixed, long))
+			}
 		}
 		same("5 minutes, old", sessions(short))
 		same("an hour, old", sessions(long))
