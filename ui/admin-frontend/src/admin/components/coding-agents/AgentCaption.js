@@ -14,7 +14,7 @@ const AgentCaption = ({ attributes }) => {
     <Box sx={{ mt: 0.5, wordBreak: "break-all" }} data-testid="agent-caption">
       {type && (
         <Typography variant="caption" color="text.secondary" component="div">
-          Agent: {[type, version].filter(Boolean).join(" ")}
+          Agent type: {[type, version].filter(Boolean).join(" ")}
           {source && ` (${(SOURCE_LABELS[source] || source).toLowerCase()})`}
         </Typography>
       )}
