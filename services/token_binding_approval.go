@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -272,7 +273,7 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // claim has lapsed. If clearing the awaiting-approval flag fails, that is
 // reported and approving again clears it (finishProjectAgentApproval).
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
-	if err := pm.ApprovePendingAgentMember(projects.WithApprover(context.Background(), userID), appID); err != nil {
+	if err := pm.ApprovePendingAgentMember(projects.WithApprover(audit.WithActingUser(context.Background(), userID), userID), appID); err != nil {
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
 	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)
@@ -369,7 +370,7 @@ func tokenClientFlagged(app *models.App) bool {
 // /apps/{id}/token-binding) lets the client be provisioned anew, as a new
 // pending agent member; the revoked App stays with the project's history.
 func (s *Service) rejectPendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) error {
-	if err := pm.RejectPendingAgentMember(context.Background(), appID); err != nil {
+	if err := pm.RejectPendingAgentMember(audit.WithActingUser(context.Background(), userID), appID); err != nil {
 		return err
 	}
 	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Rejected", tokenClientFlagSetter)

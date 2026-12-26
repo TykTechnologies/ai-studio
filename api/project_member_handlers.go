@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -403,7 +404,7 @@ func (a *API) updateProjectAgentMember(c *gin.Context) {
 	// Projects write makes this an administrator's change: a suspension then
 	// holds the agent, and only such a change lifts it. A project role alone
 	// does not, whatever route its holder takes.
-	ctx := c.Request.Context()
+	ctx := audit.WithActingUser(c.Request.Context(), currentUserID(c))
 	suspend := full && body.Data.Status != nil && *body.Data.Status == models.ProjectMemberSuspended
 	if suspend {
 		ctx = services.WithAgentStatusByAdmin(ctx, models.AgentStatusSuspended)
@@ -469,7 +470,7 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
+	if err := am.RemoveAgentMember(audit.WithActingUser(c.Request.Context(), currentUserID(c)), actingUser(c), p.ID, appID); err != nil {
 		writeProjectError(c, err)
 		return
 	}

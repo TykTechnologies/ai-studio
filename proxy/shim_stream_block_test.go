@@ -165,7 +165,7 @@ func TestShimStream_ToolCalls(t *testing.T) {
 // is complete on /ai/, streamed and buffered.
 func TestShimStream_GeminiFinishReasonUnknownToTheSDK(t *testing.T) {
 	t.Parallel()
-	body := `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2}}]`
+	body := `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{"finishReason":"UNEXPECTED_TOOL_CALL"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2}}]`
 	h := shimHarness(t, shimCase{vendor: models.GOOGLEAI, contentType: "application/json"}, body)
 	for _, request := range []string{shimRequest, strings.Replace(shimRequest, `"stream":true`, `"stream":false`, 1)} {
 		resp, got := h.post("/ai/primary/v1/chat/completions", request)

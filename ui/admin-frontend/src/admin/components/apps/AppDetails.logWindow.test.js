@@ -110,6 +110,27 @@ describe("AppDetails: spend anomaly log window", () => {
     );
   });
 
+  it("says that there are no logs only once that is known", async () => {
+    const none = "No proxy logs for the selected period and filters.";
+    const gets = apiClient.get.getMockImplementation();
+    let answer, fail;
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-app" ? new Promise((resolve, reject) => ([answer, fail] = [resolve, reject])) : gets(url),
+    );
+    renderAt("/admin/apps/7");
+    await screen.findByText("Proxy Logs");
+    await waitFor(() => expect(proxyLogCalls()).toHaveLength(1));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+    answer({ data: { data: [], meta: { total_count: 0, total_pages: 0 } }, headers: {} });
+    expect(await screen.findByText(none)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
+    await waitFor(() => expect(proxyLogCalls()).toHaveLength(2));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+    fail(new Error("no"));
+    await waitFor(() => expect(console.error).toHaveBeenCalledWith("Error fetching proxy logs", expect.any(Error)));
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+  });
+
   it("says that the export does not have the agent filters, only when there are any", async () => {
     const notice = /agent and session filters of the list don't apply/;
     renderAt("/admin/apps/7");

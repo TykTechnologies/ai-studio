@@ -120,13 +120,14 @@ func proxyLogFilterQuery(c *gin.Context) (f analytics.ProxyLogFilter, ok bool) {
 	if v := c.Query("session_id"); v != "" {
 		f.SessionID = &v
 	}
-	if v := c.Query("agent_version_flagged"); v != "" {
-		flagged, err := strconv.ParseBool(v)
-		if err != nil {
-			analyticsBadRequest(c, "agent_version_flagged must be true or false")
-			return f, false
+	for name, only := range map[string]*bool{"agent_version_flagged": &f.VersionFlagged, "agent_type_mismatch": &f.TypeMismatch} {
+		if v := c.Query(name); v != "" {
+			var err error
+			if *only, err = strconv.ParseBool(v); err != nil {
+				analyticsBadRequest(c, name+" must be true or false")
+				return f, false
+			}
 		}
-		f.VersionFlagged = flagged
 	}
 	return f, true
 }

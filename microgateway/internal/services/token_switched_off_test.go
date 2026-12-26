@@ -257,6 +257,10 @@ func TestTokenAuthenticator_SwitchedOffAgent(t *testing.T) {
 func TestTokenAuthenticator_ActingAgentNotListedYet(t *testing.T) {
 	eachCredentialSync(t, func(t *testing.T, e *switchedOffEdge) {
 		const late = 501
+		// The edge holds its App: only the list lacks it.
+		app := &database.App{Name: "late", IsActive: true}
+		app.ID = late
+		require.NoError(t, e.db.Create(app).Error)
 		key := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
 		msg := tokenbinding.Full(tokenbinding.Table{key("bound-cli"): {AppID: 5}, key("bot-client"): {AppID: e.bot}, key("late-client"): {AppID: late}})
 		msg.AgentApps, msg.AgentAppsSet = []uint32{e.bot, late}, true

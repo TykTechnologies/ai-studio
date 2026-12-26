@@ -238,6 +238,7 @@ func (o *LLM) GenerateContent(ctx context.Context, messages []llms.MessageConten
 	choices := []*llms.ContentChoice{
 		{
 			Content:        content,
+			StopReason:     resp.DoneReason, // Tyk: upstream dropped it
 			GenerationInfo: genInfo,
 		},
 	}

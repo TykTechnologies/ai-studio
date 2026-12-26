@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/gin-gonic/gin"
@@ -411,7 +412,7 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 		if status == models.AgentStatusActive {
 			ms = models.ProjectMemberActive
 		}
-		if _, err := am.UpdateAgentMember(c.Request.Context(), user, *app.ProjectID, app.ID, projects.MemberUpdate{Status: &ms}); err != nil {
+		if _, err := am.UpdateAgentMember(audit.WithActingUser(c.Request.Context(), user.ID), user, *app.ProjectID, app.ID, projects.MemberUpdate{Status: &ms}); err != nil {
 			writePortalAgentError(c, err)
 			return
 		}

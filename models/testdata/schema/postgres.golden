@@ -1504,6 +1504,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records USING btree (session_id, time_stamp) WHERE ((session_id)::text <> ''::text)
   index CREATE INDEX idx_llm_chat_records_team_time ON llm_chat_records USING btree (team_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
+  index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records USING btree (project_id, time_stamp) WHERE ((agent_type_mismatch)::text = 'unexpected'::text)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
   index CREATE UNIQUE INDEX llm_chat_records_pkey ON llm_chat_records USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('llm_chat_records_id_seq'::regclass)
