@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Typography } from "@mui/material";
+import { Box } from "@mui/material";
+import CaptionLine from "./CaptionLine";
 
 /**
  * A proxy log row's request ids, under its timestamp: the gateway's own (the
@@ -11,19 +12,10 @@ const RequestIdCaption = ({ attributes }) => {
   const requestId = attributes?.request_id;
   const clientId = attributes?.client_request_id;
   if (!requestId && !clientId) return null;
-  const mono = { fontFamily: "monospace", wordBreak: "break-all" };
   return (
     <Box sx={{ mt: 0.5 }} data-testid="request-id">
-      {requestId && (
-        <Typography variant="caption" color="text.secondary" component="div" sx={mono}>
-          {requestId}
-        </Typography>
-      )}
-      {clientId && (
-        <Typography variant="caption" color="text.secondary" component="div" sx={mono}>
-          Client: {clientId}
-        </Typography>
-      )}
+      {requestId && <CaptionLine value={requestId} mono />}
+      {clientId && <CaptionLine label="Client" value={clientId} mono />}
     </Box>
   );
 };

@@ -379,7 +379,8 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 // SetMemberAppActive turns a member App's credential on (clearing its
 // suspension reason) or off with reason. An agent member's status changes
 // with it, in one transaction (changeAppKey); a revoked agent stays
-// revoked.
+// revoked, and one an administrator suspended is switched on only for an
+// administrator (WithAgentStatusByAdmin; ErrAgentAdminHold otherwise).
 func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
 	return s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) error {
 		return s.setMemberAppActive(ctx, appID, active, reason)
@@ -442,10 +443,9 @@ func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status s
 			// A revoked agent's key keeps its final reason.
 			return &appKeyState{reason: models.CredentialSuspendedMembershipRemoved}, nil
 		}
-		if previous, err = models.ChangeAgentStatus(tx, app.ID, status); err != nil {
+		if previous, err = writeAgentStatus(tx, app, status, agentStatusByAdmin(ctx) == status); err != nil {
 			return nil, err
 		}
-		app.AgentStatus = status
 		statusChanged = true
 		return &next, nil
 	})
@@ -467,6 +467,43 @@ func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status s
 		s.agentStatusChanged(app.ID)
 	}
 	return err
+}
+
+type agentStatusByAdminKey struct{}
+
+// WithAgentStatusByAdmin says in ctx that an administrator moves an agent
+// member to status (models.AgentStatusActive or AgentStatusSuspended): the
+// suspension is then an administrator's hold (AgentAdminHoldFlag), and the
+// reactivation lifts one. Without it the change is the project Lead's, or
+// follows from something else. It counts for that status only: a change the
+// other way made in the same call (undoing it) is not the administrator's.
+func WithAgentStatusByAdmin(ctx context.Context, status string) context.Context {
+	return context.WithValue(ctx, agentStatusByAdminKey{}, status)
+}
+
+func agentStatusByAdmin(ctx context.Context) string {
+	status, _ := ctx.Value(agentStatusByAdminKey{}).(string)
+	return status
+}
+
+// HoldAgentMember places an administrator's hold on an agent member that is
+// suspended already, whoever suspended it: suspending the member again
+// changes no status, so no hold comes with it. It answers ErrConflict if the
+// agent is not suspended any more.
+func (s *Service) HoldAgentMember(_ context.Context, appID uint) error {
+	return s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, _ *models.Credential) (*appKeyState, error) {
+		if !app.ManagedByProject || !app.IsAgent() {
+			return nil, fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
+		}
+		if app.AgentStatus != models.AgentStatusSuspended {
+			return nil, fmt.Errorf("%w: the agent is %s meanwhile", projects.ErrConflict, app.AgentStatus)
+		}
+		if AgentUnderAdminHold(app) {
+			return nil, nil
+		}
+		_, err := writeAgentStatus(tx, app, models.AgentStatusSuspended, true)
+		return nil, err
+	})
 }
 
 // agentStatusChanged emits system.app.updated after an agent member App's

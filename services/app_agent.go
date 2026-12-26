@@ -189,8 +189,8 @@ const (
 	agentAdminHoldSetter = "admin"
 )
 
-// ErrAgentAdminHold refuses an owner's resume of an agent an administrator
-// suspended.
+// ErrAgentAdminHold refuses anyone but an administrator (the owner, or the
+// project's Lead) the resume of an agent an administrator suspended.
 var ErrAgentAdminHold = errors.New("an administrator suspended this agent, so only an administrator can resume it")
 
 // AgentUnderAdminHold reports whether an administrator suspended the agent.
@@ -201,9 +201,9 @@ func AgentUnderAdminHold(app *models.App) bool {
 }
 
 // writeAgentStatus writes the status and the administrator's hold in tx, on
-// an App read with its row locked (lockApp), so an owner's resume and an
-// administrator's suspension are ordered: whichever is second sees the
-// first. It returns the status it replaced.
+// an App read with its row locked (lockApp), so an owner's or Lead's resume
+// and an administrator's suspension are ordered: whichever is second sees
+// the first. It returns the status it replaced.
 func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) (previous string, err error) {
 	if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
 		return "", ErrAgentAdminHold
