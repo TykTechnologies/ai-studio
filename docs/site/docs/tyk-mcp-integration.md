@@ -170,7 +170,10 @@ fails registration closed rather than creating an ungoverned proxy.
 
 For [OAuth 2.1](#oauth-2-1-consumer-authentication), the template can also set the
 default token audience: the first entry of `allowedAudiences` in its `jwtAuth`
-security scheme takes the place of the proxy's endpoint URL.
+security scheme takes the place of the proxy's endpoint URL. All OAuth 2.1
+servers registered on the connection without a token audience of their own then
+share it, and a token for one can work at another. Set a token audience for each
+server instead.
 
 ### Segmented gateways and MDCB
 
