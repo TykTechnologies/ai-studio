@@ -825,7 +825,7 @@ func (a *API) HandleGetAgent(c *gin.Context) {
 		return
 	}
 
-	a.writeAgent(c, http.StatusOK, &agentConfig)
+	a.writeAgent(c, http.StatusOK, &agentConfig, false)
 }
 
 // HandleCreateAgent handles POST /api/agents - creates new agent config
@@ -979,7 +979,7 @@ func (a *API) HandleCreateAgent(c *gin.Context) {
 	// Reload with relationships
 	a.service.DB.Preload("Plugin").Preload("App").Preload("Groups").First(&agentConfig, agentConfig.ID)
 
-	a.writeAgent(c, http.StatusCreated, agentConfig)
+	a.writeAgent(c, http.StatusCreated, agentConfig, true)
 }
 
 // HandleUpdateAgent handles PUT /api/agents/:id - updates agent config
@@ -1115,7 +1115,7 @@ func (a *API) HandleUpdateAgent(c *gin.Context) {
 	agentConfig = models.AgentConfig{}
 	a.service.DB.Preload("Plugin").Preload("App").Preload("Groups").First(&agentConfig, uint(agentID))
 
-	a.writeAgent(c, http.StatusOK, &agentConfig)
+	a.writeAgent(c, http.StatusOK, &agentConfig, true)
 }
 
 // HandleDeleteAgent handles DELETE /api/agents/:id - deletes agent config

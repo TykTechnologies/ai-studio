@@ -2,9 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,9 +43,11 @@ type agentDoc struct {
 	} `json:"app"`
 }
 
+type agentResourceIDs struct{ llm, tool, datasource uint }
+
 // seedAgentResources links the App of a seeded agent to one resource of each
 // kind, with every credential and address field filled with the marker.
-func seedAgentResources(t *testing.T, db *gorm.DB) (*models.Plugin, *models.App, *models.AgentConfig) {
+func seedAgentResources(t *testing.T, db *gorm.DB) (*models.Plugin, *models.App, *models.AgentConfig, agentResourceIDs) {
 	t.Helper()
 	plugin, llm := seedSecretPlugin(t, db, true)
 	app, agent := seedEmbedders(t, db, plugin, llm)
@@ -69,10 +74,10 @@ func seedAgentResources(t *testing.T, db *gorm.DB) (*models.Plugin, *models.App,
 	require.NoError(t, db.Create(ds).Error)
 	require.NoError(t, db.Exec("INSERT INTO app_tools (app_id, tool_id) VALUES (?, ?)", app.ID, tool.ID).Error)
 	require.NoError(t, db.Exec("INSERT INTO app_datasources (app_id, datasource_id) VALUES (?, ?)", app.ID, ds.ID).Error)
-	return plugin, app, agent
+	return plugin, app, agent, agentResourceIDs{llm.ID, tool.ID, ds.ID}
 }
 
-func assertAgentDoc(t *testing.T, d agentDoc) {
+func assertAgentDoc(t *testing.T, d agentDoc, ids agentResourceIDs) {
 	t.Helper()
 	assert.False(t, d.CreatedAt.IsZero(), "created_at")
 	assert.False(t, d.UpdatedAt.IsZero(), "updated_at")
@@ -81,21 +86,18 @@ func assertAgentDoc(t *testing.T, d agentDoc) {
 	require.NotNil(t, d.App)
 	assert.Equal(t, "agent-app", d.App.Name, "the App's own fields are kept")
 	// Exact keys: id, name and vendor or type, nothing else.
-	require.Len(t, d.App.LLMs, 1)
-	assert.Equal(t, map[string]interface{}{"id": d.App.LLMs[0]["id"], "name": "gpt", "vendor": "openai"}, d.App.LLMs[0])
-	assert.NotZero(t, d.App.LLMs[0]["id"])
-	require.Len(t, d.App.Tools, 1)
-	assert.Equal(t, map[string]interface{}{"id": d.App.Tools[0]["id"], "name": "Weather", "tool_type": "REST"}, d.App.Tools[0])
-	assert.NotZero(t, d.App.Tools[0]["id"])
-	require.Len(t, d.App.Datasources, 1)
-	assert.Equal(t, map[string]interface{}{"id": d.App.Datasources[0]["id"], "name": "Manual", "db_source_type": "pgvector"}, d.App.Datasources[0])
-	assert.NotZero(t, d.App.Datasources[0]["id"])
+	row := func(id uint, name, key, kind string) []map[string]interface{} {
+		return []map[string]interface{}{{"id": float64(id), "name": name, key: kind}}
+	}
+	assert.Equal(t, row(ids.llm, "gpt", "vendor", "openai"), d.App.LLMs)
+	assert.Equal(t, row(ids.tool, "Weather", "tool_type", "REST"), d.App.Tools)
+	assert.Equal(t, row(ids.datasource, "Manual", "db_source_type", "pgvector"), d.App.Datasources)
 }
 
 func TestAgentResponses_DatesAndSafeAppSummaries(t *testing.T) {
 	a, admin, member := setupAuthzAPI(t)
 	db := a.service.DB
-	plugin, app, agent := seedAgentResources(t, db)
+	plugin, app, agent, ids := seedAgentResources(t, db)
 	path := fmt.Sprintf("/api/v1/agents/%d", agent.ID)
 	do := func(method, path string, body interface{}, as *models.User, want int) []byte {
 		t.Helper()
@@ -115,15 +117,15 @@ func TestAgentResponses_DatesAndSafeAppSummaries(t *testing.T) {
 			"config": map[string]interface{}{"redis_password": redactionSecretMark + "sent"}}
 	}
 
-	assertAgentDoc(t, one(do(http.MethodGet, path, nil, admin, http.StatusOK)))
-	assertAgentDoc(t, one(do(http.MethodPost, "/api/v1/agents", write("Second"), admin, http.StatusCreated)))
-	assertAgentDoc(t, one(do(http.MethodPut, path, write("Renamed"), admin, http.StatusOK)))
+	assertAgentDoc(t, one(do(http.MethodGet, path, nil, admin, http.StatusOK)), ids)
+	assertAgentDoc(t, one(do(http.MethodPost, "/api/v1/agents", write("Second"), admin, http.StatusCreated)), ids)
+	assertAgentDoc(t, one(do(http.MethodPut, path, write("Renamed"), admin, http.StatusOK)), ids)
 
 	var list struct{ Data []agentDoc }
 	require.NoError(t, json.Unmarshal(do(http.MethodGet, "/api/v1/agents", nil, admin, http.StatusOK), &list))
 	require.Len(t, list.Data, 2)
 	for _, d := range list.Data {
-		assertAgentDoc(t, d)
+		assertAgentDoc(t, d, ids)
 	}
 
 	// The portal gets no App data, and its response has no new fields.
@@ -141,7 +143,7 @@ func TestAgentResponses_DatesAndSafeAppSummaries(t *testing.T) {
 func TestAgentResponses_EmptyAndDeleted(t *testing.T) {
 	a, admin, _ := setupAuthzAPI(t)
 	db := a.service.DB
-	_, _, agent := seedAgentResources(t, db)
+	_, _, agent, _ := seedAgentResources(t, db)
 	require.NoError(t, db.Where("1 = 1").Delete(&models.Tool{}).Error)
 	require.NoError(t, db.Exec("DELETE FROM app_datasources").Error)
 
@@ -159,7 +161,7 @@ func TestAgentResponses_EmptyAndDeleted(t *testing.T) {
 func TestAgentResponses_Visibility(t *testing.T) {
 	a, admin, _ := setupAuthzAPI(t)
 	db := a.service.DB
-	_, app, agent := seedAgentResources(t, db)
+	_, app, agent, _ := seedAgentResources(t, db)
 	const w1, w2 = uint(101), uint(102)
 	place := func(appWS, resourceWS uint) {
 		t.Helper()
@@ -221,16 +223,25 @@ func TestAgentResponses_Visibility(t *testing.T) {
 
 // The list runs the same number of queries for one agent as for many.
 func TestListAgents_QueryCount(t *testing.T) {
-	a, admin, _ := setupAuthzAPI(t)
+	// Registered before NewAPI, and atomic: the Enterprise audit writer may
+	// use the database at the same time. Its own tables are not counted.
+	var queries atomic.Int64
+	counted := map[string]bool{"agent_configs": true, "agent_groups": true, "groups": true, "plugins": true, "apps": true,
+		"llms": true, "tools": true, "datasources": true}
+	a, admin, _ := setupAuthzAPI(t, func(db *gorm.DB) {
+		count := func(tx *gorm.DB) {
+			if counted[tx.Statement.Table] {
+				queries.Add(1)
+			}
+		}
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count_query", count))
+		require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:count_row", count))
+	})
 	db := a.service.DB
-	plugin, app, _ := seedAgentResources(t, db)
-	queries := 0
-	count := func(*gorm.DB) { queries++ }
-	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count_query", count))
-	require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:count_row", count))
+	plugin, app, _, _ := seedAgentResources(t, db)
 
 	// The queries of the handler alone: the middleware's vary with caches.
-	list := func() (int, int) {
+	list := func() (int64, int) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil)
@@ -239,8 +250,9 @@ func TestListAgents_QueryCount(t *testing.T) {
 		authz.WithContext(c, authz.NewContext(admin.ID, false, func() (authz.Set, error) {
 			return authz.NewSet(authz.Read("agents"), authz.Read("apps"), authz.Read("llms"), authz.Read("tools"), authz.Read("datasources")), nil
 		}))
-		queries = 0
+		queries.Store(0)
 		a.HandleListAgents(c)
+		ran := queries.Load()
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var got struct{ Data []agentDoc }
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
@@ -248,7 +260,7 @@ func TestListAgents_QueryCount(t *testing.T) {
 			require.NotNil(t, d.App)
 			assert.Len(t, d.App.LLMs, 1)
 		}
-		return queries, len(got.Data)
+		return ran, len(got.Data)
 	}
 	list() // warm any lazily loaded settings
 	one, n := list()
@@ -266,4 +278,63 @@ func TestListAgents_QueryCount(t *testing.T) {
 	many, n := list()
 	require.Equal(t, 6, n)
 	assert.Equal(t, one, many)
+}
+
+// An agent whose App was loaded with every association (AgentConfig.Get does
+// that) still answers with summaries only.
+func TestAgentResponses_PreloadedAppStaysSafe(t *testing.T) {
+	a, admin, _ := setupAuthzAPI(t)
+	_, _, agent, ids := seedAgentResources(t, a.service.DB)
+	var loaded models.AgentConfig
+	require.NoError(t, loaded.Get(a.service.DB, agent.ID))
+	require.NotEmpty(t, loaded.App.LLMs[0].APIKey)
+	require.NotEmpty(t, loaded.App.Credential.Secret)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/agents/1", nil)
+	c.Set(authzGatedKey, true)
+	authz.WithContext(c, authz.NewContext(admin.ID, true, func() (authz.Set, error) {
+		return authz.NewSet(authz.Read("agents"), authz.Read("apps"), authz.Read("llms"), authz.Read("tools"), authz.Read("datasources")), nil
+	}))
+	a.writeAgent(c, http.StatusOK, &loaded, false)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), redactionSecretMark)
+	var doc struct{ Data agentDoc }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &doc))
+	assertAgentDoc(t, doc.Data, ids)
+}
+
+// When the App's resources cannot be loaded, a read fails without database
+// details, and a write that was stored still succeeds, with null lists.
+func TestAgentResponses_ResourcesUnreadable(t *testing.T) {
+	var failing atomic.Bool
+	a, admin, _ := setupAuthzAPI(t, func(db *gorm.DB) {
+		fail := func(tx *gorm.DB) {
+			joins := tx.Statement.Joins
+			if failing.Load() && len(joins) == 1 && strings.HasPrefix(joins[0].Name, "JOIN app_llms") {
+				_ = tx.AddError(errors.New("no such table: secret_detail"))
+			}
+		}
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:fail_query", fail))
+		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:fail_row", fail))
+	})
+	plugin, app, agent, _ := seedAgentResources(t, a.service.DB)
+	failing.Store(true)
+	path := fmt.Sprintf("/api/v1/agents/%d", agent.ID)
+	do := func(method, path string, body interface{}, want int) string {
+		t.Helper()
+		w := apitest.PerformAuthRequest(a.router, method, path, body, admin.APIKey)
+		require.Equal(t, want, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), "secret_detail")
+		return w.Body.String()
+	}
+	do(http.MethodGet, path, nil, http.StatusInternalServerError)
+	do(http.MethodGet, "/api/v1/agents", nil, http.StatusInternalServerError)
+
+	body := map[string]interface{}{"name": "Stored", "plugin_id": plugin.ID, "app_id": app.ID}
+	for _, got := range []string{do(http.MethodPost, "/api/v1/agents", body, http.StatusCreated), do(http.MethodPut, path, map[string]interface{}{"name": "Renamed", "plugin_id": plugin.ID, "app_id": app.ID}, http.StatusOK)} {
+		assert.Contains(t, got, `"llms":null`)
+		assert.Contains(t, got, "agent-app")
+	}
 }

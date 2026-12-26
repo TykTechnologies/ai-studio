@@ -52,99 +52,118 @@ type agentDatasourceSummary struct {
 // appResourceRow is one resource linked to an App. Kind is the vendor or
 // type.
 type appResourceRow struct {
-	AppID       uint
-	ID          uint
-	Name        string
-	Kind        string
-	WorkspaceID uint
+	AppID uint
+	ID    uint
+	Name  string
+	Kind  string
 }
 
-// appResourceRows reads the resources of the Apps the caller may see, by App
+// appResourceKind says where the resources of one kind and their links to
+// Apps are stored. Resource is both the permission resource and the table.
+type appResourceKind struct {
+	Model      interface{}
+	Resource   string
+	JoinTable  string
+	JoinColumn string
+	KindColumn string
+}
+
+var (
+	appLLMs        = appResourceKind{Model: &models.LLM{}, Resource: "llms", JoinTable: "app_llms", JoinColumn: "llm_id", KindColumn: "vendor"}
+	appTools       = appResourceKind{Model: &models.Tool{}, Resource: "tools", JoinTable: "app_tools", JoinColumn: "tool_id", KindColumn: "tool_type"}
+	appDatasources = appResourceKind{Model: &models.Datasource{}, Resource: "datasources", JoinTable: "app_datasources", JoinColumn: "datasource_id", KindColumn: "db_source_type"}
+)
+
+// appResourceRows reads the resources of one kind that the Apps use, by App
 // id, in one query. Only the columns of appResourceRow are read, so no
 // credential leaves the database.
 //
 // LLMs, tools and datasources are read-global (D4): read held in any
 // Workspace shows them all, and without it none are shown.
-func (a *API) appResourceRows(c *gin.Context, model interface{}, resource, table, joinTable, joinColumn, kindColumn string, appIDs []uint) (map[uint][]appResourceRow, error) {
+func (a *API) appResourceRows(c *gin.Context, k appResourceKind, appIDs []uint) (map[uint][]appResourceRow, error) {
 	out := map[uint][]appResourceRow{}
-	if len(appIDs) == 0 || !a.holdsAnywhere(c, authz.Read(resource)) {
+	if len(appIDs) == 0 || !a.holdsAnywhere(c, authz.Read(k.Resource)) {
 		return out, nil
 	}
+	t, j := k.Resource, k.JoinTable
 	var rows []appResourceRow
-	err := a.service.DB.Model(model).
-		Select(joinTable+".app_id AS app_id, "+table+".id AS id, "+table+".name AS name, "+table+"."+kindColumn+" AS kind, "+table+".workspace_id AS workspace_id").
-		Joins("JOIN "+joinTable+" ON "+joinTable+"."+joinColumn+" = "+table+".id").
-		Where(joinTable+".app_id IN ?", appIDs).
-		Order(table + ".name, " + table + ".id").
+	err := a.service.DB.Model(k.Model).
+		Select(j+".app_id AS app_id, "+t+".id AS id, "+t+".name AS name, "+t+"."+k.KindColumn+" AS kind").
+		Joins("JOIN "+j+" ON "+j+"."+k.JoinColumn+" = "+t+".id").
+		Where(j+".app_id IN ?", appIDs).
+		Order(t + ".name, " + t + ".id").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		if a.visibleIn(c, resource, r.WorkspaceID) {
-			out[r.AppID] = append(out[r.AppID], r)
-		}
+		out[r.AppID] = append(out[r.AppID], r)
 	}
 	return out, nil
 }
 
 // agentResponses builds the admin API responses of agents that redactAgent
-// has already been applied to: an App it removed stays out. It runs a fixed
-// number of queries, however many agents there are.
+// has already been applied to. An App the caller may not see is left out. It
+// runs a fixed number of queries, however many agents there are.
+//
+// On an error the responses are returned too, with null for the App's lists.
 func (a *API) agentResponses(c *gin.Context, agents []models.AgentConfig) ([]agentResponse, error) {
+	out := make([]agentResponse, len(agents))
 	var appIDs []uint
 	seen := map[uint]bool{}
 	for i := range agents {
-		if app := agents[i].App; app != nil && !seen[app.ID] {
+		ag := &agents[i]
+		out[i] = agentResponse{AgentConfig: ag, CreatedAt: ag.CreatedAt, UpdatedAt: ag.UpdatedAt}
+		if ag.App == nil || !a.visibleIn(c, "apps", ag.App.WorkspaceID) {
+			continue
+		}
+		app := *ag.App
+		app.Credential = models.Credential{} // sent empty, even if a caller loaded it
+		out[i].App = &agentAppResponse{App: &app}
+		if !seen[app.ID] {
 			seen[app.ID] = true
 			appIDs = append(appIDs, app.ID)
 		}
 	}
-	llms, err := a.appResourceRows(c, &models.LLM{}, "llms", "llms", "app_llms", "llm_id", "vendor", appIDs)
+
+	llms, err := a.appResourceRows(c, appLLMs, appIDs)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	tools, err := a.appResourceRows(c, &models.Tool{}, "tools", "tools", "app_tools", "tool_id", "tool_type", appIDs)
+	tools, err := a.appResourceRows(c, appTools, appIDs)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	datasources, err := a.appResourceRows(c, &models.Datasource{}, "datasources", "datasources", "app_datasources", "datasource_id", "db_source_type", appIDs)
+	datasources, err := a.appResourceRows(c, appDatasources, appIDs)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 
-	out := make([]agentResponse, len(agents))
-	for i := range agents {
-		ag := &agents[i]
-		out[i] = agentResponse{AgentConfig: ag, CreatedAt: ag.CreatedAt, UpdatedAt: ag.UpdatedAt}
-		if ag.App == nil {
+	for i := range out {
+		app := out[i].App
+		if app == nil {
 			continue
 		}
-		app := *ag.App
-		app.Credential = models.Credential{} // never sent, even if a caller loaded it
-		resp := &agentAppResponse{
-			App:         &app,
-			LLMs:        []agentLLMSummary{},
-			Tools:       []agentToolSummary{},
-			Datasources: []agentDatasourceSummary{},
-		}
+		app.LLMs, app.Tools, app.Datasources = []agentLLMSummary{}, []agentToolSummary{}, []agentDatasourceSummary{}
 		for _, r := range llms[app.ID] {
-			resp.LLMs = append(resp.LLMs, agentLLMSummary{ID: r.ID, Name: r.Name, Vendor: r.Kind})
+			app.LLMs = append(app.LLMs, agentLLMSummary{ID: r.ID, Name: r.Name, Vendor: r.Kind})
 		}
 		for _, r := range tools[app.ID] {
-			resp.Tools = append(resp.Tools, agentToolSummary{ID: r.ID, Name: r.Name, ToolType: r.Kind})
+			app.Tools = append(app.Tools, agentToolSummary{ID: r.ID, Name: r.Name, ToolType: r.Kind})
 		}
 		for _, r := range datasources[app.ID] {
-			resp.Datasources = append(resp.Datasources, agentDatasourceSummary{ID: r.ID, Name: r.Name, DBSourceType: r.Kind})
+			app.Datasources = append(app.Datasources, agentDatasourceSummary{ID: r.ID, Name: r.Name, DBSourceType: r.Kind})
 		}
-		out[i].App = resp
 	}
 	return out, nil
 }
 
 // writeAgent redacts an agent and answers with it. Off the admin API (portal
-// and chat) the redacted model is the whole response.
-func (a *API) writeAgent(c *gin.Context, status int, ag *models.AgentConfig) {
+// and chat) the redacted model is the whole response. saved is set after a
+// create or update: the agent is stored then, so failing to load the App's
+// resources must not make the request look failed (a retried create would hit
+// the unique slug), and their lists are null instead.
+func (a *API) writeAgent(c *gin.Context, status int, ag *models.AgentConfig, saved bool) {
 	a.redactAgent(c, ag)
 	if !onAdminAPI(c) {
 		c.JSON(status, gin.H{"data": ag})
@@ -152,8 +171,11 @@ func (a *API) writeAgent(c *gin.Context, status int, ag *models.AgentConfig) {
 	}
 	resp, err := a.agentResponses(c, []models.AgentConfig{*ag})
 	if err != nil {
-		agentResourcesFailed(c, err)
-		return
+		if !saved {
+			agentResourcesFailed(c, err)
+			return
+		}
+		slog.Error("Agent saved, but the resources of its App could not be loaded", "agent_id", ag.ID, "error", err)
 	}
 	c.JSON(status, gin.H{"data": resp[0]})
 }
