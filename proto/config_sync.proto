@@ -46,7 +46,8 @@ service ConfigurationSyncService {
   // ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
   // serve from its binding table and database: a client with no binding is
   // auto-provisioned an App when the token's permissions match a template
-  // mapping; a bound client whose App the edge does not hold gets the App.
+  // mapping; a bound client whose App the edge does not hold gets the App,
+  // and so does an agent (agent_app_id).
   // Synchronous, bounded by the edge's provision_timeout_seconds. A
   // Community or older control plane answers Unimplemented.
   rpc ProvisionTokenClient(ProvisionTokenClientRequest) returns (ProvisionTokenClientResponse);
@@ -114,6 +115,11 @@ message ProvisionTokenClientRequest {
   string tenant_id = 4;
   string client_id = 5;
   repeated string permissions = 6;  // the token's permissions claim
+  // agent_app_id asks for an agent App instead of a client: one the edge was
+  // sent a live binding of (a workload's SPIFFE ID) and does not hold. The
+  // answer is READY, with the App, or REFUSED. An older control plane
+  // answers REFUSED, as the request names no client.
+  uint32 agent_app_id = 7;
 }
 
 // ProvisionTokenClientResponse says what the edge does with the client.

@@ -33,12 +33,13 @@ func (s *ControlServer) SetTokenClientProvisioner(p TokenClientProvisioner) {
 // hold the App yet stores it and serves the request; an unbound client is
 // auto-provisioned an App when the token's permissions match template
 // mappings (the provisioner matches them itself); a client whose App awaits
-// approval is PENDING. Anything else is REFUSED.
+// approval is PENDING. Anything else is REFUSED. A request with an
+// agent_app_id is for that agent App (readyAgentApp) and provisions nothing.
 func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 	refused := func(reason string) (*pb.ProvisionTokenClientResponse, error) {
 		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: reason}, nil
 	}
-	if req.IssuerId == 0 || req.ClientId == "" {
+	if req.AgentAppId == 0 && (req.IssuerId == 0 || req.ClientId == "") {
 		return refused("the request names no issuer or client")
 	}
 	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
@@ -47,6 +48,13 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 	}
 	if !s.namespaceLicensed(namespace) {
 		return refused(unlicensedNamespaceMessage(namespace))
+	}
+	if req.AgentAppId != 0 {
+		resp, err := s.readyAgentApp(namespace, req.AgentAppId)
+		if resp == nil && err == nil {
+			return refused("the agent App is not live for this edge's namespace")
+		}
+		return resp, err
 	}
 	key := tokenbinding.Key{IssuerID: req.IssuerId, TenantID: req.TenantId, ClientID: req.ClientId}
 	log := logger.Log.With().Str("edge_id", req.EdgeId).Uint32("issuer_id", req.IssuerId).Str("client_id", req.ClientId).Logger()
@@ -133,6 +141,37 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 	if !ok || binding.Off {
 		return nil, nil
 	}
+	return s.readyApp(appID)
+}
+
+// readyAgentApp answers READY, with the App, when appID is an agent App that
+// the edges of namespace serve (as liveSPIFFEBindings); nil when it is not.
+func (s *ControlServer) readyAgentApp(namespace string, appID uint32) (*pb.ProvisionTokenClientResponse, error) {
+	failed := func(err error) error {
+		logger.Log.Error().Err(err).Uint32("app_id", appID).Msg("Reading an agent App's state failed")
+		return status.Error(codes.Internal, "reading the agent App failed")
+	}
+	var states []appState
+	if err := joinAppOwner(s.db.Model(&models.App{})).Select(appStateColumns).
+		Where("apps.id = ? AND apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", appID, models.AppKindAgent, models.CanonicalNamespace(namespace)).
+		Scan(&states).Error; err != nil {
+		return nil, failed(err)
+	}
+	if len(states) == 0 {
+		return nil, nil
+	}
+	served, err := appServed(s.db, states)
+	if err != nil {
+		return nil, failed(err)
+	}
+	if !served(states[0]) {
+		return nil, nil
+	}
+	return s.readyApp(appID)
+}
+
+// readyApp is the READY answer with the App; nil when there is none.
+func (s *ControlServer) readyApp(appID uint32) (*pb.ProvisionTokenClientResponse, error) {
 	var app models.App
 	if err := s.db.Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters").
 		First(&app, appID).Error; err != nil {

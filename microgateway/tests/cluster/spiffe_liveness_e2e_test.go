@@ -268,6 +268,68 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 	})
 }
 
+// countingResolver counts what the control plane is asked.
+type countingResolver struct {
+	services.TokenClientResolver
+	asked atomic.Int32
+}
+
+func (c *countingResolver) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+	c.asked.Add(1)
+	return c.TokenClientResolver.ProvisionTokenClient(ctx, req)
+}
+
+// TAS-84 znqr.575: an agent approved after the edge's last configuration push
+// is served on the first request with either SVID, without a push: the edge
+// gets its App from the control plane, which it asks once.
+func TestE2E_ApprovedSPIFFEAgentIsServedWithoutAPush(t *testing.T) {
+	tokenauth.Register(func() tokenauth.Validator { return svidValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
+		t.Cleanup(services.ForgetAgents)
+		coresvc.SetEdgeCredentialHasher(encryptionKey)
+		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+		a := startReplica(t, sdb, "node-a")
+		bus := a.server.GetEventBus()
+		svc := &coresvc.Service{DB: a.db, EventBus: bus, SystemEvents: coresvc.NewSystemEventEmitter(bus, "control")}
+		admin := &models.User{Email: "admin@example.com", Name: "admin", IsAdmin: true}
+		require.NoError(t, a.db.Create(admin).Error)
+		require.NoError(t, a.db.Create(&models.SPIFFETrustDomain{Name: "example.org", TrustDomain: "example.org", Audiences: []string{"gw"}, StaticBundle: "{}", Enabled: true}).Error)
+
+		fwd := newForwarder(t, a.addr)
+		edge := startSPIFFEEdge(t, fwd.addr())
+		hub := &countingResolver{TokenClientResolver: edge.client}
+		edge.auth.SetTokenClientResolver(hub)
+		waitOwner(t, a.db, "edge-1", "node-a")
+		require.True(t, assertEventually401(func() bool { return edge.last.Load() != nil }))
+		pushed := edge.last.Load().Version
+
+		approve := func(name string) string {
+			t.Helper()
+			app := hubKey(t, a.db, name, "key-"+name+"-0123456789abcdef0123456789abcdef", false)
+			require.NoError(t, a.db.Model(app).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive,
+				"is_active": false, "user_id": admin.ID}).Error)
+			_, _, err := svc.SetAppGovernanceState(app.ID, nil, map[string]string{coresvc.TokenClientPendingApprovalFlag: coresvc.TokenClientPendingApprovalValue}, "registered", "portal")
+			require.NoError(t, err)
+			require.NoError(t, svc.MarkPortalAgentRegistered(app.ID, "registered", "portal"))
+			id := "spiffe://example.org/" + name
+			require.NoError(t, a.db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingSPIFFE, ClientID: id, ApprovalStatus: models.TokenBindingPending}).Error)
+			assert.True(t, edge.servesNeither(id), "%s: awaits approval", name)
+			_, err = svc.ApproveTokenBinding(app.ID, admin.ID)
+			require.NoError(t, err)
+			return id
+		}
+
+		start := time.Now()
+		first := approve("first")
+		require.True(t, assertEventually401(func() bool { return edge.servesBoth(first) }), "approved")
+		t.Logf("%s: served %s after the approval", sdb.name, time.Since(start).Round(time.Millisecond))
+		assert.Equal(t, pushed, edge.last.Load().Version, "the configuration was not pushed")
+		assert.True(t, edge.servesNeither("spiffe://example.org/stranger"))
+		assert.EqualValues(t, 1, hub.asked.Load())
+	})
+}
+
 func assertEventually401(cond func() bool) bool {
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {

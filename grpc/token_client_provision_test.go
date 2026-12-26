@@ -225,3 +225,60 @@ func TestBoundAgentAppsTravelWithTheBindings(t *testing.T) {
 	assert.Equal(t, uint32(plain.ID), resp.AppId)
 	assert.False(t, resp.Agent)
 }
+
+// A request for an agent App (TAS-84 znqr.575) is READY with the App while it
+// is a live agent of the edge's namespace, and REFUSED otherwise. It never
+// provisions anything.
+func TestProvisionTokenClient_AgentApp(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	server.SetTokenClientProvisioner(&fakeProvisioner{answer: func(tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
+		t.Error("the provisioner was asked")
+		return nil, errors.New("asked")
+	}})
+	agent := func(name string, change map[string]any) *models.App {
+		t.Helper()
+		app := &models.App{Name: name, IsActive: true}
+		require.NoError(t, app.Create(db))
+		require.NoError(t, app.ActivateCredential(db))
+		values := map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}
+		for k, v := range change {
+			values[k] = v
+		}
+		require.NoError(t, db.Model(app).UpdateColumns(values).Error)
+		return app
+	}
+	ask := func(id uint, namespace string) *pb.ProvisionTokenClientResponse {
+		t.Helper()
+		resp, err := server.ProvisionTokenClient(edgeCtx(namespace), &pb.ProvisionTokenClientRequest{AgentAppId: uint32(id)})
+		require.NoError(t, err)
+		return resp
+	}
+
+	live := agent("live", nil)
+	resp := ask(live.ID, "default")
+	require.Equal(t, pb.ProvisionTokenClientResponse_READY, resp.Status, resp.Reason)
+	assert.True(t, resp.Agent)
+	assert.Equal(t, uint32(live.ID), resp.AppId)
+	require.NotNil(t, resp.App)
+	assert.Equal(t, uint32(live.ID), resp.App.Id)
+
+	off := agent("its key off", nil)
+	require.NoError(t, off.DeactivateCredential(db))
+	deleted := agent("deleted", nil)
+	require.NoError(t, db.Delete(deleted).Error)
+	for name, id := range map[string]uint{
+		"suspended":         agent("suspended", map[string]any{"agent_status": models.AgentStatusSuspended}).ID,
+		"revoked":           agent("revoked", map[string]any{"agent_status": models.AgentStatusRevoked}).ID,
+		"switched off":      agent("switched off", map[string]any{"is_active": false}).ID,
+		"another namespace": agent("elsewhere", map[string]any{"namespace": "eu"}).ID,
+		"no agent":          agent("plain", map[string]any{"kind": models.AppKindApp}).ID,
+		"its key off":       off.ID,
+		"deleted":           deleted.ID,
+		"unknown":           9999,
+	} {
+		resp := ask(id, "default")
+		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, name)
+		assert.Nil(t, resp.App, name)
+	}
+}
