@@ -67,6 +67,9 @@ CRUD handler ──emit──▶ event bus (pkg/eventbridge, synchronous)
 - **Wiring**: `services.Service.InitWebhooks` (called from `main.go` after
   the event bus is attached, in both control and standalone mode — standalone
   now creates a node-local bus), stopped first in `Service.Cleanup`.
+- **Internal topics**: the ingestor skips `webhooks.*` and `budget.sync`
+  (`internalTopic`), so they are never stored, delivered or offered, whatever a
+  target's filters say.
 - **Models**: `models/webhook.go` — `WebhookTarget`, `WebhookEvent`,
   `WebhookDelivery`, `WebhookDeliveryAttempt`. Custom headers and signing
   secrets are encrypted at rest with `TYK_AI_SECRET_KEY` through GORM hooks;
@@ -121,18 +124,24 @@ LLM upstreams:
 
 Templates are Go `text/template` documents that must render to valid JSON.
 Presets: `standard` (full envelope), `slack` (incoming-webhook message),
-`minimal` (identifiers). `custom` takes a body (≤ 64 KB) that is compiled and
+`minimal` (identifiers, and `budget` for a budget alert). `custom` takes a body (≤ 64 KB) that is compiled and
 rendered against a sample event on save; rendering is capped at 2 s and 1 MB.
 
 Template data: `.Event{ID,Topic,Origin,ReceivedAt}`, `.ObjectType`,
 `.Action`, `.ObjectID`, `.ActorUserID`, `.Timestamp`, `.Object` (redacted
-map), `.Payload` (redacted map), `.Target{ID,Name}`,
+map), `.Payload` (redacted map), `.Budget` (map for a `budget.team.*` or `budget.project.*`
+event, else nil; see below), `.Target{ID,Name}`,
 `.Delivery{ID,Attempt}`, `.Studio{Edition,Version}`, `.StudioLink`, and
 `.Summary{Title,Who,What,Where,Link}` (`summary.go`). Summary is who, what and
 where in words, and the `slack` preset is built from it:
 - **Guardrail alert or outcome:** the App, the outcome with the detector,
   kinds, score and judge verdict, and the filter, request and compliance
   event.
+- **Budget alert:** the team or project, the member and their App for an
+  allocation, the threshold, and what was spent of which limit in which period;
+  for an over-allocation, the sum of the allocations and the budget. Link is
+  `SITE_URL/admin/<groups|projects>/<id>`, built by `adminLink` like that of an
+  object event (`budget_alerts.go`).
 - **Object event:** the acting user's name (looked up in `users`; else
   `user #N`, else `system`), the change, and the object. Link is
   `SITE_URL/admin/<llms|apps|datasources|tools|users>/<id>`, except for a
@@ -140,6 +149,12 @@ where in words, and the `slack` preset is built from it:
   `%d`, so it cannot carry a path), the collection comes from a fixed map,
   and `SITE_URL` is used only when it parses as an absolute `http(s)` URL
   (`adminLink`); otherwise there is no link.
+
+`.Budget` has the keys the event has a value for (`budgetFigures`):
+`team_id` and `team_name`, or `project_id` and `project_name`; `threshold`,
+`spent`, `allocated` and `limit` (the budget, or the member's allocation); and
+for `budget.project.member_threshold` also `app_id`, `app_name`, `user_id` and
+`user_name`. The `minimal` preset renders it as `budget`.
 
 Functions: `toJson`, `toPrettyJson`, `jsonStr`, `upper`, `lower`, `title`,
 `trim`, `default`, `coalesce`, `now`, `date`, `unixTime`, `truncate`,
