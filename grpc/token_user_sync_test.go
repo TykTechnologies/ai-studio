@@ -324,7 +324,7 @@ func TestSyncTokenUser_Refusals(t *testing.T) {
 func TestSyncTokenUser_UnprovenAgent(t *testing.T) {
 	f := newSyncFixture(t)
 	f.tokens.unproven = true
-	app := &models.App{Name: "agent", IsActive: true}
+	app := &models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}
 	require.NoError(t, f.db.Create(app).Error)
 	binding := &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingEntraAgent, IssuerID: f.issuer.ID, ClientID: "cli", ApprovalStatus: models.TokenBindingApproved}
 	require.NoError(t, f.db.Create(binding).Error)

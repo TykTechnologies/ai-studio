@@ -105,8 +105,9 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 
 			// The agent's tokens with the claims, and its app-only one.
 			for _, token := range []string{"act:alice:agent-app:agent-app", "act::agent-app:agent-app", "cc:agent-app"} {
-				_, err := auth(token)
-				assert.NotEqual(t, tokenauth.ReasonAgentUnproven, tokenauth.ReasonOf(err), token)
+				got, err := auth(token)
+				require.NoError(t, err, token)
+				assert.EqualValues(t, 20, got.AppID, token)
 			}
 			// Bound as a token client: the agent, acting for alice.
 			got, err := auth("entra:alice:token-app")

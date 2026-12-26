@@ -138,7 +138,7 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 		log.Warn().Msg("Token user provisioning: the token is not the issuer's; no user is provisioned")
 		return
 	}
-	if unproven, err := unprovenAgent(s.db, res); err != nil {
+	if unproven, err := unprovenAgent(s.db.WithContext(ctx), res); err != nil {
 		log.Warn().Err(err).Msg("Token user provisioning: could not read whether the token's client is an agent; no user is provisioned")
 		return
 	} else if unproven {
@@ -183,14 +183,17 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 // unprovenAgent reports whether res is refused as the edge does it: its client
 // is bound as an Entra agent of the issuer, whatever tenant the binding names,
 // and the token lacks the claims that identify the agent
-// (tokenauth.UnprovenAgent).
+// (tokenauth.UnprovenAgent). The bindings that count are those edges get: the
+// approved ones of agent Apps (snapshotAgentApps), here of any namespace.
 func unprovenAgent(db *gorm.DB, res *tokenauth.Result) (bool, error) {
 	if res.UnprovenAgent == nil {
 		return false, nil
 	}
 	var n int64
 	err := db.Model(&models.AppTokenBinding{}).
-		Where("kind = ? AND issuer_id = ? AND client_id = ?", models.AppBindingEntraAgent, res.IssuerID, res.UnprovenAgent.ClientID).Count(&n).Error
+		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL AND apps.kind = ?", models.AppKindAgent).
+		Where("app_token_bindings.kind = ? AND app_token_bindings.issuer_id = ? AND app_token_bindings.client_id = ? AND app_token_bindings.approval_status = ?",
+			models.AppBindingEntraAgent, res.IssuerID, res.UnprovenAgent.ClientID, models.TokenBindingApproved).Count(&n).Error
 	return n > 0, err
 }
 

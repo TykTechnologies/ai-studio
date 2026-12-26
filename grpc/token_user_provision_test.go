@@ -208,14 +208,21 @@ func TestEdgeTokenUserProvisioning_UnprovenAgent(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	t.Cleanup(server.Stop)
 	issuer := jitIssuer(t, db)
-	for kind, client := range map[string]string{models.AppBindingEntraAgent: "agent-app", models.AppBindingTokenClient: "token-app"} {
-		app := &models.App{Name: client, IsActive: true}
+	for client, tc := range map[string]struct {
+		app, kind, status string
+		issuer            uint
+	}{
+		"agent-app":     {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID},
+		"token-app":     {models.AppKindAgent, models.AppBindingTokenClient, models.TokenBindingApproved, issuer.ID},
+		"elsewhere-app": {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID + 1},
+		// Edges do not get these two (snapshotAgentApps).
+		"ordinary-app": {"", models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID},
+		"pending-app":  {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingPending, issuer.ID},
+	} {
+		app := &models.App{Name: client, IsActive: true, Kind: tc.app}
 		require.NoError(t, db.Create(app).Error)
-		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: kind, IssuerID: issuer.ID, TenantID: "bound-tenant", ClientID: client, ApprovalStatus: models.TokenBindingApproved}).Error)
+		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: tc.kind, IssuerID: tc.issuer, TenantID: "bound-tenant", ClientID: client, ApprovalStatus: tc.status}).Error)
 	}
-	elsewhere := &models.App{Name: "elsewhere", IsActive: true}
-	require.NoError(t, db.Create(elsewhere).Error)
-	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: elsewhere.ID, Kind: models.AppBindingEntraAgent, IssuerID: issuer.ID + 1, ClientID: "elsewhere-app", ApprovalStatus: models.TokenBindingApproved}).Error)
 	r, tokens := &fakeTokenUserResolver{}, &fakeUserTokens{}
 	server.SetTokenUserResolver(r, tokens)
 	ask := func(token string) {
@@ -228,9 +235,13 @@ func TestEdgeTokenUserProvisioning_UnprovenAgent(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, r.asked())
 
-	for i, token := range []string{"entra:00u-carol:cli-x", "entra:00u-dave:token-app", "valid:00u-erin:agent-app", "entra:00u-fay:elsewhere-app"} {
+	for i, token := range []string{"entra:00u-carol:cli-x", "entra:00u-dave:token-app", "valid:00u-erin:agent-app", "entra:00u-fay:elsewhere-app",
+		"entra:00u-gil:ordinary-app", "entra:00u-hal:pending-app"} {
 		ask(token)
 		require.Eventually(t, func() bool { return len(r.asked()) == i+1 }, 5*time.Second, 10*time.Millisecond, token)
+	}
+	for _, asked := range r.asked() {
+		assert.NotEqual(t, "00u-bob", asked.Subject)
 	}
 }
 
