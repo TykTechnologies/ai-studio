@@ -102,6 +102,7 @@ describe("AgentIdentityDetail", () => {
       "EUR 2.00, USD 1.00 (mixed currencies) of $50.00",
     ],
   ])("shows spend in the period's currency: %s", async (_, usage, text) => {
+    mockEnterprise = true;
     svc.getBudgetUsage.mockResolvedValue(usage);
     renderDetail();
     await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent(text));
@@ -109,15 +110,15 @@ describe("AgentIdentityDetail", () => {
     expect(screen.getByTestId("agent-spend").textContent.includes("%")).toBe(!usage.mixed_currency_spend);
   });
 
-  it("shows the agent, its spend against its allocation and when it was last seen", async () => {
+  it("shows the agent and when it was last seen, and no spend in the Community Edition", async () => {
     renderDetail();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("coding")).toBeInTheDocument();
     expect(screen.getByText("jwt")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent("$12.50 of $50.00 (25%)"));
-    expect(screen.getByTestId("agent-last-seen")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString());
-    expect(svc.getBudgetUsage).toHaveBeenCalledWith("9");
+    await waitFor(() => expect(screen.getByTestId("agent-last-seen")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString()));
+    expect(screen.queryByText("Spend this period")).not.toBeInTheDocument();
+    expect(svc.getBudgetUsage).not.toHaveBeenCalled();
     expect(svc.getLastSeen).toHaveBeenCalledWith("9");
     expect(screen.getByRole("link", { name: "App details and recent requests" })).toHaveAttribute("href", "/admin/apps/9");
     // Traces and projects are Enterprise.

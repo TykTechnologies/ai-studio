@@ -144,8 +144,11 @@ const AgentIdentityDetail = () => {
       .then((r) => setProject(r.data?.data?.attributes?.name))
       .catch(() => setProject(null));
   }, [projectId, isEnterprise]);
+  // Spend against a budget is Enterprise: elsewhere the API reports 0.
   useEffect(() => {
-    if (canAnalytics) getBudgetUsage(id).then(setUsage).catch(() => setUsage(null));
+    if (isEnterprise && canAnalytics) getBudgetUsage(id).then(setUsage).catch(() => setUsage(null));
+  }, [id, isEnterprise, canAnalytics]);
+  useEffect(() => {
     // Last seen comes with the analytics activity, and needs proxy-log read.
     if (canAnalytics && canLogs) getLastSeen(id).then(setLastSeen).catch(() => setLastSeen(null));
   }, [id, canAnalytics, canLogs]);
@@ -233,7 +236,7 @@ const AgentIdentityDetail = () => {
           <Field label="Agent type">{at.agent_type || "None"}</Field>
           <Field label="Minimum assurance">{at.min_assurance || "None"}</Field>
           <Field label="Users it may name">{subjectAssertionText(at)}</Field>
-          {canAnalytics && (
+          {isEnterprise && canAnalytics && (
             <Field label="Spend this period">
               <span data-testid="agent-spend">
                 {usage ? `${spendAmount(usage)} of ${money(usage.monthly_budget, usage.currency)}` : "-"}

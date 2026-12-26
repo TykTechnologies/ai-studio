@@ -175,6 +175,7 @@ var liveIDTables = map[ExternalKind]string{
 	"mcp_server":      "mcp_servers",
 	"model_router":    "model_routers",
 	"semantic_router": "semantic_routers",
+	"user":            "users",
 }
 
 // RequireLiveIDs checks that every id names a live row of kind, for the
