@@ -398,8 +398,8 @@ pulse. Pricing:
   scaled to each row's recorded cost, so a batch row's components are half
   their list price and still add up to its total. Rows whose price changed
   after they were recorded split their recorded cost in today's list-price
-  proportions, and unset OpenAI and Google cache prices bill at the input
-  price as in `models.CachePricesFor`. There is no schema or pulse change:
+  proportions, and unset OpenAI, Google AI and Vertex cache prices bill at
+  the input price as in `models.CachePricesFor`. There is no schema or pulse change:
   edge rows arrive with their cost already multiplied.
 - **Repricing:** a model price edit with recalculation
   (`UpdateModelPriceAndRecalculate`) keeps each record's ratio of recorded to
