@@ -116,8 +116,16 @@ A budget alert (`budget.team.*` or `budget.project.*`) arrives with object type
 `member_threshold` or `over_allocated`) as its action, and the team's or
 project's id as its object id. The actor is set only for
 `budget.project.over_allocated`: the user who made the change. Its object is
-the event's whole payload, with the names, the `threshold` in percent, what was
-`spent`, and the `budget` or, for a member, the `allocation`.
+the event's whole payload:
+
+- Every alert: `team_id` and `team_name`, or `project_id` and `project_name`,
+  and `timestamp`.
+- `threshold`: the `threshold` in percent, `spent`, `budget`, `period_start` and
+  `period_end`. A team's also has `enforcement`; a project's has `hard_block`
+  and `period`.
+- `member_threshold`: `app_id`, `app_name`, `user_id`, `user_name`, the
+  `threshold` in percent, `spent`, `allocation`, `period_start` and `period_end`.
+- `over_allocated`: `allocated` and `budget`. A project's also has `user_id`.
 
 `budget.sync`, which AI Studio sends to its Microgateways, is internal. No
 webhook gets it, not even one for `*` or `budget.*`.
@@ -162,8 +170,7 @@ Choose a preset or write a template:
 first one, or the one you pick under **Preview topic** when the target has
 several. A guardrail topic gets a sample guardrail alert or outcome,
 shaped like a real one and with its **Open in AI Studio** link. A budget topic
-gets a sample budget alert. A wildcard
-gets a sample of a matching topic.
+gets a sample budget alert. A wildcard gets a sample of a matching topic.
 
 Example custom template:
 
@@ -180,6 +187,13 @@ A template can use `.Summary`, the words the Slack preset is built from:
 `.Summary.Link`. In a Slack message, pass names and other free text through
 `slackEscape`, which escapes `&`, `<` and `>`, so a name cannot add a link or
 an `@channel` mention.
+
+For a budget alert, a template can use `.Budget`, which has the same names for
+teams, projects and members: `.Budget.threshold`, `.Budget.spent` and
+`.Budget.limit` (the budget, or the member's allocation), or
+`.Budget.allocated` and `.Budget.limit` for `over_allocated`. It also has the
+ids and names listed above for the team or project, and for a member and their
+App. It is empty for other events.
 
 A template can use `.StudioLink`: the AI Studio page the event links to, set
 only for guardrail alerts and outcome events (topics only AI Studio raises)
