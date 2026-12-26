@@ -642,6 +642,7 @@ func TestWindowsSandbox(t *testing.T) {
 				assert.Equal(t, elevated, r.files[file]["windows"])
 				assert.Contains(t, r.warnings[tc.field], emit.WarnMayFail)
 				assert.Equal(t, 1, strings.Count(r.messages, "codex sandbox setup --elevated"))
+				assert.Contains(t, r.messages, "Even then, Codex works there only in a desktop session")
 			})
 		}
 	}

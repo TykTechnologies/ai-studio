@@ -72,7 +72,7 @@
     "code": "may_fail",
     "field": "permissions.deny",
     "platform": "windows",
-    "message": "Only on native Windows, not on macOS, Linux or WSL2: the policy denies reading files, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. Its elevated sandbox needs an administrator's approval for each user, in Codex or beforehand with \"codex sandbox setup --elevated\". Until it is set up, Codex runs there only if Windows has the newer MXC sandbox and Codex is set to use it."
+    "message": "Only on native Windows, not on macOS, Linux or WSL2: the policy denies reading files, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. An administrator must set up its elevated sandbox for each user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it."
   },
   {
     "code": "not_lockable",
