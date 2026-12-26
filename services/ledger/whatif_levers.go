@@ -54,9 +54,11 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 	p.CacheReadPT, p.CacheWritePT = cmp.Or(p.CacheReadPT, p.CPIT), cmp.Or(p.CacheWritePT, p.CPIT)
 	var hour int64
 	if moved.CacheWriteTokens > 0 && models.CacheWrite1hPriceFor(p.CacheWritePT, p.CacheWrite1hPT) != p.CacheWritePT {
-		var known bool
+		known := moved.CacheWrite1hTokens != nil
 		var err error
-		if hour, known, err = s.hourWrites(db, m.From, moved.CacheWriteTokens); err != nil {
+		if known {
+			hour = *moved.CacheWrite1hTokens
+		} else if hour, known, err = s.hourWrites(db, m.From, moved.CacheWriteTokens); err != nil {
 			return err
 		}
 		if !known {
@@ -81,9 +83,10 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 type cacheWrites struct{ all, hour int64 }
 
 // hourWrites are how many of the written tokens, which the covered calls of a model
-// wrote to the cache, are kept for an hour. The rollups do not have them apart, the
-// chat records do. Those can have calls that are not covered or not in a rollup yet,
-// so known is false when the calls differ and the records have more tokens.
+// wrote to the cache, are kept for an hour. It is for rollups that do not have them
+// apart (models.LedgerAmounts); the chat records do. Those can have calls that are
+// not covered or not in a rollup yet, so known is false when the calls differ and
+// the records have more tokens.
 func (s *whatIfScope) hourWrites(db *gorm.DB, model string, written int64) (hour int64, known bool, err error) {
 	w, read := s.recorded[model]
 	if !read {
