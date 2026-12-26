@@ -1141,7 +1141,7 @@ const AppDetails = () => {
           </Box>
           <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
-            <Table sx={{ tableLayout: "fixed", width: "100%" }}>
+            <Table sx={{ tableLayout: "fixed", width: "100%", minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "15%" }}>
@@ -1220,7 +1220,7 @@ const AppDetails = () => {
                 ) : (
                   <TableRow>
                     <StyledTableCell colSpan={6} align="center">
-                      No proxy logs available for the selected period.
+                      No proxy logs for the selected period and filters.
                     </StyledTableCell>
                   </TableRow>
                 )}

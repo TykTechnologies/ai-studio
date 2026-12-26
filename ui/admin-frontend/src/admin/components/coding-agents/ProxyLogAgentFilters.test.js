@@ -73,11 +73,14 @@ describe("AgentCaption", () => {
     ["declared", "Policy: eng version 7 (declared, not verified)"],
     ["something new", "Policy: eng version 7 (not verified)"],
     [undefined, "Policy: eng version 7"],
-  ])("shows the managed policy and how sure it is: %s", (managed_policy_verification, text) => {
-    const identity = { managed_policy_id: "eng", managed_policy_version: "7", managed_policy_checksum: "sha256:4be1", managed_policy_verification };
+  ])("shows the managed policy and how sure it is: %s", async (managed_policy_verification, text) => {
+    const checksum = "sha256:2d711642b726b04401627ca9fbac32f5";
+    const identity = { managed_policy_id: "eng", managed_policy_version: "7", managed_policy_checksum: checksum, managed_policy_verification };
     render(<AgentCaption attributes={{ identity }} />);
     const caption = screen.getByTestId("agent-caption");
-    expect(caption.textContent.replace(/\s+/g, " ")).toMatch(new RegExp(`^${text.replace(/[()]/g, "\\$&")} ?Policy checksum: sha256:4be1$`));
+    expect(caption.textContent.replace(/\s+/g, " ")).toBe(`${text} 2d711642b726`);
+    await userEvent.hover(screen.getByText("2d711642b726"));
+    expect(await screen.findByText(`Policy checksum: ${checksum}`)).toBeInTheDocument();
   });
 
   it("is empty for a row without them", () => {

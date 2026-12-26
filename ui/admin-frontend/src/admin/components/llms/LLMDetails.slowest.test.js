@@ -120,6 +120,19 @@ describe("LLMDetails slowest requests", () => {
     expect(PROXY_LOG_LATENCY_TOOLTIP).toMatch(/not zero, and it sorts last/);
   });
 
+  it.each([
+    [["proxy-logs:read"], 1],
+    [[], 0],
+  ])("says when no proxy log matches, but only to those who may read them: %j", async (permissions, shown) => {
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/analytics/proxy-logs-for-llm" ? Promise.resolve({ data: { data: [] }, headers: {} }) : get(url, config),
+    );
+    renderWith(identity(permissions));
+    await screen.findByTestId("performance-section");
+    await waitFor(() => expect(screen.queryAllByText("No proxy logs for the selected period and filters.")).toHaveLength(shown));
+  });
+
   it("View slowest requests opens Proxy Logs on the range, slowest first, from page 1", async () => {
     renderWith(identity(["proxy-logs:read"]));
     await waitFor(() => expect(logCalls().length).toBeGreaterThan(0));

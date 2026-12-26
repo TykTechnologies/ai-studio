@@ -1,7 +1,10 @@
 import React from "react";
-import { Box, Typography } from "@mui/material";
+import { Box, Tooltip, Typography } from "@mui/material";
 import Unverified from "../common/Unverified";
 import { SOURCE_LABELS, VERSION_FLAG_LABELS } from "./format";
+
+// The start of a checksum such as sha256:2d71..., as the policy's page shows it.
+const shortChecksum = (checksum) => checksum.replace(/^[a-z0-9]+:/i, "").slice(0, 12);
 
 /**
  * A proxy log row's agent type, version, where the type came from, session and
@@ -20,7 +23,7 @@ const AgentCaption = ({ attributes }) => {
   const flag = attributes?.agent_version_flag;
   if (!type && !session && !policy && !flag) return null;
   return (
-    <Box sx={{ mt: 0.5, wordBreak: "break-all" }} data-testid="agent-caption">
+    <Box sx={{ mt: 0.5, overflowWrap: "anywhere" }} data-testid="agent-caption">
       {type && (
         <Typography variant="caption" color="text.secondary" component="div">
           Agent type: {[type, version].filter(Boolean).join(" ")}
@@ -42,11 +45,16 @@ const AgentCaption = ({ attributes }) => {
           Policy: {policy}
           {policyVersion && ` version ${policyVersion}`}
           {verification === "verified" ? " (verified)" : <> <Unverified verification={verification} /></>}
-        </Typography>
-      )}
-      {policy && checksum && (
-        <Typography variant="caption" color="text.secondary" component="div">
-          Policy checksum: {checksum}
+          {checksum && (
+            <>
+              {" "}
+              <Tooltip title={`Policy checksum: ${checksum}`} describeChild>
+                <Box component="span" tabIndex={0} sx={{ fontFamily: "monospace" }}>
+                  {shortChecksum(checksum)}
+                </Box>
+              </Tooltip>
+            </>
+          )}
         </Typography>
       )}
     </Box>

@@ -1169,7 +1169,7 @@ const LLMDetails = () => {
           </Box>
           {canReadProxyLogs && <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />}
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
-            <Table sx={{ tableLayout: "fixed", width: "100%" }}>
+            <Table sx={{ tableLayout: "fixed", width: "100%", minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "15%" }}>
@@ -1214,6 +1214,12 @@ const LLMDetails = () => {
                 <TableRow>
                   <StyledTableCell colSpan={canReadProxyLogs ? 7 : 6} align="center">
                     No proxy logs found matching "{debouncedProxyLogSearch}"
+                  </StyledTableCell>
+                </TableRow>
+              ) : canReadProxyLogs && proxyLogs?.length === 0 ? (
+                <TableRow>
+                  <StyledTableCell colSpan={canReadProxyLogs ? 7 : 6} align="center">
+                    No proxy logs for the selected period and filters.
                   </StyledTableCell>
                 </TableRow>
               ) : (
