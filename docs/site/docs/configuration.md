@@ -233,7 +233,7 @@ The embedded gateway and the Microgateway read the same variable names. See [Req
 
 *   Use `http://` or `https://` and a host, optionally with a port and a base path. AI Studio does not start with a user name, password, query or fragment in it.
 *   **`http://` sends the App's credential and the prompts unencrypted.** Use `https://` outside a trusted network.
-*   The agent's App must be visible in the Microgateway's namespace, and its LLM available there. Otherwise calls fail with a `401`. <!-- TODO(midsommar-clean-h8d1.13): not yet tested with a real Microgateway -->
+*   The agent's App and its LLM must be available in the Microgateway's namespace. If the Microgateway does not serve the App's namespace, calls fail with a `401` that names `AGENT_GATEWAY_URL`.
 
 ### Native API operations (Message Batches)
 SDK features served as native API operations on `/llm/call/{llmSlug}/...`, such as Anthropic Message Batches, have a few limits of their own. Unset or `0` keeps the default, and the Microgateway reads the same variable names.
