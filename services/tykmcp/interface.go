@@ -197,9 +197,24 @@ type MintInput struct {
 	ConnectionID uint `json:"connection_id"`
 }
 
+// KeyLimitsNote starts the part of a credential's last_error that says which
+// servers do not have their own limit on the key. The key itself works.
+const KeyLimitsNote = "Limits: "
+
+// SkippedForLimits is the reason of a SkippedServer that could not have its own
+// limit on the key. App owners read it; last_error has the details.
+const SkippedForLimits = "it cannot have its own limit on this key; an administrator can see why"
+
 // SkippedServer is a bound server the key could not cover.
 type SkippedServer struct {
 	ID     uint   `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// LeftoverPolicy is a policy AI Studio made that stays at Tyk.
+type LeftoverPolicy struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
@@ -701,8 +716,9 @@ type Service interface {
 	CreateConnection(ctx context.Context, actor Actor, in ConnectionInput) (*models.TykConnectionResponse, error)
 	UpdateConnection(ctx context.Context, actor Actor, id uint, p ConnectionPatch) (*models.TykConnectionResponse, error)
 	// DeleteConnection refuses while live credentials exist unless force is set,
-	// in which case every key is revoked first.
-	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) error
+	// in which case every key is revoked first. It returns the policies AI
+	// Studio made at Tyk for the connection that it could not delete there.
+	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) ([]LeftoverPolicy, error)
 	// ActivateConnection probes the Dashboard and, when it is reachable, makes
 	// the connection usable.
 	ActivateConnection(ctx context.Context, actor Actor, id uint) (*models.TykConnectionResponse, error)

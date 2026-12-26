@@ -1754,6 +1754,7 @@ TABLE mcp_credentials
   column `applied_policy_ids` text
   column `external_policy_ids` text
   column `desired_policy_ids` text
+  column `plans_fingerprint` text
   column `drift` text NOT NULL DEFAULT "none"
   column `drift_detail` text
   column `expires_at` datetime

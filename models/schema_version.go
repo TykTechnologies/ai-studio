@@ -456,7 +456,11 @@ const (
 	//     minimum reader moves to 94: the migration of older code adds
 	//     projected again, NOT NULL without a default, which fails once a run
 	//     is saved.
-	SchemaVersion          = 94
+	// 95: mcp_credentials.plans_fingerprint (nullable): the servers and plans
+	//     on an App's key at its last check (midsommar-clean-a298). Additive:
+	//     older code ignores it, and without it the first check after the
+	//     upgrade records it.
+	SchemaVersion          = 95
 	MinReaderSchemaVersion = 94
 )
 

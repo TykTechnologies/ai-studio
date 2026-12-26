@@ -164,6 +164,9 @@ type TykConnection struct {
 	// Studio creates on this connection (studio-<owner>-...). Studio only ever
 	// changes or deletes proxies carrying it, so two Studios, or two
 	// connections, sharing a cluster cannot remove each other's proxies.
+	// On a Dashboard connection it is in a tag of the limits-only policies
+	// Studio makes for the keys of Apps, to the same end; it is set with the
+	// first of them.
 	GatewayOwnerID string `gorm:"size:32" json:"gateway_owner_id"`
 }
 

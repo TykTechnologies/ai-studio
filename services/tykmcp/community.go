@@ -37,8 +37,8 @@ func (s *communityService) UpdateConnection(ctx context.Context, actor Actor, id
 	return nil, ErrEnterpriseFeature
 }
 
-func (s *communityService) DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) error {
-	return ErrEnterpriseFeature
+func (s *communityService) DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) ([]LeftoverPolicy, error) {
+	return nil, ErrEnterpriseFeature
 }
 
 func (s *communityService) ActivateConnection(ctx context.Context, actor Actor, id uint) (*models.TykConnectionResponse, error) {

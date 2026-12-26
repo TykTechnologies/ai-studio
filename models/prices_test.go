@@ -123,6 +123,8 @@ func TestCachePricesFor(t *testing.T) {
 		{"openai set prices are kept", OPENAI, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
 		{"openai only read set", OPENAI, 0, 0.0000002, cpit, 0.0000002},
 		{"google unset falls back to input price", GOOGLEAI, 0, 0, cpit, cpit},
+		{"vertex unset falls back to input price", VERTEX, 0, 0, cpit, cpit},
+		{"vertex set prices are kept", VERTEX, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
 		{"anthropic unset stays zero", ANTHROPIC, 0, 0, 0, 0},
 		{"anthropic set prices are kept", ANTHROPIC, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
 	}
@@ -172,6 +174,7 @@ func TestCacheWrite1hPriceFor(t *testing.T) {
 func TestPromptTokensExcludingCache(t *testing.T) {
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OPENAI), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(GOOGLEAI), 1600, 200, 400))
+	assert.Equal(t, 1000, PromptTokensExcludingCache(string(VERTEX), 1600, 200, 400))
 	assert.Equal(t, 1600, PromptTokensExcludingCache(string(ANTHROPIC), 1600, 200, 400))
 	assert.Equal(t, 1600, PromptTokensExcludingCache(string(BEDROCK), 1600, 200, 400))
 }
