@@ -574,12 +574,12 @@ later. A sync never prepares a server.
 - **A save that prepares servers can take longer:** AI Studio changes the
   proxies one after the other, which can take a second or more per server on a
   Tyk Gateway connection. After 20 seconds the save goes on without the servers
-  that are not done. Save the aggregator again to add them.
+  that are not prepared yet. Save the aggregator again to prepare and add them.
 - **If the change cannot be made now:** Tyk refuses it, the proxy was edited in
   Tyk since the last sync, the proxy or the policies cannot be read, or a sync
   is running. AI Studio shows the reason, and a save leaves the server out. No
-  sync tries again: save the aggregator again, or use **Prepare for
-  aggregators**. If the proxy was edited in Tyk, sync the connection first.
+  sync tries to prepare the server again: save the aggregator again, or use
+  **Prepare for aggregators**. If the proxy was edited in Tyk, sync the connection first.
   On a Tyk Gateway connection, AI Studio may already have stored the change when
   no node took it. The next sync then writes it to the nodes, and the server
   joins after that.
