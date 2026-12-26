@@ -354,6 +354,26 @@ describe("AgentIdentityDetail", () => {
       expect(await screen.findByText("*@acme.com")).toBeInTheDocument();
     });
 
+    it("shows what is wrong with the pattern at the field until it is changed", async () => {
+      mockFullAdmin = true;
+      const detail = 'invalid pattern: "bob@*": use an exact value or *@domain';
+      svc.updateAgent.mockRejectedValue({
+        response: { status: 400, data: { errors: [{ title: "Bad Request", detail, source: { pointer: "/data/attributes/assert_subject_pattern" } }] } },
+      });
+      renderDetail();
+      const dlg = await openEdit();
+      fireEvent.click(screen.getByTestId("agent-may-assert"));
+      const field = screen.getByLabelText("Users it may name");
+      fireEvent.change(field, { target: { value: "bob@*" } });
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(field).toBeInvalid());
+      expect(field).toHaveAccessibleDescription(detail);
+      expect(within(dlg).queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "bob" } });
+      expect(field).toBeValid();
+      expect(within(dlg).queryByText(detail)).not.toBeInTheDocument();
+    });
+
     it("does not offer it to anyone else, who sees the setting", async () => {
       svc.getAgentApp.mockResolvedValue(agent({ may_assert_subject: true }));
       renderDetail();
