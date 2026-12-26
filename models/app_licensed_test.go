@@ -11,8 +11,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// Only a project's revoked agent leaves the license count, and it cannot come
-// back.
+// Only a project's revoked agent member leaves the license count, and it cannot
+// come back. An agent the project merely owns counts until it is deleted.
 func TestLicensedApps_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		require.NoError(t, models.InitModels(db))
@@ -50,6 +50,11 @@ func TestLicensedApps_Postgres(t *testing.T) {
 			assert.ErrorIs(t, models.SetAgentStatus(db, agent.ID, status), models.ErrAgentRevoked)
 		}
 		assert.EqualValues(t, 3, count())
+
+		owned := add(&models.App{Kind: models.AppKindAgent, OwnerType: models.AppOwnerProject, ProjectID: &pid})
+		require.NoError(t, models.SetAgentStatus(db, owned.ID, models.AgentStatusRevoked))
+		assert.EqualValues(t, 4, count(), "an agent the project owns counts until it is deleted")
+		require.NoError(t, db.Delete(&models.App{}, owned.ID).Error)
 
 		require.NoError(t, db.Delete(&models.App{}, standalone.ID).Error)
 		assert.EqualValues(t, 2, count())
