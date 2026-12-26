@@ -169,7 +169,8 @@ func gatewayChangedMessages(before, c *call, sent []*block, key *contextledger.K
 
 // storedHash is a stored hash, not ok when it has another length than one.
 func storedHash(stored []byte) (h contextledger.Hash, ok bool) {
-	return h, copy(h[:], stored) == len(h) && len(stored) == len(h)
+	copy(h[:], stored)
+	return h, len(stored) == len(h)
 }
 
 // missCause tells why a call did not read what the one before had left in the
