@@ -57,7 +57,7 @@ func (a *TokenAuthenticator) AuthenticateCertificate(ctx context.Context, chain 
 	if err != nil {
 		return nil, workloadRefusal(err)
 	}
-	return a.authenticateWorkload(res)
+	return a.authenticateWorkload(ctx, res)
 }
 
 // AuthenticateCertificateAndToken authenticates a request with both an
@@ -87,7 +87,7 @@ func (a *TokenAuthenticator) AuthenticateCertificateAndToken(ctx context.Context
 			Err: fmt.Errorf("%s, not agent App %d of the client certificate", detail, agent)})
 	}
 	if res.SPIFFEID != "" {
-		token, err := a.authenticateWorkload(res)
+		token, err := a.authenticateWorkload(ctx, res)
 		if err != nil {
 			return nil, err
 		}
@@ -157,43 +157,63 @@ func (a *TokenAuthenticator) AuthenticateCertificateAndToken(ctx context.Context
 	return a.boundWithActor(ctx, &acting, res, appID, client.user, credential)
 }
 
-// authenticateWorkload resolves an SVID's agent App.
-func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*TokenAuthentication, error) {
-	// The validator says who the workload is. Anything but an attested SPIFFE
-	// actor is refused, not run as the agent at a lower assurance.
-	if id := res.Identity; id == nil || !id.CredentialType.SVID() || id.Subject != nil ||
-		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
-		return nil, refuseWorkload(tokenauth.ReasonMalformedToken, "the validator returned no attested identity for the SPIFFE ID")
-	}
-	if err := a.bindingsReady(); err != nil {
-		return nil, err
-	}
-	registry := InstalledAgents()
-	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
-	if (agent == nil || agent.Usable()) && registry.Unchecked() {
-		return nil, fmt.Errorf("the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
-	}
-	if agent == nil {
-		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
-	}
-	if !agent.Usable() {
-		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
-	}
-	live, err := a.bindings.liveSPIFFEBinding(res.SPIFFEID, uint32(agent.AppID))
-	if err != nil {
-		return nil, err
-	}
-	if !live {
-		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "the control plane does not list the SPIFFE ID as live for agent App "+strconv.FormatUint(uint64(agent.AppID), 10))
-	}
-	held, err := a.hasApp(uint32(agent.AppID))
+// authenticateWorkload resolves an SVID's agent App. One that this edge does
+// not hold yet (an agent approved since its last configuration push) is
+// fetched from the control plane, which only a verified SVID with a live
+// binding can cause (fetchAgentApp).
+func (a *TokenAuthenticator) authenticateWorkload(ctx context.Context, res *tokenauth.Result) (*TokenAuthentication, error) {
+	agent, held, err := a.workloadAgent(res)
 	if err != nil {
 		return nil, err
 	}
 	if !held {
-		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "the agent App "+strconv.FormatUint(uint64(agent.AppID), 10)+" is not on this gateway")
+		if err := a.fetchAgentApp(ctx, agent.AppID); err != nil {
+			return nil, err
+		}
+		// The control plane may have suspended the agent, or bound its SPIFFE
+		// ID to another one, meanwhile.
+		if agent, held, err = a.workloadAgent(res); err != nil {
+			return nil, err
+		}
+		if !held {
+			return nil, fmt.Errorf("the agent App %d is not on this gateway yet: %w", agent.AppID, coresvc.ErrCredentialCheckUnavailable)
+		}
 	}
 	return &TokenAuthentication{AppID: agent.AppID, Result: res}, nil
+}
+
+// workloadAgent is the usable agent an SVID's SPIFFE ID is bound to, live,
+// and whether this edge holds its App.
+func (a *TokenAuthenticator) workloadAgent(res *tokenauth.Result) (agent *agentregistry.Agent, held bool, err error) {
+	// The validator says who the workload is. Anything but an attested SPIFFE
+	// actor is refused, not run as the agent at a lower assurance.
+	if id := res.Identity; id == nil || !id.CredentialType.SVID() || id.Subject != nil ||
+		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
+		return nil, false, refuseWorkload(tokenauth.ReasonMalformedToken, "the validator returned no attested identity for the SPIFFE ID")
+	}
+	if err := a.bindingsReady(); err != nil {
+		return nil, false, err
+	}
+	registry := InstalledAgents()
+	agent = registry.Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
+	if (agent == nil || agent.Usable()) && registry.Unchecked() {
+		return nil, false, fmt.Errorf("the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+	}
+	if agent == nil {
+		return nil, false, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
+	}
+	if !agent.Usable() {
+		return nil, false, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
+	}
+	live, err := a.bindings.liveSPIFFEBinding(res.SPIFFEID, uint32(agent.AppID))
+	if err != nil {
+		return nil, false, err
+	}
+	if !live {
+		return nil, false, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "the control plane does not list the SPIFFE ID as live for agent App "+strconv.FormatUint(uint64(agent.AppID), 10))
+	}
+	held, err = a.hasApp(uint32(agent.AppID))
+	return agent, held, err
 }
 
 // workloadError is a refused SVID: answered with the contract's

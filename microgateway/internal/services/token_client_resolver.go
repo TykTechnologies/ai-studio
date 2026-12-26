@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
@@ -342,4 +343,83 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 		c.remember(key, tokenClientAnswer{status: resp.Status, until: now.Add(tokenClientRefusedTTL), err: err, bound: bound, tableVersion: tableVersion}, now)
 		return refuse(tokenauth.ReasonUnknownClient, err)
 	}
+}
+
+// fetchAgentApp gets an agent's App, which this edge does not hold, from the
+// control plane and stores it, with resolveClient's limits: one question per
+// App at a time, and an answer that brought no App is kept for a while. nil
+// means that the App is stored. The control plane's refusal is invalid_token,
+// as is the lack of a control plane; one that cannot answer is a retryable
+// 503. The caller has checked that the control plane lists the agent as live.
+func (a *TokenAuthenticator) fetchAgentApp(ctx context.Context, appID uint) error {
+	c := &a.clients
+	if c.resolver == nil {
+		return refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, fmt.Sprintf("the agent App %d is not on this gateway", appID))
+	}
+	// No issuer: the key of no client.
+	key := tokenbinding.Key{ClientID: fmt.Sprintf("agent App %d", appID)}
+	kept := func() error {
+		if ans, ok := c.answer(key, time.Now()); ok && ans.tableVersion == a.bindings.Version() {
+			return ans.err
+		}
+		return nil
+	}
+	if err := kept(); err != nil {
+		return err
+	}
+	_, _, timeout := provisionSettings()
+	ch := c.flights.DoChan(key.ClientID, func() (any, error) {
+		// A request just fetched it, or was just refused.
+		if held, err := a.hasApp(uint32(appID)); err != nil {
+			return nil, fmt.Errorf("the agent App %d could not be looked up: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
+		} else if held {
+			return nil, nil
+		}
+		if err := kept(); err != nil {
+			return nil, err
+		}
+		tableVersion := a.bindings.Version()
+		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		ttl, err := a.fetchAgentAppOnce(callCtx, uint32(appID))
+		if err != nil {
+			now := time.Now()
+			c.remember(key, tokenClientAnswer{status: pb.ProvisionTokenClientResponse_REFUSED, until: now.Add(ttl), tableVersion: tableVersion, err: err}, now)
+			log.Warn().Err(err).Uint("app_id", appID).Msg("Token auth: could not get an agent's App from the control plane")
+			return nil, err
+		}
+		log.Info().Uint("app_id", appID).Msg("Token auth: got an agent's App from the control plane")
+		return nil, nil
+	})
+	select {
+	case r := <-ch:
+		return r.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// fetchAgentAppOnce is fetchAgentApp's question; ttl is how long an error is
+// kept.
+func (a *TokenAuthenticator) fetchAgentAppOnce(ctx context.Context, appID uint32) (ttl time.Duration, err error) {
+	refused := func(why string) (time.Duration, error) {
+		return tokenClientRefusedTTL, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, fmt.Sprintf("the agent App %d is not on this gateway: %s", appID, why))
+	}
+	resp, err := a.clients.resolver.ProvisionTokenClient(ctx, &pb.ProvisionTokenClientRequest{AgentAppId: appID})
+	switch {
+	case status.Code(err) == codes.Unimplemented:
+		return refused("the control plane does not send Apps on demand")
+	case err != nil:
+		return tokenClientErrorTTL, fmt.Errorf("the agent App %d is not on this gateway, and the control plane could not be asked: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
+	case resp.Status != pb.ProvisionTokenClientResponse_READY:
+		return refused(resp.Reason)
+	case resp.App == nil || resp.App.Id != appID:
+		return tokenClientErrorTTL, fmt.Errorf("the agent App %d is not on this gateway, and the control plane answered with another App or none: %w", appID, coresvc.ErrCredentialCheckUnavailable)
+	}
+	if err := storePulledApp(a.db, resp.App); err != nil {
+		return tokenClientErrorTTL, fmt.Errorf("the agent App %d could not be stored: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
+	}
+	a.appStored(appID)
+	a.bindings.noteAgentApp(appID)
+	return 0, nil
 }
