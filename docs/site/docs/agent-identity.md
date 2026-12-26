@@ -322,7 +322,7 @@ AI Studio and its Microgateways send the same value for the same subject. One pe
 | The request comes with | The value is made from |
 |---|---|
 | The person's own key, their key in a project, or a token they got by signing in to AI Studio | Their AI Studio user. The value is the same for all of these. |
-| A token from your identity provider that names the person, also when an agent acts for them, or a token AI Studio issued for an ID-JAG | The issuer and the person's ID there. The value is the same for every such token of that issuer, but differs from the one above, also when the person is linked to an AI Studio user. |
+| A token from your identity provider that names the person, also when an agent acts for them | The issuer and the person's ID in the token. The value is the same for every token of that issuer with the same ID, but differs from the one above, also when the person is linked to an AI Studio user. With the Entra adapter, a token with an `act` claim has another ID (`sub`) than one without (`oid`). |
 | An agent that [names the user](#let-an-agent-name-the-user-it-acts-for) in `X-Tyk-User-Id` | The name the agent sent. The value differs from both others. |
 
 An agent that acts for nobody also has one value with its own key and another with a token from your identity provider.
