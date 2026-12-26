@@ -73,7 +73,7 @@
         "end_user": { "type": "string", "maxLength": 255 },
         "on_behalf_of": { "type": "string", "maxLength": 255 },
         "on_behalf_of_verification": {
-          "description": "How on_behalf_of was established, over the whole session: verified, or the value of the first call whose subject was not verified (declared, asserted, none). Absent when that is not known: a call does not say and none is known to be unverified, or the calls were not stored.",
+          "description": "How on_behalf_of was established, over all of the session's calls for that user: verified, or the value of the first such call that was not verified (declared, asserted, none). Absent when that is not known: a call does not say and none is known to be unverified, or the calls were not stored.",
           "type": "string", "maxLength": 16
         },
         "acting_agent": { "type": "string", "maxLength": 255 },
