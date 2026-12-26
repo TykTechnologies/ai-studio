@@ -256,6 +256,31 @@ func TestSendDeadline_HostWithoutWriteTimeout(t *testing.T) {
 	}
 }
 
+// On such a host the deadline of an LLM answer is gone once it is sent: another
+// route on the same connection can answer later than that.
+func TestLimitSending_LeavesNoDeadlineBehind(t *testing.T) {
+	t.Parallel()
+	const timeout = 200 * time.Millisecond
+	p := &Proxy{config: &Config{ServerWriteTimeout: timeout}}
+	srv := httptest.NewServer(p.limitSending(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tools/x" {
+			time.Sleep(2 * timeout)
+		}
+		_, _ = io.WriteString(w, r.RemoteAddr)
+	}), "/v1/"))
+	defer srv.Close()
+	var conns []string
+	for _, path := range []string{"/llm/x", "/tools/x"} {
+		resp, err := srv.Client().Get(srv.URL + path)
+		require.NoError(t, err, path)
+		conn, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err, path)
+		conns = append(conns, string(conn))
+	}
+	assert.Equal(t, conns[0], conns[1], "not the same connection")
+}
+
 // A host's writer that can't set deadlines still gets its answer.
 func TestSendDeadline_WriterWithoutDeadlines(t *testing.T) {
 	t.Parallel()
@@ -420,6 +445,11 @@ func TestBedrockNativeStream_EndsBeforeTheEstimate(t *testing.T) {
 	h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, vendorBreaksOff) })
 
 	loadEstimateEncoding()
+	select {
+	case <-estimateEncoding.done:
+	case <-time.After(time.Minute):
+		t.Skip("the tokenizer is still loading, and would write what this test changes")
+	}
 	loaded, wait, waited := estimateEncoding.done, estimateEncodingWait, estimateEncoding.waited.Load()
 	held := make(chan struct{})
 	estimateEncoding.done, estimateEncodingWait = held, time.Minute

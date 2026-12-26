@@ -40,7 +40,9 @@ func (p *Proxy) limitSending(next http.Handler, unifiedPrefix string) http.Handl
 		s := &sendLimiter{ResponseWriter: w, rc: rc, limit: limit, left: limit}
 		next.ServeHTTP(s, r)
 		if !s.taken {
-			// The server sends what it still buffers once the handler is done.
+			// The server sends what it still buffers once the handler is done,
+			// and then clears the deadline: the connection's next request,
+			// on any route, does not inherit it.
 			_ = rc.SetWriteDeadline(time.Now().Add(s.left))
 		}
 	})
