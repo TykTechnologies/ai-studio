@@ -37,7 +37,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Subject claim | The claim holding the person's stable ID. Default `sub`. With the Entra adapter, a token without an `act` claim uses `oid` instead. |
 | Permissions claim | Used to match template mappings during auto-provisioning. Default `permissions`. A JSON array or a space-separated string. |
 | Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
-| Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. |
+| Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. See [Who a token names](#who-a-token-names). |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
 | Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
 | Additional claims | Claims that must be present with exactly this value. |
@@ -69,7 +69,7 @@ Register an application for your API, with **app roles** for the permissions you
 
 Bind the client with **Tenant ID** = the directory (tenant) ID and **Client ID** = the client application's Application (client) ID. The client gets a token from `https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token` with `grant_type=client_credentials` and `scope=<API Application ID URI>/.default`.
 
-Use the Entra adapter even if you only have service clients. Entra puts the service principal's ID, not the client ID, in `sub`, so the generic adapter would take it for a person.
+Use the Entra adapter for people and for service clients. It identifies people by `oid`, which is the same for every application, and it recognizes Entra's agent identities. The generic adapter also recognizes an app-only token of a service client in subject mode **Automatic**.
 
 **For Entra agents: add the optional claims.** This step is required for every Entra agent. Entra puts the [claims that identify an agent](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims) into an access token only when the API application asks for them. Open the API application's registration, choose **Manifest**, and add these four entries to `optionalClaims.accessToken`:
 
@@ -129,7 +129,7 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 | Tenant claim | `iss` |
 | Client ID claim | `client_id` (RFC 9068 profile) or `azp` (Auth0 profile) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Never a person** for Machine to Machine clients. With the RFC 9068 profile their `sub` differs from the client ID, so **Automatic** takes it for a person. |
+| Subject mode | **Automatic** (the default). It recognizes the tokens of Machine to Machine applications, in both profiles. |
 | Permissions claim | `scope` (the granted scopes), or `permissions` when the API has **Enable RBAC** and **Add Permissions in the Access Token** turned on |
 
 Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
@@ -146,10 +146,10 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Tenant claim | `iss` |
 | Client ID claim | `azp` (the default) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Automatic** (the default), or **Never a person** if the realm issues tokens to service clients only. See below for service clients bound to an agent. |
+| Subject mode | **Automatic** (the default). It recognizes the tokens of service accounts; see below. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-**Service clients bound to an [agent](./agent-identity.md#agents).** The `sub` of a client credentials token is the ID of a service account user, not the client ID, so **Automatic** takes the client for a person and its tokens get 403 `subject_not_provisioned`. **Never a person** avoids that, but it also refuses people's own tokens from this issuer. If the realm has both people and agents, keep **Automatic** and give the agent's client a **Hardcoded claim** mapper in Keycloak that sets `sub` to its client ID. Service clients bound to any other App work in every mode.
+**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`. They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's.
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
@@ -163,7 +163,7 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 
 | Subject mode | The token names |
 |---|---|
-| Automatic | A person when the subject differs from the client ID. Otherwise the client itself. |
+| Automatic | The client itself, when the subject is the client ID or the token is a service token of Keycloak, Auth0 or Entra. Otherwise a person. |
 | Always a person | A person. |
 | Never a person | The client itself. |
 
@@ -177,7 +177,7 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 | Delegated (`scp`) through an ordinary client | The user |
 | Anything else | The client. It never becomes a person. |
 
-> **Issuers that issue service tokens only: choose Never a person.** Some providers give service clients a `sub` that differs from the client ID, and **Automatic** then takes it for a person. If such a client is bound to an [agent](./agent-identity.md#agents), its tokens are refused with 403 `subject_not_provisioned`. Look for warnings with `code=subject_not_provisioned` in the gateway log.
+> **Service clients of another provider.** Look at a token of such a client. If its `sub` is not the client ID, **Automatic** takes it for a person: a client bound to an [agent](./agent-identity.md#agents) is then refused with 403 `subject_not_provisioned`. Choose **Never a person** if the issuer gives tokens to service clients only. If it also signs people in, have the provider put the client ID in `sub` of the service client's tokens.
 
 ## Tokens that name a person
 
@@ -345,7 +345,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 | HTTP | Code | What to do |
 |---|---|---|
-| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
+| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, see [Who a token names](#who-a-token-names). |
 | 403 | `subject_not_entitled` | The user may not reach this resource, with their own token or through an agent acting for them. If they should, add it to a catalog of one of the user's teams. Plugin endpoints always refuse [tokens that act as or for a user](./plugins-custom-endpoints.md#agents-personal-keys-and-identity-provider-tokens). |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
 | 403 | `on_behalf_of_not_permitted` | Leave out `X-Tyk-User-Id`, or have an administrator [allow the agent to name its users](./agent-identity.md#let-an-agent-name-the-user-it-acts-for). |

@@ -75,7 +75,7 @@ Schema version 54 added the tables (additive).
 An issuer's adapter turns the claims of a validated token into the identity context. `may_act` is never read.
 
 - **`act` present, either adapter:** delegated. The subject is `(iss, sub)`, the actor `(act.iss or iss, act.sub)`, both verified; nested `act` entries are prior actors, most recent first. An `act` without `sub`, or one that is not an object, refuses the token (`invalid_token`).
-- **`generic`, no `act`:** the subject mode decides whether `sub` is a person. `auto`: when it differs from the client ID claim, `client_id` and `azp`. With a person there is no actor; without one the actor is the client.
+- **`generic`, no `act`:** the subject mode decides whether `sub` is a person. `auto`: when it differs from the client ID claim, `client_id` and `azp`, and the token is not a service token of Keycloak, Auth0 or Entra (`serviceToken`). That needs every claim the provider signs into such a token, read from the raw claims whatever the issuer maps; a missing or contradicting one means a person. The vectors are in `pkg/authidentity/identityvectors/vectors/service-tokens.json`. With a person there is no actor; without one the actor is the client.
 - **`entra`, no `act`:** the first match applies.
   1. `xms_sub_fct` has 13 (an agent user): no subject; the actor is `azp`, with the agent user's `oid` for logging.
   2. `scp`, and `xms_act_fct` has 11: the subject is `oid`, the actor `azp`.
