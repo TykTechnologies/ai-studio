@@ -161,7 +161,10 @@ func (d streamDialect) argsSize(ev streamEvent) (n int) {
 
 // tooLargeToScreen reports that the response filters can't be given all of the
 // answer: its text, one event of it or the events held back are over limit.
-func tooLargeToScreen(limit int, text *streamText, framer *eventFramer) bool {
+func tooLargeToScreen(limit int, text *streamText, hold *toolCallHold, framer *eventFramer) bool {
+	if hold != nil && len(hold.queue) > limit {
+		return true
+	}
 	return text.Len() > limit || len(text.held) > limit || len(framer.buf) > limit
 }
 

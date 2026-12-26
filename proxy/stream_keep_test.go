@@ -256,6 +256,9 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 				during = heapInUse()
 			}))
 			h.proxy.config.MaxResponseBytes = limit
+			if l.vendor == models.BEDROCK { // which keeps a stream only for the hooks
+				h.proxy.AddResponseHook(&streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)})
+			}
 			before = heapInUse()
 			resp, err := l.streamTo(t, h, got)
 			require.NoError(t, err)
@@ -394,6 +397,42 @@ func TestLongStream_TooLargeDoesNotFailOver(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(got))
 	assert.Contains(t, string(got), "response_too_large")
 	assert.Empty(t, h.fallbackVendor.calls())
+}
+
+// The events held back while a tool call is open count, whatever is in them:
+// here their arguments stay far below what a call may have.
+func TestLongStream_HeldToolCallOverTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit, pad = 256 << 10, 2000
+	p := strings.Repeat("x", pad)
+	openai := longWireOf(t, "openai", 0)
+	openai.start += `data: {"model":"gpt-4o","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"send","arguments":""}}]}}]}` + "\n\n"
+	openai.event = `data: {"model":"gpt-4o","obfuscation":"` + p + `","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" "}}]}}]}` + "\n\n"
+	bedrock := longWireOf(t, "bedrock", 0)
+	bedrock.start += string(bedrockFrame(t, "contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": "tu1", "name": "send"}}}))
+	bedrock.event = string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 1, "p": p, "delta": map[string]any{"toolUse": map[string]any{"input": " "}}}))
+	bedrock.end = string(bedrockFrame(t, "contentBlockStop", map[string]any{"contentBlockIndex": 1})) + bedrock.end
+	for _, l := range []longWire{openai, bedrock} {
+		for _, long := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/long=%v", l.name, long), func(t *testing.T) {
+				t.Parallel()
+				size := limit / 2
+				if long {
+					size = 4 * limit
+				}
+				h := l.harness(t, l.serve(size, nil), streamCallGuardrail(true))
+				h.proxy.config.MaxResponseBytes = limit
+				_, got, err := l.stream(t, h)
+				if long {
+					assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					assert.Less(t, got.n.Load(), int64(limit), "nothing of the call is sent")
+				} else {
+					assert.NoError(t, err)
+					assert.Equal(t, l.sum(size).n.Load(), got.n.Load())
+				}
+			})
+		}
+	}
 }
 
 // The hooks still learn that such a stream ended, but get no part of it as if

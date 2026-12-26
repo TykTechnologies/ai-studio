@@ -2704,7 +2704,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					textBuffer.pass(hold)
 					release = append(release, held...)
 				}
-				if tooLargeToScreen(limit, textBuffer, framer) || kept.tooLargeToCollect() {
+				if tooLargeToScreen(limit, textBuffer, hold, framer) || kept.tooLargeToCollect() {
 					// What the filters can't be given is not sent either.
 					end, isErr, upstreamBroke = streamTooLarge, true, true
 					break

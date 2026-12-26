@@ -331,7 +331,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				textBuffer.pass(hold)
 				release = append(release, held...)
 			}
-			if tooLargeToScreen(limit, textBuffer, framer) || textBuffer.Len()+args > limit {
+			if tooLargeToScreen(limit, textBuffer, hold, framer) || textBuffer.Len()+args > limit {
 				// The text is kept for every stream here, not only for the
 				// filters. As in handleStreamingLLMRequest.
 				end, isErr, upstreamBroke = streamTooLarge, true, true
