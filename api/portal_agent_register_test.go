@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -36,6 +37,8 @@ type pendingAgentsSpy struct {
 	updated    []string
 	// badContexts: calls whose context has no deadline or was cancelled.
 	badContexts []string
+	// addedFor and rejectedFor: the acting user of each call's context.
+	addedFor, rejectedFor []uint
 }
 
 var (
@@ -55,6 +58,7 @@ func (s *pendingAgentsSpy) noteContext(ctx context.Context) {
 
 func (s *pendingAgentsSpy) AddPendingAgentMember(ctx context.Context, actor *models.User, projectID uint, in projects.AgentMemberInput) (*projects.AgentMember, error) {
 	s.added = append(s.added, actor.ID)
+	s.addedFor = append(s.addedFor, audit.ActingUserFrom(ctx))
 	s.noteContext(ctx)
 	db := s.f.a.service.DB
 	pid := projectID
@@ -116,6 +120,7 @@ func (s *pendingAgentsSpy) ApprovePendingAgentMember(ctx context.Context, appID 
 func (s *pendingAgentsSpy) RejectPendingAgentMember(ctx context.Context, appID uint) error {
 	s.noteContext(ctx)
 	s.rejected = append(s.rejected, appID)
+	s.rejectedFor = append(s.rejectedFor, audit.ActingUserFrom(ctx))
 	db := s.f.a.service.DB
 	return errors.Join(
 		db.Model(&models.ProjectMember{}).Where("app_id = ?", appID).Update("status", models.ProjectMemberRemoved).Error,
@@ -711,6 +716,10 @@ func TestRegisterMyAgent_MemberDescription(t *testing.T) {
 	require.ErrorContains(t, err, "disk full")
 	assert.Len(t, spy.rejected, 2, "withdrawn although the request was cancelled")
 	assert.Empty(t, spy.badContexts)
+
+	// The audit names the user for the registration, not for a withdrawal.
+	assert.Equal(t, []uint{f.alice.ID, f.alice.ID, f.alice.ID}, spy.addedFor)
+	assert.Equal(t, []uint{0, 0}, spy.rejectedFor)
 }
 
 // The owner, or the agent's project's Lead, suspends and resumes it;
