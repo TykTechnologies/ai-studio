@@ -734,8 +734,15 @@ func (a *API) HandleListAgents(c *gin.Context) {
 		}
 	}
 
+	var data interface{} = accessibleAgents
+	if onAdminAPI(c) {
+		if data, err = a.agentResponses(c, accessibleAgents); err != nil {
+			agentResourcesFailed(c, err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data": accessibleAgents,
+		"data": data,
 		"meta": gin.H{
 			"page":  page,
 			"limit": limit,
@@ -818,8 +825,7 @@ func (a *API) HandleGetAgent(c *gin.Context) {
 		return
 	}
 
-	a.redactAgent(c, &agentConfig)
-	c.JSON(http.StatusOK, gin.H{"data": agentConfig})
+	a.writeAgent(c, http.StatusOK, &agentConfig)
 }
 
 // HandleCreateAgent handles POST /api/agents - creates new agent config
@@ -973,8 +979,7 @@ func (a *API) HandleCreateAgent(c *gin.Context) {
 	// Reload with relationships
 	a.service.DB.Preload("Plugin").Preload("App").Preload("Groups").First(&agentConfig, agentConfig.ID)
 
-	a.redactAgent(c, agentConfig)
-	c.JSON(http.StatusCreated, gin.H{"data": agentConfig})
+	a.writeAgent(c, http.StatusCreated, agentConfig)
 }
 
 // HandleUpdateAgent handles PUT /api/agents/:id - updates agent config
@@ -1110,8 +1115,7 @@ func (a *API) HandleUpdateAgent(c *gin.Context) {
 	agentConfig = models.AgentConfig{}
 	a.service.DB.Preload("Plugin").Preload("App").Preload("Groups").First(&agentConfig, uint(agentID))
 
-	a.redactAgent(c, &agentConfig)
-	c.JSON(http.StatusOK, gin.H{"data": agentConfig})
+	a.writeAgent(c, http.StatusOK, &agentConfig)
 }
 
 // HandleDeleteAgent handles DELETE /api/agents/:id - deletes agent config
