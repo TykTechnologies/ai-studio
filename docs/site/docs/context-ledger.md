@@ -227,7 +227,7 @@ We ran a load test with 6,000 generated sessions on two Microgateways with 4 cor
 | CPU per call | 18.9 → 22.6 ms | 3.3 → 4.5 ms |
 | Calls left out | none | none |
 
-The times include a test provider that answers at once.
+The times include a test provider that answers at once. The CPUs were kept out of deep idle. With the default setting, one comparison with large requests gave about the same increase, and a median about 1 ms higher with and without the ledger.
 
 This test did not cover Microgateways whose cores are nearly full, higher rates than these (such as 200 calls/s each with large requests), or masking switched on.
 
