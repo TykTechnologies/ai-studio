@@ -6,7 +6,6 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
-import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
@@ -121,15 +120,13 @@ export const SessionHeader = ({ onNotify }) => {
       </Stack>
       <Stack direction="row" spacing={4} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
         <Fact label="App">{sessionAppLabel(s)}</Fact>
+        {(s.user_name || s.user_id) && <Fact label="App owner">{s.user_name || `User ${s.user_id}`}</Fact>}
         <Fact label="User">
           <SessionUser session={s} masked={!viewer.can_read_content} />
         </Fact>
-        {s.on_behalf_of && (
-          <Fact label="On behalf of">
-            <span data-testid="session-on-behalf-of">
-              {s.on_behalf_of}
-              {!viewer.can_read_content && " (pseudonym)"} <Unverified verification={s.on_behalf_of_verification} sayMissing />
-            </span>
+        {s.on_behalf_of && s.end_user && s.end_user !== s.on_behalf_of && (
+          <Fact label="End user">
+            <SessionUser session={{ end_user: s.end_user }} masked={!viewer.can_read_content} />
           </Fact>
         )}
         {s.acting_agent && (

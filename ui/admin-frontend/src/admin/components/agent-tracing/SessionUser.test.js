@@ -6,10 +6,16 @@ import SessionUser from "./SessionUser";
 const PSEUDONYM = "0123456789abcdef0123456789abcdef";
 
 describe("SessionUser", () => {
-  it("prefers the Studio user's name", () => {
-    render(<SessionUser session={{ user_name: "Ada", end_user: PSEUDONYM, user_id: 3 }} masked />);
-    expect(screen.getByText("Ada")).toBeInTheDocument();
-    expect(screen.queryByTestId("end-user-pseudonym")).not.toBeInTheDocument();
+  it("never shows the App owner", () => {
+    const owner = { user_name: "Ada", user_id: 3 };
+    const { container, rerender } = render(<SessionUser session={owner} masked={false} />);
+    expect(container).toHaveTextContent(/^—$/);
+    rerender(<SessionUser session={{ ...owner, on_behalf_of: "jane", on_behalf_of_verification: "verified" }} masked={false} />);
+    expect(container).toHaveTextContent(/^jane ?$/);
+    rerender(<SessionUser session={{ ...owner, end_user: "alice" }} masked={false} />);
+    expect(container).toHaveTextContent(/^alice ?$/);
+    rerender(<SessionUser session={{}} masked />);
+    expect(container).toHaveTextContent(/^—$/);
   });
 
   it("shows the end user as sent when the viewer can read content", () => {
@@ -23,13 +29,14 @@ describe("SessionUser", () => {
     expect(screen.getByLabelText(/your role sees end users as stable pseudonyms/)).toBeInTheDocument();
   });
 
-  it("falls back to the on-behalf-of subject, masked like the end user", () => {
+  it("shows the on-behalf-of subject before the end user, masked like the end user", () => {
     const { rerender } = render(<SessionUser session={{ on_behalf_of: "jane@example.com", user_id: 3 }} masked={false} />);
     expect(screen.getByText("jane@example.com")).toBeInTheDocument();
     rerender(<SessionUser session={{ on_behalf_of: PSEUDONYM }} masked />);
     expect(screen.getByTestId("end-user-pseudonym")).toHaveTextContent(`${PSEUDONYM} (pseudonym)`);
     rerender(<SessionUser session={{ end_user: "alice@example.com", on_behalf_of: "jane@example.com" }} masked={false} />);
-    expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+    expect(screen.getByText("jane@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
   });
 
   it("marks an unverified on-behalf-of subject, not the end user the client declared", () => {
@@ -41,7 +48,7 @@ describe("SessionUser", () => {
     expect(container).toHaveTextContent(`${PSEUDONYM} (pseudonym) (asserted by the agent)`);
     rerender(<SessionUser session={{ on_behalf_of: "jane", on_behalf_of_verification: "verified" }} masked={false} />);
     expect(container).toHaveTextContent(/^jane ?$/);
-    rerender(<SessionUser session={{ end_user: "alice", on_behalf_of: "jane", on_behalf_of_verification: "declared" }} masked={false} />);
+    rerender(<SessionUser session={{ end_user: "alice" }} masked={false} />);
     expect(container).toHaveTextContent(/^alice ?$/);
   });
 
@@ -60,12 +67,5 @@ describe("SessionUser", () => {
     expect(container).toHaveTextContent(text(`alice ${mark}`));
     rerender(<SessionUser session={{ end_user: PSEUDONYM, on_behalf_of: PSEUDONYM, on_behalf_of_verification: verification }} masked />);
     expect(container).toHaveTextContent(text(`${PSEUDONYM} (pseudonym) ${mark}`));
-  });
-
-  it("falls back to the Studio user id, then a dash", () => {
-    const { rerender } = render(<SessionUser session={{ user_id: 3 }} masked />);
-    expect(screen.getByText("User 3")).toBeInTheDocument();
-    rerender(<SessionUser session={{}} masked />);
-    expect(screen.getByText("—")).toBeInTheDocument();
   });
 });

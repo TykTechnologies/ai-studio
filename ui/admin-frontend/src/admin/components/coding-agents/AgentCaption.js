@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Tooltip, Typography } from "@mui/material";
+import CaptionLine from "../common/CaptionLine";
 import Unverified from "../common/Unverified";
 import { SOURCE_LABELS, VERSION_FLAG_LABELS } from "./format";
 
@@ -33,11 +34,7 @@ const AgentCaption = ({ attributes }) => {
           {VERSION_FLAG_LABELS[flag] || flag}
         </Typography>
       )}
-      {session && (
-        <Typography variant="caption" color="text.secondary" component="div">
-          Session: {session}
-        </Typography>
-      )}
+      {session && <CaptionLine label="Session" value={session} />}
       {policy && (
         <Tooltip title={checksum ? `Policy checksum: ${checksum}` : ""} describeChild>
           <Typography
