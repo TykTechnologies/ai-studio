@@ -163,6 +163,17 @@ describe("AgentSessions", () => {
     expect(screen.queryByTestId("end-user-pseudonym")).not.toBeInTheDocument();
   });
 
+  it("shows the acting agent when no agent is named, and never the App owner as the user", async () => {
+    agentTracingService.listSessions.mockResolvedValue({
+      data: [session({ agent_names: [], models: ["gpt-4.1"], acting_agent: "agent-42" })],
+      next_cursor: null,
+    });
+    renderPage();
+    expect(await screen.findByText("agent-42")).toBeInTheDocument();
+    expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("App owner")).toBeInTheDocument();
+  });
+
   it("marks an on-behalf-of user who was not verified", async () => {
     const jane = { user_name: "", user_id: null, end_user: "", on_behalf_of: "jane" };
     agentTracingService.listSessions.mockResolvedValue({
