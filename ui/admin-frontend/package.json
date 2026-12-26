@@ -43,7 +43,7 @@
     "react-window": "^1.8.10",
     "remark": "^15.0.1",
     "remark-gfm": "^4.0.0",
-    "remark-react": "^9.0.1",
+    "remark-react": "^10.0.0",
     "unist-util-visit": "^5.2.0",
     "use-debounce": "^10.1.1",
     "web-vitals": "^6.2.3"
