@@ -295,6 +295,16 @@ func TestConvertFinishReason(t *testing.T) {
 		{"tool_calls", "tool_calls"},
 		{"content_filter", "content_filter"},
 		{"unknown", "stop"}, // Default
+		{"end_turn", "stop"},
+		{"stop_sequence", "stop"},
+		{"max_tokens", "length"},
+		{"model_context_window_exceeded", "length"},
+		{"tool_use", "tool_calls"},
+		{"FinishReasonStop", "stop"},
+		{"FinishReasonMaxTokens", "length"},
+		{"FinishReasonSafety", "content_filter"},
+		{"FinishReasonOther", "stop"}, // not known, logged
+		{"", "stop"},
 	}
 
 	for _, tt := range tests {

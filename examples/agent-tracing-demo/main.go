@@ -460,7 +460,7 @@ func clip(s string) string {
 // serveMock is a scripted OpenAI-shaped vendor (and, under /tool/, a Studio
 // tool upstream with weather and advice operations): the first step of a turn
 // asks for every offered tool (first MCP tool with {} and read_file),
-// a step carrying tool results answers (streamed when asked), Responses
+// a step carrying tool results answers (both streamed when asked), Responses
 // requests get ids that chain, and anything else gets "done".
 func serveMock(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -512,6 +512,16 @@ func serveMock(w http.ResponseWriter, r *http.Request) {
 				continue // two MCP tools are enough
 			}
 			calls = append(calls, fmt.Sprintf(`{"id":"call_%d","type":"function","function":{"name":%q,"arguments":"%s"}}`, i, t.Function.Name, args))
+		}
+		if req.Stream { // /ai/ always asks for a stream
+			for i, call := range calls { // a streamed call says which one it is
+				calls[i] = fmt.Sprintf(`{"index":%d,%s`, i, call[1:])
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[%s]}}]}`+"\n\n", strings.Join(calls, ","))
+			fmt.Fprintf(w, `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],%s}`+"\n\n", usage)
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
 		}
 		fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","created":1,"model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[%s]},"finish_reason":"tool_calls"}],%s}`,
 			strings.Join(calls, ","), usage)

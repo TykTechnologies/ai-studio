@@ -762,13 +762,9 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 
 	var content strings.Builder
 	var toolCalls []map[string]interface{}
-	stopReason := ""
 
 	for _, c := range group {
 		content.WriteString(c.Content)
-		if stopReason == "" {
-			stopReason = c.StopReason
-		}
 		for _, toolCall := range c.ToolCalls {
 			if toolCall.FunctionCall == nil {
 				continue
@@ -805,7 +801,7 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 
 	choice.Message.Content = content.String()
 	choice.Message.ToolCalls = toolCalls
-	choice.FinishReason = convertFinishReason(stopReason)
+	choice.FinishReason = convertFinishReason(groupStopReason(group))
 	// A turn that produced tool calls must say so, whatever the block-level
 	// stop reason was: clients branch on finish_reason to decide whether to run
 	// a tool and send the result back.
@@ -815,19 +811,28 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 	return choice
 }
 
-// Helper to convert finish reasons
+// convertFinishReason maps a vendor's stop reason, as its driver gives it, to
+// OpenAI's. An empty one is an answer whose vendor may send none: a missing
+// reason is refused before this, and one that is not known, which reads as a
+// stop, is logged there (wholeAnswer).
 func convertFinishReason(reason string) string {
+	converted, _ := knownFinishReason(reason)
+	return converted
+}
+
+// knownFinishReason is convertFinishReason, and whether reason is a known one.
+func knownFinishReason(reason string) (converted string, known bool) {
 	// Map langchaingo/vendor stop reasons to OpenAI format
 	switch reason {
-	case "stop", "end_turn":
-		return "stop"
-	case "length", "max_tokens":
-		return "length"
+	case "stop", "end_turn", "stop_sequence", "FinishReasonStop", "":
+		return "stop", true
+	case "length", "max_tokens", "model_context_window_exceeded", "FinishReasonMaxTokens":
+		return "length", true
 	case "tool_calls", "tool_use":
-		return "tool_calls"
-	case "content_filter", "content_filtered":
-		return "content_filter"
+		return "tool_calls", true
+	case "content_filter", "content_filtered", "FinishReasonSafety":
+		return "content_filter", true
 	default:
-		return "stop"
+		return "stop", false
 	}
 }

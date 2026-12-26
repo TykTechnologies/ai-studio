@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -125,12 +124,14 @@ func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Reques
 
 // bedrockStreamAttempt runs one streaming Bedrock rung for the
 // /ai/v1/chat/completions endpoint with stream=true. It reports whether the
-// stream was opened: once it is, the response is committed to this rung and
-// the pump writes everything including [DONE]. A failure to open (the inner
-// hop's refusal included) is returned with nothing written, so the loop can
-// move on to the next rung. whole is the relay of a stream that came to its
-// end, nil when it broke or was blocked. answer is the reply as the pump
-// assembled it, for the agent tracing capture (nil with tracing off).
+// response is committed to this rung: once a frame is out, the pump writes
+// everything including [DONE]. A failure before that (the inner hop's refusal,
+// or a stream that broke with nothing relayed) is returned with nothing
+// written, so the loop can move on to the next rung; one after it has been
+// written to the client and is returned for the caller's records. whole is the
+// relay of a stream that came to its end, nil when it broke or was blocked.
+// answer is the reply as the pump assembled it, for the agent tracing capture
+// (nil with tracing off).
 func (p *Proxy) bedrockStreamAttempt(
 	w http.ResponseWriter,
 	flusher http.Flusher,
@@ -139,7 +140,7 @@ func (p *Proxy) bedrockStreamAttempt(
 	req *ChatCompletionRequest,
 	completionID string,
 	created int64,
-) (opened bool, whole *loopbackRelay, answer []byte, failure attemptFailure) {
+) (committed bool, whole *loopbackRelay, answer []byte, failure attemptFailure) {
 	converseInput, fail := translateConverse(r, a, req)
 	if fail.err != nil {
 		return false, nil, nil, fail
@@ -169,9 +170,10 @@ func (p *Proxy) bedrockStreamAttempt(
 	}
 	defer stream.Close()
 
-	// The inner hop's plugin headers go out with the first frame.
-	relay.applyTo(w.Header())
-	ended, answer := p.bedrockPumpStream(w, flusher, r, relay, stream, a.model, completionID, created)
+	committed, ended, answer, err := p.bedrockPumpStream(w, flusher, r, relay, stream, a.model, completionID, created)
+	if err != nil {
+		return committed, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), r.Context()).withLoopback(relay)
+	}
 	if ended {
 		whole = relay
 	}
@@ -181,8 +183,10 @@ func (p *Proxy) bedrockStreamAttempt(
 // bedrockPumpStream re-encodes a Converse event stream as OpenAI SSE frames.
 // servedModel is echoed on every chunk. The inner hop screened the stream; a
 // block it ended the stream with (its trailer, read through relay) ends this
-// one as on every other vendor's bridge. ended is false for that and for a
-// stream that broke. answer is the reply it relayed in the non-streamed shape
+// one as on every other vendor's bridge, and ended is then false. A stream
+// that broke, or stopped without messageStop, gives an error: the client has
+// been told when something was written (committed), and nothing has been
+// written otherwise. answer is the reply it relayed in the non-streamed shape
 // while agent tracing is on, else nil.
 func (p *Proxy) bedrockPumpStream(
 	w http.ResponseWriter,
@@ -193,8 +197,7 @@ func (p *Proxy) bedrockPumpStream(
 	servedModel string,
 	completionID string,
 	created int64,
-) (ended bool, answer []byte) {
-	isFirstChunk := true
+) (committed, ended bool, answer []byte, err error) {
 	var textBuffer strings.Builder
 	var finishReason string
 	var usage *CompletionUsage
@@ -209,10 +212,13 @@ func (p *Proxy) bedrockPumpStream(
 	// The tool calls as relayed, for the tracing capture.
 	var toolCalls []map[string]interface{}
 
-	sendChunk := func(delta ChatCompletionDelta) {
-		if isFirstChunk {
+	send := func(delta ChatCompletionDelta, finishReason *string, usage *CompletionUsage) {
+		if !committed {
+			// The first frame carries the role, and the inner hop's plugin
+			// headers go out with it.
 			delta.Role = "assistant"
-			isFirstChunk = false
+			relay.applyTo(w.Header())
+			committed = true
 		}
 		sendSSEChunk(w, flusher, ChatCompletionChunk{
 			ID:      completionID,
@@ -220,11 +226,14 @@ func (p *Proxy) bedrockPumpStream(
 			Created: created,
 			Model:   servedModel,
 			Choices: []ChatCompletionChunkChoice{{
-				Index: 0,
-				Delta: delta,
+				Index:        0,
+				Delta:        delta,
+				FinishReason: finishReason,
 			}},
+			Usage: usage,
 		})
 	}
+	sendChunk := func(delta ChatCompletionDelta) { send(delta, nil, nil) }
 	addArgs := func(index int, fragment string) {
 		if index >= len(toolCalls) {
 			return
@@ -239,12 +248,6 @@ func (p *Proxy) bedrockPumpStream(
 	// never per event (an event checked that way was dropped).
 	for event := range stream.Events() {
 		switch v := event.(type) {
-		case *types.ConverseStreamOutputMemberMessageStart:
-			// Send first chunk with role
-			if isFirstChunk {
-				sendChunk(ChatCompletionDelta{})
-			}
-
 		case *types.ConverseStreamOutputMemberContentBlockStart:
 			// The opening fragment of a tool call: it is the only place Bedrock
 			// sends the id and the function name. Dropping this event is why
@@ -312,43 +315,19 @@ func (p *Proxy) bedrockPumpStream(
 			}
 
 		case *types.ConverseStreamOutputMemberMessageStop:
+			// Sent once the stream has ended: a client that has a finish
+			// reason takes the answer for complete.
 			finishReason = bedrockVendor.ConvertConverseStopReason(v.Value.StopReason)
-			chunkResp := ChatCompletionChunk{
-				ID:      completionID,
-				Object:  "chat.completion.chunk",
-				Created: created,
-				Model:   servedModel,
-				Choices: []ChatCompletionChunkChoice{{
-					Index:        0,
-					Delta:        ChatCompletionDelta{},
-					FinishReason: &finishReason,
-				}},
-			}
-			sendSSEChunk(w, flusher, chunkResp)
 
 		case *types.ConverseStreamOutputMemberMetadata:
 			if v.Value.Usage != nil {
 				inputTokens := int(aws.ToInt32(v.Value.Usage.InputTokens))
 				outputTokens := int(aws.ToInt32(v.Value.Usage.OutputTokens))
-
-				// Send final chunk with usage
 				usage = &CompletionUsage{
 					PromptTokens:     inputTokens,
 					CompletionTokens: outputTokens,
 					TotalTokens:      inputTokens + outputTokens,
 				}
-				chunkResp := ChatCompletionChunk{
-					ID:      completionID,
-					Object:  "chat.completion.chunk",
-					Created: created,
-					Model:   servedModel,
-					Choices: []ChatCompletionChunkChoice{{
-						Index: 0,
-						Delta: ChatCompletionDelta{},
-					}},
-					Usage: usage,
-				}
-				sendSSEChunk(w, flusher, chunkResp)
 			}
 		}
 	}
@@ -358,39 +337,43 @@ func (p *Proxy) bedrockPumpStream(
 	_ = stream.Close()
 	if msg := relay.streamBlocked(); msg != "" {
 		framesSent := 0
-		if !isFirstChunk {
+		if committed {
 			framesSent = 1
 		}
 		p.failStreamBlocked(w, flusher, framesSent, msg)
-		return false, nil
+		return committed, false, nil, nil
 	}
-	if streamErr == nil && relay.streamBroke() {
-		streamErr = io.ErrUnexpectedEOF
-	}
-	if streamErr != nil {
+	// The SDK reports no error for a loopback stream that broke off, nor for
+	// one that closed cleanly before messageStop.
+	if streamErr != nil || relay.streamBroke() || finishReason == "" {
+		streamErr = llms.StreamCutOffError(r.Context(), streamErr)
+		log.Error().Ctx(reqLogCtx(r)).Err(streamErr).Msg("Bedrock ConverseStream error")
+		if !committed {
+			return false, false, nil, streamErr
+		}
 		// The stream broke: end it with an OpenAI error object and [DONE],
 		// which SDKs raise, rather than a bare [DONE] that reads as a
 		// complete answer.
-		log.Error().Ctx(reqLogCtx(r)).Err(streamErr).Msg("Bedrock ConverseStream error")
 		b, _ := json.Marshal(ChatCompletionStreamError{Error: ChatCompletionErrorDetail{
 			Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 		flusher.Flush()
-		return false, nil
+		return true, false, nil, streamErr
 	}
 
+	send(ChatCompletionDelta{}, &finishReason, nil)
+	if usage != nil {
+		send(ChatCompletionDelta{}, nil, usage)
+	}
 	// Send [DONE] marker
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 	flusher.Flush()
 
 	if agenttrace.From(r.Context()) == nil {
-		return true, nil
+		return true, true, nil, nil
 	}
 	// The stream was relayed as it came; the capture reads the answer in
 	// the non-streamed shape.
-	if finishReason == "" {
-		finishReason = "stop"
-	}
 	msg := ChatCompletionMessage{Role: "assistant", Content: textBuffer.String(), ToolCalls: toolCalls}
 	if len(toolCalls) > 0 {
 		msg.Content = ""
@@ -403,7 +386,7 @@ func (p *Proxy) bedrockPumpStream(
 		reply.Usage = *usage
 	}
 	b, _ := json.Marshal(reply)
-	return true, b
+	return true, true, b, nil
 }
 
 // --- Helper functions ---
