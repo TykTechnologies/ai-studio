@@ -67,7 +67,7 @@ The page says why. The usual reasons:
 
 - **`PROXY_URL` must be the address of a hub-managed Microgateway** if agents sign in. AI Studio's embedded gateway does not take sign-in tokens for model requests, and nothing detects a wrong address.
 - **Set `DOCS_URL_OVERRIDE`** to the public address of the documentation. The page links to [Install tyk-ai](./tyk-ai-install.md) there. The default address, `http://localhost` with the docs port, only works on the machine that runs AI Studio. With the docs server off and no override, the page shows no link.
-- **Without a policy,** the settings only set the gateway's address, how the agent gets access, and headers that name the agent and the project.
+- **Without a policy,** the settings only set the gateway's address, how the agent gets access, and headers that name the agent and the project. For Claude Code they also turn on its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers).
 - **Budgets for agent types** don't count or refuse the calls of an agent that uses an App's secret or a project key. They cover signed-in and registered agents at hub-managed Microgateways.
 
 ## What was tested
