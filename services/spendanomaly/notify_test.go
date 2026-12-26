@@ -93,7 +93,7 @@ func testNotifications(t *testing.T, db *gorm.DB, mailer *notifications.TestMail
 }
 
 // sent waits until n's email worker sent every queued email.
-func sent(n *Notifications) { n.queued.Wait() }
+func sent(n *Notifications) { n.mail.Wait() }
 
 func appEvent(id string, topic string, appID uint, name string) EventV1 {
 	return EventV1{

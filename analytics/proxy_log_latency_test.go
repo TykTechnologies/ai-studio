@@ -302,9 +302,13 @@ func TestProxyLogAgentFields_Postgres(t *testing.T) {
 			return &models.LLMChatRecord{TotalTimeMS: 10, InteractionType: models.ProxyInteraction,
 				AgentCall: models.AgentCall{AgentVersionFlag: flag, ManagedPolicyChecksum: checksum}}
 		}
-		add(llm, "old", call(models.AgentVersionBelowMin, "sha256:a"))
+		mismatch := func(r *models.LLMChatRecord, m models.AgentTypeMismatch) *models.LLMChatRecord {
+			r.AgentTypeMismatch = m
+			return r
+		}
+		add(llm, "old", mismatch(call(models.AgentVersionBelowMin, "sha256:a"), models.AgentTypeMismatchUnexpected))
 		add(llm, "blocked", call(models.AgentVersionBlocked, ""))
-		add(llm, "fine", call("", "sha256:b"))
+		add(llm, "no type", mismatch(call("", "sha256:b"), models.AgentTypeMismatchUnknown))
 		add(llm, "no record", nil)
 		add(llm, "", nil)
 		// Written without a request id: belongs to no proxy log.
@@ -315,7 +319,7 @@ func TestProxyLogAgentFields_Postgres(t *testing.T) {
 		add(llm, "failover", nil)
 		add(other, "failover", call(models.AgentVersionBelowMin, "sha256:c"))
 		// The gateway's own call with the request's id says nothing about it.
-		judge := call(models.AgentVersionBelowMin, "sha256:j")
+		judge := mismatch(call(models.AgentVersionBelowMin, "sha256:j"), models.AgentTypeMismatchUnexpected)
 		judge.InteractionType = models.GuardrailJudgeInteraction
 		add(llm, "judged", judge)
 
@@ -325,25 +329,32 @@ func TestProxyLogAgentFields_Postgres(t *testing.T) {
 			id       string
 			flag     models.AgentVersionFlag
 			checksum string
+			mismatch models.AgentTypeMismatch
 		}
 		read := func(rows []ProxyLogLatency, n int64, err error) []fields {
 			require.NoError(t, err)
 			assert.EqualValues(t, len(rows), n)
 			out := make([]fields, len(rows))
 			for i, r := range rows {
-				out[i] = fields{r.LLMID, r.RequestID, r.AgentVersionFlag, r.ManagedPolicyChecksum}
+				out[i] = fields{r.LLMID, r.RequestID, r.AgentVersionFlag, r.ManagedPolicyChecksum, r.AgentTypeMismatch}
 			}
 			return out
 		}
-		flagged := []fields{{llm, "old", models.AgentVersionBelowMin, "sha256:a"}, {llm, "blocked", models.AgentVersionBlocked, ""}}
-		all := append([]fields{{llm, "fine", "", "sha256:b"}, {llm, "no record", "", ""}, {llm, "", "", ""},
-			{llm, "failover", "", ""}, {llm, "judged", "", ""}}, flagged...)
-		onOther := fields{other, "failover", models.AgentVersionBelowMin, "sha256:c"}
+		old := fields{llm, "old", models.AgentVersionBelowMin, "sha256:a", models.AgentTypeMismatchUnexpected}
+		noType := fields{llm, "no type", "", "sha256:b", models.AgentTypeMismatchUnknown}
+		flagged := []fields{old, {llm, "blocked", models.AgentVersionBlocked, "", ""}}
+		all := append([]fields{noType, {llm, "no record", "", "", ""}, {llm, "", "", "", ""},
+			{llm, "failover", "", "", ""}, {llm, "judged", "", "", ""}}, flagged...)
+		onOther := fields{other, "failover", models.AgentVersionBelowMin, "sha256:c", ""}
 		only := ProxyLogFilter{VersionFlagged: true}
+		unexpected := ProxyLogFilter{TypeMismatch: true}
+		both := ProxyLogFilter{VersionFlagged: true, TypeMismatch: true}
 
 		for _, sort := range []string{ProxyLogSortTime, ProxyLogSortLatency} {
 			assert.ElementsMatch(t, all, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort)), sort)
 			assert.ElementsMatch(t, flagged, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort, only)), sort)
+			assert.ElementsMatch(t, []fields{old, noType}, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort, unexpected)), sort)
+			assert.Equal(t, []fields{old}, read(GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 20, "", sort, both)), sort)
 		}
 		// Pages of one, newest first, and the total stays the total.
 		var paged []fields
@@ -359,5 +370,6 @@ func TestProxyLogAgentFields_Postgres(t *testing.T) {
 		assert.Equal(t, []fields{flagged[1], flagged[0]}, paged)
 		assert.ElementsMatch(t, append(all, onOther), read(GetProxyLogsWithLatencyForApp(db, from, to, app, 1, 20, "", ProxyLogFilter{})))
 		assert.ElementsMatch(t, append(flagged, onOther), read(GetProxyLogsWithLatencyForApp(db, from, to, app, 1, 20, "", only)))
+		assert.ElementsMatch(t, []fields{old, noType}, read(GetProxyLogsWithLatencyForApp(db, from, to, app, 1, 20, "", unexpected)))
 	})
 }

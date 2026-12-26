@@ -988,7 +988,8 @@ func (a *API) getAppsForModel(c *gin.Context) {
 // @Param agent_type_id query string false "Only this agent type of the catalog"
 // @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected"
 // @Param session_id query string false "Only the session with this id of the harness"
-// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter"
+// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them"
+// @Param agent_type_mismatch query bool false "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none"
 // @Success 200 {object} models.PaginatedProxyLogs
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 500 {object} models.ErrorResponse
@@ -1084,7 +1085,7 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 // fields.
 func newProxyLogResponse(log analytics.ProxyLogLatency) models.ProxyLogResponse {
 	r := models.NewProxyLogResponse(log.ProxyLog)
-	r.Attributes.AgentVersionFlag = log.AgentVersionFlag
+	r.Attributes.AgentVersionFlag, r.Attributes.AgentTypeMismatch = log.AgentVersionFlag, log.AgentTypeMismatch
 	if r.Attributes.Identity != nil {
 		r.Attributes.Identity.ManagedPolicyChecksum = log.ManagedPolicyChecksum
 	}
@@ -1106,7 +1107,8 @@ func newProxyLogResponse(log analytics.ProxyLogLatency) models.ProxyLogResponse 
 // @Param agent_type_id query string false "Only this agent type of the catalog"
 // @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected"
 // @Param session_id query string false "Only the session with this id of the harness"
-// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. The version flag and the policy checksum are recorded with a call that was answered: a call refused before it reached the vendor, or that failed there, has neither and is not found by this filter"
+// @Param agent_version_flagged query bool false "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them"
+// @Param agent_type_mismatch query bool false "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none"
 // @Success 200 {object} models.PaginatedProxyLogs
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 500 {object} models.ErrorResponse
