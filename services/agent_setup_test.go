@@ -218,6 +218,12 @@ func TestAgentSetupWithPolicy(t *testing.T) {
 	assert.Contains(t, warningText(claude), "asks for a long-lived key, although sign-in is available")
 	assert.NotContains(t, warningText(claude), "environment variable", "KeyEnv says it")
 
+	// The other vendor's default model is left out.
+	f.assign(t, `{"schema_version":1,"models":{"default":"gpt-5.6-luna"}}`)
+	claude, _ = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.NotContains(t, claude.Files[0].Content, "gpt-5.6-luna")
+
 	// After the gateway login the agent needs no address.
 	f.in.ProviderIDs = nil
 	f.assign(t, `{"schema_version":1,"credential":{"mode":"gateway_login"}}`)
