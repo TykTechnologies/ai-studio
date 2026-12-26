@@ -49,6 +49,14 @@ type Deps struct {
 	// MemberApps creates and changes member Apps (membership). Nil refuses
 	// joining (tests that need no member Apps).
 	MemberApps MemberApps
+	// ApplyMemberAppBudgets gives the listed member Apps (by App id) their
+	// budgets, writing through tx so that the caller's transaction holds the
+	// project's change and every App: a failure leaves none changed. With
+	// team budgets on, raised allocations must fit what the members' teams
+	// have left (team_budget.ErrAllocationExceedsPool), all of them together.
+	// After the transaction commits the caller runs the returned func, which
+	// is never nil when err is nil.
+	ApplyMemberAppBudgets func(ctx context.Context, tx *gorm.DB, budgets map[uint]MemberAppBudget) (after func(), err error)
 	// Spend is the budget service's project spend, the figure ceiling
 	// checks use (budget reports). Nil without one (Community Edition,
 	// tests): reports then sum the records directly.

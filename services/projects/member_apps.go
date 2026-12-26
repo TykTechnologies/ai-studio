@@ -29,6 +29,15 @@ type MemberAppSpec struct {
 	BudgetStartDate *time.Time
 }
 
+// MemberAppBudget is a member App's budget.
+type MemberAppBudget struct {
+	// MonthlyBudget is the member's effective allocation (nil: no limit).
+	MonthlyBudget *float64
+	Period        string
+	// StartDate starts a new budget period; nil keeps the App's own.
+	StartDate *time.Time
+}
+
 // MemberAgent is an agent member App's agent fields.
 type MemberAgent struct {
 	AgentType    string

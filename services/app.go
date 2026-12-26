@@ -348,7 +348,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	}
 	if s.TeamBudget != nil {
 		if err := s.TeamBudget.ValidateAllocation(app, monthlyBudget, o.teamID); err != nil {
-			return nil, teamBudgetError(err)
+			return nil, teamBudgetError(err, o)
 		}
 	}
 	if o.teamID != nil && (app.TeamID == nil || *app.TeamID != *o.teamID) {

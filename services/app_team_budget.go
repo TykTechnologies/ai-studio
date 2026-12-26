@@ -58,13 +58,17 @@ func (s *Service) attributeNewApp(app *models.App, o appOptions) (bool, error) {
 	}
 	fromTeam, err := s.TeamBudget.AllocateForNewApp(app)
 	if err != nil {
-		return false, teamBudgetError(err)
+		return false, teamBudgetError(err, o)
 	}
 	return fromTeam, nil
 }
 
-// teamBudgetError maps team budget validation failures onto 400s.
-func teamBudgetError(err error) error {
+// teamBudgetError maps team budget validation failures onto 400s. The projects
+// service gets them as they are: what its caller may see is up to the route.
+func teamBudgetError(err error, o appOptions) error {
+	if o.projectHost {
+		return err
+	}
 	if errors.Is(err, team_budget.ErrAllocationExceedsPool) || errors.Is(err, team_budget.ErrValidation) {
 		return helpers.NewBadRequestError(err.Error())
 	}

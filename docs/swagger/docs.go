@@ -12427,6 +12427,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.MyProjectBody"
                         }
                     },
+                    "400": {
+                        "description": "The caller's team has no budget left for the allocation; the invite stays pending",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "402": {
                         "description": "Payment Required",
                         "schema": {
