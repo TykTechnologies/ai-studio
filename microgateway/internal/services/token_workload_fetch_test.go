@@ -28,6 +28,7 @@ const fetchedBot = "spiffe://example.org/fetched"
 func newWorkloadFixture(t *testing.T) *resolverFixture {
 	t.Helper()
 	f := newResolverFixture(t)
+	installProvisioning(false, false, 3) // it is not auto-provisioning
 	t.Cleanup(ForgetAgents)
 	agentStatus(models.AgentStatusActive)
 	holdSPIFFE(t, f.store, &pb.SPIFFEBinding{SpiffeId: fetchedBot, AppId: 60})
@@ -112,8 +113,8 @@ func TestAuthenticateWorkload_KeepsTheAnswer(t *testing.T) {
 		"an internal error":      {nil, status.Error(codes.Internal, "database"), true},
 		"refused":                {&pb.ProvisionTokenClientResponse{Reason: "not live"}, nil, false},
 		"an older control plane": {nil, status.Error(codes.Unimplemented, "no such call"), false},
-		"another App":            {other, nil, false},
-		"no App":                 {&pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_READY, AppId: 60}, nil, false},
+		"another App":            {other, nil, true},
+		"no App":                 {&pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_READY, AppId: 60}, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkloadFixture(t)

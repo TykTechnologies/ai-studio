@@ -263,19 +263,27 @@ func TestProvisionTokenClient_AgentApp(t *testing.T) {
 	require.NotNil(t, resp.App)
 	assert.Equal(t, uint32(live.ID), resp.App.Id)
 
+	eu := agent("elsewhere", map[string]any{"namespace": "eu"})
+	for _, id := range []uint{eu.ID, live.ID} {
+		assert.Equal(t, pb.ProvisionTokenClientResponse_READY, ask(id, "eu").Status, "its own and global agents, for an edge of the namespace")
+	}
+
+	disabled := &models.User{Email: "gone@example.com", Name: "gone", Disabled: true}
+	require.NoError(t, db.Create(disabled).Error)
 	off := agent("its key off", nil)
 	require.NoError(t, off.DeactivateCredential(db))
 	deleted := agent("deleted", nil)
 	require.NoError(t, db.Delete(deleted).Error)
 	for name, id := range map[string]uint{
-		"suspended":         agent("suspended", map[string]any{"agent_status": models.AgentStatusSuspended}).ID,
-		"revoked":           agent("revoked", map[string]any{"agent_status": models.AgentStatusRevoked}).ID,
-		"switched off":      agent("switched off", map[string]any{"is_active": false}).ID,
-		"another namespace": agent("elsewhere", map[string]any{"namespace": "eu"}).ID,
-		"no agent":          agent("plain", map[string]any{"kind": models.AppKindApp}).ID,
-		"its key off":       off.ID,
-		"deleted":           deleted.ID,
-		"unknown":           9999,
+		"suspended":          agent("suspended", map[string]any{"agent_status": models.AgentStatusSuspended}).ID,
+		"revoked":            agent("revoked", map[string]any{"agent_status": models.AgentStatusRevoked}).ID,
+		"switched off":       agent("switched off", map[string]any{"is_active": false}).ID,
+		"another namespace":  eu.ID,
+		"its owner disabled": agent("its owner disabled", map[string]any{"user_id": disabled.ID}).ID,
+		"no agent":           agent("plain", map[string]any{"kind": models.AppKindApp}).ID,
+		"its key off":        off.ID,
+		"deleted":            deleted.ID,
+		"unknown":            9999,
 	} {
 		resp := ask(id, "default")
 		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, name)

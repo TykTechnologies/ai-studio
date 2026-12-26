@@ -370,8 +370,10 @@ func (a *TokenAuthenticator) fetchAgentApp(ctx context.Context, appID uint) erro
 	_, _, timeout := provisionSettings()
 	ch := c.flights.DoChan(key.ClientID, func() (any, error) {
 		// A request just fetched it, or was just refused.
-		if held, err := a.hasApp(uint32(appID)); err != nil || held {
-			return nil, err
+		if held, err := a.hasApp(uint32(appID)); err != nil {
+			return nil, fmt.Errorf("the agent App %d could not be looked up: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
+		} else if held {
+			return nil, nil
 		}
 		if err := kept(); err != nil {
 			return nil, err
@@ -412,7 +414,7 @@ func (a *TokenAuthenticator) fetchAgentAppOnce(ctx context.Context, appID uint32
 	case resp.Status != pb.ProvisionTokenClientResponse_READY:
 		return refused(resp.Reason)
 	case resp.App == nil || resp.App.Id != appID:
-		return refused("the control plane answered with another App or none")
+		return tokenClientErrorTTL, fmt.Errorf("the agent App %d is not on this gateway, and the control plane answered with another App or none: %w", appID, coresvc.ErrCredentialCheckUnavailable)
 	}
 	if err := storePulledApp(a.db, resp.App); err != nil {
 		return tokenClientErrorTTL, fmt.Errorf("the agent App %d could not be stored: %w: %w", appID, coresvc.ErrCredentialCheckUnavailable, err)
