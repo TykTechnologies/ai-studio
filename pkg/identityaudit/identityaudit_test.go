@@ -228,6 +228,8 @@ func TestRecords(t *testing.T) {
 	assert.True(t, d.Recordable())
 	d.AgentID = 0
 	assert.False(t, d.Recordable())
+	d.AgentID, d.AppID = 20, 0
+	assert.False(t, d.Recordable())
 }
 
 // Close waits for the reports being delivered, and what the rate limit held

@@ -334,6 +334,17 @@ func TestSyncTokenUser_UnprovenAgent(t *testing.T) {
 	assert.Equal(t, string(tokenauth.ReasonAgentUnproven), got.Reason)
 	assert.Empty(t, f.groups(t))
 
+	// An agent of another namespace, which this edge does not get.
+	require.NoError(t, f.db.Model(app).Update("namespace", "eu").Error)
+	got, err = f.sync(tokenAt(time.Now().Unix(), "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, got.Status)
+	require.NoError(t, f.db.Model(app).Update("namespace", models.DefaultNamespace).Error)
+	got, err = f.sync(tokenAt(time.Now().Unix(), "ops"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status, "one of this namespace")
+	assert.Equal(t, []uint{f.eng}, f.groups(t))
+
 	require.NoError(t, f.db.Delete(binding).Error)
 	got, err = f.sync(tokenAt(time.Now().Unix(), "eng"))
 	require.NoError(t, err)

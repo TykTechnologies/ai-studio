@@ -95,9 +95,10 @@ func Records(e *authidentity.Error) bool {
 	return Audited(e.Code) || e.Audit && e.Code == authidentity.ErrInvalidToken && e.AppID != 0
 }
 
-// Recordable is Records for a report: an invalid token only as an agent's.
+// Recordable is Records for a report: an invalid token only as an agent's,
+// which New gives as the App too.
 func (d *Denial) Recordable() bool {
-	return Audited(d.Code) || d.Code == authidentity.ErrInvalidToken && d.AgentID != 0
+	return Audited(d.Code) || d.Code == authidentity.ErrInvalidToken && d.AgentID != 0 && d.AppID != 0
 }
 
 // New is the denial for refusal e of the request of ctx, whose caller is c

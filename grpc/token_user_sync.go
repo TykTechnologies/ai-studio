@@ -140,7 +140,7 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 	if res == nil || res.IssuerID != issuer.ID {
 		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, "the token is not the issuer's")
 	}
-	if unproven, err := unprovenAgent(db, res); err != nil {
+	if unproven, err := unprovenAgent(db, namespace, res); err != nil {
 		return unavailable(err, "the token's client could not be checked")
 	} else if unproven {
 		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, string(tokenauth.ReasonAgentUnproven))

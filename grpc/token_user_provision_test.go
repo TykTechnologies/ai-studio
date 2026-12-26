@@ -211,17 +211,25 @@ func TestEdgeTokenUserProvisioning_UnprovenAgent(t *testing.T) {
 	for client, tc := range map[string]struct {
 		app, kind, status string
 		issuer            uint
+		namespace         string
+		deleted           bool
 	}{
-		"agent-app":     {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID},
-		"token-app":     {models.AppKindAgent, models.AppBindingTokenClient, models.TokenBindingApproved, issuer.ID},
-		"elsewhere-app": {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID + 1},
-		// Edges do not get these two (snapshotAgentApps).
-		"ordinary-app": {"", models.AppBindingEntraAgent, models.TokenBindingApproved, issuer.ID},
-		"pending-app":  {models.AppKindAgent, models.AppBindingEntraAgent, models.TokenBindingPending, issuer.ID},
+		"agent-app":     {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"local-app":     {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, namespace: models.DefaultNamespace},
+		"token-app":     {app: models.AppKindAgent, kind: models.AppBindingTokenClient, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"elsewhere-app": {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID + 1},
+		// This edge does not get these (namespaceAgentApps).
+		"ordinary-app": {kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"pending-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingPending, issuer: issuer.ID},
+		"foreign-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, namespace: "eu"},
+		"deleted-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, deleted: true},
 	} {
-		app := &models.App{Name: client, IsActive: true, Kind: tc.app}
+		app := &models.App{Name: client, IsActive: true, Kind: tc.app, Namespace: tc.namespace}
 		require.NoError(t, db.Create(app).Error)
 		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: tc.kind, IssuerID: tc.issuer, TenantID: "bound-tenant", ClientID: client, ApprovalStatus: tc.status}).Error)
+		if tc.deleted { // the binding is left
+			require.NoError(t, db.Delete(app).Error)
+		}
 	}
 	r, tokens := &fakeTokenUserResolver{}, &fakeUserTokens{}
 	server.SetTokenUserResolver(r, tokens)
@@ -231,12 +239,14 @@ func TestEdgeTokenUserProvisioning_UnprovenAgent(t *testing.T) {
 		server.handleTokenUserProvisionFrame("edge-1", "", payload)
 	}
 	ask("entra:00u-bob:agent-app")
-	require.Eventually(t, func() bool { return len(tokens.seen()) == 1 }, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	ask("entra:00u-bob:local-app")
+	// A request holds its slot until it is done.
+	require.Eventually(t, func() bool { return len(server.tokenUserProvision.Load().slots) == 0 }, 5*time.Second, 10*time.Millisecond)
+	assert.Len(t, tokens.seen(), 2)
 	assert.Empty(t, r.asked())
 
 	for i, token := range []string{"entra:00u-carol:cli-x", "entra:00u-dave:token-app", "valid:00u-erin:agent-app", "entra:00u-fay:elsewhere-app",
-		"entra:00u-gil:ordinary-app", "entra:00u-hal:pending-app"} {
+		"entra:00u-gil:ordinary-app", "entra:00u-hal:pending-app", "entra:00u-ida:foreign-app", "entra:00u-jon:deleted-app"} {
 		ask(token)
 		require.Eventually(t, func() bool { return len(r.asked()) == i+1 }, 5*time.Second, 10*time.Millisecond, token)
 	}
