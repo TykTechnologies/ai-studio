@@ -350,6 +350,31 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 	}
 }
 
+// On a machine with the token helper, the admin accepts that the user can still
+// sign in to a personal account. The gateway login refuses that.
+func TestPolicyConfirmation_LockedHelper(t *testing.T) {
+	report := func(mode, enforcement string, d emit.Delivery) AgentPolicyReport {
+		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw.example.com/a"}},
+			"credential":{"enforcement":"` + enforcement + `","mode":"` + mode + `"}}`))
+		require.NoError(t, err)
+		claude := models.AgentTypeClaudeCode
+		r, _ := reportPolicy(emit.Input{
+			Policy: policy, AgentType: claude, Delivery: d,
+			AgentSlug: models.AgentTypeSlug(claude), StudioURL: exampleStudio, SignInURL: exampleSignIn(claude),
+		})
+		require.Empty(t, r.Refused)
+		return r
+	}
+	r := report("helper", "lock", emit.Machine)
+	assert.True(t, r.NeedsConfirmation)
+	assert.True(t, slices.ContainsFunc(r.NotEnforced, func(w emit.Warning) bool {
+		return w.Field == "credential.mode" && strings.Contains(w.Message, "personal sign-in")
+	}))
+	assert.False(t, report("helper", "default", emit.Machine).NeedsConfirmation)
+	assert.False(t, report("helper", "lock", emit.Served).NeedsConfirmation)
+	assert.False(t, report("gateway_login", "lock", emit.Machine).NeedsConfirmation)
+}
+
 func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 	if !config.IsEnterprise() {
 		t.Skip("locks need the Enterprise Edition")

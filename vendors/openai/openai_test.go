@@ -148,14 +148,16 @@ func TestAnalyzeResponse_UnknownEndpoint(t *testing.T) {
 }
 
 func TestReportedUsage_CountsInRange(t *testing.T) {
-	for body, want := range map[string][3]int{ // prompt, completion, cached
-		`{"usage":{"prompt_tokens":-5,"completion_tokens":-3,"prompt_tokens_details":{"cached_tokens":-2}}}`: {0, 0, 0},
-		`{"usage":{"input_tokens":-5,"output_tokens":-3,"input_tokens_details":{"cached_tokens":-2}}}`:       {0, 0, 0},
-		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":-2}}}`:        {10, 3, 0},
-		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":12}}}`:        {10, 3, 10},
+	for body, want := range map[string][4]int{ // prompt, completion, cache read, cache write
+		`{"usage":{"prompt_tokens":-5,"completion_tokens":-3,"prompt_tokens_details":{"cached_tokens":-2}}}`:                      {0, 0, 0, 0},
+		`{"usage":{"input_tokens":-5,"output_tokens":-3,"input_tokens_details":{"cached_tokens":-2}}}`:                            {0, 0, 0, 0},
+		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":-2}}}`:                             {10, 3, 0, 0},
+		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":12}}}`:                             {10, 3, 10, 0},
+		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":5}}}`:       {10, 3, 4, 5},
+		`{"usage":{"prompt_tokens":10,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":9}}}`: {10, 3, 4, 6},
 	} {
 		u := reportedUsage([]byte(body))
-		assert.Equal(t, want, [3]int{u.PromptTokens, u.CompletionTokens, u.CacheReadPromptTokens}, body)
+		assert.Equal(t, want, [4]int{u.PromptTokens, u.CompletionTokens, u.CacheReadPromptTokens, u.CacheWritePromptTokens}, body)
 	}
 }
 

@@ -205,11 +205,9 @@ type responseObject struct {
 		Type string `json:"type"`
 	} `json:"output"`
 	Usage *struct {
-		InputTokens        int `json:"input_tokens"`
-		OutputTokens       int `json:"output_tokens"`
-		InputTokensDetails struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
+		InputTokens         int                               `json:"input_tokens"`
+		OutputTokens        int                               `json:"output_tokens"`
+		InputTokensDetails  responses.PromptTokensDetails     `json:"input_tokens_details"`
 		OutputTokensDetails responses.CompletionTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
@@ -268,23 +266,25 @@ func responseObjectUsage(obj []byte) (nativeapi.Usage, bool, error) {
 		return nativeapi.Usage{}, false, nil
 	}
 	return nativeapi.Usage{
-		Model:                r.Model,
-		InputTokens:          r.Usage.InputTokens,
-		OutputTokens:         r.Usage.OutputTokens,
-		CacheReadInputTokens: r.Usage.InputTokensDetails.CachedTokens,
-		ReasoningTokens:      r.Usage.OutputTokensDetails.ReasoningTokens,
-		Tier:                 normalizeServiceTier(r.ServiceTier),
-		Billed:               true,
+		Model:                    r.Model,
+		InputTokens:              r.Usage.InputTokens,
+		OutputTokens:             r.Usage.OutputTokens,
+		CacheCreationInputTokens: r.Usage.InputTokensDetails.CacheWriteTokens,
+		CacheReadInputTokens:     r.Usage.InputTokensDetails.CachedTokens,
+		ReasoningTokens:          r.Usage.OutputTokensDetails.ReasoningTokens,
+		Tier:                     normalizeServiceTier(r.ServiceTier),
+		Billed:                   true,
 	}, true, nil
 }
 
 // ResponsesUsage is the usage of one Responses API call, as the synchronous
-// chain records it. Like chat completions, InputTokens includes the cached
-// tokens.
+// chain records it. Like chat completions, InputTokens includes the tokens
+// read from the cache and those written to it.
 type ResponsesUsage struct {
 	Model                     string
 	InputTokens, OutputTokens int
 	CachedTokens              int
+	CacheWriteTokens          int
 	ReasoningTokens           *int // part of OutputTokens; nil when not reported
 	ToolCalls                 int
 	// Tier is the service tier the response reports, normalised
@@ -305,7 +305,7 @@ func (u *ResponsesUsage) GetResponseTokens() int         { return u.OutputTokens
 func (u *ResponsesUsage) GetChoiceCount() int            { return 1 }
 func (u *ResponsesUsage) GetToolCount() int              { return u.ToolCalls }
 func (u *ResponsesUsage) GetModel() string               { return u.Model }
-func (u *ResponsesUsage) GetCacheWritePromptTokens() int { return 0 }
+func (u *ResponsesUsage) GetCacheWritePromptTokens() int { return u.CacheWriteTokens }
 func (u *ResponsesUsage) GetCacheReadPromptTokens() int  { return u.CachedTokens }
 func (u *ResponsesUsage) GetReasoningTokens() *int       { return u.ReasoningTokens }
 
@@ -334,12 +334,13 @@ func usageOf(r responseObject) *ResponsesUsage {
 		return nil
 	}
 	u := &ResponsesUsage{
-		Model:           r.Model,
-		InputTokens:     r.Usage.InputTokens,
-		OutputTokens:    r.Usage.OutputTokens,
-		CachedTokens:    r.Usage.InputTokensDetails.CachedTokens,
-		ReasoningTokens: r.Usage.OutputTokensDetails.ReasoningTokens,
-		Tier:            normalizeServiceTier(r.ServiceTier),
+		Model:            r.Model,
+		InputTokens:      r.Usage.InputTokens,
+		OutputTokens:     r.Usage.OutputTokens,
+		CachedTokens:     r.Usage.InputTokensDetails.CachedTokens,
+		CacheWriteTokens: r.Usage.InputTokensDetails.CacheWriteTokens,
+		ReasoningTokens:  r.Usage.OutputTokensDetails.ReasoningTokens,
+		Tier:             normalizeServiceTier(r.ServiceTier),
 	}
 	for _, o := range r.Output {
 		if strings.HasSuffix(o.Type, "_call") {

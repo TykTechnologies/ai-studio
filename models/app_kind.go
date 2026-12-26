@@ -152,10 +152,20 @@ func ValidateMinAssurance(s string) error {
 // assert.
 func ValidateSubjectPattern(s string) error {
 	if _, err := authidentity.NormalizeSubjectPattern(s); err != nil {
-		return fmt.Errorf("%w: assert_subject_pattern: %v", ErrInvalidAppKind, err)
+		return &SubjectPatternError{err}
 	}
 	return nil
 }
+
+// SubjectPatternError is an invalid pattern of the subjects an agent may
+// assert, one kind of ErrInvalidAppKind: apart, so that the API can say
+// which field it is about.
+type SubjectPatternError struct{ cause error }
+
+func (e *SubjectPatternError) Error() string { return "invalid pattern: " + e.cause.Error() }
+
+// Is reports an invalid pattern as ErrInvalidAppKind.
+func (e *SubjectPatternError) Is(target error) bool { return target == ErrInvalidAppKind }
 
 // SubjectAssertion is which subjects an agent App may assert
 // (App.MayAssertSubject, App.AssertSubjectPattern).
@@ -173,7 +183,7 @@ func SetAppSubjectAssertion(db *gorm.DB, appID uint, may *bool, pattern *string)
 	if pattern != nil {
 		p, err := authidentity.NormalizeSubjectPattern(*pattern)
 		if err != nil {
-			return was, is, fmt.Errorf("%w: assert_subject_pattern: %v", ErrInvalidAppKind, err)
+			return was, is, &SubjectPatternError{err}
 		}
 		pattern = &p
 	}

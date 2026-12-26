@@ -578,7 +578,25 @@ describe("CodingSessionDetail with the context ledger", () => {
       expect(cells(rows[0])[4]).toMatch(/^WebFetchSub-agent · Result sent /);
       expect(cells(rows[1]).slice(1, 6)).toEqual(["Wordswords", "–", "–", "–", "1"]);
       expect(within(rows[0]).getByRole("link", { name: "View event" })).toHaveAttribute("href", "/admin/compliance?event=91");
+      expect(within(rows[0]).getByRole("link", { name: "WebFetch" })).toHaveAttribute("href", "/admin/coding-sessions/5?call=1");
+      expect(within(rows[1]).getAllByRole("link")).toHaveLength(1);
       expect(requests(`${LIST}/5/screening-hits`)).toEqual([{ page: 1, page_size: 25 }]);
+    });
+
+    it("opens the call that sent the tool's result", async () => {
+      ledger["screening-hits"] = () => Promise.resolve({ data: hits({ data: [hit({ tool: "" })] }) });
+      ledger["calls/1/breakdown"] = () => Promise.resolve({ data: { covered: true, reasoning_tokens: 0, usage: [part()], raw_expired_on: null } });
+      await open("Screening hits");
+      fireEvent.click(await screen.findByRole("link", { name: "Unknown" }));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("has no link without that call", async () => {
+      const call = hit().tool_call;
+      ledger["screening-hits"] = () => Promise.resolve({ data: hits({ data: [hit({ tool_call: { ...call, call_id: null } })] }) });
+      await open("Screening hits");
+      expect(await screen.findByText("WebFetch")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "WebFetch" })).not.toBeInTheDocument();
     });
 
     it("says what is left out", async () => {

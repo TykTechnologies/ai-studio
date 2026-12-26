@@ -18,8 +18,9 @@ jest.mock("../../utils/pubClient", () => ({
   default: { get: jest.fn() },
 }));
 jest.mock("react-chartjs-2", () => ({ Line: () => <div data-testid="chart" /> }));
+let mockEnterprise = false;
 jest.mock("../../context/EditionContext", () => ({
-  useEdition: () => ({ isEnterprise: false }),
+  useEdition: () => ({ isEnterprise: mockEnterprise }),
 }));
 jest.mock("../metadata/GovernedMetadataSummary", () => ({
   __esModule: true,
@@ -315,7 +316,18 @@ describe("LLMDetails budget", () => {
     });
   });
 
+  afterEach(() => {
+    mockEnterprise = false;
+  });
+
+  it("shows no budget in the Community Edition, which enforces none", async () => {
+    renderWith(["llms:read"]);
+    expect(await screen.findByText("Privacy Level:")).toBeInTheDocument();
+    expect(screen.queryByText(/^Budget/)).not.toBeInTheDocument();
+  });
+
   it("shows the LLM's weekly spend and period from the API", async () => {
+    mockEnterprise = true;
     renderWith(["llms:read"]);
     expect(await screen.findByText("Budget (weekly):")).toBeInTheDocument();
     expect(await screen.findByText("$10.00 (25.0% used, $2.50) for Nov 30 - Dec 6")).toBeInTheDocument();

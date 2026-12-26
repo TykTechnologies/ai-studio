@@ -53,6 +53,7 @@ describe('OAuthConsentPage redirect target', () => {
     renderPage();
 
     expect(await screen.findByText('client.example.com')).toBeInTheDocument();
+    expect(screen.getByText('Use the tools of the app you select, over MCP')).toBeInTheDocument();
     expect(screen.getByText('https://client.example.com/oauth/callback')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -130,6 +131,8 @@ describe('OAuthConsentPage coding agent sign-in', () => {
     renderPage();
 
     const picker = await screen.findByTestId('sign-in-project');
+    expect(screen.getByText('Use LLMs through AI Studio')).toBeInTheDocument();
+    expect(screen.queryByText('llm')).not.toBeInTheDocument();
     const allow = screen.getByRole('button', { name: 'Allow' });
     expect(allow).toBeDisabled();
     fireEvent.mouseDown(within(picker).getByRole('combobox'));

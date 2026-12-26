@@ -1,5 +1,7 @@
 package delegation
 
+import "github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+
 // Kind is a kind of resource an App is granted and a user entitled to.
 type Kind string
 
@@ -38,11 +40,20 @@ type Resource struct {
 	Name string `json:"name"`
 }
 
-// ReasonNotEntitled: the App holds the resource, the user does not.
-const ReasonNotEntitled = "user_not_entitled"
+// Why a resource is not effective.
+const (
+	// ReasonNotEntitled: the App holds the resource, the user does not.
+	ReasonNotEntitled = "user_not_entitled"
+	// ReasonAgentSuspended: the agent is not served, so every call is
+	// refused.
+	ReasonAgentSuspended = authidentity.ErrAgentSuspended
+	// ReasonNotProvisioned: no edge resolves the user from a token.
+	ReasonNotProvisioned = authidentity.ErrSubjectNotProvisioned
+)
 
 // Permission is what an agent acting for the user may do with a resource
-// its App is granted: Effective when the user is entitled to it too.
+// its App is granted: Effective when the user is entitled to it too, unless
+// every call is refused (Refuse).
 // Reached directly; a router the App and the user both hold reaches its
 // LLMs, and an LLM both may reach its failover rungs, at the gateway.
 type Permission struct {
@@ -66,4 +77,17 @@ func Preview(granted []Resource, e *Entitlements) []Permission {
 		out = append(out, p)
 	}
 	return out
+}
+
+// Refuse marks as not effective, for reason, the permissions the gateway
+// refuses whatever the user is entitled to. An agent that is not served
+// reaches nothing. A user no edge resolves is refused by the gateway only:
+// it does not serve MCP servers.
+func Refuse(perms []Permission, reason string) {
+	for i := range perms {
+		if reason == ReasonNotProvisioned && perms[i].Kind == KindMCPServer {
+			continue
+		}
+		perms[i].Effective, perms[i].Reason = false, reason
+	}
 }

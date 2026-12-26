@@ -405,7 +405,7 @@ func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 func (a *API) setAppAggregator(c *gin.Context, actor tykmcp.Actor, appID, connectionID uint, enabled bool) (*tykmcp.AppAggregatorView, error) {
 	svc, ok := a.tykMCPService().(tykmcp.AggregatorPreparer)
 	if !ok {
-		return a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, appID, connectionID, enabled)
+		return nil, tykmcp.ErrEnterpriseFeature
 	}
 	// Not holdsIn: that allows a /common request without an authorization
 	// context, and CanIn then goes by the user.

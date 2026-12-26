@@ -159,7 +159,7 @@ func (f *fakeResponsesAPI) complete(id string) {
 func responsesUsage() map[string]any {
 	return map[string]any{
 		"input_tokens": 10, "output_tokens": 5, "total_tokens": 15,
-		"input_tokens_details":  map[string]any{"cached_tokens": 2},
+		"input_tokens_details":  map[string]any{"cached_tokens": 2, "cache_write_tokens": 3},
 		"output_tokens_details": map[string]any{"reasoning_tokens": 3},
 	}
 }
@@ -303,7 +303,7 @@ func newResponsesHarness(t *testing.T, opts ...nativeHarnessOpts) *responsesHarn
 	app, err = h.service.GetAppByID(app.ID)
 	require.NoError(t, err)
 	require.NoError(t, h.db.Create(&models.ModelPrice{ModelName: "gpt-4o-2026", Vendor: string(models.OPENAI),
-		CPT: 2, CPIT: 1, CacheReadPT: 0.5, Currency: "USD"}).Error)
+		CPT: 2, CPIT: 1, CacheWritePT: 1.25, CacheReadPT: 0.5, Currency: "USD"}).Error)
 	return &responsesHarness{nativeHarness: h, api: api, appD: app, keyD: app.Credential.Secret}
 }
 
@@ -367,10 +367,12 @@ func TestResponsesChain_CreateWrapsIDAndRecordsUsage(t *testing.T) {
 	recs := h.chatRecords(h.appC)
 	require.Len(t, recs, 2, "each create is one chat record")
 	assert.Equal(t, "gpt-4o-2026", recs[0].Name)
-	assert.Equal(t, 8, recs[0].PromptTokens, "cached tokens are not counted twice")
+	assert.Equal(t, 5, recs[0].PromptTokens, "cached tokens are not counted twice")
 	assert.Equal(t, 2, recs[0].CacheReadPromptTokens)
+	assert.Equal(t, 3, recs[0].CacheWritePromptTokens)
+	assert.Equal(t, 15, recs[0].TotalTokens)
 	assert.Equal(t, 5, recs[0].ResponseTokens)
-	assert.Greater(t, recs[0].Cost, 0.0)
+	assert.InDelta(t, (5*1+3*1.25+2*0.5+5*2)*10000, recs[0].Cost, 1e-6)
 }
 
 func TestResponsesChain_PreviousResponseOwnership(t *testing.T) {
@@ -528,10 +530,11 @@ func TestResponsesChain_BackgroundAccountedOnceByReconciler(t *testing.T) {
 	recs := h.chatRecords(h.appC)
 	require.Len(t, recs, 1, "accounted exactly once")
 	assert.Equal(t, "gpt-4o-2026", recs[0].Name)
-	assert.Equal(t, 8, recs[0].PromptTokens)
+	assert.Equal(t, 5, recs[0].PromptTokens)
 	assert.Equal(t, 2, recs[0].CacheReadPromptTokens)
+	assert.Equal(t, 3, recs[0].CacheWritePromptTokens)
 	assert.Equal(t, 5, recs[0].ResponseTokens)
-	assert.InDelta(t, models.ChatRecordCost(string(models.OPENAI), 2, 1, 0, 0.5, 8, 5, 0, 2), recs[0].Cost, 1e-9,
+	assert.InDelta(t, models.ChatRecordCost(string(models.OPENAI), 2, 1, 1.25, 0.5, 5, 5, 3, 2), recs[0].Cost, 1e-9,
 		"background responses are billed at the list price")
 	require.NotNil(t, recs[0].ReasoningTokens)
 	assert.Equal(t, 3, *recs[0].ReasoningTokens)

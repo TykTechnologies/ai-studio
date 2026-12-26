@@ -147,4 +147,24 @@ describe("LLMDetails slowest requests", () => {
     await waitFor(() => expect(apiClient.get.mock.calls.some(([url]) => url === "/analytics/usage")).toBe(true));
     expect(logCalls()).toHaveLength(0);
   });
+
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a proxy log's on-behalf-of subject whose verification is %s", async (subject_verification, mark) => {
+    const gets = apiClient.get.getMockImplementation();
+    const row = logRow(1, { on_behalf_of: "alice@example.com", identity: { subject_verification } });
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-llm"
+        ? Promise.resolve({ data: { data: [row], meta: { total_count: 1, total_pages: 1 } } })
+        : gets(url),
+    );
+    renderWith(identity(["proxy-logs:read"]));
+    expect(await screen.findByText("For: alice@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("on-behalf-of")).toHaveTextContent(new RegExp(`^For: alice@example\\.com ?${mark.replace(/[()]/g, "\\$&")}$`));
+  });
 });

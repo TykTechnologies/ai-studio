@@ -49,7 +49,7 @@ describe("AgentCaption", () => {
         attributes={{ identity: { agent_type_id: "codex", agent_type_version: "1.2.3", agent_type_source: "declared", session_id: "s1" } }}
       />,
     );
-    expect(screen.getByText("Agent: codex 1.2.3 (declared by the client)")).toBeInTheDocument();
+    expect(screen.getByText("Agent type: codex 1.2.3 (declared by the client)")).toBeInTheDocument();
     expect(screen.getByText("Session: s1")).toBeInTheDocument();
   });
 

@@ -169,7 +169,7 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
-	if !a.requireAppReferencesExist(c, input) {
+	if !a.requireAppReferencesExist(c, input, nil) {
 		return nil, false
 	}
 	// An App created with plugin resources is stored without its namespace
@@ -540,7 +540,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
-	if !a.requireAppReferencesExist(c, input) {
+	if !a.requireAppReferencesExist(c, input, stored) {
 		return nil, false
 	}
 
