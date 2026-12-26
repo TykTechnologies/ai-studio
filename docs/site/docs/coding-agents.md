@@ -139,7 +139,13 @@ A call from a version you don't accept is marked **Version too old** or **Versio
 
 You can filter by agent type, agent type source and session ID. Two more filters keep only marked calls, also those without a session: **Only agent versions too old or blocked**, and **Only agent types unexpected or missing**. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id`, `agent_version_flagged=true` and `agent_type_mismatch=true`.
 
-**Only a call with recorded usage has the mark and the checksum.** A call has neither, and the filter doesn't find it, when it was refused before it reached the model provider, failed there, or was answered without usage, such as a request to count tokens.
+**Not every call has the mark and the checksum.** Both come with the usage that is recorded for a call. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they have both. These calls have neither, and the filter doesn't find them:
+
+- Requests that only count tokens, with Anthropic and OpenAI.
+- Refused or failed calls to OpenAI's Responses API, which Codex uses.
+- Streaming calls in Amazon Bedrock's own API format that failed at Bedrock.
+- Failed calls whose answer the gateway can't read, such as an HTML error page.
+- Calls refused because of their key, their App or their agent type.
 
 **The log export ignores these filters.** It exports the calls of every agent and session that match the rest of the export.
 
