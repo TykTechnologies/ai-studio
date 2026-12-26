@@ -4,6 +4,7 @@ package googleai
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -132,8 +133,55 @@ func TestStream_FinishReasonsTheSDKDoesNotKnow(t *testing.T) {
 
 func TestNameUnknownFinishReasons_KeepsTheRest(t *testing.T) {
 	in := `{"candidates":[{"content":{"parts":[{"text":"\"finishReason\":\"SPII\""}]},"finishReason":"SPII","index":0}],"usageMetadata":{"totalTokenCount":9007199254740993}}`
-	assert.JSONEq(t, strings.Replace(in, `"finishReason":"SPII"`, `"finishReason":"OTHER"`, 1), string(nameUnknownFinishReasons([]byte(in), nil)))
+	assert.JSONEq(t, strings.Replace(in, `"finishReason":"SPII"`, `"finishReason":"OTHER"`, 1), string(nameUnknownFinishReasons([]byte(in), nil, nil)))
 	for _, same := range []string{`{"candidates":[{"finishReason":"STOP"}]}`, `{"finishReason":"SPII"}`, `{"candidates":"finishReason"}`, `{"candidates":[{"finishReason":`} {
-		assert.Equal(t, same, string(nameUnknownFinishReasons([]byte(same), nil)))
+		assert.Equal(t, same, string(nameUnknownFinishReasons([]byte(same), nil, nil)))
 	}
+}
+
+// With the vendor's safety stops named, an answer that ends with one keeps its
+// text and its reason; without them the SDK makes SAFETY an error.
+func TestStream_SafetyStops(t *testing.T) {
+	const body = `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]},{"candidates":[{"finishReason":%s}],"usageMetadata":{"promptTokenCount":3,"totalTokenCount":3}}]`
+	for _, tc := range []struct {
+		reason string
+		stops  map[string]bool
+		want   string
+	}{
+		{"3", map[string]bool{"3": true}, "FinishReasonSafety"},
+		{`"SPII"`, map[string]bool{"SPII": true}, "FinishReasonSafety"},
+		{"2", map[string]bool{"3": true}, "FinishReasonMaxTokens"},
+		{"3", nil, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, body, tc.reason)
+		}))
+		client := &http.Client{Transport: carrying{tc.stops}}
+		g, err := New(context.Background(), WithAPIKey("k"), WithHTTPClient(client), func(o *Options) {
+			o.ClientOptions = append(o.ClientOptions, option.WithEndpoint(srv.URL))
+		})
+		require.NoError(t, err)
+		resp, err := g.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")},
+			llms.WithModel("gemini-2.0-flash"), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }))
+		srv.Close()
+		if tc.want == "" {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, "hello", resp.Choices[0].Content)
+		assert.Equal(t, tc.want, resp.Choices[0].StopReason)
+		assert.EqualValues(t, 3, resp.Choices[0].GenerationInfo["PromptTokens"])
+	}
+}
+
+type carrying struct{ safetyStops map[string]bool }
+
+func (c carrying) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		resp.Body, resp.ContentLength = NewSignatureCarrier(resp.Body, nil, c.safetyStops), -1
+	}
+	return resp, err
 }

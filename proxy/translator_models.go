@@ -813,20 +813,26 @@ func newChatCompletionChoice(index int, group []*llms.ContentChoice) ChatComplet
 
 // convertFinishReason maps a vendor's stop reason, as its driver gives it, to
 // OpenAI's. An empty one is an answer whose vendor may send none: a missing
-// reason is refused before this (hasFinishReason).
+// reason is refused before this, and one that is not known, which reads as a
+// stop, is logged there (wholeAnswer).
 func convertFinishReason(reason string) string {
+	converted, _ := knownFinishReason(reason)
+	return converted
+}
+
+// knownFinishReason is convertFinishReason, and whether reason is a known one.
+func knownFinishReason(reason string) (converted string, known bool) {
 	// Map langchaingo/vendor stop reasons to OpenAI format
 	switch reason {
 	case "stop", "end_turn", "stop_sequence", "FinishReasonStop", "":
-		return "stop"
-	case "length", "max_tokens":
-		return "length"
+		return "stop", true
+	case "length", "max_tokens", "FinishReasonMaxTokens":
+		return "length", true
 	case "tool_calls", "tool_use":
-		return "tool_calls"
-	case "content_filter", "content_filtered":
-		return "content_filter"
+		return "tool_calls", true
+	case "content_filter", "content_filtered", "FinishReasonSafety":
+		return "content_filter", true
 	default:
-		slog.Warn("finish reason is not known, reported as stop", "finish_reason", reason)
-		return "stop"
+		return "stop", false
 	}
 }

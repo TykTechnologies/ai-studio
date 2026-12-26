@@ -300,6 +300,8 @@ func TestConvertFinishReason(t *testing.T) {
 		{"max_tokens", "length"},
 		{"tool_use", "tool_calls"},
 		{"FinishReasonStop", "stop"},
+		{"FinishReasonMaxTokens", "length"},
+		{"FinishReasonSafety", "content_filter"},
 		{"FinishReasonOther", "stop"}, // not known, logged
 		{"", "stop"},
 	}

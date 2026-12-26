@@ -1,0 +1,80 @@
+package proxy
+
+import (
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+// A Gemini or Vertex answer that max tokens or a safety stop cut short says so
+// on /ai/ and /v1, streamed and buffered, with the text and the usage that
+// came. The Google AI client asks for enums as numbers, which the two vendors
+// assign differently, but a name counts too. A reason that is not known stays
+// a stop.
+func TestGeminiStoppedAnswer_FinishReason(t *testing.T) {
+	t.Parallel()
+	const model = "gemini-2.5-flash"
+	const chat = `"messages":[{"role":"user","content":"hi"}]}`
+	routes := []struct{ name, path, body string }{
+		{"ai", "/ai/primary/v1/chat/completions", `{"model":"` + model + `",` + chat},
+		{"ai stream", "/ai/primary/v1/chat/completions", `{"model":"` + model + `","stream":true,` + chat},
+		{"v1", "/v1/chat/completions", `{"model":"primary/` + model + `",` + chat},
+		{"v1 stream", "/v1/chat/completions", `{"model":"primary/` + model + `","stream":true,` + chat},
+	}
+	type reasons map[string]map[string]string // OpenAI's reason: what the vendor sends, by its name
+	for vendor, byReason := range map[models.Vendor]reasons{
+		models.GOOGLEAI: {
+			"length": {"MAX_TOKENS": "2", "MAX_TOKENS name": `"MAX_TOKENS"`},
+			"content_filter": {"SAFETY": "3", "BLOCKLIST": "7", "PROHIBITED_CONTENT": "8", "SPII": "9", "IMAGE_SAFETY": "11", "IMAGE_PROHIBITED_CONTENT": "14",
+				"SAFETY name": `"SAFETY"`, "SPII name": `"SPII"`},
+			"stop": {"STOP": "1", "OTHER": "5", "LANGUAGE": "6", "added later": "99", "added later, name": `"ADDED_LATER"`},
+		},
+		models.VERTEX: {
+			"length":         {"MAX_TOKENS": "2"},
+			"content_filter": {"SAFETY": "3", "BLOCKLIST": "6", "PROHIBITED_CONTENT": "7", "SPII": "8", "MODEL_ARMOR": "10", "BLOCKLIST name": `"BLOCKLIST"`},
+			"stop":           {"STOP": "1", "OTHER": "5", "MALFORMED_FUNCTION_CALL": "9", "added later": "99"},
+		},
+	} {
+		for want, sent := range byReason {
+			for name, finish := range sent {
+				t.Run(string(vendor)+"/"+name, func(t *testing.T) {
+					t.Parallel()
+					serve := func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.WriteString(w, `[{"candidates":[{"content":{"role":"model","parts":[{"text":"hel"}]}}]},`+"\r\n"+
+							`{"candidates":[{"content":{"role":"model","parts":[{"text":"lo"}]},"finishReason":`+finish+`}],`+
+							`"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}]`)
+					}
+					h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+						primary.Vendor, primary.DefaultModel = vendor, model
+						primary.Failover = models.LLMFailover{}
+						if vendor == models.VERTEX {
+							primary.APIKey = vertexTestToken
+							primary.APIEndpoint += vertexEndpointSuffix
+						}
+					})
+					for i, route := range routes {
+						resp, body := h.post(route.path, route.body)
+						require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route.name, body)
+						assert.Contains(t, string(body), `"finish_reason":"`+want+`"`, route.name)
+						assert.NotContains(t, string(body), `"error"`, route.name)
+						stream := i%2 == 1
+						if stream {
+							text, _ := streamedText(t, body)
+							assert.Equal(t, "hello", text, route.name)
+						} else {
+							assert.Contains(t, string(body), `"content":"hello"`, route.name)
+						}
+						usage := usageOf(t, body, stream)
+						assert.Equal(t, []int{7, 3}, []int{usage.PromptTokens, usage.CompletionTokens}, route.name)
+					}
+				})
+			}
+		}
+	}
+}

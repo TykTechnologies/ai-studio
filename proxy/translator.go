@@ -94,7 +94,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	internalClient := p.newInternalRoutingClient(r.Header.Get("Authorization"), withClientLoopbackHeaders(r, p.loopbackHeaders(r.Context(), a)))
 	if a.conf.Vendor == models.GOOGLEAI || a.conf.Vendor == models.VERTEX {
 		// Gemini 3 tool calls need their thought signatures on the next turn.
-		internalClient.Transport.(*InternalRoutingTransport).thoughtSignatures = true
+		transport := internalClient.Transport.(*InternalRoutingTransport)
+		transport.thoughtSignatures, transport.safetyStops = true, geminiSafetyStops(a.conf.Vendor)
 	}
 
 	// Create a modified LLM config with internal endpoint

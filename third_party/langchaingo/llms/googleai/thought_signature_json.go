@@ -189,6 +189,8 @@ type signatureCarrier struct {
 	observe func(obj []byte)
 	// reasons is the SDK's finish reason enum (nameUnknownFinishReasons).
 	reasons map[string]int32
+	// safetyStops: see NewSignatureCarrier.
+	safetyStops map[string]bool
 	// passthrough is set when the current object outgrew MaxCarriedObject:
 	// the rest of it is passed on as it is, unbuffered.
 	passthrough bool
@@ -204,8 +206,13 @@ const MaxCarriedObject = 16 << 20
 // signatureCarrier, for the Google AI client. It also makes finish reasons
 // that client has no name for readable (nameUnknownFinishReasons). observe may
 // be nil.
-func NewSignatureCarrier(body io.ReadCloser, observe func(obj []byte)) io.ReadCloser {
-	return &signatureCarrier{src: bufio.NewReader(body), body: body, objDepth: -1, observe: observe}
+//
+// safetyStops, when set, are the finish reasons, by name or number, with which
+// the vendor stops an answer for safety. The client then returns such an
+// answer, with StopReason "FinishReasonSafety", instead of an error or another
+// reason.
+func NewSignatureCarrier(body io.ReadCloser, observe func(obj []byte), safetyStops map[string]bool) io.ReadCloser {
+	return &signatureCarrier{src: bufio.NewReader(body), body: body, objDepth: -1, observe: observe, safetyStops: safetyStops}
 }
 
 func (s *signatureCarrier) Read(p []byte) (int, error) {
@@ -283,7 +290,7 @@ func (s *signatureCarrier) step(b byte) {
 				if s.observe != nil {
 					s.observe(s.obj.Bytes())
 				}
-				s.out.Write(nameUnknownFinishReasons(CarryThoughtSignaturesJSON(s.obj.Bytes()), s.reasons))
+				s.out.Write(nameUnknownFinishReasons(CarryThoughtSignaturesJSON(s.obj.Bytes()), s.reasons, s.safetyStops))
 			}
 			s.obj.Reset()
 			s.objDepth = -1

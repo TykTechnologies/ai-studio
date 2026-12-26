@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -26,30 +29,33 @@ func wholeAnswer(ctx context.Context, relay *loopbackRelay, vendor models.Vendor
 	if ctx.Err() != nil || relay.streamBroke() {
 		return nil, llms.StreamCutOffError(ctx, nil)
 	}
-	if !hasFinishReason(vendor, n, resp) {
-		return nil, llms.StreamCutOffError(ctx, fmt.Errorf("%w (%s)", errNoFinishReason, vendor))
+	if resp == nil || len(resp.Choices) == 0 {
+		return nil, noFinishReason(ctx, vendor)
+	}
+	for _, group := range groupContentChoices(resp.Choices, n) {
+		reason := groupStopReason(group)
+		if (reason == "" || reason == "FinishReasonUnspecified") && !mayLackFinishReason(vendor) {
+			return nil, noFinishReason(ctx, vendor)
+		}
+		if _, known := knownFinishReason(reason); !known {
+			log.Warn().Ctx(ctx).Str("vendor", string(vendor)).Str("finish_reason", reason).
+				Msg("finish reason is not known, reported as stop")
+		}
 	}
 	return resp, nil
 }
 
-// hasFinishReason reports whether each of the n completions asked for says why
-// it ended.
-func hasFinishReason(vendor models.Vendor, n int, resp *llms.ContentResponse) bool {
-	if resp == nil || len(resp.Choices) == 0 {
-		return false
-	}
-	switch vendor {
-	case models.OLLAMA:
-		return true // its driver reports none, and needs the vendor's done marker
-	case models.OPENAI:
-		return true // compatible servers may send [DONE] alone, which the driver needs then
-	}
-	for _, group := range groupContentChoices(resp.Choices, n) {
-		if reason := groupStopReason(group); reason == "" || reason == "FinishReasonUnspecified" {
-			return false
-		}
-	}
-	return true
+// noFinishReason fails over as any other cut-off answer does.
+func noFinishReason(ctx context.Context, vendor models.Vendor) error {
+	return llms.StreamCutOffError(ctx, fmt.Errorf("%w (%s): %w", errNoFinishReason, vendor, io.ErrUnexpectedEOF))
+}
+
+// mayLackFinishReason reports whether a whole answer of vendor can come
+// without one: Ollama's driver reports none, and needs the vendor's done
+// marker; OpenAI-compatible servers may send [DONE] alone, which the driver
+// needs then.
+func mayLackFinishReason(vendor models.Vendor) bool {
+	return vendor == models.OLLAMA || vendor == models.OPENAI
 }
 
 // groupStopReason is the first stop reason a turn's content blocks carry.
