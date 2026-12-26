@@ -363,9 +363,6 @@ GOGC=200                    # Less frequent GC
 ### Low-Latency Profile
 ```bash
 # Optimized for minimum latency
-READ_TIMEOUT=5s
-WRITE_TIMEOUT=5s
-
 CACHE_TTL=5m                # Shorter TTL for fresher data
 ANALYTICS_REALTIME=true     # Immediate analytics processing
 

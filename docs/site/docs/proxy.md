@@ -236,8 +236,6 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
 *   **Vendors:** **Hugging Face LLMs are not supported** here or on the unified `/v1` endpoint: a request returns **400** with code `unsupported_vendor`, and no request reaches the vendor. Call them through the vendor-native endpoint (`/llm/rest/{llmSlug}` or `/llm/stream/{llmSlug}`). In a failover waterfall, such a rung is skipped and the next one is tried. Gemini Platform (Vertex) LLMs are served here and on `/v1` from AI Studio 2.3, when their endpoint names the project and location: see [Gemini Platform (Vertex)](#gemini-platform-vertex).
 *   **Legacy completions (`/ai/{llmSlug}/v1/completions`):** the `prompt` is sent as one user message of a chat completion, and the answer comes back as a `text_completion` (each choice's message text as its `text`). From 2.4 it goes through `/llm/call/{llmSlug}/` like a chat completion, so request and response filters, plugins, the budget, the failover waterfall and analytics apply to it, in AI Studio and on edge gateways. Before 2.4 it called the vendor directly: no filter ran, and the call was neither logged nor charged. `echo` and `logprobs` are not supported, and `stream` is refused with `400`.
 
-*   **Finish reasons:** `length` when the token limit or the model's context window cut the answer short, `content_filter` when the vendor stopped it for safety or refused, `tool_calls` for tool calls, otherwise `stop`. From 2.4 this also holds for Gemini, Vertex and Ollama. A reason that has no match in the OpenAI format is also a `stop`, except `RECITATION` from Gemini and Vertex, which is an error. An answer that was cut off on the way is an error, never a `stop`: see [Time limits](#time-limits).
-
     ```python
     # Example using OpenAI Python SDK, pinned to one LLM
     import openai
@@ -254,6 +252,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     print(response.choices[0].message.content)
     ```
 
+*   **Finish reasons:** `length` when the token limit or the model's context window cut the answer short, `content_filter` when the vendor stopped it for safety or refused, `tool_calls` for tool calls, otherwise `stop`. From 2.4 this also holds for Gemini, Vertex and Ollama. A reason that has no match in the OpenAI format is also a `stop`, except `RECITATION` from Gemini and Vertex, which is an error. An answer that was cut off on the way is an error, never a `stop`: see [Time limits](#time-limits).
 *   **Request parameters:** on this endpoint and on the Main Ingress, the parameters of an OpenAI chat completion request reach the vendor as follows. "As sent" means the value goes into the vendor request unchanged; "not sent" means the vendor has no equivalent the gateway translates, so the parameter is left out on purpose.
 
     | Parameter | OpenAI | Anthropic | Google AI and Vertex | Bedrock (Converse) |
@@ -421,14 +420,16 @@ By centralizing LLM access through the Proxy, Tyk AI Studio provides a robust la
 
 ### Time limits
 
-From 2.4 streams have limits of their own. AI Studio's embedded gateway always uses the defaults; on the Microgateway you can change them.
+From 2.4 streams have limits of their own. You can change the limits on the Microgateway. AI Studio's embedded gateway has fixed ones, which are the same except for the write limit.
 
-| Limit | Microgateway setting | Default |
+| Limit | Microgateway setting | Microgateway default |
 |---|---|---|
 | A call that is not streamed | `GATEWAY_TIMEOUT` | 5 minutes |
 | A stream whose vendor sends nothing, per failover attempt | `GATEWAY_STREAM_IDLE_TIMEOUT` | 5 minutes |
 | A whole stream, all failover attempts together | `GATEWAY_STREAM_MAX_DURATION` | 30 minutes |
 | Sending to a slow client | `WRITE_TIMEOUT` | 5 minutes (embedded gateway: 10 minutes) |
+
+The Microgateway does not start if a stream limit is 0 or negative, or if the idle limit is above the limit of the whole stream. To set the latter below 5 minutes, lower both. `WRITE_TIMEOUT=0` means 10 minutes on the LLM routes, not unlimited.
 
 A client that reads slowly does not count as a silent vendor. The write limit covers only the time spent sending: a stream has it for each piece, a whole answer has it in all.
 
