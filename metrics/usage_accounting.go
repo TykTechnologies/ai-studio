@@ -16,7 +16,7 @@ var (
 
 func initUsageAccounting(meter failSoftMeter) {
 	estimatedUsageTotal, _ = meter.Int64Counter("aistudio_llm_estimated_usage_total",
-		otelmetric.WithDescription("Streamed exchanges charged from estimated token counts because the vendor's usage never arrived, by vendor and reason (blocked, upstream_error, client_gone)"),
+		otelmetric.WithDescription("Streamed exchanges charged from estimated token counts because the vendor's usage never arrived, by vendor and reason (blocked, upstream_error, client_gone, timeout, no_usage)"),
 	)
 	unpricedUsageTotal, _ = meter.Int64Counter("aistudio_llm_unpriced_usage_total",
 		otelmetric.WithDescription("Exchanges with tokens recorded at zero cost because their model has no price, by vendor and LLM"),

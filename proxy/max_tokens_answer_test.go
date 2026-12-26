@@ -74,8 +74,7 @@ func TestAnthropicBridge_BedrockStopReason(t *testing.T) {
 	} {
 		t.Run(sent, func(t *testing.T) {
 			t.Parallel()
-			v := cutOffVendors(t)[4]
-			require.Equal(t, models.BEDROCK, v.vendor)
+			v := cutOffVendorOf(t, models.BEDROCK)
 			h := v.harness(t, v.answers(bedrockStreamEnd(t, sent), bedrockAnswer(sent)), false)
 			for _, stream := range []string{"true", "false"} {
 				resp, got := h.post("/anthropic/primary/v1/messages",

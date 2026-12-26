@@ -170,7 +170,13 @@ type CacheConfig struct {
 
 // GatewayConfig holds gateway-specific configuration
 type GatewayConfig struct {
-	Timeout                   time.Duration `env:"GATEWAY_TIMEOUT" envDefault:"5m"`
+	// Timeout is the limit of a vendor call that is not streamed.
+	Timeout time.Duration `env:"GATEWAY_TIMEOUT" envDefault:"5m"`
+	// StreamIdleTimeout ends a stream whose vendor sends nothing for that long,
+	// StreamMaxDuration one that is still going after that long.
+	StreamIdleTimeout time.Duration `env:"GATEWAY_STREAM_IDLE_TIMEOUT" envDefault:"5m"`
+	StreamMaxDuration time.Duration `env:"GATEWAY_STREAM_MAX_DURATION" envDefault:"30m"`
+
 	MaxRequestSize            int64         `env:"GATEWAY_MAX_REQUEST_SIZE" envDefault:"10485760"`   // 10MB
 	MaxResponseSize           int64         `env:"GATEWAY_MAX_RESPONSE_SIZE" envDefault:"52428800"`  // 50MB
 	EnableFilters             bool          `env:"GATEWAY_ENABLE_FILTERS" envDefault:"true"`
@@ -554,6 +560,9 @@ func Load(envFile string) (*Config, error) {
 		Msg("OCI plugin configuration loaded")
 
 	// Validate configuration
+	if err := cfg.Gateway.validateStreamLimits(); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -570,6 +579,21 @@ func Load(envFile string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// validateStreamLimits checks GATEWAY_STREAM_IDLE_TIMEOUT and
+// GATEWAY_STREAM_MAX_DURATION.
+func (g GatewayConfig) validateStreamLimits() error {
+	if g.StreamIdleTimeout <= 0 {
+		return fmt.Errorf("GATEWAY_STREAM_IDLE_TIMEOUT must be more than 0 (for example 5m), not %s", g.StreamIdleTimeout)
+	}
+	if g.StreamMaxDuration <= 0 {
+		return fmt.Errorf("GATEWAY_STREAM_MAX_DURATION must be more than 0 (for example 30m), not %s", g.StreamMaxDuration)
+	}
+	if g.StreamIdleTimeout > g.StreamMaxDuration {
+		return fmt.Errorf("GATEWAY_STREAM_IDLE_TIMEOUT (%s) must not be more than GATEWAY_STREAM_MAX_DURATION (%s)", g.StreamIdleTimeout, g.StreamMaxDuration)
+	}
+	return nil
 }
 
 // Validate checks if the configuration is valid

@@ -49,6 +49,18 @@ func cutOffVendors(t *testing.T) []cutOffVendor {
 	}
 }
 
+// cutOffVendorOf is the one of vendor.
+func cutOffVendorOf(t *testing.T, vendor models.Vendor) cutOffVendor {
+	t.Helper()
+	for _, v := range cutOffVendors(t) {
+		if v.vendor == vendor {
+			return v
+		}
+	}
+	require.FailNow(t, "no such vendor", vendor)
+	return cutOffVendor{}
+}
+
 // serve sends start of an answer (its text, or nothing but the headers) and
 // then ends as end does.
 func (v cutOffVendor) serve(withText bool, end http.HandlerFunc) http.HandlerFunc {
@@ -158,7 +170,8 @@ func TestCutOffAnswer_IsNeverComplete(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					h := v.harness(t, v.serve(withText, tc.end), false)
-					h.proxy.config.LLMTimeout, h.innerLimit = tc.outer, tc.innerLimit
+					h.innerLimit = tc.innerLimit
+					h.limit(tc.outer)
 
 					resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
 					assertNotComplete(t, resp.StatusCode, string(body))
@@ -217,7 +230,7 @@ func TestCutOffAnswer_FailsOver(t *testing.T) {
 // not commit the client's stream.
 func TestCutOffAnswer_BedrockFailsOverAfterMessageStart(t *testing.T) {
 	t.Parallel()
-	v := cutOffVendors(t)[4]
+	v := cutOffVendorOf(t, models.BEDROCK)
 	v.text = string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"}))
 	h := v.harness(t, v.serve(true, vendorBreaksOff), true)
 	resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
@@ -231,7 +244,7 @@ func TestCutOffAnswer_BedrockFailsOverAfterMessageStart(t *testing.T) {
 // a client must not see a normal stop and then an error.
 func TestCutOffAnswer_BedrockBreaksAfterMessageStop(t *testing.T) {
 	t.Parallel()
-	v := cutOffVendors(t)[4]
+	v := cutOffVendorOf(t, models.BEDROCK)
 	v.text += string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"})) + "\x00\x00\x00\x30\x00\x00\x00\x10garbage-not-a-frame-at-all-xxxxxxxxxxxxxxxxxxxx"
 	h := v.harness(t, v.serve(true, vendorClosesEarly), false)
 	resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
@@ -251,7 +264,7 @@ func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 		for kind, body := range map[string]string{"streamed": failoverStreamBody, "buffered": failoverChatBody} {
 			t.Run(name+"/"+kind, func(t *testing.T) {
 				t.Parallel()
-				v := cutOffVendors(t)[4]
+				v := cutOffVendorOf(t, models.BEDROCK)
 				serve := v.answers(tc.streamed, tc.buffered)
 				resp, got := v.harness(t, serve, false).post("/ai/primary/v1/chat/completions", body)
 				assertNotComplete(t, resp.StatusCode, string(got))
@@ -266,7 +279,7 @@ func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 			})
 			t.Run(name+"/anthropic "+kind, func(t *testing.T) {
 				t.Parallel()
-				v := cutOffVendors(t)[4]
+				v := cutOffVendorOf(t, models.BEDROCK)
 				h := v.harness(t, v.answers(tc.streamed, tc.buffered), false)
 				resp, body := h.post("/anthropic/primary/v1/messages", fmt.Sprintf(
 					`{"model":"gpt-4o","max_tokens":64,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, kind == "streamed"))
@@ -288,7 +301,7 @@ func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 // limit, also when the vendor never answers, and 502 for a vendor that broke.
 func TestCutOffAnswer_BufferedBridgesAreLogged(t *testing.T) {
 	t.Parallel()
-	bedrock := cutOffVendors(t)[4]
+	bedrock := cutOffVendorOf(t, models.BEDROCK)
 	silent := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 	const partial = `{"model":"jev-1.13.0","answers":{`
 	decision := func(end http.HandlerFunc) http.HandlerFunc {
@@ -325,7 +338,7 @@ func TestCutOffAnswer_BufferedBridgesAreLogged(t *testing.T) {
 			t.Run(bridge.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				h := bridge.harness(t, tc.serve)
-				h.proxy.config.LLMTimeout = tc.limit
+				h.limit(tc.limit)
 				resp, body := h.post(bridge.path, bridge.body)
 				assert.Equal(t, tc.want, resp.StatusCode, string(body))
 				logs := waitForLogs(t, h, 1)

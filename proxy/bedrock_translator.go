@@ -137,6 +137,7 @@ func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Reques
 // answer is the reply as the pump assembled it, for the agent tracing capture
 // (nil with tracing off).
 func (p *Proxy) bedrockStreamAttempt(
+	attempt *streamAttempt,
 	w http.ResponseWriter,
 	flusher http.Flusher,
 	r *http.Request,
@@ -159,13 +160,13 @@ func (p *Proxy) bedrockStreamAttempt(
 		ToolConfig:      converseInput.ToolConfig,
 	}
 
-	relay := &loopbackRelay{}
-	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), input)
+	relay := &loopbackRelay{attempt: attempt}
+	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(attempt, r, relay), input)
 	if err != nil {
 		// Nothing has been written yet, so the caller can still be given the
 		// status the inner hop or Bedrock returned instead of a 200 whose
 		// only frame says the request failed.
-		return false, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), nil).withLoopback(relay)
+		return false, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), attempt).withLoopback(relay)
 	}
 
 	stream := output.GetStream()
@@ -174,9 +175,9 @@ func (p *Proxy) bedrockStreamAttempt(
 	}
 	defer stream.Close()
 
-	committed, ended, answer, err := p.bedrockPumpStream(w, flusher, r, relay, stream, a.model, completionID, created)
+	committed, ended, answer, err := p.bedrockPumpStream(attempt, w, flusher, r, relay, stream, a.model, completionID, created)
 	if err != nil {
-		return committed, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), r.Context()).withLoopback(relay)
+		return committed, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), attempt).withLoopback(relay)
 	}
 	if ended {
 		whole = relay
@@ -193,6 +194,7 @@ func (p *Proxy) bedrockStreamAttempt(
 // written otherwise. answer is the reply it relayed in the non-streamed shape
 // while agent tracing is on, else nil.
 func (p *Proxy) bedrockPumpStream(
+	attempt *streamAttempt,
 	w http.ResponseWriter,
 	flusher http.Flusher,
 	r *http.Request,
@@ -217,6 +219,9 @@ func (p *Proxy) bedrockPumpStream(
 	var toolCalls []map[string]interface{}
 
 	send := func(delta ChatCompletionDelta, finishReason *string, usage *CompletionUsage) {
+		if !attempt.beginOutput() {
+			return // it has timed out: the next attempt may answer
+		}
 		if !committed {
 			// The first frame carries the role, and the inner hop's plugin
 			// headers go out with it.
@@ -352,8 +357,8 @@ func (p *Proxy) bedrockPumpStream(
 	}
 	// The SDK reports no error for a loopback stream that broke off, nor for
 	// one that closed cleanly before messageStop.
-	if streamErr != nil || relay.streamBroke() || finishReason == "" {
-		streamErr = llms.StreamCutOffError(r.Context(), streamErr)
+	if streamErr != nil || relay.streamBroke() || finishReason == "" || !attempt.beginOutput() {
+		streamErr = llms.StreamCutOffError(attempt, streamErr)
 		log.Error().Ctx(reqLogCtx(r)).Err(streamErr).Msg("Bedrock ConverseStream error")
 		if !committed {
 			return false, false, nil, streamErr

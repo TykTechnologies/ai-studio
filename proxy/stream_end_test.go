@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ import (
 // loopback hop.
 type endRoute struct {
 	name, path, body string
-	vendor           int // in cutOffVendors
+	vendor           models.Vendor
 	native           bool
 	auth             func(h *failoverHarness) []string
 }
@@ -31,24 +32,37 @@ type endRoute struct {
 func endRoutes() []endRoute {
 	bearer := func(*failoverHarness) []string { return nil }
 	return []endRoute{
-		{"native openai", "/llm/stream/primary/v1/chat/completions", failoverStreamBody, 0, true, bearer},
-		{"llm/call openai", "/llm/call/primary/v1/chat/completions", failoverStreamBody, 0, true, bearer},
-		{"native bedrock", "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, 4, true,
+		{"native openai", "/llm/stream/primary/v1/chat/completions", failoverStreamBody, models.OPENAI, true, bearer},
+		{"llm/call openai", "/llm/call/primary/v1/chat/completions", failoverStreamBody, models.OPENAI, true, bearer},
+		{"native bedrock", "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, models.BEDROCK, true,
 			func(h *failoverHarness) []string {
 				return []string{"Authorization", "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"}
 			}},
-		{"ai openai", "/ai/primary/v1/chat/completions", failoverStreamBody, 0, false, bearer},
-		{"ai bedrock", "/ai/primary/v1/chat/completions", failoverStreamBody, 4, false, bearer},
-		{"v1 openai", "/v1/chat/completions", strings.Replace(failoverStreamBody, `"gpt-4o"`, `"primary/gpt-4o"`, 1), 0, false, bearer},
-		{"anthropic bedrock", "/anthropic/primary/v1/messages", `{"model":"claude","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`, 4, false,
+		{"ai openai", "/ai/primary/v1/chat/completions", failoverStreamBody, models.OPENAI, false, bearer},
+		{"ai bedrock", "/ai/primary/v1/chat/completions", failoverStreamBody, models.BEDROCK, false, bearer},
+		{"v1 openai", "/v1/chat/completions", strings.Replace(failoverStreamBody, `"gpt-4o"`, `"primary/gpt-4o"`, 1), models.OPENAI, false, bearer},
+		{"v1 bedrock", "/v1/chat/completions", strings.Replace(failoverStreamBody, `"gpt-4o"`, `"primary/gpt-4o"`, 1), models.BEDROCK, false, bearer},
+		{"anthropic bedrock", "/anthropic/primary/v1/messages", `{"model":"claude","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`, models.BEDROCK, false,
 			func(h *failoverHarness) []string { return []string{"x-api-key", h.apiKey} }},
 	}
 }
 
+// endRoutesOf are the ones with the names.
+func endRoutesOf(t *testing.T, names ...string) []endRoute {
+	t.Helper()
+	var routes []endRoute
+	for _, name := range names {
+		i := slices.IndexFunc(endRoutes(), func(e endRoute) bool { return e.name == name })
+		require.GreaterOrEqual(t, i, 0, name)
+		routes = append(routes, endRoutes()[i])
+	}
+	return routes
+}
+
 func (e endRoute) harness(t *testing.T, serve func(cutOffVendor) http.HandlerFunc) *failoverHarness {
-	v := cutOffVendors(t)[e.vendor]
+	v := cutOffVendorOf(t, e.vendor)
 	h := v.harness(t, serve(v), false)
-	if e.vendor == 4 {
+	if e.vendor == models.BEDROCK {
 		h.primary.DefaultModel = "anthropic.claude-3"
 		require.NoError(t, h.db.Save(h.primary).Error)
 		require.NoError(t, h.proxy.loadResources())
@@ -96,7 +110,7 @@ func TestStreamEnd_LimitIsLoggedAs504(t *testing.T) {
 					if first == "inner" {
 						h.innerLimit = limit
 					} else {
-						h.proxy.config.LLMTimeout = limit
+						h.limit(limit)
 					}
 					resp, got, err := route.post(h)
 					switch {
@@ -123,18 +137,19 @@ func TestStreamEnd_LimitIsLoggedAs504(t *testing.T) {
 // only sees its caller hang up, and logs the 504 the client gets.
 func TestStreamEnd_OuterLimitFirst(t *testing.T) {
 	t.Parallel()
-	v := cutOffVendors(t)[0]
-	for name, end := range map[string]http.HandlerFunc{"active": v.neverEnds, "idle": vendorIdles} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h := newFailoverHarness(t, v.serve(true, end), serveOpenAIText("unused"), func(primary, _ *models.LLM) {
-				primary.Failover.Triggers = &models.LLMFailoverTriggers{AttemptTimeoutSecond: 1}
+	off := false
+	for _, v := range failoverVendors(t) {
+		for name, serve := range map[string]http.HandlerFunc{"no first byte": v.serve(false, vendorIdles), "no headers": vendorIdles} {
+			t.Run(v.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				h := v.harness(t, serve, true)
+				h.setTriggers(models.LLMFailoverTriggers{AttemptTimeoutSecond: 1, OnTimeout: &off})
+				resp, got, err := h.postCut(http.DefaultClient, "", "/ai/primary/v1/chat/completions", failoverStreamBody)
+				assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+				assertFailedBridge(t, err, got)
+				assert.Equal(t, http.StatusGatewayTimeout, waitForLogs(t, h, 1)[0].ResponseCode)
 			})
-			resp, got, err := h.postCut(http.DefaultClient, "", "/ai/primary/v1/chat/completions", failoverStreamBody)
-			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			assertFailedBridge(t, err, got)
-			assert.Equal(t, http.StatusGatewayTimeout, waitForLogs(t, h, 1)[0].ResponseCode)
-		})
+		}
 	}
 }
 
@@ -193,7 +208,7 @@ func TestStreamEnd_VendorCutsTheStream(t *testing.T) {
 						}
 					case name == "closes early":
 						assert.NoError(t, err)
-						assert.Equal(t, map[bool]string{true: cutOffVendors(t)[route.vendor].text}[withText], got)
+						assert.Equal(t, map[bool]string{true: cutOffVendorOf(t, route.vendor).text}[withText], got)
 					default:
 						assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 					}
@@ -207,18 +222,17 @@ func TestStreamEnd_VendorCutsTheStream(t *testing.T) {
 
 // Why a stream ended is on the gateway's span, apart from the status.
 func TestStreamEnd_ReasonOnTheSpan(t *testing.T) {
-	for _, vendor := range []int{0, 2} { // the native routes of OpenAI and Bedrock
-		route := endRoutes()[vendor]
+	for _, route := range endRoutesOf(t, "native openai", "native bedrock") {
 		for name, tc := range map[string]struct {
 			limit time.Duration
 			end   http.HandlerFunc
 			want  streamEnd
 		}{
-			"limit":        {500 * time.Millisecond, vendorIdles, streamTimedOut},
+			"limit":        {500 * time.Millisecond, vendorIdles, streamTooLong},
 			"breaks off":   {0, vendorBreaksOff, streamVendorBroke},
 			"closes early": {0, vendorClosesEarly, streamVendorBroke},
 			"whole": {0, func(w http.ResponseWriter, _ *http.Request) {
-				if route.vendor == 0 {
+				if route.vendor == models.OPENAI {
 					_, _ = io.WriteString(w, "data: [DONE]\n\n")
 				} else {
 					_, _ = w.Write(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
@@ -228,7 +242,7 @@ func TestStreamEnd_ReasonOnTheSpan(t *testing.T) {
 			t.Run(route.name+"/"+name, func(t *testing.T) {
 				rec := withSpanRecorder(t)
 				h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, tc.end) })
-				h.proxy.config.LLMTimeout = tc.limit
+				h.limit(tc.limit)
 				resp, _, _ := route.post(h)
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				require.Eventually(t, func() bool {
@@ -325,7 +339,7 @@ func hopHeaders(t *testing.T, at time.Time) []string {
 // of what it was sent still runs: the client left, nothing timed out.
 func TestStreamEnd_DeadlinePassesDuringTheLastCheck(t *testing.T) {
 	t.Parallel()
-	for _, route := range endRoutes()[1:3] { // /llm/call of OpenAI, native Bedrock
+	for _, route := range endRoutesOf(t, "llm/call openai", "native bedrock") {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			for attempt := 0; attempt < 10; attempt++ {
@@ -382,7 +396,7 @@ func TestStreamEnd_VendorErrorTextStaysBack(t *testing.T) {
 		},
 		Payload: []byte(`{"message":"the vendor's own words"}`),
 	}))
-	route := endRoutes()[6]
+	route := endRoutesOf(t, "anthropic bedrock")[0]
 	h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
 		v.text = frame.String()
 		return v.serve(true, vendorClosesEarly)
