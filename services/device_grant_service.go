@@ -264,13 +264,13 @@ func (s *DeviceGrantService) Poll(deviceCode, clientID string, check func(*model
 			return ErrDeviceCodeInvalid
 		}
 		var err error
-		issued, err = s.tokens.issue(tx, grant)
+		issued, err = s.tokens.signIn(tx, grant)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	recordPolicyToken(s.db, issued.policyClient)
+	s.tokens.signedIn(issued)
 	return issued, nil
 }
 

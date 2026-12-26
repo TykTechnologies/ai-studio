@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -93,6 +95,14 @@ func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
 // newStackBehind is newStack with another front.
 func newStackBehind(t *testing.T, agentType string, tokenTTL time.Duration, newFront func(t *testing.T, dir, studio, edge string) *front) *stack {
 	t.Helper()
+	return newStackOn(t, "", agentType, tokenTTL, newFront)
+}
+
+// newStackOn is newStackBehind with, unless server is "", two Studio replicas
+// on a new database of that Postgres server (a URL). The front sends the token requests
+// to each in turn.
+func newStackOn(t *testing.T, server, agentType string, tokenTTL time.Duration, newFront func(t *testing.T, dir, studio, edge string) *front) *stack {
+	t.Helper()
 	studioBin, gatewayBin := requireEnv(t, "SIGNIN_STUDIO_BIN"), requireEnv(t, "SIGNIN_GATEWAY_BIN")
 	license := requireEnv(t, "TYK_AI_LICENSE")
 
@@ -134,11 +144,21 @@ func newStackBehind(t *testing.T, agentType string, tokenTTL time.Duration, newF
 		"GRPC_TLS_INSECURE=true", "GRPC_AUTH_TOKEN=" + grpcToken,
 		"ALLOW_INTERNAL_NETWORK_ACCESS=true", "LOG_LEVEL=info",
 	}
+	if server != "" {
+		studioEnv = append(studioEnv, "DATABASE_TYPE=postgres", "DATABASE_URL="+newDatabase(t, server))
+	}
 	s.startStudio = func() {
 		s.stopStudio = s.run(t, "studio", studioBin, studioEnv)
 		waitHTTP(t, s.studio+"/ready")
 	}
 	s.startStudio()
+	if server != "" {
+		port := freePort(t)
+		s.run(t, "studio-2", studioBin, append(slices.Clone(studioEnv),
+			"SERVER_PORT="+port, "PROXY_PORT="+freePort(t), "GRPC_PORT="+freePort(t)))
+		waitHTTP(t, "http://127.0.0.1:"+port+"/ready")
+		s.front.addReplica(t, "http://127.0.0.1:"+port)
+	}
 	s.seed(t, vendor, key, endpoint, tokenTTL)
 
 	s.edgeD = filepath.Join(s.dir, "edge.db")
@@ -154,6 +174,28 @@ func newStackBehind(t *testing.T, agentType string, tokenTTL time.Duration, newF
 	})
 	waitHTTP(t, s.edge+"/health")
 	return s
+}
+
+// newDatabase makes a database on the Postgres server at dsn, a URL, for the
+// length of the test, and returns its URL.
+func newDatabase(t *testing.T, dsn string) string {
+	t.Helper()
+	server, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	name := "signin_" + random(t)[:16]
+	require.NoError(t, server.Exec("CREATE DATABASE "+name).Error)
+	t.Cleanup(func() {
+		if err := server.Exec("DROP DATABASE " + name + " WITH (FORCE)").Error; err != nil {
+			t.Errorf("the database stays: %v", err)
+		}
+		if db, err := server.DB(); err == nil {
+			_ = db.Close()
+		}
+	})
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.Path = "/" + name
+	return u.String()
 }
 
 // pulseConfig is the gateway's configuration for sending usage to Studio.
@@ -449,13 +491,16 @@ type front struct {
 	access string // the last bearer token on a model call
 	fresh  string // the last refresh token issued
 	policy []byte // the last settings an agent was served
+
+	replica *httputil.ReverseProxy // a second Studio, or nil
+	turn    int                    // token requests so far
 }
 
 type call struct {
 	At     time.Time
 	Method string
 	Path   string
-	To     string // "studio" or "edge"
+	To     string // "studio", "studio-2" or "edge"
 	Status int
 	Grant  string // grant_type of a token request
 	Token  string // fingerprint of the bearer token
@@ -488,18 +533,28 @@ func newFront(t *testing.T, dir, studio, edge string) *front {
 	return f
 }
 
+func (f *front) proxyTo(t *testing.T, target string) *httputil.ReverseProxy {
+	t.Helper()
+	u, err := url.Parse(target)
+	require.NoError(t, err)
+	return &httputil.ReverseProxy{
+		Rewrite:        func(r *httputil.ProxyRequest) { r.SetURL(u); r.SetXForwarded(); r.Out.Host = r.In.Host },
+		ModifyResponse: f.keep,
+	}
+}
+
+// addReplica has every second token request go to another Studio.
+func (f *front) addReplica(t *testing.T, studio string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replica = f.proxyTo(t, studio)
+}
+
 // serve routes what arrives at ln until the end of the test.
 func (f *front) serve(t *testing.T, ln net.Listener, studio, edge string) {
 	t.Helper()
-	proxyTo := func(target string) *httputil.ReverseProxy {
-		u, err := url.Parse(target)
-		require.NoError(t, err)
-		return &httputil.ReverseProxy{
-			Rewrite:        func(r *httputil.ProxyRequest) { r.SetURL(u); r.SetXForwarded(); r.Out.Host = r.In.Host },
-			ModifyResponse: f.keep,
-		}
-	}
-	toStudio, toEdge := proxyTo(studio), proxyTo(edge)
+	toStudio, toEdge := f.proxyTo(t, studio), f.proxyTo(t, edge)
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := call{At: time.Now(), Method: r.Method, Path: r.URL.Path, To: "studio"}
 		next := toStudio
@@ -517,6 +572,11 @@ func (f *front) serve(t *testing.T, ln net.Listener, studio, edge string) {
 			if form, err := url.ParseQuery(string(b)); err == nil {
 				c.Grant = form.Get("grant_type")
 			}
+			f.mu.Lock()
+			if f.turn++; f.replica != nil && f.turn%2 == 0 {
+				c.To, next = "studio-2", f.replica
+			}
+			f.mu.Unlock()
 		}
 		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		if settingsPath.MatchString(r.URL.Path) {

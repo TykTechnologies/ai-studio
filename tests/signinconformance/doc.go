@@ -35,6 +35,8 @@
 //	SIGNIN_STUDIO_BIN, SIGNIN_GATEWAY_BIN  Enterprise binaries (required; make builds them)
 //	TYK_AI_LICENSE                         Enterprise license (required; never logged)
 //	CLAUDE_BIN                             Claude Code (default: claude on the PATH)
+//	SIGNIN_POSTGRES_URL                    TestClaudeCodeTwoSessions: run it also with two Studio replicas on
+//	                                       a new database of this Postgres server (an administrator's URL)
 //	SIGNIN_FRONT_IP                        address of the front (default 127.0.0.1, over http;
 //	                                       any other address is served over https with a throwaway CA)
 //	SIGNIN_FRONT_NAME                      host name for that address (default: the address)

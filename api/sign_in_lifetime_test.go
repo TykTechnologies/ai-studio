@@ -100,14 +100,14 @@ func TestTokenReuseIsAudited(t *testing.T) {
 	f := newDeviceFixture(t)
 	trail := &keptAudit{}
 	f.api.service.SetAuditService(trail)
-	only := func(t *testing.T) (*models.AuditRecord, string) {
+	only := func(t *testing.T, action string) (*models.AuditRecord, string) {
 		t.Helper()
 		require.Len(t, trail.recs, 1)
 		rec := trail.recs[0]
 		trail.recs = nil
 		all, err := json.Marshal(rec)
 		require.NoError(t, err)
-		assert.Equal(t, "OAuth Token Reuse", rec.Action)
+		assert.Equal(t, action, rec.Action)
 		assert.Equal(t, f.user.ID, rec.UserID)
 		assert.Equal(t, f.user.Email, rec.UserEmail)
 		assert.Equal(t, testRemoteAddr, rec.IP)
@@ -128,25 +128,42 @@ func TestTokenReuseIsAudited(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		assert.Empty(t, trail.recs, "a refresh is no reuse")
 
+		// Claude Code's sessions share the sign-in: it stays (d5wx.450).
 		for range 3 {
 			status, oe, _ := f.refreshTool(first.RefreshToken)
 			assert.Equal(t, http.StatusBadRequest, status)
 			assert.Equal(t, "invalid_grant", oe.Error)
 		}
-		status, _, _ = f.refreshTool(second.RefreshToken)
-		assert.Equal(t, http.StatusBadRequest, status, "the family is revoked")
+		status, _, third := f.refreshTool(second.RefreshToken)
+		assert.Equal(t, http.StatusOK, status)
 
-		rec, all := only(t)
-		assert.Equal(t, f.refreshRow(t, first.RefreshToken).ClientID, rec.ResourceID)
-		var d map[string]any
-		require.NoError(t, json.Unmarshal([]byte(rec.Diff), &d))
-		assert.Equal(t, "refresh token", d["reused"])
-		assert.Equal(t, models.AgentTypeClaudeCode, d["agent_type"])
-		assert.Equal(t, rec.IP, d["address"])
-		assert.Equal(t, "/x/claude-code/oauth/token", rec.URL)
-		assert.Equal(t, "/x/:agentType/oauth/token", rec.Route)
-		assert.EqualValues(t, f.user.ID, d["user_id"])
+		details := func(rec *models.AuditRecord) (d map[string]any) {
+			require.NoError(t, json.Unmarshal([]byte(rec.Diff), &d))
+			assert.Equal(t, models.AgentTypeClaudeCode, d["agent_type"])
+			assert.Equal(t, rec.IP, d["address"])
+			assert.EqualValues(t, f.user.ID, d["user_id"])
+			assert.Equal(t, f.refreshRow(t, first.RefreshToken).FamilyID, d["sign_in"])
+			assert.Equal(t, f.refreshRow(t, first.RefreshToken).ClientID, rec.ResourceID)
+			assert.Equal(t, "/x/claude-code/oauth/token", rec.URL)
+			assert.Equal(t, "/x/:agentType/oauth/token", rec.Route)
+			return d
+		}
+		rec, all := only(t, "OAuth Token Refused")
+		assert.Equal(t, "refresh token", details(rec)["reused"])
+		assert.Contains(t, rec.Error, "the sign-in stays")
 		secretFree(t, all, first.RefreshToken, second.RefreshToken, first.AccessToken, second.AccessToken)
+
+		// The user signs in again soon after.
+		again := f.signInTool(t)
+		rec, all = only(t, "OAuth Sign-In Revoked")
+		assert.NotEmpty(t, details(rec)["refused_at"])
+		assert.Contains(t, rec.Error, "signed in again")
+		secretFree(t, all, first.RefreshToken, third.RefreshToken, again.RefreshToken, third.AccessToken, again.AccessToken)
+		status, _, _ = f.refreshTool(third.RefreshToken)
+		assert.Equal(t, http.StatusBadRequest, status, "the earlier sign-in is over")
+		status, _, _ = f.refreshTool(again.RefreshToken)
+		assert.Equal(t, http.StatusOK, status)
+		assert.Empty(t, trail.recs)
 	})
 
 	t.Run("an authorization code", func(t *testing.T) {
@@ -161,7 +178,7 @@ func TestTokenReuseIsAudited(t *testing.T) {
 			assert.Equal(t, i > 0, strings.Contains(logs, "revoked before, presented by client"), "attempt %d", i+1)
 			secretFree(t, logs, code)
 		}
-		rec, all := only(t)
+		rec, all := only(t, "OAuth Token Reuse")
 		assert.Equal(t, "/oauth/token", rec.URL)
 		assert.Equal(t, "/oauth/token", rec.Route)
 		assert.Equal(t, f.client.ClientID, rec.ResourceID)

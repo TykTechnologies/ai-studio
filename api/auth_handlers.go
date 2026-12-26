@@ -1569,13 +1569,15 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process authorization code."})
 		return
 	}
+	a.reportEndedSignIns(c, issued)
 	writeIssuedTokens(c, issued)
 }
 
 // refreshOAuthToken answers the refresh_token grant for an authenticated
 // client: the token must be the client's, its user active and its App
 // still the user's and active. The token is rotated; one that was already
-// used revokes its family.
+// used revokes its family, or, from Claude Code's sign-in client,
+// is only refused.
 func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenService, clientID, refreshToken string) {
 	invalid := OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired refresh token."}
 	rt, err := tokens.FindRefreshToken(refreshToken)
@@ -1612,6 +1614,16 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 		return
 	}
 	switch {
+	case errors.Is(err, services.ErrRefreshTokenRefused):
+		log.Printf("Token endpoint: used refresh token presented again by client %s from %s and refused; token family %s of user %d stays",
+			clientID, c.ClientIP(), rt.FamilyID, rt.UserID)
+		// Audited once a token: a client may go on presenting it.
+		if !errors.Is(err, services.ErrRefreshTokenRefusedAgain) {
+			a.service.AuditTokenReuse(c.Request.Context(), services.TokenReuse{
+				What: services.ReusedRefreshToken, Refused: true, PresentedBy: clientID, Token: rt, TokenRequest: tokenRequest(c)})
+		}
+		c.JSON(http.StatusBadRequest, invalid)
+		return
 	case errors.Is(err, services.ErrRefreshTokenReused):
 		// Audited once: a token of a family that was revoked before, by the
 		// first reuse or a sign-out, is only logged.
@@ -1710,8 +1722,21 @@ func (a *API) reportTokenReuse(c *gin.Context, what, presentedBy string, rt *mod
 	log.Printf("Token endpoint: used %s presented again by client %s from %s; token family %s of user %d (client %s, agent type %q) revoked",
 		what, presentedBy, c.ClientIP(), rt.FamilyID, rt.UserID, rt.ClientID, rt.AgentType)
 	a.service.AuditTokenReuse(c.Request.Context(), services.TokenReuse{
-		What: what, PresentedBy: presentedBy, IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
-		Path: c.Request.URL.Path, Route: c.FullPath(), Token: rt})
+		What: what, PresentedBy: presentedBy, Token: rt, TokenRequest: tokenRequest(c)})
+}
+
+// reportEndedSignIns logs, and records in the audit trail, the earlier
+// sign-ins that the new one revoked.
+func (a *API) reportEndedSignIns(c *gin.Context, issued *services.IssuedTokens) {
+	for _, e := range issued.EndedSignIns {
+		log.Printf("Token endpoint: user %d signed in again with client %s soon after a used refresh token of token family %s was refused; that family is revoked",
+			e.Token.UserID, e.Token.ClientID, e.Token.FamilyID)
+		a.service.AuditEndedSignIn(c.Request.Context(), e, tokenRequest(c))
+	}
+}
+
+func tokenRequest(c *gin.Context) services.TokenRequest {
+	return services.TokenRequest{IP: c.ClientIP(), UserAgent: c.Request.UserAgent(), Path: c.Request.URL.Path, Route: c.FullPath()}
 }
 
 // writeIssuedTokens sends the token response. It never carries the App's

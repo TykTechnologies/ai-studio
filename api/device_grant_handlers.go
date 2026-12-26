@@ -165,6 +165,7 @@ func (a *API) redeemDeviceCode(c *gin.Context, tokens *services.OAuthTokenServic
 	issued, err := services.NewDeviceGrantService(a.config.DB, tokens).Poll(deviceCode, clientID, check)
 	switch {
 	case err == nil:
+		a.reportEndedSignIns(c, issued)
 		writeIssuedTokens(c, issued)
 	case refused != nil:
 		c.JSON(refusedStatus, *refused)
