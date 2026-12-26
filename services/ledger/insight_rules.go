@@ -51,8 +51,17 @@ func cacheMisses(s *judged) (out []finding) {
 		in := cache{c.ThreadID, c.LLMID, c.Vendor, c.Model}
 		recent := used[in]
 		before, byTheGateway := goesOnFrom(c, last), false
+		var sent []*block // the messages of c
 		for _, b := range recent {
-			if (before == nil || b.MessageBlocks > before.MessageBlocks) && gatewayChangedMessages(b, c, s.keys[c.KeyID]) {
+			s.check()
+			if before != nil && b.MessageBlocks <= before.MessageBlocks || b.ChainHashReceived == nil && c.ChainHashReceived == nil {
+				continue
+			}
+			if sent == nil {
+				s.blocksOf(c)
+				sent = s.context
+			}
+			if gatewayChangedMessages(b, c, sent, s.keys[c.KeyID]) {
 				before, byTheGateway = b, true
 			}
 		}
@@ -101,7 +110,9 @@ type (
 )
 
 // recentCalls is how many calls to the same cache are looked at for one whose
-// messages the gateway changed. A harness makes calls of its own in between.
+// messages the gateway changed, as many as an edge remembers to tell what a call
+// goes on from. A harness makes calls of its own in between. With more of them the
+// miss is not reported.
 const recentCalls = 4
 
 // goesOnFrom is the earlier call whose messages a call starts with, all of them,
@@ -127,37 +138,38 @@ func goesOnFrom(c *call, last map[messages]*call) *call {
 // that an earlier one sent although the caller had sent the same ones. Of what the
 // caller sent, only a hash of all messages is stored. It is that of the earlier
 // call and the messages added since if the caller changed nothing and the gateway
-// left the added ones alone; else nothing is proven. key is the one the hashes
-// were made with, nil when it is not known.
-func gatewayChangedMessages(before, c *call, key *contextledger.Key) bool {
+// left the added ones alone; else nothing is proven. sent are the messages of c,
+// all of them. key is the one the hashes were made with, nil when it is not known.
+func gatewayChangedMessages(before, c *call, sent []*block, key *contextledger.Key) bool {
 	n := before.MessageBlocks
-	if n == 0 || n > c.MessageBlocks || before.ChainHashReceived == nil && c.ChainHashReceived == nil {
+	if n < 1 || n > len(sent) || len(sent) != c.MessageBlocks {
 		return false
 	}
-	// The last of the messages both have, and those added.
-	blocks := make([]*block, c.MessageBlocks-n+1)
-	for from, end := c, c.MessageBlocks; from != nil && end >= n; from, end = from.parent, min(end, from.KeptBlocks) {
-		for _, b := range from.input {
-			if b.Ordinal >= n-1 && b.Ordinal < end {
-				blocks[b.Ordinal-n+1] = b
-			}
-		}
-	}
-	if slices.Contains(blocks, nil) || bytes.Equal(blocks[0].ChainHash, before.ChainHash) {
+	last := sent[n-1] // of the messages both have
+	if bytes.Equal(last.ChainHash, before.ChainHash) {
 		return false
 	}
 	had := received(before.ChainHashReceived, before.ChainHash)
 	if c.ChainHashReceived == nil {
-		return bytes.Equal(blocks[0].ChainHash, had)
+		return bytes.Equal(last.ChainHash, had)
 	}
-	if key == nil {
+	chain, ok := storedHash(had)
+	if key == nil || !ok {
 		return false
 	}
-	chain := contextledger.Hash(had)
-	for _, b := range blocks[1:] {
-		chain = key.Chain(chain, contextledger.Hash(b.Fingerprint))
+	for _, b := range sent[n:] {
+		added, ok := storedHash(b.Fingerprint)
+		if !ok {
+			return false
+		}
+		chain = key.Chain(chain, added)
 	}
 	return bytes.Equal(chain[:], c.ChainHashReceived)
+}
+
+// storedHash is a stored hash, not ok when it has another length than one.
+func storedHash(stored []byte) (h contextledger.Hash, ok bool) {
+	return h, copy(h[:], stored) == len(h) && len(stored) == len(h)
 }
 
 // missCause tells why a call did not read what the one before had left in the

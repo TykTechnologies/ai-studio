@@ -3,6 +3,9 @@ package ledger
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,10 +230,52 @@ func TestCacheMisses(t *testing.T) {
 	again := last
 	again.ChainHash, again.ChainHashReceived = []byte("changed"), last.ChainHash
 	before, c := &call{LedgerCall: &last}, &call{LedgerCall: &again}
-	c.input = []*block{{LedgerBlock: &models.LedgerBlock{Ordinal: last.MessageBlocks - 1, ChainHash: again.ChainHash}}}
-	assert.True(t, gatewayChangedMessages(before, c, testKey))
+	sent := slices.Repeat([]*block{{LedgerBlock: &models.LedgerBlock{ChainHash: again.ChainHash}}}, last.MessageBlocks)
+	assert.True(t, gatewayChangedMessages(before, c, sent, testKey))
+	assert.False(t, gatewayChangedMessages(before, c, sent[1:], testKey), "a message is missing")
 	again.ChainHashReceived = []byte("the harness changed them too")
-	assert.False(t, gatewayChangedMessages(before, c, testKey))
+	assert.False(t, gatewayChangedMessages(before, c, sent, testKey))
+
+	// Rows that do not fit together prove nothing, and cost no more than others.
+	for name, change := range map[string]func(*sessionRows){
+		"more messages than rows": func(rows *sessionRows) {
+			for i := range rows.calls {
+				if i > 0 {
+					rows.calls[i].MessageBlocks = math.MaxInt32
+				}
+			}
+		},
+		"fewer messages than rows": func(rows *sessionRows) {
+			for i := range rows.calls {
+				rows.calls[i].MessageBlocks = 1
+			}
+		},
+		"no messages": func(rows *sessionRows) {
+			for i := range rows.calls {
+				rows.calls[i].MessageBlocks = -1
+			}
+		},
+		"short hashes received": func(rows *sessionRows) {
+			for i := range rows.calls {
+				rows.calls[i].ChainHashReceived = rows.calls[i].ChainHashReceived[:3]
+			}
+		},
+		"short fingerprints": func(rows *sessionRows) {
+			for i := range rows.blocks {
+				rows.blocks[i].Fingerprint = rows.blocks[i].Fingerprint[:3]
+			}
+		},
+	} {
+		rows := stamped(nothing).arrived()
+		change(&rows)
+		l := rawLedger(rows)
+		var start, end runtime.MemStats
+		runtime.ReadMemStats(&start)
+		found := cacheMisses(&judged{sessionLedger: l, until: time.Now().Add(time.Minute)})
+		runtime.ReadMemStats(&end)
+		assert.Empty(t, found, name)
+		assert.Less(t, end.TotalAlloc-start.TotalAlloc, uint64(10<<20), name)
+	}
 
 	// A longer lifetime, and none that is known.
 	k = cached(t, tokens)
