@@ -1,0 +1,140 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+
+	"github.com/rs/zerolog/log"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// streamEnd is why a vendor's answer ended. It is recorded (span attribute
+// attrStreamEnd, log field stream_end) apart from the HTTP status, which the
+// client often has before the answer ends.
+type streamEnd string
+
+const (
+	streamCompleted   streamEnd = "completed"
+	streamTimedOut    streamEnd = "timeout"      // a gateway limit, this hop's or the outer one's
+	streamVendorBroke streamEnd = "vendor_broke" // the connection broke, or closed before the end marker
+	streamClientLeft  streamEnd = "client_left"
+)
+
+const attrStreamEnd = "aistudio.stream.end"
+
+// cutOff reports an answer that is not whole through no doing of the client.
+func (e streamEnd) cutOff() bool { return e == streamTimedOut || e == streamVendorBroke }
+
+// logStatus is the proxy log's status for an answer that was cut off.
+func (e streamEnd) logStatus() int {
+	if e == streamTimedOut {
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusBadGateway
+}
+
+// cutReason is the usage estimate's reason for a stream that ended so.
+func (e streamEnd) cutReason() streamCut {
+	switch e {
+	case streamTimedOut:
+		return cutTimeout
+	case streamClientLeft:
+		return cutClientGone
+	}
+	return cutUpstreamError
+}
+
+// limitPassed reports that r is over because a gateway limit passed: a
+// deadline on r itself, or the outer hop's, which arrives as a hang-up.
+func limitPassed(r *http.Request) bool {
+	return errors.Is(r.Context().Err(), context.DeadlineExceeded) || IsInternalHop(r) && outerDeadlinePassed(r)
+}
+
+// failedStreamEnd is why a vendor call ended whose send or read failed with err.
+func failedStreamEnd(r *http.Request, err error) streamEnd {
+	switch {
+	case upstreamTransportStatus(err) == http.StatusGatewayTimeout, r.Context().Err() != nil && limitPassed(r):
+		return streamTimedOut
+	case r.Context().Err() != nil:
+		return streamClientLeft
+	}
+	return streamVendorBroke
+}
+
+// goneStreamEnd is why a stream ended whose client is no longer there.
+func goneStreamEnd(r *http.Request) streamEnd {
+	if limitPassed(r) {
+		return streamTimedOut
+	}
+	return streamClientLeft
+}
+
+// noteStreamEnd records why the vendor's answer to r ended.
+func noteStreamEnd(r *http.Request, vendor string, end streamEnd) {
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(attrStreamEnd, string(end)))
+	if !end.cutOff() {
+		return
+	}
+	log.Warn().Ctx(r.Context()).Str("vendor", vendor).Str("stream_end", string(end)).Msg("The vendor's answer was cut off")
+}
+
+// hdrInternalStreamEnd names, on the gateway's own loopback hop, the hopEnd
+// through which the inner hop tells the outer one that its answer is cut off.
+// The two hops are one process, so the reason itself never travels, and the
+// connection can break as it does for any client. It is trusted only with the
+// hop token and never leaves for a vendor (stripLoopbackMarkers).
+const hdrInternalStreamEnd = "X-Tyk-Internal-Stream-End"
+
+// hopEnd is why the answer of one loopback request was cut off, if it was.
+type hopEnd struct{ end atomic.Value } // streamEnd
+
+func (h *hopEnd) get() streamEnd {
+	if h == nil {
+		return ""
+	}
+	end, _ := h.end.Load().(streamEnd)
+	return end
+}
+
+var (
+	hopEnds   sync.Map // string -> *hopEnd
+	hopEndSeq atomic.Uint64
+)
+
+// setLoopbackStreamEnd names a new hopEnd on a loopback request. Call done
+// once the request has its response: the inner hop has taken it by then.
+func setLoopbackStreamEnd(req *http.Request) (hop *hopEnd, done func()) {
+	hop = &hopEnd{}
+	key := strconv.FormatUint(hopEndSeq.Add(1), 36)
+	hopEnds.Store(key, hop)
+	req.Header.Set(hdrInternalStreamEnd, key)
+	return hop, func() { hopEnds.Delete(key) }
+}
+
+type hopEndKey struct{}
+
+// withHopEnd puts the hopEnd an inner hop's request names on its context.
+func withHopEnd(r *http.Request) *http.Request {
+	key := r.Header.Get(hdrInternalStreamEnd)
+	if key == "" || !IsInternalHop(r) {
+		return r
+	}
+	hop, ok := hopEnds.Load(key)
+	if !ok {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), hopEndKey{}, hop))
+}
+
+// tellOuterHop tells the outer hop, if there is one, that the answer to r is
+// cut off. Call it before the answer ends.
+func tellOuterHop(r *http.Request, end streamEnd) {
+	if hop, _ := r.Context().Value(hopEndKey{}).(*hopEnd); hop != nil && end.cutOff() {
+		hop.end.Store(end)
+	}
+}

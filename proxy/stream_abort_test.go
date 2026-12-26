@@ -525,8 +525,8 @@ func TestBrokenStream_BedrockBridges(t *testing.T) {
 					v.broken = brokenStream("application/vnd.amazon.eventstream", []byte(whole[:c.end]))
 					resp, body := b.post(h)
 					got := string(body)
-					if c.end == 0 && !b.anthropic {
-						// /ai/ and /v1 have sent nothing: the status says it.
+					if c.end == 0 {
+						// Nothing was sent: the status says it.
 						assert.Equal(t, http.StatusBadGateway, resp.StatusCode, got)
 						assert.Contains(t, got, `"error":{`)
 						return

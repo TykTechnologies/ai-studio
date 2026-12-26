@@ -283,13 +283,22 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		writeAnthropicSSEError(w, flusher, "invalid_request_error", "Response blocked by filter: "+msg)
 		return
 	}
-	if streamErr == nil && relay.streamBroke() {
+	// The SDK reports no error for a stream that broke off, nor for one that
+	// closed cleanly before messageStop.
+	if streamErr == nil && (relay.streamBroke() || st.stopReason == "") {
 		streamErr = io.ErrUnexpectedEOF
 	}
 	if streamErr != nil {
-		// The stream broke: end it with an error event, never with the
-		// message_stop that would read as a complete answer.
 		log.Error().Ctx(r.Context()).Err(streamErr).Msg("Bedrock Anthropic stream error")
+		f := classifyBedrockError(streamErr, r.Context()).withLoopback(relay)
+		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
+		if !st.sentStart {
+			// Nothing was sent: the status can still say it.
+			respondAnthropicAttemptFailure(w, f, "the Bedrock stream failed before it completed")
+			return
+		}
+		// End it with an error event, never with the message_stop that would
+		// read as a complete answer.
 		writeAnthropicSSEError(w, flusher, "api_error", "the Bedrock stream failed before it completed")
 		return
 	}
