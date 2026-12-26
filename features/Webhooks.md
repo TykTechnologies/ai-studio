@@ -67,6 +67,9 @@ CRUD handler ──emit──▶ event bus (pkg/eventbridge, synchronous)
 - **Wiring**: `services.Service.InitWebhooks` (called from `main.go` after
   the event bus is attached, in both control and standalone mode — standalone
   now creates a node-local bus), stopped first in `Service.Cleanup`.
+- **Internal topics**: the ingestor skips `webhooks.*` and `budget.sync`
+  (`internalTopic`), so they are never stored, delivered or offered, whatever a
+  target's filters say.
 - **Models**: `models/webhook.go` — `WebhookTarget`, `WebhookEvent`,
   `WebhookDelivery`, `WebhookDeliveryAttempt`. Custom headers and signing
   secrets are encrypted at rest with `TYK_AI_SECRET_KEY` through GORM hooks;
@@ -135,8 +138,10 @@ where in words, and the `slack` preset is built from it:
   kinds, score and judge verdict, and the filter, request and compliance
   event.
 - **Budget alert:** the team or project, the member and their App for an
-  allocation, the threshold, and what was spent of which limit in which period.
-  Link is `SITE_URL/admin/<groups|projects>/<id>` (`budget_alerts.go`).
+  allocation, the threshold, and what was spent of which limit in which period;
+  for an over-allocation, the sum of the allocations and the budget. Link is
+  `SITE_URL/admin/<groups|projects>/<id>`, built by `adminLink` like that of an
+  object event (`budget_alerts.go`).
 - **Object event:** the acting user's name (looked up in `users`; else
   `user #N`, else `system`), the change, and the object. Link is
   `SITE_URL/admin/<llms|apps|datasources|tools|users>/<id>`, except for a
