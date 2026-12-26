@@ -89,7 +89,10 @@ var agentState struct {
 	statusHash string    // tokenbinding.AgentStatusHash of the list; "" when none was sent since the start
 	known      map[uint32]bool
 	unchecked  bool
-	lists      *hubLists
+	// told: the control plane has sent a table, with its agents or without,
+	// so what this edge holds is all it says (tellsLocked).
+	told  bool
+	lists *hubLists
 }
 
 // sentAgent is an agent entry that came with its App, and when.
@@ -189,6 +192,7 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 	defer st.applyMu.Unlock()
 	st.mu.Lock()
 	unchecked := st.unchecked
+	st.told = st.told || msg.Full
 	switch {
 	case msg.AgentStatusSet:
 		hash, readAt := tokenbinding.AgentStatusHash(msg.SuspendedAgentApps), readTime(msg.ReadAt)
@@ -354,7 +358,7 @@ func restoreAgents(lists *hubLists) {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
 	st := &agentState
-	st.lists, st.unchecked = lists, false
+	st.lists, st.unchecked, st.told = lists, false, false
 	var unread error
 	read := func(kind string) (*pb.TokenBindingTable, time.Time) {
 		msg := &pb.TokenBindingTable{}
@@ -584,7 +588,7 @@ func ForgetAgents() {
 	st.pushed, st.pushedHash, st.pushedHeld, st.pushedAt = nil, "", false, time.Time{}
 	st.sent, st.sentOver, st.snapshot, st.snapshotAt, st.snapshotTaken = nil, time.Time{}, nil, time.Time{}, time.Time{}
 	st.statusSet, st.suspended, st.statusAt, st.statusHash = false, nil, time.Time{}, ""
-	st.known, st.unchecked, st.lists = nil, false, nil
+	st.known, st.unchecked, st.told, st.lists = nil, false, false, nil
 	rebuildAgentsLocked()
 }
 
@@ -606,6 +610,14 @@ func AgentStatusHash() string {
 		}
 	}
 	return agentState.statusHash
+}
+
+// tellsLocked reports whether the control plane has ever told this edge its
+// agents. Its first table does, also without agents, and so do the lists
+// stored from it. A control plane that sends no lists leaves nothing stored:
+// after a restart, the edge waits for its first table again.
+func tellsLocked() bool {
+	return agentState.told || agentState.pushed != nil || agentState.suspended != nil
 }
 
 // rebuildAgentsLocked installs the registry of agentState.
@@ -697,8 +709,11 @@ func rebuildAgentsLocked() {
 		}
 	}
 	build := agentregistry.NewKnowing
-	if st.unchecked {
+	switch {
+	case st.unchecked:
 		build = agentregistry.NewUnchecked
+	case !tellsLocked():
+		build = agentregistry.NewUntold
 	}
 	installedAgents.Store(build(out, st.known))
 }
@@ -740,7 +755,7 @@ func InstalledAgents() *agentregistry.Registry {
 	if r := installedAgents.Load(); r != nil {
 		return r
 	}
-	return agentregistry.New(nil)
+	return agentregistry.NewUntold(nil, nil)
 }
 
 // agentSuspended is the refusal (403 agent_suspended, contract section 5)

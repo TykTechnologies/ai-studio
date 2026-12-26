@@ -55,6 +55,8 @@ type Registry struct {
 	// unchecked: the gateway could not read which agents are suspended
 	// (NewUnchecked).
 	unchecked bool
+	// untold: the control plane has not sent its agents yet (NewUntold).
+	untold bool
 }
 
 // ErrUnresolved: the request's App is an agent, but its registry entry (its
@@ -125,6 +127,15 @@ func NewUnchecked(cfgs []*pb.AgentAppConfig, known map[uint32]bool) *Registry {
 	return r
 }
 
+// NewUntold is NewKnowing for a gateway that has only a snapshot's agents, as
+// the control plane has not sent it any others yet. Those it has are resolved
+// as in NewKnowing.
+func NewUntold(cfgs []*pb.AgentAppConfig, known map[uint32]bool) *Registry {
+	r := NewKnowing(cfgs, known)
+	r.untold = true
+	return r
+}
+
 // Unresolved reports whether appID is known to be an agent App that the
 // registry has no entry for, or cannot vouch for (ErrUnresolved).
 func (r *Registry) Unresolved(appID uint) bool {
@@ -137,6 +148,10 @@ func (r *Registry) IsAgent(appID uint) bool { return r.Agent(appID) != nil || r.
 // Unchecked reports whether the registry cannot say who is an agent
 // (NewUnchecked): an actor it does not know may be one.
 func (r *Registry) Unchecked() bool { return r != nil && r.unchecked }
+
+// Untold reports whether agents may be missing because the control plane has
+// not sent them yet (NewUntold).
+func (r *Registry) Untold() bool { return r == nil || r.untold }
 
 // Agent returns the agent App with id appID, or nil when it is not one.
 func (r *Registry) Agent(appID uint) *Agent {

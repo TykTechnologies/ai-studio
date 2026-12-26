@@ -33,13 +33,13 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 	for _, full := range []bool{true, false} {
 		t.Run(fmt.Sprintf("full credential sync %v", full), func(t *testing.T) {
 			resetInstalledTokenAuth(t)
+			resetAgents(t)
 			db := setupEdgeSyncTestDB(t)
 			require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 			newEdgeProjectsFixture(t, db, 1)
 			installUserIssuer(t, true)
 			tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 			t.Cleanup(func() { tokenauth.Register(nil) })
-			t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 			for _, id := range []uint{20, 21, 22, 23, 24, 25, 26} {
 				a := &database.App{Name: fmt.Sprint("agent", id), IsActive: true}
 				a.ID = id
@@ -60,6 +60,7 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 			store, err := NewTokenBindingStore(db)
 			require.NoError(t, err)
 			t.Cleanup(store.Close)
+			require.NoError(t, store.ApplyAgentLists(noLists()))
 			require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "token-app"}: {AppID: 22}})))
 			require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
 			a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
@@ -138,8 +139,8 @@ func TestTokenAuthenticator_UnprovenAgent(t *testing.T) {
 // While the agents this gateway last held cannot be read, a client gets
 // a retryable refusal, one that the binding table has included.
 func TestTokenAuthenticator_UnprovenAgentUnchecked(t *testing.T) {
+	resetAgents(t)
 	a := &TokenAuthenticator{}
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	installedAgents.Store(agentregistry.NewUnchecked(nil, nil))
 	res := &tokenauth.Result{IssuerID: 7, TenantID: "t", ClientID: "cli", UnprovenAgent: &tokenauth.UnprovenAgent{ClientID: "cli"}}
 	assert.ErrorIs(t, a.unprovenAgent(res), coresvc.ErrCredentialCheckUnavailable)
@@ -148,8 +149,8 @@ func TestTokenAuthenticator_UnprovenAgentUnchecked(t *testing.T) {
 }
 
 // The client of an ordinary App: its tokens without those claims are refused
-// for now only while a stored agent list cannot be read, until the control
-// plane sends its agents. A gateway that holds no agents serves them.
+// for now only until the control plane has first sent its agents, or while a
+// stored agent list cannot be read. A gateway told of no agents serves them.
 func TestTokenAuthenticator_UnprovenAgentOrdinaryApp(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		resetInstalledTokenAuth(t)
@@ -173,12 +174,30 @@ func TestTokenAuthenticator_UnprovenAgentOrdinaryApp(t *testing.T) {
 			assert.Equal(t, app.ID, got.AppID, when)
 		}
 		const token = "entra:alice:cli"
-		served(restartEdge(t, db), token, "no list stored: a new install, or an upgrade")
+		refused := func(store *TokenBindingStore, when string) {
+			t.Helper()
+			_, err := NewTokenAuthenticator(db, tokenFakeDecrypt, store).AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+			require.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, when)
+		}
 		store := restartEdge(t, db)
+		refused(store, "nothing from the control plane yet")
+		served(store, "user:alice:cli", "a token that lacks nothing")
+		// The snapshot's agents are known, and served.
+		holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 31, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingEntraAgent, IssuerId: 7, TenantId: "t", Value: "agent-app"}}}})
+		assert.False(t, InstalledAgents().Unresolved(31))
+		_, err := NewTokenAuthenticator(db, tokenFakeDecrypt, store).AuthenticateRequest(context.Background(), "Bearer entra:alice:agent-app", EndpointTokenAuthSetting{}, "")
+		assert.Equal(t, tokenauth.ReasonAgentUnproven, tokenauth.ReasonOf(err))
+		refused(store, "a snapshot alone may lack agents")
+		holdSnapshotAgents(nil)
 		require.NoError(t, store.ApplyAgentLists(noLists()))
 		served(store, token, "a control plane that sends no lists")
-		require.NoError(t, store.ApplyAgentLists(suspendedList()))
+		suspended := suspendedList() // as a namespace without a license gets it
+		suspended.Full = true
+		require.NoError(t, store.ApplyAgentLists(suspended))
 		served(store, token, "one that sends the suspended list only")
+		waitStored(t, store.lists)
+		store = restartEdge(t, db)
+		served(store, token, "restarted with that")
 		none := agentsList() // as the control plane sends it on connecting
 		none.Full, none.AgentStatusSet = true, true
 		require.NoError(t, store.ApplyAgentLists(none))

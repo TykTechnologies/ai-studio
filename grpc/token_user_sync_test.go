@@ -350,6 +350,11 @@ func TestSyncTokenUser_UnprovenAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status, "any other client")
 	assert.Equal(t, []uint{f.eng}, f.groups(t))
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.AppTokenBinding{}))
+	_, err = f.sync(tokenAt(time.Now().Unix(), "ops"))
+	assert.Equal(t, codes.Unavailable, status.Code(err), "the bindings cannot be read: the edge tries again")
+	assert.Equal(t, []uint{f.eng}, f.groups(t))
 }
 
 // A fault that every request meets is logged once in a while, per issuer.

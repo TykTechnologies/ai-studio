@@ -295,7 +295,8 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 // unprovenAgent refuses a token without the claims that identify an agent
 // (tokenauth.UnprovenAgent) when its client is bound as an Entra agent. The
 // registry answers from memory. While the edge cannot read the agents it last
-// held, a client it does not know as one gets a retryable 503.
+// held, or the control plane has not sent it any yet, a client it does not know
+// as one gets a retryable 503.
 func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result) error {
 	token := res.UnprovenAgent
 	if token == nil {
@@ -304,8 +305,11 @@ func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result) error {
 	registry := InstalledAgents()
 	agent := registry.EntraAgent(res.IssuerID, token.ClientID)
 	if agent == nil {
-		if registry.Unchecked() {
+		switch {
+		case registry.Unchecked():
 			return fmt.Errorf("the token's client may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+		case registry.Untold():
+			return fmt.Errorf("the token's client may be an agent, and the control plane has not sent this gateway its agents yet: %w", coresvc.ErrCredentialCheckUnavailable)
 		}
 		return nil
 	}

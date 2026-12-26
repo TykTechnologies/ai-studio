@@ -251,6 +251,17 @@ func TestNewKnowing_Unresolved(t *testing.T) {
 	assert.False(t, none.Unresolved(20))
 }
 
+func TestNewUntold(t *testing.T) {
+	r := NewUntold([]*pb.AgentAppConfig{{AppId: 10, Status: models.AgentStatusActive}}, map[uint32]bool{10: true, 20: true})
+	assert.True(t, r.Untold())
+	assert.False(t, r.Unchecked())
+	assert.False(t, r.Unresolved(10), "the snapshot's agents are served")
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, New(nil).Untold(), "told of no agents")
+	assert.False(t, NewUnchecked(nil, nil).Untold())
+	assert.True(t, (*Registry)(nil).Untold())
+}
+
 // v8zi: a gateway that could not read the agents it last held vouches for
 // no agent and for no actor; a suspension it does know is refused as such.
 func TestNewUnchecked(t *testing.T) {
