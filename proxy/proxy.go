@@ -1211,6 +1211,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	r = withHopEnd(r)
 	// A failover rung arriving from the outer hop carries a trusted marker;
 	// keep it on the context so this attempt's analytics can say so.
 	if m, ok := p.parseFailoverMarker(r); ok {
@@ -1468,6 +1469,9 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			// r, not req: the markers of a loopback hop are stripped from
 			// what goes to the vendor.
 			respStatus = loopbackAwareTransportStatus(r, err)
+			end := failedStreamEnd(r, err)
+			noteStreamEnd(r, string(llm.Vendor), end)
+			tellOuterHop(r, end)
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to make upstream request", err), err, false)
 		},
 	}
@@ -2213,6 +2217,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
 	}
+	r = withHopEnd(r)
 	// A failover rung arriving from the outer hop carries a trusted marker;
 	// keep it on the context so this attempt's analytics can say so.
 	if m, ok := p.parseFailoverMarker(r); ok {
@@ -2441,6 +2446,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		respStatus = loopbackAwareTransportStatus(r, err)
+		end := failedStreamEnd(r, err)
+		noteStreamEnd(r, string(llm.Vendor), end)
+		tellOuterHop(r, end)
 		// No response arrived, but the request was made and failed: record it,
 		// as the REST path's ErrorHandler does, so a vendor outage shows in
 		// analytics. /ai/ and the unified /v1 route through here too.
@@ -2527,9 +2535,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// connection as soon as it has the finish event, so the last write here
 	// routinely fails after a complete response.
 	clientGone := false
-	// upstreamBroke is set when the upstream's connection failed in the middle
-	// of the stream. The client's then ends the same way (abortStream).
+	// upstreamBroke is set when the upstream's connection failed, or a gateway
+	// limit passed, in the middle of the stream. The client's then ends the
+	// same way (abortStream).
 	upstreamBroke := false
+	end := streamCompleted
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2606,7 +2616,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					for _, ev := range events {
 						textBuffer.observe(ev)
 					}
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				chunk = nil
@@ -2701,7 +2711,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			if len(chunk) > 0 {
 				textBuffer.sent = textBuffer.passed // a write that fails may have sent some of it
 				if _, werr := w.Write(chunk); werr != nil {
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				sent += len(chunk)
@@ -2716,7 +2726,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			break
 		}
 		if readErr != nil {
-			if r.Context().Err() != nil {
+			end = failedStreamEnd(r, readErr)
+			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
 				// The caller hung up: the server cancelled the request
 				// context, which cancelled the upstream read with it. That is
 				// the usual way a departed client shows up here, before any
@@ -2852,11 +2863,24 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			f.Flush()
 		}
 	}
-	if !isErr && !clientGone && !streamEnded(fullResponse.Bytes(), cut) {
-		// The upstream closed the stream cleanly but before its end event:
-		// it was cut short, as if the connection had broken.
-		log.Warn().Ctx(r.Context()).Str("vendor", string(llm.Vendor)).Msg("Upstream closed the stream before its end")
-		isErr = true
+	// A client that has the whole answer, its end included, has lost nothing.
+	lost := false
+	if upstreamBroke {
+		lost = unsent || !streamWhole(fullResponse.Bytes(), cut)
+	} else if !streamEnded(fullResponse.Bytes(), cut) {
+		if !clientGone {
+			// The upstream closed the stream cleanly but before its end event:
+			// it was cut short, as if the connection had broken.
+			end = streamVendorBroke
+		}
+		isErr = end.cutOff()
+		lost = isErr
+	} else {
+		end = streamCompleted
+	}
+	noteStreamEnd(r, string(llm.Vendor), end)
+	if lost {
+		tellOuterHop(r, end)
 	}
 	if !isErr {
 		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
@@ -2873,16 +2897,15 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// Execute OnStreamComplete hook for plugins (e.g., caching)
 		sc.complete(resp.StatusCode, resp.Header, fullResponse.Bytes(), chunkIndex)
 	} else {
-		// The upstream broke off mid-stream: the client has a truncated
-		// stream, which no cache may store. What it generated so far is
-		// still billed by the vendor, and charged here.
+		// The upstream broke off mid-stream, or a limit passed: the client has
+		// a truncated stream, which no cache may store. What it generated so
+		// far is still billed by the vendor, and charged here.
 		p.goAnalyzeFor(r, func() {
-			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
+			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(end.cutReason()), end.logStatus(), nil, fullResponse.Bytes(), reqBody, responses)
 		})
-		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
+		sc.complete(end.logStatus(), resp.Header, fullResponse.Bytes(), chunkIndex)
 	}
-	// A client that has the whole answer, its end included, has lost nothing.
-	if upstreamBroke && (unsent || !streamWhole(fullResponse.Bytes(), cut)) {
+	if upstreamBroke && lost {
 		abortStream(w, r)
 	}
 }

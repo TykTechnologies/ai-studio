@@ -137,6 +137,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
 		// leaves its row, as on every other stream.
 		status := loopbackAwareTransportStatus(r, err)
+		end := failedStreamEnd(r, err)
+		noteStreamEnd(r, string(llm.Vendor), end)
+		tellOuterHop(r, end)
 		p.goAnalyzeFor(r, func() {
 			recordBedrockFailedAttempt(llm, app, modelID, reqBody, status, upstreamFailureBody(status, err), r, startTime)
 		})
@@ -256,6 +259,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	isErr, clientGone := false, false
 	// upstreamBroke and unsent: as in handleStreamingLLMRequest.
 	upstreamBroke, unsent := false, false
+	end := streamCompleted
 	leftBlocked := "" // why the last check blocked the answer of a client that had left
 	// leftMidStream: as in handleStreamingLLMRequest.
 	leftMidStream := func() bool {
@@ -282,7 +286,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				for _, ev := range events {
 					textBuffer.observe(ev)
 				}
-				clientGone = true
+				clientGone, end = true, goneStreamEnd(r)
 				break
 			}
 			var delta strings.Builder
@@ -337,7 +341,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if len(release) > 0 {
 				textBuffer.sent = textBuffer.passed
 				if _, werr := w.Write(release); werr != nil {
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				flush()
@@ -351,7 +355,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		if readErr != nil {
-			if r.Context().Err() != nil {
+			end = failedStreamEnd(r, readErr)
+			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
 				clientGone = true
 			} else {
 				log.Error().Ctx(r.Context()).Err(readErr).Msg("Bedrock stream error")
@@ -430,21 +435,29 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if !isErr && !clientGone && !ended {
-		// The upstream closed the stream cleanly but before its end: it was
-		// cut short, as if the connection had broken.
-		log.Warn().Ctx(r.Context()).Msg("Bedrock closed the stream before its end")
-		isErr = true
+	// As in handleStreamingLLMRequest.
+	lost := false
+	switch {
+	case upstreamBroke:
+		lost = !ended || unsent
+	case ended:
+		end = streamCompleted
+	case !clientGone:
+		end = streamVendorBroke
+	}
+	if !upstreamBroke && end.cutOff() {
+		isErr, lost = true, true
+	}
+	noteStreamEnd(r, string(llm.Vendor), end)
+	if lost {
+		tellOuterHop(r, end)
 	}
 	if usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0 {
 		// No usage arrived: the tokens are estimated from the request and
 		// the text streamed so far (stream_usage.go).
 		reason := noUsage
-		switch {
-		case isErr:
-			reason = cutUpstreamError
-		case clientGone:
-			reason = cutClientGone
+		if isErr || clientGone {
+			reason = end.cutReason()
 		}
 		usage.prompt = estimateTokens(requestText(reqBody))
 		usage.response = estimateTokens(textBuffer.String())
@@ -456,7 +469,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if usage.prompt > 0 || usage.response > 0 || usage.cacheWrite > 0 || usage.cacheRead > 0 {
 		responseText, status := textBuffer.String(), http.StatusOK
 		if isErr {
-			status = http.StatusBadGateway // as sc.complete has it below
+			status = end.logStatus() // as sc.complete has it below
 		}
 		if leftBlocked != "" {
 			responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
@@ -472,8 +485,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if isErr {
 		// The upstream broke off mid-stream: the client has a truncated
 		// stream, which no cache may store.
-		sc.complete(http.StatusBadGateway, resp.Header, full.Bytes(), chunkIndex)
-		if upstreamBroke && (!ended || unsent) {
+		sc.complete(end.logStatus(), resp.Header, full.Bytes(), chunkIndex)
+		if upstreamBroke && lost {
 			abortStream(w, r)
 		}
 		return

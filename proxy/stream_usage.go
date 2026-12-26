@@ -39,6 +39,7 @@ const (
 	cutBlocked       streamCut = "blocked"
 	cutUpstreamError streamCut = "upstream_error"
 	cutClientGone    streamCut = "client_gone"
+	cutTimeout       streamCut = "timeout"
 	// noUsage is not a cut: the stream ended, but its vendor reported no
 	// usage (an OpenAI stream without stream_options.include_usage). The
 	// caller decides whether a stream carries usage, so such a stream is

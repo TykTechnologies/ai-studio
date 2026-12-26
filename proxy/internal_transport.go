@@ -128,6 +128,8 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	setLoopbackStreamTiming(req)
 	ledger, ledgerDone := setLoopbackLedger(req)
 	defer ledgerDone()
+	end, endDone := setLoopbackStreamEnd(req)
+	defer endDone()
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {
 			return nil, err
@@ -136,6 +138,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 
 	resp, err := loopbackRoundTrip(t.underlying, req)
 	if relay := loopbackRelayFrom(req.Context()); relay != nil {
+		relay.setEnd(end)
 		switch {
 		case err != nil:
 			relay.clearFailure()
@@ -181,6 +184,26 @@ type loopbackRelay struct {
 	// ledger is where that response's hop reports its tokens, nil with the
 	// context ledger off.
 	ledger *ledgerHop
+	// end is where the latest loopback request's hop says that its answer
+	// was cut off.
+	end *hopEnd
+}
+
+func (l *loopbackRelay) setEnd(end *hopEnd) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.end = end
+}
+
+// timedOut reports that a gateway limit ended the inner hop's vendor call.
+// Read it once the driver is done with the response.
+func (l *loopbackRelay) timedOut() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.end.get() == streamTimedOut
 }
 
 func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {
@@ -219,7 +242,8 @@ func (l *loopbackRelay) watchStream(resp *http.Response) {
 }
 
 // streamBroke reports whether the latest successful loopback stream broke off
-// (abortStream). The AWS SDK reports no error for that.
+// (abortStream), or ended normally though the vendor's was cut off. The AWS
+// SDK reports no error for either.
 // Read it once the driver is done with the response.
 func (l *loopbackRelay) streamBroke() bool {
 	if l == nil {
@@ -227,7 +251,7 @@ func (l *loopbackRelay) streamBroke() bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.broke
+	return l.broke || l.end.get().cutOff()
 }
 
 // streamBlocked is the block message the inner hop sent in its trailer, or

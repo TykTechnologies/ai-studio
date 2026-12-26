@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -172,12 +173,12 @@ func TestCutOffAnswer_IsNeverComplete(t *testing.T) {
 					resp, body = h.post("/v1/chat/completions", strings.Replace(failoverChatBody, `"gpt-4o"`, `"primary/gpt-4o"`, 1))
 					assertNotComplete(t, resp.StatusCode, string(body))
 					assert.NotEqual(t, http.StatusOK, resp.StatusCode, string(body))
-					// For a limit it is a 502 when the inner hop's timer, set just
-					// after the outer one's, fires first: the outer hop then sees
-					// a connection that broke.
-					if !tc.limit {
-						assert.Equal(t, http.StatusBadGateway, resp.StatusCode, string(body))
+					// Whichever hop's limit passes first.
+					want := http.StatusBadGateway
+					if tc.limit {
+						want = http.StatusGatewayTimeout
 					}
+					assert.Equal(t, want, resp.StatusCode, string(body))
 				})
 			}
 		}
@@ -239,7 +240,7 @@ func TestCutOffAnswer_BedrockBreaksAfterMessageStop(t *testing.T) {
 }
 
 // A Bedrock answer whose stop reason is missing or empty is not complete,
-// streamed or buffered.
+// streamed or buffered, on /ai/ and on /anthropic/.
 func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 	t.Parallel()
 	const text = `{"output":{"message":{"role":"assistant","content":[{"text":"hello"}]}}`
@@ -262,6 +263,22 @@ func TestCutOffAnswer_BedrockWithoutAStopReason(t *testing.T) {
 				resp, got = v.harness(t, serve, true).post("/ai/primary/v1/chat/completions", body)
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
 				assert.Equal(t, "fallback", resp.Header.Get(hdrServedLLM))
+			})
+			t.Run(name+"/anthropic "+kind, func(t *testing.T) {
+				t.Parallel()
+				v := cutOffVendors(t)[4]
+				h := v.harness(t, v.answers(tc.streamed, tc.buffered), false)
+				resp, body := h.post("/anthropic/primary/v1/messages", fmt.Sprintf(
+					`{"model":"gpt-4o","max_tokens":64,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, kind == "streamed"))
+				got := string(body)
+				assert.Contains(t, got, `"type":"error"`)
+				assert.NotContains(t, got, `"stop_reason":"`)
+				assert.NotContains(t, got, "message_stop")
+				if kind == "streamed" {
+					assert.Contains(t, got, "hello")
+					return
+				}
+				assert.Equal(t, http.StatusBadGateway, resp.StatusCode, got)
 			})
 		}
 	}
@@ -310,11 +327,7 @@ func TestCutOffAnswer_BufferedBridgesAreLogged(t *testing.T) {
 				h := bridge.harness(t, tc.serve)
 				h.proxy.config.LLMTimeout = tc.limit
 				resp, body := h.post(bridge.path, bridge.body)
-				if tc.name == "idle midway" { // as in TestCutOffAnswer_IsNeverComplete
-					assert.Contains(t, []int{http.StatusGatewayTimeout, http.StatusBadGateway}, resp.StatusCode, string(body))
-				} else {
-					assert.Equal(t, tc.want, resp.StatusCode, string(body))
-				}
+				assert.Equal(t, tc.want, resp.StatusCode, string(body))
 				logs := waitForLogs(t, h, 1)
 				assert.Equal(t, tc.want, logs[0].ResponseCode, logs[0].ResponseBody)
 			})

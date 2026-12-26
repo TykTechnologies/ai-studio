@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -46,10 +45,13 @@ func (p *Proxy) serveUpstream(httpProxy *httputil.ReverseProxy, w http.ResponseW
 			return
 		}
 		whole = false
-		failed := loopbackAwareTransportStatus(r, read.err)
-		if errors.Is(read.err, context.Canceled) && failed != http.StatusGatewayTimeout {
-			return // the client left
+		end := failedStreamEnd(r, read.err)
+		noteStreamEnd(r, string(llm.Vendor), end)
+		if end == streamClientLeft {
+			return
 		}
+		tellOuterHop(r, end)
+		failed := end.logStatus()
 		*status = failed
 		body := upstreamFailureBody(failed, read.err)
 		p.goAnalyzeFor(r, func() {
