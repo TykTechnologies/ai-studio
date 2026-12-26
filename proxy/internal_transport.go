@@ -165,6 +165,10 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 // it headers a plugin set on /llm/call/ (a cache hit's X-Cache-Status, for
 // example) never reach the client of the OpenAI-compatible endpoint.
 type loopbackRelay struct {
+	// buffered: the client waits for the whole answer, though the driver
+	// streams it from the inner hop.
+	buffered bool
+
 	mu sync.Mutex
 	h  http.Header
 	// failStatus and failBody are the latest loopback response when it was a
@@ -203,7 +207,7 @@ func (l *loopbackRelay) timedOut() bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.end.get() == streamTimedOut
+	return l.end.get().timedOut()
 }
 
 func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {

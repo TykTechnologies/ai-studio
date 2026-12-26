@@ -111,7 +111,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		respondWithError(w, http.StatusBadGateway, upstreamErrorMessage("upstream endpoint not permitted", err), err, false)
 		return
 	}
-	upReq, err := http.NewRequestWithContext(exempt.WithContext(r.Context()), http.MethodPost, upstream.String(), bytes.NewReader(body))
+	limits := p.limitStream(r)
+	defer limits.release()
+	upReq, err := http.NewRequestWithContext(exempt.WithContext(limits.ctx), http.MethodPost, upstream.String(), bytes.NewReader(body))
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to create Bedrock request", err, false)
 		return
@@ -132,7 +134,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer sc.complete(http.StatusBadGateway, nil, nil, 0)
 	timing := streamTimingFrom(r.Context())
-	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq)
+	resp, err := limits.answered((&http.Client{Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq))
 	if err != nil {
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
 		// leaves its row, as on every other stream.
@@ -356,7 +358,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 		if readErr != nil {
 			end = failedStreamEnd(r, readErr)
-			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
+			if end == streamClientLeft || end.timedOut() && errors.Is(r.Context().Err(), context.Canceled) {
 				clientGone = true
 			} else {
 				log.Error().Ctx(r.Context()).Err(readErr).Msg("Bedrock stream error")

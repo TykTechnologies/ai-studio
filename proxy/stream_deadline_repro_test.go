@@ -42,7 +42,7 @@ func TestStreamDeadlineRepro(t *testing.T) {
 				fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", openAIChunk("", &stop))
 			}
 			h := newFailoverHarness(t, serve, serveOpenAIText("unused"), noFailover)
-			h.proxy.config.LLMTimeout = c.limit
+			h.limit(c.limit)
 			start := time.Now()
 			resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
 			got := string(body)

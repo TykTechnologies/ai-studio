@@ -96,7 +96,7 @@ func TestStreamEnd_LimitIsLoggedAs504(t *testing.T) {
 					if first == "inner" {
 						h.innerLimit = limit
 					} else {
-						h.proxy.config.LLMTimeout = limit
+						h.limit(limit)
 					}
 					resp, got, err := route.post(h)
 					switch {
@@ -214,7 +214,7 @@ func TestStreamEnd_ReasonOnTheSpan(t *testing.T) {
 			end   http.HandlerFunc
 			want  streamEnd
 		}{
-			"limit":        {500 * time.Millisecond, vendorIdles, streamTimedOut},
+			"limit":        {500 * time.Millisecond, vendorIdles, streamTooLong},
 			"breaks off":   {0, vendorBreaksOff, streamVendorBroke},
 			"closes early": {0, vendorClosesEarly, streamVendorBroke},
 			"whole": {0, func(w http.ResponseWriter, _ *http.Request) {
@@ -228,7 +228,7 @@ func TestStreamEnd_ReasonOnTheSpan(t *testing.T) {
 			t.Run(route.name+"/"+name, func(t *testing.T) {
 				rec := withSpanRecorder(t)
 				h := route.harness(t, func(v cutOffVendor) http.HandlerFunc { return v.serve(true, tc.end) })
-				h.proxy.config.LLMTimeout = tc.limit
+				h.limit(tc.limit)
 				resp, _, _ := route.post(h)
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				require.Eventually(t, func() bool {

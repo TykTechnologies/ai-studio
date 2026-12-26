@@ -158,7 +158,8 @@ func TestCutOffAnswer_IsNeverComplete(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					h := v.harness(t, v.serve(withText, tc.end), false)
-					h.proxy.config.LLMTimeout, h.innerLimit = tc.outer, tc.innerLimit
+					h.innerLimit = tc.innerLimit
+					h.limit(tc.outer)
 
 					resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
 					assertNotComplete(t, resp.StatusCode, string(body))
@@ -325,7 +326,7 @@ func TestCutOffAnswer_BufferedBridgesAreLogged(t *testing.T) {
 			t.Run(bridge.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				h := bridge.harness(t, tc.serve)
-				h.proxy.config.LLMTimeout = tc.limit
+				h.limit(tc.limit)
 				resp, body := h.post(bridge.path, bridge.body)
 				assert.Equal(t, tc.want, resp.StatusCode, string(body))
 				logs := waitForLogs(t, h, 1)

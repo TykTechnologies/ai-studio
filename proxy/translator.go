@@ -367,7 +367,7 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 			last = fail
 		} else {
 			var err error
-			attemptRelay := &loopbackRelay{}
+			attemptRelay := &loopbackRelay{buffered: true}
 			resp, err = p.runDriverAttempt(actx, r, a, req, nil, attemptRelay)
 			if msg := attemptRelay.streamBlocked(); msg != "" {
 				// The inner hop's response filters blocked the answer: it is

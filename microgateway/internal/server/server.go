@@ -217,6 +217,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			Port:                  cfg.Server.Port,
 			TLSEnabled:            cfg.Server.TLSEnabled,
 			LLMTimeout:            cfg.Gateway.Timeout,
+			StreamIdleTimeout:     cfg.Gateway.StreamIdleTimeout,
+			StreamMaxDuration:     cfg.Gateway.StreamMaxDuration,
 			UnifiedRouterBasePath: cfg.Gateway.UnifiedRouterPath,
 			DisableUnifiedRouter:  cfg.Gateway.UnifiedRouterDisabled,
 			ServerTiming:          cfg.Gateway.ServerTiming,

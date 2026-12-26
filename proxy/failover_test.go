@@ -274,6 +274,12 @@ func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
 	})
 }
 
+// limit sets the limit of every vendor call, streamed or not (0: the defaults).
+func (h *failoverHarness) limit(d time.Duration) {
+	c := h.proxy.config
+	c.LLMTimeout, c.StreamIdleTimeout, c.StreamMaxDuration = d, 0, d
+}
+
 // timingFor is the timing of the latest request whose path starts with
 // prefix, or nil.
 func (h *failoverHarness) timingFor(prefix string) *streamTiming {

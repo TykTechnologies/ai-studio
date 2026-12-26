@@ -211,9 +211,17 @@ type Config struct {
 	// verify the certificate: it is talking to its own process.
 	TLSEnabled bool
 
-	// LLMTimeout is the timeout for upstream LLM HTTP requests (both streaming and REST).
-	// Defaults to 5 minutes if zero, suitable for long-running agentic workloads.
+	// LLMTimeout is the timeout for upstream LLM HTTP requests that are not
+	// streamed. Defaults to 5 minutes if zero, suitable for long-running agentic
+	// workloads.
 	LLMTimeout time.Duration
+
+	// StreamIdleTimeout ends a stream whose vendor sends nothing for that long,
+	// its response headers included; StreamMaxDuration ends one that is still
+	// going after that long. Zero values use DefaultStreamIdleTimeout and
+	// DefaultStreamMaxDuration.
+	StreamIdleTimeout time.Duration
+	StreamMaxDuration time.Duration
 
 	// Server timeouts for the standalone proxy HTTP server (used by proxy.Start()).
 	// These are not used when the proxy is mounted into another server.
@@ -2390,7 +2398,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// content-length over HTTP/2, which some upstreams refuse (Anthropic on
 	// Azure AI Foundry: 400 no_content_length_header; TAS-82). It also sets
 	// GetBody, so the transport can resend the body on a retry.
-	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), bytes.NewReader(sentBody))
+	limits := p.limitStream(r)
+	defer limits.release()
+	upstreamReq, err := http.NewRequestWithContext(limits.ctx, r.Method, upstreamURL.String(), bytes.NewReader(sentBody))
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to create upstream request for streaming", err, false)
 		return
@@ -2431,7 +2441,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 
 	client := &http.Client{
-		Timeout:   p.config.llmTimeout(),
 		Transport: upstreamTransport,
 		// A vendor's redirect goes back to the client as it came, as on the
 		// REST path (httputil.ReverseProxy never follows one): following it
@@ -2443,7 +2452,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// transport error with no response does so with the status the client got.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer func() { sc.complete(respStatus, nil, nil, 0) }()
-	resp, err := client.Do(upstreamReq)
+	resp, err := limits.answered(client.Do(upstreamReq))
 	if err != nil {
 		respStatus = loopbackAwareTransportStatus(r, err)
 		end := failedStreamEnd(r, err)
@@ -2470,7 +2479,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if p.hasResponseFilters(llm) && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		body, whole, err := plainJSONAnswer(resp)
 		if err != nil {
-			respStatus = http.StatusBadGateway
+			respStatus = loopbackAwareTransportStatus(r, err)
+			end := failedStreamEnd(r, err)
+			noteStreamEnd(r, string(llm.Vendor), end)
+			tellOuterHop(r, end)
+			status := respStatus
+			p.goAnalyzeFor(r, func() {
+				p.analyzeStreamingResponse(llm, app, r, status, upstreamFailureBody(status, err), reqBody, nil, time.Now(), "")
+			})
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to read upstream response", err), err, false)
 			return
 		}
@@ -2727,7 +2743,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 		if readErr != nil {
 			end = failedStreamEnd(r, readErr)
-			if end == streamClientLeft || end == streamTimedOut && errors.Is(r.Context().Err(), context.Canceled) {
+			if end == streamClientLeft || end.timedOut() && errors.Is(r.Context().Err(), context.Canceled) {
 				// The caller hung up: the server cancelled the request
 				// context, which cancelled the upstream read with it. That is
 				// the usual way a departed client shows up here, before any

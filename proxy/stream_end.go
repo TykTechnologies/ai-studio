@@ -21,7 +21,9 @@ type streamEnd string
 
 const (
 	streamCompleted   streamEnd = "completed"
-	streamTimedOut    streamEnd = "timeout"      // a gateway limit, this hop's or the outer one's
+	streamIdled       streamEnd = "idle_limit"   // the vendor sent nothing for too long
+	streamTooLong     streamEnd = "max_duration" // the stream did not end in time
+	streamTimedOut    streamEnd = "timeout"      // another gateway limit: the request's, or the outer hop's
 	streamVendorBroke streamEnd = "vendor_broke" // the connection broke, or closed before the end marker
 	streamClientLeft  streamEnd = "client_left"
 )
@@ -29,11 +31,16 @@ const (
 const attrStreamEnd = "aistudio.stream.end"
 
 // cutOff reports an answer that is not whole through no doing of the client.
-func (e streamEnd) cutOff() bool { return e == streamTimedOut || e == streamVendorBroke }
+func (e streamEnd) cutOff() bool { return e.timedOut() || e == streamVendorBroke }
+
+// timedOut reports that a gateway limit ended the answer.
+func (e streamEnd) timedOut() bool {
+	return e == streamIdled || e == streamTooLong || e == streamTimedOut
+}
 
 // logStatus is the proxy log's status for an answer that was cut off.
 func (e streamEnd) logStatus() int {
-	if e == streamTimedOut {
+	if e.timedOut() {
 		return http.StatusGatewayTimeout
 	}
 	return http.StatusBadGateway
@@ -41,10 +48,10 @@ func (e streamEnd) logStatus() int {
 
 // cutReason is the usage estimate's reason for a stream that ended so.
 func (e streamEnd) cutReason() streamCut {
-	switch e {
-	case streamTimedOut:
+	switch {
+	case e.timedOut():
 		return cutTimeout
-	case streamClientLeft:
+	case e == streamClientLeft:
 		return cutClientGone
 	}
 	return cutUpstreamError
@@ -58,7 +65,10 @@ func limitPassed(r *http.Request) bool {
 
 // failedStreamEnd is why a vendor call ended whose send or read failed with err.
 func failedStreamEnd(r *http.Request, err error) streamEnd {
+	var limit *streamLimitError
 	switch {
+	case errors.As(err, &limit):
+		return limit.end
 	case upstreamTransportStatus(err) == http.StatusGatewayTimeout, r.Context().Err() != nil && limitPassed(r):
 		return streamTimedOut
 	case r.Context().Err() != nil:
@@ -94,6 +104,8 @@ const hdrInternalStreamEnd = "X-Tyk-Internal-Stream-End"
 
 // hopEnd is why the answer of one loopback request was cut off, if it was.
 type hopEnd struct {
+	// buffered: the outer hop's client waits for the whole answer (limitStream).
+	buffered  bool
 	end       atomic.Value // streamEnd
 	cancelled atomic.Int64 // when the inner hop's request was cancelled, in Unix nanoseconds
 }
@@ -114,7 +126,8 @@ var (
 // setLoopbackStreamEnd names a new hopEnd on a loopback request. Call done
 // once the request has its response: the inner hop has taken it by then.
 func setLoopbackStreamEnd(req *http.Request) (hop *hopEnd, done func()) {
-	hop = &hopEnd{}
+	relay := loopbackRelayFrom(req.Context())
+	hop = &hopEnd{buffered: relay != nil && relay.buffered}
 	key := strconv.FormatUint(hopEndSeq.Add(1), 36)
 	hopEnds.Store(key, hop)
 	req.Header.Set(hdrInternalStreamEnd, key)
