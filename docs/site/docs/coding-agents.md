@@ -92,7 +92,7 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 - **Cost by agent type** adds up all calls in the period that have an agent type.
 - **Sessions** lists the sessions whose first call was in the period, latest first. You can filter by agent type, by session ID and by unknown user.
 
-Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project** ([Expected agent types](./projects-admin.md#expected-agent-types)).
+Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project**, and one without an agent type **No agent type**, if the project expects certain types ([Expected agent types](./projects-admin.md#expected-agent-types)).
 
 In the Enterprise Edition, a session also shows [what its context cost, its tool calls and its screening hits](./coding-agent-context-cost.md).
 
@@ -135,11 +135,11 @@ You can also filter by `app_id`, `user_id` (`0` for an unknown user), `project_i
 
 The proxy logs on an App's or a model provider's page show the agent type, its version and source, and the session under the time of each call. They also show the [managed policy](./coding-agent-policies.md) the client was set up with: its ID, its version and whether that was verified. Hover over the policy to see its checksum.
 
-A call from a version you don't accept is marked **Version too old** or **Version blocked** ([Version rules](#version-rules)).
+A call from a version you don't accept is marked **Version too old** or **Version blocked** ([Version rules](#version-rules)). If the call's project [expects certain agent types](./projects-admin.md#expected-agent-types), a call of another type is marked **Not expected by the project**, and one without a type **No agent type**.
 
-You can filter by agent type, agent type source and session ID. **Only agent versions too old or blocked** keeps the marked calls, also those without a session. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id` and `agent_version_flagged=true`.
+You can filter by agent type, agent type source and session ID. Two more filters keep only marked calls, also those without a session: **Only agent versions too old or blocked**, and **Only agent types unexpected or missing**. In the API, the filters are `agent_type_id`, `agent_type_source`, `session_id`, `agent_version_flagged=true` and `agent_type_mismatch=true`.
 
-**Not every call has the mark and the checksum.** Both come with the usage that is recorded for a call. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they have both. These calls have neither, and the filter doesn't find them:
+**Not every call has the marks and the checksum.** They come with the usage that is recorded for a call. This goes for the version marks and for **Not expected by the project** and **No agent type**. Most calls that a budget, a rate limit or a guardrail refused, or that failed at the model provider, are recorded with zero usage, so they can have them too. These calls have no marks and no checksum, and the two filters don't find them:
 
 - Requests that only count tokens, with Anthropic and OpenAI.
 - Refused or failed calls to OpenAI's Responses API, which Codex uses.
