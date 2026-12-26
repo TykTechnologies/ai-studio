@@ -80,6 +80,8 @@ Use the Entra adapter even if you only have service clients. Entra puts the serv
 | `xms_sub_fct` | What the subject is: a person or an agent's own user account |
 | `xms_par_app_azp` | The agent identity's blueprint |
 
+If the manifest already lists optional claims, keep them and add these.
+
 ```json
 "optionalClaims": {
   "accessToken": [
@@ -336,7 +338,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. A tok
 | `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
-| `agent_unproven` | The client is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. |
+| `agent_unproven` | The client of a token for a user is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. |
 
 ### Identity and project refusals
 

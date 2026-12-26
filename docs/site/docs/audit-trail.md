@@ -68,7 +68,7 @@ Requests to the gateway are not part of the audit trail, with two exceptions: th
 |---|---|---|
 | **Identity assurance denied** | The request's assurance level is below the minimum of the LLM, the data source or the agent. See [identity requirements](./agent-identity.md#identity-requirements-enterprise). | `insufficient_identity_assurance` |
 | **Delegation depth denied** | There are more agents in the chain than the LLM or data source allows. | `delegation_depth_exceeded` |
-| **Agent token refused** | The token's client is bound as a Microsoft Entra agent, and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id). | `invalid_token` |
+| **Agent token refused** | The client of a token for a user is bound as a Microsoft Entra agent, and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id). | `invalid_token` |
 
 Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
 
