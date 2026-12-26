@@ -8,8 +8,25 @@ import {
   sessionBounds,
 } from "./spanModel";
 import { bucketize, BUCKETS } from "./TimelineStrip";
-import { attrNames, withheldText } from "./spanModel";
+import { attrNames, sessionSubjectVerification, withheldText } from "./spanModel";
 import { T0, ids, spans, detail } from "./testFixture";
+
+describe("sessionSubjectVerification", () => {
+  const span = (on_behalf_of, v) => ({ on_behalf_of, attributes: v ? { "tyk.identity.subject.verification": v } : {} });
+  const session = { on_behalf_of: "alice" };
+  it.each([
+    ["verified", [span("alice", "verified"), span("alice")]],
+    ["asserted", [span("alice", "verified"), span("alice", "asserted")]],
+    ["declared", [span("alice", "asserted"), span("alice", "declared"), span("alice", "verified")]],
+    [undefined, [span("alice"), span("bob", "declared"), span(undefined, "none")]],
+    [undefined, []],
+  ])("is %s, the weakest of the subject's spans", (want, list) => {
+    expect(sessionSubjectVerification(session, list)).toBe(want);
+  });
+  it("is unknown for a session without a subject", () => {
+    expect(sessionSubjectVerification({}, [span(undefined, "declared")])).toBeUndefined();
+  });
+});
 
 describe("withheldText", () => {
   it("explains known reasons, names unknown ones, and is empty otherwise", () => {

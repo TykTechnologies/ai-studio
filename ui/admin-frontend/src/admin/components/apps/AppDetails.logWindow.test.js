@@ -120,4 +120,23 @@ describe("AppDetails: spend anomaly log window", () => {
     fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
     expect(await screen.findByText(notice)).toBeInTheDocument();
   });
+
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    [undefined, ""],
+  ])("marks a proxy log's on-behalf-of subject whose verification is %s", async (subject_verification, mark) => {
+    const gets = apiClient.get.getMockImplementation();
+    const row = {
+      id: "1",
+      attributes: { time_stamp: "2026-12-14T10:00:00Z", vendor: "openai", on_behalf_of: "alice@example.com", identity: { subject_verification } },
+    };
+    apiClient.get.mockImplementation((url) =>
+      url === "/analytics/proxy-logs-for-app" ? Promise.resolve({ data: { data: [row] }, headers: {} }) : gets(url),
+    );
+    renderAt("/admin/apps/7");
+    expect(await screen.findByText("For: alice@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("on-behalf-of")).toHaveTextContent(new RegExp(`^For: alice@example\\.com ?${mark.replace(/[()]/g, "\\$&")}$`));
+  });
 });
