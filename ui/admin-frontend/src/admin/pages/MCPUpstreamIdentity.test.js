@@ -173,12 +173,12 @@ describe("MCPUpstreamIdentity", () => {
     const { rerender } = renderWithTheme(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders", "https://orders"]} />);
     expect(screen.getByTestId("audience-accepted")).toHaveTextContent("A client that has one can call it without a token made for this server. Analytics do not name the calling agent, and its calls are not booked to an App.");
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
-    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} />);
+    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} ownValidation />);
     expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Tyk refuses the calls");
     expect(screen.queryByTestId("audience-accepted")).not.toBeInTheDocument();
     expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("Accept it when you push the definition");
-    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} ownValidation={false} />);
-    expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("on the Tyk Dashboard");
+    rerender(<UpstreamIdentitySummary identity={identity} audiences={["https://gw/orders"]} />);
+    expect(screen.getByTestId("audience-not-accepted")).toHaveTextContent("at Tyk");
     // Without an audience nothing is exchanged, and no call is refused.
     const untargeted = { ...identity, providers: [{ ...identity.providers[0], audience: undefined }] };
     rerender(<UpstreamIdentitySummary identity={untargeted} audiences={["https://gw/orders"]} />);
@@ -189,7 +189,9 @@ describe("MCPUpstreamIdentity", () => {
     expect(screen.getByTestId("audience-unknown")).toHaveTextContent("names no audience");
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
     expect(screen.queryByTestId("audience-missing")).not.toBeInTheDocument();
-    // A proxy that checks no audience at all is neither.
+    // A proxy that checks no audience at all is neither, but still needs a target.
+    rerender(<UpstreamIdentitySummary identity={untargeted} />);
+    expect(screen.getByTestId("audience-missing")).toBeInTheDocument();
     rerender(<UpstreamIdentitySummary identity={identity} />);
     expect(screen.queryByTestId("audience-not-accepted")).not.toBeInTheDocument();
   });

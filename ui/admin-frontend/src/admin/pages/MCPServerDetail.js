@@ -161,15 +161,14 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 
 // DefinitionEditor edits the masked definition and pushes it to the
 // Dashboard. Masked values are restored server-side from the live document.
-const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Dashboard" }) => {
+const DefinitionEditor = ({ server, onPushed, onError, onNotice, acceptsAudience = false, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   // The audiences the administrator accepted; another edit asks again.
   const [accepted, setAccepted] = useState(null);
-  // The choice belongs to token exchange on a server whose token validation
-  // AI Studio sets.
-  const audiences = useMemo(() => exchangeAudiences(text)?.join(", "), [text]);
-  const exchange = server.auth_mode === "oauth21" && server.origin !== "dashboard" && platform !== "Gateway" && audiences !== undefined;
+  // The choice belongs to token exchange that names an audience.
+  const audiences = useMemo(() => (acceptsAudience && exchangeAudiences(text)?.join(", ")) || "", [acceptsAudience, text]);
+  const exchange = audiences !== "";
   const acceptAudience = exchange && accepted === audiences;
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -606,6 +605,9 @@ const MCPServerDetail = () => {
   // Open-source Tyk Gateways: keys carry the rights inline instead of policies.
   const isGatewayConn = connection?.kind === "gateway";
   const platform = isGatewayConn ? "Gateway" : "Dashboard";
+  const canEdit = fullMode && onDashboard && server.origin !== "gateway";
+  // AI Studio sets the token validation, so a push can accept the upstream's audience.
+  const acceptsAudience = canEdit && studioOwned && !isGatewayConn && server.auth_mode === "oauth21";
   // Controls are checked in the server's Workspace (Workspaces B4b).
   const wsId = server.workspace_id;
   const prettyDefinition = server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "not available";
@@ -763,7 +765,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} audiences={auth.token_validation?.audiences} ownValidation={server.origin !== "dashboard"} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} audiences={auth.token_validation?.audiences} ownValidation={acceptsAudience} />
               </InfoRow>
             )}
             {server.governance && (
@@ -1015,12 +1017,13 @@ const MCPServerDetail = () => {
           </Section>
         )}
 
-        {fullMode && onDashboard && server.origin !== "gateway" ? (
+        {canEdit ? (
           <Section title="Definition" description={`Edit the Tyk OAS document and push it to the ${isGatewayConn ? "gateway nodes" : "Dashboard"}.`}>
             <Can permission={P.MCP_SERVERS_EXECUTE} workspaceId={wsId} fallback={<Box component="pre" sx={{ ...preStyle, maxHeight: 480 }}>{prettyDefinition}</Box>}>
               <DefinitionEditor
                 server={server}
                 platform={platform}
+                acceptsAudience={acceptsAudience}
                 onError={setError}
                 onNotice={notify}
                 onPushed={(s, warnings) => {

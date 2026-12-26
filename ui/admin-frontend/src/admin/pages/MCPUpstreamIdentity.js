@@ -362,9 +362,9 @@ const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client crede
 /**
  * UpstreamIdentitySummary describes a server's upstream identity (detail
  * page). audiences are those the server accepts in tokens; ownValidation says
- * that AI Studio sets them.
+ * that a push from this page can accept another one.
  */
-export const UpstreamIdentitySummary = ({ identity, audiences = [], ownValidation = true }) => {
+export const UpstreamIdentitySummary = ({ identity, audiences = [], ownValidation = false }) => {
   if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
   if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">No fixed header or token exchange is set for the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
@@ -394,8 +394,10 @@ export const UpstreamIdentitySummary = ({ identity, audiences = [], ownValidatio
           )}
         </Alert>
       ))}
-      {audiences.length > 0 &&
-        (identity.providers || []).map((p, i) =>
+      {(identity.providers || [])
+        // Without audiences the server checks none, so only a missing target matters.
+        .filter((p) => audiences.length > 0 || (!p.audience && p.grant_type !== "jwt-bearer"))
+        .map((p, i) =>
           !p.audience && p.grant_type === "jwt-bearer" ? (
             <Alert key={`audience-${i}`} severity="warning" sx={{ mb: 1 }} data-testid="audience-unknown">
               This provider names no audience, so AI Studio cannot tell whether this server accepts the exchanged token. Set the provider&apos;s default audience to the one your identity provider issues.
@@ -411,7 +413,7 @@ export const UpstreamIdentitySummary = ({ identity, audiences = [], ownValidatio
           ) : (
             <Alert key={`audience-${i}`} severity="error" sx={{ mb: 1 }} data-testid="audience-not-accepted">
               Tyk refuses the calls of this server: it does not accept tokens for the upstream&apos;s audience.{" "}
-              {ownValidation ? "Accept it when you push the definition." : "Add it to the allowed audiences of the server's JWT scheme on the Tyk Dashboard."}
+              {ownValidation ? "Accept it when you push the definition." : "Add it to the allowed audiences of the server's JWT scheme at Tyk."}
             </Alert>
           ),
         )}
