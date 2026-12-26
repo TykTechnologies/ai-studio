@@ -104,18 +104,18 @@ describe("Model price 1 hour cache write price (TAS-47)", () => {
 
   it("names OpenAI's price after its 12 hour cache writes", async () => {
     apiClient.get.mockResolvedValue(stored(0, "openai"));
-    const form = renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
+    const { unmount } = renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
     const field = await screen.findByLabelText(/Cost per Million Cache Write Tokens, 12 Hours/);
     const unset = /^Not set: 12-hour cache writes are billed at the cache write price, so their recorded cost is too low/;
     expect(screen.getByText(unset)).toBeInTheDocument();
     fireEvent.change(field, { target: { value: "0.5" } });
     expect(screen.queryByText(unset)).not.toBeInTheDocument();
-    form.unmount();
+    unmount();
 
-    const detail = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    const view = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
     expect(await screen.findByText("Cost per Million Cache Write Tokens, 12 Hours:")).toBeInTheDocument();
     expect(screen.getByText(unset)).toBeInTheDocument();
-    detail.unmount();
+    view.unmount();
 
     apiClient.get.mockResolvedValue(stored(0, "ollama"));
     renderAt("/admin/model-prices/7", <ModelPriceDetail />);
