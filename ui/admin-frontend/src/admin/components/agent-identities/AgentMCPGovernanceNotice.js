@@ -31,13 +31,13 @@ export const Issuers = ({ issuers }) =>
     </React.Fragment>
   ));
 
-const ACTION_VERB = { suspend: "Suspending", revoke: "Revoking", key_off: "Switching the key off", app_off: "Switching the App off" };
+const ACTION_VERB = { suspend: "Suspending", revoke: "Revoking", key_off: "Switching the key off", app_off: "Switching the App off", awaiting_approval: "Waiting for approval" };
 
 /**
  * AgentMCPGovernanceNotice lists the agent App's MCP servers that are
  * governed by an identity provider or outside AI Studio. servers is the
  * App's mcp_servers, which the App response omits when there are none;
- * action is "suspend", "revoke", "key_off" or "app_off". Renders nothing when every server is
+ * action is "suspend", "revoke", "key_off", "app_off" or "awaiting_approval". Renders nothing when every server is
  * governed by AI Studio. Inline elements only: it is rendered inside the
  * dialog's text.
  */

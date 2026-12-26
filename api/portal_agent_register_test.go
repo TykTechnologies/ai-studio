@@ -761,6 +761,25 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, raw)
 	})
 
+	t.Run("a project's revoked agent, by its Lead", func(t *testing.T) {
+		spy := f.withPendingAgents()
+		defer func() { f.a.service.Projects = f.spy }()
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+		setStatus := func(status string) {
+			require.NoError(t, f.a.service.DB.Model(&models.App{}).Where("id = ?", f.apolloAgent.ID).UpdateColumn("agent_status", status).Error)
+		}
+		before, err := f.a.service.GetAppByID(f.apolloAgent.ID)
+		require.NoError(t, err)
+		setStatus(models.AgentStatusRevoked)
+		defer setStatus(before.AgentStatus)
+		for _, op := range []string{"resume", "suspend"} {
+			code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, op)
+			assert.Equal(t, http.StatusConflict, code, "%s: %s", op, raw)
+			assert.Contains(t, raw, models.ErrAgentRevoked.Error())
+		}
+		assert.Empty(t, spy.updated, "its membership is not touched")
+	})
+
 	t.Run("a project's agent, by its Lead", func(t *testing.T) {
 		spy := f.withPendingAgents()
 		defer func() { f.a.service.Projects = f.spy }()
