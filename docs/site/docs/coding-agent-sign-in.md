@@ -264,7 +264,7 @@ Both also end every other sign-in with that project or App, and the old key stop
 |---|---|
 | Edit the App and switch **Credentials active (approved)** off | All sign-ins with that App, on every machine and tool, and everything that uses the App's key |
 | Ask the member to rotate their project key. Only they can, on their project page | All of that user's sign-ins with this project. The old key stops working |
-| Deactivate or delete the App | The same, and the App stops |
+| Deactivate or delete the App | All sign-ins with that App, and the App stops |
 | Suspend or remove a member, in the project | All of that user's sign-ins with this project. Their project key stops working too |
 | Disable or delete the user | All of the user's sign-ins, their keys and their access to AI Studio |
 
