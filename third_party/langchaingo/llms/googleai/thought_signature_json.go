@@ -187,6 +187,8 @@ type signatureCarrier struct {
 	// observe, when set, sees each complete top-level object before the
 	// signatures are carried (not one passed through for its size).
 	observe func(obj []byte)
+	// reasons is the SDK's finish reason enum (nameUnknownFinishReasons).
+	reasons map[string]int32
 	// passthrough is set when the current object outgrew MaxCarriedObject:
 	// the rest of it is passed on as it is, unbuffered.
 	passthrough bool
@@ -199,7 +201,9 @@ const MaxCarriedObject = 16 << 20
 
 // NewSignatureCarrier wraps a Gemini generateContent response body (one
 // JSON object, a streamed JSON array or Server-Sent Events) in a
-// signatureCarrier. observe may be nil.
+// signatureCarrier, for the Google AI client. It also makes finish reasons
+// that client has no name for readable (nameUnknownFinishReasons). observe may
+// be nil.
 func NewSignatureCarrier(body io.ReadCloser, observe func(obj []byte)) io.ReadCloser {
 	return &signatureCarrier{src: bufio.NewReader(body), body: body, objDepth: -1, observe: observe}
 }
@@ -279,7 +283,7 @@ func (s *signatureCarrier) step(b byte) {
 				if s.observe != nil {
 					s.observe(s.obj.Bytes())
 				}
-				s.out.Write(CarryThoughtSignaturesJSON(s.obj.Bytes()))
+				s.out.Write(nameUnknownFinishReasons(CarryThoughtSignaturesJSON(s.obj.Bytes()), s.reasons))
 			}
 			s.obj.Reset()
 			s.objDepth = -1
@@ -295,14 +299,20 @@ func (s *signatureCarrier) Close() error { return s.body.Close() }
 // client: it restores them on a request body (RestoreThoughtSignaturesJSON)
 // and carries them on a successful response (NewSignatureCarrier). base nil
 // is http.DefaultTransport.
-func SignatureTransport(base http.RoundTripper) http.RoundTripper {
+//
+// reasons is the finish reason enum of that client's SDK, nil for the Google
+// AI one.
+func SignatureTransport(base http.RoundTripper, reasons map[string]int32) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return signatureTransport{base}
+	return signatureTransport{base, reasons}
 }
 
-type signatureTransport struct{ base http.RoundTripper }
+type signatureTransport struct {
+	base    http.RoundTripper
+	reasons map[string]int32
+}
 
 func (t signatureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Body != nil && req.Body != http.NoBody {
@@ -320,7 +330,7 @@ func (t signatureTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	resp, err := t.base.RoundTrip(req)
 	if err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {
-		resp.Body = NewSignatureCarrier(resp.Body, nil)
+		resp.Body = &signatureCarrier{src: bufio.NewReader(resp.Body), body: resp.Body, objDepth: -1, reasons: t.reasons}
 		// The carried body's length differs from the upstream's.
 		resp.ContentLength = -1
 		resp.Header.Del("Content-Length")
@@ -346,9 +356,10 @@ func WithThoughtSignatures() Option {
 // SignatureHTTPClientOption returns an option.WithHTTPClient whose client
 // authenticates as opts say (API key, token source, credentials, or the
 // host's credentials when opts have none) and carries thought signatures
-// (SignatureTransport), for a REST client built from opts.
-func SignatureHTTPClientOption(ctx context.Context, opts []option.ClientOption) (option.ClientOption, error) {
-	return restHTTPClientOption(ctx, SignatureTransport(nil), opts)
+// (SignatureTransport, see there for reasons), for a REST client built
+// from opts.
+func SignatureHTTPClientOption(ctx context.Context, opts []option.ClientOption, reasons map[string]int32) (option.ClientOption, error) {
+	return restHTTPClientOption(ctx, SignatureTransport(nil, reasons), opts)
 }
 
 // Tyk: restHTTPClientOption returns an option.WithHTTPClient whose client

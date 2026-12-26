@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
@@ -55,11 +56,10 @@ func TestE2E_ExpectedAgentTypes(t *testing.T) {
 	s := startStudio(t, studioDB(t))
 	var vendorCalls atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ := io.ReadAll(r.Body)
 		vendorCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","model":"`+model+`","choices":[{"index":0,"finish_reason":"stop",`+
-			`"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":6,"completion_tokens":4,"total_tokens":10}}`)
+		mockllm.WriteChatCompletion(w, body, []byte(`{"id":"c1","object":"chat.completion","model":"`+model+`","choices":[{"index":0,"finish_reason":"stop",`+
+			`"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":6,"completion_tokens":4,"total_tokens":10}}`))
 	}))
 	t.Cleanup(up.Close)
 	llm, agent, agentKey := agentOnLLM(t, s, "agent-types", models.OPENAI, up.URL+"/v1", model, "codex")

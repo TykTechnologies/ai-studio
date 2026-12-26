@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 )
 
 // TAS-99: a call each coding agent makes through a Microgateway reaches the
@@ -25,7 +26,7 @@ import (
 func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 	s := startStudio(t, studioDB(t))
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/messages"):
@@ -35,8 +36,8 @@ func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 			_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"`+model+`","output":[],`+
 				`"usage":{"input_tokens":10,"output_tokens":50,"total_tokens":60,"output_tokens_details":{"reasoning_tokens":30}}}`)
 		default:
-			_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","model":"`+model+`","choices":[{"index":0,"finish_reason":"stop",`+
-				`"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60}}`)
+			mockllm.WriteChatCompletion(w, body, []byte(`{"id":"c1","object":"chat.completion","model":"`+model+`","choices":[{"index":0,"finish_reason":"stop",`+
+				`"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60}}`))
 		}
 	}))
 	t.Cleanup(up.Close)
