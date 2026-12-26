@@ -204,7 +204,7 @@ We ran a load test with 6,000 generated sessions on two Microgateways with 4 cor
 
 | | 200 calls/s each | 400 calls/s each |
 |---|---|---|
-| Extra CPU with the ledger on | about 0.25 core (from the speed test below) | about 1.2 cores (compared with an older build) |
+| Extra CPU with the ledger on | about 0.25 core with requests of about 43 KB; larger ones need more (see the [speed test](#effect-on-speed)) | about 1.2 cores (compared with an older build) |
 | Calls left out | none | 1.1%, all within 45 seconds of the start |
 | Usage records lost | none | none |
 
