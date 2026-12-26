@@ -37,6 +37,7 @@ The table displays the following columns:
    - Used for models that support prompt caching (e.g., Anthropic Claude with prompt caching).
    - If not set, cache write costs default to the input token price.
    - For Anthropic and Bedrock models this is the price of a five-minute cache write. One-hour writes have their own price (below).
+   - OpenAI reports cache writes for some models only. They are part of the input tokens in its answer, and are recorded apart from them, for Chat Completions and Responses alike.
 
 6. **Cost per 1 Hour Cache Write Token** *(Optional)*:
    - The price charged for tokens written to the prompt cache with the one-hour TTL (`cache_control: {"type": "ephemeral", "ttl": "1h"}`, which Claude Code sends when `promptCacheTtl` is `"1h"`). Anthropic and Bedrock bill these at twice the input price, and five-minute writes at 1.25 times.
