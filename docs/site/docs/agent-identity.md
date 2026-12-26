@@ -274,7 +274,7 @@ Coding agents such as Claude Code and Codex are recognised without these headers
 
 ## Identity in analytics
 
-Proxy logs, chat records and tool call records store the identity of each request. In the API, each proxy log has an `identity` object:
+Proxy logs and chat records store the identity of each request. Tool call records do so only for calls that AI Studio itself handles: calls to Studio tools (`/tools/{slug}`) through a Microgateway are recorded without an App, agent or user. In the API, each proxy log has an `identity` object:
 
 ```json
 {
@@ -315,7 +315,17 @@ The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.ide
 
 OpenAI and Anthropic accept an end-user ID so that they can act on one abusive user instead of your whole account. Turn on **Send a hashed end-user ID to the vendor** on the LLM (`vendor_end_user_id` in the API). It is off by default.
 
-The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+
+AI Studio and its Microgateways send the same value for the same subject. One person can have several values, because it depends on how the request names them:
+
+| The request comes with | The value is made from |
+|---|---|
+| The person's own key, their key in a project, or a token they got by signing in to AI Studio | Their AI Studio user. The value is the same for all of these. |
+| A token from your identity provider that names the person, also when an agent acts for them, or a token AI Studio issued for an ID-JAG | The issuer and the person's ID there. The value is the same for every such token of that issuer, but differs from the one above, also when the person is linked to an AI Studio user. |
+| An agent that [names the user](#let-an-agent-name-the-user-it-acts-for) in `X-Tyk-User-Id` | The name the agent sent. The value differs from both others. |
+
+An agent that acts for nobody also has one value with its own key and another with a token from your identity provider.
 
 ## See also
 
