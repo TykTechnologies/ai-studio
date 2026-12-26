@@ -69,16 +69,23 @@ type streamLimits struct {
 func (p *Proxy) limitStream(r *http.Request) *streamLimits {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	l := &streamLimits{ctx: ctx, cancel: cancel}
-	stop := func(end streamEnd, limit time.Duration) *time.Timer {
-		return time.AfterFunc(limit, func() { cancel(&streamLimitError{end, limit}) })
+	stop := func(after time.Duration, end streamEnd, limit time.Duration) *time.Timer {
+		return time.AfterFunc(after, func() { cancel(&streamLimitError{end, limit}) })
 	}
-	if hop, _ := r.Context().Value(hopEndKey{}).(*hopEnd); hop != nil && hop.buffered {
-		l.max = stop(streamTimedOut, p.config.llmTimeout())
-		return l
+	longest := p.config.streamMaxDuration()
+	left := longest
+	if hop, _ := r.Context().Value(hopEndKey{}).(*hopEnd); hop != nil {
+		if hop.buffered {
+			l.max = stop(p.config.llmTimeout(), streamTimedOut, p.config.llmTimeout())
+			return l
+		}
+		if hop.attempt != nil { // earlier attempts count
+			left = time.Until(hop.attempt.endsAt)
+		}
 	}
 	l.after = p.config.streamIdleTimeout()
-	l.max = stop(streamTooLong, p.config.streamMaxDuration())
-	l.idle = stop(streamIdled, l.after)
+	l.max = stop(left, streamTooLong, longest)
+	l.idle = stop(l.after, streamIdled, l.after)
 	return l
 }
 

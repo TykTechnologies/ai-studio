@@ -123,18 +123,19 @@ func TestStreamEnd_LimitIsLoggedAs504(t *testing.T) {
 // only sees its caller hang up, and logs the 504 the client gets.
 func TestStreamEnd_OuterLimitFirst(t *testing.T) {
 	t.Parallel()
-	v := cutOffVendors(t)[0]
-	for name, end := range map[string]http.HandlerFunc{"active": v.neverEnds, "idle": vendorIdles} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h := newFailoverHarness(t, v.serve(true, end), serveOpenAIText("unused"), func(primary, _ *models.LLM) {
-				primary.Failover.Triggers = &models.LLMFailoverTriggers{AttemptTimeoutSecond: 1}
+	off := false
+	for _, v := range []cutOffVendor{cutOffVendors(t)[0], cutOffVendors(t)[4]} {
+		for name, serve := range map[string]http.HandlerFunc{"no first byte": v.serve(false, vendorIdles), "no headers": vendorIdles} {
+			t.Run(v.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				h := v.harness(t, serve, true)
+				h.setTriggers(models.LLMFailoverTriggers{AttemptTimeoutSecond: 1, OnTimeout: &off})
+				resp, got, err := h.postCut(http.DefaultClient, "", "/ai/primary/v1/chat/completions", failoverStreamBody)
+				assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+				assertFailedBridge(t, err, got)
+				assert.Equal(t, http.StatusGatewayTimeout, waitForLogs(t, h, 1)[0].ResponseCode)
 			})
-			resp, got, err := h.postCut(http.DefaultClient, "", "/ai/primary/v1/chat/completions", failoverStreamBody)
-			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			assertFailedBridge(t, err, got)
-			assert.Equal(t, http.StatusGatewayTimeout, waitForLogs(t, h, 1)[0].ResponseCode)
-		})
+		}
 	}
 }
 

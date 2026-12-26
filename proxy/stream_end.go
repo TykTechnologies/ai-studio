@@ -106,8 +106,9 @@ const hdrInternalStreamEnd = "X-Tyk-Internal-Stream-End"
 type hopEnd struct {
 	// buffered: the outer hop's client waits for the whole answer (limitStream).
 	buffered  bool
-	end       atomic.Value // streamEnd
-	cancelled atomic.Int64 // when the inner hop's request was cancelled, in Unix nanoseconds
+	attempt   *streamAttempt // the outer hop's, nil if that is no streamed bridge
+	end       atomic.Value   // streamEnd
+	cancelled atomic.Int64   // when the inner hop's request was cancelled, in Unix nanoseconds
 }
 
 func (h *hopEnd) get() streamEnd {
@@ -127,7 +128,10 @@ var (
 // once the request has its response: the inner hop has taken it by then.
 func setLoopbackStreamEnd(req *http.Request) (hop *hopEnd, done func()) {
 	relay := loopbackRelayFrom(req.Context())
-	hop = &hopEnd{buffered: relay != nil && relay.buffered}
+	hop = &hopEnd{}
+	if relay != nil {
+		hop.buffered, hop.attempt = relay.buffered, relay.attempt
+	}
 	key := strconv.FormatUint(hopEndSeq.Add(1), 36)
 	hopEnds.Store(key, hop)
 	req.Header.Set(hdrInternalStreamEnd, key)

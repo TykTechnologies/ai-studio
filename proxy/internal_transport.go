@@ -168,6 +168,8 @@ type loopbackRelay struct {
 	// buffered: the client waits for the whole answer, though the driver
 	// streams it from the inner hop.
 	buffered bool
+	// attempt: the client gets the answer as it comes (nil otherwise).
+	attempt *streamAttempt
 
 	mu sync.Mutex
 	h  http.Header

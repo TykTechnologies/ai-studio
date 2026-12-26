@@ -233,8 +233,12 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	// the provider's.
 	defer observeCallerMetrics(r.Context(), string(a.conf.Vendor), a.model, timing)
 
-	relay := &loopbackRelay{}
-	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), &bedrockruntime.ConverseStreamInput{
+	overall := p.newOuterStream(r.Context())
+	defer overall.cancel()
+	attempt := overall.attempt(0) // this route has no failover
+	defer attempt.cancel()
+	relay := &loopbackRelay{attempt: attempt}
+	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(attempt, r, relay), &bedrockruntime.ConverseStreamInput{
 		ModelId:         input.ModelId,
 		Messages:        input.Messages,
 		System:          input.System,
@@ -245,7 +249,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		// Before the SSE headers: a refusal (a filter block, a budget, a
 		// plugin) is a real status with an error envelope, not a 200 whose
 		// only event says the request was refused.
-		f := classifyBedrockError(err, nil).withLoopback(relay)
+		f := classifyBedrockError(err, attempt).withLoopback(relay)
 		respondAnthropicAttemptFailure(w, f, "Bedrock ConverseStream failed")
 		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
 		return
@@ -293,7 +297,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	}
 	if streamErr != nil {
 		log.Error().Ctx(r.Context()).Err(streamErr).Msg("Bedrock Anthropic stream error")
-		f := classifyBedrockError(streamErr, r.Context()).withLoopback(relay)
+		f := classifyBedrockError(streamErr, attempt).withLoopback(relay)
 		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
 		if !st.sentStart {
 			// Nothing was sent: the status can still say it. The error's own

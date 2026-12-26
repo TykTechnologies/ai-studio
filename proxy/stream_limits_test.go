@@ -32,7 +32,7 @@ func (v cutOffVendor) stops(t *testing.T, w http.ResponseWriter) {
 // past the idle limit.
 func TestStreamLimits_SteadyStream(t *testing.T) {
 	t.Parallel()
-	for _, route := range endRoutes()[:3] {
+	for _, route := range endRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
@@ -60,7 +60,7 @@ func TestStreamLimits_SteadyStream(t *testing.T) {
 // vendor's connection closes at once, and the span says which limit it was.
 func TestStreamLimits_CutOff(t *testing.T) {
 	const short, long = 400 * time.Millisecond, 30 * time.Second
-	for _, route := range endRoutes()[1:3] {
+	for _, route := range endRoutes()[1:] {
 		for name, tc := range map[string]struct {
 			idle, longest time.Duration
 			serve         func(cutOffVendor) http.HandlerFunc
@@ -83,11 +83,17 @@ func TestStreamLimits_CutOff(t *testing.T) {
 				})
 				h.proxy.config.StreamIdleTimeout, h.proxy.config.StreamMaxDuration = tc.idle, tc.longest
 				start := time.Now()
-				resp, _, err := route.post(h)
-				if name == "idle, no headers" {
+				resp, got, err := route.post(h)
+				switch {
+				case !route.native:
+					assertFailedBridge(t, err, got)
+					if strings.HasPrefix(name, "idle, no") {
+						assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+					}
+				case name == "idle, no headers":
 					assert.NoError(t, err)
 					assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
-				} else {
+				default:
 					assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 				}
 				select {
