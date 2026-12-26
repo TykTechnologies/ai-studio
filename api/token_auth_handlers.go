@@ -81,8 +81,9 @@ type TokenIssuerInput struct {
 	PermissionsClaim string `json:"permissions_claim"`
 	// Adapter maps the tokens to the identity context: generic (the
 	// default). SubjectMode says whether a token without an act claim
-	// names a human: auto (the default: when its subject is not the
-	// client), always or never.
+	// names a human: auto (the default: unless its subject is the client
+	// or it is a service token of Keycloak, Auth0 or Entra), always or
+	// never.
 	Adapter          string            `json:"adapter"`
 	SubjectMode      string            `json:"subject_mode"`
 	AdditionalClaims map[string]string `json:"additional_claims"`

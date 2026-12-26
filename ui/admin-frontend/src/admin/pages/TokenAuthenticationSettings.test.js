@@ -206,6 +206,19 @@ describe("Issuers", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("explains the selected subject mode below the field", async () => {
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    const mode = within(dialog).getByRole("combobox", { name: "Subject mode" });
+    expect(mode).toHaveTextContent(/^Automatic$/);
+    expect(mode).toHaveAccessibleDescription(/service token of Keycloak, Auth0 or Entra.*check the sub claim of a service client's token/);
+    fireEvent.mouseDown(mode);
+    fireEvent.click(await screen.findByRole("option", { name: "Never a person" }));
+    expect(mode).toHaveTextContent(/^Never a person$/);
+    expect(mode).toHaveAccessibleDescription(/^For tokens without an act claim\. The client acts for itself/);
+  });
+
   it("creates an issuer that provisions users and maps their groups to teams", async () => {
     renderPage();
     fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));

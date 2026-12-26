@@ -42,9 +42,9 @@ const ADAPTERS = [
   ["entra", "Microsoft Entra ID (with Agent ID)"],
 ];
 const SUBJECT_MODES = [
-  ["auto", "Automatic: a person unless the subject is the client itself"],
-  ["always", "Always a person"],
-  ["never", "Never a person (the client acts for itself)"],
+  ["auto", "Automatic", "A person, unless the subject is the client ID or it is a service token of Keycloak, Auth0 or Entra. With another provider, check the sub claim of a service client's token: if it is not the client ID, it counts as a person."],
+  ["always", "Always a person", "The subject is a person, also in a service client's token."],
+  ["never", "Never a person", "The client acts for itself, also in a token a person signed in for."],
 ];
 
 // Each row has a key of its own, so React keeps a row's inputs (and the
@@ -261,7 +261,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               label="Subject mode"
               value={draft.subject_mode}
               onChange={(e) => set("subject_mode", e.target.value)}
-              helperText="For tokens without an act claim: is the subject a person?"
+              helperText={`For tokens without an act claim. ${SUBJECT_MODES.find(([value]) => value === draft.subject_mode)?.[2] || ""}`}
             >
               {SUBJECT_MODES.map(([value, label]) => (
                 <MenuItem key={value} value={value}>

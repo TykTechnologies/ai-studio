@@ -53357,7 +53357,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "adapter": {
-                    "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: when its subject is not the\nclient), always or never.",
+                    "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: unless its subject is the client\nor it is a service token of Keycloak, Auth0 or Entra), always or\nnever.",
                     "type": "string"
                 },
                 "additional_claims": {
