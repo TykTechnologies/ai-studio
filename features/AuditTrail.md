@@ -112,6 +112,8 @@ A target can also list **grant sets** (`grantSet`): ids held in join tables, whi
 
 Redaction rules live in a `redactor` built once per service from the built-in lists plus `AuditConfig.RedactKeys` / `RedactHeaders`; operator additions extend, never replace, the built-ins.
 
+URLs are redacted by `url_redaction.go`: the request URI, the query of a detailed dump, and URLs in error messages, headers and values. The values of parameters whose name is a sensitive key, or is listed in `sensitiveQueryNames` or `sensitiveQuerySuffixes`, become `[REDACTED]`, and so does a URL's user info. URLs inside a parameter are read two levels deep; one nested deeper, or a query that cannot be parsed, is replaced whole. A query over 16 KB is recorded as `[query too long, not recorded]`.
+
 `redactor.computeDiff(before, after)`:
 - normalises driver values (`[]byte`, `time.Time`, integers) so SQLite and PostgreSQL produce the same diff;
 - skips `created_at`, `updated_at`, `deleted_at`, `session_token`, heartbeat columns;
