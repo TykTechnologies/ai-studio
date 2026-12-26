@@ -109,9 +109,12 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 			r.NotEnforced = append(r.NotEnforced, w)
 		}
 	}
-	r.NeedsConfirmation = len(r.NotEnforced)+len(r.MayFail) > 0
+	r.NeedsConfirmation = r.needsConfirmation()
 	return r, res
 }
+
+// needsConfirmation is NeedsConfirmation of an agent type with settings.
+func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+len(r.MayFail) > 0 }
 
 // unenforced says whether a warning with code about a locked restriction
 // means that it does not hold.

@@ -9788,6 +9788,10 @@ definitions:
         type: string
       message:
         type: string
+      platform:
+        description: Platform is the only one concerned, such as "windows", empty
+          for all.
+        type: string
       versions:
         allOf:
         - $ref: '#/definitions/emit.Range'
@@ -34272,8 +34276,8 @@ paths:
         applies: agent type in the project, then the project, then the agent type
         Studio-wide. It follows the pack''s current version. A policy that the agent
         type cannot use is refused (400). If an agent type there does not enforce
-        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
-        names the agent type.'
+        all that the policy locks, or may not work with it, the answer is a 409 that
+        says why, until confirmed_agent_types names the agent type.'
       parameters:
       - description: Assignment
         in: body
@@ -34618,8 +34622,9 @@ paths:
       - application/json
       description: Makes an existing version current again, wherever the pack is assigned.
         A policy that an agent type there cannot use is refused (400). If an agent
-        type there does not enforce all that the policy locks, the answer is a 409
-        that says what, until confirmed_agent_types names the agent type.
+        type there does not enforce all that the policy locks, or may not work with
+        it, the answer is a 409 that says why, until confirmed_agent_types names the
+        agent type.
       parameters:
       - description: Pack ID
         in: path
@@ -34697,9 +34702,9 @@ paths:
       description: Stores the policy as the next version and makes it current, which
         also applies it wherever the pack is assigned. A policy that an agent type
         there cannot use is refused (400). If an agent type there does not enforce
-        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
-        names the agent type. A version never changes. Policies that lock settings
-        need the Enterprise Edition (402).
+        all that the policy locks, or may not work with it, the answer is a 409 that
+        says why, until confirmed_agent_types names the agent type. A version never
+        changes. Policies that lock settings need the Enterprise Edition (402).
       parameters:
       - description: Pack ID
         in: path
@@ -34781,9 +34786,10 @@ paths:
         of one platform: a configuration profile for macOS, registry and Group Policy
         files for Windows, or root-owned files with an install script for Linux. Every
         file carries the pack''s id, version and checksum, or has them next to it.
-        If the agent type does not enforce all that the policy locks, the answer is
-        a 409 that says what, until confirmed_agent_types names the agent type. project_id
-        needs read access to that project. Enterprise Edition (402).'
+        If the agent type does not enforce all that the policy locks, or may not work
+        with it, the answer is a 409 that says why, until confirmed_agent_types names
+        the agent type. project_id needs read access to that project. Enterprise Edition
+        (402).'
       parameters:
       - description: Pack ID
         in: path
@@ -37418,8 +37424,8 @@ paths:
         every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version
         must be the pack's current version, which the assignment follows from then
         on; tokens issued afterwards carry it. If the agent type does not enforce
-        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
-        names the agent type.
+        all that the policy locks, or may not work with it, the answer is a 409 that
+        says why, until confirmed_agent_types names the agent type.
       parameters:
       - description: Agent type
         in: path

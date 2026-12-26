@@ -513,7 +513,7 @@ func (c *compiler) windows() {
 	if c.locksOnly {
 		field, why = "sandbox.mode", "a locked sandbox denies reading a path"
 	}
-	c.out.Warn(emit.WarnMayFail, field, "Only on native Windows, not on macOS, Linux or WSL2: "+why+", which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. "+
+	c.out.WarnWindows(emit.WarnMayFail, field, "Only on native Windows, not on macOS, Linux or WSL2: "+why+", which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. "+
 		"Its elevated sandbox needs an administrator's approval for each user, in Codex or beforehand with \"codex sandbox setup --elevated\". Until it is set up, Codex runs there only if Windows has the newer MXC sandbox and Codex is set to use it.")
 }
 
