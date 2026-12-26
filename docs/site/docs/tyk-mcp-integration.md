@@ -942,10 +942,11 @@ has to accept these audiences by name, because this has two limits:
 - **Analytics do not name the calling agent, and its calls are not booked to an
   App.** Do not use token exchange where you need usage or cost for each App.
 
-You accept them when you register the server, and again when a push turns token
-exchange on or adds an audience to it. AI Studio works out the list from the
-finished definition, with the connection's API template and your overrides. A
-checkbox names the audiences:
+You accept them when you register the server, and when a push turns token
+exchange on or adds an audience to it. If a server does not accept an audience
+that its token exchange already asks for, accept it with a push in the same way.
+AI Studio works out the list from the finished definition, with the connection's
+API template and your overrides. A checkbox names the audiences:
 
 - when you register a server, on the **Review and create** step. **Create** stays
   off until you tick it;
@@ -965,20 +966,23 @@ at the top level of the request:
 "accepted_upstream_audiences": ["https://crm.example.com"]
 ```
 
-- If the names are missing or are not the ones the definition needs, AI Studio
-  refuses the request and says which ones it needs. This also happens if an edit
-  at Tyk or a changed template changed the list after the dry run.
-- A push without the field keeps the audiences that the server accepts. It is
-  refused if it turns token exchange on or changes its audiences so that the
-  server has to accept another one.
+- AI Studio refuses a registration without the names, and any request with names
+  other than the ones the definition needs. It says which ones it needs. This
+  also happens if an edit at Tyk or a changed template changed the list after the
+  dry run.
+- A push without the field accepts no new audience. It is refused if it turns
+  token exchange on or changes its audiences so that the server has to accept
+  another one. An audience that token exchange no longer asks for is taken out,
+  with or without the field.
+- If the dry run returns no list, leave the field out.
 - Anyone but an administrator who sends names gets a `403`, in a dry run too.
 
 AI Studio refuses token exchange if a provider names no audience, also with the
-JWT bearer grant, or if an audience is the server's own, is used by another MCP
-server, or is a URL that is not valid or has a credential or a fragment in it. In
-the same way, a new server cannot use an audience that another server accepts for
-its upstream. AI Studio compares the servers it knows; check at your identity
-provider that nothing else uses the audience.
+JWT bearer grant, or if an audience is the server's own or its endpoint, is used
+by another MCP server, or is a URL that is not valid or has a credential or a
+fragment in it. In the same way, a new server cannot use an audience that another
+server accepts for its upstream. AI Studio compares the servers it knows; check
+at your identity provider that nothing else uses the audience.
 
 On a server created on the Tyk Dashboard, AI Studio does not set the accepted
 audiences. Add them to the allowed audiences of the server's JWT scheme there.
