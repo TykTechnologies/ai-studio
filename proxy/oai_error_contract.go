@@ -290,12 +290,25 @@ func (f attemptFailure) withLoopback(relay *loopbackRelay) attemptFailure {
 	return f.withInnerTimeout(relay)
 }
 
+// responseTooLarge is the error for an answer over Config.MaxResponseBytes.
+func responseTooLarge() *APIError {
+	return &APIError{
+		Message: "the answer is larger than the gateway can hold (GATEWAY_MAX_RESPONSE_SIZE on a Microgateway)",
+		Type:    oaiErrorType(http.StatusBadRequest),
+		Code:    "response_too_large",
+	}
+}
+
 // withInnerTimeout makes a failure whose cause was a gateway limit in the
 // inner hop the timeout it is. Both hops have limits, and which one passes
 // first must change neither the client's status nor the failover rule.
 func (f attemptFailure) withInnerTimeout(relay *loopbackRelay) attemptFailure {
 	if f.err != nil && !f.driverError && relay.timedOut() {
 		f.status, f.timedOut = http.StatusGatewayTimeout, true
+	}
+	if f.err != nil && !f.driverError && relay.tooLarge() {
+		// Another attempt gets the same answer, and is billed again.
+		f.status, f.hasStatus, f.inner = http.StatusBadRequest, true, responseTooLarge()
 	}
 	return f
 }

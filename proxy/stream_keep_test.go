@@ -1,0 +1,456 @@
+package proxy
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
+	"hash"
+	"io"
+	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/andybalholm/brotli"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+// longWire writes a stream of one format: a start, any number of events that
+// are mostly padding, and an end with the usage.
+type longWire struct {
+	name        string
+	vendor      models.Vendor
+	dialect     streamDialect
+	contentType string
+	start, end  string
+	event       string // text "word ", and pad bytes that are no text
+}
+
+func longWires(t *testing.T, pad int) []longWire {
+	p := strings.Repeat("x", pad)
+	return []longWire{
+		{"openai", models.OPENAI, "openai", "text/event-stream",
+			`data: {"model":"gpt-4o","choices":[{"delta":{"role":"assistant"}}]}` + "\n\n",
+			`data: {"model":"gpt-4o","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":700,"completion_tokens":500}}` + "\n\ndata: [DONE]\n\n",
+			`data: {"model":"gpt-4o","obfuscation":"` + p + `","choices":[{"delta":{"content":"word "}}]}` + "\n\n"},
+		{"anthropic", models.ANTHROPIC, "anthropic", "text/event-stream",
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"gpt-4o\",\"usage\":{\"input_tokens\":700,\"output_tokens\":1}}}\n\n" +
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":500}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"pad\":\"" + p + "\",\"delta\":{\"type\":\"text_delta\",\"text\":\"word \"}}\n\n"},
+		{"google", models.GOOGLEAI, "google_ai", "application/json",
+			`[{"candidates":[{"content":{"parts":[{"text":"word "}]}}],"modelVersion":"gpt-4o"}`,
+			",\r\n" + `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":700,"candidatesTokenCount":500},"modelVersion":"gpt-4o"}` + "\n]",
+			",\r\n" + `{"candidates":[{"content":{"parts":[{"text":"word "}]}}],"pad":"` + p + `","modelVersion":"gpt-4o"}`},
+		{"ollama", models.OLLAMA, "ollama", "application/x-ndjson",
+			`{"model":"gpt-4o","message":{"role":"assistant","content":"word "},"done":false}` + "\n",
+			`{"model":"gpt-4o","message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":700,"eval_count":500}` + "\n",
+			`{"model":"gpt-4o","pad":"` + p + `","message":{"role":"assistant","content":"word "},"done":false}` + "\n"},
+		{"bedrock", models.BEDROCK, "bedrock", "application/vnd.amazon.eventstream",
+			string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})),
+			string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"})) +
+				string(bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 700, "outputTokens": 500}})),
+			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "p": p, "delta": map[string]any{"text": "word "}}))},
+	}
+}
+
+func longWireOf(t *testing.T, name string, pad int) longWire {
+	t.Helper()
+	for _, w := range longWires(t, pad) {
+		if w.name == name {
+			return w
+		}
+	}
+	require.FailNow(t, "no such wire", name)
+	return longWire{}
+}
+
+// serve answers with at least size bytes, then the end. atEnd runs before it.
+func (l longWire) serve(size int, atEnd func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", l.contentType)
+		_, _ = io.WriteString(w, l.start)
+		for n := 0; n < size; n += len(l.event) {
+			if _, err := io.WriteString(w, l.event); err != nil {
+				return
+			}
+		}
+		w.(http.Flusher).Flush()
+		if atEnd != nil {
+			atEnd()
+		}
+		_, _ = io.WriteString(w, l.end)
+	}
+}
+
+// held is the memory a keptStream holds, unused capacity included.
+func (k *keptStream) held() int {
+	n := cap(k.all) + cap(k.start) + cap(k.before) + cap(k.end)
+	if k.framer != nil {
+		n += cap(k.framer.buf)
+	}
+	return n
+}
+
+// What is kept of a stream has a bound however long the stream is, and still
+// reads as a stream: its start, its end and its usage.
+func TestKeptStream_Bound(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	for _, l := range longWires(t, 200) {
+		for _, read := range []int{7, 1024, 100_000} {
+			t.Run(fmt.Sprintf("%s/%d", l.name, read), func(t *testing.T) {
+				t.Parallel()
+				k := newKeptStream(limit, l.contentType, l.dialect, true)
+				events := 8 * limit / len(l.event)
+				all := l.start + strings.Repeat(l.event, events) + l.end
+				most := 0
+				for b := []byte(all); len(b) > 0; {
+					n := min(read, len(b))
+					k.add(b[:n])
+					b = b[n:]
+					most = max(most, k.held())
+				}
+				assert.LessOrEqual(t, most, 2*limit, "the limit, the start and end taken from it, and what append leaves unused")
+				got := k.bytes()
+				assert.Less(t, len(got), limit)
+				assert.True(t, bytes.HasPrefix(got, []byte(l.start)))
+				assert.True(t, bytes.HasSuffix(got, []byte(l.end)))
+				assert.True(t, k.past)
+				assert.GreaterOrEqual(t, k.text, events*len("word "), "text that was dropped counts")
+				cut := cutStream{upstreamStatus: http.StatusOK, contentType: l.contentType, dialect: l.dialect}
+				assert.True(t, k.ended(cut))
+				_, text := wholeEvents(got, l.contentType, l.dialect)
+				assert.Equal(t, strings.Count(text, "word "), strings.Count(string(got), "word "), "every kept event is whole")
+			})
+		}
+	}
+}
+
+func TestKeptStream_BelowTheLimitIsWhole(t *testing.T) {
+	t.Parallel()
+	k := newKeptStream(100, "text/event-stream", "openai", false)
+	k.add(bytes.Repeat([]byte("a"), 60))
+	k.add(bytes.Repeat([]byte("b"), 40))
+	assert.False(t, k.past)
+	assert.Equal(t, strings.Repeat("a", 60)+strings.Repeat("b", 40), string(k.bytes()))
+}
+
+// One event that never ends is not kept, and does not make the stream one that
+// was cut off.
+func TestKeptStream_EndlessEvent(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	k := newKeptStream(limit, "text/event-stream", "openai", true)
+	for range 100 {
+		k.add(bytes.Repeat([]byte("a"), limit/10))
+		assert.LessOrEqual(t, k.held(), 3*limit)
+	}
+	assert.True(t, k.unframed)
+	assert.True(t, k.tooLargeToCollect())
+	assert.True(t, k.ended(cutStream{upstreamStatus: http.StatusOK, contentType: "text/event-stream", dialect: "openai"}))
+}
+
+// hashed is the size and hash of what is written to it.
+type hashed struct {
+	hash.Hash
+	n int
+}
+
+func newHashed() *hashed { return &hashed{Hash: sha256.New()} }
+
+func (h *hashed) Write(b []byte) (int, error) { h.n += len(b); return h.Hash.Write(b) }
+
+func (l longWire) sum(size int) *hashed {
+	h := newHashed()
+	_, _ = io.WriteString(h, l.start)
+	for n := 0; n < size; n += len(l.event) {
+		_, _ = io.WriteString(h, l.event)
+	}
+	_, _ = io.WriteString(h, l.end)
+	return h
+}
+
+func (l longWire) route() (path, body string) {
+	switch l.vendor {
+	case models.ANTHROPIC:
+		return "/llm/stream/primary/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`
+	case models.GOOGLEAI:
+		return "/llm/stream/primary/v1beta/models/gpt-4o:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	case models.OLLAMA:
+		return "/llm/stream/primary/api/chat", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	case models.BEDROCK:
+		return "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
+	}
+	return "/llm/stream/primary/v1/chat/completions", failoverStreamBody
+}
+
+func (l longWire) harness(t *testing.T, serve http.HandlerFunc, filters ...*models.Filter) *failoverHarness {
+	v := cutOffVendorOf(t, l.vendor)
+	h := v.harness(t, serve, false)
+	if len(filters) > 0 {
+		h.primary.Filters = filters
+		require.NoError(t, h.db.Save(h.primary).Error)
+		require.NoError(t, h.proxy.loadResources())
+	}
+	return h
+}
+
+// stream sends the call and hashes the answer without keeping it.
+func (l longWire) stream(t *testing.T, h *failoverHarness) (*http.Response, *hashed, error) {
+	t.Helper()
+	path, body := l.route()
+	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+h.apiKey)
+	if l.vendor == models.BEDROCK {
+		req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	got := newHashed()
+	_, err = io.Copy(got, resp.Body)
+	return resp, got, err
+}
+
+func heapInUse() uint64 {
+	runtime.GC()
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// A stream far over the limit reaches the client byte for byte, is charged from
+// the vendor's usage, and the gateway holds no more memory than the limit
+// allows. Not parallel: it measures the heap.
+func TestLongStream_MemoryIsBounded(t *testing.T) {
+	const limit, size = 2 << 20, 32 << 20
+	for _, l := range longWires(t, 4000) {
+		t.Run(l.name, func(t *testing.T) {
+			var before, during uint64
+			h := l.harness(t, l.serve(size, func() { during = heapInUse() }))
+			h.proxy.config.MaxResponseBytes = limit
+			before = heapInUse()
+			resp, got, err := l.stream(t, h)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			want := l.sum(size)
+			assert.Equal(t, want.n, got.n)
+			assert.Equal(t, want.Sum(nil), got.Sum(nil))
+			assert.Less(t, int64(during)-int64(before), int64(3*limit), "heap growth while the stream runs")
+
+			recs, logs := h.usage()
+			require.Len(t, recs, 1)
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+			assert.LessOrEqual(t, len(logs[0].ResponseBody), maxBodySize+10)
+			assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+		})
+	}
+}
+
+// Without a usage event such a stream is charged for all of its text, also for
+// the part that was dropped.
+func TestLongStream_EstimateCountsAllText(t *testing.T) {
+	t.Parallel()
+	l := longWireOf(t, "openai", 200)
+	l.end = "data: [DONE]\n\n"
+	tokens := map[int64]int{}
+	for _, limit := range []int64{64 << 20, 256 << 10} {
+		h := l.harness(t, l.serve(2<<20, nil))
+		h.proxy.config.MaxResponseBytes = limit
+		_, _, err := l.stream(t, h)
+		require.NoError(t, err)
+		recs, _ := h.usage()
+		require.Len(t, recs, 1)
+		tokens[limit] = recs[0].ResponseTokens
+	}
+	require.Greater(t, tokens[64<<20], 1000)
+	assert.InEpsilon(t, tokens[64<<20], tokens[256<<10], 0.01)
+}
+
+// A guardrail reads the text past the limit as before it.
+func TestLongStream_GuardrailBlocksPastTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	for _, l := range longWires(t, 4000) {
+		t.Run(l.name, func(t *testing.T) {
+			t.Parallel()
+			bad := l
+			bad.end = strings.Replace(l.event, "word ", "FORBIDDEN", 1) + l.end
+			if l.vendor == models.BEDROCK {
+				bad.end = string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "FORBIDDEN"}})) + l.end
+			}
+			h := l.harness(t, bad.serve(4*limit, nil), forbiddenResponseGuardrail())
+			h.proxy.config.MaxResponseBytes = limit
+			path, body := l.route()
+			var headers []string
+			if l.vendor == models.BEDROCK {
+				headers = []string{"Authorization", "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"}
+			}
+			_, got, err := h.postCut(http.DefaultClient, "", path, body, headers...)
+			require.NoError(t, err)
+			assert.Greater(t, len(got), 2*limit, "what was clean went out")
+			assert.NotContains(t, got, "FORBIDDEN")
+			assert.NotContains(t, got, `"finish_reason":"stop"`)
+			assert.NotContains(t, got, "message_stop")
+			if l.vendor != models.BEDROCK { // which records no blocked stream
+				assert.Equal(t, http.StatusBadRequest, waitForLogs(t, h, 1)[0].ResponseCode)
+			}
+		})
+	}
+}
+
+// Text the gateway must hold but can't ends the stream, as its other limits do:
+// a native client sees the connection break, a bridge's an error, and nobody a
+// normal stop. The span has its own end reason. A guardrail with fail mode open
+// makes no difference.
+func TestLongStream_TextOverTheLimitIsCutOff(t *testing.T) {
+	const limit = 128 << 10
+	for _, route := range endRoutes() {
+		for _, filtered := range []bool{true, false} {
+			if !filtered && route.vendor == models.OPENAI && route.native {
+				continue // nobody needs its text: TestLongStream_MemoryIsBounded
+			}
+			t.Run(fmt.Sprintf("%s/filtered=%v", route.name, filtered), func(t *testing.T) {
+				rec := withSpanRecorder(t)
+				h := route.harness(t, func(v cutOffVendor) http.HandlerFunc {
+					l := longWireOf(t, v.name, 10)
+					l.event = strings.Replace(l.event, "word ", strings.Repeat("word ", 1000), 1)
+					if v.vendor == models.BEDROCK {
+						l.event = string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": strings.Repeat("word ", 1000)}}))
+					}
+					return l.serve(8*limit, nil)
+				})
+				if filtered {
+					f := forbiddenResponseGuardrail()
+					f.Config["fail_mode"] = "open"
+					h.primary.Filters = []*models.Filter{f}
+					require.NoError(t, h.db.Save(h.primary).Error)
+					require.NoError(t, h.proxy.loadResources())
+				}
+				h.proxy.config.MaxResponseBytes = limit
+				_, got, err := route.post(h)
+				if route.native {
+					assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				} else {
+					assertFailedBridge(t, err, got)
+					assert.Contains(t, got, "GATEWAY_MAX_RESPONSE_SIZE")
+				}
+				assert.Greater(t, len(got), limit/2)
+				assert.Less(t, strings.Count(got, "word "), 2*limit/len("word "))
+				recs, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
+				require.Len(t, recs, 1)
+				assert.Greater(t, recs[0].ResponseTokens, limit/len("word ")/2, "what arrived is charged")
+				require.Eventually(t, func() bool {
+					for _, s := range rec.Ended() {
+						if spanAttr(t, s.Attributes(), attrStreamEnd) == string(streamTooLarge) {
+							return true
+						}
+					}
+					return false
+				}, 5*time.Second, 10*time.Millisecond)
+			})
+		}
+	}
+}
+
+// Nor does such an answer fail over: the next vendor would bill the same answer again.
+func TestLongStream_TooLargeDoesNotFailOver(t *testing.T) {
+	t.Parallel()
+	const limit = 128 << 10
+	l := longWireOf(t, "openai", 10)
+	l.event = strings.Replace(l.event, "word ", strings.Repeat("word ", 1000), 1)
+	h := newFailoverHarness(t, l.serve(8*limit, nil), serveOpenAIText("from the fallback"), nil)
+	h.proxy.config.MaxResponseBytes = limit
+	resp, got := h.post("/ai/primary/v1/chat/completions", failoverChatBody)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(got))
+	assert.Contains(t, string(got), "response_too_large")
+	assert.Empty(t, h.fallbackVendor.calls())
+}
+
+// The hooks still learn that such a stream ended, but get no part of it as if
+// it were the whole: a cache would store it.
+func TestLongStream_CompletionHasNoBody(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	for _, name := range []string{"openai", "bedrock"} {
+		for _, long := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/long=%v", name, long), func(t *testing.T) {
+				t.Parallel()
+				l, size := longWireOf(t, name, 2000), limit/4
+				if long {
+					size = 4 * limit
+				}
+				h := l.harness(t, l.serve(size, nil))
+				h.proxy.config.MaxResponseBytes = limit
+				hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)}
+				h.proxy.AddResponseHook(hook)
+				_, _, err := l.stream(t, h)
+				require.NoError(t, err)
+				got := oneCompletion(t, hook)
+				assert.Equal(t, http.StatusOK, got.StatusCode)
+				if long {
+					assert.Empty(t, got.AccumulatedResponse)
+					assert.Equal(t, "true", got.Context.Metadata["response_truncated"])
+				} else {
+					assert.Greater(t, len(got.AccumulatedResponse), size/2)
+					assert.NotContains(t, got.Context.Metadata, "response_truncated")
+				}
+			})
+		}
+	}
+}
+
+// A vendor that compresses unasked: the stream is read as it is decoded, so it
+// is charged from its usage past the limit too, and a guardrail reads it.
+func TestLongStream_Compressed(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	encoders := map[string]func(io.Writer) io.WriteCloser{
+		"gzip": func(w io.Writer) io.WriteCloser { return gzip.NewWriter(w) },
+		"br":   func(w io.Writer) io.WriteCloser { return brotli.NewWriter(w) },
+	}
+	for encoding, encoder := range encoders {
+		for _, filtered := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/filtered=%v", encoding, filtered), func(t *testing.T) {
+				t.Parallel()
+				l := longWireOf(t, "openai", 2000)
+				var filters []*models.Filter
+				if filtered {
+					filters = append(filters, forbiddenResponseGuardrail())
+				}
+				h := l.harness(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", l.contentType)
+					w.Header().Set("Content-Encoding", encoding)
+					zw := encoder(w)
+					_, _ = io.WriteString(zw, l.start)
+					for n := 0; n < 4*limit; n += len(l.event) {
+						_, _ = io.WriteString(zw, l.event)
+					}
+					_, _ = io.WriteString(zw, l.end)
+					_ = zw.Close()
+				}, filters...)
+				h.proxy.config.MaxResponseBytes = limit
+				resp, got, err := l.stream(t, h)
+				require.NoError(t, err)
+				assert.Empty(t, resp.Header.Get("Content-Encoding"))
+				assert.Equal(t, l.sum(4*limit).Sum(nil), got.Sum(nil))
+				recs, _ := h.usage()
+				require.Len(t, recs, 1)
+				assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+			})
+		}
+	}
+}

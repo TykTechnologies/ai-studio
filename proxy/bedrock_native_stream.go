@@ -239,6 +239,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	buf := make([]byte, 32<<10)
 	// The events as the vendor sent them, as data: lines, for OnStreamComplete
 	var full bytes.Buffer
+	limit := p.config.maxResponseBytes()
+	args := 0 // the size of the tool call arguments a bridge collects
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its
 	// analytics records. Other guardrails may not have read all that was sent,
@@ -294,8 +296,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			var delta strings.Builder
 			var release []byte
 			for _, ev := range events {
-				if hooks {
-					full.Write(converseEventLine(ev))
+				if hooks && !sc.truncated {
+					if full.Write(converseEventLine(ev)); full.Len() > limit {
+						full, sc.truncated = bytes.Buffer{}, true
+					}
+				}
+				if IsInternalHop(r) {
+					args += dialect.argsSize(ev)
 				}
 				delta.WriteString(textBuffer.observe(ev))
 				if hold == nil {
@@ -323,6 +330,12 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				}
 				textBuffer.pass(hold)
 				release = append(release, held...)
+			}
+			if tooLargeToScreen(limit, textBuffer, framer) || textBuffer.Len()+args > limit {
+				// The text is kept for every stream here, not only for the
+				// filters. As in handleStreamingLLMRequest.
+				end, isErr, upstreamBroke = streamTooLarge, true, true
+				break
 			}
 			if hasResponseFilters && len(events) > 0 {
 				blocked, msg, ferr := ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), textBuffer.unreadableNow(), http.StatusOK, chunkIndex, textBuffer.String(), r)
@@ -438,6 +451,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	}
 
 	// As in handleStreamingLLMRequest.
+	unsent = unsent || end == streamTooLarge
 	lost := false
 	switch {
 	case upstreamBroke:

@@ -366,8 +366,12 @@ func (p *Proxy) bedrockPumpStream(
 		// The stream broke: end it with an OpenAI error object and [DONE],
 		// which SDKs raise, rather than a bare [DONE] that reads as a
 		// complete answer.
-		b, _ := json.Marshal(ChatCompletionStreamError{Error: ChatCompletionErrorDetail{
-			Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}})
+		detail := ChatCompletionErrorDetail{Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}
+		if relay.tooLarge() {
+			tooLarge := responseTooLarge()
+			detail = ChatCompletionErrorDetail{Message: tooLarge.Message, Type: tooLarge.Type}
+		}
+		b, _ := json.Marshal(ChatCompletionStreamError{Error: detail})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 		flusher.Flush()
 		return true, false, nil, streamErr

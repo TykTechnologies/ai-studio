@@ -212,6 +212,17 @@ func (l *loopbackRelay) timedOut() bool {
 	return l.end.get().timedOut()
 }
 
+// tooLarge reports that the inner hop ended the vendor's answer because it is
+// larger than the gateway can hold. Read it as timedOut.
+func (l *loopbackRelay) tooLarge() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.end.get() == streamTooLarge
+}
+
 func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

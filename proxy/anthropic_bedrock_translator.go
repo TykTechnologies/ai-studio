@@ -311,6 +311,10 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		}
 		// End it with an error event, never with the message_stop that would
 		// read as a complete answer.
+		if relay.tooLarge() {
+			writeAnthropicSSEError(w, flusher, "invalid_request_error", responseTooLarge().Message)
+			return
+		}
 		writeAnthropicSSEError(w, flusher, "api_error", "the Bedrock stream failed before it completed")
 		return
 	}

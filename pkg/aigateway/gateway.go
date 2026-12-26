@@ -106,6 +106,8 @@ type Config struct {
 	// fields of the same names.
 	MaxRequestBodyBytes int64
 	StripClientHeaders  []string
+	// MaxResponseBytes: see proxy.Config.
+	MaxResponseBytes int64
 
 	// Native API extension limits; zero keeps the default. See the
 	// proxy.Config fields of the same names.
@@ -209,6 +211,7 @@ func NewWithAnalytics(
 		ServerTiming:          config.ServerTiming,
 		NativePublicURL:       config.NativePublicURL,
 		MaxRequestBodyBytes:   config.MaxRequestBodyBytes,
+		MaxResponseBytes:      config.MaxResponseBytes,
 		StripClientHeaders:    config.StripClientHeaders,
 
 		NativeMaxBodyBytes:         config.NativeMaxBodyBytes,
