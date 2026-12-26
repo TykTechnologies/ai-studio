@@ -9,8 +9,8 @@ Complete reference for all microgateway environment variables organized by funct
 |----------|---------|-------------|
 | `PORT` | 8080 | HTTP server port |
 | `HOST` | 0.0.0.0 | Server bind address |
-| `READ_TIMEOUT` | 30s | HTTP read timeout |
-| `WRITE_TIMEOUT` | 30s | HTTP write timeout |
+| `READ_TIMEOUT` | 300s | How long a client may take to send its request. It does not cut off streams |
+| `WRITE_TIMEOUT` | 300s | How long the gateway may take to send a response. On the LLM routes only the time spent sending to the client counts, not the wait for the vendor: a stream has this long for each piece it sends, a whole answer has it in all. There, `0` means 10 minutes, not unlimited. See [Time limits](../../../docs/site/docs/proxy.md#time-limits) |
 | `IDLE_TIMEOUT` | 120s | HTTP idle timeout |
 | `SHUTDOWN_TIMEOUT` | 30s | Graceful shutdown timeout |
 
@@ -71,7 +71,9 @@ Complete reference for all microgateway environment variables organized by funct
 ### Request Processing
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GATEWAY_TIMEOUT` | 5m | Request timeout for upstream LLM calls (high default for agentic workloads) |
+| `GATEWAY_TIMEOUT` | 5m | How long an LLM call that is not streamed may take. Streams have their own limits, below |
+| `GATEWAY_STREAM_IDLE_TIMEOUT` | 5m | Ends a stream when the vendor has sent nothing for this long, also before its first byte. Must be more than 0 and not above `GATEWAY_STREAM_MAX_DURATION` |
+| `GATEWAY_STREAM_MAX_DURATION` | 30m | Ends a stream that is still running after this long, all failover attempts together. Must be more than 0. To set it below 5 minutes, lower `GATEWAY_STREAM_IDLE_TIMEOUT` too, or the gateway does not start. See [Time limits](../../../docs/site/docs/proxy.md#time-limits) |
 | `GATEWAY_MAX_REQUEST_SIZE` | 10MB | Maximum request body size |
 | `GATEWAY_MAX_RESPONSE_SIZE` | 50MB | Maximum response body size |
 | `OVERLOAD_SHEDDING_ENABLED` | true | Refuse new proxy requests with `503` + `Retry-After: 1` (OpenAI-shaped error, code `overloaded`) while the gateway is overloaded, instead of risking an out-of-memory kill. Management, health, metrics and plugin endpoints are never refused |
@@ -397,7 +399,6 @@ DB_MAX_IDLE_CONNS=50
 CACHE_MAX_SIZE=10000
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
-GATEWAY_TIMEOUT=15s
 ```
 
 ## Configuration Sources
