@@ -9,7 +9,7 @@ An Enterprise licence limits how much of AI Studio a deployment may use. This pa
 | **Edge namespaces** | Each edge namespace other than the default one. See [Licensed Namespaces](./edge-gateways.md#licensed-namespaces-enterprise). |
 | **Users with admin access** | Each enabled user who can open the admin area, whatever their role: Viewers and Auditors count, and so does access through a team's role or a role within a [Workspace](./workspaces.md). Each enabled [service account](./users.md#service-accounts) takes one of these seats, whatever its roles. |
 | **Users with portal access** | Each enabled user with portal access. |
-| **Apps** | Each App, however it was created, except the App of a project's agent that was removed or declined. |
+| **Apps** | Each App, however it was created, except the App of a project's agent that was removed or rejected. |
 | **LLMs** | Each LLM, active or not, however it was created. |
 
 A limit is a number or unlimited. Disabling a user frees their seats; deleting an App or an LLM frees its slot, and so does removing an agent from its project. Suspending an agent does not, and neither does removing a person from a project: they can come back with the same App. Revoking an agent outside a project does not free its slot until you delete its App.

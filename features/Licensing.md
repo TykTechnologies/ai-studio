@@ -29,7 +29,7 @@ A licence limits five things across the whole deployment:
 | Edge namespaces | each edge namespace other than the default one (see [Edge Gateways](../docs/site/docs/edge-gateways.md#licensed-namespaces-enterprise)) |
 | Users with admin access | each enabled user who can open the admin area, whatever their role (a role bound globally or within a Workspace, directly or through a team), and each enabled **service account**, whatever its roles |
 | Users with portal access | each enabled user with portal access |
-| Apps | each App, except a project's revoked agent member (`licensing.CountLicensedApps` in the enterprise repo): it stays for the reports and can never become active again |
+| Apps | each App, except a project's revoked agent member (`CountLicensedApps` in `enterprise/features/licensing/app_count.go`): it stays for the reports and can never become active again |
 | LLMs | each LLM, active or not |
 
 Each limit is a number or unlimited. Reaching a limit stops new use only:
