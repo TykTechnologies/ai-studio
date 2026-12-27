@@ -286,7 +286,14 @@ A session closes after its idle timeout, and a later call reopens it.
 
 AI Studio marks a name that was not verified: "(asserted by the agent)", "(declared, not verified)" or "(not verified)". A proxy log entry or a span that doesn't record how the name was established has no mark. A session is marked as soon as one of its calls for that user was not verified; calls for other users in the same session do not count. The sessions list, the session detail and the JSON export say so in `on_behalf_of_verification`. "(verification not recorded)" means that AI Studio doesn't know how the name was established, for example because the session was recorded before 2.4, its calls went through an older Microgateway, or its calls were not stored because of sampling.
 
-The session keeps the first pair it sees, as it keeps the first end user. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+**Names the client declared.** Some names on a session are only the client's own word. AI Studio marks them "(declared, not verified)":
+
+- **The end user**, also when it is shown as a pseudonym. The session API and the JSON export say `declared` in `end_user_verification`. The exception is an end user who is also the `on_behalf_of` user: the name is shown once, with the mark of the `on_behalf_of` user, if it has one.
+- **Agent names** from the `X-Tyk-Agent-Name` or `X-Tyk-Agent-Path` header, from the [compatible header](#compatible-headers) `Helicone-Session-Path`, from baggage, or of a coding tool recognized by its request headers. The mark is on the sessions list, the session's summary, the timeline, the sub-agents in the transcript and the Markdown export. The JSON export has `declared` on each agent.
+
+A name the client declares never replaces the acting agent, which comes from the call's token or key, or from an auth plugin.
+
+The session keeps the first `on_behalf_of` and `acting_agent` it sees, as it keeps the first end user. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -411,7 +418,7 @@ curl https://studio.example.com/llm/rest/my-llm/v1/chat/completions \
 - models, tools and agents;
 - errors, cost, tokens and duration.
 
-**User** is who the session was for: the [`on_behalf_of` user](#sessions), or else the end user the client declared. It is a dash when neither is known. The person who owns the App is shown separately, as **App owner**. The session detail also shows the declared end user, as **End user**, when it differs from the `on_behalf_of` user. The agents column shows the acting agent when the client named no agent.
+**User** is who the session was for: the [`on_behalf_of` user](#sessions), or else the end user the client declared. It is a dash when neither is known. The person who owns the App is shown separately, as **App owner**. The session detail also shows the declared end user, as **End user**, when it differs from the `on_behalf_of` user. The agents column shows the acting agent first, and below it the agent names the client declared, [marked as such](#sessions).
 
 A session opens as:
 
@@ -827,11 +834,12 @@ These sessions expire with the normal retention: 30 days after their last activi
 
 ### Privacy and erasure
 
-- The end user (the on-behalf-of subject of a delegated token, else `X-Tyk-User-Id`, baggage `user.id`, the body `user` field, the IdP subject, or else the Studio user) reaches **every** OTel exporter as `user.id`, including third parties such as Langfuse or Datadog. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how:
+- **The end user reaches every OTel exporter as `user.id`**, including third parties such as Langfuse or Datadog. In the sessions that AI Studio exports, it is the `on_behalf_of` user, else the name the client declared in `X-Tyk-User-Id`, baggage `user.id` or the body `user` field, or else the owner of the App. If a project owns the App, that is the user who created it for calls through AI Studio's own gateway, and there is no `user.id` for calls through a Microgateway. In a session with several `on_behalf_of` users, spans without one carry no `user.id`. A gateway's own live spans carry only the `on_behalf_of` user, and no `user.id` without one. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how it is sent:
   - `hashed` (default): a pseudonym, an HMAC-SHA-256 of the end user under a key derived from `AGENT_TRACING_KEY` for this purpose only, 32 hex characters. It is the same on every replica and after restarts, so a backend can still group a user's sessions; it changes when the key is rotated. **A pseudonym is still personal data**: anyone who holds the key, or can guess and hash candidate values, can link it back.
-  - `raw`: the end user as declared, which may be an email address.
+  - `raw`: the end user as it is, which may be an email address.
   - `off`: no `user.id`.
-- **Live spans from Microgateways** carry `user.id` too, in the same mode as AI Studio (Enterprise). In `hashed` mode agent tracing must be running on AI Studio, which sends its Microgateways the key that makes the pseudonyms: derived from `AGENT_TRACING_KEY`, encrypted in transit and held in memory only. So a Microgateway can compute the pseudonym of any end user, AI Studio user or external session ID. Rotating `AGENT_TRACING_KEY` changes the pseudonyms on Microgateways as well. In the Community Edition, with `off`, or with an older AI Studio, Microgateways send no `user.id`.
+- **`user.id` alone doesn't prove who the user is.** Treat it as verified only on a span where `tyk.identity.subject.verification` is `verified`. Without an `on_behalf_of` user, an exported session doesn't say whether `user.id` is a name the client sent or the App's owner or creator.
+- **Live spans from Microgateways** send the `on_behalf_of` user in the same mode as AI Studio (Enterprise). In `hashed` mode agent tracing must be running on AI Studio, which sends its Microgateways the key that makes the pseudonyms: derived from `AGENT_TRACING_KEY`, encrypted in transit and held in memory only. So a Microgateway can compute the pseudonym of any end user, AI Studio user or external session ID. Rotating `AGENT_TRACING_KEY` changes the pseudonyms on Microgateways as well. In the Community Edition, with `off`, or with an older AI Studio, Microgateways send no `user.id`.
 - `gen_ai.conversation.id` carries the client's declared session id (`X-Tyk-Session-Id` and its compatible headers) verbatim, whatever `AGENT_TRACING_EXPORT_USER_ID_MODE` says; with `AGENT_TRACING_EXPORT_CONVERSATION_ID_FALLBACK=inferred` it also carries inferred session ids. Clients should not put personal data, such as an email address, in their session ids.
 - **A purge or erasure does not reach spans already exported.** Send erasure requests to your OTel backends too.
 - Exporter credentials must travel over TLS. Use `env:` or `file:` references in the exporters file, not literal secrets.
