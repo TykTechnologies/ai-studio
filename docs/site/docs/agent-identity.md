@@ -157,9 +157,11 @@ The **Assurance** column on an agent's page shows the [assurance level](#assuran
 | `oauth_client`, `cimd` | `delegated` |
 | `spiffe` | `attested` |
 
+A key that is switched off is marked **Switched off**. It identifies no call until it is switched on.
+
 **Minimum assurance required** on the same page is a setting: the lowest level accepted. Enterprise Microgateways refuse a call below it.
 
-In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding's `assurance_levels`, and in `own_key` for the agent's own key.
+In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding's `assurance_levels`, and in `own_key` for the agent's own key. `switched_off` marks a key that is off.
 
 ### Suspend and revoke
 
