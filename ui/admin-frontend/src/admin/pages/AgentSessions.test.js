@@ -143,6 +143,7 @@ describe("AgentSessions", () => {
     });
     renderPage();
     expect(await screen.findByTestId("end-user-pseudonym")).toHaveTextContent("0123456789abcdef0123456789abcdef (pseudonym)");
+    expect(screen.getByText("(declared, not verified)")).toBeInTheDocument();
   });
 
   it("shows the end user unlabelled to a viewer with trace-content:read", async () => {
@@ -159,7 +160,7 @@ describe("AgentSessions", () => {
         </ThemeProvider>
       </PermissionsContext.Provider>,
     );
-    expect(await screen.findByText("alice@example.com")).toBeInTheDocument();
+    expect(await screen.findByText(/^alice@example\.com/)).toHaveTextContent("alice@example.com (declared, not verified)");
     expect(screen.queryByTestId("end-user-pseudonym")).not.toBeInTheDocument();
   });
 

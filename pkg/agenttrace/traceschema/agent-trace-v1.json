@@ -71,6 +71,10 @@
         "team_id": { "type": "integer", "minimum": 0 },
         "user_id": { "type": "integer", "minimum": 0 },
         "end_user": { "type": "string", "maxLength": 255 },
+        "end_user_verification": {
+          "description": "How end_user was established. Always declared: the client sent the name and the gateway did not verify it. Absent without end_user and in older documents.",
+          "type": "string", "maxLength": 16
+        },
         "on_behalf_of": { "type": "string", "maxLength": 255 },
         "on_behalf_of_verification": {
           "description": "How on_behalf_of was established, over all of the session's calls for that user: verified, or the value of the first such call that was not verified (declared, asserted, none). Absent when that is not known: a call does not say and none is known to be unverified, or the calls were not stored.",

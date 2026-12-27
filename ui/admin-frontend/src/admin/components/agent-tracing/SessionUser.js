@@ -7,9 +7,11 @@ import Unverified from "../common/Unverified";
 // somebody else is not theirs. For a viewer without
 // trace-content read the API returns the end user as a 32-hex pseudonym
 // (jyx.174); it is labelled as such so it is not mistaken for an id the
-// client sent, and it is the same pseudonym exports carry. An on-behalf-of
-// subject that was not verified is marked. A session does not say when a call
-// does not, or when its calls were not stored (sampling).
+// client sent, and it is the same pseudonym exports carry. A name that
+// was not verified is marked. For an on-behalf-of subject, a session does not
+// say when a call does not, or when its calls were not stored (sampling). An
+// end user is only ever what the client sent, so one is declared even when
+// the API does not say (end_user_verification).
 const SessionUser = ({ session, masked }) => {
   const s = session || {};
   const endUser = s.on_behalf_of || s.end_user;
@@ -23,7 +25,11 @@ const SessionUser = ({ session, masked }) => {
     );
     return (
       <>
-        {name} {s.on_behalf_of && <Unverified verification={s.on_behalf_of_verification} sayMissing />}
+        {name}{" "}
+        <Unverified
+          verification={s.on_behalf_of ? s.on_behalf_of_verification : s.end_user_verification || "declared"}
+          sayMissing
+        />
       </>
     );
   }
