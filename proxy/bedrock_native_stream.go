@@ -297,8 +297,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			var release []byte
 			for _, ev := range events {
 				if hooks && !sc.truncated {
-					if full.Write(converseEventLine(ev)); full.Len() > limit {
+					line := converseEventLine(ev)
+					if full.Len()+len(line)+heldToScreen(textBuffer, hold, framer) > limit {
 						full, sc.truncated = bytes.Buffer{}, true
+					} else {
+						full.Write(line)
 					}
 				}
 				if IsInternalHop(r) {
@@ -331,7 +334,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				textBuffer.pass(hold)
 				release = append(release, held...)
 			}
-			if tooLargeToScreen(limit, textBuffer, hold, framer) || textBuffer.Len()+args > limit {
+			if heldToScreen(textBuffer, hold, framer)+args > limit {
 				// The text is kept for every stream here, not only for the
 				// filters. As in handleStreamingLLMRequest.
 				end, isErr, upstreamBroke = streamTooLarge, true, true

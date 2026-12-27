@@ -73,6 +73,9 @@ func (c cutStream) because(reason streamCut) cutStream {
 // raw is not all of the stream, the completion is scaled up to the whole text.
 func (c cutStream) estimate(response models.ITokenResponse, reqBody []byte, text string, prompt, completion bool) (models.ITokenResponse, bool) {
 	counted := response != nil && response.GetResponseTokens() > 0
+	if c.past && text == "" && c.text > 0 {
+		text = "text" // one token for its size, scaled up below
+	}
 	response, estimated := withEstimatedUsage(response, reqBody, text, prompt, completion)
 	if g, ok := response.(*responses.GenericResponse); ok && estimated && !counted && c.past && c.text > len(text) && text != "" {
 		g.CompletionTokens = int(float64(g.CompletionTokens) * float64(c.text) / float64(len(text)))

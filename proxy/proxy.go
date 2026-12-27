@@ -2629,6 +2629,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 			chunk := buffer[:n]
 			lastRead = append(lastRead[:0], chunk...)
+			if hasResponseFilters {
+				kept.beside = heldToScreen(textBuffer, hold, framer)
+			}
 			kept.add(chunk)
 			if kept.past {
 				cut.past, cut.text, sc.truncated = true, kept.text, true
@@ -2704,7 +2707,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					textBuffer.pass(hold)
 					release = append(release, held...)
 				}
-				if tooLargeToScreen(limit, textBuffer, hold, framer) || kept.tooLargeToCollect() {
+				if heldToScreen(textBuffer, hold, framer) > limit || kept.tooLargeToCollect() {
 					// What the filters can't be given is not sent either.
 					end, isErr, upstreamBroke = streamTooLarge, true, true
 					break

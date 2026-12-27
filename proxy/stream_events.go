@@ -304,6 +304,25 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 	return out
 }
 
+// dropUnfinished drops the bytes of the event that is still arriving and
+// returns how many. The framer goes on to look for its end: the next event it
+// releases is what was left of this one.
+func (f *eventFramer) dropUnfinished() int {
+	n, keep := len(f.buf), 0
+	switch f.wire {
+	case wireSSE:
+		keep = min(3, n) // may be a part of the blank line
+	case wireEventStream:
+		return 0 // bounded by maxEventStreamMessage, and led by its length
+	}
+	f.buf = append([]byte(nil), f.buf[n-keep:]...)
+	f.scan, f.scanned = 0, 0
+	if f.elemStart >= 0 {
+		f.elemStart = 0
+	}
+	return n - keep
+}
+
 // flush returns what is left at the end of the body as one last event
 // (a final event with no terminator), or nil.
 func (f *eventFramer) flush() *streamEvent {

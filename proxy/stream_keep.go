@@ -3,6 +3,7 @@ package proxy
 import (
 	"compress/gzip"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,13 +19,14 @@ func (c *Config) maxResponseBytes() int {
 	if c == nil || c.MaxResponseBytes <= 0 {
 		return int(DefaultMaxResponseBytes)
 	}
-	return int(c.MaxResponseBytes)
+	return int(min(c.MaxResponseBytes, math.MaxInt))
 }
 
 const (
 	// maxKeptStart and maxKeptEnd bound what is kept of the start and of the
-	// end of a stream that passed the limit. An event is never cut, so one
-	// that is larger is kept whole.
+	// end of a stream that passed the limit. The end is kept in two parts of
+	// up to maxKeptEnd (keptStream.before and end). An event is never cut, so
+	// one that is larger is kept whole.
 	maxKeptStart = 1 << 20
 	maxKeptEnd   = 4 << 20
 )
@@ -42,6 +44,10 @@ type keptStream struct {
 	// tool call arguments.
 	collected bool
 
+	// beside is the size of what the gateway holds of the stream elsewhere,
+	// for the response filters. It counts toward the limit.
+	beside int
+
 	past bool
 	all  []byte // the whole stream, until it is past the limit
 	// The rest is for a stream past the limit. Reading 50 MiB of events takes
@@ -51,7 +57,9 @@ type keptStream struct {
 	// full it becomes before, whose events are dropped.
 	start, before, end []byte
 	startFull          bool
-	unframed           bool // one event alone is over the limit: the rest is not read
+	// oversized: one event alone was over the limit and is dropped. inside: the
+	// end of it is still to come.
+	oversized, inside bool
 
 	mu     sync.Mutex // guards joined: the analysis calls bytes too
 	joined []byte
@@ -70,7 +78,7 @@ func (k *keptStream) add(b []byte) {
 		k.frame(b)
 		return
 	}
-	if len(k.all)+len(b) <= k.limit {
+	if len(k.all)+k.beside+len(b) <= k.limit {
 		k.all = append(k.all, b...)
 		if len(k.all) > k.limit/2 {
 			k.catchUp(2 * len(b)) // done when the limit is reached
@@ -94,10 +102,12 @@ func (k *keptStream) catchUp(n int) {
 // frame reads the next bytes of the stream.
 func (k *keptStream) frame(b []byte) {
 	k.joined = nil
-	if k.unframed {
-		return
-	}
 	for _, ev := range k.framer.feed(b) {
+		if k.inside { // what is left of the event that was dropped
+			k.inside = false
+			k.text += len(ev.raw)
+			continue
+		}
 		k.text += len(k.dialect.text(ev))
 		if k.collected {
 			k.args += k.dialect.argsSize(ev)
@@ -113,7 +123,13 @@ func (k *keptStream) frame(b []byte) {
 		}
 	}
 	if len(k.framer.buf) > k.limit {
-		k.unframed, k.framer = true, nil
+		// Almost all of an event that large is what the model generated, so
+		// its size stands for its text.
+		k.text += k.framer.dropUnfinished()
+		k.oversized, k.inside = true, true
+		if k.start == nil && k.framer.wire == wireJSONArray {
+			k.start = []byte("[")
+		}
 	}
 }
 
@@ -126,9 +142,9 @@ func (k *keptStream) bytes() []byte {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.joined == nil {
-		var rest []byte
-		if k.framer != nil {
-			rest = k.framer.buf
+		rest := k.framer.buf
+		if k.inside {
+			rest = nil
 		}
 		k.joined = make([]byte, 0, len(k.start)+len(k.before)+len(k.end)+len(rest))
 		for _, part := range [][]byte{k.start, k.before, k.end, rest} {
@@ -138,16 +154,16 @@ func (k *keptStream) bytes() []byte {
 	return k.joined
 }
 
-// ended is streamEnded for the kept stream. The end of one that can't be read
-// is not known: when the upstream closed it cleanly, it ended.
+// ended is streamEnded for the kept stream. An event that was dropped may have
+// been its end: when the upstream closed it cleanly, it ended.
 func (k *keptStream) ended(cut cutStream) bool {
-	return k.unframed || streamEnded(k.bytes(), cut)
+	return k.oversized || streamEnded(k.bytes(), cut)
 }
 
 // tooLargeToCollect reports a bridge's stream whose text and arguments are too
 // large for its driver to keep.
 func (k *keptStream) tooLargeToCollect() bool {
-	return k.collected && (k.unframed || k.text+k.args > k.limit)
+	return k.collected && (k.oversized || k.text+k.args > k.limit)
 }
 
 // argsSize is the size of the tool call arguments an event carries.
@@ -159,13 +175,15 @@ func (d streamDialect) argsSize(ev streamEvent) (n int) {
 	return n
 }
 
-// tooLargeToScreen reports that the response filters can't be given all of the
-// answer: its text, one event of it or the events held back are over limit.
-func tooLargeToScreen(limit int, text *streamText, hold *toolCallHold, framer *eventFramer) bool {
-	if hold != nil && len(hold.queue) > limit {
-		return true
+// heldToScreen is the size of what the gateway holds of a stream to screen it:
+// its text, the events held back and the event still arriving. Over the limit
+// the response filters can't be given all of the answer.
+func heldToScreen(text *streamText, hold *toolCallHold, framer *eventFramer) int {
+	n := text.Len() + len(text.held) + len(framer.buf)
+	if hold != nil {
+		n += len(hold.queue)
 	}
-	return text.Len() > limit || len(text.held) > limit || len(framer.buf) > limit
+	return n
 }
 
 // decodeStream makes the body of a compressed stream plain, as it is read. The

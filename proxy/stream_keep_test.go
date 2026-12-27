@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -146,6 +147,23 @@ func TestKeptStream_BelowTheLimitIsWhole(t *testing.T) {
 	assert.Equal(t, strings.Repeat("a", 60)+strings.Repeat("b", 40), string(k.bytes()))
 }
 
+// What the gateway holds of the stream for the filters counts too.
+func TestKeptStream_OneLimitForAllThatIsHeld(t *testing.T) {
+	t.Parallel()
+	k := newKeptStream(100, "text/event-stream", "openai", false)
+	k.beside = 50
+	k.add(bytes.Repeat([]byte("a"), 50))
+	assert.False(t, k.past)
+	k.add([]byte("a"))
+	assert.True(t, k.past)
+
+	text, hold, framer := newStreamText("openai"), newToolCallHold("openai"), newEventFramer("text/event-stream")
+	text.WriteString("1")
+	text.held, hold.queue, framer.buf = make([]byte, 20), make([]byte, 300), make([]byte, 4000)
+	assert.Equal(t, 4321, heldToScreen(text, hold, framer))
+	assert.Equal(t, 4021, heldToScreen(text, nil, framer))
+}
+
 // One event that never ends is not kept, and does not make the stream one that
 // was cut off.
 func TestKeptStream_EndlessEvent(t *testing.T) {
@@ -156,9 +174,88 @@ func TestKeptStream_EndlessEvent(t *testing.T) {
 		k.add(bytes.Repeat([]byte("a"), limit/10))
 		assert.LessOrEqual(t, k.held(), 3*limit)
 	}
-	assert.True(t, k.unframed)
+	assert.True(t, k.oversized)
+	assert.Greater(t, k.text, 9*limit, "its size counts")
+	assert.Empty(t, k.bytes())
 	assert.True(t, k.tooLargeToCollect())
 	assert.True(t, k.ended(cutStream{upstreamStatus: http.StatusOK, contentType: "text/event-stream", dialect: "openai"}))
+}
+
+// One event over the limit is dropped whole, however it arrives, and the events
+// after it are read again.
+func TestKeptStream_OversizedEvent(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+	for _, l := range longWires(t, 100) {
+		if l.vendor == models.BEDROCK {
+			continue // its streams are not kept this way
+		}
+		big := strings.Replace(l.event, "word ", strings.Repeat("BIG", limit), 1)
+		for _, first := range []bool{false, true} { // or after the others
+			for _, read := range []int{1, 1000, 10_000} {
+				t.Run(fmt.Sprintf("%s/first=%v/%d", l.name, first, read), func(t *testing.T) {
+					t.Parallel()
+					all := l.start + l.event + big + l.event + l.end
+					if first {
+						all = big + l.event + l.end
+						if l.name == "google" {
+							all = "[" + strings.TrimLeft(all, ",\r\n")
+						}
+					}
+					k := newKeptStream(limit, l.contentType, l.dialect, false)
+					for b := []byte(all); len(b) > 0; b = b[min(read, len(b)):] {
+						k.add(b[:min(read, len(b))])
+						// append leaves up to half unused
+						assert.LessOrEqual(t, k.held(), 4*limit+2*read)
+					}
+					assert.True(t, k.oversized)
+					assert.Greater(t, k.text, 3*limit)
+					assert.Less(t, k.text, 3*limit+1000)
+					got := string(k.bytes())
+					assert.False(t, strings.Contains(got, "BIG"))
+					assert.Equal(t, !first, strings.HasPrefix(got, l.start+l.event))
+					assert.True(t, strings.HasSuffix(got, l.event+l.end))
+				})
+			}
+		}
+	}
+}
+
+// Such an event reaches the client like any other, when nothing has to read it.
+// A usage event after it is the charge. Without one its size is estimated.
+func TestLongStream_OversizedEventIsCharged(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+	for _, l := range longWires(t, 100) {
+		if l.vendor == models.BEDROCK {
+			continue // any stream with such an event ends there
+		}
+		for _, usage := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/usage=%v", l.name, usage), func(t *testing.T) {
+				t.Parallel()
+				l := l
+				l.start += strings.Replace(l.event, "word ", strings.Repeat("word ", limit), 1)
+				if !usage {
+					none := strings.NewReplacer("700", "0", "500", "0", `"output_tokens":1`, `"output_tokens":0`)
+					l.start, l.end = none.Replace(l.start), none.Replace(l.end)
+				}
+				h := l.harness(t, l.serve(2000, nil))
+				h.proxy.config.MaxResponseBytes = limit
+				_, got, err := l.stream(t, h)
+				require.NoError(t, err)
+				assert.Equal(t, l.sum(2000).Sum(nil), got.Sum(nil))
+				recs, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+				require.Len(t, recs, 1)
+				if usage {
+					assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+				} else {
+					assert.InEpsilon(t, limit, recs[0].ResponseTokens, 0.3, "a token per word")
+				}
+			})
+		}
+	}
 }
 
 // hashed is the size and hash of what is written to it.
@@ -261,8 +358,12 @@ func settledHeap() uint64 {
 // allows. Not parallel: it measures the heap.
 func TestLongStream_MemoryIsBounded(t *testing.T) {
 	const limit, size = 2 << 20, 32 << 20
-	for _, l := range longWires(t, 4000) {
-		t.Run(l.name, func(t *testing.T) {
+	for i, l := range slices.Repeat(longWires(t, 4000), 2) {
+		var filters []*models.Filter
+		if i >= len(longWires(t, 0)) {
+			filters = []*models.Filter{forbiddenResponseGuardrail()}
+		}
+		t.Run(fmt.Sprintf("%s/filtered=%v", l.name, filters != nil), func(t *testing.T) {
 			var before, during uint64
 			want, got := l.sum(size), newHashed()
 			// Measured when the client has all but the end: the gateway is idle
@@ -274,7 +375,7 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 				}
 				assert.Equal(t, sent, got.n.Load(), "the client gets events as they come")
 				during = heapInUse()
-			}))
+			}), filters...)
 			h.proxy.config.MaxResponseBytes = limit
 			if l.vendor == models.BEDROCK { // which keeps a stream only for the hooks
 				h.proxy.AddResponseHook(&streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)})
