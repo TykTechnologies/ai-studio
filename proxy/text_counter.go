@@ -31,7 +31,8 @@ type textCounter struct {
 	name                      []byte     // the last string, which may be a name
 	member                    jsonMember // the one whose value comes next
 	depth                     int
-	args, echo                int // the depth such a member started at, 0 outside
+	closed                    bool // the outermost value has ended
+	args, echo                int  // the depth such a member started at, 0 outside
 }
 
 func (c *textCounter) read(b []byte) {
@@ -65,6 +66,7 @@ func (c *textCounter) read(b []byte) {
 			c.member = otherMember
 		case '{', '[':
 			c.depth++
+			c.closed = false
 			if c.args == 0 && c.echo == 0 {
 				switch c.member {
 				case argsMember:
@@ -82,6 +84,7 @@ func (c *textCounter) read(b []byte) {
 				c.echo = 0
 			}
 			c.depth--
+			c.closed = c.depth == 0
 			c.member = otherMember
 		}
 	}

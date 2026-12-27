@@ -542,6 +542,31 @@ func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
 	}
 }
 
+// Hugging Face reports no usage: the whole answer is counted, over the limit too.
+func TestLongAnswer_HuggingFace(t *testing.T) {
+	t.Parallel()
+	a := longAnswer{"hugging face", models.HUGGINGFACE, "/models/gpt-4o", `{"inputs":"hi"}`, `[{"generated_text":"`, `"}]`}
+	const limit = 128 << 10
+	for _, size := range []int{limit / 2, 3 * limit} {
+		for _, end := range []string{a.end, `","usage":{"total_tokens":1}}]`} {
+			sent := []byte(a.start + strings.Repeat("word ", size/5) + end)
+			h := cutOffVendor{vendor: a.vendor}.harness(t, answerWith(http.StatusOK, "application/json", string(sent)), false)
+			h.proxy.config.MaxResponseBytes = limit
+			resp, got := a.send(t, h, "/llm/rest/primary", "")
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.True(t, bytes.Equal(sent, got))
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			require.Len(t, recs, 1)
+			assert.Equal(t, "gpt-4o", recs[0].RequestedModel) // which prices it
+			if size > limit { // below it, the parser finds the request already read
+				assert.Positive(t, recs[0].PromptTokens)
+			}
+			assert.InDelta(t, size/4, recs[0].ResponseTokens, float64(size/15), "%d bytes", size)
+		}
+	}
+}
+
 // An answer that breaks off midway ends in an error for the client too, whether
 // or not it has part of it already, and the log has the reason. The hook is one for
 // another LLM, as on a Microgateway.
@@ -748,7 +773,7 @@ func (w *failingWriter) Write(b []byte) (int, error) {
 
 // sendTo sends a vendor's answer to client, whose write fails, through a gateway
 // with the limit.
-func (a longAnswer) sendTo(t *testing.T, client *failingWriter, waits bool, limit int, contentType, contentEncoding string, body []byte) *failoverHarness {
+func (a longAnswer) sendTo(t *testing.T, client *failingWriter, waits bool, limit int, contentType, contentEncoding string, body io.Reader) *failoverHarness {
 	t.Helper()
 	h := a.harness(t, int64(limit), "", nil)
 	ctx, cancel := context.WithTimeout(context.WithValue(analytics.WithHandler(context.Background(), h.recorder), http.ServerContextKey, &http.Server{}),
@@ -766,7 +791,7 @@ func (a longAnswer) sendTo(t *testing.T, client *failingWriter, waits bool, limi
 	var read bodyReadError
 	rp := &httputil.ReverseProxy{Director: func(*http.Request) {}, ModifyResponse: func(resp *http.Response) error { read.watch(resp); return nil },
 		Transport: answers(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(iotest.DataErrReader(bytes.NewReader(body)))}, nil
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(body)}, nil
 		})}
 	r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary"+a.path, strings.NewReader(a.body)).WithContext(ctx)
 	status := http.StatusOK
@@ -793,7 +818,7 @@ func TestServeUpstream_WriteFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: tc.takes}, false, 128<<10, "application/json", "",
-				[]byte(a.start+strings.Repeat("a", size)+a.end))
+				iotest.DataErrReader(strings.NewReader(a.start+strings.Repeat("a", size)+a.end)))
 			recs, logs := h.usage()
 			if tc.want == nil {
 				assert.Empty(t, recs)
@@ -805,22 +830,38 @@ func TestServeUpstream_WriteFails(t *testing.T) {
 	}
 }
 
-// The end of an answer just over the limit may arrive with the chunk that is too
-// much, before anything has been sent. Then it is charged from its usage. When
-// the end comes in a read of its own, which is not made once the client has left,
-// it is charged from the estimate.
+// All of an answer just over the limit may have arrived before anything is sent.
+// Then it is charged from its usage, also when the end of the body comes in a
+// read of its own, which is not made once the client has left. One that lacks
+// even the last brace is charged from the estimate.
 func TestServeUpstream_JustOverTheLimit(t *testing.T) {
 	t.Parallel()
 	a := longAnswers()[0]
 	const limit = 128 << 10
 	for _, over := range []int{1, 100} {
 		for _, waits := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d/waits=%v", over, waits), func(t *testing.T) {
-				t.Parallel()
-				body := a.start + strings.Repeat("a", limit+over-len(a.start)-len(a.end)) + a.end
-				h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: 50_000}, waits, limit, "application/json", "", []byte(body))
-				assertCharged(t, h, http.StatusOK)
-			})
+			for _, end := range []string{"with it", "on its own", "missing"} {
+				t.Run(fmt.Sprintf("%d/waits=%v/end %s", over, waits, end), func(t *testing.T) {
+					t.Parallel()
+					body := a.start + strings.Repeat("a", limit+over-len(a.start)-len(a.end)) + a.end
+					var read io.Reader = strings.NewReader(body)
+					switch end {
+					case "with it":
+						read = iotest.DataErrReader(read)
+					case "missing":
+						read = strings.NewReader(strings.Replace(body, "a", "aa", 1)[:len(body)])
+					}
+					h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: 50_000}, waits, limit, "application/json", "", read)
+					if end != "missing" {
+						assertCharged(t, h, http.StatusOK)
+						return
+					}
+					recs, _ := h.usage()
+					require.Len(t, recs, 1)
+					assert.NotEqual(t, 700, recs[0].PromptTokens)
+					assert.Greater(t, recs[0].ResponseTokens, 500)
+				})
+			}
 		}
 	}
 }
@@ -865,7 +906,7 @@ func TestServeUpstream_ChargesTheTextThatArrived(t *testing.T) {
 			for _, waits := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/waits=%v", name, encoding, waits), func(t *testing.T) {
 					t.Parallel()
-					h := tc.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: takes}, waits, tc.limit, tc.contentType, encoding, compressed(t, encoding, []byte(tc.body)))
+					h := tc.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: takes}, waits, tc.limit, tc.contentType, encoding, iotest.DataErrReader(bytes.NewReader(compressed(t, encoding, []byte(tc.body)))))
 					recs, logs := h.usage()
 					require.Len(t, logs, 1)
 					assert.Equal(t, http.StatusOK, logs[0].ResponseCode)

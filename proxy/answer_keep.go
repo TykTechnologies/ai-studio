@@ -170,6 +170,11 @@ func (l *largeAnswer) close() {
 	}
 }
 
+// isObject: what was read is one whole JSON object.
+func (l *largeAnswer) isObject() bool {
+	return l.text.closed && bytes.HasPrefix(bytes.TrimSpace(l.start), []byte("{"))
+}
+
 // logged is the answer as the proxy log shows it (loggedText).
 func (l *largeAnswer) logged() string {
 	text := l.start
@@ -232,15 +237,20 @@ func startMembers(b []byte) map[string]json.RawMessage {
 // vendor's error is not billed.
 func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
 	body, usage := large.charged()
-	if usage {
+	// Hugging Face's parser reads no usage: it counts the whole answer.
+	counted := llm.Vendor == models.HUGGINGFACE
+	if usage && !counted {
 		_, _, response, err := switches.AnalyzeResponse(llm, app, vendorCode, body, r)
 		// No response and no error: the parser leaves it uncharged on purpose.
 		usage = err == nil && (response == nil || reportsUsage(response))
 	}
-	if !usage && (large.cut || logCode != vendorCode) && billedByTokens(vendorCode, r) {
+	if (counted || !usage && (large.cut || logCode != vendorCode)) && billedByTokens(vendorCode, r) {
 		cut := cutStream{reason: reason, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
 		if reason != cutTooLarge || logCode == vendorCode {
 			cut.past, cut.text = true, large.text.n
+			if counted {
+				cut.text = large.size
+			}
 		}
 		p.analyzeCutStream(llm, app, r, cut, logCode, []byte(large.logged()), nil, reqBody, nil)
 		return
@@ -272,6 +282,9 @@ func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, c *responseCap
 			answer.drop(encoding)
 		}
 		answer.close()
+		// The vendor's end of the body can come after that of its JSON object,
+		// and is not read once the client has left.
+		whole = whole || isJSON(c.header.Get("Content-Type")) && answer.large.isObject()
 		answer.large.cut = answer.large.cut || !whole
 		p.analyzeLargeAnswer(llm, app, answer.large, vendorCode, logCode, reason, reqBody, r)
 	})
