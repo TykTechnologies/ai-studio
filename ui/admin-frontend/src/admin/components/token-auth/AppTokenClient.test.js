@@ -251,10 +251,18 @@ it("says a project's agent is revoked, not deleted, when it is rejected", async 
   const { onRejected } = renderPanel({ awaitingPortalApproval: true, projectAgent: true });
   const banner = await screen.findByTestId("token-client-pending");
   fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
-  expect(await screen.findByText(/revokes the App for good/)).toBeInTheDocument();
+  expect(await screen.findByText(/revokes the agent permanently/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reject and revoke" }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/reject"));
   await waitFor(() => expect(onRejected).toHaveBeenCalled());
+});
+
+it("calls an agent an agent when it is rejected", async () => {
+  binding = null;
+  renderPanel({ awaitingPortalApproval: true, agent: true });
+  fireEvent.click(within(await screen.findByTestId("token-client-pending")).getByRole("button", { name: "Reject" }));
+  expect(await screen.findByText("Reject this agent?")).toBeInTheDocument();
+  expect(screen.getByText("Rejecting deletes the agent. Its key or client stays refused.")).toBeInTheDocument();
 });
 
 it("does not call a client registered in the portal auto-provisioned", async () => {

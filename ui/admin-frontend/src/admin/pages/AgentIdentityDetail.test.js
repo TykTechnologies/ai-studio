@@ -124,7 +124,8 @@ describe("AgentIdentityDetail", () => {
       renderDetail();
       fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
       expect(svc.setAgentStatus).not.toHaveBeenCalled();
-      expect(dialog()).toHaveTextContent("Rejecting revokes the agent for good.");
+      expect(dialog()).toHaveTextContent(/revokes the agent permanently/);
+      expect(dialog()).toHaveTextContent(/choose Approve, which switches the key on again/);
       fireEvent.click(within(dialog()).getByRole("button", { name: "Reject" }));
       expect(await screen.findByText("revoked")).toBeInTheDocument();
       expect(svc.setAgentStatus).toHaveBeenCalledWith("9", "revoke");
@@ -148,6 +149,7 @@ describe("AgentIdentityDetail", () => {
       expect(screen.queryByText(status)).not.toBeInTheDocument();
       expect(statusActions()).not.toBeInTheDocument();
       fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+      expect(await screen.findByText("Reject this agent?")).toBeInTheDocument();
       fireEvent.click(await screen.findByRole("button", { name: rejectLabel }));
       await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/9/token-binding/reject"));
       expect(await screen.findByText(afterReject)).toBeInTheDocument();
