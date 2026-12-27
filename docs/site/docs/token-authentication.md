@@ -87,7 +87,7 @@ Use the Entra adapter even if you only have service clients. Entra puts the serv
 { "name": "xms_par_app_azp" }
 ```
 
-Leave all other entries of `optionalClaims` as they are, `idToken` and `saml2Token` included.
+If the manifest has `"optionalClaims": null`, as in a new registration, replace `null` with `{ "accessToken": [ … ] }` and put the four entries between the brackets. Otherwise leave all other entries of `optionalClaims` as they are, `idToken` and `saml2Token` included.
 
 An agent whose App has a `token_client` [binding](./agent-identity.md#identity-bindings) works once these claims are set. Give it an `entra_agent` binding as well, so that the gateway refuses its tokens for a user when they lack the claims that identify the agent.
 
