@@ -5641,7 +5641,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only.",
+                "description": "Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding.",
                 "produces": [
                     "application/json"
                 ],
@@ -43604,6 +43604,19 @@ const docTemplate = `{
                 "approval_status": {
                     "type": "string"
                 },
+                "assurance_levels": {
+                    "description": "AssuranceLevels are the assurance levels the gateways record for calls\nidentified this way, weakest first. An identity provider's client,\nsubject or Entra agent has two: jwt when the agent calls on its own,\ndelegated when its token also proves the user it acts for.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "key",
+                            "jwt",
+                            "delegated",
+                            "attested"
+                        ]
+                    }
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -43633,6 +43646,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.AppBindingOutput"
                     }
+                },
+                "own_key": {
+                    "description": "OwnKey is there when the App has a key of its own, which identifies it\nwithout a binding, whether or not a key binding is stored too.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.AppOwnKeyOutput"
+                        }
+                    ]
                 }
             }
         },
@@ -43998,6 +44019,23 @@ const docTemplate = `{
                 },
                 "slug": {
                     "type": "string"
+                }
+            }
+        },
+        "api.AppOwnKeyOutput": {
+            "type": "object",
+            "properties": {
+                "assurance_levels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "key",
+                            "jwt",
+                            "delegated",
+                            "attested"
+                        ]
+                    }
                 }
             }
         },

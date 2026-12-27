@@ -1,5 +1,5 @@
 import apiClient from "../utils/apiClient";
-import { getLastSeen } from "./agentIdentityService";
+import { getLastSeen, listBindings } from "./agentIdentityService";
 
 jest.mock("../utils/apiClient");
 
@@ -22,5 +22,21 @@ describe("getLastSeen", () => {
     await expect(getLastSeen(9)).resolves.toBeNull();
     apiClient.get.mockResolvedValue({ data: { data: [], last_seen_shown: true } });
     await expect(getLastSeen(9)).resolves.toBeNull();
+  });
+});
+
+// An App's own key identifies it without a stored binding.
+describe("listBindings", () => {
+  const spiffe = { id: 3, kind: "spiffe", value: "spiffe://x/y", assurance_levels: ["attested"] };
+  const key = { id: 4, kind: "key", value: "31", assurance_levels: ["key"] };
+  const own = { assurance_levels: ["key"] };
+
+  it.each([
+    ["puts the own key first", { data: [spiffe], own_key: own }, [{ kind: "key", own_key: true, assurance_levels: ["key"] }, spiffe]],
+    ["shows a key with a stored binding once", { data: [spiffe, key], own_key: own }, [spiffe, key]],
+    ["adds nothing without a key", { data: [spiffe] }, [spiffe]],
+  ])("%s", async (_, data, want) => {
+    apiClient.get.mockResolvedValue({ data });
+    await expect(listBindings(9)).resolves.toEqual(want);
   });
 });

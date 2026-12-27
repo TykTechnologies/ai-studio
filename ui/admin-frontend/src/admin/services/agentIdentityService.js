@@ -56,7 +56,17 @@ export const setAgentStatus = async (id, action) => {
   return { app: data, warnings };
 };
 
-export const listBindings = async (id) => (await apiClient.get(`/apps/${id}/bindings`)).data?.data || [];
+/**
+ * What identifies an App: its identity bindings. Its own key identifies it
+ * without one: unless a key binding is stored, it comes first, as
+ * { kind: "key", own_key: true, assurance_levels }, with no id to remove.
+ */
+export const listBindings = async (id) => {
+  const { data, own_key: ownKey } = (await apiClient.get(`/apps/${id}/bindings`)).data || {};
+  const bindings = data || [];
+  if (!ownKey || bindings.some((b) => b.kind === "key")) return bindings;
+  return [{ kind: "key", own_key: true, assurance_levels: ownKey.assurance_levels }, ...bindings];
+};
 
 export const createBinding = async (id, binding) => (await apiClient.post(`/apps/${id}/bindings`, binding)).data;
 

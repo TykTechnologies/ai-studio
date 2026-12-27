@@ -528,6 +528,27 @@ describe("AgentIdentityDetail", () => {
       await waitFor(() => expect(svc.deleteBinding).toHaveBeenCalledWith("9", 1));
     });
 
+    it.each(["active", "suspended", "revoked"])("shows the assurance levels of each identity of an %s agent", async (agent_status) => {
+      svc.getAgentApp.mockResolvedValue(agent({ agent_status }));
+      svc.listBindings.mockResolvedValue([
+        { kind: "key", own_key: true, assurance_levels: ["key"] },
+        { id: 5, kind: "token_client", value: "client-a", approval_status: "approved", assurance_levels: ["jwt", "delegated"] },
+        { id: 6, kind: "spiffe", value: "spiffe://x/y", approval_status: "pending", assurance_levels: ["attested"] },
+        { id: 7, kind: "new_kind", value: "z", approval_status: "approved", assurance_levels: [] },
+      ]);
+      renderDetail();
+      const own = await screen.findByTestId("binding-own-key");
+      expect(own).toHaveTextContent("The agent's own key");
+      expect(own).toHaveTextContent("key (shared secret)");
+      expect(within(own).queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.getByTestId("binding-5")).toHaveTextContent("jwt (agent alone), delegated (acting for a user)");
+      expect(screen.getByTestId("binding-6")).toHaveTextContent("attested (workload identity)");
+      expect(within(screen.getByTestId("binding-7")).getByText("—")).toBeInTheDocument();
+      expect(screen.getByText("Minimum assurance required")).toBeInTheDocument();
+      fireEvent.mouseOver(screen.getByLabelText("About assurance levels"));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent("jwt: a token from a trusted issuer that identifies the client, but no person.");
+    });
+
     it("shows the server's refusal of a binding", async () => {
       mockEnterprise = true;
       svc.createBinding.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "this identity is already bound" }] } } });

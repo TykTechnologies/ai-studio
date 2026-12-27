@@ -364,6 +364,14 @@ func (s *Service) ListAppBindings(appID uint) ([]models.AppTokenBinding, error) 
 	return models.ListAppBindings(s.DB, appID)
 }
 
+// AppHasOwnKey reports whether an App has a key of its own, which identifies
+// it without a binding.
+func (s *Service) AppHasOwnKey(appID uint) (bool, error) {
+	var app models.App
+	err := s.DB.Select("credential_id").First(&app, appID).Error
+	return app.CredentialID != 0, err
+}
+
 // CreateAppBinding adds an identity binding to an App. A key binding names
 // the App's own credential; an oauth_client binding a client of Studio's
 // OAuth server; a token binding an existing issuer. Token, SPIFFE and CIMD
