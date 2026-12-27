@@ -2,9 +2,13 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
 	"github.com/gin-gonic/gin"
 )
@@ -67,6 +71,57 @@ func (a *API) requirePublish(c *gin.Context, resource string) bool {
 	}
 	c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(authz.Publish(resource)))
 	return false
+}
+
+// mayApproveAppKey is mayApproveAgentKey for the App appID.
+func (a *API) mayApproveAppKey(c *gin.Context, appID uint) (services.AgentApprover, bool) {
+	var apps []models.App
+	err := a.service.DB.WithContext(c.Request.Context()).Select("id", "workspace_id").Where("id = ?", appID).Find(&apps).Error
+	return a.mayApproveAgentKey(c, apps, err)
+}
+
+// mayApproveCredential is mayApproveAgentKey for the App whose key is
+// credentialID: none for a personal key.
+func (a *API) mayApproveCredential(c *gin.Context, credentialID uint) (services.AgentApprover, bool) {
+	var apps []models.App
+	err := a.service.DB.WithContext(c.Request.Context()).Select("id", "workspace_id").Where("credential_id = ?", credentialID).Find(&apps).Error
+	return a.mayApproveAgentKey(c, apps, err)
+}
+
+// mayApproveAgentKey returns which agents the caller may approve by switching
+// on the key of apps, as read with readErr: those in a Workspace where they
+// hold apps:publish, as every other approval of an agent needs. The service
+// asks it under its locks, when the switch is an approval
+// (services.ErrAgentKeyNeedsPublish), so it holds for the Workspace that was
+// checked only: not for an App moved since, nor for one not found here. An
+// ordinary App's key needs only the permission of the route. ok is false when
+// the answer is written.
+func (a *API) mayApproveAgentKey(c *gin.Context, apps []models.App, readErr error) (may services.AgentApprover, ok bool) {
+	if readErr != nil {
+		logger.Error(fmt.Sprintf("the Workspace of the App of a key could not be read: %v", readErr))
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "The App of this key could not be read, so the key was not switched on. Try again.")
+		return nil, false
+	}
+	publishIn := map[uint]uint{} // App to the Workspace checked for it
+	for _, app := range apps {
+		if a.holdsIn(c, app.WorkspaceID, authz.Publish("apps")) {
+			publishIn[app.ID] = app.WorkspaceID
+		} else if c.IsAborted() {
+			return nil, false
+		}
+	}
+	return func(app *models.App) bool {
+		workspace, checked := publishIn[app.ID]
+		return checked && workspace == app.WorkspaceID
+	}, true
+}
+
+// writeAgentKeyNeedsPublish answers services.ErrAgentKeyNeedsPublish as a
+// missing permission is answered elsewhere, saying what it is needed for.
+func writeAgentKeyNeedsPublish(c *gin.Context) {
+	denied := authz.Denied(authz.Publish("apps"))
+	denied.Errors[0].Detail += ": " + services.ErrAgentKeyNeedsPublish.Error()
+	c.AbortWithStatusJSON(http.StatusForbidden, denied)
 }
 
 // publishGateOpen checks the governed-metadata publish gate (Enterprise):

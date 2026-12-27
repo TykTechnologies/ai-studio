@@ -46,14 +46,17 @@ const tokenClientFlagSetter = "token-auth"
 // ErrTokenBindingNotPending: the App has no binding awaiting approval.
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
+// ErrAgentInUse: the agent serves already, so it is not deleted by a rejection.
+var ErrAgentInUse = errors.New("this agent is in use already, so it cannot be rejected: switch its key off, then reject it")
+
 // approvalBindings are the App's bindings its approval decides about: its
 // token client and, for an agent registered in the portal without one, its
 // SPIFFE IDs (with a token client an administrator gave it meanwhile, both).
 // Its other bindings are left alone.
 func approvalBindings(db *gorm.DB, app *models.App) *gorm.DB {
-	kinds := []string{models.AppBindingTokenClient}
-	if IsPortalAgentRegistered(app) {
-		kinds = append(kinds, models.AppBindingSPIFFE)
+	kinds := models.ApprovalBindingKinds()
+	if !IsPortalAgentRegistered(app) {
+		kinds = slices.DeleteFunc(kinds, func(kind string) bool { return kind == models.AppBindingSPIFFE })
 	}
 	return db.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind IN ?", app.ID, kinds)
 }
@@ -93,6 +96,24 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 	return append(clients, spiffe...), nil
 }
 
+// awaitsWithoutPendingBinding reports whether app is an agent outside a
+// project that still awaits its approval although no binding of it is pending:
+// the pending one was removed or replaced, or an approval stopped halfway. It
+// is flagged and awaits approval by the shared rule
+// (models.AgentsAwaitingApproval), so it is still approved or rejected
+// (znqr.641). Activating the App clears the flag (clearAwaitingApproval), so
+// this is never so for an agent that has served. One whose App was never on is
+// not approved, also when its key was on for a while. The flag alone is not
+// enough: an agent suspended before its approval has it too. app is as lockApp
+// reads it in tx.
+func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
+	if app.ManagedByProject || !tokenClientFlagged(app) {
+		return false, nil
+	}
+	awaiting, err := models.AgentsAwaitingApproval(tx, []models.App{*app})
+	return awaiting[app.ID], err
+}
+
 // CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin when activating the
 // App would approve a pending SPIFFE ID and userID is no administrator, for a
 // caller that writes something else before SetAppActive, which refuses it
@@ -116,7 +137,8 @@ func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 // pending. It is all or nothing: if any step fails, the binding is pending
 // again and the App inactive and flagged, so it stays in the approvals list.
 // A SPIFFE ID needs userID to be an administrator
-// (ErrSPIFFEApprovalNeedsAdmin); without one nothing changes.
+// (ErrSPIFFEApprovalNeedsAdmin); without one nothing changes. An agent whose
+// pending binding is gone is approved too (awaitsWithoutPendingBinding).
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -134,18 +156,22 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 		return s.GetAppByID(appID)
 	}
 	var approved []uint
+	stillAwaits := false
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
 		stored, err := lockApp(tx, appID)
 		if err != nil {
 			return err
 		}
 		app.Metadata = stored.Metadata // its flags as they are now
+		if stillAwaits, err = awaitsWithoutPendingBinding(tx, stored); err != nil {
+			return err
+		}
 		approved, err = approvePendingBindings(tx, stored, userID)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	if len(approved) == 0 {
+	if len(approved) == 0 && !stillAwaits {
 		return nil, ErrTokenBindingNotPending
 	}
 	activated, err := s.activateApprovedTokenClient(context.Background(), appID, true)
@@ -185,7 +211,7 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 		return nil, err
 	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
-		if err := s.activateAppCredential(ctx, appID, false); err != nil {
+		if err := s.activateAppCredential(ctx, appID, false, approvesAnyAgent); err != nil {
 			return nil, err
 		}
 		if app, err = s.GetAppByID(appID); err != nil {
@@ -195,19 +221,28 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 	return app, nil
 }
 
+// clearAwaitingApproval clears the awaiting-approval flag of an agent that is
+// activated with no identity left to approve: its pending client or SPIFFE ID
+// was removed. From then on only its key awaits approval, as that of an agent
+// with a generated key does, so rejecting it revokes it and never deletes it.
+// app is as lockApp reads it in tx.
+func clearAwaitingApproval(tx *gorm.DB, app *models.App) error {
+	if !app.IsAgent() || !tokenClientFlagged(app) {
+		return nil
+	}
+	for flag := range clearPortalAgentRegistered(map[string]string{TokenClientPendingApprovalFlag: ""}) {
+		writeGovernanceFlag(app, flag, "", "Activated", tokenClientFlagSetter)
+	}
+	return saveGovernanceFlags(tx, app)
+}
+
 // finishApprovalOnActivation is SetAppActive's: an approver may accept an
 // App awaiting approval by activating it in the Apps UI. approved are the
 // bindings that approved, with the activation.
 func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.App, approved []uint, userID uint) {
 	appID := app.ID
 	if len(approved) == 0 {
-		// Its pending SPIFFE ID was deleted: live now, it awaits nothing.
-		if IsPortalAgentRegistered(app) {
-			if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Activated", tokenClientFlagSetter); err != nil {
-				logger.Error(fmt.Sprintf("App %d was activated, but its awaiting-approval flag could not be cleared: %v", appID, err))
-			}
-		}
-		return
+		return // clearAwaitingApproval cleared its flag, if it had one
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
 	if _, err := s.activateApprovedTokenClient(ctx, appID, false); err != nil {
@@ -217,7 +252,8 @@ func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.Ap
 }
 
 // RejectTokenBinding refuses an App awaiting approval of its identity:
-// it is deleted, with its bindings.
+// it is deleted, with its bindings. So is an agent whose pending binding is
+// gone (awaitsWithoutPendingBinding).
 func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -231,17 +267,42 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
+	deleted, err := s.deleteAppIf(context.Background(), appID, true, false, refuseRejection)
+	if deleted {
+		s.emitTokenBindingChanged(appID, userID)
+	}
+	return err
+}
+
+// refuseRejection refuses rejecting an App that awaits no approval
+// (ErrTokenBindingNotPending), and an agent that is in use already, though a
+// binding is still pending (ErrAgentInUse): one that is served, or would be if
+// its owner were not disabled. Someone approved that one too, and a rejection
+// would delete it for good. A suspended or revoked agent whose binding is still
+// pending was never approved, so it can be rejected. app is as lockApp reads it
+// in tx.
+func refuseRejection(tx *gorm.DB, app *models.App) error {
 	var pending int64
-	if err := approvalBindings(s.DB, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
 		return err
 	}
 	if pending == 0 {
-		return ErrTokenBindingNotPending
+		if awaits, err := awaitsWithoutPendingBinding(tx, app); err != nil {
+			return err
+		} else if !awaits {
+			return ErrTokenBindingNotPending
+		}
 	}
-	if err := s.DeleteApp(appID); err != nil {
+	if !app.IsAgent() || app.ManagedByProject {
+		return nil // refuseAppDeletion refuses a project's, in use or not
+	}
+	off, err := appNotServed(tx, app.ID)
+	if err != nil {
 		return err
 	}
-	s.emitTokenBindingChanged(appID, userID)
+	if off == "" || off == AppOwnerDisabled {
+		return ErrAgentInUse
+	}
 	return nil
 }
 

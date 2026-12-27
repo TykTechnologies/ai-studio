@@ -10,11 +10,12 @@ import AgentIdentityDetail, { actionsFor } from "./AgentIdentityDetail";
 // analytics, suspend / reactivate / revoke behind a confirmation, and the
 // identity bindings editor (key only in the Community Edition).
 
-jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("../services/agentIdentityService", () => ({
   ...jest.requireActual("../services/agentIdentityService"),
   getAgentApp: jest.fn(),
   setAgentStatus: jest.fn(),
+  approveAgentKey: jest.fn(),
   updateAgent: jest.fn(),
   getBudgetUsage: jest.fn(),
   getLastSeen: jest.fn(),
@@ -26,7 +27,7 @@ let mockEnterprise = false;
 jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
 let mockGranted = () => true;
 let mockFullAdmin = false;
-jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), isFullAdmin: mockFullAdmin }) }));
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), isFullAdmin: mockFullAdmin, isAdmin: true }) }));
 jest.mock("../components/workspaces/workspaceFields", () => ({
   useWorkspaceAccess: () => ({ canOn: (_ws, p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }),
 }));
@@ -55,6 +56,7 @@ const renderDetail = () =>
       <MemoryRouter initialEntries={["/admin/agent-identities/9"]}>
         <Routes>
           <Route path="/admin/agent-identities/:id" element={<AgentIdentityDetail />} />
+          <Route path="/admin/agent-identities" element={<span>the agents list</span>} />
         </Routes>
       </MemoryRouter>
     </ThemeProvider>
@@ -72,6 +74,8 @@ beforeEach(() => {
     if (url === "/users/2") return Promise.resolve({ data: { data: { attributes: { name: "Alice" } } } });
     if (url === "/projects/4") return Promise.resolve({ data: { data: { attributes: { name: "Payments" } } } });
     if (url === "/token-auth/issuers") return Promise.resolve({ data: { data: [{ id: 3, name: "Entra" }] } });
+    // No client is bound to the App.
+    if (url === "/apps/9/token-binding") return Promise.reject({ response: { status: 404 } });
     return Promise.reject(new Error(url));
   });
 });
@@ -89,6 +93,172 @@ describe("AgentIdentityDetail", () => {
     expect(actionsFor("active")).toEqual(["suspend", "revoke"]);
     expect(actionsFor("suspended")).toEqual(["reactivate", "revoke"]);
     expect(actionsFor("revoked")).toEqual([]);
+    expect(actionsFor("active", true)).toEqual([]);
+    expect(actionsFor("suspended", true)).toEqual([]);
+  });
+
+  // An agent that awaits approval is stored as active (a user's) or suspended
+  // (a project's), and is neither: it is approved or rejected.
+  describe("awaiting approval", () => {
+    const inApprovals = { governance_flags: { oauth2_pending_approval: { value: "awaiting approval" } } };
+    const waiting = (attributes) => agent({ awaiting_approval: true, ...attributes });
+    const statusActions = () => screen.queryByRole("button", { name: /Suspend|Reactivate|Revoke|Block resume/ });
+
+    it("approves an agent with a generated key by switching the key on", async () => {
+      svc.getAgentApp.mockResolvedValueOnce(waiting()).mockResolvedValue(agent());
+      svc.approveAgentKey.mockResolvedValue({});
+      renderDetail();
+      expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.queryByText("active")).not.toBeInTheDocument();
+      expect(statusActions()).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      expect(await screen.findByText("active")).toBeInTheDocument();
+      expect(svc.approveAgentKey).toHaveBeenCalledWith("9");
+      expect(screen.queryByTestId("agent-key-pending")).not.toBeInTheDocument();
+      expect(screen.getByText(/^Agent approved\./)).toBeInTheDocument();
+    });
+
+    it("rejects an agent with a generated key by revoking it, once confirmed", async () => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      svc.setAgentStatus.mockResolvedValue({ app: agent({ agent_status: "revoked" }), warnings: [] });
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+      expect(svc.setAgentStatus).not.toHaveBeenCalled();
+      expect(dialog()).toHaveTextContent("Rejecting revokes the agent for good.");
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Reject" }));
+      expect(await screen.findByText("revoked")).toBeInTheDocument();
+      expect(svc.setAgentStatus).toHaveBeenCalledWith("9", "revoke");
+    });
+
+    it.each([
+      ["a user's agent", {}, "active", "Reject and delete", "the agents list"],
+      ["a project's agent", { managed_by_project: true, owner_type: "project", project_id: 4 }, "suspended", "Reject and revoke", "revoked"],
+    ])("approves and rejects %s in the token approvals", async (_, attributes, status, rejectLabel, afterReject) => {
+      mockEnterprise = true;
+      const pending = waiting({ ...attributes, agent_status: status, metadata: inApprovals });
+      apiClient.post.mockResolvedValue({});
+      svc.getAgentApp.mockResolvedValueOnce(pending).mockResolvedValue(agent(attributes));
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+      expect(await screen.findByText("active")).toBeInTheDocument();
+      expect(apiClient.post).toHaveBeenCalledWith("/apps/9/token-binding/approve");
+
+      cleanupAndRender(() => svc.getAgentApp.mockResolvedValueOnce(pending).mockResolvedValue(agent({ ...attributes, agent_status: "revoked" })));
+      expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.queryByText(status)).not.toBeInTheDocument();
+      expect(statusActions()).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+      fireEvent.click(await screen.findByRole("button", { name: rejectLabel }));
+      await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/9/token-binding/reject"));
+      expect(await screen.findByText(afterReject)).toBeInTheDocument();
+      expect(svc.approveAgentKey).not.toHaveBeenCalled();
+    });
+
+    it("shows why an approval was refused", async () => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      svc.approveAgentKey.mockRejectedValue({ response: { data: { errors: [{ detail: "a project is required" }] } } });
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+      expect(await screen.findByText("a project is required")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["write", "apps:publish", ["Edit agent"]],
+      ["publish", "apps:write", ["Reject"]],
+    ])("does not offer to approve a generated key with the %s permission only", async (_, missing, offered) => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      mockGranted = (p) => p !== missing;
+      renderDetail();
+      expect(await screen.findByTestId("agent-key-pending")).toBeInTheDocument();
+      offered.forEach((name) => expect(screen.getByRole("button", { name })).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    });
+
+    it("offers what the caller may do", async () => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      mockGranted = (p) => !["apps:publish", "apps:write"].includes(p);
+      renderDetail();
+      expect(await screen.findByTestId("agent-key-pending")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Approve|Reject/ })).not.toBeInTheDocument();
+    });
+
+    it("says that an agent suspended before its approval still awaits it once reactivated", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended" }));
+      svc.setAgentStatus.mockResolvedValue({ app: waiting(), warnings: [] });
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Reactivate" }));
+      expect(await screen.findByText("The suspension is lifted. The agent still awaits approval.")).toBeInTheDocument();
+      expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.queryByText("active")).not.toBeInTheDocument();
+      expect(svc.getAgentApp).toHaveBeenCalledTimes(1);
+    });
+
+    it("decides a project's agent in the token approvals even without the flag", async () => {
+      mockEnterprise = true;
+      svc.getAgentApp.mockResolvedValue(waiting({ managed_by_project: true, owner_type: "project", project_id: 4, agent_status: "suspended" }));
+      renderDetail();
+      expect(await screen.findByTestId("token-client-pending")).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-key-pending")).not.toBeInTheDocument();
+    });
+
+    it("no longer names a pending SPIFFE ID once it is removed", async () => {
+      mockEnterprise = true;
+      const id = "spiffe://example.org/gone";
+      svc.getAgentApp.mockResolvedValue(waiting({ metadata: inApprovals }));
+      svc.listBindings.mockResolvedValue([{ id: 8, kind: "spiffe", value: id, approval_status: "pending" }]);
+      svc.deleteBinding.mockImplementation(async () => svc.listBindings.mockResolvedValue([]));
+      renderDetail();
+      await waitFor(() => expect(screen.getByTestId("token-client-pending")).toHaveTextContent(id));
+      fireEvent.click(await screen.findByRole("button", { name: `Remove ${id}` }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(screen.getByTestId("token-client-pending")).toHaveTextContent(/no longer pending/));
+      expect(screen.getByTestId("token-client-pending")).not.toHaveTextContent(id);
+      // Reachable again once the dialog has closed.
+      expect(await screen.findByRole("button", { name: "Approve" })).toBeEnabled();
+    });
+
+    it("asks for no approval once the removal of the SPIFFE ID leaves nothing to approve", async () => {
+      mockEnterprise = true;
+      const id = "spiffe://example.org/gone";
+      svc.getAgentApp.mockResolvedValue(waiting({ is_active: false, metadata: inApprovals }));
+      svc.listBindings.mockResolvedValue([{ id: 8, kind: "spiffe", value: id, approval_status: "pending" }]);
+      svc.deleteBinding.mockImplementation(async () => {
+        svc.listBindings.mockResolvedValue([]);
+        svc.getAgentApp.mockResolvedValue(agent({ is_active: false, metadata: inApprovals }));
+      });
+      renderDetail();
+      expect(await screen.findByTestId("token-client-pending")).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: `Remove ${id}` }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      // Its App is still off, so it is not shown as active.
+      expect(await screen.findByText("App switched off")).toBeInTheDocument();
+      expect(screen.queryByText("active")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+    });
+
+    it("offers no decision when the client that awaits it cannot be loaded", async () => {
+      mockEnterprise = true;
+      svc.getAgentApp.mockResolvedValue(waiting({ metadata: inApprovals }));
+      apiClient.get.mockImplementation((url) =>
+        Promise.reject(url === "/apps/9/token-binding" ? { response: { status: 500, data: { errors: [{ detail: "database is down" }] } } } : new Error(url))
+      );
+      renderDetail();
+      expect(await screen.findByTestId("token-client-load-error")).toHaveTextContent("database is down");
+      expect(screen.queryByRole("button", { name: /Approve|Reject/ })).not.toBeInTheDocument();
+    });
+
+    it("still awaits approval after an edit", async () => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      svc.updateAgent.mockResolvedValue(waiting({ agent_type: "support" }));
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit agent" }));
+      fireEvent.change(screen.getByTestId("agent-type"), { target: { value: "support" } });
+      fireEvent.click(within(screen.getByTestId("agent-edit-dialog")).getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("support")).toBeInTheDocument();
+      expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.getByTestId("agent-key-pending")).toBeInTheDocument();
+    });
   });
 
   // Spend and allocation are in the period's currency; a period that mixes

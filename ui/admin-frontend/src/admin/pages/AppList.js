@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { deactivateCredential } from "../services/appService";
-import { APP_STATUS, APP_STATUS_ORDER, agentStatusOf, getAppStatus, isStoppedAgent } from "../../utils/appStatus";
+import { errorDetail } from "../services/agentIdentityService";
+import { APP_STATUS, APP_STATUS_ORDER, agentStatusOf, getAppStatus, isStoppedAgent, mayApproveKey } from "../../utils/appStatus";
 import { Typography, Alert, Box, Chip, FormControlLabel, Switch } from "@mui/material";
 import { useIsEnterprise } from "../context/EditionContext";
 import AddIcon from "@mui/icons-material/Add";
@@ -227,7 +228,7 @@ const AppList = () => {
       fetchApps();
     } catch (error) {
       console.error("Error approving credentials", error);
-      notify("Failed to approve credentials", "error");
+      notify(errorDetail(error, "Failed to approve credentials"), "error");
     }
   };
 
@@ -296,7 +297,7 @@ const AppList = () => {
   // Every action is checked in the App's Workspace: one in another Workspace
   // is read-only. Edit needs apps:write, delete apps:delete, approving or
   // disabling its credential credentials:write (checked by the server in the
-  // App's Workspace), and the bulk activate/deactivate apps:publish.
+  // App's Workspace; approving an agent's takes apps:publish as well), and the bulk activate/deactivate apps:publish.
   const canWrite = canAnywhere(P.APPS_WRITE);
   const canDelete = canAnywhere(P.APPS_DELETE);
   const canPublish = canAnywhere(P.APPS_PUBLISH);
@@ -315,7 +316,7 @@ const AppList = () => {
         !app ||
         getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL ||
         isStoppedAgent(app.attributes) ||
-        !on(app, P.CREDENTIALS_WRITE),
+        !mayApproveKey(app.attributes, (perm) => on(app, perm)),
       onClick: (app) => setApproveApp(app),
     },
     {

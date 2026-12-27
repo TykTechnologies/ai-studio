@@ -146,6 +146,14 @@ describe("MyAgents", () => {
     );
   });
 
+  it("filters by agents that await approval", async () => {
+    routes();
+    renderPage();
+    await screen.findByTestId("my-agent-1");
+    await choose("Status", "Awaiting admin approval");
+    await waitFor(() => expect(lastParams()).toEqual({ status: "awaiting_approval", page: 1, page_size: 25 }));
+  });
+
   it("says when there is no agent, and when none matches the filters", async () => {
     routes([]);
     renderPage();

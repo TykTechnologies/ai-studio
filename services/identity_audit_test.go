@@ -55,6 +55,7 @@ func TestAgentStatusAudit(t *testing.T) {
 	require.NoError(t, svc.DB.Model(robot).Update("account_type", models.AccountTypeService).Error)
 	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
+	require.NoError(t, svc.ActivateAppCredential(agent.ID)) // approved: it awaits nothing
 	trail.take()
 
 	for _, step := range []struct {

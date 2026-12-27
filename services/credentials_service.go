@@ -152,33 +152,53 @@ func (s *Service) DeleteCredential(id uint) error {
 
 // deleteCredential leaves the sync of the MCP grants to the caller.
 func (s *Service) deleteCredential(id uint) error {
-	var change eventbridge.CredentialChanged
-	var ok bool
-	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		credential := &models.Credential{}
-		if err := lockCredential(tx).First(credential, id).Error; err != nil {
-			return err
-		}
-		change, ok = credentialChange(credential)
-		return credential.Delete(tx)
+	var change *eventbridge.CredentialChanged
+	err := s.DB.Transaction(func(tx *gorm.DB) (err error) {
+		change, err = deleteCredentialRow(tx, id)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	if ok {
-		s.publishCredentialChanged(change)
+	if change != nil {
+		s.publishCredentialChanged(*change)
 	}
 	return s.revokeCredentialOAuthGrants(id)
+}
+
+// deleteCredentialRow deletes a credential in tx. It returns the
+// credential.changed to raise after the commit, or nil.
+func deleteCredentialRow(tx *gorm.DB, id uint) (*eventbridge.CredentialChanged, error) {
+	credential := &models.Credential{}
+	if err := lockCredential(tx).First(credential, id).Error; err != nil {
+		return nil, err
+	}
+	if err := credential.Delete(tx); err != nil {
+		return nil, err
+	}
+	if change, ok := credentialChange(credential); ok {
+		return &change, nil
+	}
+	return nil, nil
 }
 
 // ActivateCredential activates a credential (not a member App's: its key
 // follows its membership; nor an agent's that is not active:
 // ErrAgentSuspended, models.ErrAgentRevoked).
+//
+// It approves an agent that awaits approval: a caller that acts for a user
+// uses ActivateCredentialFor.
 func (s *Service) ActivateCredential(id uint) error {
+	return s.ActivateCredentialFor(id, approvesAnyAgent)
+}
+
+// ActivateCredentialFor is ActivateCredential for a user, who may approve the
+// agents mayApprove allows (else ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateCredentialFor(id uint, mayApprove AgentApprover) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.switchCredential(id, true); err != nil {
+	if err := s.switchCredential(id, true, mayApprove); err != nil {
 		return err
 	}
 	s.syncMCPGrantsOfCredential(id)
@@ -187,7 +207,7 @@ func (s *Service) ActivateCredential(id uint) error {
 
 // switchCredential switches a key on or off by hand, with its App's row
 // locked.
-func (s *Service) switchCredential(id uint, active bool) error {
+func (s *Service) switchCredential(id uint, active bool, mayApprove AgentApprover) error {
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockCredentialApp(tx, id)
 		if err != nil {
@@ -199,8 +219,13 @@ func (s *Service) switchCredential(id uint, active bool) error {
 			}
 		}
 		var key models.Credential
-		if err := lockCredential(tx).Select("id", "suspended_reason").First(&key, id).Error; err != nil {
+		if err := lockCredential(tx).Select("id", "active", "suspended_reason").First(&key, id).Error; err != nil {
 			return err
+		}
+		if active {
+			if err := refuseUnapprovedAgentKey(tx, app, &key, mayApprove); err != nil {
+				return err
+			}
 		}
 		next := switchedByHand(&key, active)
 		return tx.Model(&models.Credential{}).Where("id = ?", id).
@@ -223,7 +248,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.switchCredential(id, false); err != nil {
+	if err := s.switchCredential(id, false, nil); err != nil {
 		return err
 	}
 	defer s.syncMCPGrantsOfCredential(id)

@@ -139,7 +139,7 @@ func portalAgentFilter(c *gin.Context) (models.PortalAgentFilter, bool) {
 		f.ProjectID = uint(id)
 	}
 	if f.Status = c.Query("status"); f.Status != "" {
-		if err := models.ValidateAgentStatus(f.Status); err != nil {
+		if err := models.ValidateShownAgentStatus(f.Status); err != nil {
 			simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return f, false
 		}
@@ -315,12 +315,12 @@ func portalAgentManagedBy(c *gin.Context, user *models.User, app *models.App, me
 }
 
 // @Summary My agents
-// @Description The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
+// @Description The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked, or awaiting_approval for an agent that waits for an administrator, which none of the others lists) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
 // @Tags portal
 // @Produce json
 // @Param scope query string false "own or project"
 // @Param project_id query int false "Project ID"
-// @Param status query string false "active, suspended or revoked"
+// @Param status query string false "active, suspended, revoked or awaiting_approval"
 // @Param agent_type query string false "Agent type"
 // @Param page query int false "Page, from 1"
 // @Param page_size query int false "Page size, 1 to 100 (default 50)"

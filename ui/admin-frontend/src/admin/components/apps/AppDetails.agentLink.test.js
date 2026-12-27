@@ -22,8 +22,9 @@ jest.mock("../../utils/apiClient", () => ({
 jest.mock("../../context/EditionContext", () => ({
   useEdition: () => ({ isEnterprise: false }),
 }));
+let mockGranted = () => true;
 jest.mock("../../context/PermissionsContext", () => ({
-  usePermissions: () => ({ can: () => true, canAny: () => true, canAll: () => true }),
+  usePermissions: () => ({ can: (p) => mockGranted(p), canAny: () => true, canAll: () => true }),
 }));
 
 const apiClient = require("../../utils/apiClient").default;
@@ -48,6 +49,7 @@ const renderDetails = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGranted = () => true;
   apiClient.get.mockImplementation((url) => {
     if (url === "/apps/7") return Promise.resolve({ data: { data: mockApp } });
     if (url === "/users/2") return Promise.resolve({ data: { data: { id: "2", attributes: { name: "Dev" } } } });
@@ -80,4 +82,21 @@ it("shows no agent link on an App that is not an agent", async () => {
   renderDetails();
   await screen.findByText("App details");
   expect(screen.queryByTestId("agent-app-banner")).not.toBeInTheDocument();
+});
+
+// Switching the key on approves an agent, which takes apps:publish.
+it.each([
+  ["an agent, with apps:publish", "agent", true, true],
+  ["an agent, without it", "agent", false, false],
+  ["any other App, without it", "app", false, true],
+])("offers to approve %s", async (_, kind, publish, offered) => {
+  mockGranted = (p) => publish || p !== "apps:publish";
+  mockApp = { ...app, attributes: { ...app.attributes, kind, credential_id: 5, ...(kind === "agent" && { agent_status: "active" }) } };
+  const get = apiClient.get.getMockImplementation();
+  apiClient.get.mockImplementation((url) =>
+    url === "/credentials/5" ? Promise.resolve({ data: { data: { id: "5", attributes: { key_id: "k5", secret: "s", active: false } } } }) : get(url)
+  );
+  renderDetails();
+  await screen.findByText("k5");
+  expect(Boolean(screen.queryByRole("button", { name: "Approve this App" }))).toBe(offered);
 });

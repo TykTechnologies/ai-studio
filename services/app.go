@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -777,76 +778,94 @@ func (e *AppIsTemplateError) Error() string {
 		strings.Join(e.PermissionTags, ", "))
 }
 
-// deleteApp removes an App. A member App is removed only by its project
-// (projectHost; a half-made one on join): anyone else is refused, the
-// membership is what gets removed.
-func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool) error {
-	app, err := s.GetAppByID(id)
-	if err != nil {
-		return err
-	}
+// refuseAppDeletion refuses deleting a member App outside its project
+// (projectHost; a half-made one on join): the membership is what gets
+// removed. It refuses a template of token authentication mappings too.
+func refuseAppDeletion(db *gorm.DB, app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return projects.ErrManagedByProject.WithMessage("this App is managed by its project: remove the member from the project instead of deleting the App")
 	}
 	var tags []string
-	if err := s.DB.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", id).
+	if err := db.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", app.ID).
 		Order("permission_tag").Pluck("permission_tag", &tags).Error; err != nil {
 		return err
 	}
 	if len(tags) > 0 {
 		return &AppIsTemplateError{PermissionTags: tags}
 	}
+	return nil
+}
 
-	// Also when a step below fails: the key may be gone by then.
-	defer s.syncAppMCPGrantsIn(ctx, id)
-	// Delete the associated credential
-	if app.CredentialID != 0 {
-		if err := s.deleteCredential(app.CredentialID); err != nil {
-			return err
+// clearAppGrants removes what the App was granted, for its deletion.
+func clearAppGrants(tx *gorm.DB, app *models.App) error {
+	for _, grants := range []string{"Datasources", "LLMs", "Tools", "ModelRouters", "SemanticRouters", "MCPServers"} {
+		if err := tx.Model(&models.App{ID: app.ID}).Association(grants).Clear(); err != nil {
+			return fmt.Errorf("failed to clear the App's %s: %w", grants, err)
 		}
 	}
-	// Clear associations before deleting the app
-	if err := s.DB.Model(app).Association("Datasources").Clear(); err != nil {
-		return fmt.Errorf("failed to clear app datasources association: %w", err)
-	}
-	if err := s.DB.Model(app).Association("LLMs").Clear(); err != nil {
-		return fmt.Errorf("failed to clear app LLMs association: %w", err)
-	}
-	if err := s.DB.Model(app).Association("Tools").Clear(); err != nil {
-		return fmt.Errorf("failed to clear app tools association: %w", err)
-	}
-
-	// Clear plugin resource associations
-	if err := s.ClearAppPluginResources(id); err != nil {
+	if err := models.DeleteAppPluginResources(tx, app.ID); err != nil {
 		return fmt.Errorf("failed to clear app plugin resources: %w", err)
 	}
-	if err := s.ClearAppModelRouters(id); err != nil {
-		return err
-	}
-	if err := s.ClearAppSemanticRouters(id); err != nil {
-		return err
-	}
-	if err := s.ClearAppMCPServers(id); err != nil {
-		return fmt.Errorf("failed to clear app MCP servers: %w", err)
-	}
+	return nil
+}
 
-	if err := app.Delete(s.DB); err != nil {
-		return err
-	}
-	// Deleting the credential above revoked its Apps' MCP OAuth tokens; an
-	// App without one is revoked here (midsommar-clean-vhgj.186).
-	if app.CredentialID == 0 {
-		if err := s.revokeAppOAuthGrants(id); err != nil {
+// deleteApp removes an App. A member App is removed only by its project
+// (projectHost; a half-made one on join): anyone else is refused, the
+// membership is what gets removed.
+func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool) error {
+	_, err := s.deleteAppIf(ctx, id, emit, projectHost, nil)
+	return err
+}
+
+// deleteAppIf is deleteApp if decide, when given, returns no error. decide sees
+// the App as lockApp reads it, with its row locked. The decision, the refusals
+// and the deletion of the App with its key, grants and identity bindings are
+// one transaction: a refusal or a failure leaves everything as it was, and
+// nothing can switch the App or its key on in between. Events, the end of its
+// MCP OAuth tokens and the Tyk MCP integration follow the commit; deleted is
+// true from then on, also with an error.
+func (s *Service) deleteAppIf(ctx context.Context, id uint, emit, projectHost bool,
+	decide func(tx *gorm.DB, app *models.App) error) (deleted bool, err error) {
+	var app *models.App
+	var key *eventbridge.CredentialChanged
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if app, err = lockApp(tx, id); err != nil {
 			return err
 		}
+		if decide != nil {
+			if err := decide(tx, app); err != nil {
+				return err
+			}
+		}
+		if err := refuseAppDeletion(tx, app, projectHost); err != nil {
+			return err
+		}
+		if app.CredentialID != 0 {
+			if key, err = deleteCredentialRow(tx, app.CredentialID); err != nil {
+				return err
+			}
+		}
+		if err := clearAppGrants(tx, app); err != nil {
+			return err
+		}
+		return app.Delete(tx)
+	}); err != nil {
+		return false, err
 	}
 
-	// Emit system event
+	defer s.syncAppMCPGrantsIn(ctx, id)
+	if key != nil {
+		s.publishCredentialChanged(*key)
+	}
 	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitAppDeletedOfKind(id, 0, app.Kind, "")
 	}
-
-	return nil
+	// The tokens are the App's, also without a key (midsommar-clean-vhgj.186).
+	if app.CredentialID != 0 {
+		return true, s.revokeCredentialOAuthGrants(app.CredentialID)
+	}
+	return true, s.revokeAppOAuthGrants(id)
 }
 
 // GetAppsByUserID retrieves all apps for a specific user
@@ -870,11 +889,20 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // (projects.ErrManagedByProject) outside the projects service. The key of
 // an agent that is not active stays off (ErrAgentSuspended,
 // models.ErrAgentRevoked).
+//
+// It approves an agent that awaits approval: a caller that acts for a user
+// uses ActivateAppCredentialFor.
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.activateAppCredential(context.Background(), appID, false)
+	return s.ActivateAppCredentialFor(appID, approvesAnyAgent)
 }
 
-func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost bool) error {
+// ActivateAppCredentialFor is ActivateAppCredential for a user, who may
+// approve the agents mayApprove allows (else ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateAppCredentialFor(appID uint, mayApprove AgentApprover) error {
+	return s.activateAppCredential(context.Background(), appID, false, mayApprove)
+}
+
+func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost bool, mayApprove AgentApprover) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -883,11 +911,14 @@ func (s *Service) activateAppCredential(ctx context.Context, appID uint, project
 		return errMemberAppKey
 	}
 	pinErr := s.requireAppProject(app)
-	err = s.changeAppKey(appID, func(_ *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
+	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
 		if key == nil {
 			return nil, errNoAppCredential
 		}
 		if err := refuseInactiveAgentKey(app); err != nil {
+			return nil, err
+		}
+		if err := refuseUnapprovedAgentKey(tx, app, key, mayApprove); err != nil {
 			return nil, err
 		}
 		// Approving an unpinned ordinary App needs its pin first while

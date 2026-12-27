@@ -190,7 +190,7 @@ it("offers Approve only with canApprove and Reject only with canReject", async (
 
 it("approves an agent registered in the portal without a client", async () => {
   binding = null;
-  const { onApproved } = renderPanel({ awaitingPortalApproval: true });
+  const { onApproved } = renderPanel({ awaitingPortalApproval: true, projectAgent: true });
   const banner = await screen.findByTestId("token-client-pending");
   await waitFor(() => expect(banner).toHaveTextContent(/registered in the portal with a generated key and awaits/));
   expect(within(banner).queryByText("Templates:")).not.toBeInTheDocument();
@@ -199,6 +199,14 @@ it("approves an agent registered in the portal without a client", async () => {
   fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
   await waitFor(() => expect(onApproved).toHaveBeenCalled());
+});
+
+it("approves an agent whose pending SPIFFE ID was removed", async () => {
+  binding = null;
+  renderPanel({ awaitingPortalApproval: true });
+  const banner = await screen.findByTestId("token-client-pending");
+  await waitFor(() => expect(banner).toHaveTextContent(/The identity this agent awaited approval for is no longer pending/));
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
 it("does not name the identity of a portal agent when it cannot be read", async () => {
