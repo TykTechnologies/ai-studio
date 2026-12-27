@@ -163,6 +163,24 @@ describe("AgentSessions", () => {
     expect(screen.queryByTestId("end-user-pseudonym")).not.toBeInTheDocument();
   });
 
+  // The text of the "Agents · models" cell of the row whose model is gpt-4.1.
+  const agentsCell = async () => {
+    await screen.findByText("gpt-4.1");
+    return screen.getAllByRole("cell").find((c) => c.textContent.endsWith("gpt-4.1"));
+  };
+
+  it.each([
+    ["only names the client declared", { agent_names: ["payroll-bot"] }, "1 · payroll-bot(declared, not verified)gpt-4.1"],
+    ["only the acting agent", { agent_names: [], acting_agent: "bot-59-b" }, "bot-59-bgpt-4.1"],
+    ["both, the acting agent first", { agent_names: ["payroll-bot"], acting_agent: "bot-59-b" }, "bot-59-b1 · payroll-bot(declared, not verified)gpt-4.1"],
+    ["the same name declared", { agent_names: ["bot-59-b"], acting_agent: "bot-59-b" }, "bot-59-b1 · bot-59-b(declared, not verified)gpt-4.1"],
+    ["neither", { agent_names: [] }, "—gpt-4.1"],
+  ])("agents of a session: %s", async (_, over, want) => {
+    agentTracingService.listSessions.mockResolvedValue({ data: [session({ models: ["gpt-4.1"], ...over })], next_cursor: null });
+    renderPage();
+    expect((await agentsCell()).textContent).toBe(want);
+  });
+
   it("shows the acting agent when no agent is named, and never the App owner as the user", async () => {
     agentTracingService.listSessions.mockResolvedValue({
       data: [session({ agent_names: [], models: ["gpt-4.1"], acting_agent: "agent-42" })],

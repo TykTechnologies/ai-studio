@@ -6,6 +6,7 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
+import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
@@ -168,7 +169,10 @@ export const SummaryStrip = () => {
         </Typography>
         {agents.length ? (
           agents.map((a) => (
-            <Chip key={a.id} size="small" variant={a.declared ? "filled" : "outlined"} label={a.declared ? a.name : `${a.name} (inferred)`} />
+            <Stack key={a.id} direction="row" spacing={0.5} alignItems="center">
+              <Chip size="small" variant={a.declared ? "filled" : "outlined"} label={a.declared ? a.name : `${a.name} (inferred)`} />
+              {a.declared && <Unverified verification="declared" />}
+            </Stack>
           ))
         ) : (
           <Typography variant="body2">—</Typography>
