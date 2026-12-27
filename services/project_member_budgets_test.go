@@ -20,83 +20,78 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Raised member allocations must fit the budget of each team, counting all of
-// the change and everything else the team has allocated.
+// poolStandIn is a team budget service that checks several Apps together.
+type poolStandIn struct {
+	team_budget.Service
+	refuse error
+	tx     *gorm.DB
+	apps   map[uint]models.App
+	to     map[uint]*float64
+}
+
+func (p *poolStandIn) ValidateAllocations(tx *gorm.DB, apps []models.App, budgets map[uint]*float64) error {
+	p.tx, p.to, p.apps = tx, budgets, map[uint]models.App{}
+	for _, a := range apps {
+		p.apps[a.ID] = a
+	}
+	return p.refuse
+}
+
+// Member App budgets are written all together or not at all.
 func TestApplyMemberAppBudgets_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		svc := NewService(db)
+		pool := &poolStandIn{Service: svc.TeamBudget}
+		svc.TeamBudget = pool
 		seq := time.Now().UnixNano()
-		require.NoError(t, models.SaveTeamBudgetSettings(db, &models.TeamBudgetSettings{Enabled: true}))
-		team := func(name string, monthly *float64) uint {
-			g := &models.Group{Name: fmt.Sprintf("%s %d", name, seq)}
-			require.NoError(t, db.Create(g).Error)
-			require.NoError(t, db.Create(&models.TeamBudget{GroupID: g.ID, MonthlyBudget: monthly}).Error)
-			return g.ID
-		}
 		amount := func(v float64) *float64 { return &v }
-		red, blue, free := team("red", amount(100)), team("blue", amount(50)), team("free", nil)
 		owner := &models.User{Email: fmt.Sprintf("alloc-%d@example.test", seq), Name: "Ann"}
 		require.NoError(t, owner.Create(db))
-		p := &models.Project{Name: "Coding", BudgetCode: fmt.Sprintf("ALC-%d", seq), Status: models.ProjectStatusActive}
-		require.NoError(t, db.Create(p).Error)
-		app := func(teamID uint, monthly *float64, member bool) uint {
+		team := &models.Group{Name: fmt.Sprintf("team %d", seq)}
+		require.NoError(t, db.Create(team).Error)
+		app := func(monthly *float64, member bool) uint {
 			cred, err := models.NewCredential()
 			require.NoError(t, err)
 			require.NoError(t, db.Create(cred).Error)
-			a := &models.App{Name: "a", UserID: owner.ID, TeamID: &teamID, MonthlyBudget: monthly, ManagedByProject: member, CredentialID: cred.ID}
+			a := &models.App{Name: "a", UserID: owner.ID, TeamID: &team.ID, MonthlyBudget: monthly, ManagedByProject: member, CredentialID: cred.ID}
 			require.NoError(t, db.Create(a).Error)
 			return a.ID
 		}
-		app(red, amount(20), false) // an ordinary App of the same team
-		a, b := app(red, amount(30), true), app(red, nil, true)
-		c, d := app(blue, amount(50), true), app(free, amount(1), true)
-		start := map[uint]*float64{a: amount(30), b: nil, c: amount(50), d: amount(1)}
-
-		for name, tc := range map[string]struct {
-			to      map[uint]*float64
-			refused string // "" if it fits
-		}{
-			"all of one team counts":           {map[uint]*float64{a: amount(50), b: amount(31)}, "requested 51.00 more, 50.00 of the budget of team \"red"},
-			"it just fits":                     {map[uint]*float64{a: amount(50), b: amount(30)}, ""},
-			"a decrease makes room":            {map[uint]*float64{a: amount(0), b: amount(80)}, ""},
-			"another team's room doesn't help": {map[uint]*float64{a: amount(1), c: amount(50.5)}, "requested 0.50 more, 0.00 of the budget of team \"blue"},
-			"a team without a budget":          {map[uint]*float64{d: amount(9999)}, ""},
-			"no limit takes nothing":           {map[uint]*float64{a: nil, b: nil, c: nil, d: nil}, ""},
-		} {
-			t.Run(name, func(t *testing.T) {
-				apply := func(to map[uint]*float64) error {
-					budgets := map[uint]projects.MemberAppBudget{}
-					for id, v := range to {
-						budgets[id] = projects.MemberAppBudget{MonthlyBudget: v, Period: "weekly"}
-					}
-					var after func()
-					err := db.Transaction(func(tx *gorm.DB) (err error) {
-						after, err = svc.ApplyMemberAppBudgets(context.Background(), tx, budgets, 0)
-						return err
-					})
-					if err == nil {
-						after()
-					}
-					return err
-				}
-				require.NoError(t, db.Model(&models.App{}).Where("id IN ?", []uint{a, b, c, d}).UpdateColumn("monthly_budget", nil).Error)
-				require.NoError(t, apply(start))
-				err := apply(tc.to)
-				want := tc.to
-				if tc.refused == "" {
-					require.NoError(t, err)
-				} else {
-					require.ErrorIs(t, err, team_budget.ErrAllocationExceedsPool)
-					assert.ErrorContains(t, err, tc.refused)
-					want = start
-				}
-				for id, v := range want {
-					var got models.App
-					require.NoError(t, db.First(&got, id).Error)
-					assert.Equal(t, v, got.MonthlyBudget, "App %d", id)
-				}
-			})
+		c, d := app(amount(50), true), app(amount(1), true)
+		stored := func(id uint) *float64 {
+			t.Helper()
+			var got models.App
+			require.NoError(t, db.First(&got, id).Error)
+			return got.MonthlyBudget
 		}
+
+		// The team budget service decides, in the caller's transaction, from
+		// what the Apps have and get. What it refuses writes nothing.
+		both := map[uint]projects.MemberAppBudget{c: {MonthlyBudget: amount(60)}, d: {}}
+		pool.refuse = team_budget.ErrAllocationExceedsPool
+		_, err := svc.ApplyMemberAppBudgets(context.Background(), db, both, 0)
+		require.ErrorIs(t, err, team_budget.ErrAllocationExceedsPool)
+		assert.Same(t, db, pool.tx)
+		require.Len(t, pool.apps, 2)
+		assert.Equal(t, amount(50), pool.apps[c].MonthlyBudget)
+		assert.Equal(t, team.ID, *pool.apps[c].TeamID)
+		assert.Equal(t, map[uint]*float64{c: amount(60), d: nil}, pool.to)
+		assert.Equal(t, amount(50), stored(c))
+		assert.Equal(t, amount(1), stored(d))
+		pool.refuse = nil
+
+		// With team budgets on, a service that can't check them is refused.
+		svc.TeamBudget = switchedOn{pool.Service}
+		_, err = svc.ApplyMemberAppBudgets(context.Background(), db, both, 0)
+		require.ErrorContains(t, err, "cannot check the budgets of several Apps together")
+		assert.Equal(t, amount(50), stored(c))
+		// With them off, there is nothing to check (Community Edition).
+		svc.TeamBudget = switchedOff{pool.Service}
+		_, err = svc.ApplyMemberAppBudgets(context.Background(), db, both, 0)
+		require.NoError(t, err)
+		assert.Equal(t, amount(60), stored(c))
+		assert.Nil(t, stored(d))
+		svc.TeamBudget = pool
 
 		// The period and a new start date are written too; one App that is not a
 		// member App refuses all.
@@ -127,7 +122,7 @@ func TestApplyMemberAppBudgets_Postgres(t *testing.T) {
 		assert.True(t, now.Equal(*got.BudgetStartDate))
 
 		// A failure at the last App leaves the first as it was.
-		last := app(free, amount(3), true)
+		last := app(amount(3), true)
 		err = db.Transaction(func(tx *gorm.DB) error {
 			_, err := svc.ApplyMemberAppBudgets(context.Background(), tx, map[uint]projects.MemberAppBudget{
 				d: {MonthlyBudget: amount(7), Period: "daily"}, last: {Period: "fortnightly"},
@@ -138,11 +133,21 @@ func TestApplyMemberAppBudgets_Postgres(t *testing.T) {
 		require.NoError(t, db.First(&got, d).Error)
 		assert.Equal(t, amount(2), got.MonthlyBudget)
 
-		budgets[app(free, nil, false)] = projects.MemberAppBudget{}
+		budgets[app(nil, false)] = projects.MemberAppBudget{}
 		_, err = svc.ApplyMemberAppBudgets(context.Background(), db, budgets, 0)
 		assert.True(t, errors.Is(err, projects.ErrConflict), "%v", err)
 	})
 }
+
+// switchedOn and switchedOff are team budget services that can't check several
+// Apps together: only the embedded interface's methods are promoted.
+type (
+	switchedOn  struct{ team_budget.Service }
+	switchedOff struct{ team_budget.Service }
+)
+
+func (switchedOn) Enabled() bool  { return true }
+func (switchedOff) Enabled() bool { return false }
 
 // fullTeamBudget is a team budget with no room.
 type fullTeamBudget struct{ team_budget.Service }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"time"
 
@@ -34,10 +33,8 @@ func (s *Service) ApplyMemberAppBudgets(_ context.Context, tx *gorm.DB, budgets 
 	if len(apps) != len(ids) {
 		return nil, fmt.Errorf("%w: %d of %d Apps are not live member Apps", projects.ErrConflict, len(ids)-len(apps), len(ids))
 	}
-	if s.TeamBudget != nil {
-		if err := checkTeamAllocations(tx, apps, budgets); err != nil {
-			return nil, err
-		}
+	if err := s.validateMemberAllocations(tx, apps, budgets); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	for _, id := range ids {
@@ -67,59 +64,22 @@ func (s *Service) ApplyMemberAppBudgets(_ context.Context, tx *gorm.DB, budgets 
 	}, nil
 }
 
-// checkTeamAllocations refuses (team_budget.ErrAllocationExceedsPool) budgets
-// that raise the allocation of any of the apps, unless what all Apps of its
-// team are then allocated fits the team's budget. As for a single App, one
-// that is only lowered or kept always fits.
-func checkTeamAllocations(tx *gorm.DB, apps []models.App, budgets map[uint]projects.MemberAppBudget) error {
-	settings, err := models.GetTeamBudgetSettings(tx)
-	if err != nil || !settings.Enabled {
-		return err
+// validateMemberAllocations checks the new budgets of member Apps against
+// their teams' budgets. The rule is the team budget service's.
+func (s *Service) validateMemberAllocations(tx *gorm.DB, apps []models.App, budgets map[uint]projects.MemberAppBudget) error {
+	if s.TeamBudget == nil {
+		return nil
 	}
-	const epsilon = 1e-9                                     // float noise
-	raised, change := map[uint]float64{}, map[uint]float64{} // by team
-	for _, app := range apps {
-		if app.TeamID == nil {
-			continue
+	v, ok := s.TeamBudget.(team_budget.AllocationsValidator)
+	if !ok {
+		if s.TeamBudget.Enabled() {
+			return errors.New("team budgets are on, but the team budget service cannot check the budgets of several Apps together")
 		}
-		diff := allocationOf(budgets[app.ID].MonthlyBudget) - allocationOf(app.MonthlyBudget)
-		change[*app.TeamID] += diff
-		if diff > epsilon {
-			raised[*app.TeamID] += diff
-		}
+		return nil
 	}
-	for _, teamID := range slices.Sorted(maps.Keys(raised)) {
-		// Locked, so that two project changes cannot both take what is left.
-		tb, err := models.GetTeamBudget(lockRows(tx), teamID)
-		if err != nil {
-			return err
-		}
-		if !tb.IsManaged() {
-			continue
-		}
-		var allocated float64
-		if err := tx.Model(&models.App{}).Where("team_id = ? AND monthly_budget > 0", teamID).
-			Select("COALESCE(SUM(monthly_budget), 0)").Scan(&allocated).Error; err != nil {
-			return err
-		}
-		if allocated+change[teamID] <= *tb.MonthlyBudget+epsilon {
-			continue
-		}
-		var team models.Group
-		if err := tx.Select("id", "name").First(&team, teamID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		return fmt.Errorf("%w: requested %.2f more, %.2f of the budget of team %q is unallocated",
-			team_budget.ErrAllocationExceedsPool, raised[teamID], math.Max(0, *tb.MonthlyBudget-allocated), team.Name)
+	monthly := make(map[uint]*float64, len(budgets))
+	for id, b := range budgets {
+		monthly[id] = b.MonthlyBudget
 	}
-	return nil
-}
-
-// allocationOf is what an App budget takes of its team's: an App with no
-// limit takes nothing.
-func allocationOf(monthlyBudget *float64) float64 {
-	if monthlyBudget == nil {
-		return 0
-	}
-	return math.Max(0, *monthlyBudget)
+	return v.ValidateAllocations(tx, apps, monthly)
 }
