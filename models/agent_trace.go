@@ -40,7 +40,8 @@ type AgentTraceSession struct {
 	AppID  uint   `gorm:"not null;index:idx_agent_trace_sessions_app_started,priority:1;index:idx_agent_trace_sessions_app_user_started,priority:1;index:idx_agent_trace_sessions_app_external,priority:1;index:idx_agent_trace_sessions_app_cost,priority:1" json:"app_id"`
 	TeamID *uint  `gorm:"index:idx_agent_trace_sessions_team_started,priority:1" json:"team_id,omitempty"`
 	// UserID is the Studio user the credential belongs to (as on proxy_logs);
-	// EndUser is the end user the client declared (header or IdP subject).
+	// EndUser is the end user the client declared (a header,
+	// baggage or the request body); never verified.
 	UserID         uint   `gorm:"index:idx_agent_trace_sessions_app_user_started,priority:2" json:"user_id"`
 	EndUser        string `gorm:"size:255" json:"end_user,omitempty"`
 	// OnBehalfOf and ActingAgent are the session's first RFC 8693 subject

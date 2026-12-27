@@ -126,7 +126,7 @@ export const SessionHeader = ({ onNotify }) => {
         </Fact>
         {s.on_behalf_of && s.end_user && s.end_user !== s.on_behalf_of && (
           <Fact label="End user">
-            <SessionUser session={{ end_user: s.end_user }} masked={!viewer.can_read_content} />
+            <SessionUser session={{ ...s, on_behalf_of: "" }} masked={!viewer.can_read_content} />
           </Fact>
         )}
         {s.acting_agent && (
