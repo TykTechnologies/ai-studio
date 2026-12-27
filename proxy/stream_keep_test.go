@@ -103,8 +103,9 @@ func (k *keptStream) held() int {
 
 // What is kept of a stream has a bound however long the stream is, and still
 // reads as a stream: its start, its end and its usage.
+// Not parallel, like the others that only take the processor's time: tests of
+// the time limits run in parallel.
 func TestKeptStream_Bound(t *testing.T) {
-	t.Parallel()
 	const limit = 1 << 20
 	for _, l := range longWires(t, 200) {
 		if l.vendor == models.BEDROCK {
@@ -112,7 +113,6 @@ func TestKeptStream_Bound(t *testing.T) {
 		}
 		for _, read := range []int{7, 1024, 100_000} {
 			t.Run(fmt.Sprintf("%s/%d", l.name, read), func(t *testing.T) {
-				t.Parallel()
 				k := newKeptStream(limit, l.contentType, l.dialect, true)
 				events := 8 * limit / len(l.event)
 				all := l.start + strings.Repeat(l.event, events) + l.end
@@ -178,7 +178,6 @@ func TestKeptStream_OneLimitForAllThatIsHeld(t *testing.T) {
 // One event that never ends is not kept, and a stream closed inside it was cut
 // off.
 func TestKeptStream_EndlessEvent(t *testing.T) {
-	t.Parallel()
 	const limit = 1 << 20
 	k := newKeptStream(limit, "text/event-stream", "openai", true)
 	for range 100 {
@@ -195,11 +194,9 @@ func TestKeptStream_EndlessEvent(t *testing.T) {
 // Bytes that can't be split into the events of their Content-Type are not kept
 // without a bound either.
 func TestKeptStream_Unframeable(t *testing.T) {
-	t.Parallel()
 	const limit = 1 << 20
 	for name, start := range map[string]string{"no valid length": "aaaa", "an endless message": "\x00\xff\xff\xff"} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			k := newKeptStream(limit, "application/vnd.amazon.eventstream", "openai", false)
 			k.add([]byte(start))
 			for range 100 {
@@ -214,14 +211,12 @@ func TestKeptStream_Unframeable(t *testing.T) {
 // Events just under the limit are read, but not kept: the start and the end
 // would hold several of them.
 func TestKeptStream_LargeEvents(t *testing.T) {
-	t.Parallel()
 	const limit = 1 << 20
 	for _, l := range longWires(t, 0) {
 		if l.vendor == models.BEDROCK {
 			continue // its streams are not kept this way
 		}
 		t.Run(l.name, func(t *testing.T) {
-			t.Parallel()
 			big := strings.Replace(l.event, "word ", strings.Repeat("word ", limit/6), 1)
 			all := strings.Repeat(big, 6) + l.end
 			if l.name == "google" {
@@ -246,7 +241,6 @@ func TestKeptStream_LargeEvents(t *testing.T) {
 // One event over the limit is dropped whole, however it arrives, and the events
 // after it are read again.
 func TestKeptStream_OversizedEvent(t *testing.T) {
-	t.Parallel()
 	const limit = 64 << 10
 	for _, l := range longWires(t, 100) {
 		if l.vendor == models.BEDROCK {
@@ -256,7 +250,6 @@ func TestKeptStream_OversizedEvent(t *testing.T) {
 		for _, first := range []bool{false, true} { // or after the others
 			for _, read := range []int{1, 1000, 10_000} {
 				t.Run(fmt.Sprintf("%s/first=%v/%d", l.name, first, read), func(t *testing.T) {
-					t.Parallel()
 					all := l.start + l.event + big + l.event + l.end
 					if first {
 						all = big + l.event + l.end
@@ -344,8 +337,7 @@ func oversizedEnds(t *testing.T) map[string]longWire {
 }
 
 // The usage in an event that is dropped is still the charge, and the stream has
-// its end. Not parallel, like the others with events of megabytes: tests of the
-// time limits run in parallel, and would wait for the processor.
+// its end. Not parallel, as TestKeptStream_Bound.
 func TestLongStream_UsageInTheOversizedEvent(t *testing.T) {
 	for name, l := range oversizedEnds(t) {
 		for _, limit := range []int64{50 << 20, 1 << 20} {
