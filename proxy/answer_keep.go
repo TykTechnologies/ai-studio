@@ -258,11 +258,10 @@ func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *larg
 	}
 	if (counted || !usage && (large.cut || logCode != vendorCode)) && billedByTokens(vendorCode, r) {
 		cut := cutStream{reason: reason, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
-		if reason != cutTooLarge || logCode == vendorCode {
+		if counted { // refused or not, as a usage would be charged
+			cut.past, cut.text = true, large.size
+		} else if reason != cutTooLarge || logCode == vendorCode {
 			cut.past, cut.text = true, large.text.n
-			if counted {
-				cut.text = large.size
-			}
 		}
 		p.analyzeCutStream(llm, app, r, cut, logCode, []byte(large.logged()), nil, reqBody, nil)
 		return

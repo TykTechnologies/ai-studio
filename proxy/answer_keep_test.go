@@ -566,6 +566,23 @@ func TestLongAnswer_HuggingFace(t *testing.T) {
 	}
 }
 
+// It is counted too when it is refused, as other vendors' usage is charged.
+func TestLongAnswer_HuggingFaceRefused(t *testing.T) {
+	t.Parallel()
+	a := longAnswer{vendor: models.HUGGINGFACE, path: "/models/gpt-4o", body: `{"inputs":"hi"}`}
+	const size = 400_000
+	h := a.harness(t, 128<<10, "", []byte(`[{"generated_text":"`+strings.Repeat("word ", size/5)+`"}]`))
+	h.proxy.AddResponseHook(scopedBodyHook{applies: true})
+	resp, got := a.send(t, h, "/llm/rest/primary", "")
+	assertRefusedAsTooLarge(t, resp, got)
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens)
+	assert.InDelta(t, size/4, recs[0].ResponseTokens, 100)
+}
+
 // So is what had arrived of a stream whose client leaves, below the limit too.
 func TestServeUpstream_HuggingFaceStream(t *testing.T) {
 	t.Parallel()
