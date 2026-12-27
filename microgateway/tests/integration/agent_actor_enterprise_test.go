@@ -121,6 +121,45 @@ func TestAgentApps_ActorOfAnotherIssuer(t *testing.T) {
 	}
 }
 
+// Malformed identity claims in a delegated token are refused with
+// invalid_token.
+func TestAgentApps_MalformedIdentityClaims(t *testing.T) {
+	idp := newTestIDP(t)
+	created := timestamppb.New(time.Now().Add(-time.Hour))
+	edge := setupTokenAuthEdge(t, idp, func(s *pb.ConfigurationSnapshot) {
+		s.Apps = append(s.Apps, &pb.AppConfig{Id: 9, Name: "support-bot", IsActive: true, LlmIds: []uint32{2}, CreatedAt: created, UpdatedAt: created})
+		s.AgentApps = []*pb.AgentAppConfig{{AppId: 9, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+			{Kind: models.AppBindingTokenSubject, IssuerId: 4, TenantId: "tenant-1", Value: "support-bot"}}}}
+	})
+	require.NoError(t, edge.store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, IssuerKey: models.TokenIssuerLinkKey(tokenAuthIssuerURL, "", ""),
+		Subject: "alice@example.test", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}}}}))
+	send := func(t *testing.T, claims map[string]any) (int, string) {
+		claims["azp"] = "chat-ui"
+		status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-keys/v1/chat/completions", idp.token(t, claims),
+			`{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`)
+		return status, string(body)
+	}
+	status, body := send(t, map[string]any{"act": map[string]any{"sub": "support-bot"}})
+	require.Equal(t, http.StatusOK, status, body)
+	served := edge.backend.GetRequestCount()
+
+	for name, claims := range map[string]map[string]any{
+		"act.iss a number":        {"act": map[string]any{"sub": "support-bot", "iss": 7}},
+		"act.iss an object":       {"act": map[string]any{"sub": "support-bot", "iss": map[string]any{"a": 1}}},
+		"act.iss empty":           {"act": map[string]any{"sub": "support-bot", "iss": ""}},
+		"act.iss null":            {"act": map[string]any{"sub": "support-bot", "iss": nil}},
+		"nested act.iss a number": {"act": map[string]any{"sub": "support-bot", "act": map[string]any{"sub": "triage-bot", "iss": 7}}},
+		"sub an object":           {"sub": map[string]any{"a": 1}, "act": map[string]any{"sub": "support-bot"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, body := send(t, claims)
+			assert.Equal(t, http.StatusUnauthorized, status)
+			assert.Contains(t, body, "invalid_token")
+		})
+	}
+	assert.Equal(t, served, edge.backend.GetRequestCount(), "nothing reaches the vendor")
+}
+
 // activeCredentials is a control plane whose list holds one active key of
 // each App.
 type activeCredentials []uint
