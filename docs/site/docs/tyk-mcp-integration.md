@@ -869,7 +869,10 @@ if the proxy:
 - has the same field in two spellings. Remove one at Tyk.
 
 Check what the upstream of these servers gets. The notification comes once for
-each list of servers, not at every sync. A proxy that exchanges the token on
+each list of servers, not at every sync. If a sync finds the list empty or
+changed and the same list comes back later, the notification comes again. The
+other notifications about lists of MCP servers to check work the same way. A
+proxy that exchanges the token on
 every call does not need the header. It is on the list only if something is wrong
 with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
 
