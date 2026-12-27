@@ -89,6 +89,7 @@ Allocation applies only while the switch is on and the App's team is managed.
 
 - **Deleting an App** (soft delete) drops it out of the allocated sum, so its allocation returns to the pool at once. The spend it made this period stays in the team's spend, so deleting and recreating Apps cannot beat the ceiling.
 - **Deleting a user** orphans their Apps. An orphaned App in a managed team gets a budget of 0, which releases its allocation; its credential is already deactivated.
+- **Removing a project member, or archiving a project,** keeps the budget on the member Apps but leaves them out of the allocated sum, the allocation checks and the live rows of the report (`releasedApp` in the Enterprise `features/team_budget`, the one condition for it). Their keys are off, and their spend stays in the team's spend. Rejoining and unarchiving call `team_budget.CheckReturning` in the transaction that makes the Apps count again: 400 when they do not fit.
 
 ## Enforcement
 

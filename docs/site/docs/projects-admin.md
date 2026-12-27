@@ -92,7 +92,7 @@ The **Members** tab lists each member's status, allocation, spend this period, w
 - **Remove** ends the membership. The member App is deactivated and kept, with its history, for reports. Members can also leave themselves from the portal.
 - **Allocation** (administrators and Leads) sets the member's own allocation, or puts them back on the project default.
 
-A removed member needs a new invite to come back. Rejoining reactivates the same member App with the project's current assets.
+A removed member needs a new invite to come back. Rejoining reactivates the same member App with the project's current assets and the allocation of the new invite, or the project default if it has none.
 
 **Member Apps are managed by the project.** The App pages, the App API and the portal cannot change a member App's assets, project, owner, Workspace, budget, period or name, nor delete it: they get `409 managed_by_project`. An object hook that changes the name, owner, budget, period or assets gets the same `409`; a hook's changes to the project or Workspace are silently put back. Manage the member from the project instead. Binding a [token authentication](./token-authentication.md) client to a member App is allowed. Member Apps do not appear in the portal's Apps list.
 
@@ -197,6 +197,8 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 
 **Allocations come out of the team budget.** With team budgets on, the allocations of a person's member Apps in all projects count against their team's budget, together with the team's other Apps. So one project for each coding agent needs one allocation for each agent. A new default allocation is added up for all the members it applies to, team by team. If the increase, or that of a member's own allocation, is more than a team has left, the change is refused, and neither the project nor any member is changed. People who can read teams see the team's name and the amounts; others, such as most Leads, are told whom to ask. If there is no room when someone joins, their invite stays open; raise the team's budget or lower the allocation, and they can join. See [How Spend Is Attributed](./spend-attribution.md).
 
+Removing a member or archiving a project gives their allocations back to the team's budget; what they already spent still counts as the team's spend. While they are out, the team's budget table lists such an App only if it spent something this period, as **Decommissioned**, also when its project is only archived. Rejoining and unarchiving take the allocations up again, and are refused if the team has no room: the invite stays open, or the project stays archived. To make room, raise the team's budget, or lower the allocation: with a new invite or a lower default for someone who rejoins, and on the archived project (the default or a member's own) before you unarchive it.
+
 **Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
 Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.
@@ -289,7 +291,7 @@ The page also lists edge gateways that refuse personal keys, as above.
 
 On a project's **Settings** tab:
 
-- **Archive** switches the member Apps' keys off, so they are refused as invalid keys (`401`). Personal keys naming the project are refused with `403 project_archived`. Pinned ordinary Apps keep working. History and reports stay. **Unarchive** switches back on the member keys that archiving switched off.
+- **Archive** switches the member Apps' keys off, so they are refused as invalid keys (`401`). Personal keys naming the project are refused with `403 project_archived`. Pinned ordinary Apps keep working. History and reports stay. **Unarchive** switches back on the member keys that archiving switched off. With team budgets on, it is refused if the members' allocations no longer fit their teams' budgets (see [Budgets and allocations](#budgets-and-allocations)).
 - **Delete** (needs `projects` delete) works only for a project that has no spend and never had an App: once anyone has joined or an App has been pinned to it, even if those Apps are deleted, archive it instead.
 
 ## Access reviews
