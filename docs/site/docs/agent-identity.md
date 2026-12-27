@@ -137,7 +137,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 | `oauth_client` | A client of AI Studio's OAuth server | The client's owner, or an admin | Both |
 | `token_client` | A token issuer's client. Set it in the App's **OAuth client** section | `apps` write | Enterprise |
 | `token_subject` | A token issuer's subject (`sub`) | Admins | Enterprise |
-| `entra_agent` | A Microsoft Entra agent identity's object ID | Admins | Enterprise |
+| `entra_agent` | A Microsoft Entra agent identity's object ID. The API application needs [four optional claims](./token-authentication.md#microsoft-entra-id) first | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
 
 An agent's own key works without a `key` binding: a request made with it is always that agent's. The agent is the verified actor, and no user is named.
@@ -246,11 +246,11 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`, and `invalid_token` when the client of a token for a user is bound as an Entra agent and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
-| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. |
+| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. Or it is a token for a user whose client is bound as an Entra agent, and it lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity. |
 | 401 | `insufficient_user_authentication` | The user must sign in with a stronger method. `WWW-Authenticate` lists the accepted `acr_values` (RFC 9470). |
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
