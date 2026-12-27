@@ -6,7 +6,7 @@ group: AI Portal
 
 On the portal **Agents** page, a user can now register an agent of their own (TAS-84). In the Enterprise Edition they can also register one in a project they lead, unless their membership of it is suspended or removed. An agent has one identity:
 
-- **A generated key.** The key is shown once, when the agent is registered. After that the portal shows no agent's key, whoever created the agent: not on the agent's page and not in the Apps lists. The key stays off until the agent is approved.
+- **A generated key.** The key is shown once, when the agent is registered. That dialog closes only with **Done**. After that the portal shows no agent's key, whoever created the agent: not on the agent's page and not in the Apps lists. The key stays off until the agent is approved.
 - **An identity provider client.** This is an enabled token issuer's tenant and client ID. It waits for an administrator in the token approvals, as a pending agent member when the agent is in a project. A client already bound to an App is refused. Identity provider clients need the Enterprise Edition.
 - **A SPIFFE ID** (Enterprise Edition). Only an administrator can approve it. A SPIFFE ID already bound to an App is refused.
 
