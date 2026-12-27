@@ -764,7 +764,7 @@ authorization server publishes.
 |---|---|
 | Authorization servers | The issuer URLs, comma separated. At least one. |
 | Scopes | Optional. When set, the gateway checks the token's scopes. |
-| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL. Set it when your authorization server puts another audience in its tokens. |
+| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL, or the one the connection's API template sets. Set it when your authorization server puts another audience in its tokens. |
 | Access policy ID | The Tyk policy a validated token gets. Administrators only. Left empty, AI Studio creates one that grants only this proxy, and deletes it with the proxy. |
 
 AI Studio reads each authorization server's metadata (RFC 8414, else OpenID
