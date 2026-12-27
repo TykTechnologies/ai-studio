@@ -143,7 +143,9 @@ describe("AgentSessions", () => {
     });
     renderPage();
     expect(await screen.findByTestId("end-user-pseudonym")).toHaveTextContent("0123456789abcdef0123456789abcdef (pseudonym)");
-    expect(screen.getByText("(declared, not verified)")).toBeInTheDocument();
+    // The mark of the user: the client's agent names have their own.
+    const cells = screen.getAllByRole("cell").map((c) => c.textContent);
+    expect(cells).toContain("0123456789abcdef0123456789abcdef (pseudonym) (declared, not verified)");
   });
 
   it("shows the end user unlabelled to a viewer with trace-content:read", async () => {
