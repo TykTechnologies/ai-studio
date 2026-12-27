@@ -44,6 +44,8 @@ func (f *fakeTokenUserResolver) asked() []services.TokenUserRequest {
 //	forged                    a bad signature
 //	other:<subject>           verified, but against another issuer
 //	cc:<client>               a client-credentials token (no subject)
+//	entra:<subject>:<client>  valid, without the claims that identify an agent
+//	                          (UnprovenAgent)
 type fakeUserTokens struct {
 	mu     sync.Mutex
 	tokens []string
@@ -58,15 +60,24 @@ func (f *fakeUserTokens) ValidateUserToken(_ context.Context, token string, issu
 		return &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: subject, Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: client}}
 	}
 	switch {
+	case len(parts) == 3 && parts[0] == "entra":
+		res, err := f.valid(issuerID, verified(parts[1], parts[2]))
+		res.UnprovenAgent = &tokenauth.UnprovenAgent{ClientID: parts[2], Detail: "the token lacks xms_act_fct"}
+		return res, err
 	case len(parts) == 3 && parts[0] == "valid":
-		return &tokenauth.Result{IssuerID: issuerID, ClientID: parts[2], Identity: verified(parts[1], parts[2]),
-			Claims: map[string]any{"email": parts[1] + "@example.test", "name": strings.ToUpper(parts[1]), "groups": []any{"eng"}}}, nil
+		return f.valid(issuerID, verified(parts[1], parts[2]))
 	case len(parts) == 2 && parts[0] == "other":
 		return &tokenauth.Result{IssuerID: issuerID + 1, ClientID: "cli", Identity: verified(parts[1], "cli")}, nil
 	case len(parts) == 2 && parts[0] == "cc":
 		return &tokenauth.Result{IssuerID: issuerID, ClientID: parts[1], Identity: &authidentity.IdentityContext{Client: &authidentity.Client{ID: parts[1]}}}, nil
 	}
 	return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonBadSignature}
+}
+
+func (*fakeUserTokens) valid(issuerID uint, id *authidentity.IdentityContext) (*tokenauth.Result, error) {
+	subject := id.Subject.ID
+	return &tokenauth.Result{IssuerID: issuerID, ClientID: id.Client.ID, Identity: id,
+		Claims: map[string]any{"email": subject + "@example.test", "name": strings.ToUpper(subject), "groups": []any{"eng"}}}, nil
 }
 
 func (f *fakeUserTokens) seen() []string {
@@ -189,6 +200,59 @@ func TestEdgeTokenUserProvisioningRefusals(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	assert.Len(t, tokens.seen(), 6, "without a validator nothing is validated")
 	assert.Len(t, r.asked(), 1, "nor resolved")
+}
+
+// A token without the claims that identify an agent is refused when its client
+// is bound as an Entra agent, and resolved for any other client.
+func TestEdgeTokenUserProvisioning_UnprovenAgent(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	issuer := jitIssuer(t, db)
+	for client, tc := range map[string]struct {
+		app, kind, status string
+		issuer            uint
+		namespace         string
+		deleted           bool
+	}{
+		"agent-app":     {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"local-app":     {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, namespace: models.DefaultNamespace},
+		"token-app":     {app: models.AppKindAgent, kind: models.AppBindingTokenClient, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"elsewhere-app": {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID + 1},
+		// This edge does not get these (namespaceAgentApps).
+		"ordinary-app": {kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID},
+		"pending-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingPending, issuer: issuer.ID},
+		"foreign-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, namespace: "eu"},
+		"deleted-app":  {app: models.AppKindAgent, kind: models.AppBindingEntraAgent, status: models.TokenBindingApproved, issuer: issuer.ID, deleted: true},
+	} {
+		app := &models.App{Name: client, IsActive: true, Kind: tc.app, Namespace: tc.namespace}
+		require.NoError(t, db.Create(app).Error)
+		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: tc.kind, IssuerID: tc.issuer, TenantID: "bound-tenant", ClientID: client, ApprovalStatus: tc.status}).Error)
+		if tc.deleted { // the binding is left
+			require.NoError(t, db.Delete(app).Error)
+		}
+	}
+	r, tokens := &fakeTokenUserResolver{}, &fakeUserTokens{}
+	server.SetTokenUserResolver(r, tokens)
+	ask := func(token string) {
+		payload, err := json.Marshal(tokenauth.UserProvisionRequest{IssuerID: issuer.ID, Token: token})
+		require.NoError(t, err)
+		server.handleTokenUserProvisionFrame("edge-1", "", payload)
+	}
+	ask("entra:00u-bob:agent-app")
+	ask("entra:00u-bob:local-app")
+	// A request holds its slot until it is done.
+	require.Eventually(t, func() bool { return len(server.tokenUserProvision.Load().slots) == 0 }, 5*time.Second, 10*time.Millisecond)
+	assert.Len(t, tokens.seen(), 2)
+	assert.Empty(t, r.asked())
+
+	for i, token := range []string{"entra:00u-carol:cli-x", "entra:00u-dave:token-app", "valid:00u-erin:agent-app", "entra:00u-fay:elsewhere-app",
+		"entra:00u-gil:ordinary-app", "entra:00u-hal:pending-app", "entra:00u-ida:foreign-app", "entra:00u-jon:deleted-app"} {
+		ask(token)
+		require.Eventually(t, func() bool { return len(r.asked()) == i+1 }, 5*time.Second, 10*time.Millisecond, token)
+	}
+	for _, asked := range r.asked() {
+		assert.NotEqual(t, "00u-bob", asked.Subject)
+	}
 }
 
 // An issuer with just-in-time provisioning on tells edges so; one without
