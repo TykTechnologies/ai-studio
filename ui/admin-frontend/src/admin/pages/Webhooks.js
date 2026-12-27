@@ -35,6 +35,7 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import ListAltIcon from "@mui/icons-material/ListAlt";
 import apiClient from "../utils/apiClient";
 import useUserEntitlements from "../hooks/useUserEntitlements";
+import OneTimeSecretDialog from "../../components/common/OneTimeSecretDialog";
 import {
   TitleBox,
   StyledPaper,
@@ -384,7 +385,7 @@ const TargetForm = ({ open, target, presets, topics, onClose, onSaved, initialTo
 };
 
 const SecretDialog = ({ secret, onClose }) => (
-  <Dialog open={Boolean(secret)} onClose={onClose}>
+  <OneTimeSecretDialog secretShown open={Boolean(secret)} onClose={onClose}>
     <DialogTitle>Signing secret</DialogTitle>
     <DialogContent>
       <Typography sx={{ mb: 2 }}>
@@ -400,7 +401,7 @@ const SecretDialog = ({ secret, onClose }) => (
         I have saved it
       </Button>
     </DialogActions>
-  </Dialog>
+  </OneTimeSecretDialog>
 );
 
 // ReasonDialog covers approve (note), reject and revoke (reason).

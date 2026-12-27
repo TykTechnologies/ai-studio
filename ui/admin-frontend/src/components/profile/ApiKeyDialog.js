@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
@@ -15,6 +14,7 @@ import {
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import { rollMyApiKey, revokeMyApiKey } from "../../admin/services/meService";
+import OneTimeSecretDialog from "../common/OneTimeSecretDialog";
 
 const formatLastUsed = (value) => {
   if (!value) return "never used";
@@ -100,7 +100,14 @@ const ApiKeyDialog = ({ open, onClose, attributes = {}, onChanged }) => {
   };
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="my-api-key-title">
+    <OneTimeSecretDialog
+      secretShown={Boolean(newKey)}
+      open={open}
+      onClose={busy ? undefined : onClose}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby="my-api-key-title"
+    >
       <DialogTitle id="my-api-key-title">My API key</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <DialogContentText>
@@ -190,7 +197,7 @@ const ApiKeyDialog = ({ open, onClose, attributes = {}, onChanged }) => {
           Close
         </Button>
       </DialogActions>
-    </Dialog>
+    </OneTimeSecretDialog>
   );
 };
 
