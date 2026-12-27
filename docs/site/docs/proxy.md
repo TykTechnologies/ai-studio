@@ -447,6 +447,32 @@ The stream limits do not apply on `/llm/rest/`, which is for calls that are not 
 
 A load balancer or proxy in front of the gateway may have a shorter limit of its own.
 
+### Large answers
+
+From 2.4 the gateway limits how much of one answer it keeps in memory: 50 MiB, counted after decompression. On the Microgateway you can change this with `GATEWAY_MAX_RESPONSE_SIZE`, in bytes. AI Studio's embedded gateway has the same limit, and it is fixed.
+
+A client can still receive more than that. What happens above the limit depends on the answer:
+
+| Answer over the limit | What the client gets |
+|---|---|
+| Not streamed, on `/llm/`, or from Bedrock on any route, and no response plugin or response filter applies to the LLM | The whole answer |
+| Not streamed, on `/llm/`, or from Bedrock on any route, and a response plugin or response filter applies to the LLM | `400` with the code `response_too_large` and the name of the setting |
+| Not streamed, on `/ai/` or `/v1`, from a vendor other than Bedrock | The same `400` if the text, or a single event from the vendor, is over the limit. The text includes tool call arguments |
+| Streamed | The whole answer, except in the cases below |
+
+A stream on `/llm/rest/` is treated like an answer that is not streamed, unless the LLM has response filters: then it is handled as on `/llm/stream/`.
+
+On the other routes the gateway ends a stream only when what it must hold is over the limit: the text, or a single large event. It holds these for LLMs with response filters, for Bedrock, and on `/ai/`, `/v1` and `/anthropic/`. A client on `/llm/` then sees the connection break. `/ai/`, `/v1` and `/anthropic/` send an error.
+
+An answer that is refused or ended this way is logged with status 400 and is charged (see [Large answers and early disconnects](./budgeting.md#large-answers-and-early-disconnects)). It does not fail over, because the next vendor would charge for the same answer again.
+
+**When to change the limit:**
+
+*   **Raise it** if clients get `response_too_large`. Large embedding batches and file downloads are the most likely cause. If a response plugin has to read answers over 64 MiB, raise [`PLUGIN_GRPC_MAX_MSG_BYTES`](./plugins-deployment.md#plugin-message-size) too.
+*   **Lower it** if the gateway handles many large answers at the same time and memory is short. Reading, decoding and checking an answer takes memory too, so one call can use several times the limit. In our tests with the default, a single large answer added 130 to 810 MiB to a Microgateway's memory.
+
+A JSON answer that is not streamed goes to the client once it has arrived whole. A larger one starts going out when it reaches the limit, unless it is refused (see the table).
+
 ### Upstream credentials and errors
 
 *   **Google AI key.** From 2.4 the gateway sends a Google AI LLM's key in the `x-goog-api-key` header only, never in the URL. A `key=` query parameter in the client's request (an App key, which the Google AI routes accept there) is removed before the request goes to Google.

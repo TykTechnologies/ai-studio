@@ -564,7 +564,7 @@ response := tyk.llm(llm_id, settings_object, prompt)
 // Returns: LLM response as string
 ```
 
-If the call fails (the LLM is unreachable, the ID is wrong, or the call times out), `tyk.llm` raises by default, which stops the script. A request filter whose script stops blocks the request, but a response filter lets the response through. A guardrail that must block when its checker is unavailable should set `return_errors: true` in the settings. A failed call then returns an error value instead, and the script decides what happens:
+If the call fails (the LLM is unreachable, the ID is wrong, or the call times out), `tyk.llm` raises by default, which stops the script. A request filter whose script stops blocks the request, but a response filter lets the response through, unless a filter after it blocks. A guardrail that must block when its checker is unavailable should set `return_errors: true` in the settings. A failed call then returns an error value instead, and the script decides what happens:
 
 ```tengo
 result := tyk.llm(1, {model_name: "gpt-4o-mini", max_tokens: 5, return_errors: true}, prompt)
@@ -1224,7 +1224,7 @@ if !input.is_chunk || len(response_text) >= 200 {
 1. **Buffer Management** (Streaming): Script controls evaluation timing based on `len(current_buffer)`
 2. **Performance**: Keep filter logic lightweight (executes per-chunk in streaming)
 3. **Clear Messages**: Provide helpful block messages for users
-4. **Fail Open**: Filters fail open on script errors (response allowed through)
+4. **Fail Open**: A response script that fails does not block the response. The filters after it still run, and each of them can block. Before 2.4 they were skipped, guardrails included
 5. **LLM-Only**: Response filters only work on LLM responses, not tool responses
 6. **Block-Only**: Cannot modify responses, only block them
 
