@@ -2478,8 +2478,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer resp.Body.Close()
+	decodeStream(resp) // first: the rewrite needs a plain body
 	chain.rewriteResponse(resp)
-	decodeStream(resp)
 
 	// An upstream may ignore stream:true and answer with one JSON object
 	// (TAS-94 D3). The Content-Type decides, not the request: such an answer
@@ -2643,9 +2643,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 			chunk := buffer[:n]
 			lastRead = append(lastRead[:0], chunk...)
-			if hasResponseFilters {
-				kept.beside = heldToScreen(textBuffer, hold, framer)
-			}
 			kept.add(chunk)
 			if kept.past {
 				cut.past, cut.text, sc.truncated = true, kept.text, true

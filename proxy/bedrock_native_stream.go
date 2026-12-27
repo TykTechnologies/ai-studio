@@ -237,7 +237,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	buf := make([]byte, 32<<10)
-	// The events as the vendor sent them, as data: lines, for OnStreamComplete
+	// The events as the vendor sent them, as data: lines, for OnStreamComplete.
+	// Up to the limit, whatever the text takes: see keptStream.
 	var full bytes.Buffer
 	limit := p.config.maxResponseBytes()
 	args := 0 // the size of the tool call arguments a bridge collects
@@ -298,7 +299,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			for _, ev := range events {
 				if hooks && !sc.truncated {
 					line := converseEventLine(ev)
-					if full.Len()+len(line)+heldToScreen(textBuffer, hold, framer) > limit {
+					if full.Len()+len(line) > limit {
 						full, sc.truncated = bytes.Buffer{}, true
 					} else {
 						full.Write(line)

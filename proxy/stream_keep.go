@@ -43,6 +43,12 @@ const (
 // model and the prompt tokens (Anthropic's message_start), the end the usage
 // and the end marker, so such a stream is still charged and its end is known.
 // The client gets every byte either way.
+//
+// What the gateway holds to screen the stream (heldToScreen) has a limit of its
+// own, on purpose. With one limit for both, an answer below it lost its body for
+// the response plugins and its context ledger row, from about 60% of the limit
+// when its events were large. So one stream takes up to about 2.5 times the
+// limit: the copy, the text, and what growing buffers leave unused.
 type keptStream struct {
 	limit   int
 	dialect streamDialect
@@ -50,10 +56,6 @@ type keptStream struct {
 	// collected: the stream is a bridge's, whose driver keeps all text and
 	// tool call arguments.
 	collected bool
-
-	// beside is the size of what the gateway holds of the stream elsewhere,
-	// for the response filters. It counts toward the limit.
-	beside int
 
 	past bool
 	all  []byte // the whole stream, until it is past the limit
@@ -86,7 +88,7 @@ func (k *keptStream) add(b []byte) {
 		k.frame(b)
 		return
 	}
-	if len(k.all)+k.beside+len(b) <= k.limit {
+	if len(k.all)+len(b) <= k.limit {
 		k.all = append(k.all, b...)
 		if len(k.all) > k.limit/2 {
 			k.catchUp(2 * len(b)) // done when the limit is reached
@@ -138,6 +140,9 @@ func (k *keptStream) frame(b []byte) {
 
 // keep adds a whole event to the start or the end.
 func (k *keptStream) keep(raw []byte) {
+	if string(k.start) == "[" && k.before == nil && len(k.end) == 0 {
+		raw = bytes.TrimLeft(raw, ", \t\r\n") // the first element that is kept
+	}
 	if k.start == nil || !k.startFull && len(k.start)+len(raw) <= min(maxKeptStart, k.limit/8) {
 		k.start = append(k.start, raw...)
 		return
@@ -325,6 +330,9 @@ func (k *keptStream) tooLargeToCollect() bool {
 func (d streamDialect) argsSize(ev streamEvent) (n int) {
 	ops, _ := d.callOps(ev)
 	for _, op := range ops {
+		if d == "openai_responses" && (op.key.reading > 0 || op.whole) {
+			continue // the same call again: another reading of it, or the item that closes it
+		}
 		n += len(op.id) + len(op.name) + len(op.args)
 	}
 	return n

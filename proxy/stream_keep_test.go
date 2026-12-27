@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"hash"
 	"io"
@@ -158,21 +159,82 @@ func TestPlainJSONAnswer_LargestLimit(t *testing.T) {
 	assert.Equal(t, `{"a":1}`, string(body))
 }
 
-// What the gateway holds of the stream for the filters counts too.
-func TestKeptStream_OneLimitForAllThatIsHeld(t *testing.T) {
+// What the gateway holds of a stream to screen it has one limit, added up.
+func TestHeldToScreen(t *testing.T) {
 	t.Parallel()
-	k := newKeptStream(100, "text/event-stream", "openai", false)
-	k.beside = 50
-	k.add(bytes.Repeat([]byte("a"), 50))
-	assert.False(t, k.past)
-	k.add([]byte("a"))
-	assert.True(t, k.past)
-
 	text, hold, framer := newStreamText("openai"), newToolCallHold("openai"), newEventFramer("text/event-stream")
 	text.WriteString("1")
 	text.held, hold.queue, framer.buf = make([]byte, 20), make([]byte, 300), make([]byte, 4000)
-	assert.Equal(t, 4321, heldToScreen(text, hold, framer))
-	assert.Equal(t, 4021, heldToScreen(text, nil, framer))
+	assert.Equal(t, 1+20+300+4000, heldToScreen(text, hold, framer))
+	assert.Equal(t, 1+20+4000, heldToScreen(text, nil, framer))
+}
+
+// An answer below the limit keeps what it always had, whatever the filters hold
+// of it: its body for the response plugins, and its context ledger row (Bedrock's
+// own API has none). It takes up to about 2.5 times the limit. Not parallel: it
+// measures the heap, and the ledger is the process's.
+func TestLongStream_BelowTheLimitLosesNothing(t *testing.T) {
+	const limit = 1 << 20
+	for _, name := range []string{"openai", "anthropic", "bedrock"} {
+		for _, filtered := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/filtered=%v", name, filtered), func(t *testing.T) {
+				l := longWireOf(t, name, 0)
+				text := strings.Repeat("word ", 80)
+				l.event = strings.Replace(l.event, "word ", text, 1)
+				size := limit * 95 / 100
+				if l.vendor == models.BEDROCK {
+					l.event = string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": text}}))
+				}
+				var filters []*models.Filter
+				if filtered {
+					filters = append(filters, forbiddenResponseGuardrail())
+				}
+				want, got := l.sum(size), newHashed()
+				var during atomic.Uint64
+				h := l.harness(t, l.serve(size, func() {
+					sent := want.n.Load() - int64(len(l.end))
+					for wait := time.Now().Add(2 * time.Minute); got.n.Load() < sent && time.Now().Before(wait); {
+						time.Sleep(time.Millisecond)
+					}
+					assert.Equal(t, sent, got.n.Load())
+					during.Store(heapInUse())
+				}), filters...)
+				h.proxy.config.MaxResponseBytes = limit
+				hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)}
+				h.proxy.AddResponseHook(hook)
+				rows := ledgerRows(t, h)
+				before := settledHeap()
+				_, err := l.streamTo(t, h, got, claudeCodeHeaders...) // the ledger is for coding agents
+				require.NoError(t, err)
+				assert.Equal(t, want.Sum(nil), got.Sum(nil))
+				assert.Less(t, int64(during.Load())-int64(before), int64(3*limit))
+
+				done := oneCompletion(t, hook)
+				assert.NotContains(t, done.Context.Metadata, "response_truncated")
+				assert.Equal(t, size/len(l.event)+1, strings.Count(string(done.AccumulatedResponse), text))
+				if l.vendor == models.BEDROCK {
+					assert.Empty(t, rows())
+				} else {
+					assert.Len(t, rows(), 1)
+				}
+			})
+		}
+	}
+}
+
+// A Responses event gives each reading of a call, and the item that closes a
+// call repeats it.
+func TestArgsSize_CountsAResponsesCallOnce(t *testing.T) {
+	t.Parallel()
+	args, n := strings.Repeat("a", 100), 0
+	for _, data := range []string{
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc","call_id":"c1","name":"send","arguments":""}}`,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc","output_index":0,"delta":"` + args + `"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc","call_id":"c1","name":"send","arguments":"` + args + `"}}`,
+	} {
+		n += streamDialect("openai_responses").argsSize(streamEvent{data: []byte(data)})
+	}
+	assert.Equal(t, len("c1")+len("send")+len(args), n)
 }
 
 // One event that never ends is not kept, and a stream closed inside it was cut
@@ -230,6 +292,9 @@ func TestKeptStream_LargeEvents(t *testing.T) {
 			assert.False(t, k.oversized)
 			assert.Equal(t, 6*(limit/6)*len("word "), k.text)
 			assert.Less(t, len(k.bytes()), limit/4)
+			if l.name == "google" {
+				assert.True(t, json.Valid(k.bytes()), "%.200s", k.bytes())
+			}
 			cut := cutStream{upstreamStatus: http.StatusOK, contentType: l.contentType, dialect: l.dialect, past: true, text: k.text}
 			assert.True(t, k.ended(cut))
 			got, _ := cut.estimate(nil, nil, "", false, true)
@@ -268,7 +333,12 @@ func TestKeptStream_OversizedEvent(t *testing.T) {
 					got := string(k.bytes())
 					assert.False(t, strings.Contains(got, "BIG"))
 					assert.Equal(t, !first, strings.HasPrefix(got, l.start+l.event))
-					assert.True(t, strings.HasSuffix(got, l.event+l.end))
+					if l.name == "google" {
+						assert.True(t, json.Valid(k.bytes()), "%.200s", got)
+						assert.True(t, strings.HasSuffix(got, strings.TrimLeft(l.event, ",\r\n")+l.end))
+					} else {
+						assert.True(t, strings.HasSuffix(got, l.event+l.end))
+					}
 				})
 			}
 		}
@@ -495,7 +565,7 @@ func (l longWire) stream(t *testing.T, h *failoverHarness) (*http.Response, *has
 	return resp, got, err
 }
 
-func (l longWire) streamTo(t *testing.T, h *failoverHarness, got *hashed) (*http.Response, error) {
+func (l longWire) streamTo(t *testing.T, h *failoverHarness, got *hashed, headers ...string) (*http.Response, error) {
 	t.Helper()
 	path, body := l.route()
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, strings.NewReader(body))
@@ -504,6 +574,9 @@ func (l longWire) streamTo(t *testing.T, h *failoverHarness, got *hashed) (*http
 	req.Header.Set("Authorization", "Bearer "+h.apiKey)
 	if l.vendor == models.BEDROCK {
 		req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
 	}
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -786,6 +859,33 @@ func TestLongStream_CompletionAfterAnOversizedBedrockEvent(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, done.StatusCode)
 	assert.Empty(t, done.AccumulatedResponse)
 	assert.Equal(t, "true", done.Context.Metadata["response_truncated"])
+}
+
+// A Responses stream, whose ids the gateway rewrites, may come compressed too.
+func TestLongStream_CompressedResponses(t *testing.T) {
+	for encoding, encoder := range map[string]func(io.Writer) io.WriteCloser{
+		"gzip": func(w io.Writer) io.WriteCloser { return gzip.NewWriter(w) },
+		"br":   func(w io.Writer) io.WriteCloser { return brotli.NewWriter(w) },
+	} {
+		t.Run(encoding, func(t *testing.T) {
+			l := oversizedEnds(t)["responses"]
+			h := l.harness(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", l.contentType)
+				w.Header().Set("Content-Encoding", encoding)
+				zw := encoder(w)
+				_, _ = io.WriteString(zw, l.start+l.event+l.end)
+				_ = zw.Close()
+			})
+			resp, body := h.post(l.route())
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "%.200s", body)
+			assert.Empty(t, resp.Header.Get("Content-Encoding"))
+			assert.Contains(t, string(body), "response.completed")
+			assert.NotContains(t, string(body), `"resp_1"`, "the vendor's id")
+			recs, _ := h.usage()
+			require.Len(t, recs, 1)
+			assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+		})
+	}
 }
 
 // A JSON answer to a streaming request that is over the limit once decoded is
