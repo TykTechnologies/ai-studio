@@ -323,6 +323,7 @@ describe("Issuers", () => {
     fireEvent.click(await screen.findByRole("option", { name: /Microsoft Entra ID/ }));
     const note = await within(dialog).findByText(/Required for Entra agents/);
     for (const claim of ["idtyp", "xms_act_fct", "xms_sub_fct", "xms_par_app_azp"]) expect(note).toHaveTextContent(claim);
+    expect(note).toHaveTextContent("When an agent has an Entra agent ID binding, the gateway refuses its tokens for a user when they lack the claims that identify the agent.");
   });
 
   it("asks before Escape or Cancel drops a dialog's edits; closes a clean one at once", async () => {

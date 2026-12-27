@@ -278,8 +278,8 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
           {draft.adapter === "entra" && (
             <Alert severity="info">
               Required for Entra agents: in Microsoft Entra ID, add idtyp, xms_act_fct, xms_sub_fct and xms_par_app_azp to the
-              optional access token claims of the API&apos;s app registration. When an agent&apos;s token for a user lacks the claims
-              that identify the agent, the gateway refuses the token.
+              optional access token claims of the API&apos;s app registration. When an agent has an Entra agent ID binding, the
+              gateway refuses its tokens for a user when they lack the claims that identify the agent.
             </Alert>
           )}
 
