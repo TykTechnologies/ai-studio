@@ -147,6 +147,9 @@ func (l *accessTokenLookup) check(c *checkedAccessTokens, tokenHash string, expi
 	// agent reactivated), and then a lookup brings it back.
 	log.Info().Bool("not_found", resp.NotFound).Str("reason", resp.ErrorMessage).
 		Msg("OAuth access token check: the control plane no longer accepts a token this edge held; deleting it")
+	if resp.NotFound {
+		l.rememberMissing(tokenHash)
+	}
 	l.deleteRefused(tokenHash)
 	return false
 }

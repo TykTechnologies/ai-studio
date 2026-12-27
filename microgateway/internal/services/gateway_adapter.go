@@ -409,6 +409,9 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	}
 	// Once per event stream: a revocation before it opened may be missed.
 	if found && a.accessTokens != nil && !a.accessTokens.confirm(tokenHash, dbToken.ExpiresAt) {
+		if a.accessTokens.knownMissing(tokenHash) {
+			return nil, errAccessTokenKnownBad
+		}
 		// Its App or user may be why: not a verdict on the token.
 		return nil, errAccessTokenInvalid
 	}

@@ -72,7 +72,7 @@ func TestAccessTokenCheck_Answers(t *testing.T) {
 	}{
 		{"not found", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
-		}, false, 2}, // the check, then a lookup, whose answer is kept
+		}, false, 1}, // the answer is kept
 		{"refused", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{ErrorMessage: "the access token's user is not active", TokenRefused: true}, nil
 		}, false, 2},
@@ -156,9 +156,15 @@ func TestAccessTokenRefusals_OnlyNoSuchTokenIsKnownBad(t *testing.T) {
 			// it up if the check deleted it.
 			token := mintedToken(4211)
 			a, _ = newHeldTokens(t, answer, token)
-			_, _ = a.GetValidAccessTokenByToken(token)
-			_, err = a.GetValidAccessTokenByToken(token)
-			assert.Equal(t, tc.knownBad, errors.Is(err, coresvc.ErrCredentialKnownBad), "held")
+			for range 2 {
+				_, err = a.GetValidAccessTokenByToken(token)
+				if !tc.answer.NotFound && !tc.answer.TokenRefused {
+					require.NoError(t, err, "says nothing about the token: still served")
+					continue
+				}
+				require.ErrorIs(t, err, errAccessTokenInvalid)
+				assert.Equal(t, tc.knownBad, errors.Is(err, coresvc.ErrCredentialKnownBad), "held")
+			}
 		})
 	}
 }

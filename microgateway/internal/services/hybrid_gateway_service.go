@@ -225,9 +225,15 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: %w", ie), true
 	}
-	if !row.Active || row.Deleted {
+	if row.Deleted {
 		c.counted(ValidationLocal)
-		return nil, fmt.Errorf("invalid token: the credential is not active: %w", coresvc.ErrCredentialKnownBad), true
+		return nil, fmt.Errorf("invalid token: the credential is deleted: %w", coresvc.ErrCredentialKnownBad), true
+	}
+	if !row.Active {
+		// Not ErrCredentialKnownBad: any refusal of the control plane marks
+		// the row inactive (Learned), also one that is not about the key.
+		c.counted(ValidationLocal)
+		return nil, fmt.Errorf("invalid token: the credential is not active"), true
 	}
 	// A personal project key has no App: the gateway resolves it to one of
 	// its user's project Apps (EdgeProjects.ResolveRequest).

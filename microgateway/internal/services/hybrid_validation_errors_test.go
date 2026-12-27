@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -68,19 +69,31 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 			_, err := h.ValidateAPIToken("tok-reason")
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+
+			// With a synced list that has the key: the refusal marks it
+			// inactive there, and the list answers the second request.
+			list, err := NewCredentialSync(h.db, time.Hour)
+			require.NoError(t, err)
+			h.SetCredentialSync(list)
+			list.Learned(h.cacheKey("tok-reason"), 7, true)
+			_, err = h.ValidateAPIToken("tok-reason")
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+			list.lastSuccess.Store(time.Now().UnixNano())
+			_, err = h.ValidateAPIToken("tok-reason")
+			require.ErrorContains(t, err, "not active", "answered from the list")
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 		})
 	}
 
-	t.Run("a key switched off on the synced list", func(t *testing.T) {
+	t.Run("a key deleted on the synced list", func(t *testing.T) {
 		h := newStaleGraceService(t, 0)
 		list, err := NewCredentialSync(h.db, time.Hour)
 		require.NoError(t, err)
 		h.SetCredentialSync(list)
-		key := h.cacheKey("tok-off")
-		list.Learned(key, 7, true)
-		list.Learned(key, 0, false)
 		list.lastSuccess.Store(time.Now().UnixNano())
-		_, err = h.ValidateAPIToken("tok-off")
+		require.NoError(t, h.db.Create(&database.SyncedCredential{SecretHash: h.cacheKey("tok-deleted"), AppID: 7, Deleted: true}).Error)
+		_, err = h.ValidateAPIToken("tok-deleted")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	})

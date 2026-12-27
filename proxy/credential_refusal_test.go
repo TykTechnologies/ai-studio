@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,7 +89,7 @@ func TestCredentialRefusal_AppKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc.key, svc.accessToken, svc.app = tc.key, tc.token, tc.app
 			for _, path := range []string{ai, rest, unified} {
-				if path == rest && tc.auth != "" && tc.auth[0] != 'B' {
+				if path == rest && tc.auth != "" && !strings.HasPrefix(tc.auth, "Bearer ") {
 					continue // OpenAI's own key format has no raw key
 				}
 				var headers []string
