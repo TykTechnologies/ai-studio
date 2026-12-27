@@ -301,8 +301,9 @@ func (s *Service) holdForRejection(appID uint) (held string, err error) {
 			return nil
 		}
 		var live int64
-		if err := tx.Model(&models.App{}).Joins("JOIN credentials ON credentials.id = apps.credential_id").
-			Where("apps.id = ? AND apps.is_active = ? AND credentials.active = ?", appID, true, true).Count(&live).Error; err != nil {
+		keysOn := tx.Model(&models.Credential{}).Select("id").Where("active = ?", true)
+		if err := tx.Model(&models.App{}).Where("id = ? AND is_active = ? AND credential_id IN (?)", appID, true, keysOn).
+			Count(&live).Error; err != nil {
 			return err
 		}
 		if live > 0 {
