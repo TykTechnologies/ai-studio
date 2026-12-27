@@ -321,11 +321,11 @@ func (k *keptStream) tooLargeToCollect() bool {
 	return k.collected && (k.oversized || k.text+k.args > k.limit)
 }
 
-// argsSize is the size of the tool call arguments an event carries.
+// argsSize is the size of the tool calls an event carries: ids, names, arguments.
 func (d streamDialect) argsSize(ev streamEvent) (n int) {
 	ops, _ := d.callOps(ev)
 	for _, op := range ops {
-		n += len(op.args)
+		n += len(op.id) + len(op.name) + len(op.args)
 	}
 	return n
 }

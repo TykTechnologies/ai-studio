@@ -344,13 +344,12 @@ func oversizedEnds(t *testing.T) map[string]longWire {
 }
 
 // The usage in an event that is dropped is still the charge, and the stream has
-// its end.
+// its end. Not parallel, like the others with events of megabytes: tests of the
+// time limits run in parallel, and would wait for the processor.
 func TestLongStream_UsageInTheOversizedEvent(t *testing.T) {
-	t.Parallel()
 	for name, l := range oversizedEnds(t) {
 		for _, limit := range []int64{50 << 20, 1 << 20} {
 			t.Run(fmt.Sprintf("%s/%d", name, limit>>20), func(t *testing.T) {
-				t.Parallel()
 				h := l.harness(t, l.serve(2000, nil))
 				h.proxy.config.MaxResponseBytes = limit
 				_, got, err := l.stream(t, h)
@@ -382,7 +381,7 @@ func TestSummarize_OnlyTheVendorsMembers(t *testing.T) {
 		"schema with a value":     {"openai_responses", fmt.Sprintf(completed, `{"service_tier":"flex","usage":{"output_tokens":1}}`, ""), wantResponse},
 		"metadata after it":       {"openai_responses", fmt.Sprintf(completed, `{}`, `,"metadata":{"usage":"1","service_tier":"flex"}`), wantResponse},
 		"brackets in strings":     {"openai_responses", fmt.Sprintf(completed, `{}`, `,"user":"}]\\\"}{\\"`), wantResponse},
-		"gemini args":             {"google_ai", `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"finishReason":"STOP","usageMetadata":{"promptTokenCount":1}}}}]}}]}`, ""},
+		"gemini args":             {"google_ai", `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"finishReason":"STOP","usageMetadata":{"candidatesTokenCount":99999999}}}}]}}]}`, ""},
 		"gemini args and usage":   {"google_ai", `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"finishReason":"x"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}`, `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}`},
 		"ollama args":             {"ollama", `{"message":{"tool_calls":[{"function":{"arguments":{"done":true,"eval_count":1}}}]},"done":false}`, ""},
 		"text":                    {"openai", `{"choices":[{"delta":{"content":"\"usage\":{\"completion_tokens\":1}}"}}]}`, ""},
@@ -399,13 +398,11 @@ func TestSummarize_OnlyTheVendorsMembers(t *testing.T) {
 // The caller's tool schemas come back in the event that closes a Responses
 // stream. They don't change the charge.
 func TestLongStream_ToolSchemasDoNotChangeTheCharge(t *testing.T) {
-	t.Parallel()
 	for name, schema := range map[string]string{
 		"property": `{"type":"object","properties":{"service_tier":{"type":"string"}}}`,
 		"value":    `{"type":"object","service_tier":"flex","usage":{"input_tokens":1,"output_tokens":1}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			l := oversizedEnds(t)["responses"]
 			before := l.end
 			l.end = strings.Replace(l.end, `"usage":{`, `"service_tier":"priority","tools":[{"type":"function","name":"f","parameters":`+schema+`}],"usage":{`, 1)
@@ -426,12 +423,10 @@ func TestLongStream_ToolSchemasDoNotChangeTheCharge(t *testing.T) {
 // A stream the vendor closes before its end was cut off, also after or inside an
 // event that was dropped.
 func TestLongStream_ClosedEarlyAfterAnOversizedEvent(t *testing.T) {
-	t.Parallel()
 	const limit = 1 << 20
 	for name, l := range oversizedEnds(t) {
 		for _, inside := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/inside=%v", name, inside), func(t *testing.T) {
-				t.Parallel()
 				l := l
 				if inside {
 					l.end = l.end[:limit*3/2]
@@ -704,6 +699,29 @@ func TestLongStream_TextOverTheLimitIsCutOff(t *testing.T) {
 	}
 }
 
+// The ids and names of tool calls are kept for a bridge as well.
+func TestLongStream_ToolCallStartsOverTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 128 << 10
+	id := strings.Repeat("i", 1000)
+	for _, l := range []longWire{longWireOf(t, "openai", 0), longWireOf(t, "bedrock", 0)} {
+		t.Run(l.name, func(t *testing.T) {
+			t.Parallel()
+			l := l
+			l.event = `data: {"model":"gpt-4o","choices":[{"delta":{"tool_calls":[{"index":0,"id":"` + id + `","type":"function","function":{"name":"send","arguments":""}}]}}]}` + "\n\n"
+			if l.vendor == models.BEDROCK {
+				l.event = string(bedrockFrame(t, "contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": id, "name": "send"}}}))
+			}
+			h := l.harness(t, l.serve(8*limit, nil))
+			h.proxy.config.MaxResponseBytes = limit
+			_, _ = h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
+			_, logs := h.usage()
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
+		})
+	}
+}
+
 // Nor does such an answer fail over: the next vendor would bill the same answer again.
 func TestLongStream_TooLargeDoesNotFailOver(t *testing.T) {
 	t.Parallel()
@@ -781,7 +799,6 @@ func TestLongStream_CompletionAfterAnOversizedBedrockEvent(t *testing.T) {
 // A JSON answer to a streaming request that is over the limit once decoded is
 // refused, when the filters have to read it: no part of it is sent.
 func TestLongStream_JSONAnswerOverTheLimit(t *testing.T) {
-	t.Parallel()
 	const limit = 256 << 10
 	for encoding, encoder := range map[string]func(io.Writer) io.WriteCloser{
 		"":     func(w io.Writer) io.WriteCloser { return nopWriteCloser{w} },
@@ -790,7 +807,6 @@ func TestLongStream_JSONAnswerOverTheLimit(t *testing.T) {
 	} {
 		for _, large := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/large=%v", encoding, large), func(t *testing.T) {
-				t.Parallel()
 				size := limit / 2
 				if large {
 					size = 64 << 20
