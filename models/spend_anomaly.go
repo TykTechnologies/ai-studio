@@ -127,10 +127,12 @@ const (
 // acting_agent, interaction_type, service_tier) with its baseline median
 // and its actual amount in the window.
 type SpendAnomalyContributor struct {
-	Dimension string  `json:"dimension"`
-	Value     string  `json:"value"`
-	Expected  float64 `json:"expected"`
-	Actual    float64 `json:"actual"`
+	Dimension string `json:"dimension"`
+	Value     string `json:"value"`
+	// Verification: see SpendAnomalyStoredContributor.
+	Verification string  `json:"verification,omitempty"`
+	Expected     float64 `json:"expected"`
+	Actual       float64 `json:"actual"`
 }
 
 // SpendAnomalyStoredContributor is a contributor as the anomaly row and the
@@ -141,9 +143,15 @@ type SpendAnomalyStoredContributor struct {
 	Value     string `json:"value"`
 	// ID is the project's or the agent type's id; the other dimensions have
 	// none.
-	ID       string  `json:"id,omitempty"`
-	Expected float64 `json:"expected"`
-	Actual   float64 `json:"actual"`
+	ID string `json:"id,omitempty"`
+	// Verification is how the user of dimension on_behalf_of was
+	// established: "verified", or "declared", "asserted" or "none" when any
+	// call of theirs in the window was not verified. Empty for the other
+	// dimensions, and when a call does not say (older records) and none is
+	// known to be unverified.
+	Verification string  `json:"verification,omitempty"`
+	Expected     float64 `json:"expected"`
+	Actual       float64 `json:"actual"`
 }
 
 // SpendAnomalyRelatedScope is a parent scope whose own candidate this

@@ -50,6 +50,13 @@ data:
   EDGE_ALLOW_INSECURE: {{ .Values.config.allowInsecure | quote }}
   EDGE_TLS_ENABLED: {{ .Values.config.tlsEnabled | quote }}
   GATEWAY_TIMEOUT: {{ .Values.config.gatewayTimeout | quote }}
+  {{- /* Left out when unset (an upgrade with --reuse-values): the Microgateway's defaults apply */}}
+  {{- with .Values.config.gatewayStreamIdleTimeout }}
+  GATEWAY_STREAM_IDLE_TIMEOUT: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.config.gatewayStreamMaxDuration }}
+  GATEWAY_STREAM_MAX_DURATION: {{ . | quote }}
+  {{- end }}
   GATEWAY_ENABLE_FILTERS: {{ .Values.config.gatewayEnableFilters | quote }}
   GATEWAY_ENABLE_ANALYTICS: {{ .Values.config.gatewayEnableAnalytics | quote }}
   ANALYTICS_ENABLED: {{ .Values.config.analyticsEnabled | quote }}

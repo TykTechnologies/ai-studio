@@ -146,7 +146,7 @@ conventions, and keep their own names:
 | `aistudio_llm_cost_total` | `vendor`, `model`, `app_id` | Cumulative cost |
 | `aistudio_llm_inflight_requests` | `vendor` | Requests in flight |
 | `aistudio_llm_time_to_first_answer_token_seconds` | `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_operation_name` | Streaming: like `gen_ai_server_time_to_first_token_seconds`, but to the first chunk of the answer, reasoning left out. The conventions have no reasoning split |
-| `aistudio_llm_estimated_usage_total` | `vendor`, `reason` | Streamed exchanges charged from estimated tokens because the vendor's usage never arrived; `reason` is `blocked`, `upstream_error`, `client_gone` or `no_usage` (the stream ended but reported no usage, such as an OpenAI stream without `stream_options.include_usage`). See [Streams cut short](./budgeting.md#streams-cut-short) |
+| `aistudio_llm_estimated_usage_total` | `vendor`, `reason` | Streamed exchanges charged from estimated tokens because the vendor's usage never arrived; `reason` is `blocked`, `upstream_error`, `timeout` (a gateway [time limit](./proxy.md#time-limits)), `client_gone` or `no_usage` (the stream ended but reported no usage, such as an OpenAI stream without `stream_options.include_usage`). See [Streams cut short](./budgeting.md#streams-cut-short) |
 | `aistudio_llm_unpriced_usage_total` | `vendor`, `llm` | Exchanges with tokens recorded at zero cost because the model has no price; `llm` is the LLM's name. See [Models without a price](./budgeting.md#models-without-a-price) |
 | `aistudio_policy_blocks_total` | `rule_name`, `block_type` | Blocked requests. `block_type` is `budget` (spend limit), `rate_limit` (a [rate limit](rate-limiting.md) rule, Microgateways), `firewall` (request filter) or `filter` (response or tool filter) |
 | `aistudio_compliance_events_total` | `event_type`, `severity`, `filter_name` | Raised by filter scripts |
@@ -529,6 +529,11 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
   `server.address`, `server.port`, `http.response.status_code` and
   `aistudio.upstream.time_to_first_byte` (seconds). For a stream it covers the
   whole upstream read. With failover there is one per attempt.
+- **Why a stream ended** is on the span as `aistudio.stream.end`: `completed`,
+  `idle_limit`, `max_duration`, `timeout` (another gateway limit),
+  `vendor_broke` or `client_left`. The HTTP status can't say it, because the
+  client may already have received a 200. A stream that was cut off is also
+  logged, with the reason in the `stream_end` field.
 - **`aistudio.analyze`**: `gen_ai.usage.input_tokens` and
   `gen_ai.usage.output_tokens`, plus `gen_ai.response.model` when the vendor's
   response named a model (streams and Bedrock Converse get none). A request no

@@ -124,9 +124,9 @@ Monitor it with:
 ### Request Processing
 ```bash
 # Gateway timeout settings
-GATEWAY_TIMEOUT=5m          # Default (suitable for agentic workloads)
-GATEWAY_TIMEOUT=30s         # Low-latency applications
-GATEWAY_TIMEOUT=10m         # Very long agentic operations
+GATEWAY_TIMEOUT=5m                # Calls that are not streamed
+GATEWAY_STREAM_IDLE_TIMEOUT=5m    # Streams: longest silence from the vendor
+GATEWAY_STREAM_MAX_DURATION=30m   # Streams: longest whole stream
 
 # Request size limits
 GATEWAY_MAX_REQUEST_SIZE=10MB
@@ -136,6 +136,8 @@ GATEWAY_MAX_RESPONSE_SIZE=50MB
 GATEWAY_MAX_CONCURRENT_REQUESTS=1000
 GATEWAY_WORKER_POOL_SIZE=100
 ```
+
+Lower timeouts do not make answers faster. They only cut off slow ones.
 
 ### HTTP Server Tuning
 ```bash
@@ -361,10 +363,6 @@ GOGC=200                    # Less frequent GC
 ### Low-Latency Profile
 ```bash
 # Optimized for minimum latency
-GATEWAY_TIMEOUT=10s
-READ_TIMEOUT=5s
-WRITE_TIMEOUT=5s
-
 CACHE_TTL=5m                # Shorter TTL for fresher data
 ANALYTICS_REALTIME=true     # Immediate analytics processing
 

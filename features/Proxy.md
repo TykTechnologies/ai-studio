@@ -220,7 +220,19 @@ graph TD
     *   Vendor analysis reads usage, the model and the tool count; it never fails on the *content* of a response. The Anthropic parser (`responses.AnthropicResponse`) models `text`, `tool_use`, `thinking` and `redacted_thinking` blocks and keeps every other block (server tools, web search results, block types added later, a block with an unexpected shape) as `OtherContent` with its type only. An analysis error drops the proxy log, the chat record, the budget cost and the trace span of a call the vendor billed, so only a body that is not a message at all is an error. Content blocks are never logged; the vendor logs the unmodelled block types at debug level.
     *   **Latency (`total_time_ms`):** the proxy's outermost middleware puts the request's arrival time on the context (`analytics.WithRequestStart`), and `analytics.RecordExchange` sets a chat record's `TotalTimeMS` from it to the record's timestamp. The edge's `analytics_events` rows get it for every row, errors included, and the pulse carries it to the hub's chat records (`LatencyMs`). It was 0 everywhere. On the `/ai/` loopback the inner hop's row times the inner hop.
 *   **Vendor Abstraction:** The `switches` package uses the `VendorMap` and `models.LLMVendorProvider` interface to decouple the core proxy logic from vendor specifics.
-*   **Streaming Implementation:** Uses `http.Client` for forwarding, copies headers, streams chunks back while aggregating the full response in memory for final analysis. Includes timeouts and keep-alive settings.
+*   **Streaming Implementation:** Uses `http.Client` for forwarding, copies headers, streams chunks back while aggregating the full response in memory for final analysis. Its limits are below.
+*   **Stream limits and cut-off answers (TAS-137):** the inner hop owns the limits (`limitStream`, `proxy/stream_limits.go`): `StreamIdleTimeout` (5m) and `StreamMaxDuration` (30m) for a stream, `LLMTimeout` for a buffered call, which never has the idle limit although the inner hop streams it. The outer hop of a bridge only has a backstop, the duration limit plus 5 seconds (`outerStream`, `proxy/stream_attempt.go`), so the inner hop's limit always passes first. The inner hop tells the outer one why a stream ended through an in-process entry (`hopEnd`, `proxy/stream_end.go`). `limitSending` (`proxy/send_deadline.go`) replaces the server's write deadline on the LLM routes.
+
+    | Situation | `/ai/`, `/v1` | Native `/llm/...` | Proxy log |
+    |---|---|---|---|
+    | Vendor finishes normally | Finish reason | Passed through | 200 |
+    | Limit reached, output already sent | Error event, no finish reason | Connection breaks | 504 |
+    | Limit reached before any output | 504, or failover | 504, or the connection breaks after the vendor's headers | 504 |
+    | Vendor breaks off, or closes without its end marker | Error event, or 502 or failover before any output | Connection breaks; a clean early close is passed through | 502 |
+    | Client leaves | – | – | 200 once output has started, 502 before the vendor answers, never 504 |
+    | Buffered call hits its limit | 504, or failover | 504 | 504 |
+
+    `/anthropic/` ends a broken stream with an `error` event, never with `message_stop`; before any output it answers 504 or 502. An answer without a finish reason counts as cut off, except from Ollama and OpenAI-compatible servers, whose end marker is enough (`wholeAnswer`, `proxy/cutoff_answer.go`).
 *   **Tool Proxying Implementation:** Handles tool operation calls with simplified request format (`operation_id`, `parameters`, `payload`, `headers`) and forwards to external APIs via the Universal Client.
 *   **MCP Server Implementation:** 
     *   Creates on-demand MCP servers for tools with OpenAPI specifications.

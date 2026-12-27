@@ -218,6 +218,7 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
             period={form.budget_period}
             onPeriodChange={(v) => setForm({ ...form, budget_period: v })}
             disabled={!canEditBudget}
+            alertOnly={form.enforcement === 'alert_only'}
             emptyLabel="No ceiling"
             emptyHelp="The project's spend is not capped; member allocations still apply."
             testIdPrefix="budget-ceiling"

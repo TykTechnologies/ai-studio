@@ -82,12 +82,19 @@ func agentTypeSpellings(q *gorm.DB, col, id string) ([]string, error) {
 
 // ProxyLogFilter narrows proxy logs to the calls of one agent type of the
 // catalog, one source of agent types, and one session by the harness's own id;
-// nil means any.
+// nil means any. VersionFlagged keeps only calls from an agent version the
+// catalog does not accept, TypeMismatch only calls whose agent type their
+// project does not expect, or that have none.
 type ProxyLogFilter struct {
 	AgentType       *string
 	AgentTypeSource *string
 	SessionID       *string
+	VersionFlagged  bool
+	TypeMismatch    bool
 }
+
+// onChatRecord reports whether the filter reads the calls' chat records.
+func (f ProxyLogFilter) onChatRecord() bool { return f.VersionFlagged || f.TypeMismatch }
 
 func filterProxyLogs(q *gorm.DB, filters []ProxyLogFilter) (*gorm.DB, error) {
 	for _, f := range filters {
@@ -96,6 +103,19 @@ func filterProxyLogs(q *gorm.DB, filters []ProxyLogFilter) (*gorm.DB, error) {
 		}
 		if f.SessionID != nil {
 			q = q.Where("session_id = ?", *f.SessionID)
+		}
+		if f.onChatRecord() {
+			// The flags are on the attempt's chat record (proxyLogChatRecords).
+			flags := ""
+			if f.VersionFlagged {
+				flags += " AND f.agent_version_flag <> ''"
+			}
+			if f.TypeMismatch {
+				flags += " AND f.agent_type_mismatch <> ''"
+			}
+			q = q.Where("proxy_logs.request_id <> '' AND EXISTS (SELECT 1 FROM llm_chat_records f" +
+				" WHERE f.request_id = proxy_logs.request_id AND f.llm_id = proxy_logs.llm_id" +
+				flags + " AND f.deleted_at IS NULL AND " + models.NotOwnCallSQL("f.") + ")")
 		}
 		if f.AgentType != nil {
 			var err error

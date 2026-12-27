@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -47,6 +50,32 @@ func TestWriteProjectRefusal(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
+// A refused allocation names the team and its amounts only to callers who may
+// read team budgets.
+func TestWriteProjectError_TeamBudget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	err := fmt.Errorf("%w: 12.34 of the budget of team \"Ops\" is unallocated", team_budget.ErrAllocationExceedsPool)
+	for name, tc := range map[string]struct {
+		perms   authz.Set
+		amounts bool
+	}{
+		"reads groups":   {authz.NewSet(authz.Read("groups")), true},
+		"writes only":    {authz.NewSet(authz.Write("projects")), false},
+		"no permissions": {authz.NewSet(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			authz.WithContext(c, authz.NewContext(1, false, func() (authz.Set, error) { return tc.perms, nil }))
+			writeProjectError(c, fmt.Errorf("%w: %w", projects.ErrValidation, err)) // first, whatever wraps it
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Equal(t, tc.amounts, strings.Contains(w.Body.String(), "12.34"), w.Body.String())
+			assert.Equal(t, tc.amounts, strings.Contains(w.Body.String(), "Ops"), w.Body.String())
+			assert.Equal(t, !tc.amounts, strings.Contains(w.Body.String(), "Ask an administrator"), w.Body.String())
+		})
+	}
+}
+
 // writeProjectError maps each service error to its status, wrapped or not,
 // and hides unknown errors behind a 500.
 func TestWriteProjectErrorMapping(t *testing.T) {
@@ -64,6 +93,7 @@ func TestWriteProjectErrorMapping(t *testing.T) {
 		{"validation", fmt.Errorf("%w: unknown llm 7", projects.ErrValidation), http.StatusBadRequest, "unknown llm 7"},
 		{"invalid external_id", models.ErrInvalidExternalID, http.StatusBadRequest, ""},
 		{"invalid managed_by", models.ErrInvalidManagedBy, http.StatusBadRequest, ""},
+		{"team budget", fmt.Errorf("%w: requested 5.00 more", team_budget.ErrAllocationExceedsPool), http.StatusBadRequest, "Ask an administrator"},
 		{"duplicate budget code", projects.ErrDuplicateBudgetCode, http.StatusConflict, ""},
 		{"conflict", fmt.Errorf("move: %w", projects.ErrConflict), http.StatusConflict, ""},
 		{"external_id immutable", models.ErrExternalIDImmutable, http.StatusConflict, ""},

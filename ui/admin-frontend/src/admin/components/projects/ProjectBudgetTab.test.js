@@ -94,8 +94,12 @@ describe('ProjectBudgetTab', () => {
     renderTab({ canEditBudget: true, canAllocate: true });
     await screen.findByTestId('project-budget-tab');
     expect(screen.getByTestId('budget-save')).toBeDisabled();
+    const allocationHelp = screen.getByTestId('budget-allocation-help').textContent;
+    expect(screen.getByTestId('budget-ceiling-help')).toHaveTextContent('Requests are refused once');
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'At the ceiling' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Alert only' }));
+    expect(screen.getByTestId('budget-ceiling-help')).toHaveTextContent('Alerts only: requests are not refused');
+    expect(screen.getByTestId('budget-allocation-help')).toHaveTextContent(allocationHelp);
     fireEvent.click(screen.getByTestId('budget-save'));
     await waitFor(() => expect(updateProject).toHaveBeenCalledWith('5', { enforcement: 'alert_only' }));
 

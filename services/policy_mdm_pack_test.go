@@ -63,7 +63,7 @@ func TestPolicyMDMPack(t *testing.T) {
 	// By default, what the machine needs next to the served settings.
 	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
 	require.NoError(t, err)
-	assert.Equal(t, emit.Served, b.got[1].Delivery)
+	assert.Equal(t, policyDelivery(models.AgentTypeClaudeCode), b.got[1].Delivery)
 
 	var input *PolicyPackInputError
 	b.err = mdmpack.ErrNothing

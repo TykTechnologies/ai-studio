@@ -76,11 +76,18 @@ func (g *gateway) restart(taxonomy uint) {
 	g.t.Cleanup(func() { _ = g.rec.Close(context.Background()) })
 }
 
-func (g *gateway) taxonomy(version uint) {
-	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
-	require.NoError(g.t, err)
-	g.rec.SetKey(key, version)
-}
+func (g *gateway) taxonomy(version uint) { g.rec.SetKey(testKey, version) }
+
+var testSecret = []byte(strings.Repeat("k", contextledger.KeySize))
+
+// testKey is the fingerprint key of every gateway.
+var testKey = func() *contextledger.Key {
+	key, err := contextledger.NewKey(1, testSecret)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
 
 // vendorTokens is a token for each byte of a block's body and name, and 3 more.
 func vendorTokens(b contextledger.Block) int64 { return int64(len(b.Body)+len(b.Name)) + 3 }
@@ -206,6 +213,9 @@ func checkSums(t testing.TB, got rollups) {
 		addAmounts(&usage, u.LedgerAmounts)
 	}
 	s := got.session.LedgerTotals
+	assert.Nil(t, s.CacheWrite1hTokens, "only the usage has it")
+	assert.Equal(t, usage.CacheWrite1hTokens, byDay.CacheWrite1hTokens)
+	s.CacheWrite1hTokens, byTurn.CacheWrite1hTokens = usage.CacheWrite1hTokens, usage.CacheWrite1hTokens
 	assert.Equal(t, s.LedgerAmounts, usage, "usage")
 	for name, part := range map[string]models.LedgerTotals{"turns": byTurn, "days": byDay} {
 		assert.Equal(t, s.Calls, part.Calls, name)
@@ -262,7 +272,7 @@ func TestRoll_ByHand(t *testing.T) {
 		assert.Equal(t, want, got)
 	}
 	near(models.LedgerAmounts{Blocks: 1, Bytes: 97, UncachedTokens: 100, CostNanos: 100_000}, by[contextledger.CategoryMCPResult])
-	near(models.LedgerAmounts{Blocks: 1, Bytes: 2, CacheWriteTokens: c, OutputTokens: c, CostNanos: 7000 * c}, by[contextledger.CategoryToolCall])
+	near(models.LedgerAmounts{Blocks: 1, Bytes: 2, CacheWriteTokens: c, CacheWrite1hTokens: new(int64(0)), OutputTokens: c, CostNanos: 7000 * c}, by[contextledger.CategoryToolCall])
 	near(models.LedgerAmounts{OutputTokens: 10, CostNanos: 50_000}, by[contextledger.CategoryAnswer])
 	prompt := by[contextledger.CategorySystemPrompt]
 	n := prompt.UncachedTokens
@@ -278,6 +288,39 @@ func TestRoll_ByHand(t *testing.T) {
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryToolDefs, " Read")])
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryMCPResult, " jira")], "the result does not name its tool")
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryUserInput, " ")])
+}
+
+// A call can write to the cache for 5 minutes and for an hour. Each kind of content
+// has its share of the hour's tokens, in whole ones that add up to the call's.
+func TestRoll_BothCacheLifetimes(t *testing.T) {
+	g := newGateway(t)
+	g.read, g.write = 13, 1<<30
+	g.call(user("find it"), toolCall("t1", "mcp__jira__search"), toolResult("t1", strings.Repeat("x", 98)),
+		toolCall("t2", "Read"), toolResult("t2", strings.Repeat("y", 41)), assistant("done"))
+	c := &g.rows.calls[0]
+	written := c.CacheWriteTokens
+	for hour := range written + 1 {
+		c.CacheWrite1hTokens = hour
+		got := g.roll()
+		for name, usage := range map[string][]models.LedgerUsage{"session": got.session.Usage, "turn": got.turns[0].Usage} {
+			var kinds, sum int64
+			for _, u := range usage {
+				if u.CacheWriteTokens == 0 {
+					require.Nil(t, u.CacheWrite1hTokens)
+					continue
+				}
+				kinds++
+				require.NotNil(t, u.CacheWrite1hTokens)
+				part := *u.CacheWrite1hTokens
+				require.GreaterOrEqual(t, part, int64(0))
+				require.LessOrEqual(t, part, u.CacheWriteTokens, "%s, %d of %d: %v", name, hour, written, u)
+				require.InDelta(t, float64(u.CacheWriteTokens)*float64(hour)/float64(written), part, 1)
+				sum += part
+			}
+			require.Greater(t, kinds, int64(4))
+			require.Equal(t, hour, sum, "%s, of %d written", name, written)
+		}
+	}
 }
 
 // Some servers count the ids of tool calls, so they come again: in another

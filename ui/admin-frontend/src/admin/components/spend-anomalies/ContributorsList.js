@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, List, ListItem, ListItemText, Typography } from "@mui/material";
+import Unverified from "../common/Unverified";
 import { DRIVER_LABELS, formatAmount, label } from "./format";
 
 // What a contributor's dimension is, as the detector names it.
@@ -42,7 +43,12 @@ const ContributorsList = ({ contributors, metric, currency, driver }) => {
           {items.map((c) => (
             <ListItem key={`${c.dimension}:${c.value}`} disableGutters>
               <ListItemText
-                primary={`${label(DIMENSION_LABELS, c.dimension)}: ${c.value || "—"}`}
+                primary={
+                  <>
+                    {`${label(DIMENSION_LABELS, c.dimension)}: ${c.value || "—"}`}{" "}
+                    {c.dimension === "on_behalf_of" && <Unverified verification={c.verification} sayMissing />}
+                  </>
+                }
                 secondary={`${formatAmount(metric, currency, c.actual)} (expected ${formatAmount(metric, currency, c.expected)})`}
               />
             </ListItem>

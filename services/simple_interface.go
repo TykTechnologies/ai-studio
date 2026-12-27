@@ -23,6 +23,17 @@ var ErrBudgetCheckUnavailable = errors.New("budget check unavailable")
 // wrong. Wrap it with %w.
 var ErrCredentialCheckUnavailable = errors.New("credential check unavailable")
 
+// ErrCredentialKnownBad marks a GetCredentialBySecret or
+// GetValidAccessTokenByToken error that is a verdict on the credential itself:
+// unknown, expired, revoked or switched off, so that a repeat cannot succeed.
+// On its LLM routes the gateway then tells the client not to repeat the
+// request. Never mark an error that can go away by itself. Wrap it with %w.
+var ErrCredentialKnownBad = errors.New("credential known to be bad")
+
+// CredentialInvalidMessage is the control plane's answer to an edge for a key
+// it does not know, or that is switched off. Edges compare the text.
+const CredentialInvalidMessage = "Invalid token"
+
 // ErrTokenUserUnavailable is an ErrCredentialCheckUnavailable: the groups of
 // a token's user could not be brought up to date with the token. Whoever
 // returns it logs the reason. The gateways do not log it again: their one

@@ -230,7 +230,11 @@ ENCRYPTION_KEY=CHANGE-ME-must-match-studio-MICROGATEWAY_ENCRYPTION_KEY
 # =============================================================================
 # Gateway
 # =============================================================================
-GATEWAY_TIMEOUT=300s
+# Limits only calls that are not streamed
+GATEWAY_TIMEOUT=5m
+# Streams: the longest silence from the vendor, and the longest whole stream
+GATEWAY_STREAM_IDLE_TIMEOUT=5m
+GATEWAY_STREAM_MAX_DURATION=30m
 GATEWAY_ENABLE_FILTERS=true
 GATEWAY_ENABLE_ANALYTICS=true
 

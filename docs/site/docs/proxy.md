@@ -252,6 +252,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     print(response.choices[0].message.content)
     ```
 
+*   **Finish reasons:** `length` when the token limit or the model's context window cut the answer short, `content_filter` when the vendor stopped it for safety or refused, `tool_calls` for tool calls, otherwise `stop`. From 2.4 this also holds for Gemini, Vertex and Ollama. A reason that has no match in the OpenAI format is also a `stop`, except `RECITATION` from Gemini and Vertex, which is an error. An answer that was cut off on the way is an error, never a `stop`: see [Time limits](#time-limits).
 *   **Request parameters:** on this endpoint and on the Main Ingress, the parameters of an OpenAI chat completion request reach the vendor as follows. "As sent" means the value goes into the vendor request unchanged; "not sent" means the vendor has no equivalent the gateway translates, so the parameter is left out on purpose.
 
     | Parameter | OpenAI | Anthropic | Google AI and Vertex | Bedrock (Converse) |
@@ -416,6 +417,35 @@ Requests that produce no usage (a policy block, a vendor or gateway error) are r
 The behavior of the Proxy for a specific route is determined by the corresponding [LLM Configuration](./llm-management.md), which includes details about the backend vendor, model access, budget limits, and associated filters.
 
 By centralizing LLM access through the Proxy, Tyk AI Studio provides a robust layer for security, control, and observability over AI interactions.
+
+### Time limits
+
+From 2.4 streams have limits of their own. You can change the limits on the Microgateway. AI Studio's embedded gateway has fixed ones, which are the same except for the write limit.
+
+| Limit | Microgateway setting | Microgateway default |
+|---|---|---|
+| A call that is not streamed | `GATEWAY_TIMEOUT` | 5 minutes |
+| A stream whose vendor sends nothing, per failover attempt | `GATEWAY_STREAM_IDLE_TIMEOUT` | 5 minutes |
+| A whole stream, all failover attempts together | `GATEWAY_STREAM_MAX_DURATION` | 30 minutes |
+| Sending to a slow client | `WRITE_TIMEOUT` | 5 minutes (embedded gateway: 10 minutes) |
+
+The Microgateway does not start if a stream limit is 0 or negative, or if the idle limit is above the limit of the whole stream. To set the latter below 5 minutes, lower both. `WRITE_TIMEOUT=0` means 10 minutes on the LLM routes, not unlimited.
+
+A client that reads slowly does not count as a silent vendor. The write limit covers only the time spent sending: a stream has it for each piece, a whole answer has it in all.
+
+**What the client sees** when a limit passes, or when the vendor breaks off:
+
+| Route | Nothing sent yet | Output already sent |
+|---|---|---|
+| `/ai/`, `/v1` | `504` for a limit, `502` for the vendor, or the next failover target | An error event and `[DONE]`, without a finish reason |
+| `/anthropic/` | `504` or `502` | An `error` event, without `message_stop` |
+| `/llm/call/`, `/llm/stream/` | `504` or `502`, or a broken connection if the vendor had sent its headers | The connection breaks |
+
+A vendor that closes a stream early but cleanly counts as breaking off. On `/llm/call/` and `/llm/stream/` the client gets the vendor's bytes unchanged in that case. The request log shows 504 for a limit and 502 for the vendor, whatever status the client had already received.
+
+The stream limits do not apply on `/llm/rest/`, which is for calls that are not streamed: a Bedrock `converse-stream` sent there ends at `GATEWAY_TIMEOUT`. Every call on `/llm/stream/` counts as a stream, even one with `stream: false`.
+
+A load balancer or proxy in front of the gateway may have a shorter limit of its own.
 
 ### Upstream credentials and errors
 

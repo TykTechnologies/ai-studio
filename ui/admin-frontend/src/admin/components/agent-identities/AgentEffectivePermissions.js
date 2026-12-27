@@ -66,7 +66,11 @@ const AgentEffectivePermissions = ({ app }) => {
     setError("");
     getEffectivePermissions(appId, user.id)
       .then((r) => !cancelled && setResult(r))
-      .catch((e) => !cancelled && setError(errorDetail(e, "Failed to load the effective permissions")))
+      .catch((e) => {
+        if (cancelled) return;
+        setResult(null); // of the user picked before
+        setError(errorDetail(e, "Failed to load the effective permissions"));
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;

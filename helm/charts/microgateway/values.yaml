@@ -193,7 +193,12 @@ config:
   tlsCaKey: "ca.crt"
 
   # Gateway
+  # Limits only calls that are not streamed.
   gatewayTimeout: "300s"
+  # Streamed calls: the longest silence from the vendor, and the longest
+  # whole stream. Values need a unit; the first must not be above the second.
+  gatewayStreamIdleTimeout: "5m"
+  gatewayStreamMaxDuration: "30m"
   gatewayEnableFilters: "true"
   gatewayEnableAnalytics: "true"
 

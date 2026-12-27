@@ -65,11 +65,22 @@ func setInternalDeadline(req *http.Request) {
 }
 
 // outerDeadlinePassed reports whether the outer attempt's deadline carried
-// in hdrInternalDeadline has passed. Without one, only the client can have
-// ended the attempt.
+// in hdrInternalDeadline has passed, or had when r was cancelled: checks that
+// go on after a client has left must not turn it into a timeout. The timeout of
+// a streamed attempt, which ends with its first output, is not in the header
+// (streamAttempt). Without either, only the client can have ended the attempt.
 func outerDeadlinePassed(r *http.Request) bool {
 	ms, err := strconv.ParseInt(r.Header.Get(hdrInternalDeadline), 10, 64)
-	return err == nil && !time.Now().Before(time.UnixMilli(ms))
+	at := time.Now()
+	if hop, _ := r.Context().Value(hopEndKey{}).(*hopEnd); hop != nil {
+		if hop.attempt != nil && hop.attempt.expired.Load() {
+			return true
+		}
+		if ns := hop.cancelled.Load(); ns != 0 {
+			at = time.Unix(0, ns)
+		}
+	}
+	return err == nil && !at.Before(time.UnixMilli(ms))
 }
 
 // IsInternalHop reports whether r is the gateway calling itself on its

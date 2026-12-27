@@ -290,3 +290,26 @@ func TestFromPlugin(t *testing.T) {
 	assert.Nil(t, FromPlugin(nil, true))
 	assert.Nil(t, FromPlugin(&Principal{Verification: VerificationVerified}, true))
 }
+
+func TestPrincipal_IssuedBy(t *testing.T) {
+	const idp = "https://idp.example"
+	for _, tc := range []struct {
+		names, issuer string
+		want          bool
+	}{
+		{idp, idp, true},
+		{idp + "/", idp, true},
+		{idp, idp + "//", true},
+		{" " + idp + " ", idp, true},
+		{idp, "https://other.example", false},
+		{idp + "/realm", idp, false},
+		{"HTTPS://IDP.EXAMPLE", idp, false},
+		{"", idp, false},
+		{idp, "", false},
+		{"", "", false},
+		{"/", "/", false},
+	} {
+		assert.Equal(t, tc.want, (&Principal{Issuer: tc.names, ID: "bot"}).IssuedBy(tc.issuer), "%q by %q", tc.names, tc.issuer)
+	}
+	assert.False(t, (*Principal)(nil).IssuedBy(idp))
+}

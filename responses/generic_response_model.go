@@ -9,7 +9,7 @@ type GenericResponse struct {
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
 	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
-	// written with the 1 hour cache TTL (models.ICacheTTLResponse).
+	// written with the 1 hour cache TTL, 12 hours for OpenAI (models.ICacheTTLResponse).
 	CacheWrite1hPromptTokens int
 	// ReasoningTokens is how many of CompletionTokens were reasoning, nil
 	// when the vendor did not say (models.IReasoningResponse).

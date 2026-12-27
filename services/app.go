@@ -314,6 +314,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	if err := refuseMemberAppUpdate(app, name, userID, datasourceIDs, llmIDs, toolIDs, monthlyBudget, budgetStartDate, o); err != nil {
 		return nil, err
 	}
+	fromProjects := o.projectHost // before the guard's result is recorded in it
 	if app.ManagedByProject {
 		// What changes passed the guard: the asset calls below may proceed.
 		o.projectHost = true
@@ -348,7 +349,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	}
 	if s.TeamBudget != nil {
 		if err := s.TeamBudget.ValidateAllocation(app, monthlyBudget, o.teamID); err != nil {
-			return nil, teamBudgetError(err)
+			return nil, teamBudgetError(err, fromProjects)
 		}
 	}
 	if o.teamID != nil && (app.TeamID == nil || *app.TeamID != *o.teamID) {

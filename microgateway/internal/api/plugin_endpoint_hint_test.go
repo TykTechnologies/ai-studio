@@ -96,7 +96,7 @@ func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tokenAuth := func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
-				id := &authidentity.IdentityContext{Actor: &authidentity.Principal{ID: tc.actor, Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "client"}}
+				id := &authidentity.IdentityContext{Actor: &authidentity.Principal{Issuer: "https://idp.example.test", ID: tc.actor, Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "client"}}
 				if tc.verified {
 					id.Subject = &authidentity.Principal{ID: "alice", Verification: authidentity.VerificationVerified}
 				}
@@ -111,7 +111,7 @@ func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 					onLLM = authidentitypb.ToProto(proxy.AuthIdentityFromContext(r.Context()).Context())
 					return false
 				},
-				ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID)})
+				ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuer)})
 			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 44, PluginName: "hint-ep", RequireAuth: true}}
 			router := gin.New()
 			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, TokenAuth: tokenAuth, AppProjects: adapter, OnBehalfOfHint: tc.mode,
@@ -247,7 +247,7 @@ func TestOnBehalfOfHint_AuthPluginsUserStays(t *testing.T) {
 			cv := proxy.NewCredentialValidator(adapter, p)
 			cv.SetAuthHooks(&proxy.AuthHooks{CustomAuth: auth, IdentityDenied: identityDenied, OnBehalfOfHint: tc.mode,
 				PostAuth:     createPostAuthHook(&services.ServiceContainer{}, chain, llms),
-				ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID)})
+				ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuer)})
 			send := func(h http.Handler, path string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"gpt-4","messages":[]}`))
 				req = req.WithContext(context.WithValue(req.Context(), "request_id", "req-1"))

@@ -37,7 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
-import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudiences, UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -161,24 +161,36 @@ const PolicyCreator = ({ open, server, onClose, onCreated, onError }) => {
 
 // DefinitionEditor edits the masked definition and pushes it to the
 // Dashboard. Masked values are restored server-side from the live document.
-const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Dashboard" }) => {
+// Its errors show at the buttons: the page's alert is far above them.
+const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }) => {
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreviewState] = useState(null);
+  // Whether the administrator accepts the audiences that the preview lists.
+  const [accepted, setAccepted] = useState(false);
+  const setPreview = (p) => {
+    setPreviewState(p);
+    setAccepted(false);
+  };
+  const audiences = preview?.upstream_audiences || [];
+  const [error, setError] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
     setPreview(null);
+    setError(null);
   }, [server]);
   const parsed = () => {
     try {
       return JSON.parse(text);
     } catch {
-      onError("The definition is not valid JSON.");
+      setError("The definition is not valid JSON.");
       return null;
     }
   };
   const run = async (dryRun) => {
+    setError(null);
+    setPreview(null);
     const doc = parsed();
     if (!doc) return;
     setBusy(true);
@@ -187,6 +199,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         definition: doc,
         expected_hash: server.definition_hash,
         confirm_dashboard_origin: confirmOrigin,
+        ...(!dryRun && accepted ? { accepted_upstream_audiences: audiences } : {}),
       });
       if (dryRun) {
         setPreview(res.data);
@@ -199,7 +212,7 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         onPushed(res.data.server, res.data.warnings || []);
       }
     } catch (err) {
-      onError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
+      setError(apiErrorDetail(err, dryRun ? "Validation failed" : "Push failed"));
     } finally {
       setBusy(false);
     }
@@ -210,7 +223,8 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
         {platform === "Gateway"
           ? "AI Studio keeps this proxy on every gateway node: the push is refused if it changed on the gateways since this page loaded. Leave"
           : "The Dashboard is the source of truth: the push is refused if the proxy changed there since this page loaded. Leave"}{" "}
-        masked values (***) in place; they are restored from the live definition and never shown here.
+        masked values (***) in place; they are restored from the live definition and never shown here. If you rename an
+        entry or change its endpoint, enter its real secrets.
       </Typography>
       {platform === "Gateway" && (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="secret-ref-hint">
@@ -219,7 +233,10 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
           gateways) rather than a literal value.
         </Alert>
       )}
-      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => setText(e.target.value)} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
+      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => {
+          setText(e.target.value);
+          setPreview(null);
+        }} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
       {server.origin === "dashboard" && (
         <FormControlLabel control={<Checkbox checked={confirmOrigin} onChange={(e) => setConfirmOrigin(e.target.checked)} inputProps={{ "data-testid": "confirm-origin" }} />} label="This proxy was created on the Dashboard; AI Studio may overwrite it" />
       )}
@@ -228,6 +245,12 @@ const DefinitionEditor = ({ server, onPushed, onError, onNotice, platform = "Das
           {w}
         </Alert>
       ))}
+      {audiences.length > 0 && <AcceptUpstreamAudiences audiences={audiences} checked={accepted} onChange={setAccepted} />}
+      {error && (
+        <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError(null)} data-testid="definition-error">
+          {error}
+        </Alert>
+      )}
       <Box sx={{ display: "flex", gap: 2, mt: 2 }}>
         <SecondaryOutlineButton onClick={() => run(true)} disabled={busy} data-testid="validate-definition">
           Validate definition
@@ -745,7 +768,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} warnings={server.upstream_warnings} />
               </InfoRow>
             )}
             {server.governance && (
@@ -1003,7 +1026,6 @@ const MCPServerDetail = () => {
               <DefinitionEditor
                 server={server}
                 platform={platform}
-                onError={setError}
                 onNotice={notify}
                 onPushed={(s, warnings) => {
                   setServer(s);

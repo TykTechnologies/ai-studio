@@ -29,6 +29,15 @@ type MemberAppSpec struct {
 	BudgetStartDate *time.Time
 }
 
+// MemberAppBudget is a member App's budget.
+type MemberAppBudget struct {
+	// MonthlyBudget is the member's effective allocation (nil: no limit).
+	MonthlyBudget *float64
+	Period        string
+	// StartDate starts a new budget period; nil keeps the App's own.
+	StartDate *time.Time
+}
+
 // MemberAgent is an agent member App's agent fields.
 type MemberAgent struct {
 	AgentType    string
@@ -55,7 +64,9 @@ type MemberApps interface {
 	// SetMemberAppActive turns the member App's credential on, or off with
 	// reason (models.CredentialSuspended*) recorded on the credential. An
 	// agent member's App also moves to agent_status active or suspended
-	// (a revoked one stays revoked and is not switched on). A member's key is
+	// (a revoked one stays revoked and is not switched on; one an
+	// administrator suspended is refused unless ctx says that an
+	// administrator reactivates it). A member's key is
 	// not switched on while their account is disabled or deleted
 	// (ErrConflict).
 	SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error

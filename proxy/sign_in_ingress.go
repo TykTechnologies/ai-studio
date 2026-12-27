@@ -97,13 +97,13 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 		// Only a sign-in token of the path's agent type. Checked before the
 		// body is read.
 		token, err := p.signInTokenOf(r, agentType)
-		if err != nil {
+		if errors.Is(err, services.ErrCredentialCheckUnavailable) {
 			log.Warn().Ctx(r.Context()).Err(err).Msg("Sign-in token could not be checked; answering 503")
 			respondWithIngressRefusal(w, &ingressRefusal{http.StatusServiceUnavailable, "the gateway cannot check credentials right now; retry shortly"})
 			return
 		}
 		if token == nil {
-			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
+			p.credValidator.respondInvalidCredential(w, r, invalidBearerMessage, nil, credentialKnownBad(err))
 			return
 		}
 		app, err := p.signInApp(token)
@@ -163,19 +163,20 @@ func (cv *CredentialValidator) tokenApp(r *http.Request, token *models.AccessTok
 }
 
 // signInTokenOf is the request's bearer when it is a valid sign-in token
-// bound to agentType, else nil. An error means this gateway does not hold the
+// bound to agentType, else nil, with the error of its lookup, if any.
+// services.ErrCredentialCheckUnavailable means this gateway does not hold the
 // token and could not ask the control plane: not a refusal, which would have
 // the agent ask its user to sign in again.
 func (p *Proxy) signInTokenOf(r *http.Request, agentType string) (*models.AccessToken, error) {
 	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		return nil, nil
+		return nil, errEmptyCredential
 	}
 	token, err := p.gatewayService.GetValidAccessTokenByToken(bearer)
-	if errors.Is(err, services.ErrCredentialCheckUnavailable) {
+	if err != nil {
 		return nil, err
 	}
-	if err != nil || token == nil || token.AgentType != agentType {
+	if token == nil || token.AgentType != agentType {
 		return nil, nil
 	}
 	return token, nil

@@ -3482,6 +3482,18 @@ const docTemplate = `{
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them",
+                        "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none",
+                        "name": "agent_type_mismatch",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3581,6 +3593,18 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Only the session with this id of the harness",
                         "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls from an agent version the catalog does not accept. A call has the version flag and the policy checksum if usage was recorded for it. Most refused and failed calls have a record with zero usage. Requests that only count tokens, refused or failed calls to OpenAI's Responses API, failed streaming calls in Bedrock's own API format, and failed calls whose answer cannot be read have neither, and this filter does not find them",
+                        "name": "agent_version_flagged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only calls whose agent type their project does not expect (unexpected), or that have none while the project expects some (unknown). Limited to calls with recorded usage like agent_version_flagged. A call refused because of its agent type has none",
+                        "name": "agent_type_mismatch",
                         "in": "query"
                     }
                 ],
@@ -10074,7 +10098,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent (a project's too), and for an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -10477,7 +10501,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they only send the agent to the App's model provider. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
+                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they send the agent to the App's model provider and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
                 "produces": [
                     "application/json"
                 ],
@@ -12403,6 +12427,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.MyProjectBody"
                         }
                     },
+                    "400": {
+                        "description": "The caller's team has no budget left for the allocation; the invite stays pending",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "402": {
                         "description": "Payment Required",
                         "schema": {
@@ -12554,7 +12584,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
+                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they send the agent to the project's model provider, name the project, and turn on Claude Code's hint headers. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -30228,7 +30258,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
+                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; one suspended with projects write (an administrator) is reactivated only with projects write (409 for a project role); allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -54473,7 +54503,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "skipped": {
-                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, no_price, no_cache_lifetime,\nraw_expired, too_many_tools or currency. It has no figures then.",
+                    "description": "Skipped is why it was not applied, \"\" when it was: not_available,\nneeds_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,\ncache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools\nor currency. It has no figures then.",
                     "type": "string"
                 }
             }
@@ -55991,6 +56021,15 @@ const docTemplate = `{
                 "User"
             ]
         },
+        "emit.Field": {
+            "type": "string",
+            "enum": [
+                "models.default"
+            ],
+            "x-enum-varnames": [
+                "defaultModel"
+            ]
+        },
         "emit.File": {
             "type": "object",
             "properties": {
@@ -56045,7 +56084,11 @@ const docTemplate = `{
                 },
                 "field": {
                     "description": "Field is empty when the whole policy is concerned.",
-                    "type": "string"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.Field"
+                        }
+                    ]
                 },
                 "message": {
                     "type": "string"
@@ -56843,6 +56886,21 @@ const docTemplate = `{
                 "AgentTypeKindCodingAgent"
             ]
         },
+        "models.AgentTypeMismatch": {
+            "type": "string",
+            "enum": [
+                "unexpected",
+                "unknown"
+            ],
+            "x-enum-comments": {
+                "AgentTypeMismatchUnexpected": "not one of the expected types",
+                "AgentTypeMismatchUnknown": "no agent type"
+            },
+            "x-enum-varnames": [
+                "AgentTypeMismatchUnexpected",
+                "AgentTypeMismatchUnknown"
+            ]
+        },
         "models.AgentTypeStatus": {
             "type": "string",
             "enum": [
@@ -56858,6 +56916,17 @@ const docTemplate = `{
                 "AgentTypeStatusBuiltin",
                 "AgentTypeStatusCustom",
                 "AgentTypeStatusDiscovered"
+            ]
+        },
+        "models.AgentVersionFlag": {
+            "type": "string",
+            "enum": [
+                "below_min",
+                "blocked"
+            ],
+            "x-enum-varnames": [
+                "AgentVersionBelowMin",
+                "AgentVersionBlocked"
             ]
         },
         "models.AppBudgetUsageResponse": {
@@ -57279,6 +57348,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "identity_contract_version": {
+                    "type": "string"
+                },
+                "managed_policy_checksum": {
+                    "description": "ManagedPolicyChecksum is set on proxy logs only, from the chat record.",
                     "type": "string"
                 },
                 "managed_policy_id": {
@@ -57939,6 +58012,13 @@ const docTemplate = `{
                 "upstream_url": {
                     "type": "string"
                 },
+                "upstream_warnings": {
+                    "description": "UpstreamWarnings say which audiences of its token exchange the server\naccepts or lacks. In server details only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "workspace_id": {
                     "description": "WorkspaceID is the Workspace that owns the server (Enterprise\nWorkspaces); a stored 0 reads as the Default.",
                     "type": "integer"
@@ -58254,6 +58334,22 @@ const docTemplate = `{
                 "acting_agent": {
                     "type": "string"
                 },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch marks a call whose agent type its project does not\nexpect, from the same record: unexpected, or unknown without a type.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeMismatch"
+                        }
+                    ]
+                },
+                "agent_version_flag": {
+                    "description": "AgentVersionFlag marks a call from an agent version the catalog does\nnot accept, from the attempt's chat record: below_min or blocked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentVersionFlag"
+                        }
+                    ]
+                },
                 "app_id": {
                     "type": "integer"
                 },
@@ -58488,6 +58584,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "value": {
+                    "type": "string"
+                },
+                "verification": {
+                    "description": "Verification is how the user of dimension on_behalf_of was\nestablished: \"verified\", or \"declared\", \"asserted\" or \"none\" when any\ncall of theirs in the window was not verified. Empty for the other\ndimensions, and when a call does not say (older records) and none is\nknown to be unverified.",
                     "type": "string"
                 }
             }
@@ -60887,7 +60987,7 @@ const docTemplate = `{
                     }
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -60927,7 +61027,7 @@ const docTemplate = `{
                     }
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced or MayFail, or because the policy has locks and this agent\ntype gets no settings from it, or needs sign-in without having it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
@@ -61589,7 +61689,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "note": {
-                    "description": "Note is WholeProjectNote, if the pack is assigned that way.",
+                    "description": "Note is WholeProjectNote, if the pack is assigned that way, after\nCommunityPolicyNote in the Community Edition.",
                     "type": "string"
                 },
                 "version": {
@@ -62796,6 +62896,13 @@ const docTemplate = `{
         "tykmcp.PushInput": {
             "type": "object",
             "properties": {
+                "accepted_upstream_audiences": {
+                    "description": "AcceptedUpstreamAudiences are the names that the dry run returned as\nRegisterPreview.UpstreamAudiences, for a push that turns token\nexchange on or changes its audiences. Without them, or with others, a\npush that needs an audience accepted is refused; audiences that token\nexchange no longer asks for are withdrawn without a choice.\nAdministrators only (the API answers anyone else 403).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confirm_dashboard_origin": {
                     "type": "boolean"
                 },
@@ -62810,6 +62917,13 @@ const docTemplate = `{
         "tykmcp.RegisterInput": {
             "type": "object",
             "properties": {
+                "accepted_upstream_audiences": {
+                    "description": "AcceptedUpstreamAudiences are the audiences of the upstream that the\nadministrator accepts: the names that the preview returned as\nRegisterPreview.UpstreamAudiences. The server is not registered with\nother names than those its token exchange needs. Administrators only\n(the API answers anyone else 403); never taken from a submission.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "allow_internal_host": {
                     "description": "AllowInternalHost is the wizard's \"Allow internal host\" switch,\nstored on the server (AI Studio's tool discovery may then reach the\nupstream's host on an internal address). Administrators only\n(checked by the API); never taken from a submission (w4e).",
                     "type": "boolean"
@@ -62911,7 +63025,7 @@ const docTemplate = `{
                     }
                 },
                 "token_audience": {
-                    "description": "TokenAudience is the audience an OAuth 2.1 client's token must carry.\nEmpty means the proxy's endpoint URL, which Studio also publishes as\nthe protected resource (RFC 9728 resource, RFC 8707). Tyk validates\nthe token against the authorization servers' JWKS (their RFC 8414\nmetadata); one that issues opaque tokens is refused.",
+                    "description": "TokenAudience is the audience an OAuth 2.1 client's token must carry.\nEmpty means the proxy's endpoint URL. The protected resource that\nStudio publishes (RFC 9728 resource, RFC 8707) is the endpoint URL,\nwhatever the audience. Tyk validates the token against the\nauthorization servers' JWKS (their RFC 8414 metadata); one that issues\nopaque tokens is refused.",
                     "type": "string"
                 },
                 "tool_catalogue_ids": {
@@ -62962,6 +63076,13 @@ const docTemplate = `{
                 },
                 "rendered": {
                     "type": "object"
+                },
+                "upstream_audiences": {
+                    "description": "UpstreamAudiences are the audiences that the administrator has to\naccept by name (AcceptedUpstreamAudiences) for this definition, as\nTyk checks the exchanged token once more: after it the proxy also\naccepts tokens that were issued for them. Two limits come with it: a\nclient that has a token for the upstream can call the proxy with it,\nand analytics do not name the calling agent. Set in a dry run only;\nempty if there is nothing to accept. In a push they are those that\nthe proxy does not accept yet.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "warnings": {
                     "type": "array",

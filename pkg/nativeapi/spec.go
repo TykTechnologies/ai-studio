@@ -206,6 +206,9 @@ type Usage struct {
 	OutputTokens             int
 	CacheCreationInputTokens int
 	CacheReadInputTokens     int
+	// CacheWrite1hInputTokens is how many of CacheCreationInputTokens were
+	// written with the long cache lifetime (models.ICacheTTLResponse).
+	CacheWrite1hInputTokens int
 	// ReasoningTokens is how many of OutputTokens were spent on reasoning; nil
 	// when the vendor did not say.
 	ReasoningTokens *int
@@ -221,6 +224,7 @@ type Usage struct {
 var (
 	_ models.IPriceAdjustedResponse = Usage{}
 	_ models.IReasoningResponse     = Usage{}
+	_ models.ICacheTTLResponse      = Usage{}
 )
 
 func (u Usage) GetPromptTokens() int           { return u.InputTokens }
@@ -230,8 +234,11 @@ func (u Usage) GetToolCount() int              { return 0 }
 func (u Usage) GetModel() string               { return u.Model }
 func (u Usage) GetCacheWritePromptTokens() int { return u.CacheCreationInputTokens }
 func (u Usage) GetCacheReadPromptTokens() int  { return u.CacheReadInputTokens }
-func (u Usage) GetReasoningTokens() *int       { return u.ReasoningTokens }
-func (u Usage) ServiceTier() string            { return u.Tier }
+func (u Usage) GetCacheWrite1hPromptTokens() int {
+	return u.CacheWrite1hInputTokens
+}
+func (u Usage) GetReasoningTokens() *int { return u.ReasoningTokens }
+func (u Usage) ServiceTier() string      { return u.Tier }
 func (u Usage) PriceMultiplier() float64 {
 	if u.Multiplier == 0 {
 		return 1

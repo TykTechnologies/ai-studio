@@ -56,7 +56,7 @@ describe("MyAgentDetail", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("shows owner, project, type, assurance, spend, last seen and the bound identities", async () => {
-    answer({ data: projectAgent, spend_tracked: true });
+    answer({ data: { ...projectAgent, access: access() }, spend_tracked: true });
     renderAt();
     expect(await screen.findByText("Apollo: triage bot")).toBeInTheDocument();
     expect(screen.getByText("Sorts the inbox")).toBeInTheDocument();
@@ -68,6 +68,8 @@ describe("MyAgentDetail", () => {
     expect(screen.getByTestId("my-agent-spend")).toHaveTextContent("$7.00 of $20.00 (35%)");
     expect(screen.getByTestId("my-agent-last-seen")).toHaveTextContent(new Date("2026-12-20T10:00:00Z").toLocaleString());
 
+    expect(screen.getByTestId("my-agent-access-intro")).toHaveTextContent("over the agent's budget or for how it signed in");
+
     const key = screen.getByTestId("my-agent-binding-5");
     expect(within(key).getByText("API key")).toBeInTheDocument();
     expect(within(key).getByText("17")).toBeInTheDocument();
@@ -78,14 +80,15 @@ describe("MyAgentDetail", () => {
     expect(within(client).getByText("approved")).toBeInTheDocument();
   });
 
-  it("shows my own agent as mine, without spend in the Community Edition", async () => {
-    answer({ data: agent(2, { name: "release-bot", bindings: undefined }), spend_tracked: false });
+  it("shows my own agent as mine, without a budget in the Community Edition", async () => {
+    answer({ data: agent(2, { name: "release-bot", bindings: undefined, access: access() }), spend_tracked: false });
     renderAt();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
     expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
     expect(screen.getByTestId("my-agent-owner")).toHaveTextContent("You");
     expect(screen.getByTestId("my-agent-project")).toHaveTextContent("None");
-    expect(screen.getByTestId("my-agent-spend")).toHaveTextContent("— of $20.00");
+    expect(screen.getByTestId("my-agent-access-intro")).toHaveTextContent("A call can still be refused, for example for how it signed in.");
+    expect(document.body).not.toHaveTextContent(/budget|spend this period|\$/i);
     expect(screen.getByTestId("my-agent-no-bindings")).toBeInTheDocument();
   });
 
@@ -380,6 +383,20 @@ describe("MyAgentDetail", () => {
       renderAt();
       expect(await screen.findByTestId("my-agent-awaiting")).toHaveTextContent("awaits an administrator's approval");
       expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
+    });
+
+    // A user's agent is stored as active while it waits, a project's as
+    // suspended. Neither is what the page says (znqr.576).
+    it.each(["active", "suspended"])("shows neither a status nor its text while a %s agent awaits approval", async (agent_status) => {
+      const servers = [{ id: 6, name: "Tickets", slug: "tickets", governance: { mode: "idp", issuers: ["https://idp.example"] } }];
+      const bindings = [{ id: 0, kind: "key", value: "17", switched_off: true }];
+      answer({ data: agent(2, { agent_status, bindings, awaiting_approval: true, access: access({ mcp_servers: servers }) }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-access-intro")).toHaveTextContent("This is what it can reach once it is approved.");
+      expect(screen.queryByText(agent_status)).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/is suspended|can still be refused/);
+      expect(screen.getAllByTestId("my-agent-not-stopped")).toHaveLength(1);
+      expect(screen.getByTestId("my-agent-not-stopped")).toHaveTextContent(/^Waiting for approval does not stop/);
     });
 
     it.each(["active", "suspended"])("offers no Suspend or Resume while a %s agent awaits approval", async (agent_status) => {

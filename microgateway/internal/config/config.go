@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/caarlos0/env/v9"
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog/log"
@@ -170,8 +171,13 @@ type CacheConfig struct {
 
 // GatewayConfig holds gateway-specific configuration
 type GatewayConfig struct {
-	Timeout                   time.Duration `env:"GATEWAY_TIMEOUT" envDefault:"5m"`
-	MaxRequestSize            int64         `env:"GATEWAY_MAX_REQUEST_SIZE" envDefault:"10485760"`   // 10MB
+	// Timeout is the limit of a vendor call that is not streamed.
+	Timeout time.Duration `env:"GATEWAY_TIMEOUT" envDefault:"5m"`
+	// StreamIdleTimeout ends a stream whose vendor sends nothing for that long,
+	// StreamMaxDuration one that is still going after that long.
+	StreamIdleTimeout time.Duration `env:"GATEWAY_STREAM_IDLE_TIMEOUT" envDefault:"5m"`
+	StreamMaxDuration time.Duration `env:"GATEWAY_STREAM_MAX_DURATION" envDefault:"30m"`
+
 	MaxResponseSize           int64         `env:"GATEWAY_MAX_RESPONSE_SIZE" envDefault:"52428800"`  // 50MB
 	EnableFilters             bool          `env:"GATEWAY_ENABLE_FILTERS" envDefault:"true"`
 	EnableAnalytics           bool          `env:"GATEWAY_ENABLE_ANALYTICS" envDefault:"true"`
@@ -545,6 +551,10 @@ func Load(envFile string) (*Config, error) {
 			Msg("NATIVE_API_MAX_BODY_BYTES is above the maximum of 256 MiB; using the maximum")
 	})
 
+	if w := cfg.Gateway.maxRequestSizeWarning(); w != "" {
+		log.Warn().Msg(w)
+	}
+
 	// Debug: Log OCI plugin configuration
 	log.Debug().
 		Str("cache_dir", cfg.OCIPlugins.CacheDir).
@@ -554,6 +564,9 @@ func Load(envFile string) (*Config, error) {
 		Msg("OCI plugin configuration loaded")
 
 	// Validate configuration
+	if err := cfg.Gateway.validateStreamLimits(); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -570,6 +583,36 @@ func Load(envFile string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// maxRequestSizeWarning is what to log at start when GATEWAY_MAX_REQUEST_SIZE
+// is still set, or "". Shipped configs had it before 2.4, but nothing ever read
+// it. An upgrade keeps an edited config file, so it must not stop the gateway,
+// whatever its value.
+func (g GatewayConfig) maxRequestSizeWarning() string {
+	if os.Getenv("GATEWAY_MAX_REQUEST_SIZE") == "" {
+		return ""
+	}
+	limit := g.MaxRequestBodyBytes
+	if limit <= 0 {
+		limit = proxy.DefaultMaxRequestBodyBytes
+	}
+	return fmt.Sprintf("GATEWAY_MAX_REQUEST_SIZE has no effect and can be removed. PROXY_MAX_REQUEST_BODY_BYTES limits request bodies; it is %d bytes now", limit)
+}
+
+// validateStreamLimits checks GATEWAY_STREAM_IDLE_TIMEOUT and
+// GATEWAY_STREAM_MAX_DURATION.
+func (g GatewayConfig) validateStreamLimits() error {
+	if g.StreamIdleTimeout <= 0 {
+		return fmt.Errorf("GATEWAY_STREAM_IDLE_TIMEOUT must be more than 0 (for example 5m), not %s", g.StreamIdleTimeout)
+	}
+	if g.StreamMaxDuration <= 0 {
+		return fmt.Errorf("GATEWAY_STREAM_MAX_DURATION must be more than 0 (for example 30m), not %s", g.StreamMaxDuration)
+	}
+	if g.StreamIdleTimeout > g.StreamMaxDuration {
+		return fmt.Errorf("GATEWAY_STREAM_IDLE_TIMEOUT (%s) must not be more than GATEWAY_STREAM_MAX_DURATION (%s)", g.StreamIdleTimeout, g.StreamMaxDuration)
+	}
+	return nil
 }
 
 // Validate checks if the configuration is valid

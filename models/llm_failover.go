@@ -56,7 +56,7 @@ type ResolvedFailoverTriggers struct {
 	StatusCodes          map[int]bool
 	OnTimeout            bool
 	OnConnectionError    bool
-	AttemptTimeoutSecond int // 0 = use the proxy's LLM timeout
+	AttemptTimeoutSecond int // 0 = the proxy's LLM timeout, or a streamed call's idle limit
 }
 
 // EffectiveTriggers applies the defaults. Status codes below 500 other than

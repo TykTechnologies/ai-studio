@@ -241,7 +241,7 @@ const LLMDetails = () => {
   const [proxyLogSort, setProxyLogSort] = useState("time");
   const [modelPerformance, setModelPerformance] = useState([]);
   const [modelPerformanceError, setModelPerformanceError] = useState(false);
-  const [proxyLogs, setProxyLogs] = useState([]);
+  const [proxyLogs, setProxyLogs] = useState(null); // null: not known
   // id -> name for the LLMs referenced by the failover waterfall, so the
   // detail view can name a fallback instead of printing its numeric id.
   const [llmNames, setLLMNames] = useState({});
@@ -288,6 +288,8 @@ const LLMDetails = () => {
   const fetchProxyLogs = useCallback(async () => {
     // Without proxy-logs:read the API answers 403: don't ask.
     if (!canReadProxyLogs) return;
+    // An empty list says nothing about the new filters until they are answered.
+    setProxyLogs((logs) => (logs?.length ? logs : null));
     try {
       const params = {
         start_date: startDate,
@@ -312,6 +314,7 @@ const LLMDetails = () => {
       );
     } catch (error) {
       console.error("Error fetching proxy logs", error);
+      setProxyLogs(null);
     }
   }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, proxyLogSort, updatePaginationData, canReadProxyLogs]);
 
@@ -1174,7 +1177,7 @@ const LLMDetails = () => {
           </Box>
           {canReadProxyLogs && <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />}
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
-            <Table sx={{ tableLayout: "fixed", width: "100%" }}>
+            <Table sx={{ tableLayout: "fixed", width: "100%", minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "15%" }}>
@@ -1219,6 +1222,12 @@ const LLMDetails = () => {
                 <TableRow>
                   <StyledTableCell colSpan={canReadProxyLogs ? 7 : 6} align="center">
                     No proxy logs found matching "{debouncedProxyLogSearch}"
+                  </StyledTableCell>
+                </TableRow>
+              ) : proxyLogs?.length === 0 ? (
+                <TableRow>
+                  <StyledTableCell colSpan={7} align="center">
+                    No proxy logs for the selected period and filters.
                   </StyledTableCell>
                 </TableRow>
               ) : (

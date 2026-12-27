@@ -68,8 +68,8 @@ const PRICES = [
   ["Input", "cpit"],
   ["Output", "cpt"],
   ["Cache read", "cache_read_pt"],
-  ["Cache write (5 minutes)", "cache_write_pt"],
-  ["Cache write (1 hour)", "cache_write_1h_pt"],
+  ["Cache write (short)", "cache_write_pt"],
+  ["Cache write (long)", "cache_write_1h_pt"],
 ];
 const priceText = (price, currency) =>
   price ? `${(price * 1e6).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${currency}` : "Not set";
@@ -85,7 +85,7 @@ const Prices = ({ prices, withheld }) => (
     ) : (
       <>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Per million tokens, as they were when this was calculated.
+          Per million tokens, as they were when this was calculated. Short and long cache writes are kept for 5 minutes and 1 hour, or for 30 minutes and 12 hours with OpenAI.
         </Typography>
         <TableContainer>
           <Table size="small" aria-label="Model prices used">
@@ -131,7 +131,7 @@ const LeverResult = ({ lever, currency }) => {
     return (
       <Section title={title}>
         {level}
-        <Alert severity="info">Not calculated. {reasonText(lever.skipped)}</Alert>
+        <Alert severity="info">Not calculated. {reasonText(lever.skipped, lever.params)}</Alert>
       </Section>
     );
   }

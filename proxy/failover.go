@@ -83,9 +83,18 @@ type llmAttempt struct {
 
 // failoverPlan is the ordered attempt list plus the resolved trigger rules.
 type failoverPlan struct {
-	attempts       []llmAttempt
-	triggers       models.ResolvedFailoverTriggers
+	attempts []llmAttempt
+	triggers models.ResolvedFailoverTriggers
+	// attemptTimeout is a buffered attempt's; a streamed one has the
+	// configured timeout only (streamTimeout).
 	attemptTimeout time.Duration
+}
+
+// streamTimeout is the timeout of a streamed attempt until its first output,
+// 0 when none is configured: the idle limit is enough then, and LLMTimeout
+// could be shorter than a vendor takes to begin.
+func (fp failoverPlan) streamTimeout() time.Duration {
+	return time.Duration(fp.triggers.AttemptTimeoutSecond) * time.Second
 }
 
 // last reports the index of the final attempt.
@@ -419,6 +428,7 @@ func stripLoopbackMarkers(h http.Header) {
 	h.Del(hdrInternalDeadline)
 	h.Del(hdrInternalStreamTiming)
 	h.Del(hdrInternalLedger)
+	h.Del(hdrInternalStreamEnd)
 	h.Del(hdrFailoverOrigin)
 	h.Del(hdrFailoverAttempt)
 	h.Del(hdrFailoverToken)

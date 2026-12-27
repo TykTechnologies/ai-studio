@@ -145,6 +145,22 @@ describe("AgentEffectivePermissions", () => {
     expect(within(screen.getByTestId("effective-llm-1")).getByText("Allowed")).toBeInTheDocument();
   });
 
+  it("does not keep the last user's permissions when the next read fails", async () => {
+    renderPanel();
+    await pick("Alice");
+    await screen.findByTestId("effective-permissions-table");
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) =>
+      opts?.params?.user_id === "6" ? Promise.reject({ response: { status: 500, data: { errors: [{ detail: "database is down" }] } } }) : answer(url, opts),
+    );
+    await pick("bob@example.com");
+    expect(await screen.findByText("database is down")).toBeInTheDocument();
+    expect(screen.queryByTestId("effective-permissions-table")).not.toBeInTheDocument();
+    await pick("Root");
+    expect(await screen.findByTestId("effective-permissions-table")).toBeInTheDocument();
+    expect(screen.queryByText("database is down")).not.toBeInTheDocument();
+  });
+
   it("shows the API's error", async () => {
     apiClient.get.mockImplementation((url) =>
       url === "/users"

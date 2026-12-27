@@ -254,7 +254,9 @@ const (
 	daySums       = `SUM(calls) AS calls, SUM(covered_calls) AS covered_calls, SUM(blocks) AS blocks, SUM(bytes) AS bytes,
 		SUM(uncached_tokens) AS uncached_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens,
 		SUM(output_tokens) AS output_tokens, SUM(carried_tokens) AS carried_tokens, SUM(apportioned_tokens) AS apportioned_tokens,
-		SUM(cost_nanos) AS cost_nanos, SUM(carried_cost_nanos) AS carried_cost_nanos`
+		SUM(cost_nanos) AS cost_nanos, SUM(carried_cost_nanos) AS carried_cost_nanos,
+		CASE WHEN SUM(CASE WHEN cache_write_tokens <> 0 AND cache_write_1h_tokens IS NULL THEN 1 ELSE 0 END) = 0
+			THEN SUM(cache_write_1h_tokens) END AS cache_write_1h_tokens` // as addHourWrites
 )
 
 // writeDay replaces a day of an App and user by the sum of its shares.

@@ -67,6 +67,9 @@ func (a *API) registerMCPServer(c *gin.Context) {
 		!requireInternalHostAdmin(c, "Only an administrator may set jwt_policy_id (the access policy for OAuth 2.1 tokens)") {
 		return
 	}
+	if !mayAcceptUpstreamAudiences(c, in.AcceptedUpstreamAudiences) {
+		return
+	}
 	// The wizard's discovery list is capped where it is listed (1,000
 	// tools); a longer one did not come from it.
 	if len(in.DiscoveredTools) > maxRegisterDiscoveredTools {
@@ -88,6 +91,15 @@ func (a *API) registerMCPServer(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"server": srv, "warnings": preview.Warnings, "endpoint_url": preview.EndpointURL})
+}
+
+// mayAcceptUpstreamAudiences refuses names of upstream audiences from anybody
+// but an administrator, in a dry run as well: they let clients in with tokens
+// that were issued for the upstream. Without names, a dry run tells anybody
+// who may register or push what has to be accepted.
+func mayAcceptUpstreamAudiences(c *gin.Context, names []string) bool {
+	return len(names) == 0 ||
+		requireInternalHostAdmin(c, "Only an administrator may set accepted_upstream_audiences (the server also accepts tokens issued for the upstream)")
 }
 
 // discoverMCPServerTools godoc
@@ -150,6 +162,9 @@ func (a *API) pushMCPServer(c *gin.Context) {
 	var in tykmcp.PushInput
 	if err := c.ShouldBindJSON(&in); err != nil || len(in.Definition) == 0 {
 		webhookBadRequest(c, "definition is required")
+		return
+	}
+	if !mayAcceptUpstreamAudiences(c, in.AcceptedUpstreamAudiences) {
 		return
 	}
 	dryRun := isDryRun(c)

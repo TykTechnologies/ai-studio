@@ -220,9 +220,11 @@ type whatIfScope struct {
 	baseline models.WhatIfTotals
 	// elsewhere are the tools and MCP servers called in what was left out because
 	// of its currency.
-	elsewhere map[string]bool
-	prices    map[uint]models.ModelPrice // those that divided a cost
-	raw       []rawLever
+	elsewhere   map[string]bool
+	otherModels map[string]bool            // those of what was left out like that
+	recorded    map[string]cacheWrites     // by model, see hourWrites
+	prices      map[uint]models.ModelPrice // those that divided a cost
+	raw         []rawLever
 }
 
 // rawLever is what a lever does with the raw ledgers of the sessions. All levers
@@ -238,7 +240,7 @@ func (s *whatIfScope) eachRaw(each func(sessionLedger), done func(baseline model
 }
 
 func newWhatIfScope(currencies map[string]int64) *whatIfScope {
-	s := &whatIfScope{prices: map[uint]models.ModelPrice{}}
+	s := &whatIfScope{prices: map[uint]models.ModelPrice{}, otherModels: map[string]bool{}, recorded: map[string]cacheWrites{}}
 	for _, c := range slices.Sorted(maps.Keys(currencies)) {
 		if s.currency == "" || currencies[c] > currencies[s.currency] {
 			s.currency = c
@@ -278,7 +280,7 @@ func loadSessions(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 			addWhatIf(&s.baseline, f.LedgerAmounts)
 		}
 	}
-	s.elsewhere = calledIn(others)
+	s.leftOut(others)
 	return s, nil
 }
 
@@ -314,11 +316,19 @@ func loadPeriod(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 			s.usage = append(s.usage, u)
 		}
 	}
-	s.elsewhere = calledIn(others)
+	s.leftOut(others)
 	if leftOut > 0 {
 		s.baseline.LeftOut = []models.WhatIfLeftOut{{Calls: leftOut, Reason: models.WhatIfCurrency}}
 	}
 	return s, nil
+}
+
+// leftOut keeps what matters of the usage in other currencies.
+func (s *whatIfScope) leftOut(others []models.LedgerUsage) {
+	s.elsewhere = calledIn(others)
+	for _, u := range others {
+		s.otherModels[u.Model] = true
+	}
 }
 
 func addWhatIf(t *models.WhatIfTotals, a models.LedgerAmounts) {
@@ -464,7 +474,13 @@ func (unusedMCP) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *model
 		out.Skipped = models.WhatIfTooManyTools
 		return nil
 	}
+	// There can still be servers that the vendor connects to (vendorRun).
+	noMCP := !slices.ContainsFunc(s.usage, func(u models.LedgerUsage) bool { return u.CategoryID == contextledger.CategoryMCPToolDefs })
 	byServer := func() {
+		if noMCP {
+			out.Skipped = models.WhatIfNoMCPTools
+			return
+		}
 		servers, known := mcpServers(s.usage)
 		if !known {
 			out.Skipped = models.WhatIfTooManyTools
@@ -490,6 +506,10 @@ func (unusedMCP) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *model
 			return
 		}
 		out.Level = contextledger.LevelLedger
+		if noMCP && len(tools) == 0 {
+			out.Skipped = models.WhatIfNoMCPTools
+			return
+		}
 		s.unused(slices.Collect(maps.Values(tools))).from(baseline, out)
 	})
 	return nil

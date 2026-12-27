@@ -460,7 +460,21 @@ const (
 	//     on an App's key at its last check (midsommar-clean-a298). Additive:
 	//     older code ignores it, and without it the first check after the
 	//     upgrade records it.
-	SchemaVersion          = 95
+	// 96: refresh_tokens.reuse_refused_at and replacement_until (nullable) and
+	//     their partial indexes (midsommar-clean-d5wx.450, TAS-102): a used
+	//     refresh token of Claude Code's sign-in client was refused, and a
+	//     sign-in revoked for it may be replaced. Additive: older code revokes
+	//     the sign-in of such a token at once, and ignores both when the user
+	//     signs in again.
+	// 97: idx_llm_chat_records_unexpected_agent_type (partial,
+	//     models.ConcurrentIndexes; midsommar-clean-d5wx.502, TAS-107): the
+	//     calls from an agent type their project doesn't expect. Additive.
+	// 98: cache_write_1h_tokens (nullable) in ledger_daily_rollups,
+	//     ledger_session_days, ledger_session_rollups and ledger_turn_rollups
+	//     (midsommar-clean-d5wx.508, TAS-106): the part of the cache writes
+	//     that is kept for an hour. Additive: older code writes NULL there,
+	//     which is read as not known.
+	SchemaVersion          = 98
 	MinReaderSchemaVersion = 94
 )
 

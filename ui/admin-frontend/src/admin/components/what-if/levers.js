@@ -62,6 +62,10 @@ const REASONS = {
   needs_sessions: "It needs the details of single calls. Choose sessions instead of a period.",
   needs_period: "It needs a period instead of sessions.",
   no_calls: "There are no covered calls to calculate with.",
+  model_not_used: "No calls of that model in this scope.",
+  no_mcp_tools: "These calls had no MCP tools.",
+  cache_split:
+    "The model has different prices for keeping the prompt cache for a short and a long time. The breakdown of some of these calls was made by an older version, which did not save how much they wrote for each.",
   no_price: "The model prices do not have all that is needed.",
   no_cache_lifetime: "No call wrote to a cache whose lifetime can be chosen.",
   raw_expired: "The details of the calls are no longer kept.",
@@ -69,7 +73,8 @@ const REASONS = {
   session_gone: "The breakdown of the session is gone.",
   currency: "The cost is in another currency.",
 };
-export const reasonText = (reason) => REASONS[reason] || reason;
+export const reasonText = (reason, params) =>
+  reason === "model_not_used" && params?.from ? `No calls of the model ${params.from} in this scope.` : REASONS[reason] || reason;
 
 /** The data a lever is calculated from, or would need. */
 const LEVELS = {

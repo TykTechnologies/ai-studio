@@ -57,7 +57,7 @@ func TestCatalogAgentTypeFindsDeclaredSpellings_Postgres(t *testing.T) {
 		require.Len(t, usage.Rows, 1)
 		assert.EqualValues(t, 3, usage.Rows[0].Requests)
 
-		_, n, err := GetProxyLogsForAppID(db, from, to, 1, 1, 10, "", ProxyLogFilter{AgentType: &id})
+		_, n, err := GetProxyLogsWithLatencyForApp(db, from, to, 1, 1, 10, "", ProxyLogFilter{AgentType: &id})
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, n)
 		for _, sort := range []string{ProxyLogSortTime, ProxyLogSortLatency} {
@@ -66,7 +66,7 @@ func TestCatalogAgentTypeFindsDeclaredSpellings_Postgres(t *testing.T) {
 			assert.EqualValues(t, 2, n)
 			assert.Len(t, logs, 2)
 		}
-		logs, n, err := GetProxyLogsForAppID(db, from, to, 1, 1, 10, "", ProxyLogFilter{SessionID: &session})
+		logs, n, err := GetProxyLogsWithLatencyForApp(db, from, to, 1, 1, 10, "", ProxyLogFilter{SessionID: &session})
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n)
 		assert.Equal(t, "acme.bot", logs[0].AgentTypeID)

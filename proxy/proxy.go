@@ -211,12 +211,22 @@ type Config struct {
 	// verify the certificate: it is talking to its own process.
 	TLSEnabled bool
 
-	// LLMTimeout is the timeout for upstream LLM HTTP requests (both streaming and REST).
-	// Defaults to 5 minutes if zero, suitable for long-running agentic workloads.
+	// LLMTimeout is the timeout for upstream LLM HTTP requests that are not
+	// streamed. Defaults to 5 minutes if zero, suitable for long-running agentic
+	// workloads.
 	LLMTimeout time.Duration
 
+	// StreamIdleTimeout ends a stream whose vendor sends nothing for that long,
+	// its response headers included; StreamMaxDuration ends one that is still
+	// going after that long. Zero values use DefaultStreamIdleTimeout and
+	// DefaultStreamMaxDuration.
+	StreamIdleTimeout time.Duration
+	StreamMaxDuration time.Duration
+
 	// Server timeouts for the standalone proxy HTTP server (used by proxy.Start()).
-	// These are not used when the proxy is mounted into another server.
+	// When the proxy is mounted into another server, only ServerWriteTimeout is
+	// used: it limits how long a client of an LLM route may take to receive what
+	// is sent (see limitSending). Set it to that server's WriteTimeout.
 	// Zero values use defaults: ReadTimeout=5m, WriteTimeout=10m, IdleTimeout=5m.
 	ServerReadTimeout  time.Duration
 	ServerWriteTimeout time.Duration
@@ -774,7 +784,7 @@ func (p *Proxy) createHandler() http.Handler {
 	if p.config != nil && p.config.ServerTiming {
 		h = serverTimingMiddleware(h)
 	}
-	return requestStartMiddleware(h, unifiedPathPrefix)
+	return p.limitSending(requestStartMiddleware(h, unifiedPathPrefix), unifiedPathPrefix)
 }
 
 // requestStartMiddleware notes when the request arrived, so the analytics
@@ -1211,6 +1221,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	r = withHopEnd(r)
 	// A failover rung arriving from the outer hop carries a trusted marker;
 	// keep it on the context so this attempt's analytics can say so.
 	if m, ok := p.parseFailoverMarker(r); ok {
@@ -1439,6 +1450,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	if authAtRoundTrip(llm) {
 		transport = &sigV4Transport{base: upstreamTransport, sign: func(req *http.Request) error { return p.setVendorAuthHeader(req, llm) }}
 	}
+	var upstreamRead bodyReadError
 	httpProxy := &httputil.ReverseProxy{
 		Director:  proxyDirector,
 		Transport: transport,
@@ -1447,7 +1459,11 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		ModifyResponse: func(resp *http.Response) error {
 			chain.rewriteResponse(resp)
 			respStatus = resp.StatusCode
-			return setTokensUsedHeader(resp, string(llm.Vendor))
+			if err := setTokensUsedHeader(resp, string(llm.Vendor)); err != nil {
+				return err // answered and recorded through ErrorHandler
+			}
+			upstreamRead.watch(resp)
+			return nil
 		},
 		// No response arrived. The default handler wrote a bare 502 even on a
 		// timeout and left respStatus at 200, so metrics and the span
@@ -1460,7 +1476,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				respondWithError(w, respStatus, credMsg, err, false)
 				return
 			}
-			respStatus = loopbackAwareTransportStatus(req, err)
+			// r, not req: the markers of a loopback hop are stripped from
+			// what goes to the vendor.
+			respStatus = loopbackAwareTransportStatus(r, err)
+			end := failedStreamEnd(r, err)
+			noteStreamEnd(r, string(llm.Vendor), end)
+			tellOuterHop(r, end)
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to make upstream request", err), err, false)
 		},
 	}
@@ -1476,7 +1497,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 	if needsBuffering {
 		bufferedCapture := newBufferedResponseCapture(w)
-		httpProxy.ServeHTTP(bufferedCapture, r)
+		if !p.serveUpstream(httpProxy, bufferedCapture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
+			abortStream(w, r)
+			return
+		}
 
 		// Execute REST-only response hooks (hooks modify the buffered response in-place)
 		if p.responseHookManager != nil && p.hasResponseHooks() {
@@ -1528,7 +1552,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		})
 	} else {
 		capture := newResponseCapture(w)
-		httpProxy.ServeHTTP(capture, r)
+		if !p.serveUpstream(httpProxy, capture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
+			abortStream(w, r)
+			return
+		}
 		p.goAnalyzeFor(r, func() {
 			p.analyzeResponse(llm, app, capture.statusCode, capture.CapturedBody(), reqBody, r)
 		})
@@ -2200,6 +2227,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
 	}
+	r = withHopEnd(r)
 	// A failover rung arriving from the outer hop carries a trusted marker;
 	// keep it on the context so this attempt's analytics can say so.
 	if m, ok := p.parseFailoverMarker(r); ok {
@@ -2372,7 +2400,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// content-length over HTTP/2, which some upstreams refuse (Anthropic on
 	// Azure AI Foundry: 400 no_content_length_header; TAS-82). It also sets
 	// GetBody, so the transport can resend the body on a retry.
-	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), bytes.NewReader(sentBody))
+	limits := p.limitStream(r)
+	defer limits.release()
+	upstreamReq, err := http.NewRequestWithContext(limits.ctx, r.Method, upstreamURL.String(), bytes.NewReader(sentBody))
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to create upstream request for streaming", err, false)
 		return
@@ -2413,7 +2443,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 
 	client := &http.Client{
-		Timeout:   p.config.llmTimeout(),
 		Transport: upstreamTransport,
 		// A vendor's redirect goes back to the client as it came, as on the
 		// REST path (httputil.ReverseProxy never follows one): following it
@@ -2425,9 +2454,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// transport error with no response does so with the status the client got.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer func() { sc.complete(respStatus, nil, nil, 0) }()
-	resp, err := client.Do(upstreamReq)
+	resp, err := limits.answered(client.Do(upstreamReq))
 	if err != nil {
 		respStatus = loopbackAwareTransportStatus(r, err)
+		end := failedStreamEnd(r, err)
+		noteStreamEnd(r, string(llm.Vendor), end)
+		tellOuterHop(r, end)
 		// No response arrived, but the request was made and failed: record it,
 		// as the REST path's ErrorHandler does, so a vendor outage shows in
 		// analytics. /ai/ and the unified /v1 route through here too.
@@ -2449,7 +2481,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if p.hasResponseFilters(llm) && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		body, whole, err := plainJSONAnswer(resp)
 		if err != nil {
-			respStatus = http.StatusBadGateway
+			respStatus = loopbackAwareTransportStatus(r, err)
+			end := failedStreamEnd(r, err)
+			noteStreamEnd(r, string(llm.Vendor), end)
+			tellOuterHop(r, end)
+			status := respStatus
+			p.goAnalyzeFor(r, func() {
+				p.analyzeStreamingResponse(llm, app, r, status, upstreamFailureBody(status, err), reqBody, nil, time.Now(), "")
+			})
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to read upstream response", err), err, false)
 			return
 		}
@@ -2514,9 +2553,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// connection as soon as it has the finish event, so the last write here
 	// routinely fails after a complete response.
 	clientGone := false
-	// upstreamBroke is set when the upstream's connection failed in the middle
-	// of the stream. The client's then ends the same way (abortStream).
+	// upstreamBroke is set when the upstream's connection failed, or a gateway
+	// limit passed, in the middle of the stream. The client's then ends the
+	// same way (abortStream).
 	upstreamBroke := false
+	end := streamCompleted
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2593,7 +2634,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					for _, ev := range events {
 						textBuffer.observe(ev)
 					}
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				chunk = nil
@@ -2688,7 +2729,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			if len(chunk) > 0 {
 				textBuffer.sent = textBuffer.passed // a write that fails may have sent some of it
 				if _, werr := w.Write(chunk); werr != nil {
-					clientGone = true
+					clientGone, end = true, goneStreamEnd(r)
 					break
 				}
 				sent += len(chunk)
@@ -2703,7 +2744,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			break
 		}
 		if readErr != nil {
-			if r.Context().Err() != nil {
+			end = failedStreamEnd(r, readErr)
+			if end == streamClientLeft || end.timedOut() && errors.Is(r.Context().Err(), context.Canceled) {
 				// The caller hung up: the server cancelled the request
 				// context, which cancelled the upstream read with it. That is
 				// the usual way a departed client shows up here, before any
@@ -2839,11 +2881,24 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			f.Flush()
 		}
 	}
-	if !isErr && !clientGone && !streamEnded(fullResponse.Bytes(), cut) {
-		// The upstream closed the stream cleanly but before its end event:
-		// it was cut short, as if the connection had broken.
-		log.Warn().Ctx(r.Context()).Str("vendor", string(llm.Vendor)).Msg("Upstream closed the stream before its end")
-		isErr = true
+	// A client that has the whole answer, its end included, has lost nothing.
+	lost := false
+	if upstreamBroke {
+		lost = unsent || !streamWhole(fullResponse.Bytes(), cut)
+	} else if !streamEnded(fullResponse.Bytes(), cut) {
+		if !clientGone {
+			// The upstream closed the stream cleanly but before its end event:
+			// it was cut short, as if the connection had broken.
+			end = streamVendorBroke
+		}
+		isErr = end.cutOff()
+		lost = isErr
+	} else {
+		end = streamCompleted
+	}
+	noteStreamEnd(r, string(llm.Vendor), end)
+	if lost {
+		tellOuterHop(r, end)
 	}
 	if !isErr {
 		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
@@ -2860,16 +2915,15 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// Execute OnStreamComplete hook for plugins (e.g., caching)
 		sc.complete(resp.StatusCode, resp.Header, fullResponse.Bytes(), chunkIndex)
 	} else {
-		// The upstream broke off mid-stream: the client has a truncated
-		// stream, which no cache may store. What it generated so far is
-		// still billed by the vendor, and charged here.
+		// The upstream broke off mid-stream, or a limit passed: the client has
+		// a truncated stream, which no cache may store. What it generated so
+		// far is still billed by the vendor, and charged here.
 		p.goAnalyzeFor(r, func() {
-			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
+			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(end.cutReason()), end.logStatus(), nil, fullResponse.Bytes(), reqBody, responses)
 		})
-		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
+		sc.complete(end.logStatus(), resp.Header, fullResponse.Bytes(), chunkIndex)
 	}
-	// A client that has the whole answer, its end included, has lost nothing.
-	if upstreamBroke && (unsent || !streamWhole(fullResponse.Bytes(), cut)) {
+	if upstreamBroke && lost {
 		abortStream(w, r)
 	}
 }

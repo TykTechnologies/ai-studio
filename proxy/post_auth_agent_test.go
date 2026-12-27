@@ -82,7 +82,7 @@ func TestPostAuth_SeesTheAgent(t *testing.T) {
 				ResolveAgent: func(r *http.Request, id *AuthIdentity) error {
 					req := agentregistry.Request{Identity: &id.IdentityContext}
 					if id.Method == AuthMethodToken {
-						req.IssuerID = 7
+						req.IssuerID, req.IssuerURL = 7, "https://idp.example"
 					}
 					a, err := tc.reg.Resolve(req)
 					if err != nil {
