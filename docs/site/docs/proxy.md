@@ -455,9 +455,9 @@ A client can still receive more than that. What happens above the limit depends 
 
 | Answer over the limit | What the client gets |
 |---|---|
-| Not streamed, on `/llm/`, and no response plugin or response filter applies to the LLM | The whole answer |
-| Not streamed, on `/llm/`, and a response plugin or response filter applies to the LLM | `400` with the code `response_too_large` and the name of the setting |
-| Not streamed, on `/ai/`, `/v1` or `/anthropic/` | The same `400` if the text, or a single event from the vendor, is over the limit. The text includes tool call arguments |
+| Not streamed, on `/llm/`, or from Bedrock on any route, and no response plugin or response filter applies to the LLM | The whole answer |
+| Not streamed, on `/llm/`, or from Bedrock on any route, and a response plugin or response filter applies to the LLM | `400` with the code `response_too_large` and the name of the setting |
+| Not streamed, on `/ai/` or `/v1`, from a vendor other than Bedrock | The same `400` if the text, or a single event from the vendor, is over the limit. The text includes tool call arguments |
 | Streamed | The whole answer, except in the cases below |
 
 A stream on `/llm/rest/` is treated like an answer that is not streamed, unless the LLM has response filters: then it is handled as on `/llm/stream/`.
