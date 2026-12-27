@@ -149,7 +149,7 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Subject mode | **Automatic** (the default). It recognizes the tokens of service accounts; see below. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`, [with these values](#service-tokens-that-automatic-recognizes). They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise).
+**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`, [with these values](#service-tokens-that-automatic-recognizes). They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise). If you can't add them, choose **Never a person** for a realm that gives tokens to service clients only. If the realm also signs people in, give the service client a **Hardcoded claim** mapper that sets `sub` to its client ID. The mapper applies to every token of that client, so add it only to a client that no person signs in through; otherwise use a separate client for the service.
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
@@ -163,11 +163,11 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 
 | Subject mode | The token names |
 |---|---|
-| Automatic | The client itself, when the subject is the client ID or the token is a [service token of Keycloak, Auth0 or Entra](#service-tokens-that-automatic-recognizes). Otherwise a person. |
-| Always a person | A person. |
+| Automatic | The client itself, when the subject is the same as the client ID claim you set, `client_id` or `azp`, or the token is a [service token of Keycloak, Auth0 or Entra](#service-tokens-that-automatic-recognizes). Otherwise a person. Without a subject, the client itself. |
+| Always a person | A person. Without a subject, the client itself. |
 | Never a person | The client itself. |
 
-A token without `sub` (or the subject claim you set) names no person, in every mode.
+The subject is `sub`, or the subject claim you set. A token without it names no person, in every mode.
 
 **Microsoft Entra ID, without `act`.** The adapter reads Entra's own claims. People are identified by `oid`, not `sub`:
 
@@ -206,7 +206,7 @@ With the generic adapter, a token without `act` is a service token when everythi
 - There is no `scp`. An empty one or `/` counts as none.
 - `idtyp` is `app`. Or `sub` is the same as `oid`, and the token has neither `tfp` nor `acr`.
 
-If something in the list is missing or different, the token names a person, unless its `sub` is the client ID or it has no `sub`.
+If something in the list is missing or different, the token names a person, unless its subject is the client or it has none, as in the [table above](#who-a-token-names).
 
 ## Tokens that name a person
 
