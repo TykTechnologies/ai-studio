@@ -69,7 +69,7 @@ Register an application for your API, with **app roles** for the permissions you
 
 Bind the client with **Tenant ID** = the directory (tenant) ID and **Client ID** = the client application's Application (client) ID. The client gets a token from `https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token` with `grant_type=client_credentials` and `scope=<API Application ID URI>/.default`.
 
-Use the Entra adapter for people and for service clients. It identifies people by `oid`, which is the same for every application, and it recognizes Entra's agent identities. The generic adapter also recognizes an app-only token of a service client in subject mode **Automatic**.
+Use the Entra adapter for people and for service clients. It identifies people by `oid`, which is the same for every application, and it recognizes Entra's agent identities. The generic adapter also recognizes an app-only token of a service client in subject mode **Automatic**, [by these claims](#service-tokens-that-automatic-recognizes).
 
 **For Entra agents: add the optional claims.** This step is required for every Entra agent. Entra puts the [claims that identify an agent](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims) into an access token only when the API application asks for them. Open the API application's registration, choose **Manifest**, and add these four entries to `optionalClaims.accessToken`:
 
@@ -129,7 +129,7 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 | Tenant claim | `iss` |
 | Client ID claim | `client_id` (RFC 9068 profile) or `azp` (Auth0 profile) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Automatic** (the default). It recognizes the tokens of Machine to Machine applications, in both profiles. |
+| Subject mode | **Automatic** (the default). It recognizes the tokens of Machine to Machine applications, in both profiles, [by these claims](#service-tokens-that-automatic-recognizes). |
 | Permissions claim | `scope` (the granted scopes), or `permissions` when the API has **Enable RBAC** and **Add Permissions in the Access Token** turned on |
 
 Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
@@ -149,7 +149,7 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Subject mode | **Automatic** (the default). It recognizes the tokens of service accounts; see below. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`. They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise).
+**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`, [with these values](#service-tokens-that-automatic-recognizes). They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise).
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
@@ -163,9 +163,11 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 
 | Subject mode | The token names |
 |---|---|
-| Automatic | The client itself, when the subject is the client ID or the token is a service token of Keycloak, Auth0 or Entra. Otherwise a person. |
+| Automatic | The client itself, when the subject is the client ID or the token is a [service token of Keycloak, Auth0 or Entra](#service-tokens-that-automatic-recognizes). Otherwise a person. |
 | Always a person | A person. |
 | Never a person | The client itself. |
+
+A token without `sub` (or the subject claim you set) names no person, in every mode.
 
 **Microsoft Entra ID, without `act`.** The adapter reads Entra's own claims. People are identified by `oid`, not `sub`:
 
@@ -178,6 +180,33 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 | Anything else | The client. It never becomes a person. |
 
 > **Service clients of another provider.** Look at a token of such a client. If its `sub` is not the client ID, **Automatic** takes it for a person: a client bound to an [agent](./agent-identity.md#agents) is then refused with 403 `subject_not_provisioned`, and the calls of a client bound to any other App count as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise). Choose **Never a person** if the issuer gives tokens to service clients only. If it also signs people in, have the provider put the client ID in `sub` of the service client's tokens.
+
+### Service tokens that Automatic recognizes
+
+With the generic adapter, a token without `act` is a service token when everything in one of these lists is true. The *client* is the value of the issuer's **Client ID claim** in the token. The other claims are read under the names below, whatever claims you set for the issuer.
+
+**Keycloak**
+
+- `azp` is the client.
+- `client_id` is the client (`clientId` in older versions).
+- `preferred_username` is `service-account-` followed by the client in lower case.
+- `clientHost` or `clientAddress` is there and not empty.
+
+**Auth0**
+
+- `azp` or `client_id` is the client. If the token has both, both are.
+- `sub` is the client followed by `@clients`.
+- `iss` has the form `https://<host>/`.
+- `gty` is `client-credentials`, or the token has no `gty`.
+
+**Entra**
+
+- `azp` or `appid` is the client. If the token has both, both are.
+- `tid` is there, and is also a part of the path of `iss`.
+- There is no `scp`. An empty one or `/` counts as none.
+- `idtyp` is `app`. Or `sub` is the same as `oid`, and the token has neither `tfp` nor `acr`.
+
+If something in the list is missing or different, the token names a person, unless its `sub` is the client ID or it has no `sub`.
 
 ## Tokens that name a person
 
