@@ -225,8 +225,10 @@ The Microgateway reads the **same settings under different names** — `GATEWAY_
 ### Gateway request limits
 The embedded gateway and the Microgateway read the same variable names. See [Request limits and client headers](./proxy.md#request-limits-and-client-headers).
 
-*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. Native API operations keep their own limits (below).
+*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. The `/v1` completions and the decision routes also refuse a body over 10 MiB, whatever this setting is. Native API operations keep their own limits (below).
 *   Extra client headers never forwarded to a vendor (`PROXY_STRIP_CLIENT_HEADERS`): comma-separated header names, added to the built-in list; a trailing `*` names a prefix (`X-Internal-*`). Default: none.
+
+The Microgateway also has a setting for how much of one answer it keeps in memory, `GATEWAY_MAX_RESPONSE_SIZE`. The embedded gateway's limit is fixed at the same default, 50 MiB. See [Large answers](./proxy.md#large-answers).
 
 ### Gateway for agent plugins
 `AGENT_GATEWAY_URL` is the base URL of the gateway that [agent plugins](./plugins-studio-agent.md) send their LLM and decision calls to. Default: AI Studio's embedded gateway, `http://localhost:<PROXY_PORT>`. Set it to send these calls through a Microgateway, for example `https://gateway.example.com:8080`.

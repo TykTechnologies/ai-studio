@@ -128,9 +128,9 @@ GATEWAY_TIMEOUT=5m                # Calls that are not streamed
 GATEWAY_STREAM_IDLE_TIMEOUT=5m    # Streams: longest silence from the vendor
 GATEWAY_STREAM_MAX_DURATION=30m   # Streams: longest whole stream
 
-# Request size limits
-GATEWAY_MAX_REQUEST_SIZE=10MB
-GATEWAY_MAX_RESPONSE_SIZE=50MB
+# Size limits, in bytes
+PROXY_MAX_REQUEST_BODY_BYTES=67108864
+GATEWAY_MAX_RESPONSE_SIZE=52428800
 
 # Concurrency settings
 GATEWAY_MAX_CONCURRENT_REQUESTS=1000
@@ -139,11 +139,23 @@ GATEWAY_WORKER_POOL_SIZE=100
 
 Lower timeouts do not make answers faster. They only cut off slow ones.
 
+**Memory for large answers.** Plan for the number of large answers the gateway handles at the same time. This is what one call added to the resident memory of a fresh Microgateway in our tests, with the default `GATEWAY_MAX_RESPONSE_SIZE` of 50 MiB:
+
+| Answer | Added memory |
+|---|---|
+| Stream of 120 to 360 MiB | 310 to 430 MiB |
+| Not streamed, over the limit | 130 MiB |
+| Not streamed, 48 MiB | 180 MiB |
+| Not streamed, 48 MiB, with a response plugin | 360 to 370 MiB |
+| Not streamed, 48 MiB, with a guardrail on responses | 450 to 470 MiB |
+
+If memory is short, lower `GATEWAY_MAX_RESPONSE_SIZE`. See [Large answers](../../../docs/site/docs/proxy.md#large-answers) for what that changes.
+
 ### HTTP Server Tuning
 ```bash
-# HTTP server performance
-READ_TIMEOUT=15s
-WRITE_TIMEOUT=15s
+# HTTP server
+READ_TIMEOUT=300s    # How long a client may take to send its request
+WRITE_TIMEOUT=300s   # How long sending to the client may take
 IDLE_TIMEOUT=60s
 
 # Keep-alive settings

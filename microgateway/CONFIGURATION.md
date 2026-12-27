@@ -56,8 +56,8 @@ The microgateway supports multiple configuration methods in order of precedence:
 | `GATEWAY_TIMEOUT` | 5m | How long an LLM call that is not streamed may take. Streams have their own limits, below |
 | `GATEWAY_STREAM_IDLE_TIMEOUT` | 5m | Ends a stream when the vendor has sent nothing for this long, also before its first byte. Must be more than 0 and not above `GATEWAY_STREAM_MAX_DURATION` |
 | `GATEWAY_STREAM_MAX_DURATION` | 30m | Ends a stream that is still running after this long, all failover attempts together. Must be more than 0. To set it below 5 minutes, lower `GATEWAY_STREAM_IDLE_TIMEOUT` too, or the gateway does not start. See [Time limits](../docs/site/docs/proxy.md#time-limits) |
-| `GATEWAY_MAX_REQUEST_SIZE` | 10MB | Maximum request body size |
-| `GATEWAY_MAX_RESPONSE_SIZE` | 50MB | Maximum response body size |
+| `PROXY_MAX_REQUEST_BODY_BYTES` | 67108864 (64 MiB) | Largest request body, in bytes (a plain number). A larger one is refused with `413`. Some routes have lower limits of their own. See [Request limits](../docs/site/docs/proxy.md#request-limits-and-client-headers) |
+| `GATEWAY_MAX_RESPONSE_SIZE` | 52428800 (50 MiB) | Most of one answer the gateway keeps in memory, in bytes (a plain number), counted after decompression. Larger answers still reach the client, unless the gateway has to hold them whole. See [Large answers](../docs/site/docs/proxy.md#large-answers) |
 | `OVERLOAD_SHEDDING_ENABLED` | true | Refuse new proxy requests with `503` + `Retry-After: 1` (OpenAI-shaped error, code `overloaded`) while the gateway is overloaded, instead of risking an out-of-memory kill. Management, health, metrics and plugin endpoints are never refused |
 | `OVERLOAD_MEMORY_LIMIT` | auto | Memory limit shedding is judged against (`2GiB`, `1536MiB`, bytes). Unset: `GOMEMLIMIT`, else the container's cgroup limit; with neither, only `MAX_INFLIGHT_REQUESTS` applies |
 | `OVERLOAD_MEMORY_THRESHOLD` | 0.85 | Fraction of the limit at which shedding starts (Go heap goal + goroutine stacks); it stops 5 points below |
@@ -404,8 +404,9 @@ ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
 
 # Server
-READ_TIMEOUT=15s
-WRITE_TIMEOUT=15s
+# Shorter times do not make answers faster, they cut off slow clients
+READ_TIMEOUT=300s
+WRITE_TIMEOUT=300s
 IDLE_TIMEOUT=60s
 ```
 
