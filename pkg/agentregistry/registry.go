@@ -48,11 +48,15 @@ type Key struct {
 type Registry struct {
 	agents   map[uint]*Agent
 	bindings map[Key]*Agent
+	// entra is the Entra agent bindings by issuer and value (EntraAgent).
+	entra map[Key]*Agent
 	// unresolved is the Apps known to be agents that agents does not hold.
 	unresolved map[uint]bool
 	// unchecked: the gateway could not read which agents are suspended
 	// (NewUnchecked).
 	unchecked bool
+	// untold: the control plane has not sent its agents yet (NewUntold).
+	untold bool
 }
 
 // ErrUnresolved: the request's App is an agent, but its registry entry (its
@@ -65,7 +69,7 @@ var ErrUnresolved = errors.New("the App is an agent whose configuration has not 
 // App id are left out, and a binding repeated across agents (the hub keeps
 // them unique) resolves to none of them.
 func New(cfgs []*pb.AgentAppConfig) *Registry {
-	r := &Registry{agents: map[uint]*Agent{}, bindings: map[Key]*Agent{}}
+	r := &Registry{agents: map[uint]*Agent{}, bindings: map[Key]*Agent{}, entra: map[Key]*Agent{}}
 	repeated := map[Key]bool{}
 	for _, c := range cfgs {
 		if c == nil || c.AppId == 0 {
@@ -83,6 +87,12 @@ func New(cfgs []*pb.AgentAppConfig) *Registry {
 				repeated[k] = true
 			}
 			r.bindings[k] = a
+			if k.Kind == models.AppBindingEntraAgent {
+				k.TenantID = ""
+				if r.entra[k] == nil {
+					r.entra[k] = a
+				}
+			}
 		}
 	}
 	for k := range repeated {
@@ -117,6 +127,15 @@ func NewUnchecked(cfgs []*pb.AgentAppConfig, known map[uint32]bool) *Registry {
 	return r
 }
 
+// NewUntold is NewKnowing for a gateway that has only a snapshot's agents, as
+// the control plane has not sent it any others yet. Those it has are resolved
+// as in NewKnowing.
+func NewUntold(cfgs []*pb.AgentAppConfig, known map[uint32]bool) *Registry {
+	r := NewKnowing(cfgs, known)
+	r.untold = true
+	return r
+}
+
 // Unresolved reports whether appID is known to be an agent App that the
 // registry has no entry for, or cannot vouch for (ErrUnresolved).
 func (r *Registry) Unresolved(appID uint) bool {
@@ -129,6 +148,10 @@ func (r *Registry) IsAgent(appID uint) bool { return r.Agent(appID) != nil || r.
 // Unchecked reports whether the registry cannot say who is an agent
 // (NewUnchecked): an actor it does not know may be one.
 func (r *Registry) Unchecked() bool { return r != nil && r.unchecked }
+
+// Untold reports whether agents may be missing because the control plane has
+// not sent them yet (NewUntold).
+func (r *Registry) Untold() bool { return r == nil || r.untold }
 
 // Agent returns the agent App with id appID, or nil when it is not one.
 func (r *Registry) Agent(appID uint) *Agent {
@@ -144,6 +167,16 @@ func (r *Registry) Bound(k Key) *Agent {
 		return nil
 	}
 	return r.bindings[k]
+}
+
+// EntraAgent returns the agent App that value is bound to as an Entra agent of
+// the issuer, whatever tenant the binding names, or nil. An identity is bound
+// once per issuer; of several bindings, the first counts.
+func (r *Registry) EntraAgent(issuerID uint, value string) *Agent {
+	if r == nil || value == "" {
+		return nil
+	}
+	return r.entra[Key{Kind: models.AppBindingEntraAgent, IssuerID: issuerID, Value: value}]
 }
 
 // Request is what an authenticated request presents, for resolving its

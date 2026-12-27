@@ -59,11 +59,11 @@ func checkRequirements(id *AuthIdentity, target ...authidentity.Requirements) *a
 }
 
 // reportIdentityDenial tells AuthHooks.IdentityDenied of a refusal the audit
-// trail records (identityaudit.Audited). A path that names no resource this
+// trail records (identityaudit.Records). A path that names no resource this
 // gateway has is reported without one: the caller chose it. ignored says the
 // request is served all the same (identityaudit.Denial.Ignored).
 func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIdentity, ie *authidentity.Error, ignored bool) {
-	if cv.authHooks == nil || cv.authHooks.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
+	if cv.authHooks == nil || cv.authHooks.IdentityDenied == nil || !identityaudit.Records(ie) {
 		return
 	}
 	var c *authidentity.IdentityContext
