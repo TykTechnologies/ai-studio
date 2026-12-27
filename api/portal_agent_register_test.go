@@ -680,6 +680,12 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 			id := pending(t, "member-client")
 			require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumn("managed_by_project", true).Error)
 			unchanged(t, id, projects.ErrManagedByProject)
+			// In use too: its key is not the administrator's to switch off.
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumn("is_active", true).Error)
+			app, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			require.NoError(t, app.ActivateCredential(db))
+			unchanged(t, id, projects.ErrManagedByProject)
 		})
 		t.Run("a template of token authentication mappings", func(t *testing.T) {
 			id := pending(t, "template-client")

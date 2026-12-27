@@ -185,11 +185,20 @@ func deleteCredentialRow(tx *gorm.DB, id uint) (*eventbridge.CredentialChanged, 
 // ActivateCredential activates a credential (not a member App's: its key
 // follows its membership; nor an agent's that is not active:
 // ErrAgentSuspended, models.ErrAgentRevoked).
+//
+// It approves an agent that awaits approval: a caller that acts for a user
+// uses ActivateCredentialFor.
 func (s *Service) ActivateCredential(id uint) error {
+	return s.ActivateCredentialFor(id, true)
+}
+
+// ActivateCredentialFor is ActivateCredential for a user, who may approve an
+// agent or not (ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateCredentialFor(id uint, mayApprove bool) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.switchCredential(id, true); err != nil {
+	if err := s.switchCredential(id, true, mayApprove); err != nil {
 		return err
 	}
 	s.syncMCPGrantsOfCredential(id)
@@ -198,7 +207,7 @@ func (s *Service) ActivateCredential(id uint) error {
 
 // switchCredential switches a key on or off by hand, with its App's row
 // locked.
-func (s *Service) switchCredential(id uint, active bool) error {
+func (s *Service) switchCredential(id uint, active, mayApprove bool) error {
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockCredentialApp(tx, id)
 		if err != nil {
@@ -210,8 +219,13 @@ func (s *Service) switchCredential(id uint, active bool) error {
 			}
 		}
 		var key models.Credential
-		if err := lockCredential(tx).Select("id", "suspended_reason").First(&key, id).Error; err != nil {
+		if err := lockCredential(tx).Select("id", "active", "suspended_reason").First(&key, id).Error; err != nil {
 			return err
+		}
+		if active {
+			if err := refuseUnapprovedAgentKey(tx, app, &key, mayApprove); err != nil {
+				return err
+			}
 		}
 		next := switchedByHand(&key, active)
 		return tx.Model(&models.Credential{}).Where("id = ?", id).
@@ -234,7 +248,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.switchCredential(id, false); err != nil {
+	if err := s.switchCredential(id, false, false); err != nil {
 		return err
 	}
 	defer s.syncMCPGrantsOfCredential(id)

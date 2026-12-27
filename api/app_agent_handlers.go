@@ -130,6 +130,8 @@ func writeAgentError(c *gin.Context, err error) bool {
 		return false
 	case errors.As(err, &ee):
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
+	case errors.Is(err, services.ErrAgentKeyNeedsPublish):
+		writeAgentKeyNeedsPublish(c)
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
 		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
 		errors.Is(err, services.ErrAgentSuspended), errors.Is(err, services.ErrAgentAwaitsApproval):

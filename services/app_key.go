@@ -2,7 +2,9 @@ package services
 
 import (
 	"errors"
+	"fmt"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -26,6 +28,33 @@ func refuseInactiveAgentKey(app *models.App) error {
 		return models.ErrAgentRevoked
 	}
 	return ErrAgentSuspended
+}
+
+// ErrAgentKeyNeedsPublish refuses switching on the key of an agent that awaits
+// approval for a caller who may not approve it.
+var ErrAgentKeyNeedsPublish = errors.New("this agent awaits approval, and switching its key on approves it")
+
+// errAgentApprovalUnknown refuses switching on an agent's key when it cannot
+// be read whether that would approve the agent.
+var errAgentApprovalUnknown = errors.New("it could not be read whether this agent awaits approval, so its key was not switched on: try again")
+
+// refuseUnapprovedAgentKey refuses switching on key when that would approve
+// app and mayApprove is false (ErrAgentKeyNeedsPublish). app and key are read
+// under their locks in tx, so an agent suspended and resumed meanwhile is
+// still found to await approval. A key that is on already approves nothing.
+func refuseUnapprovedAgentKey(tx *gorm.DB, app *models.App, key *models.Credential, mayApprove bool) error {
+	if mayApprove || app == nil || key.Active {
+		return nil
+	}
+	awaiting, err := models.AgentsAwaitingApproval(tx, []models.App{*app})
+	if err != nil {
+		logger.Error(fmt.Sprintf("App %d: whether it awaits approval could not be read: %v", app.ID, err))
+		return errAgentApprovalUnknown
+	}
+	if awaiting[app.ID] {
+		return ErrAgentKeyNeedsPublish
+	}
+	return nil
 }
 
 // lockCredentialApp locks the App whose key is credentialID, or returns nil

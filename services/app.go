@@ -889,11 +889,20 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // (projects.ErrManagedByProject) outside the projects service. The key of
 // an agent that is not active stays off (ErrAgentSuspended,
 // models.ErrAgentRevoked).
+//
+// It approves an agent that awaits approval: a caller that acts for a user
+// uses ActivateAppCredentialFor.
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.activateAppCredential(context.Background(), appID, false)
+	return s.ActivateAppCredentialFor(appID, true)
 }
 
-func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost bool) error {
+// ActivateAppCredentialFor is ActivateAppCredential for a user, who may
+// approve an agent or not (ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateAppCredentialFor(appID uint, mayApprove bool) error {
+	return s.activateAppCredential(context.Background(), appID, false, mayApprove)
+}
+
+func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost, mayApprove bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -902,11 +911,14 @@ func (s *Service) activateAppCredential(ctx context.Context, appID uint, project
 		return errMemberAppKey
 	}
 	pinErr := s.requireAppProject(app)
-	err = s.changeAppKey(appID, func(_ *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
+	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
 		if key == nil {
 			return nil, errNoAppCredential
 		}
 		if err := refuseInactiveAgentKey(app); err != nil {
+			return nil, err
+		}
+		if err := refuseUnapprovedAgentKey(tx, app, key, mayApprove); err != nil {
 			return nil, err
 		}
 		// Approving an unpinned ordinary App needs its pin first while

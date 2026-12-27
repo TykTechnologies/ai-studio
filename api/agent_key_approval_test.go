@@ -101,21 +101,45 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 
 			// What cannot be read is not approved.
 			const cb = "test:unreadable"
-			require.NoError(t, f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
-				if _, ok := tx.Statement.Dest.(*[]uint); ok {
+			require.NoError(t, f.db.Callback().Query().After("gorm:query").Register(cb, func(tx *gorm.DB) {
+				if strings.Contains(tx.Statement.SQL.String(), "app_token_bindings") {
 					_ = tx.AddError(errors.New("unreadable"))
 				}
 			}))
-			assert.Equal(t, http.StatusInternalServerError, on(agent).Code)
+			w = on(agent)
 			require.NoError(t, f.db.Callback().Query().Remove(cb))
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+			assert.NotContains(t, w.Body.String(), "unreadable")
 			assert.False(t, keyOn(agent))
+
+			// Suspended, it does not await approval. Resumed once the caller's
+			// permission is known, it does.
+			suspended := mk(models.AppKindAgent)
+			_, err := f.api.service.SetOwnAgentStatus(suspended.ID, models.AgentStatusSuspended, owner.ID)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusConflict, on(suspended).Code)
+			resumed := false
+			require.NoError(t, f.db.Callback().Query().After("gorm:after_query").Register(cb, func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Dest.(*[]models.App); !ok || resumed {
+					return
+				}
+				resumed = true
+				_, err := f.api.service.SetOwnAgentStatus(suspended.ID, models.AgentStatusActive, owner.ID)
+				assert.NoError(t, err)
+			}))
+			w = on(suspended)
+			require.NoError(t, f.db.Callback().Query().Remove(cb))
+			assert.True(t, resumed)
+			assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+			assert.False(t, keyOn(suspended))
+
+			// A key that is on already is not switched on, so nothing is approved.
+			serving := mk(models.AppKindAgent)
+			require.NoError(t, serving.ActivateCredential(f.db))
+			require.NoError(t, models.CreateAppBinding(f.db, &models.AppTokenBinding{AppID: serving.ID, Kind: models.AppBindingSPIFFE,
+				ClientID: fmt.Sprintf("spiffe://example.org/%d", serving.ID), ApprovalStatus: models.TokenBindingPending}))
+			w = on(serving)
+			assert.Less(t, w.Code, 300, w.Body.String())
 		})
 	}
-
-	// Saving a key that is on already approves nothing.
-	agent := mk(models.AppKindAgent)
-	require.NoError(t, agent.ActivateCredential(f.db))
-	grants = writer
-	w := routes["credentials PATCH"](agent)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }

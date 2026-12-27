@@ -951,9 +951,9 @@ definitions:
             description: |-
               AwaitingApproval: the agent waits for an administrator before it
               serves, whatever agent_status says (a user's agent is stored as
-              active until then, a project's as suspended). Set in GET /apps, GET
-              and PATCH /apps/{id}, and the answers of suspend, reactivate and
-              revoke; absent elsewhere.
+              active until then, a project's as suspended). Set in GET and
+              POST /apps, GET and PATCH /apps/{id}, and the answers of activate,
+              deactivate, suspend, reactivate and revoke; absent elsewhere.
             type: boolean
           awaiting_portal_approval:
             description: |-

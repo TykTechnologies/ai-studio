@@ -165,14 +165,15 @@ func (a *API) updateCredential(c *gin.Context) {
 		return
 	}
 	if _, ok := present["active"]; ok {
-		if input.Data.Attributes.Active && !credential.Active && !a.requireAgentKeyApproval(c, "credential_id = ?", credential.ID) {
-			return
-		}
 		// Only the switch is written, so nothing else changed since the read
 		// above is undone. A key that is off already keeps the reason it is
 		// off for.
 		if input.Data.Attributes.Active {
-			err = a.service.ActivateCredential(credential.ID)
+			mayApprove, ok := a.mayApproveAgentKey(c, "credential_id = ?", credential.ID)
+			if !ok {
+				return
+			}
+			err = a.service.ActivateCredentialFor(credential.ID, mayApprove)
 		} else if credential.Active {
 			err = a.service.DeactivateCredential(credential.ID)
 		} else {
@@ -360,10 +361,11 @@ func (a *API) activateCredential(c *gin.Context) {
 		return
 	}
 
-	if !a.requireAgentKeyApproval(c, "credential_id = ?", uint(id)) {
+	mayApprove, ok := a.mayApproveAgentKey(c, "credential_id = ?", uint(id))
+	if !ok {
 		return
 	}
-	err = a.service.ActivateCredential(uint(id))
+	err = a.service.ActivateCredentialFor(uint(id), mayApprove)
 	if err != nil {
 		if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 			return

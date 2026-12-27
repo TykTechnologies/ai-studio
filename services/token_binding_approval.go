@@ -208,7 +208,7 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 		return nil, err
 	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
-		if err := s.activateAppCredential(ctx, appID, false); err != nil {
+		if err := s.activateAppCredential(ctx, appID, false, true); err != nil {
 			return nil, err
 		}
 		if app, err = s.GetAppByID(appID); err != nil {
@@ -278,8 +278,8 @@ func refuseRejection(tx *gorm.DB, app *models.App) error {
 			return ErrTokenBindingNotPending
 		}
 	}
-	if !app.IsAgent() {
-		return nil
+	if !app.IsAgent() || app.ManagedByProject {
+		return nil // refuseAppDeletion refuses a project's, in use or not
 	}
 	var appOn, keyOn int64
 	if err := tx.Model(&models.App{}).Where("id = ? AND is_active = ?", app.ID, true).Count(&appOn).Error; err != nil {

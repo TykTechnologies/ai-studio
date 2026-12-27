@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
 	"github.com/gin-gonic/gin"
 )
@@ -70,36 +73,33 @@ func (a *API) requirePublish(c *gin.Context, resource string) bool {
 	return false
 }
 
-// requireAgentKeyApproval returns false, having written a 403, when switching
-// on the key of the Apps that match cond would approve an agent and the caller
-// lacks apps:publish in its Workspace, which every other approval of an agent
-// needs. An agent whose key was switched off by hand awaits approval too
-// (models.AgentsAwaitingApproval). An ordinary App's key needs only the write
-// permission of the route.
-func (a *API) requireAgentKeyApproval(c *gin.Context, cond string, id uint) bool {
+// mayApproveAgentKey reports whether the caller may approve an agent by
+// switching on the key of the Apps that match cond: with apps:publish in the
+// App's Workspace, as every other approval of an agent needs. The service
+// decides with it, under its locks, whether the switch is an approval
+// (services.ErrAgentKeyNeedsPublish); an ordinary App's key needs only the
+// permission of the route. ok is false when the answer is written.
+func (a *API) mayApproveAgentKey(c *gin.Context, cond string, id uint) (may, ok bool) {
 	var apps []models.App
-	if err := a.service.DB.Select("id", "kind", "workspace_id").Where(cond, id).Find(&apps).Error; err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		return false
+	if err := a.service.DB.Select("id", "workspace_id").Where(cond, id).Find(&apps).Error; err != nil {
+		logger.Error(fmt.Sprintf("the Workspace of the App of a key (%s %d) could not be read: %v", cond, id, err))
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "The App of this key could not be read, so the key was not switched on. Try again.")
+		return false, false
 	}
-	awaiting, err := models.AgentsAwaitingApproval(a.service.DB, apps)
-	if err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		return false
-	}
-	perm := authz.Publish("apps")
 	for _, app := range apps {
-		if !awaiting[app.ID] || a.holdsIn(c, app.WorkspaceID, perm) {
-			continue
+		if !a.holdsIn(c, app.WorkspaceID, authz.Publish("apps")) {
+			return false, !c.IsAborted()
 		}
-		if !c.IsAborted() {
-			denied := authz.Denied(perm)
-			denied.Errors[0].Detail = "missing permission " + string(perm) + ": this agent awaits approval, and switching its key on approves it"
-			c.AbortWithStatusJSON(http.StatusForbidden, denied)
-		}
-		return false
 	}
-	return true
+	return true, true
+}
+
+// writeAgentKeyNeedsPublish answers services.ErrAgentKeyNeedsPublish as a
+// missing permission is answered elsewhere, saying what it is needed for.
+func writeAgentKeyNeedsPublish(c *gin.Context) {
+	denied := authz.Denied(authz.Publish("apps"))
+	denied.Errors[0].Detail += ": " + services.ErrAgentKeyNeedsPublish.Error()
+	c.AbortWithStatusJSON(http.StatusForbidden, denied)
 }
 
 // publishGateOpen checks the governed-metadata publish gate (Enterprise):

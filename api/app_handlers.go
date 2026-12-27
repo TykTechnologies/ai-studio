@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -57,11 +59,12 @@ func (a *API) createApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, ok := a.savedAppResponse(c, app, a.serializeAppWithPluginResources(app))
-	if !ok {
-		return
+	out := []AppResponse{a.serializeAppWithPluginResources(app)}
+	if err := a.addAwaitingApproval(out, []models.App{*app}); err != nil {
+		// It is created: an error would invite creating it again.
+		logger.Error(fmt.Sprintf("App %d is created, but whether it awaits approval could not be read: %v", app.ID, err))
 	}
-	c.JSON(http.StatusCreated, gin.H{"data": out})
+	c.JSON(http.StatusCreated, gin.H{"data": out[0]})
 }
 
 // createAppCore creates an App from a bound create input with every gate
@@ -1040,10 +1043,11 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 
-	if !a.requireAgentKeyApproval(c, "id = ?", uint(id)) {
+	mayApprove, ok := a.mayApproveAgentKey(c, "id = ?", uint(id))
+	if !ok {
 		return
 	}
-	err = a.service.ActivateAppCredential(uint(id))
+	err = a.service.ActivateAppCredentialFor(uint(id), mayApprove)
 	if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 		return
 	}

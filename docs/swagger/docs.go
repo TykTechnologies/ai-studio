@@ -44171,7 +44171,7 @@ const docTemplate = `{
                             "type": "string"
                         },
                         "awaiting_approval": {
-                            "description": "AwaitingApproval: the agent waits for an administrator before it\nserves, whatever agent_status says (a user's agent is stored as\nactive until then, a project's as suspended). Set in GET /apps, GET\nand PATCH /apps/{id}, and the answers of suspend, reactivate and\nrevoke; absent elsewhere.",
+                            "description": "AwaitingApproval: the agent waits for an administrator before it\nserves, whatever agent_status says (a user's agent is stored as\nactive until then, a project's as suspended). Set in GET and\nPOST /apps, GET and PATCH /apps/{id}, and the answers of activate,\ndeactivate, suspend, reactivate and revoke; absent elsewhere.",
                             "type": "boolean"
                         },
                         "awaiting_portal_approval": {
