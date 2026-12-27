@@ -414,7 +414,7 @@ func TestMyAgents_Detail(t *testing.T) {
 		assert.Equal(t, "Zeus", body.Data.ProjectName)
 		assert.True(t, body.Data.CanManage)
 		assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: strconv.FormatUint(uint64(f.alicePinned.CredentialID), 10),
-			ApprovalStatus: models.TokenBindingApproved}}, body.Data.Bindings, "its own key")
+			ApprovalStatus: models.TokenBindingApproved, AssuranceLevels: []string{"key"}}}, body.Data.Bindings, "its own key")
 		assert.Nil(t, body.Data.Usage.LastAccessAt, "no records")
 		assert.Nil(t, body.Data.LastSeenAt)
 	})
@@ -705,11 +705,11 @@ func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
 	value := strconv.FormatUint(uint64(cred.ID), 10)
 	setOn(false)
 	got, _ := bindings()
-	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, SwitchedOff: true}}, got)
+	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, SwitchedOff: true, AssuranceLevels: []string{"key"}}}, got)
 
 	setOn(true)
 	got, raw := bindings()
-	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, ApprovalStatus: models.TokenBindingApproved}}, got)
+	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, ApprovalStatus: models.TokenBindingApproved, AssuranceLevels: []string{"key"}}}, got)
 	assert.NotContains(t, raw, cred.Secret)
 
 	// With a stored binding for the same key it shows once, as that one;
@@ -734,4 +734,39 @@ func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
 	got, _ = bindings()
 	require.Len(t, got, 2)
 	assert.Equal(t, []string{models.AppBindingKey, models.AppBindingOAuthClient}, []string{got[0].Kind, got[1].Kind})
+}
+
+// Each identity of an agent says which assurance levels a call with it gets,
+// to a read-only member and to a Lead alike.
+func TestMyAgents_AssuranceLevels(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	want := map[string][]string{
+		models.AppBindingKey:         {"key"},
+		models.AppBindingTokenClient: {"jwt", "delegated"},
+		models.AppBindingOAuthClient: {"delegated"},
+		models.AppBindingSPIFFE:      {"attested"},
+	}
+	for _, b := range []models.AppTokenBinding{
+		{Kind: models.AppBindingTokenClient, IssuerID: 1, TenantID: "tenant-1", ClientID: "client-1"},
+		{Kind: models.AppBindingOAuthClient, ClientID: "oauth-1"},
+		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.org/agent", ApprovalStatus: models.TokenBindingPending},
+	} {
+		b.AppID = f.zeusAgent.ID
+		require.NoError(t, models.CreateAppBinding(db, &b))
+	}
+	check := func(manages bool) {
+		t.Helper()
+		code, body, raw := f.get(t, f.bob, f.zeusAgent.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, manages, body.Data.CanManage)
+		got := map[string][]string{}
+		for _, b := range body.Data.Bindings {
+			got[b.Kind] = b.AssuranceLevels
+		}
+		assert.Equal(t, want, got)
+	}
+	check(false)
+	f.setRoles(t, f.bob, map[uint]string{f.zeus.ID: models.ProjectRoleLead})
+	check(true)
 }

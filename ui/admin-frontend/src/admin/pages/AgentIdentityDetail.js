@@ -234,7 +234,7 @@ const AgentIdentityDetail = () => {
             </Field>
           )}
           <Field label="Agent type">{at.agent_type || "None"}</Field>
-          <Field label="Minimum assurance">{at.min_assurance || "None"}</Field>
+          <Field label="Minimum assurance required">{at.min_assurance || "None"}</Field>
           <Field label="Users it may name">{subjectAssertionText(at)}</Field>
           {isEnterprise && canAnalytics && (
             <Field label="Spend this period">

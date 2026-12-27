@@ -532,6 +532,38 @@ describe("AgentIdentityDetail", () => {
       await waitFor(() => expect(svc.deleteBinding).toHaveBeenCalledWith("9", 1));
     });
 
+    it.each(["active", "suspended", "revoked"])("shows the assurance levels of each identity of an %s agent", async (agent_status) => {
+      svc.getAgentApp.mockResolvedValue(agent({ agent_status }));
+      svc.listBindings.mockResolvedValue([
+        { kind: "key", own_key: true, assurance_levels: ["key"] },
+        { id: 5, kind: "token_client", value: "client-a", approval_status: "approved", assurance_levels: ["jwt", "delegated"] },
+        { id: 6, kind: "spiffe", value: "spiffe://x/y", approval_status: "pending", assurance_levels: ["attested"] },
+        { id: 7, kind: "new_kind", value: "z", approval_status: "approved", assurance_levels: [] },
+      ]);
+      renderDetail();
+      const own = await screen.findByTestId("binding-own-key");
+      expect(own).toHaveTextContent("The agent's own key");
+      expect(own).toHaveTextContent("key (shared secret)");
+      expect(within(own).queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.getByTestId("binding-5")).toHaveTextContent("jwt (agent alone), delegated (acting for a user)");
+      expect(screen.getByTestId("binding-6")).toHaveTextContent("attested (workload identity)");
+      expect(within(screen.getByTestId("binding-7")).getByText("—")).toBeInTheDocument();
+      expect(screen.getByText("Minimum assurance required")).toBeInTheDocument();
+      fireEvent.mouseOver(screen.getByLabelText("About assurance levels"));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent("jwt: a token from a trusted issuer that identifies the client, but no person.");
+    });
+
+    it.each([
+      ["its own key", { kind: "key", own_key: true }, "binding-own-key"],
+      ["a stored key binding", { id: 1, kind: "key", value: "31", approval_status: "approved" }, "binding-1"],
+    ])("says when the key is switched off: %s", async (_, key, testId) => {
+      svc.listBindings.mockResolvedValue([{ ...key, assurance_levels: ["key"], switched_off: true }]);
+      renderDetail();
+      expect(await screen.findByTestId(testId)).toHaveTextContent("Switched off");
+      cleanupAndRender(() => svc.listBindings.mockResolvedValue([{ ...key, assurance_levels: ["key"] }]));
+      expect(await screen.findByTestId(testId)).not.toHaveTextContent("Switched off");
+    });
+
     it("says that a binding without a tenant ID has to be added again", async () => {
       svc.listBindings.mockResolvedValue([
         { id: 1, kind: "key", value: "31", approval_status: "approved" },
@@ -542,6 +574,17 @@ describe("AgentIdentityDetail", () => {
       expect(await screen.findByTestId("binding-6")).toHaveTextContent("agent-a (no tenant ID: remove it and add it again)");
       expect(screen.getByTestId("binding-1")).not.toHaveTextContent("tenant");
       expect(screen.getByTestId("binding-7")).toHaveTextContent("agent-b (tenant t1)");
+    });
+
+    it("reads the identities again after a status change, which switches the key", async () => {
+      const own = { kind: "key", own_key: true, assurance_levels: ["key"] };
+      svc.listBindings.mockResolvedValueOnce([own]).mockResolvedValue([{ ...own, switched_off: true }]);
+      svc.setAgentStatus.mockResolvedValue({ app: agent({ agent_status: "suspended" }), warnings: [] });
+      renderDetail();
+      expect(await screen.findByTestId("binding-own-key")).not.toHaveTextContent("Switched off");
+      fireEvent.click(screen.getByRole("button", { name: "Suspend" }));
+      fireEvent.click(within(await screen.findByTestId("agent-status-dialog")).getByRole("button", { name: "Suspend" }));
+      await waitFor(() => expect(screen.getByTestId("binding-own-key")).toHaveTextContent("Switched off"));
     });
 
     it("shows the server's refusal of a binding", async () => {

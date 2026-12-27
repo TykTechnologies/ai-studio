@@ -364,6 +364,18 @@ func (s *Service) ListAppBindings(appID uint) ([]models.AppTokenBinding, error) 
 	return models.ListAppBindings(s.DB, appID)
 }
 
+// AppOwnKey returns the id of an App's own credential, which identifies the
+// App without a binding (0: it has none), and whether it is switched on.
+func (s *Service) AppOwnKey(appID uint) (credentialID uint, on bool, err error) {
+	var app models.App
+	if err := s.DB.Select("credential_id").First(&app, appID).Error; err != nil || app.CredentialID == 0 {
+		return 0, false, err
+	}
+	var active int64
+	err = s.DB.Model(&models.Credential{}).Where("id = ? AND active = ?", app.CredentialID, true).Count(&active).Error
+	return app.CredentialID, active > 0, err
+}
+
 // CreateAppBinding adds an identity binding to an App. A key binding names
 // the App's own credential; an oauth_client binding a client of Studio's
 // OAuth server; a token binding an existing issuer. Token, SPIFFE and CIMD

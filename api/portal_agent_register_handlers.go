@@ -188,7 +188,7 @@ func withAppKey(out []AppBindingOutput, app *models.App, keyOn bool) []AppBindin
 	i := slices.IndexFunc(out, func(b AppBindingOutput) bool { return b.Kind == models.AppBindingKey && b.Value == value })
 	if i < 0 {
 		i = 0
-		key := AppBindingOutput{Kind: models.AppBindingKey, Value: value}
+		key := AppBindingOutput{Kind: models.AppBindingKey, Value: value, AssuranceLevels: assuranceLevels(models.AppBindingKey)}
 		if keyOn {
 			key.ApprovalStatus = models.TokenBindingApproved
 		}

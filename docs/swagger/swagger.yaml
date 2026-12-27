@@ -510,6 +510,20 @@ definitions:
     properties:
       approval_status:
         type: string
+      assurance_levels:
+        description: |-
+          AssuranceLevels are the assurance levels the gateways record for calls
+          identified this way, weakest first. An identity provider's client,
+          subject or Entra agent has two: jwt when the agent calls on its own,
+          delegated when its token also proves the user it acts for.
+        items:
+          enum:
+          - key
+          - jwt
+          - delegated
+          - attested
+          type: string
+        type: array
       id:
         type: integer
       issuer_id:
@@ -518,8 +532,9 @@ definitions:
         type: string
       switched_off:
         description: |-
-          SwitchedOff is true for an agent's own key that is switched off (the
-          portal's agent detail only): it identifies no call until it is on.
+          SwitchedOff is true for the App's own key when it is switched off: it
+          identifies no call until it is on. Only the portal's agent detail and
+          the list of an App's bindings say so.
         type: boolean
       tenant_id:
         type: string
@@ -532,6 +547,12 @@ definitions:
         items:
           $ref: '#/definitions/api.AppBindingOutput'
         type: array
+      own_key:
+        allOf:
+        - $ref: '#/definitions/api.AppOwnKeyOutput'
+        description: |-
+          OwnKey is there when the App has a key of its own, which identifies it
+          without a binding, whether or not a key binding is stored too.
     type: object
   api.AppDetailResponse:
     description: App detail response model
@@ -829,6 +850,23 @@ definitions:
         type: string
       slug:
         type: string
+    type: object
+  api.AppOwnKeyOutput:
+    properties:
+      assurance_levels:
+        items:
+          enum:
+          - key
+          - jwt
+          - delegated
+          - attested
+          type: string
+        type: array
+      switched_off:
+        description: |-
+          SwitchedOff: the key is switched off, so it identifies no call until it
+          is on.
+        type: boolean
     type: object
   api.AppPromptTemplateApproveInput:
     properties:
@@ -19111,7 +19149,13 @@ paths:
     get:
       description: 'Every identity that resolves to the App: its key, token clients
         and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A
-        binding resolves to one App only.'
+        binding resolves to one App only. assurance_levels are the assurance levels
+        the gateways record for calls identified by the binding, weakest first (key,
+        jwt, delegated, attested): two when it depends on whether the agent calls
+        on its own (jwt) or for a user its token proves (delegated). own_key is there
+        when the App has a key of its own, which identifies it without a stored binding.
+        switched_off says, on both, that the key is switched off and identifies no
+        call.'
       parameters:
       - description: App ID
         in: path
