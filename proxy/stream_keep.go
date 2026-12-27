@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
@@ -25,10 +27,15 @@ func (c *Config) maxResponseBytes() int {
 const (
 	// maxKeptStart and maxKeptEnd bound what is kept of the start and of the
 	// end of a stream that passed the limit. The end is kept in two parts of
-	// up to maxKeptEnd (keptStream.before and end). An event is never cut, so
-	// one that is larger is kept whole.
+	// up to maxKeptEnd (keptStream.before and end). An event is never cut: a
+	// larger one is kept whole, up to a quarter of the limit, and past that as
+	// its summary.
 	maxKeptStart = 1 << 20
 	maxKeptEnd   = 4 << 20
+	// Of an event too large to keep, this much of its start and of its end is
+	// read (summary).
+	droppedHead = 512
+	droppedTail = 64 << 10
 )
 
 // keptStream is what the gateway keeps of a stream it relays: all of it up to
@@ -60,6 +67,7 @@ type keptStream struct {
 	// oversized: one event alone was over the limit and is dropped. inside: the
 	// end of it is still to come.
 	oversized, inside bool
+	head, tail        []byte // of the event that was dropped last
 
 	mu     sync.Mutex // guards joined: the analysis calls bytes too
 	joined []byte
@@ -105,32 +113,154 @@ func (k *keptStream) frame(b []byte) {
 	for _, ev := range k.framer.feed(b) {
 		if k.inside { // what is left of the event that was dropped
 			k.inside = false
-			k.text += len(ev.raw)
+			k.keepSummary(k.head, k.withTail(ev.raw))
 			continue
 		}
 		k.text += len(k.dialect.text(ev))
 		if k.collected {
 			k.args += k.dialect.argsSize(ev)
 		}
-		if k.start == nil || !k.startFull && len(k.start)+len(ev.raw) <= min(maxKeptStart, k.limit/8) {
-			k.start = append(k.start, ev.raw...)
+		if len(ev.raw) > max(k.limit/4, droppedHead) {
+			k.keepSummary(ev.raw[:droppedHead], ev.raw[len(ev.raw)-k.mostTail():])
 			continue
 		}
-		k.startFull = true
-		k.end = append(k.end, ev.raw...)
-		if len(k.end) >= min(maxKeptEnd, k.limit/4) {
-			k.before, k.end = k.end, nil
-		}
+		k.keep(ev.raw)
 	}
 	if len(k.framer.buf) > k.limit {
-		// Almost all of an event that large is what the model generated, so
-		// its size stands for its text.
-		k.text += k.framer.dropUnfinished()
+		dropped := k.framer.dropUnfinished()
+		if !k.inside {
+			k.head, k.tail = bytes.Clone(dropped[:min(droppedHead, len(dropped))]), nil
+		}
+		k.tail = k.withTail(dropped)
 		k.oversized, k.inside = true, true
-		if k.start == nil && k.framer.wire == wireJSONArray {
-			k.start = []byte("[")
+	}
+}
+
+// keep adds a whole event to the start or the end.
+func (k *keptStream) keep(raw []byte) {
+	if k.start == nil || !k.startFull && len(k.start)+len(raw) <= min(maxKeptStart, k.limit/8) {
+		k.start = append(k.start, raw...)
+		return
+	}
+	k.startFull = true
+	k.end = append(k.end, raw...)
+	if len(k.end) >= min(maxKeptEnd, k.limit/4) {
+		k.before, k.end = k.end, nil
+	}
+}
+
+// keepSummary keeps the summary of an event that is too large.
+func (k *keptStream) keepSummary(head, tail []byte) {
+	if k.start == nil && k.framer.wire == wireJSONArray {
+		k.start = []byte("[")
+	}
+	k.keep(k.summary(head, tail))
+}
+
+func (k *keptStream) mostTail() int { return min(droppedTail, k.limit/4) }
+
+// withTail is the tail with b after it.
+func (k *keptStream) withTail(b []byte) []byte {
+	b = b[max(0, len(b)-k.mostTail()):]
+	return append(bytes.Clone(k.tail[max(0, len(k.tail)+len(b)-k.mostTail()):]), b...)
+}
+
+// summary is a short event that stands for one too large to keep: the usage and
+// the end marker found at its end. It is nil when there is neither.
+//
+// Nothing else of an event over the limit is charged, on purpose. Its size says little
+// about its tokens: it may be an image in base64, or a closing event that
+// repeats the whole answer. When the vendor reports the usage nowhere else, the
+// estimate counts the text of the other events only, so it is too low rather
+// than many times too high.
+func (k *keptStream) summary(head, tail []byte) []byte {
+	data := k.dialect.summarize(head, tail)
+	if data == nil {
+		return nil
+	}
+	switch k.framer.wire {
+	case wireSSE:
+		return append(append([]byte("data: "), data...), "\n\n"...)
+	case wireJSONArray:
+		return append([]byte(",\n"), data...)
+	}
+	return append(data, '\n')
+}
+
+// summarize makes an event of what the start (head) and the end (tail) of a
+// larger one say of the usage and of the stream's end, or returns nil.
+func (d streamDialect) summarize(head, tail []byte) []byte {
+	ev, usage := map[string]any{}, "usage"
+	member := func(in map[string]any, key string) {
+		if v := lastMember(tail, key); saysSomething(v) {
+			in[key] = v
 		}
 	}
+	switch d {
+	case "google_ai", "vertex":
+		usage = "usageMetadata"
+		candidate := map[string]any{}
+		member(candidate, "finishReason")
+		ev["candidates"] = []any{candidate}
+		member(ev, "modelVersion")
+	case "ollama":
+		usage = "eval_count"
+		member(ev, "done")
+		member(ev, "prompt_eval_count")
+	default:
+		// The type is the event's name, or its first member.
+		kind, _ := parseSSEFields(head)
+		if kind == "" {
+			_ = json.Unmarshal(memberAt(head, bytes.Index(head, []byte(`"type"`)), "type"), &kind)
+		}
+		if kind != "" {
+			ev["type"] = kind
+		}
+		if strings.HasPrefix(kind, "response.") {
+			response := map[string]any{}
+			member(response, "usage")
+			member(response, "service_tier")
+			ev["response"] = response
+			break
+		}
+		choice := map[string]any{}
+		member(choice, "finish_reason")
+		ev["choices"] = []any{choice}
+		member(ev, "service_tier")
+	}
+	member(ev, usage)
+	data, err := json.Marshal(ev)
+	if err != nil || ev[usage] == nil && !d.ends(streamEvent{data: data}) {
+		return nil
+	}
+	return data
+}
+
+// lastMember is the value of the last member called key in b, the end of a JSON
+// text. The model's text can't pass for one: its quotes are escaped.
+func lastMember(b []byte, key string) json.RawMessage {
+	for {
+		at := bytes.LastIndex(b, []byte(`"`+key+`"`))
+		if at < 0 {
+			return nil
+		}
+		if v := memberAt(b, at, key); v != nil {
+			return v
+		}
+		b = b[:at]
+	}
+}
+
+// memberAt is the value of the member whose name, key, is at b[at:].
+func memberAt(b []byte, at int, key string) (v json.RawMessage) {
+	if at < 0 {
+		return nil
+	}
+	rest, isName := bytes.CutPrefix(bytes.TrimLeft(b[at+len(key)+2:], " \t\r\n"), []byte(":"))
+	if !isName || json.NewDecoder(bytes.NewReader(rest)).Decode(&v) != nil {
+		return nil
+	}
+	return v
 }
 
 // bytes is what is kept: the stream, or its start and end put together, which
@@ -145,6 +275,11 @@ func (k *keptStream) bytes() []byte {
 		rest := k.framer.buf
 		if k.inside {
 			rest = nil
+			// The last event may have no terminator. One cut off mid-way has
+			// no closing brace.
+			if tail := k.withTail(k.framer.buf); bytes.HasSuffix(bytes.TrimSpace(tail), []byte("}")) {
+				rest = k.summary(k.head, tail)
+			}
 		}
 		k.joined = make([]byte, 0, len(k.start)+len(k.before)+len(k.end)+len(rest))
 		for _, part := range [][]byte{k.start, k.before, k.end, rest} {
@@ -154,10 +289,9 @@ func (k *keptStream) bytes() []byte {
 	return k.joined
 }
 
-// ended is streamEnded for the kept stream. An event that was dropped may have
-// been its end: when the upstream closed it cleanly, it ended.
+// ended is streamEnded for the kept stream.
 func (k *keptStream) ended(cut cutStream) bool {
-	return k.oversized || streamEnded(k.bytes(), cut)
+	return streamEnded(k.bytes(), cut)
 }
 
 // tooLargeToCollect reports a bridge's stream whose text and arguments are too

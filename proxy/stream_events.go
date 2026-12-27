@@ -129,6 +129,8 @@ type eventFramer struct {
 	// event's end without finding one, so a large event arriving in many
 	// reads is not searched again from its start each time.
 	scanned int
+	// dead: the rest of the body is not read (dropUnfinished).
+	dead bool
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -151,6 +153,9 @@ func newEventFramer(contentType string) *eventFramer {
 
 // feed adds b and returns the events it completed.
 func (f *eventFramer) feed(b []byte) []streamEvent {
+	if f.dead {
+		return nil
+	}
 	f.buf = append(f.buf, b...)
 	return f.frame()
 }
@@ -305,22 +310,27 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 }
 
 // dropUnfinished drops the bytes of the event that is still arriving and
-// returns how many. The framer goes on to look for its end: the next event it
-// releases is what was left of this one.
-func (f *eventFramer) dropUnfinished() int {
-	n, keep := len(f.buf), 0
-	switch f.wire {
-	case wireSSE:
-		keep = min(3, n) // may be a part of the blank line
-	case wireEventStream:
-		return 0 // bounded by maxEventStreamMessage, and led by its length
+// returns them. The framer goes on to look for its end: the next event it
+// releases is what was left of this one. An AWS event stream is read no
+// further: without a message's length its end can't be found, and bytes that
+// have no valid length would pile up.
+func (f *eventFramer) dropUnfinished() []byte {
+	if f.wire == wireEventStream {
+		dropped := f.buf
+		f.buf, f.dead = nil, true
+		return dropped
 	}
-	f.buf = append([]byte(nil), f.buf[n-keep:]...)
+	n := len(f.buf)
+	if f.wire == wireSSE {
+		n -= min(3, n) // may be a part of the blank line
+	}
+	dropped := f.buf[:n]
+	f.buf = append([]byte(nil), f.buf[n:]...)
 	f.scan, f.scanned = 0, 0
 	if f.elemStart >= 0 {
 		f.elemStart = 0
 	}
-	return n - keep
+	return dropped
 }
 
 // flush returns what is left at the end of the body as one last event

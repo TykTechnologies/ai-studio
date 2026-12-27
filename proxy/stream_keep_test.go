@@ -93,7 +93,7 @@ func (l longWire) serve(size int, atEnd func()) http.HandlerFunc {
 
 // held is the memory a keptStream holds, unused capacity included.
 func (k *keptStream) held() int {
-	n := cap(k.all) + cap(k.start) + cap(k.before) + cap(k.end)
+	n := cap(k.all) + cap(k.start) + cap(k.before) + cap(k.end) + cap(k.head) + cap(k.tail)
 	if k.framer != nil {
 		n += cap(k.framer.buf)
 	}
@@ -164,8 +164,8 @@ func TestKeptStream_OneLimitForAllThatIsHeld(t *testing.T) {
 	assert.Equal(t, 4021, heldToScreen(text, nil, framer))
 }
 
-// One event that never ends is not kept, and does not make the stream one that
-// was cut off.
+// One event that never ends is not kept, and a stream closed inside it was cut
+// off.
 func TestKeptStream_EndlessEvent(t *testing.T) {
 	t.Parallel()
 	const limit = 1 << 20
@@ -175,10 +175,61 @@ func TestKeptStream_EndlessEvent(t *testing.T) {
 		assert.LessOrEqual(t, k.held(), 3*limit)
 	}
 	assert.True(t, k.oversized)
-	assert.Greater(t, k.text, 9*limit, "its size counts")
+	assert.Zero(t, k.text, "its size is not its text")
 	assert.Empty(t, k.bytes())
 	assert.True(t, k.tooLargeToCollect())
-	assert.True(t, k.ended(cutStream{upstreamStatus: http.StatusOK, contentType: "text/event-stream", dialect: "openai"}))
+	assert.False(t, k.ended(cutStream{upstreamStatus: http.StatusOK, contentType: "text/event-stream", dialect: "openai"}))
+}
+
+// Bytes that can't be split into the events of their Content-Type are not kept
+// without a bound either.
+func TestKeptStream_Unframeable(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	for name, start := range map[string]string{"no valid length": "aaaa", "an endless message": "\x00\xff\xff\xff"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := newKeptStream(limit, "application/vnd.amazon.eventstream", "openai", false)
+			k.add([]byte(start))
+			for range 100 {
+				k.add(bytes.Repeat([]byte("a"), limit/10))
+				assert.LessOrEqual(t, k.held(), 3*limit)
+			}
+			assert.Empty(t, k.bytes())
+		})
+	}
+}
+
+// Events just under the limit are read, but not kept: the start and the end
+// would hold several of them.
+func TestKeptStream_LargeEvents(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	for _, l := range longWires(t, 0) {
+		if l.vendor == models.BEDROCK {
+			continue // its streams are not kept this way
+		}
+		t.Run(l.name, func(t *testing.T) {
+			t.Parallel()
+			big := strings.Replace(l.event, "word ", strings.Repeat("word ", limit/6), 1)
+			all := strings.Repeat(big, 6) + l.end
+			if l.name == "google" {
+				all = "[" + strings.TrimLeft(all, ",\r\n")
+			}
+			k := newKeptStream(limit, l.contentType, l.dialect, false)
+			for b := []byte(all); len(b) > 0; b = b[min(1000, len(b)):] {
+				k.add(b[:min(1000, len(b))])
+				assert.LessOrEqual(t, k.held(), 2*limit+limit/2)
+			}
+			assert.False(t, k.oversized)
+			assert.Equal(t, 6*(limit/6)*len("word "), k.text)
+			assert.Less(t, len(k.bytes()), limit/4)
+			cut := cutStream{upstreamStatus: http.StatusOK, contentType: l.contentType, dialect: l.dialect, past: true, text: k.text}
+			assert.True(t, k.ended(cut))
+			got, _ := cut.estimate(nil, nil, "", false, true)
+			assert.Equal(t, k.text/len("text"), got.GetResponseTokens(), "text that is not kept is estimated from its size")
+		})
+	}
 }
 
 // One event over the limit is dropped whole, however it arrives, and the events
@@ -209,8 +260,7 @@ func TestKeptStream_OversizedEvent(t *testing.T) {
 						assert.LessOrEqual(t, k.held(), 4*limit+2*read)
 					}
 					assert.True(t, k.oversized)
-					assert.Greater(t, k.text, 3*limit)
-					assert.Less(t, k.text, 3*limit+1000)
+					assert.Less(t, k.text, 100, "the text of the other events only")
 					got := string(k.bytes())
 					assert.False(t, strings.Contains(got, "BIG"))
 					assert.Equal(t, !first, strings.HasPrefix(got, l.start+l.event))
@@ -222,7 +272,8 @@ func TestKeptStream_OversizedEvent(t *testing.T) {
 }
 
 // Such an event reaches the client like any other, when nothing has to read it.
-// A usage event after it is the charge. Without one its size is estimated.
+// A usage event after it is the charge. Without one the text of the other events
+// is estimated, and nothing for this one.
 func TestLongStream_OversizedEventIsCharged(t *testing.T) {
 	t.Parallel()
 	const limit = 64 << 10
@@ -251,8 +302,85 @@ func TestLongStream_OversizedEventIsCharged(t *testing.T) {
 				if usage {
 					assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
 				} else {
-					assert.InEpsilon(t, limit, recs[0].ResponseTokens, 0.3, "a token per word")
+					words := 1 + 2000/len(l.event) + 1 // google and ollama start with one
+					assert.Positive(t, recs[0].ResponseTokens)
+					assert.LessOrEqual(t, recs[0].ResponseTokens, 2*words)
 				}
+			})
+		}
+	}
+}
+
+// oversizedEnds are streams whose last event is over a 1 MiB limit and has the
+// usage: an image, or a closing event that repeats the answer.
+func oversizedEnds(t *testing.T) map[string]longWire {
+	image := strings.Repeat("iVBORw0K", 3<<17) // 3 MiB
+	gemini, geminiSSE, openai := longWireOf(t, "google", 0), longWireOf(t, "google", 0), longWireOf(t, "openai", 0)
+	last := `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + image + `"}}]},"finishReason":"STOP"}],"usageMetadata": {"promptTokenCount":700,"candidatesTokenCount":500},"modelVersion":"gpt-4o"}`
+	gemini.end = ",\r\n" + last + "\n]"
+	geminiSSE.contentType = "text/event-stream"
+	geminiSSE.start = "data: " + strings.TrimPrefix(geminiSSE.start, "[") + "\r\n\r\n"
+	geminiSSE.event = "data: " + strings.TrimPrefix(geminiSSE.event, ",\r\n") + "\r\n\r\n"
+	geminiSSE.end = "data: " + last + "\r\n\r\n"
+	openai.end = `data: {"model":"gpt-4o","choices":[{"delta":{"images":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + image + `"}}]},"finish_reason":"stop"}],"usage":{"prompt_tokens":700,"completion_tokens":500}}` + "\n\n"
+	text := strings.Repeat("word ", 3<<18)
+	responses := longWire{name: "openai_responses", vendor: models.OPENAI, dialect: "openai_responses", contentType: "text/event-stream",
+		start: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-4o\",\"usage\":null}}\n\n",
+		event: "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"word \"}\n\n",
+		end: "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"text\":\"" + text + "\"}\n\n" +
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-4o\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"" + text + "\"}]}],\"usage\":{\"input_tokens\":700,\"output_tokens\":500,\"total_tokens\":1200},\"metadata\":{}}}\n\n"}
+	return map[string]longWire{"gemini": gemini, "gemini sse": geminiSSE, "openai": openai, "responses": responses}
+}
+
+// The usage in an event that is dropped is still the charge, and the stream has
+// its end.
+func TestLongStream_UsageInTheOversizedEvent(t *testing.T) {
+	t.Parallel()
+	for name, l := range oversizedEnds(t) {
+		for _, limit := range []int64{50 << 20, 1 << 20} {
+			t.Run(fmt.Sprintf("%s/%d", name, limit>>20), func(t *testing.T) {
+				t.Parallel()
+				h := l.harness(t, l.serve(2000, nil))
+				h.proxy.config.MaxResponseBytes = limit
+				_, got, err := l.stream(t, h)
+				require.NoError(t, err)
+				if l.dialect != "openai_responses" { // whose ids the gateway rewrites
+					assert.Equal(t, l.sum(2000).Sum(nil), got.Sum(nil))
+				}
+				recs, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+				require.Len(t, recs, 1)
+				assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+			})
+		}
+	}
+}
+
+// A stream the vendor closes before its end was cut off, also after or inside an
+// event that was dropped.
+func TestLongStream_ClosedEarlyAfterAnOversizedEvent(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	for name, l := range oversizedEnds(t) {
+		for _, inside := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/inside=%v", name, inside), func(t *testing.T) {
+				t.Parallel()
+				l := l
+				if inside {
+					l.end = l.end[:limit*3/2]
+				} else {
+					l.start += strings.Replace(l.event, "word ", strings.Repeat("word ", limit/2), 1)
+					l.end = ""
+				}
+				h := l.harness(t, l.serve(2000, nil))
+				h.proxy.config.MaxResponseBytes = limit
+				_, _, _ = l.stream(t, h)
+				recs, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode)
+				require.Len(t, recs, 1)
+				assert.Less(t, recs[0].ResponseTokens, 100)
 			})
 		}
 	}
@@ -279,6 +407,9 @@ func (l longWire) sum(size int) *hashed {
 }
 
 func (l longWire) route() (path, body string) {
+	if l.dialect == "openai_responses" {
+		return "/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`
+	}
 	switch l.vendor {
 	case models.ANTHROPIC:
 		return "/llm/stream/primary/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`
@@ -364,7 +495,8 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 			filters = []*models.Filter{forbiddenResponseGuardrail()}
 		}
 		t.Run(fmt.Sprintf("%s/filtered=%v", l.name, filters != nil), func(t *testing.T) {
-			var before, during uint64
+			var before uint64
+			var during atomic.Uint64
 			want, got := l.sum(size), newHashed()
 			// Measured when the client has all but the end: the gateway is idle
 			// then, and what its work allocates and drops is not counted.
@@ -374,7 +506,7 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 				assert.Equal(t, sent, got.n.Load(), "the client gets events as they come")
-				during = heapInUse()
+				during.Store(heapInUse())
 			}), filters...)
 			h.proxy.config.MaxResponseBytes = limit
 			if l.vendor == models.BEDROCK { // which keeps a stream only for the hooks
@@ -386,7 +518,7 @@ func TestLongStream_MemoryIsBounded(t *testing.T) {
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			assert.Equal(t, want.n.Load(), got.n.Load())
 			assert.Equal(t, want.Sum(nil), got.Sum(nil))
-			assert.Less(t, int64(during)-int64(before), int64(2*limit), "heap growth while the stream runs")
+			assert.Less(t, int64(during.Load())-int64(before), int64(2*limit), "heap growth while the stream runs")
 
 			recs, logs := h.usage()
 			require.Len(t, recs, 1)
