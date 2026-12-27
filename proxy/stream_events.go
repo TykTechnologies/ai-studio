@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,8 +42,9 @@ func bedrockInvokeStream(path string) bool {
 // streamGenerateContent without alt=sse is JSON, but an array, and stays a
 // stream. whole is true with the body read in full; otherwise resp.Body is
 // left to be read as a stream (replaced by a reader holding what was
-// peeked).
-func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
+// peeked). Of one larger than limit no more than limit+1 bytes are read, or
+// decoded, and err is errAnswerTooLarge.
+func plainJSONAnswer(resp *http.Response, limit int) (body []byte, whole bool, err error) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
 		return nil, false, nil
@@ -64,12 +66,17 @@ func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
 		case ' ', '\t', '\r', '\n':
 			continue
 		case '{':
-			body, err = io.ReadAll(resp.Body)
+			body, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+			if err == nil && len(body) > limit {
+				err = errAnswerTooLarge
+			}
 			return body, err == nil, err
 		}
 		return nil, false, nil
 	}
 }
+
+var errAnswerTooLarge = errors.New("the answer is over the size limit")
 
 // streamWire is how a streamed body is framed.
 type streamWire int
@@ -129,6 +136,8 @@ type eventFramer struct {
 	// event's end without finding one, so a large event arriving in many
 	// reads is not searched again from its start each time.
 	scanned int
+	// dead: the rest of the body is not read (dropUnfinished).
+	dead bool
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -151,6 +160,9 @@ func newEventFramer(contentType string) *eventFramer {
 
 // feed adds b and returns the events it completed.
 func (f *eventFramer) feed(b []byte) []streamEvent {
+	if f.dead {
+		return nil
+	}
 	f.buf = append(f.buf, b...)
 	return f.frame()
 }
@@ -302,6 +314,30 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 		f.buf = f.buf[total:]
 	}
 	return out
+}
+
+// dropUnfinished drops the bytes of the event that is still arriving and
+// returns them. The framer goes on to look for its end: the next event it
+// releases is what was left of this one. An AWS event stream is read no
+// further: without a message's length its end can't be found, and bytes that
+// have no valid length would pile up.
+func (f *eventFramer) dropUnfinished() []byte {
+	if f.wire == wireEventStream {
+		dropped := f.buf
+		f.buf, f.dead = nil, true
+		return dropped
+	}
+	n := len(f.buf)
+	if f.wire == wireSSE {
+		n -= min(3, n) // may be a part of the blank line
+	}
+	dropped := f.buf[:n]
+	f.buf = append([]byte(nil), f.buf[n:]...)
+	f.scan, f.scanned = 0, 0
+	if f.elemStart >= 0 {
+		f.elemStart = 0
+	}
+	return dropped
 }
 
 // flush returns what is left at the end of the body as one last event
