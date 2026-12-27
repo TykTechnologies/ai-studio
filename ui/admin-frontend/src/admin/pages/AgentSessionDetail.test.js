@@ -223,7 +223,7 @@ describe("AgentSessionDetail", () => {
     agentTracingService.getSession.mockResolvedValue(d);
     renderPage();
     await loaded();
-    expect(screen.getByTestId("session-header")).toHaveTextContent(/Userjane End userclient-id-9/);
+    expect(screen.getByTestId("session-header")).toHaveTextContent(/Userjane End userclient-id-9 \(declared, not verified\)/);
   });
 
   // jyx.166: the drawer explains withheld content. The reason comes from an

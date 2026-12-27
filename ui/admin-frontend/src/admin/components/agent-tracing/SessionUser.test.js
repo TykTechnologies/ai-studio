@@ -13,7 +13,7 @@ describe("SessionUser", () => {
     rerender(<SessionUser session={{ ...owner, on_behalf_of: "jane", on_behalf_of_verification: "verified" }} masked={false} />);
     expect(container).toHaveTextContent(/^jane ?$/);
     rerender(<SessionUser session={{ ...owner, end_user: "alice" }} masked={false} />);
-    expect(container).toHaveTextContent(/^alice ?$/);
+    expect(container).toHaveTextContent(/^alice \(declared, not verified\)$/);
     rerender(<SessionUser session={{}} masked />);
     expect(container).toHaveTextContent(/^—$/);
   });
@@ -39,7 +39,7 @@ describe("SessionUser", () => {
     expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
   });
 
-  it("marks an unverified on-behalf-of subject, not the end user the client declared", () => {
+  it("marks an unverified on-behalf-of subject", () => {
     const { container, rerender } = render(
       <SessionUser session={{ on_behalf_of: "jane", on_behalf_of_verification: "declared" }} masked={false} />,
     );
@@ -48,8 +48,15 @@ describe("SessionUser", () => {
     expect(container).toHaveTextContent(`${PSEUDONYM} (pseudonym) (asserted by the agent)`);
     rerender(<SessionUser session={{ on_behalf_of: "jane", on_behalf_of_verification: "verified" }} masked={false} />);
     expect(container).toHaveTextContent(/^jane ?$/);
-    rerender(<SessionUser session={{ end_user: "alice" }} masked={false} />);
-    expect(container).toHaveTextContent(/^alice ?$/);
+  });
+
+  it.each([[undefined], ["declared"]])("marks an end user the client declared, also as a pseudonym: %s", (verification) => {
+    const { container, rerender } = render(
+      <SessionUser session={{ end_user: "alice", end_user_verification: verification }} masked={false} />,
+    );
+    expect(container).toHaveTextContent(/^alice \(declared, not verified\)$/);
+    rerender(<SessionUser session={{ end_user: PSEUDONYM, end_user_verification: verification }} masked />);
+    expect(container).toHaveTextContent(new RegExp(`^${PSEUDONYM} \\(pseudonym\\) \\(declared, not verified\\)$`));
   });
 
   it.each([
