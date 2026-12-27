@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
-	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
@@ -35,15 +34,22 @@ func truncateString(s string, maxSize int) string {
 }
 
 func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, body []byte, reqBody []byte, r *http.Request) {
+	analyzeAnswer(service, llm, app, statusCode, statusCode, body, loggedText(body), reqBody, r)
+}
+
+// analyzeAnswer charges and logs a buffered answer. body is what the vendor's
+// parser reads, with vendorCode; statusCode and logged are what the proxy log
+// shows.
+func analyzeAnswer(service services.ServiceInterface, llm *models.LLM, app *models.App, vendorCode, statusCode int, body []byte, logged string, reqBody []byte, r *http.Request) {
 	// An answer the vendor's parser can't read is logged without usage.
-	parsedLLM, parsedApp, response, err := switches.AnalyzeResponse(llm, app, statusCode, body, r)
+	parsedLLM, parsedApp, response, err := switches.AnalyzeResponse(llm, app, vendorCode, body, r)
 	if err != nil {
 		zlog.Log().Ctx(reqLogCtx(r)).Msgf("failed to analyze response: %v", err)
 		response = nil
 	} else {
 		llm, app = parsedLLM, parsedApp
 	}
-	if response == nil && statusCode >= 200 && statusCode < 300 && billedWithoutTokens(r.URL.Path) {
+	if response == nil && vendorCode >= 200 && vendorCode < 300 && billedWithoutTokens(r.URL.Path) {
 		metrics.RecordUnpricedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), llm.Name)
 	}
 	applyDecisionRequest(response, reqBody, r)
@@ -56,7 +62,7 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 		Vendor:       string(llm.Vendor),
 		ModelName:    llm.Name,
 		RequestBody:  truncateString(string(reqBody), maxBodySize),
-		ResponseBody: truncateString(loggedText(body), maxBodySize),
+		ResponseBody: truncateString(logged, maxBodySize),
 		ResponseCode: statusCode,
 		RequestKind:  requestKindOf(response),
 		ServiceTier:  serviceTierOf(response),
@@ -431,48 +437,58 @@ func analyzeBudget(ctx context.Context, bs services.BudgetServiceInterface, llm 
 }
 
 // bodyDecoders are the content encodings the gateway can read.
-var bodyDecoders = map[string]func([]byte) ([]byte, error){
-	"identity": func(data []byte) ([]byte, error) { return data, nil },
-	"gzip":     gunzipBody,
-	"br":       unbrotliBody,
-	"brotli":   unbrotliBody,
+var bodyDecoders = map[string]func(io.Reader) (io.Reader, error){
+	"identity": func(r io.Reader) (io.Reader, error) { return r, nil },
+	"gzip": func(r io.Reader) (io.Reader, error) {
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create gzip reader: %w", err)
+		}
+		return gz, nil
+	},
+	"br":     func(r io.Reader) (io.Reader, error) { return brotli.NewReader(r), nil },
+	"brotli": func(r io.Reader) (io.Reader, error) { return brotli.NewReader(r), nil },
 }
 
 func decompressResponseBody(data []byte, contentEncoding string) ([]byte, error) {
-	if len(data) == 0 || contentEncoding == "" {
-		return data, nil
-	}
-	decode := bodyDecoders[strings.ToLower(contentEncoding)]
-	if decode == nil {
-		return nil, fmt.Errorf("decompression is not supported for %s", contentEncoding)
-	}
-	return decode(data)
+	return decompressUpTo(data, contentEncoding, int(DefaultMaxResponseBytes))
 }
 
-func gunzipBody(data []byte) ([]byte, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create gzip reader: %v", err)
+// decompressUpTo decodes data, or fails with errAnswerTooLarge when that is
+// larger than limit. Data without an encoding is returned as it is.
+func decompressUpTo(data []byte, contentEncoding string, limit int) ([]byte, error) {
+	plain, rest, err := decodeUpTo(data, contentEncoding, limit)
+	if rest != nil {
+		return nil, errAnswerTooLarge
 	}
-	defer func() {
-		if err := reader.Close(); err != nil {
-			logger.Errorf("failed to close gzip reader: %v", err)
-		}
-	}()
-
-	decompressed, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decompress gzip data: %v", err)
-	}
-	return decompressed, nil
+	return plain, err
 }
 
-func unbrotliBody(data []byte) ([]byte, error) {
-	decompressed, err := io.ReadAll(brotli.NewReader(bytes.NewReader(data)))
-	if err != nil {
-		return nil, fmt.Errorf("failed to decompress brotli data: %v", err)
+// decodeUpTo is decompressUpTo, but of data larger than limit it returns the
+// start, and rest to read on from there.
+func decodeUpTo(data []byte, contentEncoding string, limit int) (plain []byte, rest io.Reader, err error) {
+	encoding := strings.ToLower(contentEncoding)
+	if len(data) == 0 || encoding == "" || encoding == "identity" {
+		return data, nil, nil
 	}
-	return decompressed, nil
+	open := bodyDecoders[encoding]
+	if open == nil {
+		return nil, nil, fmt.Errorf("decompression is not supported for %s", contentEncoding)
+	}
+	reader, err := open(bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	plain, err = io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	switch {
+	case err != nil && encoding == "gzip":
+		return nil, nil, fmt.Errorf("failed to decompress gzip data: %w", err)
+	case err != nil:
+		return nil, nil, fmt.Errorf("failed to decompress brotli data: %w", err)
+	case len(plain) > limit:
+		return plain, reader, nil
+	}
+	return plain, nil, nil
 }
 
 // acceptReadable leaves an Accept-Encoding that names only encodings the

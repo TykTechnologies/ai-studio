@@ -153,7 +153,7 @@ func TestKeptStream_BelowTheLimitIsWhole(t *testing.T) {
 func TestPlainJSONAnswer_LargestLimit(t *testing.T) {
 	t.Parallel()
 	resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"a":1}`))}
-	body, whole, err := plainJSONAnswer(resp, (&Config{MaxResponseBytes: math.MaxInt64}).maxResponseBytes())
+	body, _, whole, err := plainJSONAnswer(resp, (&Config{MaxResponseBytes: math.MaxInt64}).maxResponseBytes())
 	require.NoError(t, err)
 	assert.True(t, whole)
 	assert.Equal(t, `{"a":1}`, string(body))
@@ -506,6 +506,42 @@ func TestLongStream_ClosedEarlyAfterAnOversizedEvent(t *testing.T) {
 				assert.Less(t, recs[0].ResponseTokens, 100)
 			})
 		}
+	}
+}
+
+// Nor is the usage read from such an event when it breaks off right after a
+// brace: a tool call's arguments, or a tool's schema, could pass for it there.
+func TestLongStream_BrokenOffAfterABrace(t *testing.T) {
+	const limit = 1 << 20
+	for name, tc := range map[string]struct{ usage, inside string }{
+		"gemini": {`,"usageMetadata":{"promptTokenCount":9000,"candidatesTokenCount":300}}`,
+			`"},{"functionCall":{"name":"f","args":{"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`},
+		"responses": {"", `"}],"tools":[{"parameters":{"properties":{"usage":{"input_tokens":1,"output_tokens":1}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := oversizedEnds(t)[name]
+			want := 300
+			if name == "gemini" { // whose events have the usage so far
+				l.event = strings.TrimSuffix(l.event, "}") + tc.usage
+				l.end = ",\r\n" + `{"candidates":[{"content":{"parts":[{"text":"` + strings.Repeat("iVBORw0K", limit/4) + tc.inside
+			} else {
+				_, last, _ := strings.Cut(l.end, "\n\n")
+				l.end = last[:2*limit] + tc.inside
+				want = 0 // estimated
+			}
+			h := l.harness(t, l.serve(100*len(l.event), nil))
+			h.proxy.config.MaxResponseBytes = limit
+			_, _, _ = l.stream(t, h)
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode)
+			require.Len(t, recs, 1)
+			if want > 0 {
+				assert.Equal(t, []int{9000, want}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+			} else {
+				assert.InDelta(t, 100, recs[0].ResponseTokens, 30, "the text of the events before it")
+			}
+		})
 	}
 }
 

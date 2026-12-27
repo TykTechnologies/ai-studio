@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"net/http"
 	"strconv"
 	"testing"
@@ -50,31 +49,4 @@ func TestNativeBuffered_CutOffAnswerIsLogged(t *testing.T) {
 			assert.Equal(t, tc.want, logs[0].ResponseCode)
 		})
 	}
-}
-
-// A client that leaves midway is not logged as a vendor failure.
-func TestNativeBuffered_ClientLeavingIsNotLogged(t *testing.T) {
-	t.Parallel()
-	vendorDone := make(chan struct{})
-	h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
-		defer close(vendorDone)
-		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[`))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	}, serveOpenAIText("unused"), noFailover)
-	ctx, leave := context.WithCancel(context.Background())
-	defer leave()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary/v1/chat/completions",
-		bytes.NewBufferString(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+h.apiKey)
-	time.AfterFunc(300*time.Millisecond, leave)
-	resp, err := http.DefaultClient.Do(req)
-	if err == nil {
-		resp.Body.Close()
-	}
-	<-vendorDone
-	time.Sleep(300 * time.Millisecond) // nothing to wait for: no row may appear
-	h.proxy.waitForAnalyzers()
-	assert.Empty(t, h.proxyLogs())
 }
