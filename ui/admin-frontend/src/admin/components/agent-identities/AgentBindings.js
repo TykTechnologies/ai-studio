@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Box,
+  Chip,
   IconButton,
   MenuItem,
   Table,
@@ -142,6 +143,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
               <TableCell>
                 {b.own_key ? "The agent's own key" : b.value}
                 {b.tenant_id ? ` (tenant ${b.tenant_id})` : ""}
+                {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
               </TableCell>
               <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
               <TableCell>{b.own_key ? "—" : b.approval_status}</TableCell>

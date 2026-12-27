@@ -266,8 +266,9 @@ type AppBindingOutput struct {
 	TenantID       string `json:"tenant_id,omitempty"`
 	Value          string `json:"value"`
 	ApprovalStatus string `json:"approval_status"`
-	// SwitchedOff is true for an agent's own key that is switched off (the
-	// portal's agent detail only): it identifies no call until it is on.
+	// SwitchedOff is true for the App's own key when it is switched off: it
+	// identifies no call until it is on. Only the portal's agent detail and
+	// the list of an App's bindings say so.
 	SwitchedOff bool `json:"switched_off,omitempty"`
 	// AssuranceLevels are the assurance levels the gateways record for calls
 	// identified this way, weakest first. An identity provider's client,
@@ -287,6 +288,9 @@ type AppBindingsResponse struct {
 // AppOwnKeyOutput says that an App has a key of its own, and the assurance
 // levels the gateways record for calls with it. It names nothing of the key.
 type AppOwnKeyOutput struct {
+	// SwitchedOff: the key is switched off, so it identifies no call until it
+	// is on.
+	SwitchedOff     bool     `json:"switched_off,omitempty"`
 	AssuranceLevels []string `json:"assurance_levels" enums:"key,jwt,delegated,attested"`
 }
 
@@ -307,7 +311,7 @@ func assuranceLevels(kind string) []string {
 // listAppBindings lists an App's identity bindings.
 //
 // @Summary List an App's identity bindings
-// @Description Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding.
+// @Description Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding. switched_off says, on both, that the key is switched off and identifies no call.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -322,9 +326,10 @@ func (a *API) listAppBindings(c *gin.Context) {
 		return
 	}
 	bs, err := a.service.ListAppBindings(uint(id))
-	hasKey := false
+	var keyID uint
+	var keyOn bool
 	if err == nil {
-		hasKey, err = a.service.AppHasOwnKey(uint(id))
+		keyID, keyOn, err = a.service.AppOwnKey(uint(id))
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonError(c, http.StatusNotFound, "Not Found", "App not found")
@@ -336,11 +341,13 @@ func (a *API) listAppBindings(c *gin.Context) {
 	}
 	out := make([]AppBindingOutput, 0, len(bs))
 	for _, b := range bs {
-		out = append(out, bindingOutput(b))
+		o := bindingOutput(b)
+		o.SwitchedOff = keyID != 0 && !keyOn && b.Kind == models.AppBindingKey && b.ClientID == strconv.FormatUint(uint64(keyID), 10)
+		out = append(out, o)
 	}
 	res := AppBindingsResponse{Data: out}
-	if hasKey {
-		res.OwnKey = &AppOwnKeyOutput{AssuranceLevels: assuranceLevels(models.AppBindingKey)}
+	if keyID != 0 {
+		res.OwnKey = &AppOwnKeyOutput{AssuranceLevels: assuranceLevels(models.AppBindingKey), SwitchedOff: !keyOn}
 	}
 	c.JSON(http.StatusOK, res)
 }

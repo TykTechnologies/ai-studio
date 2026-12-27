@@ -5641,7 +5641,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding.",
+                "description": "Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding. switched_off says, on both, that the key is switched off and identifies no call.",
                 "produces": [
                     "application/json"
                 ],
@@ -43627,7 +43627,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "switched_off": {
-                    "description": "SwitchedOff is true for an agent's own key that is switched off (the\nportal's agent detail only): it identifies no call until it is on.",
+                    "description": "SwitchedOff is true for the App's own key when it is switched off: it\nidentifies no call until it is on. Only the portal's agent detail and\nthe list of an App's bindings say so.",
                     "type": "boolean"
                 },
                 "tenant_id": {
@@ -44036,6 +44036,10 @@ const docTemplate = `{
                             "attested"
                         ]
                     }
+                },
+                "switched_off": {
+                    "description": "SwitchedOff: the key is switched off, so it identifies no call until it\nis on.",
+                    "type": "boolean"
                 }
             }
         },

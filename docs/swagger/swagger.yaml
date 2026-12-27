@@ -532,8 +532,9 @@ definitions:
         type: string
       switched_off:
         description: |-
-          SwitchedOff is true for an agent's own key that is switched off (the
-          portal's agent detail only): it identifies no call until it is on.
+          SwitchedOff is true for the App's own key when it is switched off: it
+          identifies no call until it is on. Only the portal's agent detail and
+          the list of an App's bindings say so.
         type: boolean
       tenant_id:
         type: string
@@ -861,6 +862,11 @@ definitions:
           - attested
           type: string
         type: array
+      switched_off:
+        description: |-
+          SwitchedOff: the key is switched off, so it identifies no call until it
+          is on.
+        type: boolean
     type: object
   api.AppPromptTemplateApproveInput:
     properties:
@@ -19147,7 +19153,9 @@ paths:
         the gateways record for calls identified by the binding, weakest first (key,
         jwt, delegated, attested): two when it depends on whether the agent calls
         on its own (jwt) or for a user its token proves (delegated). own_key is there
-        when the App has a key of its own, which identifies it without a stored binding.'
+        when the App has a key of its own, which identifies it without a stored binding.
+        switched_off says, on both, that the key is switched off and identifies no
+        call.'
       parameters:
       - description: App ID
         in: path

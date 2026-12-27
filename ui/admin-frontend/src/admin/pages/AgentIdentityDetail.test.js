@@ -549,6 +549,17 @@ describe("AgentIdentityDetail", () => {
       expect(await screen.findByRole("tooltip")).toHaveTextContent("jwt: a token from a trusted issuer that identifies the client, but no person.");
     });
 
+    it.each([
+      ["its own key", { kind: "key", own_key: true }, "binding-own-key"],
+      ["a stored key binding", { id: 1, kind: "key", value: "31", approval_status: "approved" }, "binding-1"],
+    ])("says when the key is switched off: %s", async (_, key, testId) => {
+      svc.listBindings.mockResolvedValue([{ ...key, assurance_levels: ["key"], switched_off: true }]);
+      renderDetail();
+      expect(await screen.findByTestId(testId)).toHaveTextContent("Switched off");
+      cleanupAndRender(() => svc.listBindings.mockResolvedValue([{ ...key, assurance_levels: ["key"] }]));
+      expect(await screen.findByTestId(testId)).not.toHaveTextContent("Switched off");
+    });
+
     it("shows the server's refusal of a binding", async () => {
       mockEnterprise = true;
       svc.createBinding.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "this identity is already bound" }] } } });
