@@ -67,6 +67,17 @@ const PENDING_APPROVAL_FLAG = "oauth2_pending_approval";
 export const awaitsTokenApproval = (attributes) =>
   Boolean(attributes?.metadata?.governance_flags?.[PENDING_APPROVAL_FLAG]);
 
+/** Shown on the agents' pages for an active agent whose App is switched off. */
+export const AGENT_APP_OFF_LABEL = "App switched off";
+
+/**
+ * Whether the caller may switch an App's key on to approve it: that takes
+ * credentials:write and, for an agent, apps:publish, as every approval of an
+ * agent does. can answers for a permission in the App's Workspace.
+ */
+export const mayApproveKey = (attributes, can) =>
+  can("credentials:write") && (attributes?.kind !== "agent" || can("apps:publish"));
+
 /**
  * Whether an App is an agent that is not active. The server then refuses to
  * approve its credential: the key follows the agent's status.

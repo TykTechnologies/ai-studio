@@ -608,6 +608,13 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		require.NoError(t, db.Model(&models.App{}).Where("id = ?", reg.Data.ID).UpdateColumn("is_active", true).Error)
 		require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
 		assert.ErrorIs(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), services.ErrAgentInUse)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(reg.Data.ID)}}
+		f.a.rejectAppTokenBinding(c)
+		assert.Equal(t, http.StatusConflict, w.Code)
+		assert.Contains(t, w.Body.String(), services.ErrAgentInUse.Error())
 		app, err := f.a.service.GetAppByID(reg.Data.ID)
 		require.NoError(t, err, "not deleted")
 		assert.Equal(t, models.AgentStatusActive, app.AgentStatus)
@@ -687,19 +694,21 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 			assert.Equal(t, before.AgentStatus, after.AgentStatus)
 			require.NoError(t, db.Unscoped().Delete(m).Error)
 		})
-		t.Run("the deletion fails", func(t *testing.T) {
-			id := pending(t, "kept-client")
-			refused := errors.New("refused")
-			const cb = "test:fail-delete"
-			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(cb, func(tx *gorm.DB) {
-				if tx.Statement.Table == "apps" {
-					_ = tx.AddError(refused)
-				}
-			}))
-			unchanged(t, id, refused)
-			require.NoError(t, db.Callback().Delete().Remove(cb))
-			require.NoError(t, f.a.service.RejectTokenBinding(id, 1), "rejecting it again works")
-		})
+		for _, table := range []string{"apps", "credentials"} {
+			t.Run("the deletion fails: "+table, func(t *testing.T) {
+				id := pending(t, "kept-client-"+table)
+				refused := errors.New("refused")
+				const cb = "test:fail-delete"
+				require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(cb, func(tx *gorm.DB) {
+					if tx.Statement.Table == table {
+						_ = tx.AddError(refused)
+					}
+				}))
+				unchanged(t, id, refused)
+				require.NoError(t, db.Callback().Delete().Remove(cb))
+				require.NoError(t, f.a.service.RejectTokenBinding(id, 1), "rejecting it again works")
+			})
+		}
 	})
 
 	t.Run("a client already bound elsewhere", func(t *testing.T) {

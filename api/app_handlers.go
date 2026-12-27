@@ -57,7 +57,11 @@ func (a *API) createApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	out, ok := a.savedAppResponse(c, app, a.serializeAppWithPluginResources(app))
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"data": out})
 }
 
 // createAppCore creates an App from a bound create input with every gate
@@ -1012,13 +1016,14 @@ func (a *API) getAppByName(c *gin.Context) {
 }
 
 // @Summary Activate app credential
-// @Description Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).
+// @Description Activate the credential associated with an app. For an agent App that awaits approval this approves it and needs apps:publish (403 without it). 409 for an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags apps
 // @Accept json
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 204 "No Content"
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id}/activate-credential [post]
@@ -1035,6 +1040,9 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 
+	if !a.requireAgentKeyApproval(c, "id = ?", uint(id)) {
+		return
+	}
 	err = a.service.ActivateAppCredential(uint(id))
 	if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 		return

@@ -162,6 +162,18 @@ describe("AgentIdentityDetail", () => {
       expect(await screen.findByText("a project is required")).toBeInTheDocument();
     });
 
+    it.each([
+      ["write", "apps:publish", ["Edit agent"]],
+      ["publish", "apps:write", ["Reject"]],
+    ])("does not offer to approve a generated key with the %s permission only", async (_, missing, offered) => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      mockGranted = (p) => p !== missing;
+      renderDetail();
+      expect(await screen.findByTestId("agent-key-pending")).toBeInTheDocument();
+      offered.forEach((name) => expect(screen.getByRole("button", { name })).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    });
+
     it("offers what the caller may do", async () => {
       svc.getAgentApp.mockResolvedValue(waiting());
       mockGranted = (p) => !["apps:publish", "apps:write"].includes(p);

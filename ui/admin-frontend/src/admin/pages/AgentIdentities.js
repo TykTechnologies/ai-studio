@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Box, Chip, MenuItem, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import apiClient from "../utils/apiClient";
+import { AGENT_APP_OFF_LABEL } from "../../utils/appStatus";
 import DataTable from "../components/common/DataTable";
 import Can from "../components/rbac/Can";
 import EmptyStateWidget from "../components/common/EmptyStateWidget";
@@ -32,15 +33,13 @@ import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/wo
 
 export const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 
-const APP_OFF_LABEL = "App switched off";
-
 // The agent's status, or that it awaits approval: it is then stored as active
 // (a user's agent) or suspended (a project's), and is neither. Nor is an agent
 // active whose App is switched off: every call it makes is refused.
 export const AgentStatusChip = ({ attributes }) => {
   if (attributes.awaiting_approval) return <Chip label={AWAITING_APPROVAL_LABEL} color="info" size="small" />;
   if (attributes.agent_status === "active" && attributes.is_active === false)
-    return <Chip label={APP_OFF_LABEL} color="warning" size="small" variant="outlined" />;
+    return <Chip label={AGENT_APP_OFF_LABEL} color="warning" size="small" variant="outlined" />;
   return (
     <Chip
       label={attributes.agent_status || "unknown"}

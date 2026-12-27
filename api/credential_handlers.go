@@ -105,7 +105,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 }
 
 // @Summary Update a credential
-// @Description Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
+// @Description Update an existing credential's information. Setting active true for the key of an agent App that awaits approval approves the agent and needs apps:publish as well (403 without it). 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json
@@ -113,6 +113,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 // @Param credential body CredentialInput true "Updated credential information"
 // @Success 200 {object} CredentialResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /credentials/{id} [patch]
@@ -164,6 +165,9 @@ func (a *API) updateCredential(c *gin.Context) {
 		return
 	}
 	if _, ok := present["active"]; ok {
+		if input.Data.Attributes.Active && !credential.Active && !a.requireAgentKeyApproval(c, "credential_id = ?", credential.ID) {
+			return
+		}
 		// Only the switch is written, so nothing else changed since the read
 		// above is undone. A key that is off already keeps the reason it is
 		// off for.
@@ -332,13 +336,14 @@ func (a *API) deleteCredential(c *gin.Context) {
 }
 
 // @Summary Activate a credential
-// @Description Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
+// @Description Activate a credential by its ID. For the key of an agent App that awaits approval this approves the agent and needs apps:publish as well (403 without it). 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json
 // @Param id path int true "Credential ID"
 // @Success 200 {object} CredentialResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /credentials/{id}/activate [post]
@@ -355,6 +360,9 @@ func (a *API) activateCredential(c *gin.Context) {
 		return
 	}
 
+	if !a.requireAgentKeyApproval(c, "credential_id = ?", uint(id)) {
+		return
+	}
 	err = a.service.ActivateCredential(uint(id))
 	if err != nil {
 		if writeProjectRefusal(c, err) || writeAgentError(c, err) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
 	"github.com/gin-gonic/gin"
@@ -67,6 +68,38 @@ func (a *API) requirePublish(c *gin.Context, resource string) bool {
 	}
 	c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(authz.Publish(resource)))
 	return false
+}
+
+// requireAgentKeyApproval returns false, having written a 403, when switching
+// on the key of the Apps that match cond would approve an agent and the caller
+// lacks apps:publish in its Workspace, which every other approval of an agent
+// needs. An agent whose key was switched off by hand awaits approval too
+// (models.AgentsAwaitingApproval). An ordinary App's key needs only the write
+// permission of the route.
+func (a *API) requireAgentKeyApproval(c *gin.Context, cond string, id uint) bool {
+	var apps []models.App
+	if err := a.service.DB.Select("id", "kind", "workspace_id").Where(cond, id).Find(&apps).Error; err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return false
+	}
+	awaiting, err := models.AgentsAwaitingApproval(a.service.DB, apps)
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return false
+	}
+	perm := authz.Publish("apps")
+	for _, app := range apps {
+		if !awaiting[app.ID] || a.holdsIn(c, app.WorkspaceID, perm) {
+			continue
+		}
+		if !c.IsAborted() {
+			denied := authz.Denied(perm)
+			denied.Errors[0].Detail = "missing permission " + string(perm) + ": this agent awaits approval, and switching its key on approves it"
+			c.AbortWithStatusJSON(http.StatusForbidden, denied)
+		}
+		return false
+	}
+	return true
 }
 
 // publishGateOpen checks the governed-metadata publish gate (Enterprise):

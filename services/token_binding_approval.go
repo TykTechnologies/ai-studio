@@ -255,11 +255,11 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
-	if err := s.deleteAppIf(appID, refuseRejection); err != nil {
-		return err
+	deleted, err := s.deleteAppIf(context.Background(), appID, true, false, refuseRejection)
+	if deleted {
+		s.emitTokenBindingChanged(appID, userID)
 	}
-	s.emitTokenBindingChanged(appID, userID)
-	return nil
+	return err
 }
 
 // refuseRejection refuses rejecting an App that awaits no approval

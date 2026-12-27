@@ -163,7 +163,7 @@ func (a *API) agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool)
 			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended, revoked or awaiting_approval")
 			return nil, false
 		}
-		scopes = append(scopes, models.AgentsWithShownStatus(a.service.DB, v))
+		scopes = append(scopes, models.AgentsWithShownStatus(v))
 	}
 	if v, ok := c.GetQuery("agent_type"); ok {
 		if v == "" {

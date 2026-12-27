@@ -62,7 +62,7 @@ func TestAgentsWithShownStatus_Postgres(t *testing.T) {
 			require.NoError(t, models.ValidateShownAgentStatus(status))
 
 			var got []string
-			require.NoError(t, db.Model(&models.App{}).Scopes(models.AgentsWithShownStatus(db, status)).Pluck("apps.name", &got).Error)
+			require.NoError(t, db.Model(&models.App{}).Scopes(models.AgentsWithShownStatus(status)).Pluck("apps.name", &got).Error)
 			assert.ElementsMatch(t, names, got, status)
 
 			// The portal's list: one per page, all with the same total.

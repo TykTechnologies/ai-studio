@@ -19125,8 +19125,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate the credential associated with an app. 409 for an agent
-        App that is suspended (resume the agent instead) or revoked (final).
+      description: Activate the credential associated with an app. For an agent App
+        that awaits approval this approves it and needs apps:publish (403 without
+        it). 409 for an agent App that is suspended (resume the agent instead) or
+        revoked (final).
       parameters:
       - description: App ID
         in: path
@@ -19140,6 +19142,10 @@ paths:
           description: No Content
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
@@ -20166,8 +20172,9 @@ paths:
     post:
       description: 'Refuses an App auto-provisioned for a token client while approval
         was required, or an agent registered in the portal: the App is deleted, or
-        for a project''s agent revoked. 409 when the App is not awaiting approval.
-        Needs the delete permission on apps, as deleting an App does. Enterprise.'
+        for a project''s agent revoked. 409 when the App is not awaiting approval,
+        or is an agent in use already. Needs the delete permission on apps, as deleting
+        an App does. Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -25204,9 +25211,10 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing credential's information. 409 when active is
-        true for the key of an agent App that is suspended (resume the agent instead)
-        or revoked (final).
+      description: Update an existing credential's information. Setting active true
+        for the key of an agent App that awaits approval approves the agent and needs
+        apps:publish as well (403 without it). 409 when active is true for the key
+        of an agent App that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -25230,6 +25238,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: Conflict
           schema:
@@ -25247,8 +25259,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate a credential by its ID. 409 for the key of an agent App
-        that is suspended (resume the agent instead) or revoked (final).
+      description: Activate a credential by its ID. For the key of an agent App that
+        awaits approval this approves the agent and needs apps:publish as well (403
+        without it). 409 for the key of an agent App that is suspended (resume the
+        agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -25264,6 +25278,10 @@ paths:
             $ref: '#/definitions/api.CredentialResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":

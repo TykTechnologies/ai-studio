@@ -55,8 +55,8 @@ const KeyApproval = ({ appId, canApprove, canReject, onApproved, onReject }) => 
  * actions the App's page has. An agent in the token approvals (registered for
  * a client or a SPIFFE ID, or in a project) is decided there: rejecting
  * deletes it, or revokes a project's. One with only its generated key is
- * approved by switching the key on, and rejected by revoking it
- * (onRejectKey, which confirms first).
+ * approved by switching the key on, which takes the write and the publish
+ * permission, and rejected by revoking it (onRejectKey, which confirms first).
  */
 const AgentApproval = ({ app, canPublish, canWrite, canDelete, onApproved, onRejected, onRejectKey }) =>
   isMemberApp(app.attributes) || awaitsTokenApproval(app.attributes) ? (
@@ -69,7 +69,7 @@ const AgentApproval = ({ app, canPublish, canWrite, canDelete, onApproved, onRej
       onRejected={onRejected}
     />
   ) : (
-    <KeyApproval appId={app.id} canApprove={canWrite} canReject={canPublish} onApproved={onApproved} onReject={onRejectKey} />
+    <KeyApproval appId={app.id} canApprove={canWrite && canPublish} canReject={canPublish} onApproved={onApproved} onReject={onRejectKey} />
   );
 
 export default AgentApproval;

@@ -359,7 +359,7 @@ const AppForm = ({ kind = "app" }) => {
       console.error("Error updating credential active state", error);
       setSnackbar({
         open: true,
-        message: "Failed to update credential state. Please try again.",
+        message: errorDetail(error, "Failed to update credential state. Please try again."),
         severity: "error",
       });
     }

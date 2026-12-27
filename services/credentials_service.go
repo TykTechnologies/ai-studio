@@ -152,23 +152,34 @@ func (s *Service) DeleteCredential(id uint) error {
 
 // deleteCredential leaves the sync of the MCP grants to the caller.
 func (s *Service) deleteCredential(id uint) error {
-	var change eventbridge.CredentialChanged
-	var ok bool
-	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		credential := &models.Credential{}
-		if err := lockCredential(tx).First(credential, id).Error; err != nil {
-			return err
-		}
-		change, ok = credentialChange(credential)
-		return credential.Delete(tx)
+	var change *eventbridge.CredentialChanged
+	err := s.DB.Transaction(func(tx *gorm.DB) (err error) {
+		change, err = deleteCredentialRow(tx, id)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	if ok {
-		s.publishCredentialChanged(change)
+	if change != nil {
+		s.publishCredentialChanged(*change)
 	}
 	return s.revokeCredentialOAuthGrants(id)
+}
+
+// deleteCredentialRow deletes a credential in tx. It returns the
+// credential.changed to raise after the commit, or nil.
+func deleteCredentialRow(tx *gorm.DB, id uint) (*eventbridge.CredentialChanged, error) {
+	credential := &models.Credential{}
+	if err := lockCredential(tx).First(credential, id).Error; err != nil {
+		return nil, err
+	}
+	if err := credential.Delete(tx); err != nil {
+		return nil, err
+	}
+	if change, ok := credentialChange(credential); ok {
+		return &change, nil
+	}
+	return nil, nil
 }
 
 // ActivateCredential activates a credential (not a member App's: its key

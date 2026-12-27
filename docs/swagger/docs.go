@@ -5589,7 +5589,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).",
+                "description": "Activate the credential associated with an app. For an agent App that awaits approval this approves it and needs apps:publish (403 without it). 409 for an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -5615,6 +5615,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -14255,7 +14261,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
+                "description": "Update an existing credential's information. Setting active true for the key of an agent App that awaits approval approves the agent and needs apps:publish as well (403 without it). 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -14297,6 +14303,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "409": {
                         "description": "Conflict",
                         "schema": {
@@ -14319,7 +14331,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
+                "description": "Activate a credential by its ID. For the key of an agent App that awaits approval this approves the agent and needs apps:publish as well (403 without it). 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -14348,6 +14360,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }

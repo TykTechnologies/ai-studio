@@ -99,7 +99,7 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 		q = q.Where(inProject)
 	}
 	if f.Status != "" {
-		q = AgentsWithShownStatus(db, f.Status)(q)
+		q = AgentsWithShownStatus(f.Status)(q)
 	}
 	if f.AgentType != "" {
 		q = q.Where("apps.agent_type = ?", f.AgentType)
@@ -201,9 +201,12 @@ func awaitingApproval(db *gorm.DB) (string, []interface{}) {
 // AgentsWithShownStatus narrows a query of agent Apps to those shown with
 // status: AgentStatusAwaitingApproval, or a stored status of an agent that
 // does not await approval.
-func AgentsWithShownStatus(db *gorm.DB, status string) func(*gorm.DB) *gorm.DB {
+func AgentsWithShownStatus(status string) func(*gorm.DB) *gorm.DB {
 	return func(q *gorm.DB) *gorm.DB {
-		awaiting, args := awaitingApproval(db)
+		if status == AgentStatusRevoked {
+			return q.Where("apps.agent_status = ?", status) // awaits nothing
+		}
+		awaiting, args := awaitingApproval(q)
 		if status == AgentStatusAwaitingApproval {
 			return q.Where("apps.kind = ?", AppKindAgent).Where(awaiting, args...)
 		}
@@ -226,7 +229,7 @@ func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
 	}
 	var waiting []uint
 	if err := db.Model(&App{}).Where("apps.id IN ?", ids).
-		Scopes(AgentsWithShownStatus(db, AgentStatusAwaitingApproval)).Pluck("apps.id", &waiting).Error; err != nil {
+		Scopes(AgentsWithShownStatus(AgentStatusAwaitingApproval)).Pluck("apps.id", &waiting).Error; err != nil {
 		return nil, err
 	}
 	for _, id := range waiting {
