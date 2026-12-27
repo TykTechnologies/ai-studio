@@ -225,6 +225,7 @@ func TestActorApp_OfAnotherAppsClient(t *testing.T) {
 	})
 	t.Run("no usable agent", func(t *testing.T) {
 		f := fixture(t)
+		tellNoAgents(t, f.store)
 		got, err := f.auth(stranger)
 		require.NoError(t, err, "an actor that is no agent")
 		assert.EqualValues(t, 5, got.AppID)
