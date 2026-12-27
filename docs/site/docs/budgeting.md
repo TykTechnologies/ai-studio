@@ -92,10 +92,10 @@ Each estimate is counted in the `aistudio_llm_estimated_usage_total` metric, lab
 
 From 2.4 these rules decide what a call costs when its answer is large or the client does not wait for the end:
 
-*   **A JSON answer within the [size limit](./proxy.md#large-answers)** is charged from the vendor's usage once it has arrived whole, whether or not the client then takes it. If the client disconnects before that, it has received nothing. On `/llm/` the call is then neither logged nor charged, although the vendor may still bill it. On `/ai/`, `/v1` and `/anthropic/` it is logged, and charged from an estimate if the vendor had started to answer.
+*   **A JSON answer within the [size limit](./proxy.md#large-answers)** is charged from the vendor's usage once it has arrived whole, whether or not the client then takes it. If the client disconnects before that, it has received nothing. The call is then usually not charged, although the vendor may still bill it. The exception is a chat or completions call on `/ai/`, `/v1` or `/anthropic/` to a vendor other than Bedrock: it is charged from an estimate if the vendor had started to answer.
 *   **An answer that goes out as it arrives** (a stream, audio, or a JSON answer over the size limit) is charged from the vendor's usage if it had arrived whole. If the client disconnects before that, the charge may be an estimate, as for [streams cut short](#streams-cut-short).
 *   **An answer refused with `response_too_large`** is charged from the vendor's usage, or from an estimate if the gateway could not read it.
-*   **A stream is charged as a stream on every route.** This includes Bedrock's `converse-stream` and `invoke-with-response-stream` on `/llm/rest/`. If a response plugin changes the stream, the charge still comes from what the vendor sent.
+*   **A stream is charged as a stream on every route**, except Hugging Face, whose answers are counted whole. This includes Bedrock's `converse-stream` and `invoke-with-response-stream` on `/llm/rest/`. If a response plugin changes the stream, the charge still comes from what the vendor sent.
 
 An estimate can't include hidden reasoning, images or audio, so it can differ from the vendor's bill.
 

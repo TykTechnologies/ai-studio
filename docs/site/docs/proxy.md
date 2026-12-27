@@ -460,7 +460,7 @@ A client can still receive more than that. What happens above the limit depends 
 | Not streamed, on `/ai/`, `/v1` or `/anthropic/` | The same `400` if the text, or a single event from the vendor, is over the limit. The text includes tool call arguments |
 | Streamed | The whole answer, except in the cases below |
 
-A stream on `/llm/rest/` is treated like an answer that is not streamed.
+A stream on `/llm/rest/` is treated like an answer that is not streamed, unless the LLM has response filters: then it is handled as on `/llm/stream/`.
 
 On the other routes the gateway ends a stream only when what it must hold is over the limit: the text, or a single large event. It holds these for LLMs with response filters, for Bedrock, and on `/ai/`, `/v1` and `/anthropic/`. A client on `/llm/` then sees the connection break. `/ai/`, `/v1` and `/anthropic/` send an error.
 
@@ -471,7 +471,7 @@ An answer that is refused or ended this way is logged with status 400 and is cha
 *   **Raise it** if clients get `response_too_large`. Large embedding batches and file downloads are the most likely cause. If a response plugin has to read answers over 64 MiB, raise [`PLUGIN_GRPC_MAX_MSG_BYTES`](./plugins-deployment.md#plugin-message-size) too.
 *   **Lower it** if the gateway handles many large answers at the same time and memory is short. Reading, decoding and checking an answer takes memory too, so one call can use several times the limit. In our tests with the default, a single large answer added 130 to 810 MiB to a Microgateway's memory.
 
-A JSON answer that is not streamed goes to the client once it has arrived whole. A larger one starts going out when it reaches the limit.
+A JSON answer that is not streamed goes to the client once it has arrived whole. A larger one starts going out when it reaches the limit, unless it is refused (see the table).
 
 ### Upstream credentials and errors
 
