@@ -129,6 +129,7 @@ func newGroupsFixture(t *testing.T) *groupsFixture {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	t.Cleanup(store.Close)
+	tellNoAgents(t, store)
 	f := &groupsFixture{a: NewTokenAuthenticator(db, tokenFakeDecrypt, store), store: store}
 	f.hub = &fakeHub{answer: func(string) (*pb.SyncTokenUserResponse, error) { return nil, errors.New("not expected") }}
 	f.a.SetCredentialSync(currentCredentialList(t, db))

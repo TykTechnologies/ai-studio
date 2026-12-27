@@ -105,8 +105,8 @@ func TestAgentApps_Bindings(t *testing.T) {
 	defer func(prev func() bool) { EnterpriseBindingsAvailable = prev }(EnterpriseBindingsAvailable)
 	EnterpriseBindingsAvailable = func() bool { return false }
 	for _, b := range []models.AppTokenBinding{
-		{Kind: models.AppBindingTokenSubject, IssuerID: 1, ClientID: "s"},
-		{Kind: models.AppBindingEntraAgent, IssuerID: 1, ClientID: "o"},
+		{Kind: models.AppBindingTokenSubject, IssuerID: 1, TenantID: "t", ClientID: "s"},
+		{Kind: models.AppBindingEntraAgent, IssuerID: 1, TenantID: "t", ClientID: "o"},
 		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"},
 		{Kind: models.AppBindingCIMD, ClientID: "https://a.example/c.json"},
 	} {
@@ -141,9 +141,9 @@ func TestAgentApps_Bindings(t *testing.T) {
 	require.NoError(t, admin.Create(s.DB))
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, admin.ID)
 	require.NoError(t, err)
-	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, user.ID)
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, TenantID: "t", ClientID: "s"}, user.ID)
 	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "subjects are for admins")
-	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, admin.ID)
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, TenantID: "t", ClientID: "s"}, admin.ID)
 	assert.ErrorIs(t, err, models.ErrInvalidBinding, "unknown issuer")
 
 	bs, err := s.ListAppBindings(app.ID)
