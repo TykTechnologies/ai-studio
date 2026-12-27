@@ -93,7 +93,7 @@ func TestCredentialChanged_RaisedForEveryKeyChange(t *testing.T) {
 	cred, err = svc.GetCredentialByID(cred.ID)
 	require.NoError(t, err)
 	cred.Secret = "a-regenerated-secret-0123456789abcdef"
-	require.NoError(t, svc.UpdateCredential(cred))
+	require.NoError(t, svc.rotateCredential(cred))
 	got = sink.take(t, 2)
 	assert.Equal(t, edgeHash(t, old), got[0].Hash, "the old key first")
 	assert.Equal(t, edgeHash(t, cred.Secret), got[1].Hash)

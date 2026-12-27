@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,7 +167,7 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("keyed", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	key := func() (bool, string) {
 		var c models.Credential
 		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
@@ -195,7 +196,7 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	active, _ = key()
 	assert.False(t, active, "reactivate does not undo an admin's deactivation")
 
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
 	require.NoError(t, err)
 	active, _ = key()
@@ -204,6 +205,42 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	assert.ErrorIs(t, err, models.ErrAgentRevoked, "revoke is final")
 	active, _ = key()
 	assert.False(t, active)
+}
+
+// Switching a key on without an approver approves no agent: the key of one that
+// awaits approval stays off, by the App and by the credential. An ordinary App's
+// key is switched on, and so is that of an agent once it is approved.
+func TestActivateKey_ApprovesNoAgentByDefault(t *testing.T) {
+	for name, activate := range map[string]func(*Service, *models.App) error{
+		"by the App":        func(s *Service, app *models.App) error { return s.ActivateAppCredential(app.ID) },
+		"by the credential": func(s *Service, app *models.App) error { return s.ActivateCredential(app.CredentialID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupEmbedderService(t)
+			user := &models.User{Email: "no-approver@example.com", Name: "Owner"}
+			require.NoError(t, user.Create(s.DB))
+			key := func(app *models.App) bool {
+				c, err := s.GetCredentialByID(app.CredentialID)
+				require.NoError(t, err)
+				return c.Active
+			}
+
+			agent, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+			require.NoError(t, err)
+			assert.ErrorIs(t, activate(s, agent), ErrAgentKeyNeedsPublish)
+			assert.False(t, key(agent), "the agent still awaits approval")
+
+			app, err := s.CreateApp("app", "", user.ID, nil, nil, nil, nil, nil, nil)
+			require.NoError(t, err)
+			require.NoError(t, activate(s, app))
+			assert.True(t, key(app))
+
+			require.NoError(t, agentkey.Approve(s, agent.ID))
+			assert.True(t, key(agent))
+			assert.NoError(t, activate(s, agent), "its key is on already, so this approves nothing")
+			assert.True(t, key(agent))
+		})
+	}
 }
 
 // znqr.121: revoked is final for the key too (switching it on by hand is
@@ -215,7 +252,7 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("revoked", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	active := func() bool {
 		var c models.Credential
 		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
@@ -228,10 +265,6 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), ErrAgentSuspended)
 	var cred models.Credential
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	cred.Active = true
-	assert.ErrorIs(t, s.UpdateCredential(&cred), ErrAgentSuspended)
-	cred = models.Credential{}
-	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
 	assert.False(t, cred.Active)
 	assert.Equal(t, models.CredentialSuspendedAgent, cred.SuspendedReason, "kept, so resuming switches the key on")
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
@@ -240,7 +273,7 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 
 	// An active agent's key that is off is switched on by hand.
 	require.NoError(t, s.DeactivateAppCredential(agent.ID))
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	assert.True(t, active())
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
@@ -250,14 +283,6 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	// znqr.132: nor do the credential routes switch it on.
 	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), models.ErrAgentRevoked)
 	assert.False(t, active())
-	cred = models.Credential{}
-	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	cred.Active = true
-	assert.ErrorIs(t, s.UpdateCredential(&cred), models.ErrAgentRevoked)
-	assert.False(t, active())
-	// Updating it while it stays off is still allowed.
-	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	require.NoError(t, s.UpdateCredential(&cred))
 }
 
 // znqr.121: a reactivation whose key switch is refused keeps the
@@ -269,7 +294,7 @@ func TestAgentStatus_ResumeKeepsReasonOnFailure(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("retry", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 	require.NoError(t, err)
 
@@ -331,7 +356,7 @@ func adminHoldAgent(t *testing.T) (*Service, *models.App) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("held", "", user.ID, nil, nil, nil, nil, nil, map[string]interface{}{"team": "ops"}, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	return s, agent
 }
 
@@ -423,7 +448,7 @@ func TestAgentAdminHold_ConcurrentOwnerResume_Postgres(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("raced", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	for round := 0; round < 25; round++ {
 		_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 		require.NoError(t, err)

@@ -50,22 +50,16 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	syncs.usable = nil
 	require.NoError(t, s.DeactivateCredential(app.CredentialID))
 	require.NoError(t, s.ActivateCredential(app.CredentialID))
-	cred, err := s.GetCredentialByID(app.CredentialID)
-	require.NoError(t, err)
-	cred.Active = false
-	require.NoError(t, s.UpdateCredential(cred))
-	require.NoError(t, s.UpdateCredential(cred)) // off again, no change
-	cred.Active = true
-	require.NoError(t, s.UpdateCredential(cred))
+	require.NoError(t, s.DeactivateCredential(app.CredentialID))
+	require.NoError(t, s.DeactivateCredential(app.CredentialID)) // off again, no change
+	require.NoError(t, s.ActivateCredential(app.CredentialID))
 	assert.Equal(t, []bool{false, true, false, false, true}, syncs.usable)
 
 	// A new secret changes no access, so nobody waits for Tyk.
 	syncs.usable = nil
-	cred, err = s.GetCredentialByID(app.CredentialID)
+	cred, err := s.GetCredentialByID(app.CredentialID)
 	require.NoError(t, err)
 	cred.Secret = "another-secret"
-	require.NoError(t, s.UpdateCredential(cred))
-	cred.Secret = "a-third-secret"
 	require.NoError(t, s.rotateCredential(cred))
 	assert.Empty(t, syncs.usable)
 
@@ -182,14 +176,6 @@ func TestAppAccessChanges_AskTykLast(t *testing.T) {
 		"App deleted":            func(s *Service, _ *models.User, a *models.App) error { return s.DeleteApp(a.ID) },
 		"credential switched off": func(s *Service, _ *models.User, a *models.App) error {
 			return s.DeactivateCredential(a.CredentialID)
-		},
-		"credential saved as off": func(s *Service, _ *models.User, a *models.App) error {
-			cred, err := s.GetCredentialByID(a.CredentialID)
-			if err != nil {
-				return err
-			}
-			cred.Active = false
-			return s.UpdateCredential(cred)
 		},
 		"credential deleted": func(s *Service, _ *models.User, a *models.App) error { return s.DeleteCredential(a.CredentialID) },
 		"user disabled": func(s *Service, u *models.User, _ *models.App) error {

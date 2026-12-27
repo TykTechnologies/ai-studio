@@ -890,13 +890,14 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // an agent that is not active stays off (ErrAgentSuspended,
 // models.ErrAgentRevoked).
 //
-// It approves an agent that awaits approval: a caller that acts for a user
-// uses ActivateAppCredentialFor.
+// It approves no agent: the key of one that awaits approval stays off
+// (ErrAgentKeyNeedsPublish). A caller that may approve agents uses
+// ActivateAppCredentialFor.
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.ActivateAppCredentialFor(appID, approvesAnyAgent)
+	return s.ActivateAppCredentialFor(appID, nil)
 }
 
-// ActivateAppCredentialFor is ActivateAppCredential for a user, who may
+// ActivateAppCredentialFor is ActivateAppCredential for a caller that may
 // approve the agents mayApprove allows (else ErrAgentKeyNeedsPublish).
 func (s *Service) ActivateAppCredentialFor(appID uint, mayApprove AgentApprover) error {
 	return s.activateAppCredential(context.Background(), appID, false, mayApprove)

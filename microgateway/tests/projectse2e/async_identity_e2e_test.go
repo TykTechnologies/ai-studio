@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -35,7 +36,7 @@ func agentOnLLM(t *testing.T, s *studio, name string, vendor models.Vendor, upst
 	app, err := s.svc.CreateApp("Agent "+name, "", owner.ID, nil, []uint{llm.ID}, nil, nil, nil, nil,
 		coresvc.WithAgent(coresvc.AgentSpec{AgentType: &agentType}))
 	require.NoError(t, err)
-	require.NoError(t, s.svc.ActivateAppCredential(app.ID))
+	require.NoError(t, agentkey.Approve(s.svc, app.ID))
 	app, err = s.svc.GetAppByID(app.ID)
 	require.NoError(t, err)
 	return llm, app, app.Credential.Secret
