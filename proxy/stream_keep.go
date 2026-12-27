@@ -21,7 +21,7 @@ func (c *Config) maxResponseBytes() int {
 	if c == nil || c.MaxResponseBytes <= 0 {
 		return int(DefaultMaxResponseBytes)
 	}
-	return int(min(c.MaxResponseBytes, math.MaxInt))
+	return int(min(c.MaxResponseBytes, math.MaxInt-1)) // limit+1 is read
 }
 
 const (
@@ -191,8 +191,8 @@ func (k *keptStream) summary(head, tail []byte) []byte {
 // larger one say of the usage and of the stream's end, or returns nil.
 func (d streamDialect) summarize(head, tail []byte) []byte {
 	ev, usage := map[string]any{}, "usage"
-	member := func(in map[string]any, key string) {
-		if v := lastMember(tail, key); saysSomething(v) {
+	member := func(in map[string]any, key string, depth int) {
+		if v := lastMember(tail, key, depth); saysSomething(v) {
 			in[key] = v
 		}
 	}
@@ -200,13 +200,13 @@ func (d streamDialect) summarize(head, tail []byte) []byte {
 	case "google_ai", "vertex":
 		usage = "usageMetadata"
 		candidate := map[string]any{}
-		member(candidate, "finishReason")
+		member(candidate, "finishReason", 3) // in an object in an array
 		ev["candidates"] = []any{candidate}
-		member(ev, "modelVersion")
+		member(ev, "modelVersion", 1)
 	case "ollama":
 		usage = "eval_count"
-		member(ev, "done")
-		member(ev, "prompt_eval_count")
+		member(ev, "done", 1)
+		member(ev, "prompt_eval_count", 1)
 	default:
 		// The type is the event's name, or its first member.
 		kind, _ := parseSSEFields(head)
@@ -218,17 +218,17 @@ func (d streamDialect) summarize(head, tail []byte) []byte {
 		}
 		if strings.HasPrefix(kind, "response.") {
 			response := map[string]any{}
-			member(response, "usage")
-			member(response, "service_tier")
+			member(response, "usage", 2)
+			member(response, "service_tier", 2)
 			ev["response"] = response
 			break
 		}
 		choice := map[string]any{}
-		member(choice, "finish_reason")
+		member(choice, "finish_reason", 3)
 		ev["choices"] = []any{choice}
-		member(ev, "service_tier")
+		member(ev, "service_tier", 1)
 	}
-	member(ev, usage)
+	member(ev, usage, 1)
 	data, err := json.Marshal(ev)
 	if err != nil || ev[usage] == nil && !d.ends(streamEvent{data: data}) {
 		return nil
@@ -237,18 +237,39 @@ func (d streamDialect) summarize(head, tail []byte) []byte {
 }
 
 // lastMember is the value of the last member called key in b, the end of a JSON
-// text. The model's text can't pass for one: its quotes are escaped.
-func lastMember(b []byte, key string) json.RawMessage {
-	for {
-		at := bytes.LastIndex(b, []byte(`"`+key+`"`))
-		if at < 0 {
-			return nil
-		}
-		if v := memberAt(b, at, key); v != nil {
-			return v
-		}
-		b = b[:at]
+// object, that lies depth objects and arrays deep (1: a member of the object
+// itself). The depth matters: an event may repeat the caller's tool schemas and
+// metadata, or carry a tool call's arguments, with members of the same name.
+func lastMember(b []byte, key string, depth int) json.RawMessage {
+	b = bytes.TrimSpace(b)
+	if !bytes.HasSuffix(b, []byte("}")) {
+		return nil
 	}
+	// Backward from the end, which is known to be outside a string.
+	at := 0
+	for i := len(b) - 1; i >= 0; i-- {
+		switch b[i] {
+		case '}', ']':
+			at++
+		case '{', '[':
+			at--
+		case '"':
+			end := i
+			for i--; i >= 0 && (b[i] != '"' || escaped(b[:i])); i-- {
+			}
+			if i >= 0 && at == depth && string(b[i+1:end]) == key {
+				if v := memberAt(b, i, key); v != nil {
+					return v
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// escaped reports that the byte after b, in a JSON string, is escaped.
+func escaped(b []byte) bool {
+	return (len(b)-len(bytes.TrimRight(b, "\\")))%2 == 1
 }
 
 // memberAt is the value of the member whose name, key, is at b[at:].

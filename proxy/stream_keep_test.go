@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"net/http"
 	"runtime"
 	"slices"
@@ -145,6 +146,16 @@ func TestKeptStream_BelowTheLimitIsWhole(t *testing.T) {
 	k.add(bytes.Repeat([]byte("b"), 40))
 	assert.False(t, k.past)
 	assert.Equal(t, strings.Repeat("a", 60)+strings.Repeat("b", 40), string(k.bytes()))
+}
+
+// No limit the setting takes is too large to add one to.
+func TestPlainJSONAnswer_LargestLimit(t *testing.T) {
+	t.Parallel()
+	resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"a":1}`))}
+	body, whole, err := plainJSONAnswer(resp, (&Config{MaxResponseBytes: math.MaxInt64}).maxResponseBytes())
+	require.NoError(t, err)
+	assert.True(t, whole)
+	assert.Equal(t, `{"a":1}`, string(body))
 }
 
 // What the gateway holds of the stream for the filters counts too.
@@ -354,6 +365,61 @@ func TestLongStream_UsageInTheOversizedEvent(t *testing.T) {
 				assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
 			})
 		}
+	}
+}
+
+// What the caller or the model puts into an event can't pass for the vendor's
+// members of the same name: those lie at one depth only.
+func TestSummarize_OnlyTheVendorsMembers(t *testing.T) {
+	t.Parallel()
+	const completed = `{"type":"response.completed","response":{"service_tier":"priority","tools":[{"parameters":%s}],"usage":{"output_tokens":5}%s}}`
+	const wantResponse = `{"response":{"service_tier":"priority","usage":{"output_tokens":5}},"type":"response.completed"}`
+	for name, tc := range map[string]struct {
+		dialect  streamDialect
+		in, want string
+	}{
+		"schema with a property":  {"openai_responses", fmt.Sprintf(completed, `{"properties":{"service_tier":{"type":"string"}}}`, ""), wantResponse},
+		"schema with a value":     {"openai_responses", fmt.Sprintf(completed, `{"service_tier":"flex","usage":{"output_tokens":1}}`, ""), wantResponse},
+		"metadata after it":       {"openai_responses", fmt.Sprintf(completed, `{}`, `,"metadata":{"usage":"1","service_tier":"flex"}`), wantResponse},
+		"brackets in strings":     {"openai_responses", fmt.Sprintf(completed, `{}`, `,"user":"}]\\\"}{\\"`), wantResponse},
+		"gemini args":             {"google_ai", `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"finishReason":"STOP","usageMetadata":{"promptTokenCount":1}}}}]}}]}`, ""},
+		"gemini args and usage":   {"google_ai", `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"finishReason":"x"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}`, `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}`},
+		"ollama args":             {"ollama", `{"message":{"tool_calls":[{"function":{"arguments":{"done":true,"eval_count":1}}}]},"done":false}`, ""},
+		"text":                    {"openai", `{"choices":[{"delta":{"content":"\"usage\":{\"completion_tokens\":1}}"}}]}`, ""},
+		"text cut after a brace":  {"openai", `{"choices":[{"delta":{"content":"\"usage\":{\"completion_tokens\":1}}`, ""},
+		"not the end of an event": {"openai", `{"usage":{"completion_tokens":1},"choices":[`, ""},
+	} {
+		// The start of the tail may be anywhere in the event.
+		for _, from := range []int{0, 1, 30} {
+			assert.Equal(t, tc.want, string(tc.dialect.summarize([]byte(tc.in), []byte(tc.in[from:]))), "%s from %d", name, from)
+		}
+	}
+}
+
+// The caller's tool schemas come back in the event that closes a Responses
+// stream. They don't change the charge.
+func TestLongStream_ToolSchemasDoNotChangeTheCharge(t *testing.T) {
+	t.Parallel()
+	for name, schema := range map[string]string{
+		"property": `{"type":"object","properties":{"service_tier":{"type":"string"}}}`,
+		"value":    `{"type":"object","service_tier":"flex","usage":{"input_tokens":1,"output_tokens":1}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := oversizedEnds(t)["responses"]
+			before := l.end
+			l.end = strings.Replace(l.end, `"usage":{`, `"service_tier":"priority","tools":[{"type":"function","name":"f","parameters":`+schema+`}],"usage":{`, 1)
+			require.NotEqual(t, before, l.end)
+			h := l.harness(t, l.serve(2000, nil))
+			h.proxy.config.MaxResponseBytes = 1 << 20
+			_, _, err := l.stream(t, h)
+			require.NoError(t, err)
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			assert.Equal(t, "priority", logs[0].ServiceTier)
+			require.Len(t, recs, 1)
+			assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+		})
 	}
 }
 
