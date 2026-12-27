@@ -59,12 +59,7 @@ func (a *API) createApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out := []AppResponse{a.serializeAppWithPluginResources(app)}
-	if err := a.addAwaitingApproval(out, []models.App{*app}); err != nil {
-		// It is created: an error would invite creating it again.
-		logger.Error(fmt.Sprintf("App %d is created, but whether it awaits approval could not be read: %v", app.ID, err))
-	}
-	c.JSON(http.StatusCreated, gin.H{"data": out[0]})
+	c.JSON(http.StatusCreated, gin.H{"data": a.savedAppResponse(app, a.serializeAppWithPluginResources(app))})
 }
 
 // createAppCore creates an App from a bound create input with every gate
@@ -408,11 +403,7 @@ func (a *API) updateApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, ok := a.savedAppResponse(c, app, a.serializeAppWithPluginResources(app))
-	if !ok {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	c.JSON(http.StatusOK, gin.H{"data": a.savedAppResponse(app, a.serializeAppWithPluginResources(app))})
 }
 
 // appUpdateGate is the object check of an update of stored (PATCH and
@@ -1043,7 +1034,7 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 
-	mayApprove, ok := a.mayApproveAgentKey(c, "id = ?", uint(id))
+	mayApprove, ok := a.mayApproveAppKey(c, uint(id))
 	if !ok {
 		return
 	}
@@ -1266,17 +1257,17 @@ func (a *API) addAwaitingApproval(out []AppResponse, apps []models.App) error {
 	return nil
 }
 
-// savedAppResponse is out, the answer to a change of app that is stored, with
-// AwaitingApproval set. If that cannot be read it writes a 500 and returns
-// false, rather than show an agent that awaits approval as active.
-func (a *API) savedAppResponse(c *gin.Context, app *models.App, out AppResponse) (AppResponse, bool) {
+// savedAppResponse is out, the answer to a write of app that is stored, with
+// AwaitingApproval set. If that cannot be read, it is logged and the answer is
+// that of the write without it: an error would say that nothing was stored and
+// invite doing it again. The answer to a read is a 500 then, as an agent that
+// awaits approval would be shown as active.
+func (a *API) savedAppResponse(app *models.App, out AppResponse) AppResponse {
 	one := []AppResponse{out}
 	if err := a.addAwaitingApproval(one, []models.App{*app}); err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error",
-			"The change was saved, but whether the agent awaits approval could not be read. Reload it to see its status.")
-		return AppResponse{}, false
+		logger.Error(fmt.Sprintf("App %d is stored, but whether it awaits approval could not be read: %v", app.ID, err))
 	}
-	return one[0], true
+	return one[0]
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a

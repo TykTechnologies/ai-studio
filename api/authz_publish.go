@@ -73,18 +73,32 @@ func (a *API) requirePublish(c *gin.Context, resource string) bool {
 	return false
 }
 
+// mayApproveAppKey is mayApproveAgentKey for the App appID.
+func (a *API) mayApproveAppKey(c *gin.Context, appID uint) (services.AgentApprover, bool) {
+	var apps []models.App
+	err := a.service.DB.WithContext(c.Request.Context()).Select("id", "workspace_id").Where("id = ?", appID).Find(&apps).Error
+	return a.mayApproveAgentKey(c, apps, err)
+}
+
+// mayApproveCredential is mayApproveAgentKey for the App whose key is
+// credentialID: none for a personal key.
+func (a *API) mayApproveCredential(c *gin.Context, credentialID uint) (services.AgentApprover, bool) {
+	var apps []models.App
+	err := a.service.DB.WithContext(c.Request.Context()).Select("id", "workspace_id").Where("credential_id = ?", credentialID).Find(&apps).Error
+	return a.mayApproveAgentKey(c, apps, err)
+}
+
 // mayApproveAgentKey returns which agents the caller may approve by switching
-// on the key of the Apps that match cond: those in a Workspace where they hold
-// apps:publish, as every other approval of an agent needs. The service asks it
-// under its locks, when the switch is an approval
+// on the key of apps, as read with readErr: those in a Workspace where they
+// hold apps:publish, as every other approval of an agent needs. The service
+// asks it under its locks, when the switch is an approval
 // (services.ErrAgentKeyNeedsPublish), so it holds for the Workspace that was
 // checked only: not for an App moved since, nor for one not found here. An
 // ordinary App's key needs only the permission of the route. ok is false when
 // the answer is written.
-func (a *API) mayApproveAgentKey(c *gin.Context, cond string, id uint) (may services.AgentApprover, ok bool) {
-	var apps []models.App
-	if err := a.service.DB.Select("id", "workspace_id").Where(cond, id).Find(&apps).Error; err != nil {
-		logger.Error(fmt.Sprintf("the Workspace of the App of a key (%s %d) could not be read: %v", cond, id, err))
+func (a *API) mayApproveAgentKey(c *gin.Context, apps []models.App, readErr error) (may services.AgentApprover, ok bool) {
+	if readErr != nil {
+		logger.Error(fmt.Sprintf("the Workspace of the App of a key could not be read: %v", readErr))
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "The App of this key could not be read, so the key was not switched on. Try again.")
 		return nil, false
 	}

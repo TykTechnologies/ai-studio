@@ -66,6 +66,7 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 			return call(http.MethodPatch, fmt.Sprintf("/credentials/%d", app.CredentialID), fmt.Sprintf(patch, true))
 		},
 	}
+	done := map[string]int{"activate-credential": http.StatusNoContent, "credentials activate": http.StatusOK, "credentials PATCH": http.StatusOK}
 	write := []authz.Permission{authz.Read("apps"), authz.Write("apps"), authz.Read("credentials"), authz.Write("credentials")}
 	writer := scoped(f.w1, write...)
 	// Publish in another Workspace does not count.
@@ -84,7 +85,7 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 			}
 			grants = publisher
 			w := on(agent)
-			assert.Less(t, w.Code, 300, w.Body.String())
+			assert.Equal(t, done[name], w.Code, w.Body.String())
 			assert.True(t, keyOn(agent))
 
 			// Off with the write permission; on again is an approval.
@@ -96,7 +97,7 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 
 			plain := mk(models.AppKindApp)
 			w = on(plain)
-			assert.Less(t, w.Code, 300, w.Body.String())
+			assert.Equal(t, done[name], w.Code, w.Body.String())
 			assert.True(t, keyOn(plain))
 
 			// What cannot be read is not approved.
@@ -137,17 +138,17 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 			// an agent that is moved, or first found, once that is done.
 			between := func(app *models.App, column string, value any) *httptest.ResponseRecorder {
 				t.Helper()
-				done := false
+				changed := false
 				require.NoError(t, f.db.Callback().Query().After("gorm:after_query").Register(cb, func(tx *gorm.DB) {
-					if _, ok := tx.Statement.Dest.(*[]models.App); !ok || done {
+					if _, ok := tx.Statement.Dest.(*[]models.App); !ok || changed {
 						return
 					}
-					done = true
+					changed = true
 					assert.NoError(t, f.db.Unscoped().Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn(column, value).Error)
 				}))
 				w := on(app)
 				require.NoError(t, f.db.Callback().Query().Remove(cb))
-				assert.True(t, done)
+				assert.True(t, changed)
 				return w
 			}
 			for _, kind := range []string{models.AppKindAgent, models.AppKindApp} {
@@ -163,8 +164,8 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 				require.NoError(t, f.db.Delete(&models.App{}, found.ID).Error)
 				wFound := between(found, "deleted_at", nil)
 				if kind == models.AppKindApp {
-					assert.Less(t, wMoved.Code, 300, wMoved.Body.String())
-					assert.Less(t, wFound.Code, 300, wFound.Body.String())
+					assert.Equal(t, done[name], wMoved.Code, wMoved.Body.String())
+					assert.Equal(t, done[name], wFound.Code, wFound.Body.String())
 					continue
 				}
 				assert.Equal(t, http.StatusForbidden, wMoved.Code, wMoved.Body.String())
@@ -180,7 +181,37 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 			require.NoError(t, models.CreateAppBinding(f.db, &models.AppTokenBinding{AppID: serving.ID, Kind: models.AppBindingSPIFFE,
 				ClientID: fmt.Sprintf("spiffe://example.org/%d", serving.ID), ApprovalStatus: models.TokenBindingPending}))
 			w = on(serving)
-			assert.Less(t, w.Code, 300, w.Body.String())
+			assert.Equal(t, done[name], w.Code, w.Body.String())
 		})
 	}
+}
+
+// Whether an agent awaits approval cannot be read: a change that is stored is
+// answered as done, a read is not answered.
+func TestAwaitingApprovalUnreadable(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	owner := &models.User{Email: "owner@example.com", Name: "Owner"}
+	require.NoError(t, f.db.Create(owner).Error)
+	app := &models.App{Name: "agent", Kind: models.AppKindAgent, UserID: owner.ID, WorkspaceID: f.w1}
+	require.NoError(t, app.Create(f.db))
+	const cb = "test:unreadable"
+	require.NoError(t, f.db.Callback().Query().After("gorm:query").Register(cb, func(tx *gorm.DB) {
+		if _, ids := tx.Statement.Dest.(*[]uint); ids && strings.Contains(tx.Statement.SQL.String(), "approval_status") {
+			_ = tx.AddError(errors.New("unreadable"))
+		}
+	}))
+	call := func(h func(*gin.Context)) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(app.ID)}}
+		h(c)
+		return w
+	}
+	w := call(func(c *gin.Context) { f.api.setAppActive(c, false) })
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	stored, err := f.api.service.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.False(t, stored.IsActive)
+	assert.Equal(t, http.StatusInternalServerError, call(f.api.getApp).Code)
 }

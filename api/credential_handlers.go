@@ -169,7 +169,7 @@ func (a *API) updateCredential(c *gin.Context) {
 		// above is undone. A key that is off already keeps the reason it is
 		// off for.
 		if input.Data.Attributes.Active {
-			mayApprove, ok := a.mayApproveAgentKey(c, "credential_id = ?", credential.ID)
+			mayApprove, ok := a.mayApproveCredential(c, credential.ID)
 			if !ok {
 				return
 			}
@@ -361,7 +361,7 @@ func (a *API) activateCredential(c *gin.Context) {
 		return
 	}
 
-	mayApprove, ok := a.mayApproveAgentKey(c, "credential_id = ?", uint(id))
+	mayApprove, ok := a.mayApproveCredential(c, uint(id))
 	if !ok {
 		return
 	}

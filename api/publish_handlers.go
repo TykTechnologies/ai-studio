@@ -212,11 +212,7 @@ func (a *API) setAppActive(c *gin.Context, active bool) {
 		writePublishError(c, err, "App")
 		return
 	}
-	out, ok := a.savedAppResponse(c, app, a.serializeAppWithPluginResources(app))
-	if !ok {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	c.JSON(http.StatusOK, gin.H{"data": a.savedAppResponse(app, a.serializeAppWithPluginResources(app))})
 }
 
 // --- Plugins ---
