@@ -144,6 +144,7 @@ Lower timeouts do not make answers faster. They only cut off slow ones.
 | Answer | Added memory |
 |---|---|
 | Stream of 120 to 360 MiB | 310 to 430 MiB |
+| Stream of 120 to 720 MiB that answers a non-streamed call | 380 to 810 MiB |
 | Not streamed, over the limit | 130 MiB |
 | Not streamed, 48 MiB | 180 MiB |
 | Not streamed, 48 MiB, with a response plugin | 360 to 370 MiB |
