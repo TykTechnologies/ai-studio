@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,12 +41,12 @@ func bedrockInvokeStream(path string) bool {
 // streamGenerateContent without alt=sse is JSON, but an array, and stays a
 // stream. whole is true with the body read in full; otherwise resp.Body is
 // left to be read as a stream (replaced by a reader holding what was
-// peeked). Of one larger than limit no more than limit+1 bytes are read, or
-// decoded, and err is errAnswerTooLarge.
-func plainJSONAnswer(resp *http.Response, limit int) (body []byte, whole bool, err error) {
+// peeked). One larger than limit is read on for its usage, up to maxExpansion
+// times the limit, but not kept: large has what is needed to charge it.
+func plainJSONAnswer(resp *http.Response, limit int) (body []byte, large *largeAnswer, whole bool, err error) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	br := bufio.NewReader(resp.Body)
 	resp.Body = struct {
@@ -60,7 +59,7 @@ func plainJSONAnswer(resp *http.Response, limit int) (body []byte, whole bool, e
 			// The body ended (or failed) before any JSON value: a stream
 			// reader deals with it.
 			_ = perr
-			return nil, false, nil
+			return nil, nil, false, nil
 		}
 		switch c := b[n-1]; c {
 		case ' ', '\t', '\r', '\n':
@@ -68,15 +67,16 @@ func plainJSONAnswer(resp *http.Response, limit int) (body []byte, whole bool, e
 		case '{':
 			body, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 			if err == nil && len(body) > limit {
-				err = errAnswerTooLarge
+				large = newLargeAnswer("", limit)
+				_, _ = large.Write(body)
+				_, err = io.Copy(large, io.LimitReader(resp.Body, int64(limit)*(maxExpansion-1)))
+				body = nil
 			}
-			return body, err == nil, err
+			return body, large, err == nil, err
 		}
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 }
-
-var errAnswerTooLarge = errors.New("the answer is over the size limit")
 
 // streamWire is how a streamed body is framed.
 type streamWire int

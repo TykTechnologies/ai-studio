@@ -2,15 +2,12 @@ package proxy
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"strings"
 	"sync"
-
-	"github.com/andybalholm/brotli"
 )
 
 // DefaultMaxResponseBytes is the most the gateway keeps of one answer when
@@ -354,13 +351,8 @@ func heldToScreen(text *streamText, hold *toolCallHold, framer *eventFramer) int
 // vendor that compresses unasked sends one, and the caller may not be able to
 // read it. An encoding the gateway can't read is left as it is.
 func decodeStream(resp *http.Response) {
-	var open func(io.Reader) (io.Reader, error)
-	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
-	case "gzip":
-		open = func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) }
-	case "br", "brotli":
-		open = func(r io.Reader) (io.Reader, error) { return brotli.NewReader(r), nil }
-	default:
+	open := bodyDecoders[strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))]
+	if open == nil {
 		return
 	}
 	resp.Body = &decodedBody{ReadCloser: resp.Body, open: open}

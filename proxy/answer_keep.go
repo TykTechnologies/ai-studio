@@ -1,0 +1,216 @@
+package proxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
+)
+
+// maxExpansion bounds how much of a compressed answer over the limit is decoded
+// to find its usage, as a multiple of the limit.
+const maxExpansion = 20
+
+// errAnswerTooLarge: a compressed answer is larger than the limit once decoded.
+var errAnswerTooLarge = errors.New("the decoded answer is larger than the gateway can hold")
+
+// answerBuffer holds a buffered answer as the vendor sent it, up to limit.
+// Past it the answer is dropped and large has what is needed to charge it.
+type answerBuffer struct {
+	buffer *bytes.Buffer
+	limit  int
+	large  *largeAnswer
+}
+
+func newAnswerBuffer() answerBuffer {
+	return answerBuffer{buffer: &bytes.Buffer{}, limit: int(DefaultMaxResponseBytes)}
+}
+
+func (a *answerBuffer) add(b []byte, contentEncoding string) {
+	if a.large == nil && a.buffer.Len()+len(b) <= a.limit {
+		a.buffer.Write(b)
+		return
+	}
+	a.drop(contentEncoding)
+	_, _ = a.large.Write(b)
+}
+
+// drop makes the answer a large one.
+func (a *answerBuffer) drop(contentEncoding string) {
+	if a.large == nil {
+		a.large = newLargeAnswer(contentEncoding, a.limit)
+		_, _ = a.large.Write(a.buffer.Bytes())
+		a.buffer = &bytes.Buffer{}
+	}
+}
+
+// plain is the whole answer, decoded. One that is over the limit only then is
+// dropped too, and large set.
+func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
+	body, err := decompressUpTo(a.buffer.Bytes(), contentEncoding, a.limit)
+	if errors.Is(err, errAnswerTooLarge) {
+		a.drop(contentEncoding)
+	}
+	return body, err
+}
+
+// captured is plain, or the answer as it came when it can't be decoded.
+func (a *answerBuffer) captured(contentEncoding string) []byte {
+	body, err := a.plain(contentEncoding)
+	if err != nil {
+		logger.Errorf("the captured answer could not be decoded: %v", err)
+		return a.buffer.Bytes()
+	}
+	return body
+}
+
+// close ends the reading of a large answer. The call may be made twice.
+func (a *answerBuffer) close() {
+	if a.large != nil {
+		a.large.close()
+	}
+}
+
+// largeAnswer reads an answer that is not kept, for its charge and its log
+// entry: its start, and its end, where vendors put the usage.
+type largeAnswer struct {
+	size       int // decoded
+	start, end []byte
+
+	limit int
+	pipe  *io.PipeWriter // to the decoder, nil when there is none
+	done  chan struct{}
+}
+
+func newLargeAnswer(contentEncoding string, limit int) *largeAnswer {
+	l := &largeAnswer{limit: limit}
+	open := bodyDecoders[strings.ToLower(contentEncoding)]
+	if open == nil { // plain, or an encoding nobody here can read
+		return l
+	}
+	pr, pw := io.Pipe()
+	l.pipe, l.done = pw, make(chan struct{})
+	safe.Go("large-answer-decoder", func() {
+		defer close(l.done)
+		defer pr.Close() // the writes fail from then on, and are not needed
+		plain, err := open(pr)
+		if err == nil {
+			_, err = io.Copy(plainWriter{l}, io.LimitReader(plain, int64(limit)*maxExpansion))
+		}
+		if err != nil {
+			logger.Warnf("an answer over the size limit could not be decoded: %v", err)
+		}
+	})
+	return l
+}
+
+// Write takes the answer as the vendor sent it. It never fails.
+func (l *largeAnswer) Write(b []byte) (int, error) {
+	if l.pipe != nil {
+		_, _ = l.pipe.Write(b)
+	} else {
+		l.read(b)
+	}
+	return len(b), nil
+}
+
+type plainWriter struct{ l *largeAnswer }
+
+func (w plainWriter) Write(b []byte) (int, error) { w.l.read(b); return len(b), nil }
+
+func (l *largeAnswer) read(b []byte) {
+	l.size += len(b)
+	if n := maxBodySize - len(l.start); n > 0 {
+		l.start = append(l.start, b[:min(n, len(b))]...)
+	}
+	l.end = append(l.end, b[max(0, len(b)-droppedTail):]...)
+	if len(l.end) > 2*droppedTail {
+		l.end = l.end[:copy(l.end, l.end[len(l.end)-droppedTail:])]
+	}
+}
+
+// close waits for the decoder. The answer can be read after it.
+func (l *largeAnswer) close() {
+	if l.pipe != nil {
+		_ = l.pipe.Close()
+		<-l.done
+	}
+}
+
+// logged is the answer as the proxy log shows it (loggedText).
+func (l *largeAnswer) logged() string {
+	text := l.start
+	for n := 0; n < utf8.UTFMax && len(text) > 0 && !utf8.Valid(text); n++ {
+		text = text[:len(text)-1] // a character cut in two
+	}
+	if utf8.Valid(text) && bytes.IndexByte(text, 0) < 0 {
+		return string(text)
+	}
+	return fmt.Sprintf("not text: %s, %d bytes", http.DetectContentType(l.start), l.size)
+}
+
+// charged is a JSON object of the members a vendor's parser reads for the
+// charge, found at the end or the start of the answer. It is nil when there are
+// none.
+func (l *largeAnswer) charged() (body []byte, usage bool) {
+	found := map[string]json.RawMessage{}
+	first := func(key string) json.RawMessage {
+		return memberAt(l.start, bytes.Index(l.start, []byte(`"`+key+`"`)), key)
+	}
+	// Before the content: the arguments of a tool call may have a model too.
+	if v := first("model"); v != nil {
+		found["model"] = v
+	}
+	for _, key := range []string{"model", "modelVersion", "service_tier", "usage", "usageMetadata", "done", "prompt_eval_count", "eval_count"} {
+		if found[key] != nil {
+			continue
+		}
+		if v := lastMember(l.end, key); v != nil {
+			found[key] = v
+		} else if v := first(key); v != nil {
+			found[key] = v
+		}
+	}
+	if len(found) == 0 {
+		return nil, false
+	}
+	body, _ = json.Marshal(found) // of members that were just decoded
+	return body, saysSomething(found["usage"]) || saysSomething(found["usageMetadata"]) || found["eval_count"] != nil
+}
+
+// analyzeLargeAnswer records an answer over the limit, which the vendor bills
+// like any other: logCode is what the client got.
+func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reqBody []byte, r *http.Request) {
+	body, _ := large.charged()
+	analyzeAnswer(p.gatewayService, llm, app, vendorCode, logCode, body, large.logged(), reqBody, withoutLedger(r))
+}
+
+// refuseLargeAnswer refuses an answer over the limit that a response plugin or
+// filter has to read whole. It is no vendor failure, and does not fail over:
+// the next vendor would bill the same answer again.
+func (p *Proxy) refuseLargeAnswer(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App, large *largeAnswer, vendorCode int, reqBody []byte) (status int) {
+	status = streamTooLarge.logStatus()
+	noteStreamEnd(r, string(llm.Vendor), streamTooLarge)
+	tellOuterHop(r, streamTooLarge)
+	p.goAnalyzeFor(r, func() {
+		if _, usage := large.charged(); !usage && !billedWithoutTokens(r.URL.Path) {
+			// No usage was found: the prompt is estimated, as for a stream.
+			cut := cutStream{reason: cutTooLarge, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
+			p.analyzeCutStream(llm, app, r, cut, status, []byte(large.logged()), nil, reqBody, nil)
+			return
+		}
+		p.analyzeLargeAnswer(llm, app, large, vendorCode, status, reqBody, r)
+	})
+	e := responseTooLarge()
+	logger.Log.Warn().Ctx(r.Context()).Int("bytes", large.size).Msg(e.Message)
+	writeErrorResponse(w, ErrorResponse{Status: status, Message: e.Message, Error: codeResponseTooLarge}, false)
+	return status
+}

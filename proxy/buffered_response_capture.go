@@ -14,8 +14,8 @@ import (
 // This version buffers everything until Flush() is called
 type bufferedResponseCapture struct {
 	http.ResponseWriter
+	answerBuffer
 	statusCode   int
-	buffer       *bytes.Buffer
 	header       http.Header
 	written      bool
 	decompressed bool // Track if we've already decompressed response body
@@ -24,7 +24,7 @@ type bufferedResponseCapture struct {
 func newBufferedResponseCapture(w http.ResponseWriter) *bufferedResponseCapture {
 	return &bufferedResponseCapture{
 		ResponseWriter: w,
-		buffer:         &bytes.Buffer{},
+		answerBuffer:   newAnswerBuffer(),
 		header:         make(http.Header),
 		written:        false,
 		decompressed:   false,
@@ -43,20 +43,12 @@ func (rc *bufferedResponseCapture) WriteHeader(statusCode int) {
 func (rc *bufferedResponseCapture) Write(b []byte) (int, error) {
 	// Just buffer the data as-is, don't try to decompress yet
 	// Decompression happens in WriteToClient() when the full response is available
-	rc.buffer.Write(b)
+	rc.add(b, rc.header.Get("Content-Encoding"))
 	return len(b), nil
 }
 
 func (rc *bufferedResponseCapture) CapturedBody() []byte {
-	// Decompress gzip content if present for analytics
-	contentEncoding := rc.Header().Get("Content-Encoding")
-	decompressed, err := decompressResponseBody(rc.buffer.Bytes(), contentEncoding)
-	if err != nil {
-		logger.Errorf("CapturedBody: Failed to decompress body: %v", err)
-		return rc.buffer.Bytes()
-	}
-
-	return decompressed
+	return rc.captured(rc.Header().Get("Content-Encoding")) // decoded, for analytics
 }
 
 // ModifyHeaders allows hooks to modify response headers before sending to client
@@ -190,7 +182,7 @@ func (rc *bufferedResponseCapture) tryDecompression() error {
 		return nil // Nothing to decompress
 	}
 
-	decompressed, err := decompressResponseBody(rc.buffer.Bytes(), contentEncoding)
+	decompressed, err := rc.plain(contentEncoding)
 	if err != nil {
 		return fmt.Errorf("decompression failed for encoding \"%s\": %w", contentEncoding, err)
 	}

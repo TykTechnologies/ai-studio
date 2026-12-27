@@ -192,19 +192,28 @@ func sendsStreamTokensUsed(r *http.Request) bool {
 // successful response of a request checked against token rules, as the
 // plugin did: it reads the body, which is then sent as read. A streamed
 // response's usage is known only after its headers went out.
-func setTokensUsedHeader(resp *http.Response, vendor string) error {
+// An answer over limit goes without it: the header is a hint, and the usage is
+// at the end.
+func setTokensUsedHeader(resp *http.Response, vendor string, limit int) error {
 	res, _ := resp.Request.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
 	if res == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
 		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		return nil
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err == nil && len(body) > limit {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
+		return nil
+	}
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	plain, err := decompressResponseBody(body, resp.Header.Get("Content-Encoding"))
+	plain, err := decompressUpTo(body, resp.Header.Get("Content-Encoding"), limit)
 	if err != nil {
 		return nil // the client gets the body as sent; the header is a hint
 	}

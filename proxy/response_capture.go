@@ -1,23 +1,18 @@
 package proxy
 
-import (
-	"bytes"
-	"net/http"
-
-	"github.com/TykTechnologies/midsommar/v2/logger"
-)
+import "net/http"
 
 type responseCapture struct {
 	http.ResponseWriter
+	answerBuffer
 	statusCode int
-	buffer     *bytes.Buffer
 	header     http.Header
 }
 
 func newResponseCapture(w http.ResponseWriter) *responseCapture {
 	return &responseCapture{
 		ResponseWriter: w,
-		buffer:         &bytes.Buffer{},
+		answerBuffer:   newAnswerBuffer(),
 		header:         make(http.Header),
 	}
 }
@@ -35,18 +30,6 @@ func (rc *responseCapture) WriteHeader(statusCode int) {
 }
 
 func (rc *responseCapture) Write(b []byte) (int, error) {
-	rc.buffer.Write(b)
+	rc.add(b, rc.header.Get("Content-Encoding"))
 	return rc.ResponseWriter.Write(b)
-}
-
-func (rc *responseCapture) CapturedBody() []byte {
-	contentEncoding := rc.Header().Get("Content-Encoding")
-
-	decompressed, err := decompressResponseBody(rc.buffer.Bytes(), contentEncoding)
-	if err != nil {
-		logger.Errorf("CapturedBody: Failed to decompress body: %v", err)
-		return rc.buffer.Bytes()
-	}
-
-	return decompressed
 }
