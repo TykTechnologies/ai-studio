@@ -412,7 +412,7 @@ func TestOtherTenant(t *testing.T) {
 	foreign := verified("none")
 	foreign.Issuer = "https://other.example"
 	declared := verified("none")
-	declared.Verification = ""
+	declared.Verification = authidentity.VerificationDeclared
 	for name, tc := range map[string]struct {
 		actor, subject *authidentity.Principal
 		issuer         uint

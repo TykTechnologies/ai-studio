@@ -184,10 +184,11 @@ func (r *Registry) EntraAgent(issuerID uint, value string) *Agent {
 // subjectKinds are the bindings that name an agent by its ID from the issuer.
 var subjectKinds = []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent}
 
-// OtherTenant returns the agent App that the request's verified actor, else
-// its subject, is bound to with another tenant than the token's, or with none,
-// or nil. An actor that a binding with the token's tenant names, of any kind,
-// is that binding's agent.
+// OtherTenant returns the agent App that the request's verified actor or its
+// verified subject is bound to with another tenant than the token's, or with
+// none, or nil. The actor comes first. If a binding with the token's tenant, of
+// any kind, names the actor, it is that binding's agent, and only the subject
+// is looked at.
 //
 // It is for refusing the token: only a binding with the token's tenant makes a
 // request run as the agent (Resolve).

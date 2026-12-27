@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // A token that names an agent runs as it only when a binding has the token's
@@ -26,6 +27,7 @@ import (
 func TestTokenAuthenticator_AgentBindingTenant(t *testing.T) {
 	for _, full := range []bool{true, false} {
 		t.Run(fmt.Sprintf("full credential sync %v", full), func(t *testing.T) {
+			resetAgents(t)
 			resetInstalledTokenAuth(t)
 			db := setupEdgeSyncTestDB(t)
 			require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
@@ -33,7 +35,6 @@ func TestTokenAuthenticator_AgentBindingTenant(t *testing.T) {
 			installUserIssuer(t, true)
 			tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 			t.Cleanup(func() { tokenauth.Register(nil) })
-			t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 			for _, id := range []uint{20, 21} {
 				a := &database.App{Name: fmt.Sprint("agent", id), IsActive: true}
 				a.ID = id
@@ -100,7 +101,7 @@ func TestTokenAuthenticator_AgentBindingTenant(t *testing.T) {
 						require.NoError(t, err, token)
 						assert.Equal(t, []uint{1, edgeUser}, []uint{got.AppID, got.UserID}, token)
 					} else {
-						assert.NotEqual(t, tokenauth.ReasonAgentTenant, tokenauth.ReasonOf(err), token)
+						assert.ErrorIs(t, err, projects.ErrUserTokensUnavailable, token)
 					}
 				}
 			}

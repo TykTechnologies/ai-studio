@@ -192,6 +192,18 @@ func TestAppBindings_Validation(t *testing.T) {
 	}
 }
 
+func TestNormalizeAppBinding_MessageNamesKind(t *testing.T) {
+	for want, b := range map[string]AppTokenBinding{
+		"an entra_agent binding needs a tenant ID":        {Kind: AppBindingEntraAgent, IssuerID: 1, ClientID: "v"},
+		"an entra_agent binding needs a token issuer":     {Kind: AppBindingEntraAgent, TenantID: "t", ClientID: "v"},
+		"a token_subject binding needs a tenant ID":       {Kind: AppBindingTokenSubject, IssuerID: 1, ClientID: "v"},
+		"an oauth_client binding has no issuer or tenant": {Kind: AppBindingOAuthClient, IssuerID: 1, ClientID: "v"},
+		"a cimd binding has no issuer or tenant":          {Kind: AppBindingCIMD, IssuerID: 1, ClientID: "https://client.example/metadata"},
+	} {
+		assert.ErrorContains(t, NormalizeAppBinding(&b), ": "+want)
+	}
+}
+
 // Kind and owner are set on insert and never change; agent fields belong to
 // agent Apps; suspended and active swap, revoked is final.
 func TestAppKinds_RulesAndStatus(t *testing.T) {
