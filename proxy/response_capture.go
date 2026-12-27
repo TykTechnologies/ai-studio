@@ -7,6 +7,7 @@ type responseCapture struct {
 	answerBuffer
 	statusCode int
 	header     http.Header
+	sent       bool // part of the answer went out
 }
 
 func newResponseCapture(w http.ResponseWriter) *responseCapture {
@@ -31,5 +32,7 @@ func (rc *responseCapture) WriteHeader(statusCode int) {
 
 func (rc *responseCapture) Write(b []byte) (int, error) {
 	rc.add(b, rc.header.Get("Content-Encoding"))
-	return rc.ResponseWriter.Write(b)
+	n, err := rc.ResponseWriter.Write(b)
+	rc.sent = rc.sent || n > 0
+	return n, err
 }

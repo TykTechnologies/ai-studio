@@ -32,28 +32,41 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+var errClientGone = errors.New("the client left before the end of the answer")
+
 // serveUpstream runs httpProxy and reports whether the vendor's answer
 // arrived whole. When its body breaks off or a limit cuts it, ReverseProxy
 // panics to abort the client's answer, which would skip the analysis that
 // follows, so the failed call is recorded here on the way out: 504 for a
 // limit, 502 for a vendor that broke off. status gets the same value. A client
-// that left is not recorded.
+// that left is recorded once it has part of the answer. That shows either in
+// the read, which is canceled with the request, or in a write that fails, on
+// which ReverseProxy panics.
 func (p *Proxy) serveUpstream(httpProxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request, read *bodyReadError,
 	llm *models.LLM, app *models.App, reqBody []byte, status *int) (whole bool) {
 	defer func() {
-		if read.err == nil {
+		err := read.err
+		if err == nil && whole {
 			return
 		}
 		whole = false
-		end := failedStreamEnd(r, read.err)
+		var end streamEnd
+		if err != nil {
+			end = failedStreamEnd(r, err)
+		} else {
+			end, err = goneStreamEnd(r), errClientGone
+		}
 		noteStreamEnd(r, string(llm.Vendor), end)
 		if end == streamClientLeft {
+			if c, ok := w.(*responseCapture); ok && c.sent {
+				p.analyzeLeftAnswer(llm, app, c, reqBody, r)
+			}
 			return
 		}
 		tellOuterHop(r, end)
 		failed := end.logStatus()
 		*status = failed
-		body := upstreamFailureBody(failed, read.err)
+		body := upstreamFailureBody(failed, err)
 		p.goAnalyzeFor(r, func() {
 			p.analyzeResponse(llm, app, failed, body, reqBody, r)
 		})

@@ -1581,7 +1581,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			body := answer.captured(encoding)
 			if answer.large != nil {
 				answer.close()
-				p.analyzeLargeAnswer(llm, app, answer.large, capture.statusCode, capture.statusCode, reqBody, r)
+				p.analyzeLargeAnswer(llm, app, answer.large, capture.statusCode, capture.statusCode, cutTooLarge, reqBody, r)
 				return
 			}
 			p.analyzeResponse(llm, app, capture.statusCode, body, reqBody, r)

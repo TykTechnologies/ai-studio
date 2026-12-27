@@ -10,6 +10,8 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 )
@@ -543,5 +546,137 @@ func TestLongAnswer_BreaksOff(t *testing.T) {
 				assert.Equal(t, want, logs[0].ResponseCode)
 			})
 		}
+	}
+}
+
+// A client that takes part of an answer and leaves is still charged, and the
+// call is in the log, once, whichever way the gateway notices. Not a background
+// response, which the native reconciler charges.
+func TestLongAnswer_ClientLeaves(t *testing.T) {
+	t.Parallel()
+	chat, background := longAnswers()[0], longAnswers()[1]
+	background.body = `{"model":"gpt-4o","input":"hi","background":true}`
+	const limit = 128 << 10
+	for name, tc := range map[string]struct {
+		longAnswer
+		size     int
+		all      bool // the vendor sends everything, more than the sockets hold
+		embedded bool // Studio's gateway, which has no response hooks
+	}{
+		"vendor pauses, below the limit": {chat, 100_000, false, false},
+		"vendor pauses, over the limit":  {chat, 600_000, false, false},
+		"vendor pauses, embedded":        {chat, 100_000, false, true},
+		"large answer":                   {chat, 64 << 20, true, false},
+		"large answer, embedded":         {chat, 64 << 20, true, true},
+		// The gateway reads a Responses answer whole, for the ids in it.
+		"background": {background, 15 << 20, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := tc.longAnswer
+			h := cutOffVendorOf(t, a.vendor).harness(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, a.start+strings.Repeat("a", tc.size))
+				w.(http.Flusher).Flush()
+				if !tc.all {
+					<-r.Context().Done()
+				}
+				_, _ = io.WriteString(w, a.end)
+			}, false)
+			h.proxy.config.MaxResponseBytes = limit
+			if !tc.embedded {
+				h.proxy.AddResponseHook(scopedBodyHook{applies: false})
+			}
+			req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary"+a.path, strings.NewReader(a.body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+h.apiKey)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_, err = io.CopyN(io.Discard, resp.Body, 50_000)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+			if a.body == background.body {
+				assert.Empty(t, recs)
+				return
+			}
+			assert.True(t, strings.HasPrefix(logs[0].ResponseBody, a.start), "what was sent")
+			require.Len(t, recs, 1)
+			assert.Positive(t, recs[0].PromptTokens)
+			assert.Zero(t, recs[0].ResponseTokens)
+		})
+	}
+}
+
+type answers func(*http.Request) (*http.Response, error)
+
+func (f answers) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// failingWriter is a client's connection that breaks after some bytes.
+type failingWriter struct {
+	http.ResponseWriter
+	left int
+}
+
+func (w *failingWriter) Write(b []byte) (int, error) {
+	n := min(len(b), w.left)
+	w.left -= n
+	if n < len(b) {
+		return n, io.ErrClosedPipe
+	}
+	return n, nil
+}
+
+// ReverseProxy panics when the write to the client fails. The call is recorded
+// on the way out: with the vendor's usage if that had arrived, and not at all if
+// the client got nothing.
+func TestServeUpstream_WriteFails(t *testing.T) {
+	t.Parallel()
+	a := longAnswers()[0]
+	for name, tc := range map[string]struct {
+		size, takes int
+		want        []int
+	}{
+		"usage had arrived": {10, 20, []int{700, 500}},
+		"over the limit":    {600_000, 300_000, []int{1, 0}},
+		"nothing sent":      {600_000, 0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := a.harness(t, 128<<10, "", nil)
+			app := &models.App{ID: 1, UserID: 1}
+			c := newResponseCapture(&failingWriter{httptest.NewRecorder(), tc.takes})
+			c.limit = 128 << 10
+			var read bodyReadError
+			rp := &httputil.ReverseProxy{Director: func(*http.Request) {}, ModifyResponse: func(resp *http.Response) error { read.watch(resp); return nil },
+				Transport: answers(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+						Body: io.NopCloser(strings.NewReader(a.start + strings.Repeat("a", tc.size) + a.end))}, nil
+				})}
+			r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary"+a.path, strings.NewReader(a.body))
+			r = r.WithContext(context.WithValue(analytics.WithHandler(r.Context(), h.recorder), http.ServerContextKey, &http.Server{}))
+			status := http.StatusOK
+			assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+				h.proxy.serveUpstream(rp, c, r, &read, h.primary, app, []byte(a.body), &status)
+			})
+			recs, logs := h.usage()
+			if tc.want == nil {
+				assert.Empty(t, recs)
+				assert.Empty(t, logs)
+				return
+			}
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+			require.Len(t, recs, 1)
+			if tc.want[1] > 0 {
+				assert.Equal(t, tc.want, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+				return
+			}
+			assert.Positive(t, recs[0].PromptTokens)
+			assert.Zero(t, recs[0].ResponseTokens)
+		})
 	}
 }

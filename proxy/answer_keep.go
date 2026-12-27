@@ -216,15 +216,32 @@ func startMembers(b []byte) map[string]json.RawMessage {
 // analyzeLargeAnswer records an answer over the limit, which the vendor bills
 // like any other: logCode is what the client got. When no usage was found in an
 // answer that was refused or not read to its end, the prompt is estimated, as
-// for a stream. A vendor's error is not billed.
-func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reqBody []byte, r *http.Request) {
+// for a stream, with reason. A vendor's error is not billed.
+func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
 	body, usage := large.charged()
 	if !usage && (large.cut || logCode != vendorCode) && vendorCode >= 200 && vendorCode < 300 && !billedWithoutTokens(r.URL.Path) {
-		cut := cutStream{reason: cutTooLarge, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
+		cut := cutStream{reason: reason, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
 		p.analyzeCutStream(llm, app, r, cut, logCode, []byte(large.logged()), nil, reqBody, nil)
 		return
 	}
 	analyzeAnswer(p.gatewayService, llm, app, vendorCode, logCode, body, large.logged(), reqBody, withoutLedger(r))
+}
+
+// analyzeLeftAnswer records an answer whose client left with part of it: the
+// vendor bills all of it. Its usage is the charge if it had arrived by then,
+// else the prompt is estimated.
+func (p *Proxy) analyzeLeftAnswer(llm *models.LLM, app *models.App, c *responseCapture, reqBody []byte, r *http.Request) {
+	answer, encoding := c.answerBuffer, c.header.Get("Content-Encoding")
+	p.goAnalyzeFor(r, func() {
+		if body := answer.captured(encoding); answer.large == nil && json.Valid(body) {
+			p.analyzeResponse(llm, app, c.statusCode, body, reqBody, r)
+			return
+		}
+		answer.drop(encoding)
+		answer.close()
+		answer.large.cut = true
+		p.analyzeLargeAnswer(llm, app, answer.large, c.statusCode, c.statusCode, cutClientGone, reqBody, r)
+	})
 }
 
 // refuseLargeAnswer refuses an answer over the limit that a response plugin or
@@ -235,7 +252,7 @@ func (p *Proxy) refuseLargeAnswer(w http.ResponseWriter, r *http.Request, llm *m
 	noteStreamEnd(r, string(llm.Vendor), streamTooLarge)
 	tellOuterHop(r, streamTooLarge)
 	p.goAnalyzeFor(r, func() {
-		p.analyzeLargeAnswer(llm, app, large, vendorCode, status, reqBody, r)
+		p.analyzeLargeAnswer(llm, app, large, vendorCode, status, cutTooLarge, reqBody, r)
 	})
 	e := responseTooLarge()
 	logger.Log.Warn().Ctx(r.Context()).Int("bytes", large.size).Msg(e.Message)
