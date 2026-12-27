@@ -27,26 +27,8 @@ ENCRYPTION_KEY=$(openssl rand -hex 16)  # 32 hex chars = 16 bytes
 ```
 
 ### Hub-and-Spoke Encryption
-```bash
-# MICROGATEWAY_ENCRYPTION_KEY for gRPC communication security
-MICROGATEWAY_ENCRYPTION_KEY=your-32-character-key-for-grpc!!
 
-# ⚠️  SECURITY CRITICAL: This key encrypts API keys transmitted over gRPC
-# between AI Studio control instances and microgateway edge instances.
-# Without this key, API keys are transmitted in PLAINTEXT over gRPC.
-
-# Key requirements:
-# - Exactly 32 characters (256-bit AES-GCM)
-# - Must be the same on both control and edge instances
-# - Different from ENCRYPTION_KEY
-
-# Generate secure microgateway encryption key
-MICROGATEWAY_ENCRYPTION_KEY=$(openssl rand -hex 16)
-
-# Security warnings at startup if not configured:
-# 🔒 STARTUP SECURITY WARNING: MICROGATEWAY_ENCRYPTION_KEY not configured!
-# API keys will be transmitted in plaintext over gRPC.
-```
+On an edge, set `ENCRYPTION_KEY` to the same value as AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. AI Studio uses that key to encrypt the credentials it sends to edges, and its control server does not start without it. The Microgateway does not read `MICROGATEWAY_ENCRYPTION_KEY`.
 
 ## TLS Configuration
 
@@ -109,7 +91,7 @@ EDGE_TOKEN_CACHE_MAX_SIZE=1000
 
 ### Authentication Scopes
 
-Set the scopes of a token with `mgw token create --scopes`. The management API needs the `admin` scope. The microgateway checks no other scope.
+Set the scopes of a token with `mgw token create --scopes`. The management API needs the `admin` scope or `*`. The microgateway checks no other scope of these tokens.
 
 ## Access Control
 
@@ -160,18 +142,9 @@ export ENCRYPTION_KEY=$(kubectl get secret microgateway-secrets \
   -o jsonpath='{.data.encryption-key}' | base64 -d)
 ```
 
-### Key Rotation
-```bash
-# Regular key rotation schedule
-# Encryption keys: Every 365 days
-# API keys: Every 30-90 days
+### Changing the Encryption Key
 
-# Rotation procedure:
-# 1. Generate new key
-# 2. Deploy new key alongside old key
-# 3. Update applications to use new key
-# 4. Remove old key after transition period
-```
+`ENCRYPTION_KEY` does not support an old and a new key side by side. After you change it, API tokens and secrets stored with the old key no longer work.
 
 ## Security Deployment Examples
 
@@ -189,8 +162,7 @@ TLS_ENABLED=true
 TLS_CERT_PATH=/etc/ssl/certs/microgateway.crt
 TLS_KEY_PATH=/etc/ssl/private/microgateway.key
 
-ENCRYPTION_KEY=${ENCRYPTION_KEY}
-MICROGATEWAY_ENCRYPTION_KEY=${MICROGATEWAY_ENCRYPTION_KEY}  # NEW: Hub-spoke encryption
+ENCRYPTION_KEY=${ENCRYPTION_KEY}  # On an edge: AI Studio's MICROGATEWAY_ENCRYPTION_KEY
 
 # NEW: Plugin security
 PLUGIN_COMMAND_ALLOWLIST=/usr/bin,/usr/local/bin,python,docker
@@ -210,14 +182,6 @@ ENCRYPTION_KEY=$(openssl rand -hex 16)
 # - Use environment variables
 # - Use external secret management
 # - Never commit keys to version control
-# - Rotate keys regularly
-
-# Key rotation checklist:
-# 1. Generate new key
-# 2. Test new key in staging
-# 3. Deploy new key to production
-# 4. Monitor for authentication failures
-# 5. Remove old key after grace period
 ```
 
 ### Network Security
@@ -252,20 +216,23 @@ ENCRYPTION_KEY=$(openssl rand -hex 16)
 
 ### Plugin Command Validation
 ```bash
-# Plugin command security validation (NEW)
-# Protects against RCE and SSRF attacks via malicious plugin commands
+# The command of a plugin is checked when the plugin is created
 
-# Optional: Allowlist permitted plugin command patterns
+# Optional: Log a warning for commands that match none of these patterns.
+# They are not blocked.
 PLUGIN_COMMAND_ALLOWLIST=/usr/bin,/usr/local/bin,python,node,docker
 
-# Optional: Block internal network access (default: warn only)
+# Optional: Block every command that names an internal address, also one
+# without a URL such as 127.0.0.1:8080 (default: warn only)
 PLUGIN_BLOCK_INTERNAL_URLS=false  # Set to true in production to block
-PLUGIN_BLOCK_INTERNAL_URLS=true   # Blocks grpc://127.0.0.1:8080, etc.
+PLUGIN_BLOCK_INTERNAL_URLS=true
 
 # Security validations performed automatically:
 # ❌ BLOCKED: Path traversal attempts (../)
+# ❌ BLOCKED: URLs whose host is internal, unless ALLOW_INTERNAL_NETWORK_ACCESS=true
+#    or the host is in LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS
 # ⚠️  WARNED: Absolute paths outside standard directories
-# ⚠️  WARNED: Internal IP addresses (127.x, 192.168.x, 10.x)
+# ⚠️  WARNED: Other internal addresses (127.x, 192.168.x, 10.x)
 # ⚠️  WARNED: Commands not in allowlist (if configured)
 
 # Security warnings generated:
