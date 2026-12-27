@@ -276,11 +276,12 @@ type Config struct {
 	// DefaultMaxRequestBodyBytes (64 MiB).
 	MaxRequestBodyBytes int64
 
-	// MaxResponseBytes is the most the gateway keeps in memory of one streamed
-	// answer (GATEWAY_MAX_RESPONSE_SIZE). A longer stream still reaches the
-	// client whole; one whose text the gateway must hold, for the response
-	// filters or a bridge, ends as cut off. Zero: DefaultMaxResponseBytes
-	// (50 MiB).
+	// MaxResponseBytes is the most the gateway keeps in memory of one answer
+	// (GATEWAY_MAX_RESPONSE_SIZE). A longer one still reaches the client whole,
+	// unless the gateway must hold it: a stream whose text the response filters
+	// or a bridge need ends as cut off, and a buffered answer that a response
+	// plugin or filter has to read is refused with 400. Zero:
+	// DefaultMaxResponseBytes (50 MiB).
 	MaxResponseBytes int64
 
 	// StripClientHeaders names client headers, in addition to the built-in

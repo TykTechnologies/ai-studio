@@ -297,12 +297,9 @@ func (k *keptStream) bytes() []byte {
 	if k.joined == nil {
 		rest := k.framer.buf
 		if k.inside {
+			// Where the event ends is not known, so neither is how deep a
+			// member lies: a tool call's arguments could pass for the usage.
 			rest = nil
-			// The last event may have no terminator. One cut off mid-way has
-			// no closing brace.
-			if tail := k.withTail(k.framer.buf); bytes.HasSuffix(bytes.TrimSpace(tail), []byte("}")) {
-				rest = k.summary(k.head, tail)
-			}
 		}
 		k.joined = make([]byte, 0, len(k.start)+len(k.before)+len(k.end)+len(rest))
 		for _, part := range [][]byte{k.start, k.before, k.end, rest} {
@@ -324,6 +321,8 @@ func (k *keptStream) tooLargeToCollect() bool {
 }
 
 // argsSize is the size of the tool calls an event carries: ids, names, arguments.
+// No bridge uses the Responses API. One that does must also count a call that
+// comes in its closing item only.
 func (d streamDialect) argsSize(ev streamEvent) (n int) {
 	ops, _ := d.callOps(ev)
 	for _, op := range ops {

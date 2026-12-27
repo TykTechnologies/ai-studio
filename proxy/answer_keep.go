@@ -87,6 +87,8 @@ func (a *answerBuffer) close() {
 type largeAnswer struct {
 	size       int // decoded
 	start, end []byte
+	// cut: the answer was not read to its end, so end is not the end of it.
+	cut bool
 
 	limit int
 	pipe  *io.PipeWriter // to the decoder, nil when there is none
@@ -106,13 +108,22 @@ func newLargeAnswer(contentEncoding string, limit int) *largeAnswer {
 		defer pr.Close() // the writes fail from then on, and are not needed
 		plain, err := open(pr)
 		if err == nil {
-			_, err = io.Copy(plainWriter{l}, io.LimitReader(plain, int64(limit)*maxExpansion))
+			err = l.readFrom(plainWriter{l}, plain, maxExpansion)
 		}
 		if err != nil {
+			l.cut = true
 			logger.Warnf("an answer over the size limit could not be decoded: %v", err)
 		}
 	})
 	return l
+}
+
+// readFrom copies body to w, up to times the limit.
+func (l *largeAnswer) readFrom(w io.Writer, body io.Reader, times int) error {
+	most := &io.LimitedReader{R: body, N: int64(l.limit) * int64(times)}
+	_, err := io.Copy(w, most)
+	l.cut = most.N <= 0
+	return err
 }
 
 // Write takes the answer as the vendor sent it. It never fails.
@@ -162,13 +173,16 @@ func (l *largeAnswer) logged() string {
 
 // charged is a JSON object of the top-level members a vendor's parser reads for
 // the charge, found at the start or the end of the answer, and whether the usage
-// is among them. It is nil when there are none.
+// is among them. It is nil when there are none. "background" is one of them: the
+// native reconciler charges such a response.
 func (l *largeAnswer) charged() (body []byte, usage bool) {
 	found := map[string]json.RawMessage{}
 	first := startMembers(l.start)
-	for _, key := range []string{"model", "modelVersion", "service_tier", "usage", "usageMetadata", "done", "prompt_eval_count", "eval_count"} {
+	for _, key := range []string{"background", "model", "modelVersion", "service_tier", "usage", "usageMetadata", "done", "prompt_eval_count", "eval_count"} {
 		if v := first[key]; v != nil {
 			found[key] = v
+		} else if l.cut {
+			continue // how deep a member of end lies is not known
 		} else if v := lastMember(l.end, key, 1); v != nil {
 			found[key] = v
 		}
@@ -200,9 +214,16 @@ func startMembers(b []byte) map[string]json.RawMessage {
 }
 
 // analyzeLargeAnswer records an answer over the limit, which the vendor bills
-// like any other: logCode is what the client got.
+// like any other: logCode is what the client got. When no usage was found in an
+// answer that was refused or not read to its end, the prompt is estimated, as
+// for a stream. A vendor's error is not billed.
 func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reqBody []byte, r *http.Request) {
-	body, _ := large.charged()
+	body, usage := large.charged()
+	if !usage && (large.cut || logCode != vendorCode) && vendorCode >= 200 && vendorCode < 300 && !billedWithoutTokens(r.URL.Path) {
+		cut := cutStream{reason: cutTooLarge, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
+		p.analyzeCutStream(llm, app, r, cut, logCode, []byte(large.logged()), nil, reqBody, nil)
+		return
+	}
 	analyzeAnswer(p.gatewayService, llm, app, vendorCode, logCode, body, large.logged(), reqBody, withoutLedger(r))
 }
 
@@ -214,12 +235,6 @@ func (p *Proxy) refuseLargeAnswer(w http.ResponseWriter, r *http.Request, llm *m
 	noteStreamEnd(r, string(llm.Vendor), streamTooLarge)
 	tellOuterHop(r, streamTooLarge)
 	p.goAnalyzeFor(r, func() {
-		if _, usage := large.charged(); !usage && !billedWithoutTokens(r.URL.Path) {
-			// No usage was found: the prompt is estimated, as for a stream.
-			cut := cutStream{reason: cutTooLarge, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
-			p.analyzeCutStream(llm, app, r, cut, status, []byte(large.logged()), nil, reqBody, nil)
-			return
-		}
 		p.analyzeLargeAnswer(llm, app, large, vendorCode, status, reqBody, r)
 	})
 	e := responseTooLarge()

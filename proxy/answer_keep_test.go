@@ -402,3 +402,146 @@ func TestLargeAnswer_Charged(t *testing.T) {
 		}
 	}
 }
+
+// The usage is read from the end of an answer only when that is its end: right
+// after a brace somewhere in it, a tool call's arguments could pass for it.
+func TestLargeAnswer_ChargedWhenCut(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+	for name, tc := range map[string]struct{ start, inside, want string }{
+		"gemini": {`{"modelVersion":"m","candidates":[{"content":{"parts":[{"text":"`,
+			`"},{"functionCall":{"args":{"usageMetadata":{"promptTokenCount":1}}`, `{"modelVersion":"m"}`},
+		"responses": {`{"model":"m","output":[{"text":"`, `"}],"tools":[{"parameters":{"usage":{"input_tokens":1}}`, `{"model":"m"}`},
+	} {
+		upTo := func(size int) string {
+			return tc.start + strings.Repeat("a", size-len(tc.start)-len(tc.inside)) + tc.inside
+		}
+		for _, encoding := range []string{"gzip", "br"} {
+			l := newLargeAnswer(encoding, limit)
+			_, _ = l.Write(compressed(t, encoding, []byte(upTo(maxExpansion*limit)+"}}]}")))
+			l.close()
+			got, usage := l.charged()
+			assert.Equal(t, tc.want, string(got), "%s, %s: too large to decode", name, encoding)
+			assert.False(t, usage)
+		}
+		var broken bytes.Buffer
+		zw := gzip.NewWriter(&broken)
+		_, _ = io.WriteString(zw, upTo(2*limit))
+		require.NoError(t, zw.Flush())
+		l := newLargeAnswer("gzip", limit)
+		_, _ = l.Write(broken.Bytes())
+		l.close()
+		got, _ := l.charged()
+		assert.Equal(t, tc.want, string(got), "%s: broken off", name)
+
+		_, l, whole, err := plainJSONAnswer(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(upTo(maxExpansion*limit+1) + "}}]}"))}, limit)
+		require.NoError(t, err)
+		require.True(t, whole)
+		got, _ = l.charged()
+		assert.Equal(t, tc.want, string(got), "%s: to a streaming request", name)
+	}
+}
+
+// No call passes uncharged because its usage lies past what is decoded: the
+// prompt is estimated. A vendor's error is not billed, nor a background
+// response, which the native reconciler charges.
+func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
+	t.Parallel()
+	const limit = 16 << 10
+	chat, responses := longAnswers()[0], longAnswers()[1]
+	background := responses
+	background.body = `{"model":"gpt-4o","input":"hi","background":true}`
+	background.start = `{"background":true,` + responses.start[1:]
+	image := chat
+	image.path = "/v1/images/generations"
+	past := strings.Repeat("word ", limit*maxExpansion/5)
+	for name, tc := range map[string]struct {
+		longAnswer
+		text          string
+		status        int
+		refused       bool
+		wantEstimated bool
+	}{
+		"passed on":               {chat, past, 200, false, true},
+		"refused":                 {chat, past, 200, true, true},
+		"vendor error":            {chat, past, 500, false, false},
+		"vendor error, refused":   {chat, past, 500, true, false},
+		"image":                   {image, past, 200, false, false},
+		"background, usage":       {background, noise(4 * limit), 200, false, false},
+		"background, refused":     {background, noise(4 * limit), 200, true, false},
+		"background, not decoded": {background, past, 200, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sent := compressed(t, "gzip", []byte(tc.start+tc.text+tc.end))
+			h := cutOffVendorOf(t, tc.vendor).harness(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(sent)
+			}, false)
+			h.proxy.config.MaxResponseBytes = limit
+			h.proxy.AddResponseHook(scopedBodyHook{applies: tc.refused})
+			resp, _ := tc.send(t, h, "/llm/rest/primary", "gzip")
+			want := tc.status
+			if tc.refused {
+				want = http.StatusBadRequest
+			}
+			assert.Equal(t, want, resp.StatusCode)
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			assert.Equal(t, want, logs[0].ResponseCode)
+			if !tc.wantEstimated {
+				for _, rec := range recs { // an error has one, without tokens
+					assert.Zero(t, rec.PromptTokens+rec.ResponseTokens)
+				}
+				return
+			}
+			require.Len(t, recs, 1)
+			assert.Positive(t, recs[0].PromptTokens)
+			assert.Zero(t, recs[0].ResponseTokens)
+		})
+	}
+}
+
+// An answer that breaks off midway, after the client got its status, ends in an
+// error for the client too, and the log has the reason. The hook is one for
+// another LLM, as on a Microgateway.
+func TestLongAnswer_BreaksOff(t *testing.T) {
+	t.Parallel()
+	a := longAnswers()[0]
+	for _, size := range []int{100_000, 600_000} { // below the limit and over it
+		for name, want := range map[string]int{"vendor": http.StatusBadGateway, "time limit": http.StatusGatewayTimeout} {
+			t.Run(fmt.Sprintf("%s/%d", name, size), func(t *testing.T) {
+				t.Parallel()
+				h := cutOffVendorOf(t, a.vendor).harness(t, func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, a.start+noise(size))
+					w.(http.Flusher).Flush()
+					if want == http.StatusGatewayTimeout {
+						<-r.Context().Done()
+					}
+					panic(http.ErrAbortHandler)
+				}, false)
+				h.proxy.config.MaxResponseBytes = 128 << 10
+				if want == http.StatusGatewayTimeout {
+					h.proxy.config.LLMTimeout = 2 * time.Second
+				}
+				h.proxy.AddResponseHook(scopedBodyHook{applies: false})
+				req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary"+a.path, strings.NewReader(a.body))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+h.apiKey)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				_, err = io.ReadAll(resp.Body)
+				assert.Error(t, err)
+				_, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, want, logs[0].ResponseCode)
+			})
+		}
+	}
+}

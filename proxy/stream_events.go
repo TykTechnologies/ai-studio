@@ -69,7 +69,7 @@ func plainJSONAnswer(resp *http.Response, limit int) (body []byte, large *largeA
 			if err == nil && len(body) > limit {
 				large = newLargeAnswer("", limit)
 				_, _ = large.Write(body)
-				_, err = io.Copy(large, io.LimitReader(resp.Body, int64(limit)*(maxExpansion-1)))
+				err = large.readFrom(large, resp.Body, maxExpansion-1)
 				body = nil
 			}
 			return body, large, err == nil, err
