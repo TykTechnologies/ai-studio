@@ -276,6 +276,9 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	t.Cleanup(store.Close)
+	// The control plane's first message, without agents.
+	t.Cleanup(services.ForgetAgents)
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	app := uint32(liveAppID)
 	if o.inactive {
 		app = liveInactiveID

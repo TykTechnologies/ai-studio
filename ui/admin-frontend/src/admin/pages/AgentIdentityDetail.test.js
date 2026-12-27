@@ -503,8 +503,12 @@ describe("AgentIdentityDetail", () => {
       expect(screen.getByRole("button", { name: "Add binding" })).toBeDisabled();
       fireEvent.mouseDown(screen.getByLabelText("Issuer"));
       fireEvent.click(await screen.findByRole("option", { name: "Entra" }));
-      fireEvent.change(screen.getByLabelText("Tenant ID"), { target: { value: "t1" } });
       fireEvent.change(screen.getByLabelText("Subject (sub)"), { target: { value: " user-42 " } });
+      const tenant = screen.getByRole("textbox", { name: /Tenant ID/ });
+      expect(tenant).toBeRequired();
+      fireEvent.change(tenant, { target: { value: " " } });
+      expect(screen.getByRole("button", { name: "Add binding" })).toBeDisabled();
+      fireEvent.change(tenant, { target: { value: "t1" } });
       fireEvent.click(screen.getByRole("button", { name: "Add binding" }));
       await waitFor(() =>
         expect(svc.createBinding).toHaveBeenCalledWith("9", { kind: "token_subject", value: "user-42", issuer_id: 3, tenant_id: "t1" })
@@ -526,6 +530,18 @@ describe("AgentIdentityDetail", () => {
       expect(svc.deleteBinding).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
       await waitFor(() => expect(svc.deleteBinding).toHaveBeenCalledWith("9", 1));
+    });
+
+    it("says that a binding without a tenant ID has to be added again", async () => {
+      svc.listBindings.mockResolvedValue([
+        { id: 1, kind: "key", value: "31", approval_status: "approved" },
+        { id: 6, kind: "entra_agent", value: "agent-a", approval_status: "approved" },
+        { id: 7, kind: "entra_agent", value: "agent-b", tenant_id: "t1", approval_status: "approved" },
+      ]);
+      renderDetail();
+      expect(await screen.findByTestId("binding-6")).toHaveTextContent("agent-a (no tenant ID: remove it and add it again)");
+      expect(screen.getByTestId("binding-1")).not.toHaveTextContent("tenant");
+      expect(screen.getByTestId("binding-7")).toHaveTextContent("agent-b (tenant t1)");
     });
 
     it("shows the server's refusal of a binding", async () => {

@@ -90,3 +90,21 @@ func TestValidateV1_IdentityFieldsOptional(t *testing.T) {
 		t.Fatalf("an over-long acting_agent is a violation: %v", err)
 	}
 }
+
+// end_user_verification is optional on the session: a version 1 document
+// written before it still validates.
+func TestValidateV1_EndUserVerificationOptional(t *testing.T) {
+	for _, fields := range []string{`"end_user": "alice",`, `"end_user": "alice", "end_user_verification": "declared",`} {
+		doc := strings.Replace(minimal, `"app_id": 7,`, `"app_id": 7, `+fields, 1)
+		if doc == minimal {
+			t.Fatal("replacement not applied")
+		}
+		if err := ValidateV1([]byte(doc)); err != nil {
+			t.Fatalf("%s: %v", fields, err)
+		}
+	}
+	doc := strings.Replace(minimal, `"app_id": 7,`, `"app_id": 7, "end_user_verification": 1,`, 1)
+	if err := ValidateV1([]byte(doc)); err == nil || !strings.Contains(err.Error(), "end_user_verification") {
+		t.Fatalf("a number is a violation: %v", err)
+	}
+}

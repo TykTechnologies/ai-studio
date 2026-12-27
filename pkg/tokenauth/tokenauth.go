@@ -215,6 +215,9 @@ const (
 	// ReasonAgentUnproven: a token whose client is bound as an Entra agent
 	// lacks the claims that identify the agent (UnprovenAgent).
 	ReasonAgentUnproven Reason = "agent_unproven"
+	// ReasonAgentTenant: a token of an agent whose binding names another tenant
+	// than the token's, or none.
+	ReasonAgentTenant Reason = "agent_tenant_mismatch"
 
 	ReasonUnknownClient   Reason = "unknown_client"
 	ReasonPendingApproval Reason = "pending_approval"
