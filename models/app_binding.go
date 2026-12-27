@@ -71,12 +71,16 @@ func NormalizeAppBinding(b *AppTokenBinding) error {
 	if len(b.ClientID) > 255 || len(b.TenantID) > 255 {
 		return fmt.Errorf("%w: values are at most 255 bytes", ErrInvalidBinding)
 	}
+	named := "a " + b.Kind + " binding"
+	if b.Kind == AppBindingEntraAgent || b.Kind == AppBindingOAuthClient {
+		named = "an " + b.Kind + " binding"
+	}
 	issuer := func(need bool) error {
 		if need && b.IssuerID == 0 {
-			return fmt.Errorf("%w: a %s binding needs a token issuer", ErrInvalidBinding, b.Kind)
+			return fmt.Errorf("%w: %s needs a token issuer", ErrInvalidBinding, named)
 		}
 		if !need && (b.IssuerID != 0 || b.TenantID != "") {
-			return fmt.Errorf("%w: a %s binding has no issuer or tenant", ErrInvalidBinding, b.Kind)
+			return fmt.Errorf("%w: %s has no issuer or tenant", ErrInvalidBinding, named)
 		}
 		return nil
 	}
@@ -91,7 +95,7 @@ func NormalizeAppBinding(b *AppTokenBinding) error {
 	case AppBindingTokenSubject, AppBindingEntraAgent:
 		// Every token has a tenant, and its agent is the one bound with it.
 		if b.TenantID == "" {
-			return fmt.Errorf("%w: a %s binding needs a tenant ID", ErrInvalidBinding, b.Kind)
+			return fmt.Errorf("%w: %s needs a tenant ID", ErrInvalidBinding, named)
 		}
 		return issuer(true)
 	case AppBindingKey:
