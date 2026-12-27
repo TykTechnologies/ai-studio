@@ -216,14 +216,16 @@ ENCRYPTION_KEY=$(openssl rand -hex 16)
 
 ### Plugin Command Validation
 ```bash
-# The command of a plugin is checked when the plugin is created
+# Checked when a plugin is created through this Microgateway's management API.
+# On an edge, plugins come from AI Studio, and the two settings below have no
+# effect.
 
 # Optional: Log a warning for commands that match none of these patterns.
 # They are not blocked.
 PLUGIN_COMMAND_ALLOWLIST=/usr/bin,/usr/local/bin,python,node,docker
 
-# Optional: Block every command that names an internal address, also one
-# without a URL such as 127.0.0.1:8080 (default: warn only)
+# Optional: Block commands that name an internal address, also one without a
+# URL such as 127.0.0.1:8080 (default: warn only)
 PLUGIN_BLOCK_INTERNAL_URLS=false  # Set to true in production to block
 PLUGIN_BLOCK_INTERNAL_URLS=true
 
