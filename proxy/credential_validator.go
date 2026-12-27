@@ -533,6 +533,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 
 		// --- Bearer Token Authentication (includes OAuth for MCP servers) ---
 		authHeader := r.Header.Get("Authorization")
+		var accessTokenErr error // why the bearer is not an access token
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
@@ -713,6 +714,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// OAuth token lookup failed - continue to check app secret or API key below
+			accessTokenErr = err
 		}
 
 		// If Bearer token but not OAuth, try app secret lookup
@@ -805,8 +807,11 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				return
 			}
 
-			// Both OAuth token and app secret lookups failed
-			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
+			// Both OAuth token and app secret lookups failed. The bearer is
+			// known to be bad only when both say so; a key that is on but
+			// whose App could not be loaded is not.
+			keyKnownBad := credentialKnownBad(err) || (err == nil && !cred.Active)
+			cv.respondInvalidCredential(w, r, invalidBearerMessage, nil, keyKnownBad && credentialKnownBad(accessTokenErr))
 			return
 		}
 
@@ -875,7 +880,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				}
 				apiKey, err = extractor(r)
 				if err != nil {
-					respondWithError(w, http.StatusUnauthorized, "invalid API key for llm pass through", err, true) // true for wwwAuth
+					cv.respondInvalidCredential(w, r, "invalid API key for llm pass through", err, true) // no key in the request
 					return
 				}
 			}
@@ -902,7 +907,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					}
 				}
 				if apiKey == "" {
-					respondWithError(w, http.StatusUnauthorized, "missing credentials for route", nil, true) // true for wwwAuth
+					cv.respondInvalidCredential(w, r, "missing credentials for route", nil, true)
 					return
 				}
 			}
@@ -911,7 +916,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 		if apiKey == "" {
 			// This case is hit if it was a Bearer token attempt for an LLM, but it wasn't an OAuth token.
 			// Or if other paths somehow didn't extract an apiKey.
-			respondWithError(w, http.StatusUnauthorized, "Missing or invalid API key.", nil, true) // true for wwwAuth
+			cv.respondInvalidCredential(w, r, "Missing or invalid API key.", nil, true)
 			return
 		}
 
@@ -939,7 +944,11 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				cv.refuseIdentity(w, reqWithCtx, denial.identity, denial.app)
 				return
 			}
-			respondWithError(w, denial.status, denial.message, nil, denial.status == http.StatusUnauthorized) // wwwAuth on 401 only
+			if denial.status == http.StatusUnauthorized {
+				cv.respondInvalidCredential(w, reqWithCtx, denial.message, nil, denial.knownBad)
+				return
+			}
+			respondWithError(w, denial.status, denial.message, nil, false)
 			return
 		}
 		r = reqWithCtx
@@ -993,6 +1002,8 @@ type apiKeyDenial struct {
 	identity *authidentity.Error
 	// app is the App identity was refused for.
 	app *models.App
+	// knownBad: the key itself is bad (respondInvalidCredential).
+	knownBad bool
 }
 
 // agentAppRefusal refuses a request authenticated as an agent App that is
@@ -1057,7 +1068,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		if _, ok := projects.AsError(err); ok {
 			return &apiKeyDenial{project: err}, r
 		}
-		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
+		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err, knownBad: credentialKnownBad(err)}, r
 	}
 	if !cred.Active {
 		log.Debug().Ctx(reqLogCtx(r)).Uint("cred_id", cred.ID).
@@ -1074,7 +1085,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 				GatewayRefused: refusedByGateway(),
 			})
 		}
-		return apiKeyInvalid, r
+		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, knownBad: true}, r
 	}
 
 	log.Debug().Ctx(reqLogCtx(r)).
