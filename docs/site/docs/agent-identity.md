@@ -177,7 +177,7 @@ An administrator decides on the agent's page, which offers **Approve** and **Rej
 | Outside a project, with an identity provider client or a SPIFFE ID that awaits approval | `apps` publish, and an administrator for a SPIFFE ID | Deletes the agent. Its identity is free again | `apps` delete |
 | In a project | `apps` publish, and an administrator for a SPIFFE ID | Revokes the agent for good | `apps` delete |
 
-Removing or replacing the SPIFFE ID of an agent outside a project before its approval does not approve the agent. You still approve or reject it as in the second row, and approving it also switches on its key.
+Removing or replacing the SPIFFE ID of an agent outside a project before its approval does not approve the agent. You still approve or reject it as in the second row, and approving it also switches on its key. This changes once someone switches its App on: then only its key awaits approval, and you approve or reject it like an agent with a generated key.
 
 An agent outside a project whose key someone switched off by hand awaits approval again, so switching the key back on needs `apps` publish too, also through the credentials API. Switching a key off needs only the write permission. Reactivating an agent that awaits approval is refused with 409, because it is not suspended. An agent outside a project that was suspended before its approval shows as suspended: reactivate it first, then approve it.
 
