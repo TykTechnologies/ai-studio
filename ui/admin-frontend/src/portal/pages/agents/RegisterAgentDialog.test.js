@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { tryToDismissDialog } from "../../../test-utils/oneTimeSecret";
 import { ThemeProvider } from "@mui/material/styles";
 import testTheme from "../../../admin/utils/testTheme";
 import RegisterAgentDialog from "./RegisterAgentDialog";
@@ -53,10 +54,11 @@ describe("RegisterAgentDialog", () => {
   it("registers a standalone agent with a key and shows the key once", async () => {
     routes();
     const onRegistered = jest.fn();
+    const onClose = jest.fn();
     pubClient.post.mockResolvedValue({
       data: { data: agent(7, { name: "my-bot" }), key: { key_id: "k1", secret: "s3cr3t-key" }, awaiting_approval: true },
     });
-    renderDialog({ onRegistered });
+    renderDialog({ onRegistered, onClose });
     type("Name", "my-bot");
     type("Agent type", "claude_code");
     fireEvent.click(screen.getByRole("button", { name: "Register" }));
@@ -71,6 +73,13 @@ describe("RegisterAgentDialog", () => {
       identity: { kind: "key" },
     });
     expect(onRegistered).toHaveBeenCalled();
+
+    // Only Done closes it while the key is on screen.
+    tryToDismissDialog();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("register-agent-key")).toHaveTextContent("s3cr3t-key");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("offers the projects the register route accepts, and an IdP client for a project's agent", async () => {

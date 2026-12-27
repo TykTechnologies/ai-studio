@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { tryToDismissDialog } from '../../../test-utils/oneTimeSecret';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { createTheme } from '@mui/material';
@@ -84,6 +85,8 @@ describe('UserForm: service accounts', () => {
     expect(body.data.attributes).toEqual({ name: 'Operator', role_ids: [], account_type: 'service' });
     expect(await screen.findByTestId('issued-api-key')).toHaveTextContent('svc-key-1234567890');
     expect(screen.getByText(/It will not be shown again/)).toBeInTheDocument();
+    tryToDismissDialog();
+    expect(screen.getByTestId('issued-api-key')).toHaveTextContent('svc-key-1234567890');
     expect(mockNavigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(mockNavigate).toHaveBeenCalledWith('/admin/users', expect.anything());
