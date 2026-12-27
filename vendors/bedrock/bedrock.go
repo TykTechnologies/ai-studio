@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -497,14 +498,47 @@ func (v *Bedrock) GetEmbedder(_ *models.EmbedderSpec) (*embeddings.EmbedderImpl,
 	return nil, nil
 }
 
+// AnalyzeResponse reads the usage of a buffered answer: Converse's, or that of
+// InvokeModel, whose answer is in the model's own format.
 func (v *Bedrock) AnalyzeResponse(llm *models.LLM, app *models.App, _ int, body []byte, _ *http.Request) (*models.LLM, *models.App, models.ITokenResponse, error) {
-	var response responses.BedrockConverseResponse
-	if err := json.Unmarshal(body, &response); err != nil {
-		logrus.WithError(err).Warn("Failed to parse Bedrock Converse response for analytics")
+	if !json.Valid(body) {
+		logrus.Warn("Failed to parse Bedrock response for analytics: not valid JSON")
 		return llm, app, &responses.GenericResponse{}, nil
 	}
+	var converse responses.BedrockConverseResponse
+	err := json.Unmarshal(body, &converse)
+	usage := requestformat.ParseUsage(string(models.BEDROCK), body)
+	if err == nil && converse.Usage.InputTokens == usage.InputTokens && converse.Usage.OutputTokens == usage.OutputTokens &&
+		converse.Usage.CacheReadInputTokens == usage.CacheReadTokens && converse.Usage.CacheWriteInputTokens == usage.CacheWriteTokens {
+		return llm, app, &converse, nil
+	}
+	return llm, app, invokeUsage(body, usage), nil
+}
 
-	return llm, app, &response, nil
+// invokeUsage is the usage of an InvokeModel answer: Claude's and Nova's count
+// cached tokens apart from the input, as Converse does, the OpenAI format
+// (Mistral and others) counts them in it.
+func invokeUsage(body []byte, usage requestformat.Usage) *responses.GenericResponse {
+	var own struct {
+		Content []json.RawMessage `json:"content"`
+		Choices []json.RawMessage `json:"choices"`
+		Usage   struct {
+			PromptTokens  int                              `json:"prompt_tokens"`
+			CacheCreation responses.AnthropicCacheCreation `json:"cache_creation"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(body, &own) // a member of another type is left out
+	if own.Usage.PromptTokens > 0 {
+		usage.InputTokens = max(0, usage.InputTokens-usage.CacheReadTokens-usage.CacheWriteTokens)
+	}
+	return &responses.GenericResponse{
+		Choices:                  max(len(own.Choices), min(len(own.Content), 1)),
+		PromptTokens:             usage.InputTokens,
+		CompletionTokens:         usage.OutputTokens,
+		CacheWritePromptTokens:   usage.CacheWriteTokens,
+		CacheWrite1hPromptTokens: own.Usage.CacheCreation.Ephemeral1hInputTokens,
+		CacheReadPromptTokens:    usage.CacheReadTokens,
+	}
 }
 
 func (v *Bedrock) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, _ int, resps []byte, _ *http.Request, _ [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
