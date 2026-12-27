@@ -356,6 +356,31 @@ func TestLargeAnswer_DecodingIsBounded(t *testing.T) {
 	}
 }
 
+// An answer that fits only compressed is decoded once: the part up to the limit
+// and the rest are read as one.
+func TestAnswerBuffer_PlainOverTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+	plain := []byte(`{"model":"m","content":"` + strings.Repeat("a", 3*limit) + `","usage":{"n":2}}`)
+	for _, encoding := range []string{"gzip", "br"} {
+		a := newAnswerBuffer()
+		a.limit = limit
+		a.add(compressed(t, encoding, plain), encoding)
+		require.Nil(t, a.large)
+		_, err := a.plain(encoding)
+		assert.ErrorIs(t, err, errAnswerTooLarge)
+		require.NotNil(t, a.large)
+		a.close()
+		assert.Zero(t, a.buffer.Len())
+		assert.Equal(t, len(plain), a.large.size)
+		assert.Equal(t, 3*limit, a.large.text.n)
+		assert.False(t, a.large.cut)
+		body, usage := a.large.charged()
+		assert.Equal(t, `{"model":"m","usage":{"n":2}}`, string(body))
+		assert.True(t, usage)
+	}
+}
+
 // An answer that can't be decoded is still read to its end, and closed.
 func TestLargeAnswer_Undecodable(t *testing.T) {
 	t.Parallel()
@@ -456,6 +481,9 @@ func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
 	background := responses
 	background.body = `{"model":"gpt-4o","input":"hi","background":true}`
 	background.start = `{"background":true,` + responses.start[1:]
+	unread, zero := chat, chat
+	unread.end = strings.Replace(chat.end, ":700", `:"many"`, 1)
+	zero.end = `"}}],"usage":{"total_tokens":1200}}`
 	image := chat
 	image.path = "/v1/images/generations"
 	past := strings.Repeat("word ", limit*maxExpansion/5)
@@ -470,6 +498,8 @@ func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
 		"refused":                 {chat, past, 200, true, true},
 		"vendor error":            {chat, past, 500, false, false},
 		"vendor error, refused":   {chat, past, 500, true, false},
+		"unreadable, refused":     {unread, noise(4 * limit), 200, true, true},
+		"no counts, refused":      {zero, noise(4 * limit), 200, true, true},
 		"image":                   {image, past, 200, false, false},
 		"background, usage":       {background, noise(4 * limit), 200, false, false},
 		"background, refused":     {background, noise(4 * limit), 200, true, false},
@@ -666,6 +696,9 @@ func TestLongAnswer_OthersGoOutAsTheyArrive(t *testing.T) {
 				if !embedded {
 					h.proxy.AddResponseHook(scopedBodyHook{applies: false})
 				}
+				rl := newTestLimiter(t, true, nil) // whose header must not hold it either
+				rl.set(h.primary.ID, rlRule("tpm", ratelimit.LimitTokens, 5000))
+				h.proxy.SetRateLimiter(rl)
 				req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary"+a.path, strings.NewReader(a.body))
 				require.NoError(t, err)
 				req.Header.Set("Content-Type", "application/json")
@@ -860,6 +893,7 @@ func TestTextCounter(t *testing.T) {
 		`{"tools":[{"name":"zz","parameters":{"text":"zz","input":{"type":"zz"}}}],"text":"1"}`:                        1,
 		`{"text":{"format":{"schema":{"text":"zz"}}},"reasoning_details":[{"text":"zz"}],"reasoning":"1"}`:             1,
 		`{"candidates":[{"logprobsResult":{"chosenCandidates":[{"token":"zz"}]},"content":{"parts":[{"text":"1"}]}}]}`: 1,
+		`[{"generated_text":"12"},{"generation":"3","completion":"4"},{"results":[{"outputText":"5"}]}]`:               5,
 		`{"reasoning_content_and_more":"zz"}` + "\n" + `{"response":"12"}`:                                             2,
 	} {
 		for _, read := range []int{1, 7, len(in)} {

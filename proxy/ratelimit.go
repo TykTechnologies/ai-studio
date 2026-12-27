@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
@@ -193,11 +192,11 @@ func sendsStreamTokensUsed(r *http.Request) bool {
 // plugin did: it reads the body, which is then sent as read. A streamed
 // response's usage is known only after its headers went out.
 // An answer over limit goes without it: the header is a hint, and the usage is
-// at the end.
+// at the end. So does one that is not JSON, which must not wait for its end.
 func setTokensUsedHeader(resp *http.Response, vendor string, limit int) error {
 	res, _ := resp.Request.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
 	if res == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
-		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		!isJSON(resp.Header.Get("Content-Type")) {
 		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))

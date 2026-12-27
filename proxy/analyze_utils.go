@@ -457,28 +457,38 @@ func decompressResponseBody(data []byte, contentEncoding string) ([]byte, error)
 // decompressUpTo decodes data, or fails with errAnswerTooLarge when that is
 // larger than limit. Data without an encoding is returned as it is.
 func decompressUpTo(data []byte, contentEncoding string, limit int) ([]byte, error) {
+	plain, rest, err := decodeUpTo(data, contentEncoding, limit)
+	if rest != nil {
+		return nil, errAnswerTooLarge
+	}
+	return plain, err
+}
+
+// decodeUpTo is decompressUpTo, but of data larger than limit it returns the
+// start, and rest to read on from there.
+func decodeUpTo(data []byte, contentEncoding string, limit int) (plain []byte, rest io.Reader, err error) {
 	encoding := strings.ToLower(contentEncoding)
 	if len(data) == 0 || encoding == "" || encoding == "identity" {
-		return data, nil
+		return data, nil, nil
 	}
 	open := bodyDecoders[encoding]
 	if open == nil {
-		return nil, fmt.Errorf("decompression is not supported for %s", contentEncoding)
+		return nil, nil, fmt.Errorf("decompression is not supported for %s", contentEncoding)
 	}
 	reader, err := open(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	plain, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	plain, err = io.ReadAll(io.LimitReader(reader, int64(limit)+1))
 	switch {
 	case err != nil && encoding == "gzip":
-		return nil, fmt.Errorf("failed to decompress gzip data: %w", err)
+		return nil, nil, fmt.Errorf("failed to decompress gzip data: %w", err)
 	case err != nil:
-		return nil, fmt.Errorf("failed to decompress brotli data: %w", err)
+		return nil, nil, fmt.Errorf("failed to decompress brotli data: %w", err)
 	case len(plain) > limit:
-		return nil, errAnswerTooLarge
+		return plain, reader, nil
 	}
-	return plain, nil
+	return plain, nil, nil
 }
 
 // acceptReadable leaves an Accept-Encoding that names only encodings the

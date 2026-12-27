@@ -14,6 +14,7 @@ const (
 var jsonMembers = map[string]jsonMember{
 	"content": textMember, "text": textMember, "refusal": textMember, "response": textMember,
 	"thinking": textMember, "reasoning": textMember, "reasoning_content": textMember,
+	"completion": textMember, "generation": textMember, "outputText": textMember, "generated_text": textMember,
 	"arguments": argsMember, "args": argsMember, "input": argsMember,
 	"tools": echoMember, "format": echoMember, "reasoning_details": echoMember,
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
+	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
 // maxExpansion bounds how much of a compressed answer over the limit is decoded
@@ -55,11 +56,18 @@ func (a *answerBuffer) drop(contentEncoding string) {
 // plain is the whole answer, decoded. One that is over the limit only then is
 // dropped too, and large set.
 func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
-	body, err := decompressUpTo(a.buffer.Bytes(), contentEncoding, a.limit)
-	if errors.Is(err, errAnswerTooLarge) {
-		a.drop(contentEncoding)
+	body, rest, err := decodeUpTo(a.buffer.Bytes(), contentEncoding, a.limit)
+	if rest == nil {
+		return body, err
 	}
-	return body, err
+	a.large = newLargeAnswer("", a.limit)
+	_, _ = a.large.Write(body)
+	if err := a.large.readFrom(a.large, rest, maxExpansion-1); err != nil {
+		a.large.cut = true
+		logger.Debugf("a compressed answer was not decoded to its end: %v", err)
+	}
+	a.buffer = &bytes.Buffer{}
+	return nil, errAnswerTooLarge
 }
 
 // captured is plain, or the answer as it came when it can't be decoded.
@@ -175,9 +183,10 @@ func (l *largeAnswer) logged() string {
 }
 
 // charged is a JSON object of the top-level members a vendor's parser reads for
-// the charge, found at the start or the end of the answer, and whether the usage
-// is among them. It is nil when there are none. "background" is one of them: the
-// native reconciler charges such a response.
+// the charge, found at the start or the end of the answer, and whether a usage
+// is among them, which the parser may still not be able to read. It is nil when
+// there are none. "background" is one of them: the native reconciler charges such
+// a response.
 func (l *largeAnswer) charged() (body []byte, usage bool) {
 	found := map[string]json.RawMessage{}
 	first := startMembers(l.start)
@@ -217,12 +226,17 @@ func startMembers(b []byte) map[string]json.RawMessage {
 }
 
 // analyzeLargeAnswer records an answer over the limit, which the vendor bills
-// like any other: logCode is what the client got. When no usage was found in an
+// like any other: logCode is what the client got. When no usage can be read in an
 // answer that was refused or not read to its end, it is estimated, as for a
 // stream, with reason: the prompt, and the text read unless it was refused. A
 // vendor's error is not billed.
 func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
 	body, usage := large.charged()
+	if usage {
+		_, _, response, err := switches.AnalyzeResponse(llm, app, vendorCode, body, r)
+		// No response and no error: the parser leaves it uncharged on purpose.
+		usage = err == nil && (response == nil || reportsUsage(response))
+	}
 	if !usage && (large.cut || logCode != vendorCode) && billedByTokens(vendorCode, r) {
 		cut := cutStream{reason: reason, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
 		if reason != cutTooLarge || logCode == vendorCode {
