@@ -173,13 +173,13 @@ An administrator decides on the agent's page, which offers **Approve** and **Rej
 
 | Agent | Approve needs | Reject | Reject needs |
 |---|---|---|---|
-| Outside a project, only its key is off | `apps` write | Revokes the agent for good | `apps` publish |
+| Outside a project, only its key is off | `apps` publish and `apps` write | Revokes the agent for good | `apps` publish |
 | Outside a project, with an identity provider client or a SPIFFE ID that awaits approval | `apps` publish, and an administrator for a SPIFFE ID | Deletes the agent. Its identity is free again | `apps` delete |
 | In a project | `apps` publish, and an administrator for a SPIFFE ID | Revokes the agent for good | `apps` delete |
 
 Removing or replacing the SPIFFE ID of an agent outside a project before its approval does not approve the agent. You still approve or reject it as in the second row, and approving it also switches on its key.
 
-An agent outside a project whose key someone switched off by hand awaits approval again. Reactivating an agent that awaits approval is refused with 409, because it is not suspended. An agent outside a project that was suspended before its approval shows as suspended: reactivate it first, then approve it.
+An agent outside a project whose key someone switched off by hand awaits approval again, so switching the key back on needs `apps` publish too, also through the credentials API. Switching a key off needs only the write permission. Reactivating an agent that awaits approval is refused with 409, because it is not suspended. An agent outside a project that was suspended before its approval shows as suspended: reactivate it first, then approve it.
 
 In the API, `awaiting_approval` is a value of the `agent_status` filter of `GET /api/v1/apps` and of the `status` filter of `GET /common/agent-identities`. Agents in the answers have `awaiting_approval: true` while they wait.
 
