@@ -91,6 +91,25 @@ describe("AgentIdentities", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/admin/agent-identities/3");
   });
 
+  it("shows and filters agents that await approval as neither active nor suspended", async () => {
+    listAgentApps.mockReturnValue(
+      page([
+        agent(1, { awaiting_approval: true }),
+        agent(2, { awaiting_approval: true, agent_status: "suspended", managed_by_project: true }),
+        agent(3),
+      ])
+    );
+    renderList();
+    await screen.findByText("agent-1");
+    for (const [id, text] of [[1, "Awaiting approval"], [2, "Awaiting approval"], [3, "active"]]) {
+      const row = within(screen.getByTestId(`agent-row-${id}`));
+      expect(row.getByText(text)).toBeInTheDocument();
+      expect(row.queryAllByText(/^(active|suspended|Awaiting approval)$/)).toHaveLength(1);
+    }
+    await choose("Status", "Awaiting approval");
+    await waitFor(() => expect(lastParams()).toMatchObject({ agent_status: "awaiting_approval", page: 1 }));
+  });
+
   it("sends the filters and goes back to page 1", async () => {
     listAgentApps.mockReturnValue(page([agent(1, { agent_type: "coding" })]));
     renderList();

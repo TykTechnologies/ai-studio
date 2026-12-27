@@ -327,7 +327,12 @@ func (a *API) getApp(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	out := []AppResponse{a.serializeAppWithPluginResources(app)}
+	if err := a.addAwaitingApproval(out, []models.App{*app}); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load whether the agent awaits approval")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out[0]})
 }
 
 // @Summary Update an app
@@ -1141,7 +1146,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Param token_approval query string false "pending: only Apps an approver decides about: a token client or a SPIFFE ID awaiting approval, or an agent registered into a project with a generated key"
 // @Param kind query string false "app, project_member or agent: only Apps of this kind"
-// @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
+// @Param agent_status query string false "active, suspended, revoked or awaiting_approval: only agent Apps with this status. An agent that waits for an administrator is listed under awaiting_approval only"
 // @Param agent_type query string false "Only agent Apps of this agent type"
 // @Param min_assurance query string false "key, jwt, delegated or attested: only agent Apps with this minimum assurance"
 // @Param user_id query int false "Only Apps of this user"
@@ -1178,7 +1183,7 @@ func (a *API) listApps(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "kind must be app, project_member or agent")
 		return
 	}
-	agentScopes, ok := agentListFilters(c)
+	agentScopes, ok := a.agentListFilters(c)
 	if !ok {
 		return
 	}
@@ -1222,10 +1227,27 @@ func (a *API) listApps(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load the Apps' token clients")
 		return
 	}
+	if err := a.addAwaitingApproval(out, apps); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load which agents await approval")
+		return
+	}
 
 	c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
 	c.Header("X-Total-Pages", strconv.Itoa(totalPages))
 	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// addAwaitingApproval sets AwaitingApproval on the agents that wait for an
+// administrator, by the portal's rule, with one query for all of apps.
+func (a *API) addAwaitingApproval(out []AppResponse, apps []models.App) error {
+	awaiting, err := models.AgentsAwaitingApproval(a.service.DB, apps)
+	if err != nil {
+		return err
+	}
+	for i := range apps {
+		out[i].Attributes.AwaitingApproval = awaiting[apps[i].ID]
+	}
+	return nil
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a

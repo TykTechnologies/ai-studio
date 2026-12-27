@@ -10,7 +10,15 @@ import useListQuery from "../hooks/useListQuery";
 import { useIsEnterprise } from "../context/EditionContext";
 import { TitleBox, ContentBox, PrimaryButton } from "../styles/sharedStyles";
 import { listProjects } from "../services/projectsService";
-import { AGENT_STATUSES, ASSURANCE_LEVELS, LAST_SEEN_DAYS, getAppActivity, listAgentApps } from "../services/agentIdentityService";
+import {
+  AGENT_STATUSES,
+  ASSURANCE_LEVELS,
+  AWAITING_APPROVAL,
+  AWAITING_APPROVAL_LABEL,
+  LAST_SEEN_DAYS,
+  getAppActivity,
+  listAgentApps,
+} from "../services/agentIdentityService";
 import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
@@ -24,9 +32,19 @@ import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/wo
 
 export const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 
-export const AgentStatusChip = ({ status }) => (
-  <Chip label={status || "unknown"} color={STATUS_COLORS[status] || "default"} size="small" variant="outlined" />
-);
+// The agent's status, or that it awaits approval: it is then stored as active
+// (a user's agent) or suspended (a project's), and is neither.
+export const AgentStatusChip = ({ attributes }) =>
+  attributes.awaiting_approval ? (
+    <Chip label={AWAITING_APPROVAL_LABEL} color="info" size="small" />
+  ) : (
+    <Chip
+      label={attributes.agent_status || "unknown"}
+      color={STATUS_COLORS[attributes.agent_status] || "default"}
+      size="small"
+      variant="outlined"
+    />
+  );
 
 const FilterSelect = ({ label, value, onChange, options, sx }) => (
   <TextField select size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} sx={{ minWidth: 160, ...sx }}>
@@ -146,7 +164,7 @@ const AgentIdentities = () => {
           },
         ]
       : []),
-    { field: "agent_status", headerName: "Status", sortable: !groupBy, renderCell: (a) => <AgentStatusChip status={a.attributes.agent_status} /> },
+    { field: "agent_status", headerName: "Status", sortable: !groupBy, renderCell: (a) => <AgentStatusChip attributes={a.attributes} /> },
     { field: "min_assurance", headerName: "Min assurance", sortable: !groupBy, renderCell: (a) => a.attributes.min_assurance || "None" },
     // The Community Edition has no budgets and tracks no spend against them.
     ...(isEnterprise
@@ -221,7 +239,7 @@ const AgentIdentities = () => {
             label="Status"
             value={filters.agent_status}
             onChange={setFilter("agent_status")}
-            options={AGENT_STATUSES.map((s) => [s, s])}
+            options={[...AGENT_STATUSES.map((s) => [s, s]), [AWAITING_APPROVAL, AWAITING_APPROVAL_LABEL]]}
           />
           <TextField
             size="small"

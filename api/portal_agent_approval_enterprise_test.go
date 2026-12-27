@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -248,4 +249,133 @@ func TestPortalAgentApproval_SPIFFENeedsAnAdministrator(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		live(t, appID)
 	})
+}
+
+// An agent that awaits approval is shown and listed as that, in the portal
+// and for administrators, never as active (how a user's agent is stored until
+// then) or suspended (a project's). Reactivating it is refused; approving and
+// rejecting it moves it on.
+func TestPortalAgentApproval_ShownAndListedAsAwaiting(t *testing.T) {
+	f := setupRBACFixture(t)
+	require.NoError(t, f.api.service.DB.AutoMigrate(&models.ProxyLog{}, &models.MCPCallRecord{}))
+	projectID := f.leadProject(t, "Bots", "BOT-1", f.viewer)
+
+	ids := map[string]uint{}
+	register := func(name string, body map[string]interface{}) {
+		w := f.do("POST", "/common/agent-identities", body, f.viewer)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var reg PortalAgentRegisteredBody
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reg))
+		ids[name] = reg.Data.ID
+	}
+	inProject := func(body map[string]interface{}) map[string]interface{} {
+		body["project_id"] = projectID
+		return body
+	}
+	register("own key", keyAgent("own key"))
+	register("own SPIFFE", spiffeAgent("own SPIFFE", "spiffe://example.org/own", nil))
+	register("member key", inProject(keyAgent("member key")))
+	register("member SPIFFE", inProject(spiffeAgent("member SPIFFE", "spiffe://example.org/member", nil)))
+
+	// listed reads a status in pages of one, and checks the total and that
+	// each agent says whether it awaits approval.
+	type item struct {
+		name     string
+		awaiting bool
+	}
+	read := func(path string, portal bool) (int, []item) {
+		w := f.do("GET", path, nil, map[bool]*models.User{true: f.viewer, false: f.owner}[portal])
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out []item
+		if portal {
+			var body PortalAgentsBody
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			for _, a := range body.Data {
+				out = append(out, item{a.Name, a.AwaitingApproval})
+			}
+			return int(body.Meta.Total), out
+		}
+		var body struct {
+			Data []struct {
+				Attributes struct {
+					Name     string `json:"name"`
+					Awaiting bool   `json:"awaiting_approval"`
+				} `json:"attributes"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		for _, a := range body.Data {
+			out = append(out, item{a.Attributes.Name, a.Attributes.Awaiting})
+		}
+		total, err := strconv.Atoi(w.Header().Get("X-Total-Count"))
+		require.NoError(t, err)
+		return total, out
+	}
+	assertListed := func(when, status string, want ...string) {
+		t.Helper()
+		for path, portal := range map[string]bool{
+			"/common/agent-identities?page_size=1&status=":      true,
+			"/api/v1/apps?kind=agent&page_size=1&agent_status=": false,
+		} {
+			got := []string{}
+			for page := 1; page <= len(want)+1; page++ {
+				total, items := read(fmt.Sprintf("%s%s&page=%d", path, status, page), portal)
+				assert.Equal(t, len(want), total, "%s: %s%s", when, path, status)
+				for _, i := range items {
+					got = append(got, i.name)
+					assert.Equal(t, status == "awaiting_approval", i.awaiting, "%s: %s%s: %s", when, path, status, i.name)
+				}
+			}
+			assert.ElementsMatch(t, want, got, "%s: %s%s", when, path, status)
+		}
+	}
+	shown := func(name string) (awaiting bool, status string) {
+		t.Helper()
+		w := f.do("GET", fmt.Sprintf("/api/v1/apps/%d", ids[name]), nil, f.owner)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var body struct {
+			Data AppResponse `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		return body.Data.Attributes.AwaitingApproval, body.Data.Attributes.AgentStatus
+	}
+	post := func(name, action string) *httptest.ResponseRecorder {
+		return f.do("POST", fmt.Sprintf("/api/v1/apps/%d/%s", ids[name], action), nil, f.owner)
+	}
+
+	assertListed("registered", "awaiting_approval", "own key", "own SPIFFE", "member key", "member SPIFFE")
+	assertListed("registered", "active")
+	assertListed("registered", "suspended")
+	for name := range ids {
+		awaiting, status := shown(name)
+		assert.True(t, awaiting, name)
+		w := post(name, "reactivate")
+		assert.Equal(t, http.StatusConflict, w.Code, "%s: %s", name, w.Body.String())
+		if !strings.HasPrefix(name, "member") {
+			assert.Contains(t, w.Body.String(), "awaits approval", name)
+		}
+		stillAwaiting, after := shown(name)
+		assert.True(t, stillAwaiting, name)
+		assert.Equal(t, status, after, name)
+	}
+
+	// Suspended before it was approved: suspended first, and reactivated it
+	// awaits approval again.
+	require.Equal(t, http.StatusOK, post("own SPIFFE", "suspend").Code)
+	assertListed("suspended", "suspended", "own SPIFFE")
+	assertListed("suspended", "awaiting_approval", "own key", "member key", "member SPIFFE")
+	assert.Equal(t, http.StatusConflict, post("own SPIFFE", "token-binding/approve").Code)
+	require.Equal(t, http.StatusOK, post("own SPIFFE", "reactivate").Code)
+	awaiting, _ := shown("own SPIFFE")
+	assert.True(t, awaiting)
+
+	require.Equal(t, http.StatusNoContent, post("own key", "activate-credential").Code)
+	require.Equal(t, http.StatusOK, post("own SPIFFE", "token-binding/approve").Code)
+	require.Equal(t, http.StatusOK, post("member key", "token-binding/approve").Code)
+	require.Equal(t, http.StatusNoContent, post("member SPIFFE", "token-binding/reject").Code)
+	assertListed("decided", "awaiting_approval")
+	assertListed("decided", "active", "own key", "own SPIFFE", "member key")
+	assertListed("decided", "suspended")
+	assertListed("decided", "revoked", "member SPIFFE")
+	assert.Equal(t, http.StatusOK, post("own key", "reactivate").Code, "an approved agent that is active: nothing to do")
 }

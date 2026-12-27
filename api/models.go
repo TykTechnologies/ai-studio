@@ -694,6 +694,11 @@ type AppResponse struct {
 		// SPIFFE ID, or in a project with a generated key, awaits an
 		// approver. It is approved and rejected as a token client is.
 		AwaitingPortalApproval bool `json:"awaiting_portal_approval,omitempty"`
+		// AwaitingApproval: the agent waits for an administrator before it
+		// serves, whatever agent_status says (a user's agent is stored as
+		// active until then, a project's as suspended). Set in GET /apps and
+		// GET /apps/{id}, absent elsewhere.
+		AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`
 		// WorkspaceID is the Workspace that owns the App (Enterprise

@@ -284,9 +284,9 @@ const useAppNames = (ids) => {
  * The approval banner of an App awaiting approval: for its client (binding),
  * or an agent registered in the portal with a SPIFFE ID or a generated key
  * (no binding). A project's agent is revoked when rejected, any other App
- * deleted.
+ * deleted. `onAgentPage` leaves out the link to the agent's page.
  */
-const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, onApproved, onRejected }) => {
+const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, onApproved, onRejected, onAgentPage = false }) => {
   const templates = binding?.provisioned_template_ids || [];
   const names = useAppNames(templates);
   const { isAdmin } = usePermissions();
@@ -335,11 +335,13 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
           </Box>
         </>
       ) : (
-        <Typography variant="body2" sx={{ mb: 1 }}>
-          <Link component={RouterLink} to={`/admin/agent-identities/${appId}`}>
-            See the agent&apos;s identity
-          </Link>
-        </Typography>
+        !onAgentPage && (
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            <Link component={RouterLink} to={`/admin/agent-identities/${appId}`}>
+              See the agent&apos;s identity
+            </Link>
+          </Typography>
+        )
       )}
       {error && <Typography color="error" variant="body2">{error}</Typography>}
       {canApprove && needsAdmin && (
@@ -379,6 +381,17 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
       />
     </Alert>
   );
+};
+
+/**
+ * The approval banner alone, for the agent's page: of an agent in the token
+ * approvals (awaitsTokenApproval). Permissions and callbacks as
+ * AppTokenClientPanel's.
+ */
+export const AgentTokenApproval = ({ appId, ...props }) => {
+  const { binding, ready } = useAppTokenClient({ appId, active: true });
+  if (!ready) return null;
+  return <PendingBanner appId={appId} binding={binding?.approval_status === PENDING ? binding : null} onAgentPage {...props} />;
 };
 
 /**

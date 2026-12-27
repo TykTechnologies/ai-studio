@@ -60,6 +60,14 @@ export const getAppStatus = ({ isActive, credentialActive, hasCredential = true,
 const PENDING_APPROVAL_FLAG = "oauth2_pending_approval";
 
 /**
+ * Whether an App is approved and rejected in the token approvals
+ * (/apps/:id/token-binding/approve and .../reject). One that awaits approval
+ * and is not has a generated key of its own, which is switched on to approve it.
+ */
+export const awaitsTokenApproval = (attributes) =>
+  Boolean(attributes?.metadata?.governance_flags?.[PENDING_APPROVAL_FLAG]);
+
+/**
  * Whether an App is an agent that is not active. The server then refuses to
  * approve its credential: the key follows the agent's status.
  */
@@ -72,7 +80,7 @@ export const isStoppedAgent = (attributes) => ["suspended", "revoked"].includes(
 export const isWaitingProjectAgent = (attributes) =>
   attributes?.managed_by_project === true &&
   attributes?.agent_status === "suspended" &&
-  Boolean(attributes?.metadata?.governance_flags?.[PENDING_APPROVAL_FLAG]);
+  awaitsTokenApproval(attributes);
 
 /**
  * The agentStatus for getAppStatus: none for a project's agent that waits for

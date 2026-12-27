@@ -9,6 +9,7 @@ import { ManagedBadge, ManagedLock, useManagedDetail } from "../components/commo
 import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
 import EditAgentDialog from "../components/agent-identities/EditAgentDialog";
 import { subjectAssertionText } from "../components/agent-identities/SubjectAssertionFields";
+import AgentApproval from "../components/agent-identities/AgentApproval";
 import { ManagedByProjectBanner, isMemberApp } from "../components/apps/AppProject";
 import AgentBindings from "../components/agent-identities/AgentBindings";
 import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
@@ -33,12 +34,15 @@ import {
 // actions, spend against its allocation and last seen from the App's
 // analytics, and its identity bindings.
 
-// The actions an agent in each status offers. Revoked is final.
-export const actionsFor = (status) =>
-  ({
-    active: ["suspend", "revoke"],
-    suspended: ["reactivate", "revoke"],
-  })[status] || [];
+// The actions an agent in each status offers. Revoked is final. One awaiting
+// approval is approved or rejected (AgentApproval), nothing else.
+export const actionsFor = (status, awaitingApproval = false) =>
+  awaitingApproval
+    ? []
+    : {
+        active: ["suspend", "revoke"],
+        suspended: ["reactivate", "revoke"],
+      }[status] || [];
 
 // An agent its owner suspended can still be suspended here, so that only an
 // administrator resumes it. A project's agent follows its membership.
@@ -67,7 +71,16 @@ const ACTION_TEXT = {
     title: "Revoke agent",
     message: "Revoking is final: this agent can never be reactivated. Create a new agent to replace it.",
   },
+  // An agent whose generated key awaits approval.
+  reject: {
+    label: "Reject",
+    title: "Reject this agent?",
+    message: "Rejecting revokes the agent for good. Its key stays refused.",
+  },
 };
+
+// The status action behind each of these; any other is its own.
+const STATUS_ACTION = { hold: "suspend", reject: "revoke" };
 
 // Said after a status change: the admin must know whether the gateways still
 // serve the agent. "Block resume" changes nothing for them.
@@ -75,6 +88,9 @@ const DONE_TEXT = {
   suspend: "Agent suspended. Connected Microgateways refuse its calls within seconds, without a push.",
   reactivate: "Agent reactivated. Connected Microgateways follow within seconds, without a push.",
   revoke: "Agent revoked. Connected Microgateways refuse its calls within seconds, without a push.",
+  approve: "Agent approved. Connected Microgateways accept its calls within seconds, without a push.",
+  reject: "Agent rejected.",
+  stillAwaiting: "The suspension is lifted. The agent still awaits approval.",
 };
 
 const Field = ({ label, children }) => (
@@ -118,9 +134,11 @@ const AgentIdentityDetail = () => {
       const a = await getAgentApp(id);
       setApp(a);
       setNotFound(false);
+      return a;
     } catch (e) {
       if (e?.response?.status === 404) setNotFound(true);
       else setError(errorDetail(e, "Failed to load the agent"));
+      return null;
     }
   }, [id]);
 
@@ -159,10 +177,14 @@ const AgentIdentityDetail = () => {
     setError("");
     setWarnings([]);
     try {
-      const res = await setAgentStatus(id, action === "hold" ? "suspend" : action);
-      setApp(res.app);
+      const res = await setAgentStatus(id, STATUS_ACTION[action] || action);
       setWarnings(res.warnings);
-      if (DONE_TEXT[action]) notify(DONE_TEXT[action]);
+      setApp(res.app);
+      // Suspended before it was approved, it awaits approval again: only
+      // reading the agent says so.
+      const now = action === "reactivate" ? await load() : null;
+      const done = now?.attributes?.awaiting_approval ? "stillAwaiting" : action;
+      if (DONE_TEXT[done]) notify(DONE_TEXT[done]);
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
     }
@@ -186,7 +208,7 @@ const AgentIdentityDetail = () => {
       <TitleBox top="var(--studio-header-height)">
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
           <Typography variant="headingXLarge">{at.name}</Typography>
-          <AgentStatusChip status={at.agent_status} />
+          <AgentStatusChip attributes={at} />
           <ManagedBadge managedBy={managedBy} />
         </Box>
         <Box sx={{ display: "flex", gap: 1 }}>
@@ -200,7 +222,7 @@ const AgentIdentityDetail = () => {
             </ManagedLock>
           )}
           {canPublish &&
-            [...(canHold(at) ? ["hold"] : []), ...actionsFor(at.agent_status)].map((action) => {
+            [...(canHold(at) ? ["hold"] : []), ...actionsFor(at.agent_status, at.awaiting_approval)].map((action) => {
               const Button = action === "reactivate" ? PrimaryButton : DangerButton;
               return (
                 <Button key={action} variant="contained" onClick={() => setPending(action)}>
@@ -220,6 +242,27 @@ const AgentIdentityDetail = () => {
           </Alert>
         )}
         <ManagedByProjectBanner attributes={at} />
+        {at.awaiting_approval && (
+          <AgentApproval
+            app={app}
+            canPublish={canPublish}
+            canWrite={canWrite}
+            canDelete={canOn(at.workspace_id, P.APPS_DELETE)}
+            onApproved={() => {
+              notify(DONE_TEXT.approve);
+              load();
+            }}
+            onRejectKey={() => setPending("reject")}
+            onRejected={() => {
+              if (!isMemberApp(at)) {
+                navigate("/admin/agent-identities");
+                return;
+              }
+              notify(DONE_TEXT.reject);
+              load();
+            }}
+          />
+        )}
         {warnings.map((w, i) => (
           <Alert key={i} severity="warning" sx={{ mb: 2 }} data-testid="agent-key-warning">
             {w}
@@ -278,7 +321,9 @@ const AgentIdentityDetail = () => {
           isEnterprise={isEnterprise}
           onClose={() => setEditing(false)}
           onSaved={(saved) => {
-            setApp(saved);
+            // The answer to a save does not say whether the agent awaits
+            // approval, which a save does not change.
+            setApp({ ...saved, attributes: { ...saved.attributes, awaiting_approval: at.awaiting_approval } });
             setEditing(false);
             notify("Agent updated");
           }}
@@ -289,10 +334,10 @@ const AgentIdentityDetail = () => {
         open={Boolean(pending)}
         title={pending ? ACTION_TEXT[pending].title : ""}
         message={
-          pending === "suspend" || pending === "revoke" ? (
+          ["suspend", "revoke", "reject"].includes(pending) ? (
             <>
               {ACTION_TEXT[pending].message}
-              <AgentMCPGovernanceNotice servers={app?.attributes?.mcp_servers} action={pending} />
+              <AgentMCPGovernanceNotice servers={app?.attributes?.mcp_servers} action={STATUS_ACTION[pending] || pending} />
             </>
           ) : pending ? (
             ACTION_TEXT[pending].message

@@ -132,7 +132,7 @@ func writeAgentError(c *gin.Context, err error) bool {
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
 		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
-		errors.Is(err, services.ErrAgentSuspended):
+		errors.Is(err, services.ErrAgentSuspended), errors.Is(err, services.ErrAgentAwaitsApproval):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
@@ -148,21 +148,22 @@ func writeAgentError(c *gin.Context, err error) bool {
 	return true
 }
 
-// agentListFilters reads GET /apps' agent filters: agent_status,
-// agent_type and min_assurance (exact matches), and user_id and project_id
+// agentListFilters reads GET /apps' agent filters: agent_status (the status
+// shown: models.AgentsWithShownStatus), agent_type and min_assurance (exact
+// matches), and user_id and project_id
 // (the App's user and project). It writes a 400 and returns false for a
 // value that is not one the field can hold.
-func agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
+func (a *API) agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
 	var scopes []func(*gorm.DB) *gorm.DB
 	where := func(cond string, v interface{}) {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where(cond, v) })
 	}
 	if v, ok := c.GetQuery("agent_status"); ok {
-		if err := models.ValidateAgentStatus(v); err != nil {
-			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended or revoked")
+		if err := models.ValidateShownAgentStatus(v); err != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended, revoked or awaiting_approval")
 			return nil, false
 		}
-		where("apps.agent_status = ?", v)
+		scopes = append(scopes, models.AgentsWithShownStatus(a.service.DB, v))
 	}
 	if v, ok := c.GetQuery("agent_type"); ok {
 		if v == "" {
@@ -204,7 +205,7 @@ type AgentStatusResponse struct {
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.
+// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). Reactivating an agent that awaits approval answers 409: approve or reject it. After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"

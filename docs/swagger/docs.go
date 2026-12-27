@@ -4850,7 +4850,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "active, suspended or revoked: only agent Apps in this status",
+                        "description": "active, suspended, revoked or awaiting_approval: only agent Apps with this status. An agent that waits for an administrator is listed under awaiting_approval only",
                         "name": "agent_status",
                         "in": "query"
                     },
@@ -6694,7 +6694,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). Reactivating an agent that awaits approval answers 409: approve or reject it. After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6792,7 +6792,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). Reactivating an agent that awaits approval answers 409: approve or reject it. After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6844,7 +6844,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). Reactivating an agent that awaits approval answers 409: approve or reject it. After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -9828,7 +9828,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).",
+                "description": "The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked, or awaiting_approval for an agent that waits for an administrator, which none of the others lists) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).",
                 "produces": [
                     "application/json"
                 ],
@@ -9851,7 +9851,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "active, suspended or revoked",
+                        "description": "active, suspended, revoked or awaiting_approval",
                         "name": "status",
                         "in": "query"
                     },
@@ -44109,6 +44109,10 @@ const docTemplate = `{
                         },
                         "assert_subject_pattern": {
                             "type": "string"
+                        },
+                        "awaiting_approval": {
+                            "description": "AwaitingApproval: the agent waits for an administrator before it\nserves, whatever agent_status says (a user's agent is stored as\nactive until then, a project's as suspended). Set in GET /apps and\nGET /apps/{id}, absent elsewhere.",
+                            "type": "boolean"
                         },
                         "awaiting_portal_approval": {
                             "description": "AwaitingPortalApproval: an agent registered in the portal with a\nSPIFFE ID, or in a project with a generated key, awaits an\napprover. It is approved and rejected as a token client is.",

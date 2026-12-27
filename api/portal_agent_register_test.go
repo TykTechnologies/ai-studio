@@ -946,11 +946,12 @@ func TestMyAgents_AwaitingApproval(t *testing.T) {
 	_, detail, _ := f.get(t, f.alice, reg.Data.ID)
 	assert.True(t, detail.Data.AwaitingApproval)
 
-	// Suspending and resuming it leaves it awaiting approval.
+	// Suspended, it reads as suspended: it is resumed before it can be
+	// approved. Resumed, it awaits approval again.
 	for _, verb := range []string{"suspend", "resume"} {
 		code, body, raw := f.setStatus(t, f.alice, reg.Data.ID, verb)
 		require.Equal(t, http.StatusOK, code, raw)
-		assert.True(t, body.Data.AwaitingApproval, "after %s", verb)
+		assert.Equal(t, verb == "resume", body.Data.AwaitingApproval, "after %s", verb)
 	}
 
 	// An approved agent suspended by its owner is suspended, not awaiting.

@@ -193,6 +193,11 @@ const (
 // project's Lead) the resume of an agent an administrator suspended.
 var ErrAgentAdminHold = errors.New("an administrator suspended this agent, so only an administrator can resume it")
 
+// ErrAgentAwaitsApproval refuses an administrator's reactivation of an agent
+// that is not suspended but awaits approval: there is nothing to reactivate,
+// and it serves only once it is approved.
+var ErrAgentAwaitsApproval = errors.New("this agent awaits approval: approve or reject it instead")
+
 // AgentUnderAdminHold reports whether an administrator suspended the agent.
 func AgentUnderAdminHold(app *models.App) bool {
 	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
@@ -257,7 +262,7 @@ func (s *Service) agentStatusFailure(appID uint, status string, cause error) err
 // agentStatusRefused reports whether err refuses the change, rather than
 // being a failure to make it.
 func agentStatusRefused(err error) bool {
-	return errors.Is(err, ErrAgentAdminHold) || errors.Is(err, models.ErrAgentRevoked) ||
+	return errors.Is(err, ErrAgentAdminHold) || errors.Is(err, ErrAgentAwaitsApproval) || errors.Is(err, models.ErrAgentRevoked) ||
 		errors.Is(err, models.ErrInvalidAppKind) || errors.Is(err, projects.ErrProjectRequired) ||
 		errors.Is(err, gorm.ErrRecordNotFound)
 }
@@ -278,6 +283,15 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 	pinErr := s.requireAppProject(app)
 	resumed, keyOn, previous := false, false, ""
 	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
+		if admin && status == models.AgentStatusActive && app.AgentStatus == models.AgentStatusActive {
+			awaiting, err := models.AgentsAwaitingApproval(tx, []models.App{*app})
+			if err != nil {
+				return nil, err
+			}
+			if awaiting[app.ID] {
+				return nil, ErrAgentAwaitsApproval
+			}
+		}
 		if previous, err = writeAgentStatus(tx, app, status, admin); err != nil {
 			return nil, err
 		}

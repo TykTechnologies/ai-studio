@@ -57,10 +57,12 @@ export const LAST_SEEN_DAYS = 90;
 export const lastSeenText = (agent) =>
   agent?.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : `Not in the last ${LAST_SEEN_DAYS} days`;
 
+// An agent that awaits approval is listed under that only.
 export const STATUS_OPTIONS = [
   ["active", "Active"],
   ["suspended", "Suspended"],
   ["revoked", "Revoked"],
+  ["awaiting_approval", "Awaiting admin approval"],
 ];
 
 // Registering, suspending and resuming (znqr.70,
