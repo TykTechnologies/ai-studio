@@ -860,6 +860,7 @@ func (a longAnswer) sendTo(t *testing.T, client *failingWriter, waits bool, limi
 	}
 	c := newResponseCapture(ctx, client)
 	c.limit = limit
+	c.dialect = streamDialect(a.vendor)
 	header := http.Header{"Content-Type": {contentType}}
 	if contentEncoding != "" {
 		header.Set("Content-Encoding", contentEncoding)
@@ -988,9 +989,13 @@ func TestServeUpstream_ChargesTheTextThatArrived(t *testing.T) {
 					assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 					require.Len(t, recs, 1)
 					assert.Positive(t, recs[0].PromptTokens)
-					// Four or five bytes to a token.
-					assert.GreaterOrEqual(t, recs[0].ResponseTokens, tc.want/5)
-					assert.LessOrEqual(t, recs[0].ResponseTokens, tc.want/4+300)
+					// A stream's text is estimated. Of a JSON answer only the size of
+					// its text is known, which counts as that much of "text".
+					want := estimateTokens(text[:tc.want])
+					if isJSON(tc.contentType) {
+						want = tc.want * estimateTokens("text") / len("text")
+					}
+					assert.InDelta(t, want, recs[0].ResponseTokens, 25)
 				})
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -26,16 +27,35 @@ var errAnswerTooLarge = errors.New("the decoded answer is larger than the gatewa
 // answerBuffer holds a buffered answer as the vendor sent it, up to limit.
 // Past it the answer is dropped and large has what is needed to charge it.
 type answerBuffer struct {
-	buffer *bytes.Buffer
-	limit  int
-	large  *largeAnswer
+	buffer     *bytes.Buffer
+	limit      int
+	large      *largeAnswer
+	statusCode int
+	header     http.Header
+	// streamType is the Content-Type of an answer that is a stream, else "".
+	// The vendor decides that, not the request: the path of a Bedrock call may
+	// ask for one, or a member the vendor reads and the gateway does not. Such
+	// an answer is charged as on the streaming route.
+	streamType string
+	dialect    streamDialect
 	// decoded is what plain made of buffer, read as encoding.
 	decoded  []byte
 	encoding string
 }
 
 func newAnswerBuffer() answerBuffer {
-	return answerBuffer{buffer: &bytes.Buffer{}, limit: int(DefaultMaxResponseBytes)}
+	return answerBuffer{buffer: &bytes.Buffer{}, limit: int(DefaultMaxResponseBytes), header: make(http.Header)}
+}
+
+// answered notes the vendor's status and what kind of answer follows.
+func (a *answerBuffer) answered(statusCode int) {
+	a.statusCode = statusCode
+	contentType := a.header.Get("Content-Type")
+	// Hugging Face has no streaming route. Its parser reads no usage, and counts
+	// the whole answer whatever its form.
+	if statusCode >= 200 && statusCode < 300 && a.dialect != streamDialect(models.HUGGINGFACE) && newEventFramer(contentType).wire != wireUnknown {
+		a.streamType = contentType
+	}
 }
 
 func (a *answerBuffer) add(b []byte, contentEncoding string) {
@@ -50,7 +70,7 @@ func (a *answerBuffer) add(b []byte, contentEncoding string) {
 // drop makes the answer a large one.
 func (a *answerBuffer) drop(contentEncoding string) {
 	if a.large == nil {
-		a.large = newLargeAnswer(contentEncoding, a.limit)
+		a.large = a.newLarge(contentEncoding)
 		_, _ = a.large.Write(a.buffer.Bytes())
 		a.replace(nil)
 	}
@@ -59,6 +79,15 @@ func (a *answerBuffer) drop(contentEncoding string) {
 // replace puts body in the place of the answer.
 func (a *answerBuffer) replace(body []byte) {
 	a.buffer, a.decoded = bytes.NewBuffer(body), nil
+}
+
+// newLarge is what reads the answer once it is over the limit.
+func (a *answerBuffer) newLarge(contentEncoding string) *largeAnswer {
+	l := newLargeAnswer(contentEncoding, a.limit)
+	if a.streamType != "" {
+		l.stream = newKeptStream(a.limit, a.streamType, a.dialect, false)
+	}
+	return l
 }
 
 // plain is the whole answer, decoded, which is done once. One that is over the
@@ -72,7 +101,7 @@ func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
 		a.decoded, a.encoding = body, contentEncoding // nil after an error
 		return body, err
 	}
-	a.large = newLargeAnswer("", a.limit)
+	a.large = a.newLarge("")
 	_, _ = a.large.Write(body)
 	if err := a.large.readFrom(a.large, rest, maxExpansion-1); err != nil {
 		a.large.cut = true
@@ -95,6 +124,41 @@ func (a *answerBuffer) captured(contentEncoding string) []byte {
 	return body
 }
 
+// streamedAnswer is an answer to a buffered call that came as a stream.
+type streamedAnswer struct {
+	cutStream
+	raw []byte
+}
+
+// streamed is the answer when it is a stream that was kept whole, else nil.
+func (a *answerBuffer) streamed() *streamedAnswer {
+	if a.streamType == "" {
+		return nil
+	}
+	s := &streamedAnswer{cutStream: cutStream{upstreamStatus: a.statusCode, contentType: a.streamType, dialect: a.dialect}}
+	encoding := a.header.Get("Content-Encoding")
+	body, err := a.plain(encoding)
+	if a.large != nil {
+		return nil
+	}
+	if s.raw = body; err != nil {
+		s.raw, s.contentEncoding = a.buffer.Bytes(), encoding
+	}
+	return s
+}
+
+// analyzeStreamed records a stream that arrived to its end.
+func (p *Proxy) analyzeStreamed(llm *models.LLM, app *models.App, s *streamedAnswer, reqBody []byte, r *http.Request) {
+	r = withUpstreamContentType(r, &http.Response{Header: http.Header{"Content-Type": {s.contentType}}})
+	analyzeEndedStream(p.gatewayService, llm, app, s.cutStream, s.raw, reqBody, r, [][]byte{s.raw}, time.Now())
+}
+
+// analyzeStreamedCut records a stream that was cut short or refused, for reason.
+func (p *Proxy) analyzeStreamedCut(llm *models.LLM, app *models.App, s *streamedAnswer, reason streamCut, logCode int, logBody, reqBody []byte, r *http.Request) {
+	r = withUpstreamContentType(r, &http.Response{Header: http.Header{"Content-Type": {s.contentType}}})
+	p.analyzeCutStream(llm, app, r, s.because(reason), logCode, logBody, s.raw, reqBody, [][]byte{s.raw})
+}
+
 // close ends the reading of a large answer. The call may be made twice.
 func (a *answerBuffer) close() {
 	if a.large != nil {
@@ -108,8 +172,9 @@ type largeAnswer struct {
 	size       int // decoded
 	start, end []byte
 	// cut: the answer was not read to its end, so end is not the end of it.
-	cut  bool
-	text textCounter
+	cut    bool
+	text   textCounter
+	stream *keptStream // of an answer that is a stream
 
 	limit int
 	pipe  *io.PipeWriter // to the decoder, nil when there is none
@@ -164,7 +229,11 @@ func (w plainWriter) Write(b []byte) (int, error) { w.l.read(b); return len(b), 
 
 func (l *largeAnswer) read(b []byte) {
 	l.size += len(b)
-	l.text.read(b)
+	if l.stream != nil {
+		l.stream.add(b)
+	} else {
+		l.text.read(b)
+	}
 	if n := maxBodySize - len(l.start); n > 0 {
 		l.start = append(l.start, b[:min(n, len(b))]...)
 	}
@@ -248,6 +317,19 @@ func startMembers(b []byte) map[string]json.RawMessage {
 // stream, with reason: the prompt, and the text read unless it was refused. A
 // vendor's error is not billed.
 func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
+	if kept := large.stream; kept != nil {
+		s := &streamedAnswer{raw: kept.bytes(), cutStream: cutStream{
+			upstreamStatus: vendorCode, contentType: kept.contentType, dialect: kept.dialect, past: kept.past, text: kept.text}}
+		if !s.binary() { // of which the text is logged
+			s.logBody = []byte(large.logged())
+		}
+		if large.cut || logCode != vendorCode {
+			p.analyzeStreamedCut(llm, app, s, reason, logCode, s.logBody, reqBody, r)
+		} else {
+			p.analyzeStreamed(llm, app, s, reqBody, r)
+		}
+		return
+	}
 	body, usage := large.charged()
 	// Hugging Face's parser reads no usage: it counts the whole answer.
 	counted := llm.Vendor == models.HUGGINGFACE
@@ -276,17 +358,24 @@ func billedByTokens(vendorCode int, r *http.Request) bool {
 // analyzePassedOn records an answer that was passed on. whole: it had arrived to
 // its end, whether or not the client took it. Else reason is why it had not, and
 // logCode what the log shows.
-func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, c *responseCapture, whole bool, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
-	answer, encoding, vendorCode := c.answerBuffer, c.header.Get("Content-Encoding"), c.statusCode
+func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, answer answerBuffer, whole bool, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
+	encoding, contentType, vendorCode := answer.header.Get("Content-Encoding"), answer.header.Get("Content-Type"), answer.statusCode
 	p.goAnalyzeFor(r, func() {
+		if s := answer.streamed(); s != nil && whole {
+			p.analyzeStreamed(llm, app, s, reqBody, r)
+			return
+		} else if s != nil && encoding == "" {
+			p.analyzeStreamedCut(llm, app, s, reason, logCode, nil, reqBody, r)
+			return
+		}
 		if whole {
 			if body := answer.captured(encoding); answer.large == nil {
 				p.analyzeResponse(llm, app, vendorCode, body, reqBody, r)
 				return
 			}
-		} else if contentType := c.header.Get("Content-Type"); answer.large == nil && encoding == "" && !isJSON(contentType) && llm.Vendor != models.HUGGINGFACE && billedByTokens(vendorCode, r) {
-			// The vendor streamed on this route. No reader knows Hugging Face's
-			// streams: they are counted whole, as an answer over the limit is.
+		} else if answer.large == nil && encoding == "" && !isJSON(contentType) && llm.Vendor != models.HUGGINGFACE && billedByTokens(vendorCode, r) {
+			// Its type does not say that it is a stream. No reader knows Hugging
+			// Face's streams: they are counted whole, as an answer over the limit is.
 			cut := cutStream{reason: reason, upstreamStatus: vendorCode, contentType: contentType, dialect: streamDialect(requestFilterFormatFor(r, llm))}
 			p.analyzeCutStream(llm, app, r, cut, logCode, nil, answer.buffer.Bytes(), reqBody, nil)
 			return
@@ -296,7 +385,7 @@ func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, c *responseCap
 		answer.close()
 		// The vendor's end of the body can come after that of its JSON object,
 		// and is not read once the client has left.
-		whole = whole || isJSON(c.header.Get("Content-Type")) && answer.large.isObject()
+		whole = whole || isJSON(contentType) && answer.large.isObject()
 		answer.large.cut = answer.large.cut || !whole
 		p.analyzeLargeAnswer(llm, app, answer.large, vendorCode, logCode, reason, reqBody, r)
 	})

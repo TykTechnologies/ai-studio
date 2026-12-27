@@ -323,6 +323,9 @@ type wireUsage struct {
 	TotalTokensCamel      *count `json:"totalTokens"`
 	CacheReadInputTokensC *count `json:"cacheReadInputTokens"`
 	CacheWriteInputTokens *count `json:"cacheWriteInputTokens"`
+	// Amazon Nova on Bedrock's InvokeModel.
+	CacheReadInputTokenCount  *count `json:"cacheReadInputTokenCount"`
+	CacheWriteInputTokenCount *count `json:"cacheWriteInputTokenCount"`
 	// Google usageMetadata.
 	PromptTokenCount        *count `json:"promptTokenCount"`
 	CandidatesTokenCount    *count `json:"candidatesTokenCount"`
@@ -377,7 +380,7 @@ func (u *Usage) mergeWire(raw json.RawMessage) {
 	set(&u.InputTokens, w.PromptTokens, w.InputTokens, w.InputTokensCamel, w.PromptTokenCount)
 	set(&u.OutputTokens, w.CompletionTokens, w.OutputTokens, w.OutputTokensCamel, w.CandidatesTokenCount)
 	set(&u.TotalTokens, w.TotalTokens, w.TotalTokensCamel, w.TotalTokenCount)
-	set(&u.CacheReadTokens, w.CacheReadInputTokens, w.CacheReadInputTokensC, w.CachedContentTokenCount)
+	set(&u.CacheReadTokens, w.CacheReadInputTokens, w.CacheReadInputTokensC, w.CacheReadInputTokenCount, w.CachedContentTokenCount)
 	if w.PromptTokensDetails != nil {
 		set(&u.CacheReadTokens, w.PromptTokensDetails.CachedTokens)
 		set(&u.CacheWriteTokens, w.PromptTokensDetails.CacheWriteTokens)
@@ -386,7 +389,7 @@ func (u *Usage) mergeWire(raw json.RawMessage) {
 		set(&u.CacheReadTokens, w.InputTokensDetails.CachedTokens)
 		set(&u.CacheWriteTokens, w.InputTokensDetails.CacheWriteTokens)
 	}
-	set(&u.CacheWriteTokens, w.CacheCreationInputTokens, w.CacheWriteInputTokens)
+	set(&u.CacheWriteTokens, w.CacheCreationInputTokens, w.CacheWriteInputTokens, w.CacheWriteInputTokenCount)
 }
 
 // set stores the first non-zero count into dst. Zero never overwrites: an
