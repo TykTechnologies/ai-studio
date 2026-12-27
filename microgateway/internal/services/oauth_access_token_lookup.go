@@ -114,12 +114,11 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		if !resp.Valid {
 			if resp.NotFound {
 				l.rememberMissing(tokenHash)
-			} else {
-				log.Debug().Str("reason", resp.ErrorMessage).Msg("OAuth access token refused by the control plane")
-			}
-			if resp.NotFound || resp.TokenRefused {
 				return nil, errAccessTokenKnownBad
 			}
+			// Also when token_refused: that is about the token's App or
+			// user, and the control plane may accept the token again.
+			log.Debug().Str("reason", resp.ErrorMessage).Msg("OAuth access token refused by the control plane")
 			return nil, errAccessTokenInvalid
 		}
 		if resp.Token == nil || resp.App == nil || resp.Client == nil ||

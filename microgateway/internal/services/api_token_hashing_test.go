@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/auth"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -288,4 +289,34 @@ func TestAPITokenHashing_ConcurrentStartsPostgres(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.NotContains(t, scanAPITokens(t, db), tokens[0])
+}
+
+// Only an unknown or expired key is known to be bad: an inactive App and a
+// failed lookup are not verdicts on the key.
+func TestDatabaseGatewayService_KnownBadKeys(t *testing.T) {
+	require.NoError(t, database.SetAPITokenHasherFromKey(apiTokenTestKey))
+	db, repo, _ := setupGatewayTestDB(t)
+	svc := NewDatabaseGatewayService(db, repo)
+	app := &database.App{Name: "known-bad", OwnerEmail: "o@example.com", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, repo.CreateAPIToken(&database.APIToken{Token: "good-key", Name: "good", AppID: app.ID, IsActive: true}))
+	require.NoError(t, repo.CreateAPIToken(&database.APIToken{Token: "expired-key", Name: "expired", AppID: app.ID, IsActive: true, ExpiresAt: &past}))
+
+	_, err := svc.ValidateAPIToken("good-key")
+	require.NoError(t, err)
+	for _, key := range []string{"unknown-key", "expired-key"} {
+		_, err = svc.ValidateAPIToken(key)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad, key)
+	}
+
+	require.NoError(t, db.Model(app).Update("is_active", false).Error)
+	_, err = svc.ValidateAPIToken("good-key")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad, "inactive App")
+
+	require.NoError(t, db.Migrator().DropTable(&database.APIToken{}))
+	_, err = svc.ValidateAPIToken("good-key")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad, "failed lookup")
 }

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -55,13 +56,20 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 		assert.False(t, errors.Is(err, coresvc.ErrAppInactive))
 	})
 
-	t.Run("a rejection for another reason is no verdict on the key", func(t *testing.T) {
-		h := newStaleGraceService(t, 0)
-		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: "namespace not licensed"}})
-		_, err := h.ValidateAPIToken("tok-namespace")
-		require.Error(t, err)
-		assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
-	})
+	// Every other reason of the control plane, also one this edge does not
+	// know, is no verdict on the key.
+	for _, reason := range []string{
+		"Associated app not found or inactive", "namespace not licensed", coresvc.AppInactiveMessage,
+		authidentity.ErrAgentSuspended, projects.PersonalKeyOnDemandMessage, "a reason of a later release", "",
+	} {
+		t.Run("no verdict on the key: "+reason, func(t *testing.T) {
+			h := newStaleGraceService(t, 0)
+			h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: reason}})
+			_, err := h.ValidateAPIToken("tok-reason")
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+		})
+	}
 
 	t.Run("a key switched off on the synced list", func(t *testing.T) {
 		h := newStaleGraceService(t, 0)

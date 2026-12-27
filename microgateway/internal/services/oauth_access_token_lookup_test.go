@@ -194,8 +194,8 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 		},
 	}
 	// Verdicts on the token itself. An older control plane, and a refusal
-	// that may be about the namespace, are not.
-	knownBad := map[string]bool{"not found": true, "token refused": true, "expired": true}
+	// that is about the token's App or user or the namespace, are not.
+	knownBad := map[string]bool{"not found": true, "expired": true}
 	for name, answer := range cases {
 		t.Run(name, func(t *testing.T) {
 			hub := &fakeTokenHub{answer: answer}
@@ -321,7 +321,7 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 	handle(eventbridge.Event{ID: "ok", Payload: payload})
 
 	_, err = a.GetValidAccessTokenByToken(revokedToken)
-	require.Error(t, err)
+	require.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	_, err = a.GetValidAccessTokenByToken(keptToken)
 	require.NoError(t, err)
 	require.NoError(t, a.db.Unscoped().Model(&database.AccessTokenEdge{}).Count(&count).Error)
