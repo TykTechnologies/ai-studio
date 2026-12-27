@@ -47,7 +47,7 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 | Owner | A user or, for an agent in a project, the project. Set when the agent is created. |
 | Agent type | A label you choose, such as `coding`. It counts as verified in analytics. |
 | Minimum assurance | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Enterprise Microgateways enforce it: see [Before you set an agent's minimum assurance](#before-you-set-an-agent-s-minimum-assurance). |
-| Status | `active`, `suspended` or `revoked`. |
+| Status | `active`, `suspended` or `revoked`, or **Awaiting approval** until an administrator [approves](#approve-and-reject) the agent. |
 | Identity bindings | The credentials that resolve to this agent. |
 
 **Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
@@ -164,6 +164,22 @@ A key that is switched off is marked **Switched off**. While it is off, calls ma
 **Minimum assurance required** on the same page is a setting: the lowest level accepted. Enterprise Microgateways refuse a call below it.
 
 In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding's `assurance_levels`, and in `own_key` for the agent's own key. `switched_off` marks a key that is off.
+
+### Approve and reject
+
+An agent registered in the portal awaits approval, and so does one an administrator creates, until its key is switched on. The gateways refuse its calls until then. The **Agents** pages, for administrators and in the portal, show it as awaiting approval. The status filter has a value of its own for it, and does not list it under `active` or `suspended`.
+
+An administrator decides on the agent's page, which offers **Approve** and **Reject** in place of the actions below. Connected Microgateways accept an approved agent's calls within seconds, without a configuration push.
+
+| Agent | Approve needs | Reject | Reject needs |
+|---|---|---|---|
+| Outside a project, with a generated key only | `apps` write | Revokes the agent for good | `apps` publish |
+| Outside a project, with an identity provider client or a SPIFFE ID | `apps` publish, and an administrator for a SPIFFE ID | Deletes the agent. Its identity is free again | `apps` delete |
+| In a project | `apps` publish, and an administrator for a SPIFFE ID | Revokes the agent for good | `apps` delete |
+
+An agent outside a project whose key someone switched off by hand awaits approval again. Reactivating an agent that awaits approval is refused with 409, because it is not suspended. An agent outside a project that was suspended before its approval shows as suspended: reactivate it first, then approve it.
+
+In the API, `awaiting_approval` is a value of the `agent_status` filter of `GET /api/v1/apps` and of the `status` filter of `GET /common/agent-identities`. The agents in the answers have an `awaiting_approval` field.
 
 ### Suspend and revoke
 
