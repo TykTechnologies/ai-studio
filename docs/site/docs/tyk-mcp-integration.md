@@ -168,6 +168,13 @@ why AI Studio fetches the asset (`GET /api/assets/{id}`) and merges it
 itself. The probe records `template_read`; a template that cannot be fetched
 fails registration closed rather than creating an ungoverned proxy.
 
+For [OAuth 2.1](#oauth-2-1-consumer-authentication), the template can also set the
+default token audience: the first entry of `allowedAudiences` in its `jwtAuth`
+security scheme takes the place of the proxy's endpoint URL. All OAuth 2.1
+servers registered on the connection without a token audience of their own then
+share it, and a token for one can work at another. Set a token audience for each
+server instead.
+
 ### Segmented gateways and MDCB
 
 Where gateways are segmented, a proxy is only loaded by gateways whose tags
@@ -757,7 +764,7 @@ authorization server publishes.
 |---|---|
 | Authorization servers | The issuer URLs, comma separated. At least one. |
 | Scopes | Optional. When set, the gateway checks the token's scopes. |
-| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL. It is also published as the protected resource. |
+| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL. Set it when your authorization server puts another audience in its tokens. |
 | Access policy ID | The Tyk policy a validated token gets. Administrators only. Left empty, AI Studio creates one that grants only this proxy, and deletes it with the proxy. |
 
 AI Studio reads each authorization server's metadata (RFC 8414, else OpenID
@@ -777,17 +784,38 @@ These requests follow the URL policy under [Configuration](#configuration).
 An authorization server on an internal address must be named exactly in
 `TYK_MCP_ALLOWED_HOSTS`.
 
+**Protected resource.** AI Studio publishes the proxy's endpoint URL as the
+`resource` in the proxy's OAuth metadata, whatever the token audience is. A
+`resource` that you set yourself, in a template or in the Dashboard, stays. MCP
+clients compare it with the URL they called, so a different value stops them
+from signing in. Tyk does not accept tokens for it unless it is also the token
+audience.
+
 **Your own policy.** AI Studio binds the policy you name and never edits it. It
 cannot grant a proxy that did not exist yet, so add the new proxy to the
 policy's access rights in the Dashboard. Until then Tyk refuses every token,
 and AI Studio shows a warning.
 
-**Changing it later.** A push cannot change which tokens the proxy accepts: its
-OAuth 2.1 settings, authorization servers, audience or security requirements.
-Delete the proxy and register it again. The upstream token exchange can be
-changed, and with it the only audiences a push does change: a push can [accept
-the upstream's audience](#accept-tokens-for-the-upstream-s-audience), and takes
-it out when it turns token exchange off or changes its audience.
+**Changing it later.** A push cannot change the proxy's OAuth 2.1 settings,
+authorization servers, token audience or security requirements. Delete the proxy
+and register it again. Two other changes do affect which tokens it accepts: the
+upstream token exchange and the endpoint URL.
+
+*Token exchange:* a push can [accept the upstream's
+audience](#accept-tokens-for-the-upstream-s-audience), and takes it out when it
+turns token exchange off or changes its audience.
+
+*Endpoint URL:* with a new listen path or custom domain, the proxy publishes its
+new endpoint URL.
+If the old one was the token audience, as it is by default, Tyk requires the new
+one from then on and refuses tokens for the old one; the preview says so. Any
+other audience stays. The push is refused if another MCP server uses the new
+URL, for example as its endpoint or token audience, or if the proxy's own token
+exchange targets it. If the endpoint URL is the token audience, a push also
+cannot move it to a host other than its present one and those of the
+connection's gateway URLs. To use another domain, delete the proxy and register
+it again with that domain. With [Microsoft Entra ID](#sign-in-with-microsoft-entra-id),
+add the new URL as an Application ID URI.
 
 **Proxies from earlier releases.** An OAuth 2.1 proxy AI Studio registered
 before 2.4 has no token validation, so Tyk refuses every external token on it.
@@ -856,10 +884,9 @@ Dashboard, unless a submission adopted them.
 
 Tyk refuses the OAuth 2.1 calls of a server with `stripAuthorizationData`. If
 another sign-in method is in use there, AI Studio leaves the setting on,
-because it may keep that method's credential from the upstream. If the server
-has the header `Connection: Authorization` too, or exchanges the token on every
-call, administrators get the notification *OAuth 2.1 calls refused by Tyk*;
-otherwise it is in the list above. To have the calls accepted, remove the other
+because it may keep that method's credential from the upstream. Administrators
+get the notification *OAuth 2.1 calls refused by Tyk*, unless the server is in
+the list above for another reason. To have the calls accepted, remove the other
 sign-in method. On a full-mode connection, the next sync then takes the setting
 out. A push leaves the setting on in the same way and shows a warning.
 
@@ -886,6 +913,74 @@ either. Administrators get a notification; remove the header at Tyk.
 OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
 connection has no policies for AI Studio to use, so the wizard does not offer
 it there.
+
+#### Sign in with Microsoft Entra ID
+
+Entra ID puts the app ID into its tokens as the audience, and the short name of
+a scope, such as `mcp.call`. At the sign-in it needs the full name,
+`api://<app ID>/mcp.call`. So AI Studio and Tyk need a few settings of their own.
+Like all OAuth 2.1 sign-in, this needs a Tyk Dashboard connection.
+
+1. **In Entra ID**, use an app registration of its own for each MCP server.
+   With a shared one, a token for one server can work at the other.
+   - First set `requestedAccessTokenVersion` to `2`, under `api` in the app's
+     manifest. With version 1 tokens, Entra ID can refuse the endpoint URL
+     below.
+   - Under **Expose an API**, add the scope, for example `mcp.call`.
+   - Add the server's endpoint URL as a second Application ID URI
+     (`identifierUris`), next to `api://<app ID>`. It must be exactly the URL
+     that clients call. Entra ID accepts none that ends with a slash.
+2. **In AI Studio**, register the server with these values:
+
+   | Field | Value |
+   |---|---|
+   | Authorization servers | `https://login.microsoftonline.com/<tenant ID>/v2.0` |
+   | Scopes | The short name: `mcp.call` |
+   | Token audience | The app ID alone, without `api://` |
+
+3. **In the Tyk Dashboard**, change two parts of the proxy's definition, so that
+   clients are told the full name while Tyk checks the short one. Open the proxy
+   under **AI Protocols > MCP**, choose **Actions > View MCP Proxy Definition**,
+   and then **Save MCP Proxy**. Leave the rest as it is, `security` and
+   `scopeCheck` too.
+
+   ```yaml
+   components:
+     securitySchemes:
+       oauth21:
+         type: oauth2
+         flows:
+           authorizationCode:
+             authorizationUrl: https://login.microsoftonline.com/<tenant ID>/oauth2/v2.0/authorize
+             tokenUrl: https://login.microsoftonline.com/<tenant ID>/oauth2/v2.0/token
+             scopes:
+               api://<app ID>/mcp.call: Call the server
+   x-tyk-api-gateway:
+     server:
+       authentication:
+         securitySchemes:
+           oauth21:
+             protectedResourceMetadata:
+               autoDeriveScopes: false
+   ```
+
+   This is only the part to change, not a whole definition. AI Studio refuses
+   the change to `autoDeriveScopes`, so make it in the Dashboard. Later syncs
+   and pushes keep it.
+4. **For the MCP client**, register an app in Entra ID too, because Entra ID
+   does not let MCP clients register themselves. Make it a public client with
+   the client's redirect URI and the delegated permission for the server's
+   scope, with consent. Then enter its client ID in the MCP client. A client in
+   which you cannot enter one cannot sign in.
+
+The server's OAuth metadata then lists only the full name under
+`scopes_supported`. A user whose token lacks the scope gets a `403` that names
+the short one. An MCP client may then start a new sign-in with it, and the user
+sees an error from Entra ID (`AADSTS9010010`). Check in Entra ID that the
+client's app has the permission for the scope, with consent for this user.
+
+To exchange the token for the upstream, see [Token exchange with Microsoft Entra
+ID](#token-exchange-with-microsoft-entra-id).
 
 ### Upstream identity
 
@@ -1024,6 +1119,9 @@ about a server that:
   audience in the **Definition** section of the server's page;
 - shares the audience with another MCP server: a token for one can work at the
   other. Give each an audience of its own;
+- has a token exchange provider with the JWT bearer grant and no audience, so AI
+  Studio cannot tell whether the server accepts the exchanged token. Set the
+  provider's audience to the one your identity provider issues;
 - still accepts the audience after token exchange was turned off, or its
   audience changed, on the Tyk Dashboard. Remove the audience from the allowed
   audiences of the server's JWT scheme there. A later push does not remove it,
@@ -1035,9 +1133,47 @@ needs no sign-in, or if the definition has another OAuth 2.1 scheme without
 token exchange, even one that is switched off. AI Studio then keeps the header
 `Connection: Authorization` on the proxy. Neither the client's token nor an
 exchanged one reaches the upstream, and administrators get a notification. Set
-the default audience of each provider, require the sign-in everywhere and remove
-the other scheme, or turn token exchange off. Once every call is exchanged, the
-next push or full-mode sync takes the header out.
+the default audience of each provider (**Audience** in the registration form),
+require the sign-in everywhere and remove the other scheme, or turn token
+exchange off. Remove the scheme at Tyk: AI Studio refuses a push that adds or
+removes one. Once every call is exchanged, the next push or full-mode sync takes
+the header out.
+
+#### Token exchange with Microsoft Entra ID
+
+Entra ID exchanges tokens with its on-behalf-of flow, which is the JWT bearer
+grant with one more parameter.
+
+1. **In Entra ID**, give the MCP server's app a client secret and the delegated
+   permission for the upstream's API, with consent. Set
+   `requestedAccessTokenVersion` to `2` for the upstream's app too.
+2. **In AI Studio**, register the server with token exchange:
+
+   | Field | Value |
+   |---|---|
+   | Grant | **JWT bearer delegation at the identity provider (RFC 7523)** |
+   | Token endpoint | `https://login.microsoftonline.com/<tenant ID>/oauth2/v2.0/token` |
+   | Client authentication | **Client secret (post)** |
+   | Client id, Client secret | Those of the MCP server's app |
+   | Audience | The app ID of the upstream's API alone. With `api://`, Tyk refuses the exchanged token. |
+   | Scopes | Required: `api://<upstream app ID>/<scope>`. The token still carries all the scopes of that API that have consent. To limit it, limit the consent. |
+
+3. **Then push one more setting.** If you changed the proxy in the Tyk
+   Dashboard, sync the connection first. Otherwise AI Studio refuses the push.
+   In the **Definition** section of the server's
+   page, add this to the entry in `tokenExchange.providers`, next to
+   `grantType`, and push it to the Dashboard:
+
+   ```json
+   "customParams": {"requested_token_use": "on_behalf_of"}
+   ```
+
+   Without it, Entra ID refuses the exchange (`AADSTS900144`) and the client gets
+   a `502`. After a sync, AI Studio shows the value as `***`. A later push keeps
+   the real one.
+
+If the MCP server requires a scope, the exchanged token must carry a scope with
+the same short name, so the upstream's API has to offer one.
 
 ### Tool names and descriptions
 
@@ -1094,8 +1230,10 @@ and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
 as it masks `upstream.authentication`, the value of every header added by
 a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
-secrets, introspection and token exchange client secrets, and a token endpoint
-URL that contains a credential). Header values are
+secrets, introspection and token exchange client secrets, a token endpoint
+URL that contains a credential, and a token exchange provider's `customParams`
+with a name like that of a credential, such as `requested_token_use`). Header
+values are
 masked whatever the header is called, so a harmless one such as `X-Region`
 shows `***` too. The one exception is `Connection: Authorization`, which AI
 Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID

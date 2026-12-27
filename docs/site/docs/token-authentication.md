@@ -37,7 +37,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Subject claim | The claim holding the person's stable ID. Default `sub`. With the Entra adapter, a token without an `act` claim uses `oid` instead. |
 | Permissions claim | Used to match template mappings during auto-provisioning. Default `permissions`. A JSON array or a space-separated string. |
 | Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
-| Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. |
+| Subject mode | For the generic adapter only: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. See [Who a token names](#who-a-token-names). |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
 | Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
 | Additional claims | Claims that must be present with exactly this value. |
@@ -69,7 +69,29 @@ Register an application for your API, with **app roles** for the permissions you
 
 Bind the client with **Tenant ID** = the directory (tenant) ID and **Client ID** = the client application's Application (client) ID. The client gets a token from `https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token` with `grant_type=client_credentials` and `scope=<API Application ID URI>/.default`.
 
-Use the Entra adapter even if you only have service clients. Entra puts the service principal's ID, not the client ID, in `sub`, so the generic adapter would take it for a person.
+Use the Entra adapter for people and for service clients. It identifies people by `oid`, which is the same for every application, and it recognizes Entra's agent identities. The generic adapter also recognizes an app-only token of a service client in subject mode **Automatic**, [by these claims](#service-tokens-that-automatic-recognizes).
+
+**For Entra agents: add the optional claims.** This step is required for every Entra agent. Entra puts the [claims that identify an agent](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims) into an access token only when the API application asks for them. Open the API application's registration, choose **Manifest**, and add these four entries to `optionalClaims.accessToken`:
+
+| Claim | What it says |
+|---|---|
+| `idtyp` | That the token is app-only |
+| `xms_act_fct` | What acts: an agent identity or an ordinary client |
+| `xms_sub_fct` | What the subject is: a person or an agent's own user account |
+| `xms_par_app_azp` | The agent identity's blueprint |
+
+```json
+{ "name": "idtyp" },
+{ "name": "xms_act_fct" },
+{ "name": "xms_sub_fct" },
+{ "name": "xms_par_app_azp" }
+```
+
+If the manifest has `"optionalClaims": null`, as in a new registration, replace `null` with `{ "accessToken": [ … ] }` and put the four entries between the brackets. Otherwise leave all other entries of `optionalClaims` as they are, `idToken` and `saml2Token` included.
+
+An agent whose App has a `token_client` [binding](./agent-identity.md#identity-bindings) works once these claims are set. Give it an `entra_agent` binding as well, so that the gateway refuses its tokens for a user when they lack the claims that identify the agent.
+
+When the client of a token for a user is bound as an Entra agent and the token lacks the claims that identify the agent, or they say that the client is no agent identity, the gateway refuses the token with 401 `invalid_token`. The gateway's log and the [audit trail](./audit-trail.md#refused-gateway-requests) say which claims are missing or don't fit.
 
 Version 1 tokens have the issuer `https://sts.windows.net/<tenant-id>/`, the Application ID URI as audience and the client in `appid`. To accept them instead, use those values. The Entra adapter reads `appid` when there is no `azp`; with the generic adapter, set the client ID claim to `appid`.
 
@@ -107,7 +129,7 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 | Tenant claim | `iss` |
 | Client ID claim | `client_id` (RFC 9068 profile) or `azp` (Auth0 profile) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Never a person** for Machine to Machine clients. With the RFC 9068 profile their `sub` differs from the client ID, so **Automatic** takes it for a person. |
+| Subject mode | **Automatic** (the default). It recognizes the tokens of Machine to Machine applications, in both profiles, [by these claims](#service-tokens-that-automatic-recognizes). |
 | Permissions claim | `scope` (the granted scopes), or `permissions` when the API has **Enable RBAC** and **Add Permissions in the Access Token** turned on |
 
 Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
@@ -124,10 +146,10 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Tenant claim | `iss` |
 | Client ID claim | `azp` (the default) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Automatic** (the default), or **Never a person** if the realm issues tokens to service clients only. See below for service clients bound to an agent. |
+| Subject mode | **Automatic** (the default). It recognizes the tokens of service accounts; see below. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-**Service clients bound to an [agent](./agent-identity.md#agents).** The `sub` of a client credentials token is the ID of a service account user, not the client ID, so **Automatic** takes the client for a person and its tokens get 403 `subject_not_provisioned`. **Never a person** avoids that, but it also refuses people's own tokens from this issuer. If the realm has both people and agents, keep **Automatic** and give the agent's client a **Hardcoded claim** mapper in Keycloak that sets `sub` to its client ID. Service clients bound to any other App work in every mode.
+**Service clients.** The `sub` of a client credentials token is the ID of a service account user, not the client ID. **Automatic** recognizes such a token by the claims Keycloak adds for service accounts: `client_id`, `clientHost`, `clientAddress` and `preferred_username`, [with these values](#service-tokens-that-automatic-recognizes). They come from the client's `service_account` and `profile` client scopes, so keep both scopes on the client. Without these claims, the token counts as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise). If you can't add them, choose **Never a person** for a realm that gives tokens to service clients only. If the realm also signs people in, give the service client a **Hardcoded claim** mapper that sets `sub` to its client ID. The mapper applies to every token of that client, so add it only to a client that no person signs in through; otherwise use a separate client for the service.
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
@@ -141,9 +163,11 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 
 | Subject mode | The token names |
 |---|---|
-| Automatic | A person when the subject differs from the client ID. Otherwise the client itself. |
-| Always a person | A person. |
+| Automatic | The client itself, when the subject is the same as the client ID claim you set, `client_id` or `azp`, or the token is a [service token of Keycloak, Auth0 or Entra](#service-tokens-that-automatic-recognizes). Otherwise a person. Without a subject, the client itself. |
+| Always a person | A person. Without a subject, the client itself. |
 | Never a person | The client itself. |
+
+The subject is `sub`, or the subject claim you set. A token without it names no person, in every mode.
 
 **Microsoft Entra ID, without `act`.** The adapter reads Entra's own claims. People are identified by `oid`, not `sub`:
 
@@ -155,7 +179,34 @@ After a token is validated, the issuer's **identity adapter** decides who it is 
 | Delegated (`scp`) through an ordinary client | The user |
 | Anything else | The client. It never becomes a person. |
 
-> **Issuers that issue service tokens only: choose Never a person.** Some providers give service clients a `sub` that differs from the client ID, and **Automatic** then takes it for a person. If such a client is bound to an [agent](./agent-identity.md#agents), its tokens are refused with 403 `subject_not_provisioned`. Look for warnings with `code=subject_not_provisioned` in the gateway log.
+> **Service clients of another provider.** Look at a token of such a client. If its `sub` is not the client ID, **Automatic** takes it for a person: a client bound to an [agent](./agent-identity.md#agents) is then refused with 403 `subject_not_provisioned`, and the calls of a client bound to any other App count as a person's, also for [identity requirements](./agent-identity.md#identity-requirements-enterprise). Choose **Never a person** if the issuer gives tokens to service clients only. If it also signs people in, have the provider put the client ID in `sub` of the service client's tokens.
+
+### Service tokens that Automatic recognizes
+
+With the generic adapter, a token without `act` is a service token when everything in one of these lists is true. The *client* is the value of the issuer's **Client ID claim** in the token. The other claims are read under the names below, whatever claims you set for the issuer.
+
+**Keycloak**
+
+- `azp` is the client.
+- `client_id` is the client (`clientId` in older versions).
+- `preferred_username` is `service-account-` followed by the client in lower case.
+- `clientHost` or `clientAddress` is there and not empty.
+
+**Auth0**
+
+- `azp` or `client_id` is the client. If the token has both, both are.
+- `sub` is the client followed by `@clients`.
+- `iss` has the form `https://<host>/`.
+- `gty` is `client-credentials`, or the token has no `gty`.
+
+**Entra**
+
+- `azp` or `appid` is the client. If the token has both, both are.
+- `tid` is there, and is also a part of the path of `iss`.
+- There is no `scp`. An empty one or `/` counts as none.
+- `idtyp` is `app`. Or `sub` is the same as `oid`, and the token has neither `tfp` nor `acr`.
+
+If something in the list is missing or different, the token names a person, unless its subject is the client or it has none, as in the [table above](#who-a-token-names).
 
 ## Tokens that name a person
 
@@ -314,6 +365,8 @@ A token that is not valid gets a plain 401, with no detail for the caller. A tok
 | `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
+| `agent_unproven` | The client of a token for a user is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. Or the claims say that the client is no agent identity: check that the binding names one. |
+| `agent_tenant_mismatch` | The token names an agent, and none of the agent's `entra_agent` or `token_subject` bindings for that ID has the token's tenant ID. Check the agent's [bindings](./agent-identity.md#identity-bindings). If one has a wrong tenant ID or none, remove it and add it again with the agent's tenant ID. |
 
 ### Identity and project refusals
 
@@ -321,7 +374,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 | HTTP | Code | What to do |
 |---|---|---|
-| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
+| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, see [Who a token names](#who-a-token-names). |
 | 403 | `subject_not_entitled` | The user may not reach this resource, with their own token or through an agent acting for them. If they should, add it to a catalog of one of the user's teams. Plugin endpoints always refuse [tokens that act as or for a user](./plugins-custom-endpoints.md#agents-personal-keys-and-identity-provider-tokens). |
 | 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
 | 403 | `on_behalf_of_not_permitted` | Leave out `X-Tyk-User-Id`, or have an administrator [allow the agent to name its users](./agent-identity.md#let-an-agent-name-the-user-it-acts-for). |
@@ -329,7 +382,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. Or the person's [teams](#linking-people-to-users) could not be updated; the Microgateway's log says why. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list, client bindings or agents have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. Or the person's [teams](#linking-people-to-users) could not be updated; the Microgateway's log says why. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 

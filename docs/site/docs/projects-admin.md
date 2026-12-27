@@ -150,7 +150,7 @@ What happens to a call:
 
 A flagged call is marked **Not expected by the project**, or **No agent type** if it has none, among the calls of its [coding session](./coding-agents.md#coding-sessions) and in the [proxy logs](./coding-agents.md#proxy-logs) of its App and model provider. A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
 
-**Notifications.** Administrators who have notifications on, and the project's Leads, get one notification (in-app and by email) for each unexpected agent type per project and day (UTC). It names the type, says whether it was verified, and gives the time and App of the latest call. AI Studio checks for such calls every 10 minutes and reports at most 10 agent types per project in one check, because a client can send any name.
+**Notifications.** Administrators who have notifications on, and the project's Leads, get one notification (in-app and by email) for each unexpected agent type per project and day (UTC). It names the type, says whether it was verified, detected or only declared by the client, and gives the time and App of the latest call with the strongest of these. AI Studio checks for such calls every 10 minutes and reports at most 10 agent types per project in one check, because a client can send any name.
 
 There is no notification for:
 
@@ -193,7 +193,9 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 
 **Over-allocation.** Allocations may add up to more than the ceiling. That is allowed, and the tab warns: the ceiling may then stop members before their own allocation does.
 
-**Team budgets apply too.** A member App belongs to a team like any App, from its owner. Team budgets and the project ceiling apply independently: whichever refuses first refuses the request. See [How Spend Is Attributed](./spend-attribution.md).
+**Team budgets apply too.** A member App belongs to a team like any App, from its owner. Team budgets and the project ceiling apply independently: whichever refuses first refuses the request.
+
+**Allocations come out of the team budget.** With team budgets on, the allocations of a person's member Apps in all projects count against their team's budget, together with the team's other Apps. So one project for each coding agent needs one allocation for each agent. A new default allocation is added up for all the members it applies to, team by team. If the increase, or that of a member's own allocation, is more than a team has left, the change is refused, and neither the project nor any member is changed. People who can read teams see the team's name and the amounts; others, such as most Leads, are told whom to ask. If there is no room when someone joins, their invite stays open; raise the team's budget or lower the allocation, and they can join. See [How Spend Is Attributed](./spend-attribution.md).
 
 **Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
