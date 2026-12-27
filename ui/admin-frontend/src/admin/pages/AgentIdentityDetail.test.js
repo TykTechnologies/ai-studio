@@ -74,6 +74,8 @@ beforeEach(() => {
     if (url === "/users/2") return Promise.resolve({ data: { data: { attributes: { name: "Alice" } } } });
     if (url === "/projects/4") return Promise.resolve({ data: { data: { attributes: { name: "Payments" } } } });
     if (url === "/token-auth/issuers") return Promise.resolve({ data: { data: [{ id: 3, name: "Entra" }] } });
+    // No client is bound to the App.
+    if (url === "/apps/9/token-binding") return Promise.reject({ response: { status: 404 } });
     return Promise.reject(new Error(url));
   });
 });
@@ -202,6 +204,36 @@ describe("AgentIdentityDetail", () => {
       expect(screen.getByTestId("token-client-pending")).not.toHaveTextContent(id);
       // Reachable again once the dialog has closed.
       expect(await screen.findByRole("button", { name: "Approve" })).toBeEnabled();
+    });
+
+    it("asks for no approval once the removal of the SPIFFE ID leaves nothing to approve", async () => {
+      mockEnterprise = true;
+      const id = "spiffe://example.org/gone";
+      svc.getAgentApp.mockResolvedValue(waiting({ is_active: false, metadata: inApprovals }));
+      svc.listBindings.mockResolvedValue([{ id: 8, kind: "spiffe", value: id, approval_status: "pending" }]);
+      svc.deleteBinding.mockImplementation(async () => {
+        svc.listBindings.mockResolvedValue([]);
+        svc.getAgentApp.mockResolvedValue(agent({ is_active: false, metadata: inApprovals }));
+      });
+      renderDetail();
+      expect(await screen.findByTestId("token-client-pending")).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: `Remove ${id}` }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      // Its App is still off, so it is not shown as active.
+      expect(await screen.findByText("App switched off")).toBeInTheDocument();
+      expect(screen.queryByText("active")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+    });
+
+    it("offers no decision when the client that awaits it cannot be loaded", async () => {
+      mockEnterprise = true;
+      svc.getAgentApp.mockResolvedValue(waiting({ metadata: inApprovals }));
+      apiClient.get.mockImplementation((url) =>
+        Promise.reject(url === "/apps/9/token-binding" ? { response: { status: 500, data: { errors: [{ detail: "database is down" }] } } } : new Error(url))
+      );
+      renderDetail();
+      expect(await screen.findByTestId("token-client-load-error")).toHaveTextContent("database is down");
+      expect(screen.queryByRole("button", { name: /Approve|Reject/ })).not.toBeInTheDocument();
     });
 
     it("still awaits approval after an edit", async () => {

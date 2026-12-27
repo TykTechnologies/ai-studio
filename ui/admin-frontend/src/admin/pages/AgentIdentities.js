@@ -32,12 +32,16 @@ import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/wo
 
 export const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 
+const APP_OFF_LABEL = "App switched off";
+
 // The agent's status, or that it awaits approval: it is then stored as active
-// (a user's agent) or suspended (a project's), and is neither.
-export const AgentStatusChip = ({ attributes }) =>
-  attributes.awaiting_approval ? (
-    <Chip label={AWAITING_APPROVAL_LABEL} color="info" size="small" />
-  ) : (
+// (a user's agent) or suspended (a project's), and is neither. Nor is an agent
+// active whose App is switched off: every call it makes is refused.
+export const AgentStatusChip = ({ attributes }) => {
+  if (attributes.awaiting_approval) return <Chip label={AWAITING_APPROVAL_LABEL} color="info" size="small" />;
+  if (attributes.agent_status === "active" && attributes.is_active === false)
+    return <Chip label={APP_OFF_LABEL} color="warning" size="small" variant="outlined" />;
+  return (
     <Chip
       label={attributes.agent_status || "unknown"}
       color={STATUS_COLORS[attributes.agent_status] || "default"}
@@ -45,6 +49,7 @@ export const AgentStatusChip = ({ attributes }) =>
       variant="outlined"
     />
   );
+};
 
 const FilterSelect = ({ label, value, onChange, options, sx }) => (
   <TextField select size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} sx={{ minWidth: 160, ...sx }}>

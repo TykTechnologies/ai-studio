@@ -309,7 +309,11 @@ const AgentIdentityDetail = () => {
           app={app}
           isEnterprise={isEnterprise}
           canWrite={canWrite && at.agent_status !== "revoked"}
-          onChanged={() => setBindingChanges((n) => n + 1)}
+          onChanged={() => {
+            setBindingChanges((n) => n + 1);
+            // It may await approval no longer.
+            load();
+          }}
         />
         {canUsers && (
           <>

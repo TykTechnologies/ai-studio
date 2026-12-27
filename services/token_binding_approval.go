@@ -46,6 +46,9 @@ const tokenClientFlagSetter = "token-auth"
 // ErrTokenBindingNotPending: the App has no binding awaiting approval.
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
+// ErrAgentInUse: the agent serves already, so it is not deleted by a rejection.
+var ErrAgentInUse = errors.New("this agent is in use already, so it cannot be rejected: switch its key off, then reject it")
+
 // approvalBindings are the App's bindings its approval decides about: its
 // token client and, for an agent registered in the portal without one, its
 // SPIFFE IDs (with a token client an administrator gave it meanwhile, both).
@@ -204,10 +207,6 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 	if err != nil {
 		return nil, err
 	}
-	// Being rejected at the same time: its key may be deleted already.
-	if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
-		return nil, models.ErrAgentRevoked
-	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
 		if err := s.activateAppCredential(ctx, appID, false); err != nil {
 			return nil, err
@@ -256,66 +255,43 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
-	held, err := s.holdForRejection(appID)
-	if err != nil {
-		return err
-	}
-	if err := s.DeleteApp(appID); err != nil {
-		if held != "" {
-			// Not deleted: it awaits a decision again.
-			if rerr := s.DB.Model(&models.App{}).Where("id = ? AND agent_status = ?", appID, models.AgentStatusRevoked).
-				Update("agent_status", held).Error; rerr != nil {
-				logger.Error(fmt.Sprintf("App %d could not be rejected, and its agent is left revoked: %v", appID, rerr))
-			}
-		}
+	if err := s.deleteAppIf(appID, refuseRejection); err != nil {
 		return err
 	}
 	s.emitTokenBindingChanged(appID, userID)
 	return nil
 }
 
-// holdForRejection decides, with the App's row locked, that the App may be
-// rejected: ErrTokenBindingNotPending if it awaits no approval, or is an agent
-// that serves already (its App and key are on), whatever is still pending. An
-// agent is revoked in the same transaction, so no approval or activation that
-// comes before the deletion makes it serve; its status until then is
-// returned, for a deletion that fails.
-func (s *Service) holdForRejection(appID uint) (held string, err error) {
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
-		app, err := lockApp(tx, appID)
-		if err != nil {
+// refuseRejection refuses rejecting an App that awaits no approval
+// (ErrTokenBindingNotPending), and an agent that serves already because its App
+// and key are on, though a binding is still pending (ErrAgentInUse). app is as
+// lockApp reads it in tx.
+func refuseRejection(tx *gorm.DB, app *models.App) error {
+	var pending int64
+	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending == 0 {
+		if awaits, err := awaitsWithoutPendingBinding(tx, app); err != nil {
 			return err
-		}
-		var pending int64
-		if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
-			return err
-		}
-		if pending == 0 {
-			if awaits, err := awaitsWithoutPendingBinding(tx, app); err != nil {
-				return err
-			} else if !awaits {
-				return ErrTokenBindingNotPending
-			}
-		}
-		if !app.IsAgent() {
-			return nil
-		}
-		var live int64
-		keysOn := tx.Model(&models.Credential{}).Select("id").Where("active = ?", true)
-		if err := tx.Model(&models.App{}).Where("id = ? AND is_active = ? AND credential_id IN (?)", appID, true, keysOn).
-			Count(&live).Error; err != nil {
-			return err
-		}
-		if live > 0 {
+		} else if !awaits {
 			return ErrTokenBindingNotPending
 		}
-		if app.AgentStatus == models.AgentStatusRevoked {
-			return nil
-		}
-		held = app.AgentStatus
-		return models.SetAgentStatus(tx, appID, models.AgentStatusRevoked)
-	})
-	return held, err
+	}
+	if !app.IsAgent() {
+		return nil
+	}
+	var appOn, keyOn int64
+	if err := tx.Model(&models.App{}).Where("id = ? AND is_active = ?", app.ID, true).Count(&appOn).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&models.Credential{}).Where("id = ? AND active = ?", app.CredentialID, true).Count(&keyOn).Error; err != nil {
+		return err
+	}
+	if appOn > 0 && keyOn > 0 {
+		return ErrAgentInUse
+	}
+	return nil
 }
 
 // pendingAgentMember reports whether app is a pending agent member's App

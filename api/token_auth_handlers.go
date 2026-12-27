@@ -968,7 +968,7 @@ func writeSPIFFEApprovalRefusal(c *gin.Context, err error) bool {
 // their status and code (writeProjectError), a refusal included.
 func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, services.ErrTokenBindingNotPending):
+	case errors.Is(err, services.ErrTokenBindingNotPending), errors.Is(err, services.ErrAgentInUse):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, services.ErrAgentSuspended):
 		// Suspended while it awaited approval: it still awaits it.
@@ -1035,7 +1035,7 @@ func (a *API) approvedSPIFFEBinding(appID uint) (*models.AppTokenBinding, error)
 }
 
 // @Summary Reject an App awaiting approval for its token client
-// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 204

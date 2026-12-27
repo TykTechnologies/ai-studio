@@ -392,8 +392,15 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
  * AppTokenClientPanel's.
  */
 export const AgentTokenApproval = ({ appId, ...props }) => {
-  const { binding, ready } = useAppTokenClient({ appId, active: true });
+  const { binding, ready, loadError } = useAppTokenClient({ appId, active: true });
   if (!ready) return null;
+  // What awaits approval is not known, so nothing is offered to decide.
+  if (loadError)
+    return (
+      <Alert severity="error" sx={{ mb: 2 }} data-testid="token-client-load-error">
+        {loadError}
+      </Alert>
+    );
   return <PendingBanner appId={appId} binding={binding?.approval_status === PENDING ? binding : null} onAgentPage {...props} />;
 };
 

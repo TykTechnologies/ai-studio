@@ -7075,7 +7075,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.",
+                "description": "Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.",
                 "tags": [
                     "apps"
                 ],

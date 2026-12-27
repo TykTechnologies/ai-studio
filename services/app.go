@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -777,28 +778,26 @@ func (e *AppIsTemplateError) Error() string {
 		strings.Join(e.PermissionTags, ", "))
 }
 
-// deleteApp removes an App. A member App is removed only by its project
-// (projectHost; a half-made one on join): anyone else is refused, the
-// membership is what gets removed.
-func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool) error {
-	app, err := s.GetAppByID(id)
-	if err != nil {
-		return err
-	}
+// refuseAppDeletion refuses deleting a member App outside its project
+// (projectHost; a half-made one on join): the membership is what gets
+// removed. It refuses a template of token authentication mappings too.
+func refuseAppDeletion(db *gorm.DB, app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return projects.ErrManagedByProject.WithMessage("this App is managed by its project: remove the member from the project instead of deleting the App")
 	}
 	var tags []string
-	if err := s.DB.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", id).
+	if err := db.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", app.ID).
 		Order("permission_tag").Pluck("permission_tag", &tags).Error; err != nil {
 		return err
 	}
 	if len(tags) > 0 {
 		return &AppIsTemplateError{PermissionTags: tags}
 	}
+	return nil
+}
 
-	// Also when a step below fails: the key may be gone by then.
-	defer s.syncAppMCPGrantsIn(ctx, id)
+// clearAppForDeletion deletes the App's key and what it was granted.
+func (s *Service) clearAppForDeletion(app *models.App) error {
 	// Delete the associated credential
 	if app.CredentialID != 0 {
 		if err := s.deleteCredential(app.CredentialID); err != nil {
@@ -817,17 +816,37 @@ func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool
 	}
 
 	// Clear plugin resource associations
-	if err := s.ClearAppPluginResources(id); err != nil {
+	if err := s.ClearAppPluginResources(app.ID); err != nil {
 		return fmt.Errorf("failed to clear app plugin resources: %w", err)
 	}
-	if err := s.ClearAppModelRouters(id); err != nil {
+	if err := s.ClearAppModelRouters(app.ID); err != nil {
 		return err
 	}
-	if err := s.ClearAppSemanticRouters(id); err != nil {
+	if err := s.ClearAppSemanticRouters(app.ID); err != nil {
 		return err
 	}
-	if err := s.ClearAppMCPServers(id); err != nil {
+	if err := s.ClearAppMCPServers(app.ID); err != nil {
 		return fmt.Errorf("failed to clear app MCP servers: %w", err)
+	}
+	return nil
+}
+
+// deleteApp removes an App. A member App is removed only by its project
+// (projectHost; a half-made one on join): anyone else is refused, the
+// membership is what gets removed.
+func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool) error {
+	app, err := s.GetAppByID(id)
+	if err != nil {
+		return err
+	}
+	if err := refuseAppDeletion(s.DB, app, projectHost); err != nil {
+		return err
+	}
+
+	// Also when a step below fails: the key may be gone by then.
+	defer s.syncAppMCPGrantsIn(ctx, id)
+	if err := s.clearAppForDeletion(app); err != nil {
+		return err
 	}
 
 	if err := app.Delete(s.DB); err != nil {
@@ -846,6 +865,47 @@ func (s *Service) deleteApp(ctx context.Context, id uint, emit, projectHost bool
 		s.SystemEvents.EmitAppDeletedOfKind(id, 0, app.Kind, "")
 	}
 
+	return nil
+}
+
+// deleteAppIf deletes the App if decide, which reads it as lockApp does, with
+// its row locked, returns no error. The decision, deleteApp's refusals and the
+// deletion of the App with its identity bindings are one transaction: a
+// refusal or a failure leaves the App as it was, and nothing can switch the
+// App or its key on in between. Its key and grants are cleared after it. They
+// serve nothing without the App, so a failure there is logged.
+func (s *Service) deleteAppIf(id uint, decide func(tx *gorm.DB, app *models.App) error) error {
+	app, err := s.GetAppByID(id)
+	if err != nil {
+		return err
+	}
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		stored, err := lockApp(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := decide(tx, stored); err != nil {
+			return err
+		}
+		if err := refuseAppDeletion(tx, stored, false); err != nil {
+			return err
+		}
+		return stored.Delete(tx)
+	}); err != nil {
+		return err
+	}
+	defer s.syncAppMCPGrants(id)
+	if err := s.clearAppForDeletion(app); err != nil {
+		logger.Error(fmt.Sprintf("App %d is deleted, but not all of its key and grants: %v", id, err))
+	}
+	if app.CredentialID == 0 {
+		if err := s.revokeAppOAuthGrants(id); err != nil {
+			logger.Error(fmt.Sprintf("App %d is deleted, but its MCP OAuth tokens may not be revoked: %v", id, err))
+		}
+	}
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitAppDeletedOfKind(id, 0, app.Kind, "")
+	}
 	return nil
 }
 

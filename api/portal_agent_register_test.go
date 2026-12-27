@@ -607,70 +607,99 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		require.Equal(t, http.StatusCreated, code, raw)
 		require.NoError(t, db.Model(&models.App{}).Where("id = ?", reg.Data.ID).UpdateColumn("is_active", true).Error)
 		require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
-		assert.ErrorIs(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), services.ErrTokenBindingNotPending)
+		assert.ErrorIs(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), services.ErrAgentInUse)
 		app, err := f.a.service.GetAppByID(reg.Data.ID)
 		require.NoError(t, err, "not deleted")
 		assert.Equal(t, models.AgentStatusActive, app.AgentStatus)
 	})
 
-	// Whatever is tried between the decision to reject and the deletion, the
-	// agent does not go live.
+	// The decision to reject and the deletion are one step: whatever is tried
+	// before the clean-up is done, the agent does not go live.
 	t.Run("approved or activated while it is being rejected", func(t *testing.T) {
 		code, reg, raw := f.register(t, f.alice, idpAgent("Racing", iss.ID, "racing-client", nil))
 		require.Equal(t, http.StatusCreated, code, raw)
 		id, tried := reg.Data.ID, false
+		app, err := f.a.service.GetAppByID(id)
+		require.NoError(t, err)
 		const cb = "test:race"
-		// The deletion begins by reading the App's template mappings.
+		// The clean-up looks for the deleted App of the key, outside any
+		// transaction.
 		require.NoError(t, db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
-			if _, ok := tx.Statement.Model.(*models.TokenAuthTemplateMapping); !ok || tried {
+			if _, ok := tx.Statement.Model.(*models.App); !ok || !tx.Statement.Unscoped || tried {
 				return
 			}
 			tried = true
 			_, err := f.a.service.ApproveTokenBinding(id, 1)
-			assert.ErrorIs(t, err, models.ErrAgentRevoked)
-			assert.ErrorIs(t, f.a.service.ActivateAppCredential(id), models.ErrAgentRevoked)
-			app, err := f.a.service.GetAppByID(id)
-			require.NoError(t, err)
-			assert.False(t, app.Credential.Active)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			assert.ErrorIs(t, f.a.service.ActivateAppCredential(id), gorm.ErrRecordNotFound)
+			_, err = f.a.service.SetAppActive(id, true, 1)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 		}))
 		defer func() { require.NoError(t, db.Callback().Query().Remove(cb)) }()
 		require.NoError(t, f.a.service.RejectTokenBinding(id, 1))
 		assert.True(t, tried)
-		_, err := f.a.service.GetAppByID(id)
-		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+		assert.ErrorIs(t, db.First(&models.Credential{}, app.CredentialID).Error, gorm.ErrRecordNotFound, "its key is deleted too")
 	})
 
-	t.Run("approved when its rejection has deleted its key already", func(t *testing.T) {
-		code, reg, raw := f.register(t, f.alice, idpAgent("Half gone", iss.ID, "half-gone-client", nil))
-		require.Equal(t, http.StatusCreated, code, raw)
-		app, err := f.a.service.GetAppByID(reg.Data.ID)
-		require.NoError(t, err)
-		require.NoError(t, models.SetAgentStatus(db, app.ID, models.AgentStatusRevoked))
-		require.NoError(t, db.Delete(&models.Credential{}, app.CredentialID).Error)
-		_, err = f.a.service.ApproveTokenBinding(app.ID, 1)
-		assert.ErrorIs(t, err, models.ErrAgentRevoked, "never reported as approved")
-	})
+	// A rejection that is refused or fails writes nothing: no update of the
+	// App is even tried, so none has to be undone.
+	t.Run("refused or failed: unchanged", func(t *testing.T) {
+		unchanged := func(t *testing.T, id uint, want error) {
+			t.Helper()
+			before, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			restore := f.failOn(t, "apps", errors.New("no write to the App may be needed"))
+			got := f.a.service.RejectTokenBinding(id, 1)
+			restore()
+			assert.ErrorIs(t, got, want)
+			after, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			assert.Equal(t, before.AgentStatus, after.AgentStatus)
+			assert.Equal(t, before.IsActive, after.IsActive)
+			assert.Equal(t, before.Metadata, after.Metadata)
+			assert.Equal(t, before.Credential.Active, after.Credential.Active)
+			var b models.AppTokenBinding
+			require.NoError(t, db.Where("app_id = ? AND kind = ?", id, models.AppBindingTokenClient).First(&b).Error)
+			assert.Equal(t, models.TokenBindingPending, b.ApprovalStatus)
+		}
+		pending := func(t *testing.T, name string) uint {
+			code, reg, raw := f.register(t, f.alice, idpAgent(name, iss.ID, name, nil))
+			require.Equal(t, http.StatusCreated, code, raw)
+			return reg.Data.ID
+		}
 
-	t.Run("a rejection that cannot delete the agent leaves it awaiting approval", func(t *testing.T) {
-		code, reg, raw := f.register(t, f.alice, idpAgent("Kept", iss.ID, "kept-client", nil))
-		require.Equal(t, http.StatusCreated, code, raw)
-		id := reg.Data.ID
-		const cb = "test:fail-delete"
-		require.NoError(t, db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
-			if _, ok := tx.Statement.Model.(*models.TokenAuthTemplateMapping); ok {
-				_ = tx.AddError(errors.New("refused"))
-			}
-		}))
-		err := f.a.service.RejectTokenBinding(id, 1)
-		require.NoError(t, db.Callback().Query().Remove(cb))
-		assert.ErrorContains(t, err, "refused")
-		app, err := f.a.service.GetAppByID(id)
-		require.NoError(t, err)
-		assert.Equal(t, models.AgentStatusActive, app.AgentStatus)
-		awaiting, err := models.AgentsAwaitingApproval(db, []models.App{*app})
-		require.NoError(t, err)
-		assert.True(t, awaiting[id])
-		require.NoError(t, f.a.service.RejectTokenBinding(id, 1))
+		t.Run("a project's agent the project does not hold as pending", func(t *testing.T) {
+			f.withPendingAgents()
+			id := pending(t, "member-client")
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumn("managed_by_project", true).Error)
+			unchanged(t, id, projects.ErrManagedByProject)
+		})
+		t.Run("a template of token authentication mappings", func(t *testing.T) {
+			id := pending(t, "template-client")
+			m := &models.TokenAuthTemplateMapping{PermissionTag: "tag", TemplateAppID: id}
+			require.NoError(t, db.Create(m).Error)
+			code := &services.AppIsTemplateError{}
+			before, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			assert.ErrorAs(t, f.a.service.RejectTokenBinding(id, 1), &code)
+			after, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			assert.Equal(t, before.AgentStatus, after.AgentStatus)
+			require.NoError(t, db.Unscoped().Delete(m).Error)
+		})
+		t.Run("the deletion fails", func(t *testing.T) {
+			id := pending(t, "kept-client")
+			refused := errors.New("refused")
+			const cb = "test:fail-delete"
+			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(cb, func(tx *gorm.DB) {
+				if tx.Statement.Table == "apps" {
+					_ = tx.AddError(refused)
+				}
+			}))
+			unchanged(t, id, refused)
+			require.NoError(t, db.Callback().Delete().Remove(cb))
+			require.NoError(t, f.a.service.RejectTokenBinding(id, 1), "rejecting it again works")
+		})
 	})
 
 	t.Run("a client already bound elsewhere", func(t *testing.T) {

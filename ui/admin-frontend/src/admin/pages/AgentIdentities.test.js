@@ -110,6 +110,21 @@ describe("AgentIdentities", () => {
     await waitFor(() => expect(lastParams()).toMatchObject({ agent_status: "awaiting_approval", page: 1 }));
   });
 
+  it("shows no agent as active while its App is switched off", async () => {
+    listAgentApps.mockReturnValue(
+      page([
+        agent(1, { is_active: false }),
+        agent(2, { is_active: false, agent_status: "suspended" }),
+        agent(3, { is_active: false, awaiting_approval: true }),
+      ])
+    );
+    renderList();
+    expect(await screen.findByText("App switched off")).toBeInTheDocument();
+    expect(screen.getByText("suspended")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("active")).not.toBeInTheDocument();
+  });
+
   it("sends the filters and goes back to page 1", async () => {
     listAgentApps.mockReturnValue(page([agent(1, { agent_type: "coding" })]));
     renderList();
