@@ -120,6 +120,9 @@ const AgentIdentityDetail = () => {
   const [warnings, setWarnings] = useState([]);
   const [pending, setPending] = useState(null);
   const [editing, setEditing] = useState(false);
+  // Counts changes of the bindings: the approval banner names the pending
+  // ones, so it is loaded anew after each.
+  const [bindingChanges, setBindingChanges] = useState(0);
   const { notify, snackbarProps } = useFeedbackSnackbar();
   const { managedBy, locked: managedLocked } = useManagedDetail(app);
 
@@ -239,6 +242,7 @@ const AgentIdentityDetail = () => {
         <ManagedByProjectBanner attributes={at} />
         {at.awaiting_approval && (
           <AgentApproval
+            key={bindingChanges}
             app={app}
             canPublish={canPublish}
             canWrite={canWrite}
@@ -301,7 +305,12 @@ const AgentIdentityDetail = () => {
           )}
         </Box>
         <Divider sx={{ mb: 3 }} />
-        <AgentBindings app={app} isEnterprise={isEnterprise} canWrite={canWrite && at.agent_status !== "revoked"} />
+        <AgentBindings
+          app={app}
+          isEnterprise={isEnterprise}
+          canWrite={canWrite && at.agent_status !== "revoked"}
+          onChanged={() => setBindingChanges((n) => n + 1)}
+        />
         {canUsers && (
           <>
             <Divider sx={{ my: 3 }} />

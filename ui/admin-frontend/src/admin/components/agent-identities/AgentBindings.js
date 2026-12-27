@@ -41,8 +41,9 @@ const VALUE_LABELS = {
  * The identities that resolve to an agent App (GET /apps/:id/bindings),
  * with add and remove. The Community Edition binds the App's key only; the
  * token client is managed on the App page (PUT /apps/:id/token-binding).
+ * onChanged is called after a binding was added or removed.
  */
-const AgentBindings = ({ app, isEnterprise, canWrite }) => {
+const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) => {
   const kinds = isEnterprise ? ENTERPRISE_BINDING_KINDS : CE_BINDING_KINDS;
   const credentialId = app.attributes.credential_id ? String(app.attributes.credential_id) : "";
   const blank = { kind: "key", issuer_id: "", tenant_id: "", value: credentialId };
@@ -90,6 +91,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
       });
       setForm(blank);
       load();
+      onChanged();
     } catch (e) {
       setError(errorDetail(e, "Failed to add the binding"));
     }
@@ -102,6 +104,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
     try {
       await deleteBinding(app.id, b.id);
       load();
+      onChanged();
     } catch (e) {
       setError(errorDetail(e, "Failed to remove the binding"));
     }

@@ -188,6 +188,22 @@ describe("AgentIdentityDetail", () => {
       expect(screen.queryByTestId("agent-key-pending")).not.toBeInTheDocument();
     });
 
+    it("no longer names a pending SPIFFE ID once it is removed", async () => {
+      mockEnterprise = true;
+      const id = "spiffe://example.org/gone";
+      svc.getAgentApp.mockResolvedValue(waiting({ metadata: inApprovals }));
+      svc.listBindings.mockResolvedValue([{ id: 8, kind: "spiffe", value: id, approval_status: "pending" }]);
+      svc.deleteBinding.mockImplementation(async () => svc.listBindings.mockResolvedValue([]));
+      renderDetail();
+      await waitFor(() => expect(screen.getByTestId("token-client-pending")).toHaveTextContent(id));
+      fireEvent.click(await screen.findByRole("button", { name: `Remove ${id}` }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(screen.getByTestId("token-client-pending")).toHaveTextContent(/no longer pending/));
+      expect(screen.getByTestId("token-client-pending")).not.toHaveTextContent(id);
+      // Reachable again once the dialog has closed.
+      expect(await screen.findByRole("button", { name: "Approve" })).toBeEnabled();
+    });
+
     it("still awaits approval after an edit", async () => {
       svc.getAgentApp.mockResolvedValue(waiting());
       svc.updateAgent.mockResolvedValue(waiting({ agent_type: "support" }));
