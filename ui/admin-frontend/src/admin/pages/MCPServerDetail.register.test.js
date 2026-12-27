@@ -7,12 +7,13 @@ import apiClient from "../utils/apiClient";
 
 jest.mock("../utils/apiClient");
 
+let mockFullAdmin = true;
 jest.mock("../context/PermissionsContext", () => ({
   usePermissions: () => ({
     can: () => true,
     canAny: () => true,
     canAll: () => true,
-    isFullAdmin: true,
+    isFullAdmin: mockFullAdmin,
     hasAdminAccess: true,
     rbacEnabled: false,
   }),
@@ -63,11 +64,11 @@ const renderDetail = () =>
     ],
   });
 
-const mockGets = (srv = server, mode = "full") => {
+const mockGets = (srv = server, mode = "full", kind = "dashboard") => {
   apiClient.get.mockImplementation((path) => {
     if (path === "/mcp-servers/7") return Promise.resolve({ data: srv });
     if (path === "/tyk-connections/1/policies") return Promise.resolve({ data: [] });
-    if (path === "/tyk-connections/1") return Promise.resolve({ data: { id: 1, name: "Prod", status: "active", effective_mode: mode } });
+    if (path === "/tyk-connections/1") return Promise.resolve({ data: { id: 1, name: "Prod", status: "active", effective_mode: mode, kind } });
     if (path === "/tool-catalogues") return Promise.resolve({ data: catalogues });
     return Promise.reject(new Error("unexpected " + path));
   });
@@ -102,6 +103,65 @@ describe("MCPServerDetail registration controls", () => {
     fireEvent.click(screen.getByTestId("push-definition"));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/mcp-servers/7/push", { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false }));
     expect(await screen.findByText("Pushed to the Dashboard")).toBeInTheDocument();
+  });
+
+  it.each(["oauth21", "mixed"])("offers the audiences that the validation lists, and sends the accepted names: %s", async (auth_mode) => {
+    const limits = "This server also accepts tokens issued for the upstream's audience (a, b, c).";
+    const listed = { definition: {}, warnings: [limits], upstream_audiences: ["a", "b, c"] };
+    mockGets({ ...server, auth_mode });
+    apiClient.post.mockImplementation((path) => (path.endsWith("?dry_run=1") ? Promise.resolve({ data: listed }) : Promise.reject({ response: { data: { errors: [{ detail: "accept exactly these" }] } } })));
+    renderDetail();
+    const editor = await screen.findByTestId("definition-editor");
+    const edited = { ...definition, "x-tyk-api-gateway": { server: { authentication: { securitySchemes: { oauth21: { tokenExchange: { enabled: true, providers: [{ defaultTarget: { audience: "other" } }] } } } } } } };
+    fireEvent.change(editor, { target: { value: JSON.stringify(edited) } });
+    // Only the server says what needs to be accepted.
+    expect(screen.queryByTestId("accept-upstream-audiences")).not.toBeInTheDocument();
+
+    const body = { definition: edited, expected_hash: "hash-1", confirm_dashboard_origin: false };
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    const choice = await screen.findByTestId("accept-upstream-audiences");
+    expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push?dry_run=1", body);
+    expect(choice).not.toBeChecked();
+    expect(within(screen.getByTestId("accept-audiences")).getAllByText(/./, { selector: "code" }).map((e) => e.textContent)).toEqual(["a", "b, c"]);
+    expect(screen.getByText(limits)).toBeInTheDocument();
+    fireEvent.click(choice);
+    fireEvent.click(screen.getByTestId("push-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push", { ...body, accepted_upstream_audiences: ["a", "b, c"] }));
+    // Refused: what was listed no longer counts.
+    expect(await screen.findByTestId("definition-error")).toHaveTextContent("accept exactly these");
+    expect(screen.queryByTestId("accept-upstream-audiences")).not.toBeInTheDocument();
+
+    // Another edit asks again.
+    await waitFor(() => expect(screen.getByTestId("validate-definition")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    fireEvent.click(await screen.findByTestId("accept-upstream-audiences"));
+    fireEvent.change(editor, { target: { value: JSON.stringify(definition) } });
+    expect(screen.queryByTestId("accept-upstream-audiences")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("validate-definition")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("validate-definition"));
+    expect(await screen.findByTestId("accept-upstream-audiences")).not.toBeChecked();
+    fireEvent.click(screen.getByTestId("push-definition"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenLastCalledWith("/mcp-servers/7/push", { ...body, definition }));
+  });
+
+  it("shows the choice switched off to anybody but an administrator", async () => {
+    mockFullAdmin = false;
+    try {
+      mockGets({ ...server, auth_mode: "oauth21" });
+      apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [], upstream_audiences: ["a"] } });
+      renderDetail();
+      fireEvent.click(await screen.findByTestId("validate-definition"));
+      expect(await screen.findByTestId("accept-upstream-audiences")).toBeDisabled();
+      expect(screen.getByTestId("accept-audiences")).toHaveTextContent("tokens issued for a. Accept them.Only an administrator can accept them.");
+    } finally {
+      mockFullAdmin = true;
+    }
+  });
+
+  it("shows what the server says about its upstream audiences", async () => {
+    mockGets({ ...server, upstream_identity: { mode: "token_exchange", providers: [] }, upstream_warnings: ["Tyk refuses the calls."] });
+    renderDetail();
+    expect(await screen.findByTestId("upstream-warning")).toHaveTextContent("Tyk refuses the calls.");
   });
 
   it("shows a refused validation or push at the editor until the next attempt", async () => {

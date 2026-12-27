@@ -54,6 +54,10 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
 	// Spend by agent type (IdentityBudget).
 	{Name: ChatRecordAgentTypeIndex, On: "ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''"},
+	// The calls from an agent type their project doesn't expect, which the
+	// leader looks for every few minutes. A query must use
+	// UnexpectedAgentTypeSQL, not a parameter (see the session index).
+	{Name: ChatRecordUnexpectedAgentTypeIndex, On: "ON llm_chat_records (project_id, time_stamp) WHERE " + UnexpectedAgentTypeSQL},
 	// The audit trail by kind of actor and by subject (TAS-119). The subject
 	// is stored as sent and looked up ignoring case, so its index is on
 	// lower(on_behalf_of), and a query must compare that expression:
@@ -75,11 +79,16 @@ const (
 // The ChatRecord indexes are on the identity columns of llm_chat_records
 // (AnalyticsIdentity).
 const (
-	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
-	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
-	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
-	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
+	ChatRecordAgentIndex               = "idx_llm_chat_records_agent_time"
+	ChatRecordIdentityUserIndex        = "idx_llm_chat_records_identity_user_time"
+	ChatRecordSessionIndex             = "idx_llm_chat_records_session_time"
+	ChatRecordAgentTypeIndex           = "idx_llm_chat_records_agent_type_time"
+	ChatRecordUnexpectedAgentTypeIndex = "idx_llm_chat_records_unexpected_agent_type"
 )
+
+// UnexpectedAgentTypeSQL is the condition for chat records marked
+// AgentTypeMismatchUnexpected, and of ChatRecordUnexpectedAgentTypeIndex.
+const UnexpectedAgentTypeSQL = "agent_type_mismatch = '" + string(AgentTypeMismatchUnexpected) + "'"
 
 // AgentTraceSpanEndUserIndex is on the end_user column of agent_trace_spans.
 const AgentTraceSpanEndUserIndex = "idx_agent_trace_spans_end_user"

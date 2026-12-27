@@ -43,6 +43,10 @@ const (
 // errAccessTokenInvalid is the answer for a token that is not valid.
 var errAccessTokenInvalid = errors.New("invalid or expired access token")
 
+// errAccessTokenKnownBad is errAccessTokenInvalid for a token that is known
+// to be unknown, expired or revoked: a repeat cannot succeed.
+var errAccessTokenKnownBad = fmt.Errorf("%w: %w", errAccessTokenInvalid, coresvc.ErrCredentialKnownBad)
+
 // accessTokenLookup is the edge's side of ValidateAccessToken (C-H1): an
 // access token minted after the edge's last snapshot is looked up on the
 // control plane by its hash, and a valid one is stored with its App and
@@ -94,7 +98,7 @@ func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessToke
 // one call.
 func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge, error) {
 	if l.knownMissing(tokenHash) {
-		return nil, errAccessTokenInvalid
+		return nil, errAccessTokenKnownBad
 	}
 	v, err, _ := l.flight.Do(tokenHash, func() (interface{}, error) {
 		checked := l.checked.Load()
@@ -110,9 +114,11 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		if !resp.Valid {
 			if resp.NotFound {
 				l.rememberMissing(tokenHash)
-			} else {
-				log.Debug().Str("reason", resp.ErrorMessage).Msg("OAuth access token refused by the control plane")
+				return nil, errAccessTokenKnownBad
 			}
+			// Also when token_refused: that is about the token's App or
+			// user, and the control plane may accept the token again.
+			log.Debug().Str("reason", resp.ErrorMessage).Msg("OAuth access token refused by the control plane")
 			return nil, errAccessTokenInvalid
 		}
 		if resp.Token == nil || resp.App == nil || resp.Client == nil ||
@@ -122,7 +128,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 			return nil, errAccessTokenInvalid
 		}
 		if !l.now().Before(resp.Token.ExpiresAt.AsTime()) {
-			return nil, errAccessTokenInvalid
+			return nil, errAccessTokenKnownBad
 		}
 		row, err := l.store(resp)
 		if err != nil {
@@ -132,7 +138,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		// Revoked while the control plane answered: its answer is older.
 		if revokedTokens.has(tokenHash) {
 			revokedTokens.remove(l.db, []string{tokenHash})
-			return nil, errAccessTokenInvalid
+			return nil, errAccessTokenKnownBad
 		}
 		l.undeleted.Delete(tokenHash)
 		checked.add(tokenHash, row.ExpiresAt, l.now())

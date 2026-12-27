@@ -37,7 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
-import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
+import { AcceptUpstreamAudiences, UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -166,7 +166,14 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
   const [text, setText] = useState("");
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreviewState] = useState(null);
+  // Whether the administrator accepts the audiences that the preview lists.
+  const [accepted, setAccepted] = useState(false);
+  const setPreview = (p) => {
+    setPreviewState(p);
+    setAccepted(false);
+  };
+  const audiences = preview?.upstream_audiences || [];
   const [error, setError] = useState(null);
   useEffect(() => {
     setText(server.definition ? JSON.stringify(JSON.parse(server.definition), null, 2) : "");
@@ -192,6 +199,7 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
         definition: doc,
         expected_hash: server.definition_hash,
         confirm_dashboard_origin: confirmOrigin,
+        ...(!dryRun && accepted ? { accepted_upstream_audiences: audiences } : {}),
       });
       if (dryRun) {
         setPreview(res.data);
@@ -225,7 +233,10 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
           gateways) rather than a literal value.
         </Alert>
       )}
-      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => setText(e.target.value)} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
+      <TextField fullWidth multiline minRows={12} value={text} onChange={(e) => {
+          setText(e.target.value);
+          setPreview(null);
+        }} inputProps={{ "data-testid": "definition-editor", style: { fontFamily: "monospace", fontSize: "0.8rem" } }} />
       {server.origin === "dashboard" && (
         <FormControlLabel control={<Checkbox checked={confirmOrigin} onChange={(e) => setConfirmOrigin(e.target.checked)} inputProps={{ "data-testid": "confirm-origin" }} />} label="This proxy was created on the Dashboard; AI Studio may overwrite it" />
       )}
@@ -234,6 +245,7 @@ const DefinitionEditor = ({ server, onPushed, onNotice, platform = "Dashboard" }
           {w}
         </Alert>
       ))}
+      {audiences.length > 0 && <AcceptUpstreamAudiences audiences={audiences} checked={accepted} onChange={setAccepted} />}
       {error && (
         <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError(null)} data-testid="definition-error">
           {error}
@@ -756,7 +768,7 @@ const MCPServerDetail = () => {
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
-                <UpstreamIdentitySummary identity={server.upstream_identity} />
+                <UpstreamIdentitySummary identity={server.upstream_identity} warnings={server.upstream_warnings} />
               </InfoRow>
             )}
             {server.governance && (

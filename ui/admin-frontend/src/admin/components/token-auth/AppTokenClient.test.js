@@ -192,13 +192,23 @@ it("approves an agent registered in the portal without a client", async () => {
   binding = null;
   const { onApproved } = renderPanel({ awaitingPortalApproval: true });
   const banner = await screen.findByTestId("token-client-pending");
-  expect(banner).toHaveTextContent(/registered in the portal with a SPIFFE ID or a generated key/);
+  await waitFor(() => expect(banner).toHaveTextContent(/registered in the portal with a generated key and awaits/));
   expect(within(banner).queryByText("Templates:")).not.toBeInTheDocument();
   expect(within(banner).getByRole("link", { name: "See the agent's identity" })).toHaveAttribute("href", "/admin/agent-identities/7");
   await waitFor(() => expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled());
   fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
   await waitFor(() => expect(onApproved).toHaveBeenCalled());
+});
+
+it("does not name the identity of a portal agent when it cannot be read", async () => {
+  binding = null;
+  const get = apiClient.get.getMockImplementation();
+  apiClient.get.mockImplementation((url) => (url === "/apps/7/bindings" ? Promise.reject(new Error("down")) : get(url)));
+  renderPanel({ awaitingPortalApproval: true });
+  const banner = await screen.findByTestId("token-client-pending");
+  await waitFor(() => expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled());
+  expect(banner).toHaveTextContent(/with a SPIFFE ID or a generated key/);
 });
 
 it("lets only an administrator approve a SPIFFE ID, and anyone who may reject it do so", async () => {

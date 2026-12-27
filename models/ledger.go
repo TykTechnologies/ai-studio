@@ -406,6 +406,12 @@ type LedgerAmounts struct {
 	ApportionedTokens int64 `json:"apportioned_tokens" gorm:"not null;default:0"`
 	CostNanos         int64 `json:"cost_nanos" gorm:"not null;default:0"`
 	CarriedCostNanos  int64 `json:"carried_cost_nanos" gorm:"not null;default:0"`
+	// CacheWrite1hTokens is the part of CacheWriteTokens that is kept for an hour.
+	// NULL is not known when there are cache writes: the row, or one it is the sum
+	// of, was written by a version before schema 98. A session's and a turn's own
+	// column is always NULL, their Usage has it: an older replica that writes a
+	// session again would leave the column as it is.
+	CacheWrite1hTokens *int64 `json:"cache_write_1h_tokens,omitempty" gorm:"column:cache_write_1h_tokens"`
 }
 
 // LedgerTotals are the totals of a turn or a session.
@@ -681,7 +687,7 @@ const (
 	WhatIfNoCalls       WhatIfReason = "no_calls"          // no covered call to calculate with
 	WhatIfModelNotUsed  WhatIfReason = "model_not_used"    // no covered call of the model to replace
 	WhatIfNoMCPTools    WhatIfReason = "no_mcp_tools"      // no MCP tools were defined in the calls
-	WhatIfCacheSplit    WhatIfReason = "cache_split"       // how much was written to the cache for an hour is not known
+	WhatIfCacheSplit    WhatIfReason = "cache_split"       // rollups of an older version do not say how much was written to the cache for an hour
 	WhatIfNoPrice       WhatIfReason = "no_price"          // the model has no list price, or not all that is needed
 	WhatIfNoLifetime    WhatIfReason = "no_cache_lifetime" // no call wrote to a cache whose lifetime can be chosen
 	WhatIfRawExpired    WhatIfReason = "raw_expired"       // raw rows are gone

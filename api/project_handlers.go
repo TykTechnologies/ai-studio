@@ -9,12 +9,15 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 )
@@ -122,11 +125,13 @@ func writeProjectRefusal(c *gin.Context, err error) bool {
 
 // writeProjectError answers any projects service error: a refusal
 // (writeProjectRefusal), the service's sentinel errors
-// (writeProjectErrorIfKnown), and 500 for the rest.
+// (writeProjectErrorIfKnown), and 500 for the rest, which is logged: the
+// answer does not say what it was.
 func writeProjectError(c *gin.Context, err error) {
 	if writeProjectErrorIfKnown(c, err) {
 		return
 	}
+	logger.Errorf("projects: %s (id %q): %v", c.FullPath(), c.Param("id"), err)
 	simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 	c.Abort()
 }
@@ -157,6 +162,9 @@ func writeProjectErrorIfKnown(c *gin.Context, err error) bool {
 		simpleError(c, http.StatusNotFound, "Not Found", "Project invite not found")
 	case errors.Is(err, projects.ErrInviteClosed):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, team_budget.ErrAllocationExceedsPool):
+		logger.Warnf("projects: %s (id %q): %v", c.FullPath(), c.Param("id"), err)
+		simpleError(c, http.StatusBadRequest, "Bad Request", teamBudgetRefusal(c, err))
 	case errors.Is(err, projects.ErrValidation), errors.Is(err, models.ErrInvalidExternalID), errors.Is(err, models.ErrInvalidManagedBy):
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
@@ -171,6 +179,17 @@ func writeProjectErrorIfKnown(c *gin.Context, err error) bool {
 	}
 	c.Abort()
 	return true
+}
+
+// teamBudgetRefusal says why an allocation was refused. The error names the
+// team and its amounts, which are for callers who may read team budgets
+// (GET /groups/:id/budget); anyone else is told whom to ask.
+func teamBudgetRefusal(c *gin.Context, err error) string {
+	if authz.Can(c, authz.Read("groups")) {
+		return err.Error()
+	}
+	return "The team's budget has no room for this allocation. Ask an administrator to raise the team's budget, " +
+		"or a project Lead to lower the allocation, then try again."
 }
 
 func actingUser(c *gin.Context) *models.User {
@@ -514,7 +533,7 @@ func (a *API) setProjectArchived(archived bool) gin.HandlerFunc {
 			op = svc.Archive
 		}
 		var p *models.Project
-		err := a.service.SyncMCPGrantsOnce(c.Request.Context(), func(ctx context.Context) (err error) {
+		err := a.service.SyncMCPGrantsOnce(audit.WithActingUser(c.Request.Context(), currentUserID(c)), func(ctx context.Context) (err error) {
 			p, err = op(ctx, actingUser(c), stored.ID)
 			return err
 		})

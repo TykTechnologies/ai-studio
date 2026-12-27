@@ -11,6 +11,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,8 @@ import (
 // standing in for the Enterprise projects service.
 type myProjectSpy struct {
 	projects.Service
-	mp projects.MyProject
+	mp        projects.MyProject
+	acceptErr error
 }
 
 func (s *myProjectSpy) Enabled() bool { return true }
@@ -38,7 +40,21 @@ func (s *myProjectSpy) MyProject(context.Context, *models.User, uint) (*projects
 
 func (s *myProjectSpy) AcceptInvite(context.Context, *models.User, uint) (*projects.MyProject, error) {
 	mp := s.mp
-	return &mp, nil
+	return &mp, s.acceptErr
+}
+
+// Someone whose team has no budget left learns whom to ask, but not the
+// team's figures.
+func TestAcceptMyProjectInvite_TeamBudget(t *testing.T) {
+	api, db := setupTestAPI(t)
+	user := models.NewUser()
+	user.Email, user.Name, user.Password, user.EmailVerified = "late@example.test", "Late", "hash", true
+	require.NoError(t, user.Create(db))
+	api.service.Projects = &myProjectSpy{acceptErr: fmt.Errorf("%w: requested 60.00, 12.34 of the team budget is unallocated", team_budget.ErrAllocationExceedsPool)}
+	w := apitest.PerformAuthRequest(api.router, "POST", "/common/project-invites/7/accept", nil, user.APIKey)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "Ask an administrator")
+	assert.NotContains(t, w.Body.String(), "12.34")
 }
 
 // The portal membership routes send the project as the admin API does

@@ -19,6 +19,7 @@ const exchangeForm = (upstream = {}) => ({
   kind: "remote",
   consumer_auth: "oauth21",
   upstream_auth_token: "",
+  upstream_auth_header_name: "Authorization",
   upstream: { ...initialUpstream, token_exchange: true, token_endpoint: "https://idp.example.com/token", client_id: "gw", client_secret: "vault://kv/gw", audience: "https://orders", scopes: "a, b", ...upstream },
   tool_overrides: [],
 });
@@ -73,7 +74,14 @@ describe("MCPUpstreamIdentity", () => {
 
   it("names what is missing", () => {
     expect(upstreamIdentityProblem(exchangeForm())).toBeNull();
+    expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x", upstream_auth_header_name: "X-API-Key" })).toMatch(/clear it/);
     expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x" })).toMatch(/clear it/);
+    expect(upstreamIdentityProblem(exchangeForm({ audience: " " }))).toMatch(/audience that the exchanged token carries/);
+    // A fixed credential in Authorization would replace the client's token.
+    const fixed = { ...exchangeForm(), upstream: initialUpstream, upstream_auth_token: "x" };
+    for (const name of ["Authorization", " authorization ", ""]) expect(upstreamIdentityProblem({ ...fixed, upstream_auth_header_name: name })).toMatch(/X-API-Key/);
+    expect(upstreamIdentityProblem({ ...fixed, upstream_auth_header_name: "X-API-Key" })).toBeNull();
+    expect(upstreamIdentityProblem({ ...fixed, consumer_auth: "auth_token" })).toBeNull();
     expect(upstreamIdentityProblem(exchangeForm({ token_endpoint: "" }))).toMatch(/token endpoint/);
     expect(upstreamIdentityProblem(exchangeForm({ client_secret: "" }))).toMatch(/client secret/);
     expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }), tyk517)).toMatch(/static actor token/);
@@ -135,6 +143,14 @@ describe("MCPUpstreamIdentity", () => {
   it("shows nothing without OAuth 2.1 consumer authentication", () => {
     renderWithTheme(<Harness initial={{ ...exchangeForm(), consumer_auth: "auth_token" }} connection={tyk517} />);
     expect(screen.queryByTestId("token-exchange")).not.toBeInTheDocument();
+  });
+
+  it("shows what the server says about the audiences", () => {
+    const identity = { mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "https://orders" }] };
+    const { rerender } = renderWithTheme(<UpstreamIdentitySummary identity={identity} warnings={["Tyk refuses the calls.", "This server also accepts tokens."]} />);
+    expect(screen.getAllByTestId("upstream-warning").map((e) => e.textContent)).toEqual(["Tyk refuses the calls.", "This server also accepts tokens."]);
+    rerender(<UpstreamIdentitySummary identity={identity} />);
+    expect(screen.queryByTestId("upstream-warning")).not.toBeInTheDocument();
   });
 
   it("summarises a server's upstream identity without credentials", () => {

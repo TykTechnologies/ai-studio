@@ -519,8 +519,16 @@ func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice
 	}
 
 	var out []models.LedgerUsage
+	var written, hour int64 // up to and with this kind
 	for i, a := range l.amounts {
 		if a != (models.LedgerAmounts{}) {
+			if a.CacheWriteTokens > 0 {
+				// Which blocks were written for an hour is not known, so each kind has
+				// its share. They add up to the call's.
+				written += a.CacheWriteTokens
+				upTo := int64(math.Round(float64(written) * hourShare(c.LedgerCall)))
+				a.CacheWrite1hTokens, hour = new(upTo-hour), upTo
+			}
 			k := l.kinds[i]
 			out = append(out, models.LedgerUsage{CategoryID: k.category, Tool: k.tool,
 				LLMID: r.LLMID, Model: models.BoundTraceIdentity(r.Name), Currency: currencyOf(r), LedgerAmounts: a})
@@ -556,12 +564,17 @@ var usualRates = rates{input: 1, read: 0.1, write: 1.25, output: 5}
 
 func ratesOf(vendor string, p models.ModelPrice, c *models.LedgerCall) rates {
 	write, read := models.CachePricesFor(vendor, p.CPIT, p.CacheWritePT, p.CacheReadPT)
-	if c.CacheWriteTokens > 0 {
-		// Which blocks were written for an hour is not known.
-		hour := min(float64(c.CacheWrite1hTokens)/float64(c.CacheWriteTokens), 1)
-		write += hour * (models.CacheWrite1hPriceFor(write, p.CacheWrite1hPT) - write)
-	}
+	// Which blocks were written for an hour is not known.
+	write += hourShare(c) * (models.CacheWrite1hPriceFor(write, p.CacheWrite1hPT) - write)
 	return rates{input: max(p.CPIT, 0), read: max(read, 0), write: max(write, 0), output: max(p.CPT, 0)}
+}
+
+// hourShare is the share of a call's cache writes that is kept for an hour.
+func hourShare(c *models.LedgerCall) float64 {
+	if c.CacheWriteTokens <= 0 {
+		return 0
+	}
+	return min(max(float64(c.CacheWrite1hTokens)/float64(c.CacheWriteTokens), 0), 1)
 }
 
 // nanosPerCost is LLMChatRecord.Cost's unit, a 10000th of the currency's.
@@ -659,10 +672,12 @@ func (b *breakdown) totals() models.LedgerTotals {
 	} else {
 		t.CostNanos, t.CarriedCostNanos = 0, 0
 	}
+	t.CacheWrite1hTokens = nil // only Usage has it (models.LedgerAmounts)
 	return t
 }
 
 func addAmounts(to *models.LedgerAmounts, a models.LedgerAmounts) {
+	to.CacheWrite1hTokens = addHourWrites(*to, a)
 	to.Blocks += a.Blocks
 	to.Bytes += a.Bytes
 	to.UncachedTokens += a.UncachedTokens
@@ -673,6 +688,20 @@ func addAmounts(to *models.LedgerAmounts, a models.LedgerAmounts) {
 	to.ApportionedTokens += a.ApportionedTokens
 	to.CostNanos += a.CostNanos
 	to.CarriedCostNanos += a.CarriedCostNanos
+}
+
+// addHourWrites is the sum of what two amounts wrote for an hour: nil when it is
+// not known of one that wrote anything.
+func addHourWrites(a, b models.LedgerAmounts) *int64 {
+	switch {
+	case b.CacheWriteTokens == 0:
+		return a.CacheWrite1hTokens
+	case a.CacheWriteTokens == 0:
+		return b.CacheWrite1hTokens
+	case a.CacheWrite1hTokens == nil || b.CacheWrite1hTokens == nil:
+		return nil
+	}
+	return new(*a.CacheWrite1hTokens + *b.CacheWrite1hTokens)
 }
 
 // dayKey is the primary key of a daily rollup.

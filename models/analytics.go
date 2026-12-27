@@ -93,7 +93,7 @@ type LLMChatRecord struct {
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
 	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
-	// written with the 1 hour cache TTL (ICacheTTLResponse), priced at
+	// written with the 1 hour cache TTL (12 hours for OpenAI; ICacheTTLResponse), priced at
 	// ModelPrice.CacheWrite1hPT; the rest are 5 minute writes. 0 when the
 	// vendor reported no split, and NULL on older rows.
 	CacheWrite1hPromptTokens int `gorm:"column:cache_write_1h_prompt_tokens"`
@@ -401,6 +401,9 @@ type ProxyLogAttributes struct {
 	// AgentVersionFlag marks a call from an agent version the catalog does
 	// not accept, from the attempt's chat record: below_min or blocked.
 	AgentVersionFlag AgentVersionFlag `json:"agent_version_flag,omitempty"`
+	// AgentTypeMismatch marks a call whose agent type its project does not
+	// expect, from the same record: unexpected, or unknown without a type.
+	AgentTypeMismatch AgentTypeMismatch `json:"agent_type_mismatch,omitempty"`
 	// Identity is the request's identity in the contract's section 9 field
 	// names; absent for a row written without an identity context.
 	Identity *IdentityExport `json:"identity,omitempty"`

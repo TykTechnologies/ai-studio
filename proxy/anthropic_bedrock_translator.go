@@ -188,6 +188,9 @@ func anthropicErrorTypeFor(status int) string {
 func (p *Proxy) handleBedrockAnthropicMessages(w http.ResponseWriter, r *http.Request, a llmAttempt, req *AnthropicMessagesRequest, input *bedrockruntime.ConverseInput, reqBody []byte) {
 	relay := &loopbackRelay{}
 	output, err := p.newBedrockLoopbackClient(r, a).Converse(bedrockLoopbackContext(r.Context(), r, relay), input)
+	if err == nil && output.StopReason == "" { // the conversion makes it "end_turn"
+		err = noFinishReason(r.Context(), models.BEDROCK)
+	}
 	if err != nil {
 		f := classifyBedrockError(err, nil).withLoopback(relay)
 		respondAnthropicAttemptFailure(w, f, "Bedrock Converse failed")
@@ -230,8 +233,12 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	// the provider's.
 	defer observeCallerMetrics(r.Context(), string(a.conf.Vendor), a.model, timing)
 
-	relay := &loopbackRelay{}
-	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), &bedrockruntime.ConverseStreamInput{
+	overall := p.newOuterStream(r.Context())
+	defer overall.cancel()
+	attempt := overall.attempt(0) // this route has no failover
+	defer attempt.cancel()
+	relay := &loopbackRelay{attempt: attempt}
+	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(attempt, r, relay), &bedrockruntime.ConverseStreamInput{
 		ModelId:         input.ModelId,
 		Messages:        input.Messages,
 		System:          input.System,
@@ -242,7 +249,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		// Before the SSE headers: a refusal (a filter block, a budget, a
 		// plugin) is a real status with an error envelope, not a 200 whose
 		// only event says the request was refused.
-		f := classifyBedrockError(err, nil).withLoopback(relay)
+		f := classifyBedrockError(err, attempt).withLoopback(relay)
 		respondAnthropicAttemptFailure(w, f, "Bedrock ConverseStream failed")
 		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
 		return
@@ -283,13 +290,31 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		writeAnthropicSSEError(w, flusher, "invalid_request_error", "Response blocked by filter: "+msg)
 		return
 	}
-	if streamErr == nil && relay.streamBroke() {
+	// The SDK reports no error for a stream that broke off, nor for one that
+	// closed cleanly before messageStop.
+	if streamErr == nil && (relay.streamBroke() || st.stopReason == "") {
 		streamErr = io.ErrUnexpectedEOF
 	}
 	if streamErr != nil {
-		// The stream broke: end it with an error event, never with the
-		// message_stop that would read as a complete answer.
 		log.Error().Ctx(r.Context()).Err(streamErr).Msg("Bedrock Anthropic stream error")
+		f := classifyBedrockError(streamErr, attempt).withLoopback(relay)
+		p.captureOuterFailure(r, requestFilterFormatAnthropic, a, 1, f.statusOr(http.StatusBadGateway), reqBody)
+		if !st.sentStart {
+			// Nothing was sent: the status can still say it. The error's own
+			// text may be the vendor's, which no filter has read.
+			const failed = "the Bedrock stream failed before it completed"
+			if f.inner == nil {
+				f.inner = &APIError{Message: failed}
+			}
+			respondAnthropicAttemptFailure(w, f, failed)
+			return
+		}
+		// End it with an error event, never with the message_stop that would
+		// read as a complete answer.
+		if relay.tooLarge() {
+			writeAnthropicSSEError(w, flusher, "invalid_request_error", responseTooLarge().Message)
+			return
+		}
 		writeAnthropicSSEError(w, flusher, "api_error", "the Bedrock stream failed before it completed")
 		return
 	}
@@ -804,7 +829,10 @@ func (s *anthropicStreamState) handleEvent(event types.ConverseStreamOutput) {
 		s.emitBlockStop(idx)
 
 	case *types.ConverseStreamOutputMemberMessageStop:
-		s.stopReason = bedrockVendor.ConvertConverseStopReasonAnthropic(v.Value.StopReason)
+		// An empty one stays empty: the stream then counts as cut off.
+		if v.Value.StopReason != "" {
+			s.stopReason = bedrockVendor.ConvertConverseStopReasonAnthropic(v.Value.StopReason)
+		}
 
 	case *types.ConverseStreamOutputMemberMetadata:
 		if v.Value.Usage != nil {

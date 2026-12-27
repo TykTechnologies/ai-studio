@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
@@ -20,13 +22,72 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// agentProxyBaseURL is the embedded gateway agent plugins' LLM calls go
-// through, so every call is authenticated, filtered, budgeted and recorded
-// like any App's. A variable so tests can point it at a fake gateway.
-var agentProxyBaseURL = "http://localhost:9090"
+// agentGatewayClient calls the gateway agent plugins' LLM calls go through
+// (config.AppConf.AgentGatewayURL), so every call is authenticated, filtered,
+// budgeted and recorded like any App's. It follows no redirect: net/http keeps
+// the Authorization header, the App's credential, for another port of the same
+// host and for its subdomains.
+var agentGatewayClient = &http.Client{
+	Timeout:       2 * time.Minute,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
-// maxDecisionCallBytes bounds a CallDecision response read from the gateway.
-const maxDecisionCallBytes = 8 << 20
+// callAgentGateway posts an agent call as app and returns the answer's status
+// and body, the credential taken out of the body should the gateway repeat it.
+// A body of more than maxBytes is an error.
+func callAgentGateway(ctx context.Context, app *models.App, path string, body []byte, maxBytes int64) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.Get("").AgentGatewayURL()+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, fmt.Errorf("proxy call failed: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+app.Credential.Secret)
+	resp, err := agentGatewayClient.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("proxy call failed: %w", err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return resp.StatusCode, nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if int64(len(out)) > maxBytes {
+		return resp.StatusCode, nil, fmt.Errorf("failed to read response: it is larger than %d bytes", maxBytes)
+	}
+	if secret := []byte(app.Credential.Secret); len(secret) > 0 && bytes.Contains(out, secret) {
+		out = bytes.ReplaceAll(out, secret, []byte("[credential]"))
+	}
+	return resp.StatusCode, out, nil
+}
+
+// answerExcerpt is the part of a gateway's error that goes into the log and to
+// the plugin, which cannot receive a message of any size.
+func answerExcerpt(body []byte) string {
+	if len(body) <= maxAnswerExcerptBytes {
+		return string(body)
+	}
+	return strings.ToValidUTF8(string(body[:maxAnswerExcerptBytes]), "") + " [shortened]"
+}
+
+// agentGatewayHint is what to check when the gateway refused the agent App's
+// credential.
+func agentGatewayHint(statusCode int) string {
+	if statusCode != http.StatusUnauthorized || config.Get("").AgentGateway == "" {
+		return ""
+	}
+	return " (check that the gateway at AGENT_GATEWAY_URL can see the agent's App and has the LLM: both must be available in its namespace)"
+}
+
+// maxDecisionCallBytes and maxLLMCallBytes bound the answers read from the
+// gateway.
+const (
+	maxDecisionCallBytes = 8 << 20
+	maxLLMCallBytes      = 64 << 20
+)
+
+// maxAnswerExcerptBytes bounds an answerExcerpt.
+const maxAnswerExcerptBytes = 4 << 10
 
 // agentLLMForPlugin loads the agent configuration of plugin (its App, with
 // LLMs and credential) and the LLM it may call. It is the access check every
@@ -91,30 +152,16 @@ func (s *AIStudioManagementServer) CallDecision(ctx context.Context, req *pb.Cal
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 
-	proxyURL := fmt.Sprintf("%s/ai/%s/v1/decisions", agentProxyBaseURL, slug.Make(llm.Name))
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, proxyURL, bytes.NewReader(body))
+	statusCode, out, err := callAgentGateway(ctx, agentConfig.App, "/ai/"+slug.Make(llm.Name)+"/v1/decisions", body, maxDecisionCallBytes)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to create proxy request")
+		log.Error().Err(err).Msg("Failed to call decision proxy")
+		return &pb.CallDecisionResponse{Success: false, ErrorMessage: err.Error(), StatusCode: int32(statusCode)}, nil
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+agentConfig.App.Credential.Secret)
-
-	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(httpReq)
-	if err != nil {
-		log.Error().Err(err).Str("proxy_url", proxyURL).Msg("Failed to call decision proxy")
-		return &pb.CallDecisionResponse{Success: false, ErrorMessage: fmt.Sprintf("proxy call failed: %v", err)}, nil
-	}
-	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, maxDecisionCallBytes))
-	if err != nil {
-		return &pb.CallDecisionResponse{Success: false, ErrorMessage: fmt.Sprintf("failed to read response: %v", err), StatusCode: int32(resp.StatusCode)}, nil
-	}
-	if resp.StatusCode != http.StatusOK {
+	if statusCode != http.StatusOK {
 		return &pb.CallDecisionResponse{
 			Success:      false,
-			ErrorMessage: decisionCallError(resp.StatusCode, out),
-			StatusCode:   int32(resp.StatusCode),
+			ErrorMessage: decisionCallError(statusCode, out) + agentGatewayHint(statusCode),
+			StatusCode:   int32(statusCode),
 		}, nil
 	}
 
@@ -123,7 +170,7 @@ func (s *AIStudioManagementServer) CallDecision(ctx context.Context, req *pb.Cal
 		Uint("app_id", agentConfig.App.ID).
 		Uint("plugin_id", plugin.ID).
 		Msg("Agent decision call completed")
-	return &pb.CallDecisionResponse{Success: true, ResponseJson: string(out), StatusCode: int32(resp.StatusCode)}, nil
+	return &pb.CallDecisionResponse{Success: true, ResponseJson: string(out), StatusCode: int32(statusCode)}, nil
 }
 
 // decisionCallBody validates the plugin's request JSON as an OpenAI Decisions
@@ -156,7 +203,7 @@ func decisionCallError(statusCode int, body []byte) string {
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &envelope) == nil && envelope.Error.Message != "" {
-		return fmt.Sprintf("decision call failed (status %d): %s", statusCode, envelope.Error.Message)
+		return fmt.Sprintf("decision call failed (status %d): %s", statusCode, answerExcerpt([]byte(envelope.Error.Message)))
 	}
-	return fmt.Sprintf("decision call failed (status %d): %s", statusCode, string(bytes.TrimSpace(body)))
+	return fmt.Sprintf("decision call failed (status %d): %s", statusCode, answerExcerpt(bytes.TrimSpace(body)))
 }

@@ -94,7 +94,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	internalClient := p.newInternalRoutingClient(r.Header.Get("Authorization"), withClientLoopbackHeaders(r, p.loopbackHeaders(r.Context(), a)))
 	if a.conf.Vendor == models.GOOGLEAI || a.conf.Vendor == models.VERTEX {
 		// Gemini 3 tool calls need their thought signatures on the next turn.
-		internalClient.Transport.(*InternalRoutingTransport).thoughtSignatures = true
+		transport := internalClient.Transport.(*InternalRoutingTransport)
+		transport.thoughtSignatures, transport.safetyStops = true, geminiSafetyStops(a.conf.Vendor)
 	}
 
 	// Create a modified LLM config with internal endpoint
@@ -366,7 +367,7 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 			last = fail
 		} else {
 			var err error
-			attemptRelay := &loopbackRelay{}
+			attemptRelay := &loopbackRelay{buffered: true}
 			resp, err = p.runDriverAttempt(actx, r, a, req, nil, attemptRelay)
 			if msg := attemptRelay.streamBlocked(); msg != "" {
 				// The inner hop's response filters blocked the answer: it is
@@ -376,6 +377,7 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 				respondStreamBlocked(w, msg)
 				return
 			}
+			resp, err = wholeAnswer(actx, attemptRelay, a.conf.Vendor, req.CompletionCount(), resp, err)
 			if err == nil {
 				cancel()
 				served, relay = a, attemptRelay
@@ -569,8 +571,8 @@ func (p *Proxy) handleChatCompletionStream(
 	// client that leaves cancels the inner /llm/ hop (which releases its
 	// rate-limit slots and stops the vendor generating), and no further rung
 	// is started for it.
-	overall, cancelAll := context.WithTimeout(r.Context(), p.config.llmTimeout())
-	defer cancelAll()
+	overall := p.newOuterStream(r.Context())
+	defer overall.cancel()
 
 	// relay holds the cache headers of the attempt in flight; they go out
 	// with the first frame, when the header map is committed.
@@ -586,7 +588,7 @@ func (p *Proxy) handleChatCompletionStream(
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", jsonBytes); err != nil {
 			// The client is gone: end the attempt (and the waterfall) now,
 			// even if the server has not yet cancelled the request.
-			cancelAll()
+			overall.cancel()
 			return fmt.Errorf("failed to write chunk to client: %w", err)
 		}
 		flusher.Flush()
@@ -621,27 +623,37 @@ func (p *Proxy) handleChatCompletionStream(
 		attemptGen, servedModel = gen, a.model
 		setServedHeaders(w, a) // header map is still open: nothing written yet
 
+		attempt := overall.attempt(plan.streamTimeout())
+
 		// Create streaming callback that formats chunks as OpenAI SSE events
 		streamingFunc := func(ctx context.Context, chunk []byte) error {
 			if ctx.Err() != nil || attemptGen != gen {
 				return ctx.Err()
 			}
+			if !attempt.beginOutput() {
+				return attempt.Err()
+			}
 			return send(newChunk(ChatCompletionDelta{Content: string(chunk)}))
 		}
 
 		if a.conf.Vendor == models.BEDROCK {
-			// A Bedrock rung pumps its own stream: once it opens, the response
-			// is committed to it and it writes everything through [DONE].
-			opened, whole, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
-			if opened {
+			// A Bedrock rung pumps its own stream: once it has written
+			// something, the response is committed to it and it writes
+			// everything through [DONE].
+			committed, whole, answer, fail := p.bedrockStreamAttempt(attempt, w, flusher, r, a, req, completionID, created)
+			attempt.cancel()
+			if committed {
 				recordBridgedLedgerCall(r, contextledger.FormatOpenAI, whole, reqBody, tee.written())
+				if fail.err != nil {
+					p.captureOuterFailure(r, requestFilterFormatOpenAI, a, tried, fail.statusOr(http.StatusBadGateway), reqBody)
+				}
 				if answer != nil {
 					p.captureOuterCall(r, a, tried, http.StatusOK, reqBody, answer)
 				}
 				return
 			}
 			last = fail
-			if i == plan.last() || overall.Err() != nil {
+			if i == plan.last() || overall.over() {
 				break
 			}
 			ok, reason := shouldFailover(last, plan.triggers)
@@ -652,26 +664,26 @@ func (p *Proxy) handleChatCompletionStream(
 			continue
 		}
 
-		actx, cancel := context.WithTimeout(overall, plan.attemptTimeout)
 		var err error
-		relay = &loopbackRelay{}
-		resp, err = p.runDriverAttempt(actx, r, a, req, streamingFunc, relay)
+		relay = &loopbackRelay{attempt: attempt}
+		resp, err = p.runDriverAttempt(attempt, r, a, req, streamingFunc, relay)
 		if msg := relay.streamBlocked(); msg != "" {
 			// The inner hop's response filters blocked the stream (text, the
 			// final pass, or a tool call): the client is told so, and the
 			// tool calls the driver assembled are never emitted.
-			cancel()
+			attempt.cancel()
 			p.failStreamBlocked(w, flusher, framesSent, msg)
 			return
 		}
+		resp, err = wholeAnswer(attempt, relay, a.conf.Vendor, req.CompletionCount(), resp, err)
 		if err == nil {
-			cancel()
+			attempt.cancel()
 			served = a
 			break
 		}
-		last = classifyDriverError(err, actx).withLoopback(relay) // before cancel: the deadline is what we ask about
-		cancel()
-		if framesSent > 0 || i == plan.last() || overall.Err() != nil {
+		last = classifyDriverError(err, attempt).withLoopback(relay) // before cancel: the deadline is what we ask about
+		attempt.cancel()
+		if framesSent > 0 || i == plan.last() || overall.over() {
 			break
 		}
 		ok, reason := shouldFailover(last, plan.triggers)
@@ -692,24 +704,20 @@ func (p *Proxy) handleChatCompletionStream(
 	groups := groupContentChoices(resp.Choices, req.CompletionCount())
 	usage := extractTokenUsageFromContentResponse(resp, conf.Vendor, req.CompletionCount())
 
-	finishReason := "stop"
-	toolCalls := 0
-	if len(groups) > 0 {
-		merged := newChatCompletionChoice(0, groups[0])
-		finishReason = merged.FinishReason
-		toolCalls = len(merged.Message.ToolCalls)
+	merged := newChatCompletionChoice(0, groups[0]) // wholeAnswer: there is one
+	finishReason := merged.FinishReason
+	toolCalls := len(merged.Message.ToolCalls)
 
-		// A tool-only turn never reaches the streaming callback, so this may be
-		// the first frame of the stream - which is why delta.role is decided by
-		// framesSent rather than assumed to have gone out with the text.
-		for i, call := range merged.Message.ToolCalls {
-			delta := ChatCompletionDelta{ToolCalls: []ChatCompletionToolCallDelta{
-				toolCallDelta(i, call),
-			}}
-			if err := send(newChunk(delta)); err != nil {
-				log.Error().Ctx(r.Context()).Err(err).Msg("failed to send tool call chunk")
-				break
-			}
+	// A tool-only turn never reaches the streaming callback, so this may be
+	// the first frame of the stream - which is why delta.role is decided by
+	// framesSent rather than assumed to have gone out with the text.
+	for i, call := range merged.Message.ToolCalls {
+		delta := ChatCompletionDelta{ToolCalls: []ChatCompletionToolCallDelta{
+			toolCallDelta(i, call),
+		}}
+		if err := send(newChunk(delta)); err != nil {
+			log.Error().Ctx(r.Context()).Err(err).Msg("failed to send tool call chunk")
+			break
 		}
 	}
 

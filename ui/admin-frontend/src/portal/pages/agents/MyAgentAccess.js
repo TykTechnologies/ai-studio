@@ -74,7 +74,7 @@ export const SuspendAtProviderNotice = ({ agent }) => {
   );
 };
 
-/** The MCP servers a suspended or revoked agent, or one with its key or its App off, may still reach. */
+/** The MCP servers that an agent may still reach though it is suspended or revoked, awaits approval, or has its key or its App off. */
 export const NotStopped = ({ agent, action }) => {
   const servers = agent.access?.mcp_servers || [];
   if (!servers.some((s) => governedOutsideStudio(s.governance))) return null;
@@ -87,14 +87,15 @@ export const NotStopped = ({ agent, action }) => {
 
 // The gateways named here are AI Studio's own: a Tyk Gateway decides for
 // itself about an MCP server that AI Studio does not govern (NotStopped).
-const introText = (status, hasBudget) => {
-  switch (status) {
+const introText = (agent, hasBudget) => {
+  if (agent.awaiting_approval) return "This is what it can reach once it is approved.";
+  switch (agent.agent_status) {
     case "active":
       return `A call can still be refused, for example ${hasBudget ? "over the agent's budget or " : ""}for how it signed in.`;
     case "revoked":
       return "The agent is revoked for good, so AI Studio's gateways refuse its calls. This is what it was given.";
     default:
-      return `The agent is ${status}, so AI Studio's gateways refuse its calls. This is what it can reach when it is active.`;
+      return `The agent is ${agent.agent_status}, so AI Studio's gateways refuse its calls. This is what it can reach when it is active.`;
   }
 };
 
@@ -112,9 +113,9 @@ const MyAgentAccess = ({ agent, hasBudget }) => {
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid="my-agent-access-intro">
-            {introText(status, hasBudget)}
+            {introText(agent, hasBudget)}
           </Typography>
-          {status !== "active" && <NotStopped agent={agent} action={status === "revoked" ? "revoke" : "suspend"} />}
+          {status !== "active" && !agent.awaiting_approval && <NotStopped agent={agent} action={status === "revoked" ? "revoke" : "suspend"} />}
           <Section
             title="Models"
             testId="my-agent-models"

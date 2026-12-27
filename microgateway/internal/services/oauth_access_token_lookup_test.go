@@ -118,6 +118,7 @@ func TestAccessTokenLookup_HeldExpiredTokenIsNotAskedAbout(t *testing.T) {
 	}
 	_, err = a.GetValidAccessTokenByToken(token)
 	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
 	assert.EqualValues(t, 1, hub.calls.Load(), "only the first, valid lookup")
 }
@@ -132,8 +133,26 @@ func TestAccessTokenLookup_OnlyMintedTokensAreAskedAbout(t *testing.T) {
 	for _, bearer := range []string{"app-secret", "mcprt_" + fmt.Sprintf("%064x", 1), "MCPAT_x"} {
 		_, err := a.GetValidAccessTokenByToken(bearer)
 		require.Error(t, err)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad, "not an access token")
 	}
 	assert.Zero(t, hub.calls.Load())
+}
+
+// A local lookup that fails is no verdict on the token, nor is a token that
+// is missing where the control plane cannot be asked: the next snapshot may
+// bring it.
+func TestAccessTokenLookup_FailedLookupIsNoVerdict(t *testing.T) {
+	a := newLookupAdapter(t, &fakeTokenHub{})
+	a.accessTokens = nil
+	_, err := a.GetValidAccessTokenByToken(mintedToken(7))
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+
+	a = newLookupAdapter(t, &fakeTokenHub{})
+	require.NoError(t, a.db.Migrator().DropTable(&database.AccessTokenEdge{}))
+	_, err = a.GetValidAccessTokenByToken("token-of-an-older-release")
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 }
 
 // A not_found answer is kept for the TTL; a refusal, an error and
@@ -145,6 +164,9 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 		},
 		"refused": func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{ErrorMessage: "app is inactive"}, nil
+		},
+		"token refused": func(string) (*pb.AccessTokenValidationResponse, error) {
+			return &pb.AccessTokenValidationResponse{ErrorMessage: "app is inactive", TokenRefused: true}, nil
 		},
 		"error": func(string) (*pb.AccessTokenValidationResponse, error) {
 			return nil, status.Error(codes.Unavailable, "hub down")
@@ -171,6 +193,9 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 			return resp, nil
 		},
 	}
+	// Verdicts on the token itself. An older control plane, and a refusal
+	// that is about the token's App or user or the namespace, are not.
+	knownBad := map[string]bool{"not found": true, "expired": true}
 	for name, answer := range cases {
 		t.Run(name, func(t *testing.T) {
 			hub := &fakeTokenHub{answer: answer}
@@ -184,6 +209,7 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 				require.Error(t, err)
 				// Only a hub that could not be asked is worth a retry.
 				assert.Equal(t, name == "error", errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "%v", err)
+				assert.Equal(t, knownBad[name], errors.Is(err, coresvc.ErrCredentialKnownBad), "%v", err)
 			}
 			var count int64
 			require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Count(&count).Error)
@@ -295,7 +321,7 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 	handle(eventbridge.Event{ID: "ok", Payload: payload})
 
 	_, err = a.GetValidAccessTokenByToken(revokedToken)
-	require.Error(t, err)
+	require.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	_, err = a.GetValidAccessTokenByToken(keptToken)
 	require.NoError(t, err)
 	require.NoError(t, a.db.Unscoped().Model(&database.AccessTokenEdge{}).Count(&count).Error)

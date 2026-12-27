@@ -36,18 +36,19 @@ func ModelVendor(model string) string {
 	return ""
 }
 
+const defaultModel Field = "models.default"
+
 // DefaultModel says whether to write the policy's default model for agent,
 // whose wire format is for the models of vendor. It is left out if it is the
 // other vendor's. If the name does not tell, there is a warning.
 func (o *Output) DefaultModel(model, agent, vendor string) bool {
-	const field Field = "models.default"
 	switch ModelVendor(model) {
 	case vendor:
 		return true
 	case "":
-		o.Warn(WarnRequires, field, fmt.Sprintf("%s can only use %q if the gateway offers a model of this name in the %s format. AI Studio cannot tell that from the name.", agent, model, vendor))
+		o.Warn(WarnRequires, defaultModel, fmt.Sprintf("%s can only use %q if the gateway offers a model of this name in the %s format. AI Studio cannot tell that from the name.", agent, model, vendor))
 		return true
 	}
-	o.Partial(field, fmt.Sprintf("It is left out, because %q is not a model for %s, which starts with its own default instead. To set one for each agent, use a separate policy for each.", model, agent))
+	o.Partial(defaultModel, fmt.Sprintf("It is left out, because %q is not a model for %s, which starts with its own default instead. To set one for each agent, use a separate policy for each.", model, agent))
 	return false
 }

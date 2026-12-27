@@ -70,6 +70,10 @@ func TestAuthenticateWorkload_FetchesTheAgentApp(t *testing.T) {
 	_, err := f.auth("svid:" + fetchedBot)
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.hub.count())
+
+	assert.True(t, f.a.agentApp(60))
+	installAgentApps(nil, time.Time{}, time.Time{})
+	assert.False(t, f.a.agentApp(60), "the agent list decides, also about an App that was fetched")
 }
 
 // Only a verified SVID whose SPIFFE ID the control plane lists as live for a

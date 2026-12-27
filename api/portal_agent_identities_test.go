@@ -396,9 +396,11 @@ func TestRegisterMyAgent_MemberWithoutTokenClient(t *testing.T) {
 
 		t.Run(name+": approve", func(t *testing.T) {
 			f, spy, appID := setup(t)
-			_, err := f.a.service.ApproveTokenBinding(appID, f.administrator(t))
+			admin := f.administrator(t)
+			_, err := f.a.service.ApproveTokenBinding(appID, admin)
 			require.NoError(t, err)
 			assert.Equal(t, []uint{appID}, spy.approved)
+			assert.Equal(t, []uint{admin}, spy.approvedFor, "the audit names who approved")
 			assert.Equal(t, tc.status[1], f.bindingStatus(t, id))
 			assert.Empty(t, f.tokenApprovals(t))
 			settled(t, f, appID)
@@ -407,6 +409,7 @@ func TestRegisterMyAgent_MemberWithoutTokenClient(t *testing.T) {
 			f, spy, appID := setup(t)
 			require.NoError(t, f.a.service.RejectTokenBinding(appID, 1))
 			assert.Equal(t, []uint{appID}, spy.rejected)
+			assert.Equal(t, []uint{1}, spy.rejectedFor, "the audit names who rejected")
 			assert.Equal(t, tc.status[2], f.bindingStatus(t, id), "the SPIFFE ID stays reserved")
 			settled(t, f, appID)
 		})

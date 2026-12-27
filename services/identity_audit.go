@@ -46,10 +46,10 @@ func setAuditDiff(rec *models.AuditRecord, diff map[string]any) {
 }
 
 // auditAgentStatus records that an agent's status changed from previous to
-// status; nothing when it did not. userID is who changed it. A change that
-// came through a project membership (viaMembership) reaches here without
-// its user: the record then has no actor and says how the change came, and
-// carries the request's audit id when ctx has it, which leads to the user.
+// status; nothing when it did not. userID is who changed it, or 0 for a change
+// no user asked for: the record then has no actor. The record of a change that
+// came through a project membership (viaMembership) says so, and every record
+// carries the request's audit id when ctx has it.
 func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, status string, userID uint, viaMembership bool) {
 	a := s.Audit()
 	if a == nil || previous == status {

@@ -96,9 +96,10 @@ func TestAgentStatusAudit(t *testing.T) {
 	assert.Empty(t, trail.take(), "a refused change is not a change")
 }
 
-// An agent member's status follows its membership, where the user is not
-// known: no actor (never "system"), how the change came, and the request's
-// audit id. An agent switched off while it waits for approval was never on.
+// An agent member's status follows its membership: without a user in ctx there
+// is no actor (never "system"), and with one the record names them. It says how
+// the change came, and has the request's audit id. An agent switched off while
+// it waits for approval was never on.
 func TestAgentStatusAudit_ThroughMembership(t *testing.T) {
 	svc, trail := identityAuditService(t)
 	owner := newTokenUser(t, svc, "owner@example.com")
@@ -130,6 +131,25 @@ func TestAgentStatusAudit_ThroughMembership(t *testing.T) {
 		d := diffOf(t, rec)
 		assert.Equal(t, "project membership", d["changed_through"]["new"])
 		assert.EqualValues(t, p.ID, d["project_id"]["new"])
+	}
+
+	lead := newTokenUser(t, svc, "lead@example.com")
+	byLead := audit.WithActingUser(ctx, lead.ID)
+	named := member("named bot")
+	trail.take()
+	require.NoError(t, svc.SetMemberAppActive(byLead, named, false, models.CredentialSuspendedMembership))
+	require.NoError(t, svc.SetMemberAppActive(byLead, named, true, ""))
+	require.NoError(t, svc.RevokeMemberAgent(byLead, named))
+	recs = trail.take()
+	require.Len(t, recs, 3)
+	for i, action := range []string{"Agent suspended", "Agent reactivated", "Agent revoked"} {
+		rec := recs[i]
+		assert.Equal(t, action, rec.Action)
+		assert.Equal(t, lead.ID, rec.UserID)
+		assert.Equal(t, []string{lead.Email, lead.Name, lead.AuditActorType()}, []string{rec.UserEmail, rec.UserName, rec.ActorType})
+		assert.Equal(t, []string{"verified", "none"}, []string{rec.ActorVerification, rec.SubjectVerification})
+		assert.Equal(t, "req-18", rec.RequestID)
+		assert.Equal(t, "project membership", diffOf(t, rec)["changed_through"]["new"])
 	}
 
 	pending := member("pending bot")

@@ -142,17 +142,17 @@ describe("AgentSessionDetail", () => {
   // TAS-126: the gateway identity (on-behalf-of subject and acting agent)
   // shows next to the user in the header and on the span in the drawer; a
   // viewer without content access sees the subject as a pseudonym.
-  it("shows on behalf of and the acting agent in the header and the drawer", async () => {
+  it("shows the on-behalf-of user and the acting agent in the header and the drawer", async () => {
     const d = detail();
-    d.session = { ...d.session, on_behalf_of: "jane@example.com", acting_agent: "42", on_behalf_of_verification: "verified" };
+    d.session = { ...d.session, user_name: "Ada", user_id: 3, on_behalf_of: "jane@example.com", acting_agent: "42", on_behalf_of_verification: "verified" };
     agentTracingService.getSession.mockResolvedValue(d);
     const list = spans.map((sp) => (sp.span_id === ids.llm1 ? { ...sp, on_behalf_of: "jane@example.com", acting_agent: "42" } : sp));
     agentTracingService.listSpans.mockResolvedValue({ data: list, next_cursor: null, resources: [] });
     agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: list.find((sp) => sp.span_id === id), events: [], resources: [] }));
     renderPage();
     await loaded();
-    expect(screen.getByTestId("session-on-behalf-of")).toHaveTextContent(/^jane@example\.com$/);
     expect(screen.getByTestId("session-acting-agent")).toHaveTextContent("42");
+    expect(screen.getByTestId("session-header")).toHaveTextContent("App ownerAdaUserjane@example.com Acting agent42");
     fireEvent.click(row(ids.llm1));
     let drawer = await screen.findByRole("dialog");
     await waitFor(() => expect(drawer).toHaveTextContent("On behalf ofjane@example.com"));
@@ -184,8 +184,8 @@ describe("AgentSessionDetail", () => {
     const shown = `jane ${mark}`.trim();
     // A session stands for many calls: it says so when that is not known.
     const inHeader = verification ? shown : "jane (verification not recorded)";
-    expect(screen.getByTestId("session-on-behalf-of").textContent.trim()).toBe(inHeader);
     expect(screen.getByTestId("session-header")).toHaveTextContent(`User${inHeader}`);
+    expect(screen.getByTestId("session-header").textContent.match(/jane/g)).toHaveLength(1);
     fireEvent.click(row(ids.llm1));
     const drawer = await screen.findByRole("dialog");
     await waitFor(() => expect(drawer).toHaveTextContent(`On behalf of${shown}`));
@@ -198,8 +198,17 @@ describe("AgentSessionDetail", () => {
     agentTracingService.getSession.mockResolvedValue(d);
     renderPage();
     await loaded();
-    expect(screen.getByTestId("session-on-behalf-of")).toHaveTextContent("0123456789abcdef0123456789abcdef (pseudonym)");
+    expect(screen.getByTestId("session-header")).toHaveTextContent("User0123456789abcdef0123456789abcdef (pseudonym)");
     expect(screen.queryByTestId("session-acting-agent")).not.toBeInTheDocument();
+  });
+
+  it("shows an end user the client declared next to a different on-behalf-of user", async () => {
+    const d = detail();
+    d.session = { ...d.session, end_user: "client-id-9", on_behalf_of: "jane", on_behalf_of_verification: "verified" };
+    agentTracingService.getSession.mockResolvedValue(d);
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("session-header")).toHaveTextContent(/Userjane End userclient-id-9/);
   });
 
   // jyx.166: the drawer explains withheld content. The reason comes from an

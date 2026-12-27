@@ -66,9 +66,23 @@ type Config struct {
 	// to match the listener's scheme or the server rejects it as plain HTTP.
 	TLSEnabled bool
 
-	// LLMTimeout is the timeout for upstream LLM HTTP requests.
-	// Defaults to 5 minutes if zero, suitable for long-running agentic workloads.
+	// LLMTimeout is the timeout for upstream LLM HTTP requests that are not
+	// streamed. Defaults to 5 minutes if zero, suitable for long-running agentic
+	// workloads.
 	LLMTimeout time.Duration
+
+	// StreamIdleTimeout ends a stream whose vendor sends nothing for that long.
+	// Defaults to 5 minutes if zero.
+	StreamIdleTimeout time.Duration
+
+	// StreamMaxDuration ends a stream that is still going after that long.
+	// Defaults to 30 minutes if zero.
+	StreamMaxDuration time.Duration
+
+	// WriteTimeout is the WriteTimeout of the server the gateway is mounted
+	// into. On the LLM routes it limits the time spent sending to the client,
+	// not the wait for the vendor. Defaults to 10 minutes if zero.
+	WriteTimeout time.Duration
 
 	// UnifiedRouterBasePath moves the OpenRouter-style single-endpoint ingress
 	// ({base}/chat/completions, {base}/completions, {base}/models) off its default
@@ -92,6 +106,8 @@ type Config struct {
 	// fields of the same names.
 	MaxRequestBodyBytes int64
 	StripClientHeaders  []string
+	// MaxResponseBytes: see proxy.Config.
+	MaxResponseBytes int64
 
 	// Native API extension limits; zero keeps the default. See the
 	// proxy.Config fields of the same names.
@@ -187,11 +203,15 @@ func NewWithAnalytics(
 		Port:                  config.Port,
 		TLSEnabled:            config.TLSEnabled,
 		LLMTimeout:            config.LLMTimeout,
+		StreamIdleTimeout:     config.StreamIdleTimeout,
+		StreamMaxDuration:     config.StreamMaxDuration,
+		ServerWriteTimeout:    config.WriteTimeout,
 		UnifiedRouterBasePath: config.UnifiedRouterBasePath,
 		DisableUnifiedRouter:  config.DisableUnifiedRouter,
 		ServerTiming:          config.ServerTiming,
 		NativePublicURL:       config.NativePublicURL,
 		MaxRequestBodyBytes:   config.MaxRequestBodyBytes,
+		MaxResponseBytes:      config.MaxResponseBytes,
 		StripClientHeaders:    config.StripClientHeaders,
 
 		NativeMaxBodyBytes:         config.NativeMaxBodyBytes,

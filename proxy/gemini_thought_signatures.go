@@ -50,9 +50,10 @@ func placeholderAllowed(model string) bool {
 
 // newSignatureCarrier carries the thought signatures of a response body as
 // it streams (googleai.NewSignatureCarrier). thoughts, when set, records each
-// object's thinking tokens (observe handles a nil receiver).
-func newSignatureCarrier(body io.ReadCloser, thoughts *geminiThoughts) io.ReadCloser {
-	return googleai.NewSignatureCarrier(body, thoughts.observe)
+// object's thinking tokens (observe handles a nil receiver). safetyStops are
+// the vendor's (geminiSafetyStops).
+func newSignatureCarrier(body io.ReadCloser, thoughts *geminiThoughts, safetyStops map[string]bool) io.ReadCloser {
+	return googleai.NewSignatureCarrier(body, thoughts.observe, safetyStops)
 }
 
 // withThoughtSignaturesRestored rewrites req's body with

@@ -238,7 +238,7 @@ const AgentSessions = () => {
         renderCell: (s) => (
           <Box sx={{ minWidth: 0, maxWidth: 180 }}>
             <Typography variant="body2" noWrap>
-              {s.agent_names?.length ? `${s.agent_names.length} · ${names(s.agent_names)}` : "—"}
+              {s.agent_names?.length ? `${s.agent_names.length} · ${names(s.agent_names)}` : s.acting_agent || "—"}
             </Typography>
             <Typography variant="caption" color="text.secondary" display="block" noWrap>
               {names(s.models) || "—"}
@@ -415,8 +415,8 @@ const AgentSessions = () => {
             </TextField>
           </Grid>
           <Grid item xs={12} md={3}>
-            <TextField select fullWidth size="small" label="User" name="user" value={url.user} onChange={(e) => updateUrl({ user: e.target.value })}>
-              <MenuItem value="">All users</MenuItem>
+            <TextField select fullWidth size="small" label="App owner" name="user" value={url.user} onChange={(e) => updateUrl({ user: e.target.value })}>
+              <MenuItem value="">All App owners</MenuItem>
               {userOptions.map((u) => (
                 <MenuItem key={u.id} value={u.id}>
                   {u.name}

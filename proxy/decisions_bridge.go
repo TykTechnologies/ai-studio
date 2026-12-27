@@ -129,7 +129,7 @@ func (p *Proxy) CreateDecisionHandler(w http.ResponseWriter, r *http.Request) {
 			served, relay = a, attemptRelay
 			break
 		}
-		last = fail
+		last = fail.withInnerTimeout(attemptRelay)
 		if i == plan.last() || overall.Err() != nil {
 			break
 		}

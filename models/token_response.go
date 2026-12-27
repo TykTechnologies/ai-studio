@@ -33,16 +33,18 @@ type IPriceAdjustedResponse interface {
 }
 
 // ICacheTTLResponse is a token response that splits its cache writes by TTL
-// (Anthropic usage.cache_creation, Bedrock usage.cacheDetails).
+// (Anthropic usage.cache_creation, Bedrock usage.cacheDetails, OpenAI
+// cache_write_tokens_details). A vendor has one short and one long TTL.
 // GetCacheWrite1hPromptTokens is how many of GetCacheWritePromptTokens were
-// written with the 1 hour TTL, billed at ModelPrice.CacheWrite1hPT; the rest
-// are 5 minute writes.
+// written with the long one, billed at ModelPrice.CacheWrite1hPT: 1 hour for
+// Anthropic and Bedrock, 12 hours for OpenAI. The rest have the short one: 5
+// and 30 minutes.
 type ICacheTTLResponse interface {
 	ITokenResponse
 	GetCacheWrite1hPromptTokens() int
 }
 
-// CacheWrite1hPromptTokens returns a response's 1 hour cache write tokens:
+// CacheWrite1hPromptTokens returns a response's long cache write tokens:
 // 0 when it does not split its writes by TTL, and never more than its cache
 // write tokens or less than 0.
 func CacheWrite1hPromptTokens(r ITokenResponse) int {

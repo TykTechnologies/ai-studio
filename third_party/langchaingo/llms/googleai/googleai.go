@@ -208,7 +208,7 @@ func convertCandidates(candidates []*genai.Candidate, usage *genai.UsageMetadata
 		contentResponse.Choices = append(contentResponse.Choices,
 			&llms.ContentChoice{
 				Content:        buf.String(),
-				StopReason:     candidate.FinishReason.String(),
+				StopReason:     stopReason(candidate.FinishReason), // Tyk: a safety stop may be marked
 				GenerationInfo: metadata,
 				ToolCalls:      toolCalls,
 			})

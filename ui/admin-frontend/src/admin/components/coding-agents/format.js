@@ -16,6 +16,9 @@ export const SOURCE_LABELS = {
 // An agent version the catalog does not accept.
 export const VERSION_FLAG_LABELS = { below_min: "Version too old", blocked: "Version blocked" };
 
+// A call whose project expects other agent types.
+export const TYPE_MISMATCH_LABELS = { unexpected: "Not expected by the project", unknown: "No agent type" };
+
 export const formatMoney = (amount, currency) => {
   const n = Number(amount) || 0;
   const code = currency || "USD";

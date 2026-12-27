@@ -1,15 +1,12 @@
 package grpc
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	dataSession "github.com/TykTechnologies/midsommar/v2/data_session"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -1135,45 +1132,14 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 		return status.Errorf(codes.Internal, "failed to marshal request")
 	}
 
-	// Make internal HTTP call to OpenAI shim endpoint (/ai/)
+	// Call the gateway's OpenAI shim endpoint (/ai/)
 	// This ensures all proxy middleware (analytics, budget, filters, plugins) are applied
-	proxyURL := fmt.Sprintf("%s/ai/%s/v1/chat/completions", agentProxyBaseURL, llmSlug)
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", proxyURL, bytes.NewReader(requestJSON))
+	statusCode, bodyBytes, err := callAgentGateway(ctx, agentConfig.App, "/ai/"+llmSlug+"/v1/chat/completions", requestJSON, maxLLMCallBytes)
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to create HTTP request for LLM proxy")
-		return status.Errorf(codes.Internal, "failed to create proxy request")
-	}
-
-	// Set headers including app credential for authentication
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+agentConfig.App.Credential.Secret)
-	httpReq.Header.Set("Accept", "application/json")
-
-	// Make the request with timeout
-	client := &http.Client{
-		Timeout: 2 * time.Minute, // Reasonable timeout for non-streaming
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		log.Error().Err(err).Str("proxy_url", proxyURL).Msg("Failed to call LLM proxy")
+		log.Error().Err(err).Msg("Failed to call LLM proxy")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
 			Success:      false,
-			ErrorMessage: fmt.Sprintf("proxy call failed: %v", err),
-			Done:         true,
-		}); sendErr != nil {
-			return status.Errorf(codes.Internal, "failed to send error response: %v", sendErr)
-		}
-		return nil
-	}
-	defer resp.Body.Close()
-
-	// Read the complete response body
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to read response body")
-		if sendErr := stream.Send(&pb.CallLLMResponse{
-			Success:      false,
-			ErrorMessage: fmt.Sprintf("failed to read response: %v", err),
+			ErrorMessage: err.Error(),
 			Done:         true,
 		}); sendErr != nil {
 			return status.Errorf(codes.Internal, "failed to send error response: %v", sendErr)
@@ -1182,14 +1148,14 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 	}
 
 	// Check for non-200 response
-	if resp.StatusCode != http.StatusOK {
+	if statusCode != http.StatusOK {
 		log.Error().
-			Int("status_code", resp.StatusCode).
-			Str("response_body", string(bodyBytes)).
+			Int("status_code", statusCode).
+			Str("response_body", answerExcerpt(bodyBytes)).
 			Msg("LLM proxy returned error")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
 			Success:      false,
-			ErrorMessage: fmt.Sprintf("proxy error (status %d): %s", resp.StatusCode, string(bodyBytes)),
+			ErrorMessage: fmt.Sprintf("proxy error (status %d): %s%s", statusCode, answerExcerpt(bodyBytes), agentGatewayHint(statusCode)),
 			Done:         true,
 		}); sendErr != nil {
 			return status.Errorf(codes.Internal, "failed to send error response: %v", sendErr)
@@ -1200,7 +1166,7 @@ func (s *AIStudioManagementServer) CallLLM(req *pb.CallLLMRequest, stream pb.AIS
 	// Parse OpenAI completion response
 	var openAIResp map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &openAIResp); err != nil {
-		log.Error().Err(err).Str("body", string(bodyBytes)).Msg("Failed to parse OpenAI response")
+		log.Error().Err(err).Str("body", answerExcerpt(bodyBytes)).Msg("Failed to parse OpenAI response")
 		if sendErr := stream.Send(&pb.CallLLMResponse{
 			Success:      false,
 			ErrorMessage: fmt.Sprintf("failed to parse response: %v", err),

@@ -93,7 +93,9 @@ func TestTotals_OfSessions_Postgres(t *testing.T) {
 		var want models.LedgerAmounts
 		for _, id := range []string{"a", "b"} {
 			s, _ := h.stored(id)
-			addAmounts(&want, s.LedgerAmounts)
+			for _, u := range s.Usage {
+				addAmounts(&want, u.LedgerAmounts)
+			}
 		}
 		for _, by := range []TotalsGroup{ByAgentType, ByCategory, ByTool} {
 			got, err := ReadTotals(t.Context(), db, TotalsFilter{From: yesterday(), To: today().AddDate(0, 0, 1)}, by)
