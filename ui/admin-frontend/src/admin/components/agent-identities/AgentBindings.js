@@ -78,7 +78,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
   };
 
   const needsIssuer = ISSUER_BINDING_KINDS.includes(form.kind);
-  const canAdd = form.value.trim() !== "" && (!needsIssuer || form.issuer_id !== "");
+  const canAdd = form.value.trim() !== "" && (!needsIssuer || (form.issuer_id !== "" && form.tenant_id.trim() !== ""));
 
   const add = async () => {
     setError("");
@@ -138,6 +138,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
               <TableCell>
                 {b.value}
                 {b.tenant_id ? ` (tenant ${b.tenant_id})` : ""}
+                {!b.tenant_id && ISSUER_BINDING_KINDS.includes(b.kind) && " (no tenant ID: remove it and add it again)"}
               </TableCell>
               <TableCell>{b.approval_status}</TableCell>
               <TableCell align="right">
@@ -177,7 +178,14 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
                   </MenuItem>
                 ))}
               </TextField>
-              <TextField size="small" label="Tenant ID" value={form.tenant_id} onChange={setField("tenant_id")} />
+              <TextField
+                size="small"
+                required
+                label="Tenant ID"
+                value={form.tenant_id}
+                onChange={setField("tenant_id")}
+                helperText="As in the token's tenant claim. For Microsoft Entra ID, the directory (tenant) ID."
+              />
             </>
           )}
           <TextField

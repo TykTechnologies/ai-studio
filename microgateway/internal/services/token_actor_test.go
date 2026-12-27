@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,6 +53,7 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	clientKey := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
 	table := tokenbinding.Table{clientKey("bound-cli"): {AppID: 5}, clientKey("bot-client"): {AppID: botApp}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
+	tellNoAgents(t, store)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 	a.SetCredentialSync(currentCredentialList(t, db))
@@ -174,6 +176,72 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	assert.EqualValues(t, 1, got.AppID, "no longer the agent's")
 	_, err = auth("cc:bot-client")
 	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+}
+
+// Until the control plane has first sent its agents, a verified actor that is
+// resolved neither to an agent nor to an ordinary App's client is a retryable
+// 503. Known ones, and tokens that name no actor, are served.
+func TestTokenAuthenticator_ActorBeforeTheAgents(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	newEdgeProjectsFixture(t, db, 1) // user 42: member App 1 in the default project
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	for _, id := range []uint{500, 501} {
+		app := &database.App{Name: fmt.Sprint("app-", id), IsActive: true}
+		app.ID = id
+		require.NoError(t, db.Create(app).Error)
+	}
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	t.Cleanup(store.Close)
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}: {AppID: 501}})))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	a.SetCredentialSync(currentCredentialList(t, db))
+	auth := func(token string) (*TokenAuthentication, error) {
+		return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+	}
+	served := func(when, token string, app, user, forUser uint) {
+		t.Helper()
+		got, err := auth(token)
+		require.NoError(t, err, "%s: %s", when, token)
+		assert.Equal(t, []uint{app, user, forUser}, []uint{got.AppID, got.UserID, got.ForUserID}, "%s: %s", when, token)
+	}
+	unavailable := func(when string, tokens ...string) {
+		t.Helper()
+		for _, token := range tokens {
+			_, err := auth(token)
+			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "%s: %s", when, token)
+		}
+	}
+	ordinary := func(when string) {
+		t.Helper()
+		served(when, "user:alice:cli-x", 1, edgeUser, 0)
+		served(when, "asserted-act:alice:cli-x:bot", 1, edgeUser, 0)
+		// An ordinary App's client is known from the binding table, also as
+		// the token's actor.
+		served(when, "cc:app-cli", 501, 0, 0)
+		served(when, "act:alice:app-cli:app-cli", 501, 0, 0)
+	}
+
+	unavailable("nothing sent yet", "act:alice:cli-x:bot", "act:alice:bot:bot", "act:alice:app-cli:bot")
+	ordinary("nothing sent yet")
+
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 500, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+		{Kind: models.AppBindingEntraAgent, IssuerId: 7, TenantId: "t", Value: "bot"},
+		{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "bot-cli"}}}})
+	served("the snapshot has the agent", "act:alice:cli-x:bot", 500, 0, edgeUser)
+	unavailable("the snapshot may lack others", "act:alice:cli-x:stranger")
+	unavailable("the binding table does not have the agent's client yet", "act:alice:cli-x:bot-cli")
+	ordinary("the snapshot has an agent")
+
+	tellNoAgents(t, store)
+	served("told", "act:alice:cli-x:stranger", 1, edgeUser, 0)
+	ordinary("told")
 }
 
 // v8zi: the same way in on an edge restarted without its control plane. The
