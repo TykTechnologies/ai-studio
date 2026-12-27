@@ -225,6 +225,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			ServerTiming:          cfg.Gateway.ServerTiming,
 			NativePublicURL:       cfg.Gateway.PublicURL,
 			MaxRequestBodyBytes:   cfg.Gateway.MaxRequestBodyBytes,
+			MaxResponseBytes:      cfg.Gateway.MaxResponseSize,
 			StripClientHeaders:    cfg.Gateway.StripClientHeaders,
 
 			NativeMaxBodyBytes:         cfg.Gateway.NativeMaxBodyBytes,
