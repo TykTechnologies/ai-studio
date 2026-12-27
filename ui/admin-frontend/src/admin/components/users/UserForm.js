@@ -7,7 +7,6 @@ import {
   Box,
   Alert,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -37,6 +36,7 @@ import {
 import { usePermissions } from "../../context/PermissionsContext";
 import RoleSelect from "../roles/RoleSelect";
 import PasswordCriteria from "../../../components/common/PasswordCriteria";
+import OneTimeSecretDialog from "../../../components/common/OneTimeSecretDialog";
 import { firstFailureMessage } from "../../../common/passwordPolicy";
 import RelationshipPicker from "../common/relationship-picker";
 import { listRoles, sortRoles } from "../../services/rbacService";
@@ -831,7 +831,7 @@ const UserForm = () => {
         </Alert>
       </Snackbar>
 
-      <Dialog open={Boolean(issuedKey)} onClose={closeIssuedKey} fullWidth maxWidth="sm">
+      <OneTimeSecretDialog secretShown open={Boolean(issuedKey)} onClose={closeIssuedKey} fullWidth maxWidth="sm">
         <DialogTitle>Service account created</DialogTitle>
         <DialogContent>
           <Alert severity="warning" sx={{ mb: 2 }}>
@@ -856,7 +856,7 @@ const UserForm = () => {
             Done
           </PrimaryButton>
         </DialogActions>
-      </Dialog>
+      </OneTimeSecretDialog>
 
       <ConfirmationDialog
         open={confirmSelfDemotion}

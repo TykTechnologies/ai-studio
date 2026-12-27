@@ -276,11 +276,12 @@ type Config struct {
 	// DefaultMaxRequestBodyBytes (64 MiB).
 	MaxRequestBodyBytes int64
 
-	// MaxResponseBytes is the most the gateway keeps in memory of one streamed
-	// answer (GATEWAY_MAX_RESPONSE_SIZE). A longer stream still reaches the
-	// client whole; one whose text the gateway must hold, for the response
-	// filters or a bridge, ends as cut off. Zero: DefaultMaxResponseBytes
-	// (50 MiB).
+	// MaxResponseBytes is the most the gateway keeps in memory of one answer
+	// (GATEWAY_MAX_RESPONSE_SIZE). A longer one still reaches the client whole,
+	// unless the gateway must hold it: a stream whose text the response filters
+	// or a bridge need ends as cut off, and a buffered answer that a response
+	// plugin or filter has to read is refused with 400. Zero:
+	// DefaultMaxResponseBytes (50 MiB).
 	MaxResponseBytes int64
 
 	// StripClientHeaders names client headers, in addition to the built-in
@@ -1466,7 +1467,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		ModifyResponse: func(resp *http.Response) error {
 			chain.rewriteResponse(resp)
 			respStatus = resp.StatusCode
-			if err := setTokensUsedHeader(resp, string(llm.Vendor)); err != nil {
+			if err := setTokensUsedHeader(resp, string(llm.Vendor), p.config.maxResponseBytes()); err != nil {
 				return err // answered and recorded through ErrorHandler
 			}
 			upstreamRead.watch(resp)
@@ -1500,17 +1501,27 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 	// Check if we need to buffer the response (for hooks or response filters)
 	hasResponseFilters := p.hasResponseFilters(llm)
-	needsBuffering := (p.responseHookManager != nil && p.hasResponseHooks()) || hasResponseFilters
+	hasHooks := p.responseHookManager != nil && p.hasResponseHooks() && p.responseHooksApply(llm.ID)
 
-	if needsBuffering {
+	if hasHooks || hasResponseFilters {
 		bufferedCapture := newBufferedResponseCapture(w)
+		bufferedCapture.limit = p.config.maxResponseBytes()
+		defer bufferedCapture.close()
 		if !p.serveUpstream(httpProxy, bufferedCapture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
 			abortStream(w, r)
 			return
 		}
 
+		// Reading it finds one that is over the limit only when decoded.
+		_, _ = bufferedCapture.plain(bufferedCapture.header.Get("Content-Encoding"))
+		if large := bufferedCapture.large; large != nil {
+			large.close()
+			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, bufferedCapture.statusCode, reqBody)
+			return
+		}
+
 		// Execute REST-only response hooks (hooks modify the buffered response in-place)
-		if p.responseHookManager != nil && p.hasResponseHooks() {
+		if hasHooks {
 			if err := p.executeBufferedResponseHooks(bufferedCapture, llm, app, r); err != nil {
 				logger.Log.Error().Ctx(r.Context()).Msgf("Response hook execution failed: %v", err)
 			}
@@ -1558,14 +1569,18 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			p.analyzeResponse(llm, app, bufferedCapture.statusCode, bufferedCapture.buffer.Bytes(), reqBody, r)
 		})
 	} else {
-		capture := newResponseCapture(w)
+		capture := newResponseCapture(r.Context(), w)
+		capture.limit = p.config.maxResponseBytes()
+		defer capture.close()
 		if !p.serveUpstream(httpProxy, capture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
 			abortStream(w, r)
 			return
 		}
-		p.goAnalyzeFor(r, func() {
-			p.analyzeResponse(llm, app, capture.statusCode, capture.CapturedBody(), reqBody, r)
-		})
+		// Recorded first: a client that takes its time can't put off the charge.
+		p.analyzePassedOn(llm, app, capture, true, capture.statusCode, cutTooLarge, reqBody, r)
+		if err := capture.release(capture.buffer.Bytes()); err != nil {
+			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
+		}
 	}
 }
 
@@ -2487,21 +2502,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// relayed as it came.
 	screenedWhole := false
 	if p.hasResponseFilters(llm) && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
-		body, whole, err := plainJSONAnswer(resp, p.config.maxResponseBytes())
-		if errors.Is(err, errAnswerTooLarge) {
-			// The filters can't be given all of it, so none of it is sent. The
-			// rest is not read, so neither is the usage: the charge is an estimate.
-			end := streamTooLarge
-			respStatus, sc.truncated = end.logStatus(), true
-			noteStreamEnd(r, string(llm.Vendor), end)
-			tellOuterHop(r, end)
-			cut := cutStream{reason: end.cutReason(), upstreamStatus: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), dialect: streamDialect(requestFilterFormatFor(r, llm))}
-			p.goAnalyzeFor(r, func() {
-				p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut, respStatus, nil, body, reqBody, nil)
-			})
-			writeErrorResponse(w, ErrorResponse{Status: respStatus, Message: responseTooLarge().Message, Error: codeResponseTooLarge}, false)
-			return
-		}
+		body, large, whole, err := plainJSONAnswer(resp, p.config.maxResponseBytes())
 		if err != nil {
 			respStatus = loopbackAwareTransportStatus(r, err)
 			end := failedStreamEnd(r, err)
@@ -2512,6 +2513,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				p.analyzeStreamingResponse(llm, app, r, status, upstreamFailureBody(status, err), reqBody, nil, time.Now(), "")
 			})
 			respondWithError(w, respStatus, upstreamErrorMessage("failed to read upstream response", err), err, false)
+			return
+		}
+		if large != nil {
+			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, resp.StatusCode, reqBody)
+			sc.truncated = true
+			sc.complete(respStatus, resp.Header, nil, 0)
 			return
 		}
 		if whole {

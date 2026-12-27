@@ -121,6 +121,7 @@ func TestAgentAppsAPI(t *testing.T) {
 	// and CIMD bindings need the Enterprise Edition.
 	var stored models.App
 	require.NoError(t, api.service.DB.First(&stored, created.Data.ID).Error)
+	require.NoError(t, api.service.DB.Model(&models.Credential{}).Where("id = ?", stored.CredentialID).UpdateColumn("active", true).Error)
 	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "key", "value": fmt.Sprint(stored.CredentialID)})
 	require.Equal(t, http.StatusCreated, code, string(body))
 	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "key", "value": fmt.Sprint(stored.CredentialID)})
@@ -143,6 +144,29 @@ func TestAgentAppsAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.NotEmpty(t, list.Data)
 	assert.Equal(t, "key", list.Data[0].Kind)
+	assert.Equal(t, []string{"key"}, list.Data[0].AssuranceLevels)
+	if services.EnterpriseBindingsAvailable() {
+		require.Len(t, list.Data, 2)
+		assert.Equal(t, []string{"attested"}, list.Data[1].AssuranceLevels)
+	}
+	assert.Contains(t, string(body), `"own_key":{"assurance_levels":["key"]}`, "nothing else of the key")
+	assert.NotContains(t, string(body), "switched_off")
+	setKey := func(on bool) {
+		require.NoError(t, api.service.DB.Model(&models.Credential{}).Where("id = ?", stored.CredentialID).UpdateColumn("active", on).Error)
+	}
+	setKey(false)
+	_, body = as(admin, "GET", path+"/bindings", nil)
+	assert.Contains(t, string(body), `"own_key":{"switched_off":true,"assurance_levels":["key"]}`)
+	var off AppBindingsResponse
+	require.NoError(t, json.Unmarshal(body, &off))
+	for _, b := range off.Data {
+		assert.Equal(t, b.Kind == models.AppBindingKey, b.SwitchedOff, b.Kind)
+	}
+	setKey(true)
+	require.NoError(t, api.service.DB.Model(&stored).UpdateColumn("credential_id", 0).Error)
+	_, body = as(admin, "GET", path+"/bindings", nil)
+	assert.NotContains(t, string(body), "own_key", "the App has no key")
+	require.NoError(t, api.service.DB.Model(&stored).UpdateColumn("credential_id", list.Data[0].Value).Error)
 	code, _ = as(admin, "DELETE", fmt.Sprintf("%s/bindings/%d", path, list.Data[0].ID), nil)
 	assert.Equal(t, http.StatusNoContent, code)
 

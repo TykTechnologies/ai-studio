@@ -26,6 +26,7 @@ import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge"
 import PermissionDeniedPanel from "../components/rbac/PermissionDeniedPanel";
 import CorrelationQualityBar from "../components/agent-tracing/CorrelationQualityBar";
 import CaptureSettingsDialog from "../components/agent-tracing/CaptureSettingsDialog";
+import Unverified from "../components/common/Unverified";
 import SessionUser from "../components/agent-tracing/SessionUser";
 import {
   PAGE_SIZE,
@@ -237,9 +238,21 @@ const AgentSessions = () => {
         headerName: "Agents · models",
         renderCell: (s) => (
           <Box sx={{ minWidth: 0, maxWidth: 180 }}>
-            <Typography variant="body2" noWrap>
-              {s.agent_names?.length ? `${s.agent_names.length} · ${names(s.agent_names)}` : s.acting_agent || "—"}
-            </Typography>
+            {/* The acting agent is the gateway's. agent_names come from the
+                client only: marked, and never in the acting agent's place. */}
+            {(s.acting_agent || !s.agent_names?.length) && (
+              <Typography variant="body2" noWrap>
+                {s.acting_agent || "—"}
+              </Typography>
+            )}
+            {s.agent_names?.length > 0 && (
+              <>
+                <Typography variant="body2" noWrap>
+                  {`${s.agent_names.length} · ${names(s.agent_names)}`}
+                </Typography>
+                <Unverified verification="declared" />
+              </>
+            )}
             <Typography variant="caption" color="text.secondary" display="block" noWrap>
               {names(s.models) || "—"}
             </Typography>

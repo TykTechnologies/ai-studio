@@ -33,10 +33,11 @@ export const buildLanes = (spans, agents = []) => {
     name: roots.length === 1 ? roots[0].name : "Session",
     depth: 0,
     inferred: roots.length === 1 ? !roots[0].declared : false,
+    declared: roots.length === 1 && Boolean(roots[0].declared), // the client's name, not "Session"
     spans: spans.filter((s) => !s.agent_id || rootAgentIds.has(s.agent_id) || !known.has(s.agent_id)),
   });
   const visit = (a, depth) => {
-    lanes.push({ id: a.id, name: a.name, depth, inferred: !a.declared, spans: spans.filter((s) => s.agent_id === a.id) });
+    lanes.push({ id: a.id, name: a.name, depth, inferred: !a.declared, declared: Boolean(a.declared), spans: spans.filter((s) => s.agent_id === a.id) });
     (children.get(a.id) || []).sort(byFirstSeen).forEach((c) => visit(c, depth + 1));
   };
   roots.sort(byFirstSeen).forEach((r) => (children.get(r.id) || []).sort(byFirstSeen).forEach((c) => visit(c, 1)));

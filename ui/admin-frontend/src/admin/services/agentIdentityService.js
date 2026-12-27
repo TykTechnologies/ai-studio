@@ -63,7 +63,18 @@ export const setAgentStatus = async (id, action) => {
 /** Approves an agent whose generated key awaits approval: the key is switched on. */
 export const approveAgentKey = (id) => apiClient.post(`/apps/${id}/activate-credential`);
 
-export const listBindings = async (id) => (await apiClient.get(`/apps/${id}/bindings`)).data?.data || [];
+/**
+ * What identifies an App: its identity bindings. Its own key identifies it
+ * without one: unless a key binding is stored, it comes first, as
+ * { kind: "key", own_key: true, assurance_levels, switched_off }, with no id
+ * to remove.
+ */
+export const listBindings = async (id) => {
+  const { data, own_key: ownKey } = (await apiClient.get(`/apps/${id}/bindings`)).data || {};
+  const bindings = data || [];
+  if (!ownKey || bindings.some((b) => b.kind === "key")) return bindings;
+  return [{ ...ownKey, kind: "key", own_key: true }, ...bindings];
+};
 
 export const createBinding = async (id, binding) => (await apiClient.post(`/apps/${id}/bindings`, binding)).data;
 

@@ -114,6 +114,21 @@ describe("AgentSessionDetail", () => {
     expect(document.title).not.toContain("refund flow");
   });
 
+  it.each([
+    ["only names the client declared", [{ id: "a", name: "payroll-bot", declared: true }], "", "payroll-bot(declared, not verified)"],
+    ["only the acting agent", [], "bot-59-b", "—"],
+    ["both", [{ id: "a", name: "payroll-bot", declared: true }], "bot-59-b", "payroll-bot(declared, not verified)"],
+    ["an inferred agent", [{ id: "a", name: "Agent 3", declared: false }], "", "Agent 3 (inferred)"],
+  ])("agents in the summary strip: %s", async (_, agents, actingAgent, want) => {
+    const d = { ...detail(), agents };
+    d.session = { ...d.session, acting_agent: actingAgent };
+    agentTracingService.getSession.mockResolvedValue(d);
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("summary-strip").textContent).toMatch(new RegExp(`^Agents${want.replace(/[()]/g, "\\$&")}Models`));
+    expect(screen.queryByTestId("session-acting-agent")?.textContent || "").toBe(actingAgent);
+  });
+
   it("shares one selection: a click in the list selects in the timeline and opens the drawer", async () => {
     renderPage();
     await loaded();

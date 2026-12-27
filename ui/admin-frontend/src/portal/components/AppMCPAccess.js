@@ -16,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import OneTimeSecretDialog from "../../components/common/OneTimeSecretDialog";
 import KeyIcon from "@mui/icons-material/VpnKey";
 import pubClient from "../../admin/utils/pubClient";
 import { MCP_AUTH_LABELS } from "../utils/catalog";
@@ -69,7 +70,7 @@ export const RevealKeyDialog = ({ minted, onClose }) => {
   if (!minted) return null;
   const { key, servers = [], skipped = [], credential } = minted;
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth data-testid="reveal-key-dialog">
+    <OneTimeSecretDialog secretShown open onClose={onClose} maxWidth="md" fullWidth data-testid="reveal-key-dialog">
       <DialogTitle>Your Tyk access key</DialogTitle>
       <DialogContent>
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -117,7 +118,7 @@ export const RevealKeyDialog = ({ minted, onClose }) => {
           I have copied the key
         </Button>
       </DialogActions>
-    </Dialog>
+    </OneTimeSecretDialog>
   );
 };
 

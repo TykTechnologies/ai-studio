@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { tryToDismissDialog } from "../../test-utils/oneTimeSecret";
 import AppMCPAccess from "./AppMCPAccess";
 
 jest.mock("../../admin/utils/pubClient", () => ({
@@ -86,6 +87,10 @@ describe("AppMCPAccess", () => {
     expect(dialog).toHaveTextContent("mcp-remote");
     expect(screen.getByTestId("reveal-skipped")).toHaveTextContent("Tickets (not brokerable)");
 
+    // Only its button closes it: the key cannot be shown again.
+    tryToDismissDialog();
+    await new Promise((r) => setTimeout(r, 300)); // longer than the closing transition
+    expect(screen.getByTestId("revealed-key")).toHaveTextContent("org1plaintextkey1");
     fireEvent.click(screen.getByTestId("reveal-close"));
     await waitFor(() => expect(screen.queryByTestId("reveal-key-dialog")).not.toBeInTheDocument());
     // The key never reappears on the page.
