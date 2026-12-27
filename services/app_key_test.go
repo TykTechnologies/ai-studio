@@ -569,7 +569,8 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	ops := agentStatusOps()
 	refusal := func(err error) bool {
-		return err == nil || errors.Is(err, ErrAgentAdminHold) || errors.Is(err, ErrAgentSuspended) || errors.Is(err, models.ErrAgentRevoked)
+		return err == nil || errors.Is(err, ErrAgentAdminHold) || errors.Is(err, ErrAgentSuspended) || errors.Is(err, models.ErrAgentRevoked) ||
+			errors.Is(err, ErrAgentAwaitsApproval) // resumed once its key was switched off
 	}
 	starts := agentKeyStarts(t)
 	names := []string{"active", "suspended by its owner", "held"}
