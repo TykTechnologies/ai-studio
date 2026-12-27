@@ -75,6 +75,7 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 - **Status push:** the suspended list travels with the token binding table (debounced by 1 s) and wins over the snapshot (`microgateway/internal/services/agent_apps.go`). The heartbeat's `agent_status_hash` repairs a missed push.
 - **Older edges** have no registry. The hub sends them a suspended agent as an inactive App.
 - **Resolution** (`pkg/agentregistry`): the verified actor's binding, else the client's, else the App itself when it is an agent. A subject that is bound as an agent is refused with `invalid_token`. So is a token for a user whose client is bound as an Entra agent, when it lacks the claims of an agent or they name none ([TokenAuth.md](TokenAuth.md)).
+- **Tenant:** `entra_agent` and `token_subject` bindings need a tenant ID (`models/app_binding.go`). `Registry.OtherTenant` finds the agent that the token's verified actor or its subject is bound to under the token's issuer when no binding of that ID has the token's tenant. It checks the actor first, and the subject also when the actor's binding matches. The edge refuses that token with `invalid_token` (`agent_tenant_mismatch`), or with `agent_suspended` when the agent is suspended or revoked. A binding without a tenant ID counts as one with another tenant.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, on-behalf-of hint, identity requirements, delegation.
 
