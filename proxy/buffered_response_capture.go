@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -87,7 +86,7 @@ func (rc *bufferedResponseCapture) ModifyBody(body []byte) {
 		return // Too late to modify
 	}
 
-	rc.buffer = bytes.NewBuffer(body)
+	rc.replace(body)
 }
 
 // ModifyStatusCode allows hooks to modify response status code before sending to client
@@ -187,7 +186,7 @@ func (rc *bufferedResponseCapture) tryDecompression() error {
 		return fmt.Errorf("decompression failed for encoding \"%s\": %w", contentEncoding, err)
 	}
 
-	rc.buffer = bytes.NewBuffer(decompressed)
+	rc.replace(decompressed)
 	rc.Header().Del("Content-Encoding") // Data is decompressed
 
 	rc.decompressed = true

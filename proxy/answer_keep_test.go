@@ -67,7 +67,7 @@ func (a longAnswer) unreadable(contentEncoding string) bool {
 }
 
 func (a longAnswer) harness(t *testing.T, limit int64, contentEncoding string, body []byte) *failoverHarness {
-	h := cutOffVendorOf(t, a.vendor).harness(t, func(w http.ResponseWriter, _ *http.Request) {
+	h := cutOffVendor{vendor: a.vendor}.harness(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if contentEncoding != "" {
 			w.Header().Set("Content-Encoding", contentEncoding)
@@ -550,8 +550,7 @@ func TestLongAnswer_HuggingFace(t *testing.T) {
 	for _, size := range []int{limit / 2, 3 * limit} {
 		for _, end := range []string{a.end, `","usage":{"total_tokens":1}}]`} {
 			sent := []byte(a.start + strings.Repeat("word ", size/5) + end)
-			h := cutOffVendor{vendor: a.vendor}.harness(t, answerWith(http.StatusOK, "application/json", string(sent)), false)
-			h.proxy.config.MaxResponseBytes = limit
+			h := a.harness(t, limit, "", sent)
 			resp, got := a.send(t, h, "/llm/rest/primary", "")
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			assert.True(t, bytes.Equal(sent, got))
@@ -559,11 +558,71 @@ func TestLongAnswer_HuggingFace(t *testing.T) {
 			require.Len(t, logs, 1)
 			require.Len(t, recs, 1)
 			assert.Equal(t, "gpt-4o", recs[0].RequestedModel) // which prices it
-			if size > limit { // below it, the parser finds the request already read
+			if size > limit {                                 // below it, the parser finds the request already read
 				assert.Positive(t, recs[0].PromptTokens)
 			}
 			assert.InDelta(t, size/4, recs[0].ResponseTokens, float64(size/15), "%d bytes", size)
 		}
+	}
+}
+
+// So is what had arrived of a stream whose client leaves, below the limit too.
+func TestServeUpstream_HuggingFaceStream(t *testing.T) {
+	t.Parallel()
+	a := longAnswer{vendor: models.HUGGINGFACE, path: "/models/gpt-4o", body: `{"inputs":"hi","stream":true}`}
+	const takes = 400_000
+	stream := strings.NewReader(strings.Repeat(`data: {"token":{"text":"hello"}}`+"\n\n", 60_000))
+	h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: takes}, false, int(DefaultMaxResponseBytes), "text/event-stream", "", stream)
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens)
+	assert.GreaterOrEqual(t, recs[0].ResponseTokens, takes/4)
+	assert.LessOrEqual(t, recs[0].ResponseTokens, (takes+64<<10)/4) // and one read more
+}
+
+// encodingHook notes the encoding a header plugin is shown.
+type encodingHook struct {
+	bodyHook
+	saw chan string
+}
+
+func (h encodingHook) OnBeforeWriteHeaders(_ context.Context, r *HeadersRequest) (*HeadersResponse, error) {
+	h.saw <- r.Headers["Content-Encoding"]
+	return &HeadersResponse{}, nil
+}
+
+// A compressed answer is decoded once for the plugins, the filters and the
+// client, who get what they got when each had it decoded.
+func TestBufferedResponse_DecodedOnce(t *testing.T) {
+	t.Parallel()
+	a := longAnswers()[0]
+	plain := []byte(a.start + "hello" + a.end)
+	for _, encoding := range []string{"gzip", "br"} {
+		c := newBufferedResponseCapture(httptest.NewRecorder())
+		c.Header().Set("Content-Encoding", encoding)
+		_, _ = c.Write(compressed(t, encoding, plain))
+		first, err := c.plain(encoding)
+		require.NoError(t, err)
+		assert.Same(t, &first[0], &c.CapturedBody()[0])
+		c.ModifyBody(compressed(t, encoding, []byte("changed")))
+		assert.Equal(t, "changed", string(c.CapturedBody()), "not the body it replaced")
+		c.ModifyBody(compressed(t, encoding, plain))
+		first, err = c.plain(encoding)
+		require.NoError(t, err)
+		require.NoError(t, c.tryDecompression())
+		assert.Same(t, &first[0], &c.buffer.Bytes()[0])
+		assert.Nil(t, c.decoded, "kept twice")
+
+		h := a.harness(t, 1<<20, encoding, compressed(t, encoding, plain))
+		hook := encodingHook{saw: make(chan string, 1)}
+		h.proxy.AddResponseHook(hook)
+		resp, got := a.send(t, h, "/llm/rest/primary", encoding)
+		assert.Equal(t, string(plain), string(got))
+		assert.Empty(t, resp.Header.Get("Content-Encoding"))
+		assert.Equal(t, encoding, <-hook.saw)
+		assertCharged(t, h, http.StatusOK)
 	}
 }
 

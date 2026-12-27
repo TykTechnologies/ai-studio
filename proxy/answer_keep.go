@@ -29,6 +29,9 @@ type answerBuffer struct {
 	buffer *bytes.Buffer
 	limit  int
 	large  *largeAnswer
+	// decoded is what plain made of buffer, read as encoding.
+	decoded  []byte
+	encoding string
 }
 
 func newAnswerBuffer() answerBuffer {
@@ -49,15 +52,24 @@ func (a *answerBuffer) drop(contentEncoding string) {
 	if a.large == nil {
 		a.large = newLargeAnswer(contentEncoding, a.limit)
 		_, _ = a.large.Write(a.buffer.Bytes())
-		a.buffer = &bytes.Buffer{}
+		a.replace(nil)
 	}
 }
 
-// plain is the whole answer, decoded. One that is over the limit only then is
-// dropped too, and large set.
+// replace puts body in the place of the answer.
+func (a *answerBuffer) replace(body []byte) {
+	a.buffer, a.decoded = bytes.NewBuffer(body), nil
+}
+
+// plain is the whole answer, decoded, which is done once. One that is over the
+// limit only then is dropped too, and large set.
 func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
+	if a.decoded != nil && a.encoding == contentEncoding {
+		return a.decoded, nil
+	}
 	body, rest, err := decodeUpTo(a.buffer.Bytes(), contentEncoding, a.limit)
 	if rest == nil {
+		a.decoded, a.encoding = body, contentEncoding // nil after an error
 		return body, err
 	}
 	a.large = newLargeAnswer("", a.limit)
@@ -66,7 +78,7 @@ func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
 		a.large.cut = true
 		logger.Debugf("a compressed answer was not decoded to its end: %v", err)
 	}
-	a.buffer = &bytes.Buffer{}
+	a.replace(nil)
 	return nil, errAnswerTooLarge
 }
 
@@ -273,8 +285,9 @@ func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, c *responseCap
 				p.analyzeResponse(llm, app, vendorCode, body, reqBody, r)
 				return
 			}
-		} else if contentType := c.header.Get("Content-Type"); answer.large == nil && encoding == "" && !isJSON(contentType) && billedByTokens(vendorCode, r) {
-			// The vendor streamed on this route.
+		} else if contentType := c.header.Get("Content-Type"); answer.large == nil && encoding == "" && !isJSON(contentType) && llm.Vendor != models.HUGGINGFACE && billedByTokens(vendorCode, r) {
+			// The vendor streamed on this route. No reader knows Hugging Face's
+			// streams: they are counted whole, as an answer over the limit is.
 			cut := cutStream{reason: reason, upstreamStatus: vendorCode, contentType: contentType, dialect: streamDialect(requestFilterFormatFor(r, llm))}
 			p.analyzeCutStream(llm, app, r, cut, logCode, nil, answer.buffer.Bytes(), reqBody, nil)
 			return
