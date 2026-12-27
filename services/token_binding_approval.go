@@ -204,6 +204,10 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 	if err != nil {
 		return nil, err
 	}
+	// Being rejected at the same time: its key may be deleted already.
+	if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		return nil, models.ErrAgentRevoked
+	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
 		if err := s.activateAppCredential(ctx, appID, false); err != nil {
 			return nil, err

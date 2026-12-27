@@ -640,6 +640,17 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	})
 
+	t.Run("approved when its rejection has deleted its key already", func(t *testing.T) {
+		code, reg, raw := f.register(t, f.alice, idpAgent("Half gone", iss.ID, "half-gone-client", nil))
+		require.Equal(t, http.StatusCreated, code, raw)
+		app, err := f.a.service.GetAppByID(reg.Data.ID)
+		require.NoError(t, err)
+		require.NoError(t, models.SetAgentStatus(db, app.ID, models.AgentStatusRevoked))
+		require.NoError(t, db.Delete(&models.Credential{}, app.CredentialID).Error)
+		_, err = f.a.service.ApproveTokenBinding(app.ID, 1)
+		assert.ErrorIs(t, err, models.ErrAgentRevoked, "never reported as approved")
+	})
+
 	t.Run("a rejection that cannot delete the agent leaves it awaiting approval", func(t *testing.T) {
 		code, reg, raw := f.register(t, f.alice, idpAgent("Kept", iss.ID, "kept-client", nil))
 		require.Equal(t, http.StatusCreated, code, raw)
