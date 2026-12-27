@@ -112,6 +112,8 @@ A target can also list **grant sets** (`grantSet`): ids held in join tables, whi
 
 Redaction rules live in a `redactor` built once per service from the built-in lists plus `AuditConfig.RedactKeys` / `RedactHeaders`; operator additions extend, never replace, the built-ins.
 
+URLs are redacted by `url_redaction.go`: the request URI, the query of a detailed dump, and URLs in error messages, headers and values. The values of parameters whose name is a sensitive key, or is listed in `sensitiveQueryNames` or `sensitiveQuerySuffixes`, become `[REDACTED]`, and so does a URL's user info. URLs inside a parameter are read two levels deep; one nested deeper, or a query that cannot be parsed, is replaced whole. A query over 16 KB is recorded as `[query too long, not recorded]`.
+
 `redactor.computeDiff(before, after)`:
 - normalises driver values (`[]byte`, `time.Time`, integers) so SQLite and PostgreSQL produce the same diff;
 - skips `created_at`, `updated_at`, `deleted_at`, `session_token`, heartbeat columns;
@@ -139,7 +141,8 @@ Panics: the middleware defers a recover that records the request as `500` with `
 
 These are written through `Service.Record` with method `SYSTEM`, not by the middleware:
 
-- **`Agent suspended`, `Agent reactivated`, `Agent revoked`**: a change of an agent's status, with the old and new status in the diff. The actor is the user who made it. A change that came through a project membership has no actor and says `changed_through`.
+- **`Agent suspended`, `Agent reactivated`, `Agent revoked`**: a change of an agent's status, with the old and new status in the diff. The actor is the user who made it. A change that came through a project membership says `changed_through`; its actor is the user who asked for it, passed on in the context (`audit.WithActingUser`). One that no user asked for has no actor.
+- **`agent_member_pending`, `agent_member_approved`, `agent_member_rejected`** (Enterprise, `recordMemberAudit` in `enterprise/features/projects/pending_agents.go`): a project's agent was registered and awaits approval, was approved, or was rejected. The resource is the project; the diff has `member_id`, `app_id` and `status`. The actor is the user who registered the agent in the portal, or who decided about it. Without such a user, the record has the email `system`, the name `Token auth provisioning` and no actor type: for a client that was provisioned automatically, and for a registration that failed and was withdrawn (recorded as rejected). An approval switches the agent on without an `Agent reactivated` record.
 - **`Identity assurance denied`, `Delegation depth denied`**: a gateway request refused with `insufficient_identity_assurance` or `delegation_depth_exceeded` (`identityaudit.Audited`; other identity refusals but the hints below are only logged). `Diff` holds facts, each as the field's `new` value: `code`, `app_id`, `app`, `agent_id`, `actor_issuer` (only when the actor is no resolved agent and has an issuer: its name alone may read like one's), `on_behalf_of_issuer`, `edge_id`, `edge_namespace`, `suppressed_since_last_record`.
   - **Actor:** the resolved agent (verified), else the token's actor, else the user whose own credential it was (a personal key or a project member's key). Any other App's key names nobody. AI Studio's own gateway has no agent registry: there, an agent's key names the agent by the App's kind.
   - **Rate limit:** `identityaudit.Reporter` passes on one refusal per agent (or App), resource and code a minute; the next one carries the count. It follows at most 1024 combinations at once. A report that is not delivered counts in the next like one, after 10 s at the earliest. `Close` logs what is still held back.
