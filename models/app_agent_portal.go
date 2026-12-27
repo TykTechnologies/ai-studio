@@ -143,6 +143,14 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	return out, nil
 }
 
+// ApprovalBindingKinds are the kinds of identity an administrator approves or
+// rejects for an App: a token client and a SPIFFE ID. Only a pending binding of
+// these makes an App await approval, in the approvals list, the shown status
+// and the approval itself (services.approvalBindings).
+func ApprovalBindingKinds() []string {
+	return []string{AppBindingTokenClient, AppBindingSPIFFE}
+}
+
 // AppsInTokenApprovals narrows a query of Apps to those an approver decides
 // about: a token client or a SPIFFE ID pending approval, or a project's agent
 // whose key is held for it, which covers one with a generated key and no
@@ -150,7 +158,7 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 func AppsInTokenApprovals(db *gorm.DB) func(*gorm.DB) *gorm.DB {
 	return func(q *gorm.DB) *gorm.DB {
 		bindings := db.Model(&AppTokenBinding{}).Select("app_id").
-			Where("kind IN ? AND approval_status = ?", []string{AppBindingTokenClient, AppBindingSPIFFE}, TokenBindingPending)
+			Where("kind IN ? AND approval_status = ?", ApprovalBindingKinds(), TokenBindingPending)
 		held := db.Model(&Credential{}).Select("id").
 			Where("active = ? AND suspended_reason IN ?", false, []string{CredentialSuspendedPendingApproval, CredentialSuspendedApproving})
 		return q.Where("apps.id IN (?) OR apps.credential_id IN (?)", bindings, held)
@@ -175,7 +183,7 @@ func ValidateShownAgentStatus(s string) error {
 
 // awaitingApproval is the one rule for which agents wait for an administrator
 // before they serve (znqr.70, znqr.631), as a condition on apps: a binding
-// pending approval, or a key that was never switched on (off, not for a
+// pending approval (ApprovalBindingKinds), or a key that was never switched on (off, not for a
 // suspension: an App key is created off until an administrator approves it,
 // and an agent member awaiting approval holds its key off for it).
 //
@@ -190,7 +198,8 @@ func ValidateShownAgentStatus(s string) error {
 func awaitingApproval(db *gorm.DB) (string, []interface{}) {
 	fresh := func() *gorm.DB { return db.Session(&gorm.Session{NewDB: true}) }
 	bindings := fresh().Model(&AppTokenBinding{}).Select("1").
-		Where("app_token_bindings.app_id = apps.id AND app_token_bindings.approval_status = ?", TokenBindingPending)
+		Where("app_token_bindings.app_id = apps.id AND app_token_bindings.kind IN ? AND app_token_bindings.approval_status = ?",
+			ApprovalBindingKinds(), TokenBindingPending)
 	keys := fresh().Model(&Credential{}).Select("1").
 		Where("credentials.id = apps.credential_id AND credentials.active = ? AND credentials.suspended_reason IN ?", false,
 			[]string{"", CredentialSuspendedPendingApproval, CredentialSuspendedApproving})

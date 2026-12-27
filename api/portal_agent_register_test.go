@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
@@ -556,8 +558,8 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 	})
 
 	// Its client removed, it still awaits approval, until activating the App
-	// and its key makes it live: then it is no longer approved or rejected,
-	// though its flag is still there.
+	// decides that: then only its key is left to approve, as that of an agent
+	// with a generated key, and a rejection never deletes it.
 	t.Run("client removed, then activated by hand", func(t *testing.T) {
 		register := func(name string) uint {
 			code, reg, raw := f.register(t, f.alice, idpAgent(name, iss.ID, name, nil))
@@ -577,8 +579,7 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		_, err := f.a.service.SetAppActive(id, true, 1)
 		require.NoError(t, err)
 		require.NoError(t, f.a.service.ActivateAppCredential(id))
-		flagged, _ := f.flagged(t, id)
-		require.True(t, flagged)
+		f.assertFlagged(t, false, id)
 		assert.ErrorIs(t, f.a.service.RejectTokenBinding(id, 1), services.ErrTokenBindingNotPending)
 		_, err = f.a.service.ApproveTokenBinding(id, 1)
 		assert.ErrorIs(t, err, services.ErrTokenBindingNotPending)
@@ -588,11 +589,15 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		id = register("app-on-client")
 		_, err = f.a.service.SetAppActive(id, true, 1)
 		require.NoError(t, err)
-		_, err = f.a.service.ApproveTokenBinding(id, 1)
+		f.assertFlagged(t, false, id)
+		app, err := f.a.service.GetAppByID(id)
 		require.NoError(t, err)
+		awaiting, err := models.AgentsAwaitingApproval(db, []models.App{*app})
+		require.NoError(t, err)
+		assert.True(t, awaiting[id])
+		assert.ErrorIs(t, f.a.service.RejectTokenBinding(id, 1), services.ErrTokenBindingNotPending)
+		require.NoError(t, f.a.service.ActivateAppCredential(id))
 		live(id)
-		flagged, _ = f.flagged(t, id)
-		assert.False(t, flagged)
 
 		id = register("rejected-client")
 		require.NoError(t, f.a.service.RejectTokenBinding(id, 1))
@@ -1283,4 +1288,128 @@ func TestMyAgents_SuspendNamesTheUnconfirmedKeys(t *testing.T) {
 			assert.NotContains(t, raw, `"warnings"`)
 		})
 	}
+}
+
+// An agent whose pending identity was removed or replaced, and that an
+// administrator then switched on, was approved: whatever switches it off later,
+// a rejection answers 409 and deletes nothing.
+func TestRejectAgent_NeverDeletesOneThatServed(t *testing.T) {
+	enterpriseBindings(t)
+	f := newMyAgentsFixture(t)
+	s, db := f.a.service, f.a.service.DB
+	s.Projects = nil // the edition's own: disabling a user ends their memberships
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	if !tokenauth.IsEnterpriseAvailable() {
+		f.a.tokenAuth = issuersOnly{db: db}
+	}
+	require.NoError(t, db.Create(iss).Error)
+	admin := f.administrator(t)
+
+	off := map[string]func(app *models.App) error{
+		"key switched off by hand": func(app *models.App) error { return s.DeactivateAppCredential(app.ID) },
+		"suspended": func(app *models.App) error {
+			_, err := s.SetAgentStatus(app.ID, models.AgentStatusSuspended, admin)
+			return err
+		},
+		"suspended by its owner": func(app *models.App) error {
+			_, err := s.SetOwnAgentStatus(app.ID, models.AgentStatusSuspended, app.UserID)
+			return err
+		},
+		"App and key switched off": func(app *models.App) error {
+			if _, err := s.SetAppActive(app.ID, false, admin); err != nil {
+				return err
+			}
+			return s.DeactivateAppCredential(app.ID)
+		},
+		"owner disabled": func(app *models.App) error {
+			_, err := s.SetUserDisabled(admin, app.UserID, true)
+			return err
+		},
+	}
+	for name, switchOff := range off {
+		for _, kind := range []string{"client", "client replaced", "spiffe"} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				ident := strings.NewReplacer(" ", "-", ",", "").Replace(name + "-" + kind)
+				body := idpAgent(ident, iss.ID, ident, nil)
+				if kind == "spiffe" {
+					body = spiffeAgent(ident, "spiffe://example.org/"+ident, nil)
+				}
+				code, reg, raw := f.register(t, f.alice, body)
+				require.Equal(t, http.StatusCreated, code, raw)
+				id := reg.Data.ID
+				require.NoError(t, models.DeleteAppBindings(db, id))
+				if kind == "client replaced" {
+					require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: id, Kind: models.AppBindingTokenClient,
+						IssuerID: iss.ID, TenantID: "t", ClientID: ident + "-2", ApprovalStatus: models.TokenBindingApproved}))
+				}
+				_, err := s.SetAppActive(id, true, admin)
+				require.NoError(t, err)
+				require.NoError(t, s.ActivateAppCredential(id))
+				before, err := s.GetAppByID(id)
+				require.NoError(t, err)
+				require.True(t, before.IsActive && before.Credential.Active)
+
+				require.NoError(t, switchOff(before))
+				if name == "owner disabled" {
+					defer func() {
+						_, err := s.SetUserDisabled(admin, before.UserID, false)
+						require.NoError(t, err)
+					}()
+				}
+				app, err := s.GetAppByID(id)
+				require.NoError(t, err)
+				require.False(t, app.Credential.Active)
+
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+				c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(id)}}
+				f.a.rejectAppTokenBinding(c)
+				assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+				after, err := s.GetAppByID(id)
+				require.NoError(t, err, "not deleted")
+				assert.Equal(t, app.AgentStatus, after.AgentStatus)
+				assert.Equal(t, before.CredentialID, after.Credential.ID)
+			})
+		}
+	}
+}
+
+// An agent activated between the first steps of its registration and its
+// binding awaits approval once the binding is there, and is off until then.
+func TestRegisterMyAgent_IdPClientActivatedMeanwhile(t *testing.T) {
+	enterpriseBindings(t)
+	f := newMyAgentsFixture(t)
+	s, db := f.a.service, f.a.service.DB
+	if !tokenauth.IsEnterpriseAvailable() {
+		f.a.tokenAuth = issuersOnly{db: db}
+	}
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(iss).Error)
+	bus := eventbridge.NewBus()
+	s.SystemEvents = services.NewSystemEventEmitter(bus, "test")
+	var activated uint
+	bus.Subscribe(services.TopicAppUpdated, func(eventbridge.Event) {
+		if activated != 0 {
+			return
+		}
+		var app models.App
+		require.NoError(t, db.Last(&app).Error)
+		require.False(t, app.IsActive)
+		activated = app.ID
+		_, err := s.SetAppActive(app.ID, true, f.alice.ID)
+		require.NoError(t, err)
+	})
+	code, reg, raw := f.register(t, f.alice, idpAgent("Early", iss.ID, "early-client", nil))
+	require.Equal(t, http.StatusCreated, code, raw)
+	require.Equal(t, reg.Data.ID, activated)
+	flagged, _ := f.flagged(t, activated)
+	assert.True(t, flagged)
+	app, err := s.GetAppByID(activated)
+	require.NoError(t, err)
+	assert.False(t, app.IsActive, "off again: its client is pending")
+	_, err = s.ApproveTokenBinding(activated, f.alice.ID)
+	require.NoError(t, err)
+	flagged, _ = f.flagged(t, activated)
+	assert.False(t, flagged)
 }

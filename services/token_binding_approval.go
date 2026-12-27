@@ -54,9 +54,9 @@ var ErrAgentInUse = errors.New("this agent is in use already, so it cannot be re
 // SPIFFE IDs (with a token client an administrator gave it meanwhile, both).
 // Its other bindings are left alone.
 func approvalBindings(db *gorm.DB, app *models.App) *gorm.DB {
-	kinds := []string{models.AppBindingTokenClient}
-	if IsPortalAgentRegistered(app) {
-		kinds = append(kinds, models.AppBindingSPIFFE)
+	kinds := models.ApprovalBindingKinds()
+	if !IsPortalAgentRegistered(app) {
+		kinds = slices.DeleteFunc(kinds, func(kind string) bool { return kind == models.AppBindingSPIFFE })
 	}
 	return db.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind IN ?", app.ID, kinds)
 }
@@ -101,8 +101,10 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 // the pending one was removed or replaced, or an approval stopped halfway. It
 // is flagged and awaits approval by the shared rule
 // (models.AgentsAwaitingApproval), so it is still approved or rejected
-// (znqr.641). The flag alone is not enough: activating the App and its key can
-// leave it on an agent that serves. app is as lockApp reads it in tx.
+// (znqr.641). Activating the App clears the flag (clearAwaitingApproval), so
+// this is never so for an agent that has served. The flag alone is not enough:
+// an agent suspended before its approval has it too. app is as lockApp reads it
+// in tx.
 func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
 	if app.ManagedByProject || !tokenClientFlagged(app) {
 		return false, nil
@@ -218,19 +220,28 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 	return app, nil
 }
 
+// clearAwaitingApproval clears the awaiting-approval flag of an agent that is
+// activated with no identity left to approve: its pending client or SPIFFE ID
+// was removed. From then on only its key awaits approval, as that of an agent
+// with a generated key does, so rejecting it revokes it and never deletes it.
+// app is as lockApp reads it in tx.
+func clearAwaitingApproval(tx *gorm.DB, app *models.App) error {
+	if !app.IsAgent() || !tokenClientFlagged(app) {
+		return nil
+	}
+	for flag := range clearPortalAgentRegistered(map[string]string{TokenClientPendingApprovalFlag: ""}) {
+		writeGovernanceFlag(app, flag, "", "Activated", tokenClientFlagSetter)
+	}
+	return saveGovernanceFlags(tx, app)
+}
+
 // finishApprovalOnActivation is SetAppActive's: an approver may accept an
 // App awaiting approval by activating it in the Apps UI. approved are the
 // bindings that approved, with the activation.
 func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.App, approved []uint, userID uint) {
 	appID := app.ID
 	if len(approved) == 0 {
-		// Its pending SPIFFE ID was deleted: live now, it awaits nothing.
-		if IsPortalAgentRegistered(app) {
-			if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Activated", tokenClientFlagSetter); err != nil {
-				logger.Error(fmt.Sprintf("App %d was activated, but its awaiting-approval flag could not be cleared: %v", appID, err))
-			}
-		}
-		return
+		return // clearAwaitingApproval cleared its flag, if it had one
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
 	if _, err := s.activateApprovedTokenClient(ctx, appID, false); err != nil {
@@ -266,7 +277,9 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 // (ErrTokenBindingNotPending), and an agent that is in use already, though a
 // binding is still pending (ErrAgentInUse): one that is served, or would be if
 // its owner were not disabled. Someone approved that one too, and a rejection
-// would delete it for good. app is as lockApp reads it in tx.
+// would delete it for good. A suspended or revoked agent whose binding is still
+// pending was never approved, so it can be rejected. app is as lockApp reads it
+// in tx.
 func refuseRejection(tx *gorm.DB, app *models.App) error {
 	var pending int64
 	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
