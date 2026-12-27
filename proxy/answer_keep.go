@@ -88,7 +88,8 @@ type largeAnswer struct {
 	size       int // decoded
 	start, end []byte
 	// cut: the answer was not read to its end, so end is not the end of it.
-	cut bool
+	cut  bool
+	text textCounter
 
 	limit int
 	pipe  *io.PipeWriter // to the decoder, nil when there is none
@@ -112,7 +113,8 @@ func newLargeAnswer(contentEncoding string, limit int) *largeAnswer {
 		}
 		if err != nil {
 			l.cut = true
-			logger.Warnf("an answer over the size limit could not be decoded: %v", err)
+			// Also when the client left, which is no fault.
+			logger.Debugf("a compressed answer was not decoded to its end: %v", err)
 		}
 	})
 	return l
@@ -142,6 +144,7 @@ func (w plainWriter) Write(b []byte) (int, error) { w.l.read(b); return len(b), 
 
 func (l *largeAnswer) read(b []byte) {
 	l.size += len(b)
+	l.text.read(b)
 	if n := maxBodySize - len(l.start); n > 0 {
 		l.start = append(l.start, b[:min(n, len(b))]...)
 	}
@@ -215,32 +218,48 @@ func startMembers(b []byte) map[string]json.RawMessage {
 
 // analyzeLargeAnswer records an answer over the limit, which the vendor bills
 // like any other: logCode is what the client got. When no usage was found in an
-// answer that was refused or not read to its end, the prompt is estimated, as
-// for a stream, with reason. A vendor's error is not billed.
+// answer that was refused or not read to its end, it is estimated, as for a
+// stream, with reason: the prompt, and the text read unless it was refused. A
+// vendor's error is not billed.
 func (p *Proxy) analyzeLargeAnswer(llm *models.LLM, app *models.App, large *largeAnswer, vendorCode, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
 	body, usage := large.charged()
-	if !usage && (large.cut || logCode != vendorCode) && vendorCode >= 200 && vendorCode < 300 && !billedWithoutTokens(r.URL.Path) {
+	if !usage && (large.cut || logCode != vendorCode) && billedByTokens(vendorCode, r) {
 		cut := cutStream{reason: reason, upstreamStatus: vendorCode, dialect: streamDialect(requestFilterFormatFor(r, llm))}
+		if reason != cutTooLarge || logCode == vendorCode {
+			cut.past, cut.text = true, large.text.n
+		}
 		p.analyzeCutStream(llm, app, r, cut, logCode, []byte(large.logged()), nil, reqBody, nil)
 		return
 	}
 	analyzeAnswer(p.gatewayService, llm, app, vendorCode, logCode, body, large.logged(), reqBody, withoutLedger(r))
 }
 
-// analyzeLeftAnswer records an answer whose client left with part of it: the
-// vendor bills all of it. Its usage is the charge if it had arrived by then,
-// else the prompt is estimated.
-func (p *Proxy) analyzeLeftAnswer(llm *models.LLM, app *models.App, c *responseCapture, reqBody []byte, r *http.Request) {
-	answer, encoding := c.answerBuffer, c.header.Get("Content-Encoding")
+func billedByTokens(vendorCode int, r *http.Request) bool {
+	return vendorCode >= 200 && vendorCode < 300 && !billedWithoutTokens(r.URL.Path)
+}
+
+// analyzePassedOn records an answer that was passed on. whole: it had arrived to
+// its end, whether or not the client took it. Else reason is why it had not, and
+// logCode what the log shows.
+func (p *Proxy) analyzePassedOn(llm *models.LLM, app *models.App, c *responseCapture, whole bool, logCode int, reason streamCut, reqBody []byte, r *http.Request) {
+	answer, encoding, vendorCode := c.answerBuffer, c.header.Get("Content-Encoding"), c.statusCode
 	p.goAnalyzeFor(r, func() {
-		if body := answer.captured(encoding); answer.large == nil && json.Valid(body) {
-			p.analyzeResponse(llm, app, c.statusCode, body, reqBody, r)
+		if whole {
+			if body := answer.captured(encoding); answer.large == nil {
+				p.analyzeResponse(llm, app, vendorCode, body, reqBody, r)
+				return
+			}
+		} else if contentType := c.header.Get("Content-Type"); answer.large == nil && encoding == "" && !isJSON(contentType) && billedByTokens(vendorCode, r) {
+			// The vendor streamed on this route.
+			cut := cutStream{reason: reason, upstreamStatus: vendorCode, contentType: contentType, dialect: streamDialect(requestFilterFormatFor(r, llm))}
+			p.analyzeCutStream(llm, app, r, cut, logCode, nil, answer.buffer.Bytes(), reqBody, nil)
 			return
+		} else {
+			answer.drop(encoding)
 		}
-		answer.drop(encoding)
 		answer.close()
-		answer.large.cut = true
-		p.analyzeLargeAnswer(llm, app, answer.large, c.statusCode, c.statusCode, cutClientGone, reqBody, r)
+		answer.large.cut = answer.large.cut || !whole
+		p.analyzeLargeAnswer(llm, app, answer.large, vendorCode, logCode, reason, reqBody, r)
 	})
 }
 

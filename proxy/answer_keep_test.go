@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -446,7 +447,7 @@ func TestLargeAnswer_ChargedWhenCut(t *testing.T) {
 }
 
 // No call passes uncharged because its usage lies past what is decoded: the
-// prompt is estimated. A vendor's error is not billed, nor a background
+// prompt is estimated, and the text of one passed on. A vendor's error is not billed, nor a background
 // response, which the native reconciler charges.
 func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
 	t.Parallel()
@@ -502,13 +503,17 @@ func TestLongAnswer_WithoutUsageToRead(t *testing.T) {
 			}
 			require.Len(t, recs, 1)
 			assert.Positive(t, recs[0].PromptTokens)
-			assert.Zero(t, recs[0].ResponseTokens)
+			if tc.refused { // the client got nothing of it
+				assert.Zero(t, recs[0].ResponseTokens)
+			} else {
+				assert.InDelta(t, len(past)/4, recs[0].ResponseTokens, 100)
+			}
 		})
 	}
 }
 
-// An answer that breaks off midway, after the client got its status, ends in an
-// error for the client too, and the log has the reason. The hook is one for
+// An answer that breaks off midway ends in an error for the client too, whether
+// or not it has part of it already, and the log has the reason. The hook is one for
 // another LLM, as on a Microgateway.
 func TestLongAnswer_BreaksOff(t *testing.T) {
 	t.Parallel()
@@ -536,40 +541,52 @@ func TestLongAnswer_BreaksOff(t *testing.T) {
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Authorization", "Bearer "+h.apiKey)
 				resp, err := http.DefaultClient.Do(req)
-				require.NoError(t, err)
-				defer resp.Body.Close()
-				assert.Equal(t, http.StatusOK, resp.StatusCode)
-				_, err = io.ReadAll(resp.Body)
+				if size > 128<<10 {
+					require.NoError(t, err)
+					defer resp.Body.Close()
+					assert.Equal(t, http.StatusOK, resp.StatusCode)
+					_, err = io.ReadAll(resp.Body)
+				}
 				assert.Error(t, err)
-				_, logs := h.usage()
+				recs, logs := h.usage()
 				require.Len(t, logs, 1)
 				assert.Equal(t, want, logs[0].ResponseCode)
+				if size > 128<<10 && name == "time limit" { // as on a stream
+					require.Len(t, recs, 1)
+					assert.Positive(t, recs[0].PromptTokens)
+				}
 			})
 		}
 	}
 }
 
-// A client that takes part of an answer and leaves is still charged, and the
-// call is in the log, once, whichever way the gateway notices. Not a background
-// response, which the native reconciler charges.
+// A client that takes part of an answer and leaves, or waits until the time limit
+// has passed, is charged, and the call is in the log, once: from the vendor's
+// usage if the answer had arrived whole, as one below the limit always has, else
+// for the prompt and the text that had arrived. Not a background response, which the native reconciler charges.
 func TestLongAnswer_ClientLeaves(t *testing.T) {
 	t.Parallel()
 	chat, background := longAnswers()[0], longAnswers()[1]
 	background.body = `{"model":"gpt-4o","input":"hi","background":true}`
-	const limit = 128 << 10
+	background.start = `{"background":true,` + background.start[1:]
+	const whole, estimated, none = 1, 2, 3
 	for name, tc := range map[string]struct {
 		longAnswer
 		size     int
-		all      bool // the vendor sends everything, more than the sockets hold
-		embedded bool // Studio's gateway, which has no response hooks
+		limit    int64
+		pauses   bool          // the vendor, before the end
+		waits    time.Duration // the client, longer than the time limit
+		embedded bool          // Studio's gateway, which has no response hooks
+		want     int
 	}{
-		"vendor pauses, below the limit": {chat, 100_000, false, false},
-		"vendor pauses, over the limit":  {chat, 600_000, false, false},
-		"vendor pauses, embedded":        {chat, 100_000, false, true},
-		"large answer":                   {chat, 64 << 20, true, false},
-		"large answer, embedded":         {chat, 64 << 20, true, true},
+		"below the limit":           {chat, 100_000, 1 << 20, false, 0, false, whole},
+		"below the limit, embedded": {chat, 100_000, 1 << 20, false, 0, true, whole},
+		"below the limit, waits":    {chat, 16 << 20, 32 << 20, false, 10 * time.Second, false, whole},
+		"over the limit":            {chat, 64 << 20, 1 << 20, false, 0, false, estimated},
+		"over the limit, embedded":  {chat, 64 << 20, 1 << 20, false, 0, true, estimated},
+		"over the limit, pauses":    {chat, 600_000, 128 << 10, true, 0, false, estimated},
 		// The gateway reads a Responses answer whole, for the ids in it.
-		"background": {background, 15 << 20, true, false},
+		"background": {background, 15 << 20, 1 << 20, false, 0, false, none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -578,12 +595,15 @@ func TestLongAnswer_ClientLeaves(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, a.start+strings.Repeat("a", tc.size))
 				w.(http.Flusher).Flush()
-				if !tc.all {
+				if tc.pauses {
 					<-r.Context().Done()
 				}
 				_, _ = io.WriteString(w, a.end)
 			}, false)
-			h.proxy.config.MaxResponseBytes = limit
+			h.proxy.config.MaxResponseBytes = tc.limit
+			if tc.waits > 0 {
+				h.proxy.config.LLMTimeout = tc.waits - time.Second
+			}
 			if !tc.embedded {
 				h.proxy.AddResponseHook(scopedBodyHook{applies: false})
 			}
@@ -595,19 +615,77 @@ func TestLongAnswer_ClientLeaves(t *testing.T) {
 			require.NoError(t, err)
 			_, err = io.CopyN(io.Discard, resp.Body, 50_000)
 			require.NoError(t, err)
+			time.Sleep(tc.waits)
 			require.NoError(t, resp.Body.Close())
 			recs, logs := h.usage()
 			require.Len(t, logs, 1)
 			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
-			if a.body == background.body {
+			assert.True(t, strings.HasPrefix(logs[0].ResponseBody, a.start[:15]), "what was sent")
+			if tc.want == none {
 				assert.Empty(t, recs)
 				return
 			}
-			assert.True(t, strings.HasPrefix(logs[0].ResponseBody, a.start), "what was sent")
 			require.Len(t, recs, 1)
+			if tc.want == whole {
+				assert.Equal(t, []int{700, 500}, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
+				return
+			}
 			assert.Positive(t, recs[0].PromptTokens)
-			assert.Zero(t, recs[0].ResponseTokens)
+			assert.GreaterOrEqual(t, recs[0].ResponseTokens, 50_000/4, "the text it took")
+			assert.LessOrEqual(t, recs[0].ResponseTokens, tc.size/4+10)
 		})
+	}
+}
+
+// Only a JSON answer waits until it is whole. A vendor that streams unasked, as
+// Ollama does without a stream member, still streams, and so does audio.
+func TestLongAnswer_OthersGoOutAsTheyArrive(t *testing.T) {
+	t.Parallel()
+	a := longAnswers()[0]
+	for contentType, first := range map[string]string{
+		"text/event-stream; charset=utf-8": "data: {\"model\":\"gpt-4o\",\"choices\":[]}\n\n",
+		"application/x-ndjson":             "{\"model\":\"gpt-4o\",\"done\":false}\n",
+		"audio/mpeg":                       "ID3",
+	} {
+		for _, embedded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/embedded=%v", contentType, embedded), func(t *testing.T) {
+				t.Parallel()
+				got := make(chan struct{})
+				h := cutOffVendorOf(t, a.vendor).harness(t, func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", contentType)
+					_, _ = io.WriteString(w, first+strings.Repeat("\n", 100_000)) // more than the buffers on the way
+					w.(http.Flusher).Flush()
+					select {
+					case <-got:
+					case <-r.Context().Done():
+					case <-time.After(10 * time.Second):
+						t.Error("the start did not reach the client")
+					}
+					_, _ = io.WriteString(w, first)
+				}, false)
+				if !embedded {
+					h.proxy.AddResponseHook(scopedBodyHook{applies: false})
+				}
+				req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary"+a.path, strings.NewReader(a.body))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+h.apiKey)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				start := make([]byte, len(first))
+				_, err = io.ReadFull(resp.Body, start)
+				require.NoError(t, err)
+				close(got)
+				assert.Equal(t, first, string(start))
+				rest, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				assert.True(t, strings.HasSuffix(string(rest), first))
+				_, logs := h.usage()
+				require.Len(t, logs, 1)
+				assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+			})
+		}
 	}
 }
 
@@ -615,68 +693,161 @@ type answers func(*http.Request) (*http.Response, error)
 
 func (f answers) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// failingWriter is a client's connection that breaks after some bytes.
+// failingWriter is a client's connection that breaks after some bytes, once
+// until is over if it is set.
 type failingWriter struct {
 	http.ResponseWriter
-	left int
+	left  int
+	until context.Context
 }
 
 func (w *failingWriter) Write(b []byte) (int, error) {
 	n := min(len(b), w.left)
 	w.left -= n
 	if n < len(b) {
+		if w.until != nil {
+			<-w.until.Done()
+		}
 		return n, io.ErrClosedPipe
 	}
 	return n, nil
 }
 
-// ReverseProxy panics when the write to the client fails. The call is recorded
-// on the way out: with the vendor's usage if that had arrived, and not at all if
-// the client got nothing.
+// sendTo sends a vendor's answer to client, whose write fails, through a gateway
+// with the limit.
+func (a longAnswer) sendTo(t *testing.T, client *failingWriter, waits bool, limit int, contentType, contentEncoding string, body []byte) *failoverHarness {
+	t.Helper()
+	h := a.harness(t, int64(limit), "", nil)
+	ctx, cancel := context.WithTimeout(context.WithValue(analytics.WithHandler(context.Background(), h.recorder), http.ServerContextKey, &http.Server{}),
+		map[bool]time.Duration{true: time.Second, false: time.Hour}[waits])
+	defer cancel()
+	if waits {
+		client.until = ctx
+	}
+	c := newResponseCapture(ctx, client)
+	c.limit = limit
+	header := http.Header{"Content-Type": {contentType}}
+	if contentEncoding != "" {
+		header.Set("Content-Encoding", contentEncoding)
+	}
+	var read bodyReadError
+	rp := &httputil.ReverseProxy{Director: func(*http.Request) {}, ModifyResponse: func(resp *http.Response) error { read.watch(resp); return nil },
+		Transport: answers(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(iotest.DataErrReader(bytes.NewReader(body)))}, nil
+		})}
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary"+a.path, strings.NewReader(a.body)).WithContext(ctx)
+	status := http.StatusOK
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		h.proxy.serveUpstream(rp, c, r, &read, h.primary, &models.App{ID: 1, UserID: 1}, []byte(a.body), &status)
+	})
+	return h
+}
+
+// ReverseProxy panics when the write to the client fails, which happens here for
+// an answer over the limit. The call is recorded on the way out, and not at all
+// if the client got nothing.
 func TestServeUpstream_WriteFails(t *testing.T) {
 	t.Parallel()
 	a := longAnswers()[0]
+	const size = 600_000
 	for name, tc := range map[string]struct {
-		size, takes int
-		want        []int
+		takes int
+		want  []int
 	}{
-		"usage had arrived": {10, 20, []int{700, 500}},
-		"over the limit":    {600_000, 300_000, []int{1, 0}},
-		"nothing sent":      {600_000, 0, nil},
+		"at the end":   {len(a.start) + size + len(a.end) - 1, []int{700, 500}},
+		"nothing sent": {0, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h := a.harness(t, 128<<10, "", nil)
-			app := &models.App{ID: 1, UserID: 1}
-			c := newResponseCapture(&failingWriter{httptest.NewRecorder(), tc.takes})
-			c.limit = 128 << 10
-			var read bodyReadError
-			rp := &httputil.ReverseProxy{Director: func(*http.Request) {}, ModifyResponse: func(resp *http.Response) error { read.watch(resp); return nil },
-				Transport: answers(func(*http.Request) (*http.Response, error) {
-					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
-						Body: io.NopCloser(strings.NewReader(a.start + strings.Repeat("a", tc.size) + a.end))}, nil
-				})}
-			r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary"+a.path, strings.NewReader(a.body))
-			r = r.WithContext(context.WithValue(analytics.WithHandler(r.Context(), h.recorder), http.ServerContextKey, &http.Server{}))
-			status := http.StatusOK
-			assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
-				h.proxy.serveUpstream(rp, c, r, &read, h.primary, app, []byte(a.body), &status)
-			})
+			h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: tc.takes}, false, 128<<10, "application/json", "",
+				[]byte(a.start+strings.Repeat("a", size)+a.end))
 			recs, logs := h.usage()
 			if tc.want == nil {
 				assert.Empty(t, recs)
 				assert.Empty(t, logs)
 				return
 			}
-			require.Len(t, logs, 1)
-			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
-			require.Len(t, recs, 1)
-			if tc.want[1] > 0 {
-				assert.Equal(t, tc.want, []int{recs[0].PromptTokens, recs[0].ResponseTokens})
-				return
-			}
-			assert.Positive(t, recs[0].PromptTokens)
-			assert.Zero(t, recs[0].ResponseTokens)
+			assertCharged(t, h, http.StatusOK)
 		})
+	}
+}
+
+// What a client that leaves midway is charged is the text that had arrived, not
+// what else is in the answer, and it is the same for one that takes no more
+// until the time limit has passed. That is no vendor failure.
+func TestServeUpstream_ChargesTheTextThatArrived(t *testing.T) {
+	t.Parallel()
+	const textSize, takes = 100_000, 400_000
+	text, junk := strings.Repeat("word ", textSize/5), noise(2_000_000)
+	all := longAnswers()
+	chat, anthropic, google, ollama := all[0], all[2], all[3], all[4]
+	embeddings := chat
+	embeddings.path = "/v1/embeddings"
+	lines := strings.Repeat(`{"model":"gpt-4o","message":{"role":"assistant","content":"`+strings.Repeat("word ", 20)+`"},"done":false}`+"\n", textSize/100)
+	// Its closing events repeat the text.
+	responses := strings.Repeat(`data: {"type":"response.output_text.delta","delta":"`+strings.Repeat("word ", 20)+`"}`+"\n\n", textSize/100) +
+		`data: {"type":"response.output_text.done","text":"` + text + `"}` + "\n\n" +
+		`data: {"type":"response.content_part.done","part":{"type":"output_text","text":"` + text + `"}}` + "\n\n"
+	for name, tc := range map[string]struct {
+		longAnswer
+		contentType string
+		limit       int
+		body        string
+		want        int // of text
+	}{
+		"logprobs": {chat, "application/json", 64 << 10, chat.start + text + `"},"logprobs":{"content":[` +
+			strings.Repeat(`{"token":" word","logprob":-0.1,"bytes":[32,119],"top_logprobs":[{"token":" word","logprob":-0.1}]},`, 20_000) + junk, textSize},
+		"a tool argument called data": {anthropic, "application/json", 64 << 10,
+			`{"model":"gpt-4o","content":[{"type":"tool_use","id":"t","name":"f","input":{"data":"` + text + `"}},{"type":"x","data":"` + junk, textSize},
+		"an image":               {google, "application/json", 64 << 10, google.start + text + `"},{"inlineData":{"mimeType":"image/png","data":"` + junk, textSize},
+		"embeddings":             {embeddings, "application/json", 64 << 10, `{"object":"list","model":"gpt-4o","data":[{"object":"embedding","embedding":"` + junk, 0},
+		"ndjson":                 {ollama, "application/x-ndjson", 50 << 20, lines + `{"images":["` + junk, textSize},
+		"responses, streamed":    {all[1], "text/event-stream", 50 << 20, responses + `data: {"x":"` + junk, textSize},
+		"ndjson, over the limit": {ollama, "application/x-ndjson", 64 << 10, lines + `{"images":["` + junk, textSize},
+	} {
+		for _, encoding := range []string{"", "gzip"} {
+			if tc.unreadable("br") && encoding != "" {
+				continue // the transport decodes it
+			}
+			for _, waits := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/waits=%v", name, encoding, waits), func(t *testing.T) {
+					t.Parallel()
+					h := tc.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: takes}, waits, tc.limit, tc.contentType, encoding, compressed(t, encoding, []byte(tc.body)))
+					recs, logs := h.usage()
+					require.Len(t, logs, 1)
+					assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+					require.Len(t, recs, 1)
+					assert.Positive(t, recs[0].PromptTokens)
+					// Four or five bytes to a token.
+					assert.GreaterOrEqual(t, recs[0].ResponseTokens, tc.want/5)
+					assert.LessOrEqual(t, recs[0].ResponseTokens, tc.want/4+300)
+				})
+			}
+		}
+	}
+}
+
+func TestTextCounter(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]int{
+		`{"id":"abc","choices":[{"message":{"role":"assistant","content":"12345","refusal":null}}]}`: 5,
+		`{"content":"1\"3\n5\\"`: 6,
+		`{"content":"12`:         2,
+		`{"content" : "12", "x":"content", "y":{"content":"3"}}`:                                                       3,
+		`{"content":[{"thinking":"12","signature":"zzz"},{"text":"34"}]}`:                                              4,
+		`{"tool_calls":[{"function":{"name":"zz","arguments":"123"}}]}`:                                                3,
+		`{"input":{"data":"12","l":[{"tools":"3"}]},"data":"zzz"}`:                                                     4 + 2 + 1 + 5 + 1,
+		`{"tools":[{"name":"zz","parameters":{"text":"zz","input":{"type":"zz"}}}],"text":"1"}`:                        1,
+		`{"text":{"format":{"schema":{"text":"zz"}}},"reasoning_details":[{"text":"zz"}],"reasoning":"1"}`:             1,
+		`{"candidates":[{"logprobsResult":{"chosenCandidates":[{"token":"zz"}]},"content":{"parts":[{"text":"1"}]}}]}`: 1,
+		`{"reasoning_content_and_more":"zz"}` + "\n" + `{"response":"12"}`:                                             2,
+	} {
+		for _, read := range []int{1, 7, len(in)} {
+			var c textCounter
+			for b := []byte(in); len(b) > 0; b = b[min(read, len(b)):] {
+				c.read(b[:min(read, len(b))])
+			}
+			assert.Equal(t, want, c.n, "%s in reads of %d", in, read)
+		}
 	}
 }

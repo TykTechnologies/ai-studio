@@ -1569,23 +1569,18 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			p.analyzeResponse(llm, app, bufferedCapture.statusCode, bufferedCapture.buffer.Bytes(), reqBody, r)
 		})
 	} else {
-		capture := newResponseCapture(w)
+		capture := newResponseCapture(r.Context(), w)
 		capture.limit = p.config.maxResponseBytes()
 		defer capture.close()
 		if !p.serveUpstream(httpProxy, capture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
 			abortStream(w, r)
 			return
 		}
-		answer, encoding := capture.answerBuffer, capture.header.Get("Content-Encoding")
-		p.goAnalyzeFor(r, func() {
-			body := answer.captured(encoding)
-			if answer.large != nil {
-				answer.close()
-				p.analyzeLargeAnswer(llm, app, answer.large, capture.statusCode, capture.statusCode, cutTooLarge, reqBody, r)
-				return
-			}
-			p.analyzeResponse(llm, app, capture.statusCode, body, reqBody, r)
-		})
+		// Recorded first: a client that takes its time can't put off the charge.
+		p.analyzePassedOn(llm, app, capture, true, capture.statusCode, cutTooLarge, reqBody, r)
+		if err := capture.release(); err != nil {
+			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
+		}
 	}
 }
 
