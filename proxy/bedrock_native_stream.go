@@ -455,8 +455,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if lost {
 		tellOuterHop(r, end)
 	}
-	noPrompt := usage.prompt == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0
-	noUsageArrived := usage.response == 0 && (noPrompt || !usage.reported)
+	noPrompt, noResponse := usage.MissingUsage()
+	noUsageArrived := noPrompt || noResponse
 	reason := noUsage
 	if noUsageArrived {
 		switch {
@@ -487,7 +487,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if noPrompt {
 				usage.prompt = estimateTokens(requestText(reqBody))
 			}
-			usage.response = estimateTokens(answer)
+			if noResponse {
+				usage.response = estimateTokens(answer)
+			}
 			if usage.prompt == 0 && usage.response == 0 {
 				if bt != nil {
 					bt.release()
@@ -540,6 +542,9 @@ func (u *bedrockUsage) read(ev streamEvent) {
 		u.reported = true
 	case "chunk":
 		inner := bedrockChunk(ev)
+		if !bytes.Contains(inner, []byte(`"usage"`)) && !bytes.Contains(inner, []byte(`"amazon-bedrock-invocationMetrics"`)) {
+			return // most chunks
+		}
 		var e struct {
 			Type    string `json:"type"`
 			Metrics *struct {
@@ -604,12 +609,13 @@ func bedrockChunkText(inner []byte) (reasoning, answer string) {
 	if e.ContentBlockDelta != nil {
 		return streamDialect("bedrock").textParts(streamEvent{name: "contentBlockDelta", data: e.ContentBlockDelta})
 	}
-	answer = e.OutputText + e.Generation + e.Completion + e.Text
+	var text strings.Builder
+	text.WriteString(e.OutputText + e.Generation + e.Completion + e.Text)
 	for _, o := range e.Outputs {
-		answer += o.Text
+		text.WriteString(o.Text)
 	}
-	if answer != "" {
-		return "", answer
+	if text.Len() > 0 {
+		return "", text.String()
 	}
 	return streamDialect("openai").textParts(streamEvent{data: inner})
 }

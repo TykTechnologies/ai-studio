@@ -617,10 +617,13 @@ func (u *bedrockUsage) GetChoiceCount() int    { return 1 }
 func (u *bedrockUsage) GetToolCount() int      { return 0 }
 func (u *bedrockUsage) GetModel() string       { return u.model }
 
-// MissingUsage reports what a stream that broke off before its usage lacks:
-// Claude's gives the prompt at its start.
+// MissingUsage reports the counts to estimate: those a stream that broke off
+// before its usage lacks (Claude's gives the prompt at its start), and both when
+// the usage is all zero.
 func (u *bedrockUsage) MissingUsage() (prompt, completion bool) {
-	return !u.reported && u.prompt == 0 && u.cacheWrite == 0 && u.cacheRead == 0, !u.reported && u.response == 0
+	noPrompt := u.prompt == 0 && u.cacheWrite == 0 && u.cacheRead == 0
+	missing := !u.reported || noPrompt && u.response == 0
+	return missing && noPrompt, missing && u.response == 0
 }
 func (u *bedrockUsage) GetCacheWritePromptTokens() int { return u.cacheWrite }
 func (u *bedrockUsage) GetCacheReadPromptTokens() int  { return u.cacheRead }

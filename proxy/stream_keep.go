@@ -169,7 +169,8 @@ func (k *keptStream) withTail(b []byte) []byte {
 }
 
 // summary is a short event that stands for one too large to keep: the usage and
-// the end marker found at its end. It is nil when there is neither.
+// the end marker found at its end. It is nil when there is neither, and for an
+// AWS event stream, whose usage comes in a small event of its own.
 //
 // Nothing else of an event over the limit is charged, on purpose. Its size says little
 // about its tokens: it may be an image in base64, or a closing event that
@@ -177,6 +178,9 @@ func (k *keptStream) withTail(b []byte) []byte {
 // estimate counts the text of the other events only, so it is too low rather
 // than many times too high.
 func (k *keptStream) summary(head, tail []byte) []byte {
+	if k.framer.wire == wireEventStream {
+		return nil
+	}
 	data := k.dialect.summarize(head, tail)
 	if data == nil {
 		return nil

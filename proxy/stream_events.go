@@ -136,6 +136,9 @@ type eventFramer struct {
 	// event's end without finding one, so a large event arriving in many
 	// reads is not searched again from its start each time.
 	scanned int
+	// skip: how much of an AWS event stream's message is still to come, of which
+	// the start was dropped (dropUnfinished).
+	skip int
 	// dead: the rest of the body is not read (dropUnfinished).
 	dead bool
 }
@@ -162,6 +165,14 @@ func newEventFramer(contentType string) *eventFramer {
 func (f *eventFramer) feed(b []byte) []streamEvent {
 	if f.dead {
 		return nil
+	}
+	if f.skip > 0 {
+		n := min(f.skip, len(b))
+		if f.skip -= n; f.skip > 0 {
+			return nil
+		}
+		f.buf = append(f.buf, b[n:]...)
+		return append([]streamEvent{{raw: b[:n:n], undecoded: true}}, f.frame()...)
 	}
 	f.buf = append(f.buf, b...)
 	return f.frame()
@@ -281,14 +292,24 @@ func (f *eventFramer) frame() []streamEvent {
 	return f.arrayEvents()
 }
 
+// messageLength is the length of the event stream message b starts with, not ok
+// when it is not a valid one.
+func messageLength(b []byte) (total int, ok bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	total = int(binary.BigEndian.Uint32(b))
+	return total, total >= 16 && total <= maxEventStreamMessage
+}
+
 // eventStreamEvents releases every complete event stream message: its name
 // is its :event-type header ("exception:<type>" for an exception), its data
 // the payload.
 func (f *eventFramer) eventStreamEvents() []streamEvent {
 	var out []streamEvent
 	for len(f.buf) >= 12 {
-		total := int(binary.BigEndian.Uint32(f.buf[:4]))
-		if total < 16 || total > maxEventStreamMessage {
+		total, ok := messageLength(f.buf)
+		if !ok {
 			// Not a stream the gateway can frame: no more events; the rest
 			// is relayed by flush.
 			return out
@@ -318,13 +339,18 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 
 // dropUnfinished drops the bytes of the event that is still arriving and
 // returns them. The framer goes on to look for its end: the next event it
-// releases is what was left of this one. An AWS event stream is read no
-// further: without a message's length its end can't be found, and bytes that
-// have no valid length would pile up.
+// releases is what was left of this one. In an AWS event stream the message's
+// length says where that is; one without a valid length is read no further, as
+// its bytes would pile up.
 func (f *eventFramer) dropUnfinished() []byte {
 	if f.wire == wireEventStream {
 		dropped := f.buf
-		f.buf, f.dead = nil, true
+		f.buf = nil
+		if total, ok := messageLength(dropped); ok && total > len(dropped) {
+			f.skip = total - len(dropped)
+		} else {
+			f.dead = true
+		}
 		return dropped
 	}
 	n := len(f.buf)

@@ -255,6 +255,10 @@ func TestParseUsage(t *testing.T) {
 		{"bedrock stream union form", "bedrock",
 			"data: {\"metadata\":{\"usage\":{\"inputTokens\":3,\"outputTokens\":2,\"totalTokens\":5,\"cacheWriteInputTokens\":9}}}\n",
 			Usage{InputTokens: 3, OutputTokens: 2, TotalTokens: 5, CacheWriteTokens: 9, Reported: true}},
+		// InvokeModel, real counts. The cached tokens are in neither the input nor the total.
+		{"bedrock nova", "bedrock",
+			`{"usage":{"inputTokens":4,"outputTokens":3,"cacheReadInputTokenCount":1871,"cacheWriteInputTokenCount":0}}`,
+			Usage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7, CacheReadTokens: 1871, Reported: true}},
 		{"bedrock eventstream frames", "bedrock", string(binaryStream),
 			Usage{InputTokens: 21, OutputTokens: 4, TotalTokens: 25, CacheReadTokens: 7, Reported: true}},
 		{"bedrock truncated frame", "bedrock", string(binaryStream[:len(binaryStream)-5]),

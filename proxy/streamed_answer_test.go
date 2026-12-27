@@ -1,11 +1,15 @@
 package proxy
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -436,4 +440,201 @@ func TestSetTokensUsedHeader_LeavesABinaryStream(t *testing.T) {
 	resp := &http.Response{StatusCode: 200, Body: body, Request: r, Header: http.Header{"Content-Type": {"application/vnd.amazon.eventstream"}}}
 	require.NoError(t, setTokensUsedHeader(resp, "bedrock", 10))
 	assert.Equal(t, body, resp.Body)
+}
+
+// One event may be larger than what is kept of a stream over the limit, or than
+// the limit itself. The events after it still count, the usage among them.
+func TestStreamedAnswer_LargeBedrockEvents(t *testing.T) {
+	t.Parallel()
+	const limit = 32 << 10
+	for _, c := range streamedCalls(t) {
+		if c.vendor != models.BEDROCK || c.estimated {
+			continue
+		}
+		event := func(size int) string {
+			text := strings.Repeat("a ", size/2)
+			switch c.name {
+			case "bedrock converse":
+				return string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": text}}))
+			case "bedrock invoke, claude":
+				return string(invokeChunk(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`+text+`"}}`))
+			}
+			return string(invokeChunk(t, `{"contentBlockDelta":{"delta":{"text":"`+text+`"},"contentBlockIndex":0}}`))
+		}
+		for name, large := range map[string]string{
+			"over a quarter of the limit": strings.Repeat(event(limit/2), 3),
+			"over the limit":              event(3 * limit),
+			"both":                        event(limit/2) + event(3*limit) + event(5*limit) + event(limit/2),
+		} {
+			for _, encoding := range []string{"", "gzip"} {
+				t.Run(c.name+"/"+name+encoding, func(t *testing.T) {
+					t.Parallel()
+					body := strings.Repeat(c.text, 20) + large + c.text + c.end
+					sent := compressed(t, encoding, []byte(body))
+					h := c.harness(t, func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", c.contentType(t))
+						if encoding != "" {
+							w.Header().Set("Content-Encoding", encoding)
+						}
+						for b := sent; len(b) > 0; { // so that no read has a whole event
+							n := min(5000, len(b))
+							_, _ = w.Write(b[:n])
+							w.(http.Flusher).Flush()
+							b = b[n:]
+						}
+					})
+					h.proxy.config.MaxResponseBytes = limit
+					resp, got := c.sendAccepting(t, h, "/llm/rest/primary", c.body, encoding)
+					require.Equal(t, http.StatusOK, resp.StatusCode)
+					assert.True(t, string(sent) == string(got), "the client gets the vendor's bytes")
+					tokens, l := tokensOf(t, h)
+					assert.Equal(t, []int{700, 500}, tokens)
+					assert.Equal(t, http.StatusOK, l.ResponseCode)
+				})
+			}
+		}
+	}
+}
+
+// Bedrock reports cached tokens apart from the prompt's. Nova names them
+// differently on InvokeModelWithResponseStream (the counts are of a real
+// answer), and Claude reports them twice, at the start and in Bedrock's metrics.
+func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
+	t.Parallel()
+	c := streamedCall{vendor: models.BEDROCK, path: "/model/m/invoke-with-response-stream", body: `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`}
+	nova := func(read, write int) string {
+		return string(invokeChunk(t, `{"contentBlockDelta":{"delta":{"text":"hello"},"contentBlockIndex":0}}`)) +
+			string(invokeChunk(t, fmt.Sprintf(`{"metadata":{"usage":{"inputTokens":4,"outputTokens":3,"cacheReadInputTokenCount":%d,"cacheWriteInputTokenCount":%d}},`+
+				`"amazon-bedrock-invocationMetrics":{"inputTokenCount":0,"outputTokenCount":0}}`, read, write)))
+	}
+	claude := string(invokeChunk(t, `{"type":"message_start","message":{"usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":1871,"cache_creation_input_tokens":20}}}`)) +
+		string(invokeChunk(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`)) +
+		string(invokeChunk(t, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`)) +
+		string(invokeChunk(t, `{"type":"message_stop","amazon-bedrock-invocationMetrics":{"inputTokenCount":4,"outputTokenCount":3,"cacheReadInputTokenCount":1871,"cacheWriteInputTokenCount":20}}`))
+	for name, a := range map[string]struct {
+		body        string
+		read, write int
+	}{"nova writes": {nova(0, 1871), 0, 1871}, "nova reads": {nova(1871, 0), 1871, 0}, "claude": {claude, 1871, 20}} {
+		for _, prefix := range []string{"/llm/rest/primary", "/llm/stream/primary"} {
+			t.Run(name+prefix, func(t *testing.T) {
+				t.Parallel()
+				h := c.harness(t, c.answers(t, "", a.body))
+				c.send(t, h, prefix, c.body)
+				tokens, _ := tokensOf(t, h)
+				assert.Equal(t, []int{4, 3}, tokens)
+				recs, _ := h.usage()
+				assert.Equal(t, a.read, recs[0].CacheReadPromptTokens)
+				assert.Equal(t, a.write, recs[0].CacheWritePromptTokens)
+			})
+		}
+	}
+}
+
+// Without alt=sse Gemini streams a JSON array, whose Content-Type does not say
+// that it is a stream. The method in the path does, on every route.
+func TestStreamedAnswer_GeminiArray(t *testing.T) {
+	t.Parallel()
+	const body = `[{"candidates":[{"content":{"parts":[{"text":"hel"}]}}],"usageMetadata":{"promptTokenCount":700,"candidatesTokenCount":1}}
+,{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":700,"candidatesTokenCount":500,"totalTokenCount":1200}}]`
+	for prefix, status := range map[string]int{"/llm/call/primary": http.StatusOK, "/llm/stream/primary": http.StatusOK, "/llm/rest/primary": http.StatusBadRequest} {
+		t.Run(prefix, func(t *testing.T) {
+			t.Parallel()
+			var called atomic.Bool
+			h := cutOffVendorOf(t, models.GOOGLEAI).harness(t, func(w http.ResponseWriter, r *http.Request) {
+				called.Store(true)
+				answerWith(http.StatusOK, "application/json", body)(w, r)
+			}, false)
+			resp, got := longAnswer{vendor: models.GOOGLEAI, path: "/v1beta/models/gpt-4o:streamGenerateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`}.send(t, h, prefix, "")
+			require.Equal(t, status, resp.StatusCode, "%s", got)
+			if status != http.StatusOK {
+				assert.False(t, called.Load(), "refused before the vendor is called")
+				return
+			}
+			tokens, _ := tokensOf(t, h)
+			assert.Equal(t, []int{700, 500}, tokens)
+		})
+	}
+}
+
+// A stream that reported only its output before it ended lacks the prompt, which
+// is then estimated on every route.
+func TestStreamedAnswer_OutputWithoutPrompt(t *testing.T) {
+	t.Parallel()
+	c := streamedCall{vendor: models.BEDROCK, path: "/model/m/invoke-with-response-stream",
+		body: `{"anthropic_version":"bedrock-2023-05-31","max_tokens":9,"messages":[{"role":"user","content":"Say this is a test!"}]}`}
+	body := string(invokeChunk(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`)) +
+		string(invokeChunk(t, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":500}}`))
+	charged := map[string][]int{}
+	for _, prefix := range []string{"/llm/stream/primary", "/llm/rest/primary"} {
+		h := c.harness(t, c.answers(t, "", body))
+		c.send(t, h, prefix, c.body)
+		charged[prefix], _ = tokensOf(t, h)
+		assert.Positive(t, charged[prefix][0], prefix)
+		assert.Equal(t, 500, charged[prefix][1], prefix)
+	}
+	assert.Equal(t, charged["/llm/stream/primary"], charged["/llm/rest/primary"])
+}
+
+// A caller who leaves a compressed stream pays what the plain one costs.
+func TestStreamedAnswer_ClientLeavesCompressed(t *testing.T) {
+	t.Parallel()
+	for _, c := range streamedCalls(t) {
+		if strings.HasSuffix(c.name, "no usage") {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			padding := ": " + noise(200_000) + "\n\n" // no text, and more than the server holds back
+			switch c.vendor {
+			case models.OLLAMA:
+				padding = `{"p":"` + noise(200_000) + `"}` + "\n"
+			case models.BEDROCK:
+				padding = string(bedrockFrame(t, "ping", map[string]string{"p": noise(200_000)}))
+			}
+			leave := func(encoding string) ([]int, int) {
+				var sent bytes.Buffer
+				write, flush := io.Writer(&sent), func() error { return nil }
+				if encoding != "" {
+					z := gzip.NewWriter(&sent)
+					write, flush = z, z.Flush
+				}
+				_, _ = io.WriteString(write, strings.Repeat(c.text, 20))
+				require.NoError(t, flush())
+				text := int64(sent.Len())
+				_, _ = io.WriteString(write, padding)
+				require.NoError(t, flush())
+				h := c.harness(t, func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", c.contentType(t))
+					if encoding != "" {
+						w.Header().Set("Content-Encoding", encoding)
+					}
+					_, _ = w.Write(sent.Bytes())
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/rest/primary"+c.path, strings.NewReader(c.body))
+				require.NoError(t, err)
+				req.Header.Set("Accept-Encoding", "gzip")
+				req.Header.Set("Authorization", "Bearer "+h.apiKey)
+				if c.vendor == models.BEDROCK {
+					req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
+				}
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				_, err = io.CopyN(io.Discard, resp.Body, text) // what the client has, the gateway has read
+				require.NoError(t, err)
+				cancel()
+				tokens, l := tokensOf(t, h)
+				return tokens, l.ResponseCode
+			}
+			want, wantCode := leave("")
+			require.Positive(t, want[1])
+			got, code := leave("gzip")
+			assert.Equal(t, want, got)
+			assert.Equal(t, wantCode, code)
+		})
+	}
 }
