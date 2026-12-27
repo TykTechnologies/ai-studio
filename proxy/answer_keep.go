@@ -65,6 +65,9 @@ func (a *answerBuffer) plain(contentEncoding string) ([]byte, error) {
 // captured is plain, or the answer as it came when it can't be decoded.
 func (a *answerBuffer) captured(contentEncoding string) []byte {
 	body, err := a.plain(contentEncoding)
+	if errors.Is(err, errAnswerTooLarge) {
+		return nil // large has it
+	}
 	if err != nil {
 		logger.Errorf("the captured answer could not be decoded: %v", err)
 		return a.buffer.Bytes()
