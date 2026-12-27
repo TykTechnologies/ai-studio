@@ -117,8 +117,8 @@ returns `ErrEnterpriseFeature`. Enterprise: `enterprise/features/tykmcp/analytic
   - **Client** (`analytics_client.go`): the record's `oauth_id` names no
     issuer, so it counts only on an OAuth 2.1 proxy that validates tokens of
     exactly one issuer and takes nothing else (`soleTokenIssuer`,
-    `takesTokensOnly`; not a plain JWT proxy) and sends no actor token
-    upstream, and never through an aggregator. The App is that of the only
+    `takesTokensOnly`; not a plain JWT proxy) and does not use
+    token exchange, and never through an aggregator. The App is that of the only
     approved `token_client` binding (`soleApp`): another approved or pending
     one leaves the call without an App, and so does a rejected one in another
     tenant. The record names no tenant either: if one issuer URL serves
