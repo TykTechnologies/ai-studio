@@ -80,7 +80,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
   };
 
   const needsIssuer = ISSUER_BINDING_KINDS.includes(form.kind);
-  const canAdd = form.value.trim() !== "" && (!needsIssuer || form.issuer_id !== "");
+  const canAdd = form.value.trim() !== "" && (!needsIssuer || (form.issuer_id !== "" && form.tenant_id.trim() !== ""));
 
   const add = async () => {
     setError("");
@@ -144,6 +144,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
                 {b.own_key ? "The agent's own key" : b.value}
                 {b.tenant_id ? ` (tenant ${b.tenant_id})` : ""}
                 {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
+                {!b.tenant_id && ISSUER_BINDING_KINDS.includes(b.kind) && " (no tenant ID: remove it and add it again)"}
               </TableCell>
               <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
               <TableCell>{b.own_key ? "—" : b.approval_status}</TableCell>
@@ -184,7 +185,14 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
                   </MenuItem>
                 ))}
               </TextField>
-              <TextField size="small" label="Tenant ID" value={form.tenant_id} onChange={setField("tenant_id")} />
+              <TextField
+                size="small"
+                required
+                label="Tenant ID"
+                value={form.tenant_id}
+                onChange={setField("tenant_id")}
+                helperText="As in the token's tenant claim. For Microsoft Entra ID, the directory (tenant) ID."
+              />
             </>
           )}
           <TextField

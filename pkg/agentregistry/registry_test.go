@@ -399,3 +399,50 @@ func TestEntraAgent(t *testing.T) {
 	}
 	assert.Nil(t, (*Registry)(nil).EntraAgent(1, "bot"))
 }
+
+// OtherTenant finds the agent of a token only when no binding has the token's
+// tenant, under the token's issuer, for an actor that this issuer names.
+func TestOtherTenant(t *testing.T) {
+	r := New([]*pb.AgentAppConfig{
+		{AppId: 1, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "", "none"), binding(models.AppBindingTokenSubject, 1, "t2", "other")}},
+		{AppId: 2, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t2", "twice"), binding(models.AppBindingTokenSubject, 1, "t1", "twice")}},
+		{AppId: 3, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t2", "client"), binding(models.AppBindingTokenClient, 1, "t1", "client")}},
+		{AppId: 4, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingTokenClient, 1, "t2", "only-client"), binding(models.AppBindingEntraAgent, 2, "t2", "elsewhere")}},
+	})
+	foreign := verified("none")
+	foreign.Issuer = "https://other.example"
+	declared := verified("none")
+	declared.Verification = ""
+	for name, tc := range map[string]struct {
+		actor, subject *authidentity.Principal
+		issuer         uint
+		want           uint
+	}{
+		"no tenant":                       {actor: verified("none"), want: 1},
+		"another tenant":                  {actor: verified("other"), want: 1},
+		"as the subject":                  {subject: verified("other"), want: 1},
+		"a subject beside its actor":      {subject: verified("other"), actor: verified("twice"), want: 1},
+		"one of two has the tenant":       {actor: verified("twice")},
+		"that one as the subject":         {subject: verified("twice")},
+		"its token client has the tenant": {actor: verified("client")},
+		"a token client":                  {actor: verified("only-client")},
+		"nobody's":                        {actor: verified("stranger"), subject: verified("alice")},
+		"bound under another issuer":      {actor: verified("elsewhere")},
+		"under that issuer":               {actor: verified("elsewhere"), issuer: 2, want: 4},
+		"an actor of another issuer":      {actor: foreign},
+		"a declared actor":                {actor: declared},
+		"no principals":                   {},
+	} {
+		req := Request{Identity: &authidentity.IdentityContext{Actor: tc.actor, Subject: tc.subject}, IssuerID: 1, IssuerURL: issuer, TenantID: "t1"}
+		if tc.issuer != 0 {
+			req.IssuerID = tc.issuer
+		}
+		var got uint
+		if a := r.OtherTenant(req); a != nil {
+			got = a.AppID
+		}
+		assert.Equal(t, tc.want, got, name)
+	}
+	assert.Nil(t, r.OtherTenant(Request{IssuerID: 1}))
+	assert.Nil(t, (*Registry)(nil).OtherTenant(Request{}))
+}
