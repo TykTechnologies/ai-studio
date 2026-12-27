@@ -14,7 +14,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
-	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
@@ -545,9 +544,16 @@ func (u *bedrockUsage) read(ev streamEvent) {
 		if !bytes.Contains(inner, []byte(`"usage"`)) && !bytes.Contains(inner, []byte(`"amazon-bedrock-invocationMetrics"`)) {
 			return // most chunks
 		}
+		type nested struct {
+			Usage json.RawMessage `json:"usage"`
+		}
 		var e struct {
-			Type    string `json:"type"`
-			Metrics *struct {
+			Type string `json:"type"`
+			nested
+			Message  nested `json:"message"`  // Claude's message_start
+			Metadata nested `json:"metadata"` // Nova
+			Response nested `json:"response"` // OpenAI's response.completed
+			Metrics  *struct {
 				Input      int `json:"inputTokenCount"`
 				Output     int `json:"outputTokenCount"`
 				CacheRead  int `json:"cacheReadInputTokenCount"`
@@ -560,17 +566,21 @@ func (u *bedrockUsage) read(ev streamEvent) {
 				*count = n
 			}
 		}
-		own := requestformat.ParseUsage(string(models.BEDROCK), inner)
-		set(&u.prompt, own.InputTokens)
-		set(&u.cacheRead, own.CacheReadTokens)
-		set(&u.cacheWrite, own.CacheWriteTokens)
-		if e.Type != "message_start" { // its output count is a placeholder
-			set(&u.response, own.OutputTokens)
+		for _, raw := range []json.RawMessage{e.Usage, e.Message.Usage, e.Metadata.Usage, e.Response.Usage} {
+			own := bedrockVendor.OwnUsage(raw)
+			set(&u.prompt, own.PromptTokens)
+			set(&u.cacheRead, own.CacheReadPromptTokens)
+			set(&u.cacheWrite, own.CacheWritePromptTokens)
+			if e.Type != "message_start" { // its output count is a placeholder
+				set(&u.response, own.CompletionTokens)
+			}
 		}
 		if e.Metrics == nil {
 			return
 		}
-		set(&u.prompt, e.Metrics.Input)
+		if e.Metrics.Input != u.prompt+u.cacheRead+u.cacheWrite { // else it has the cached tokens in it
+			set(&u.prompt, e.Metrics.Input)
+		}
 		set(&u.response, e.Metrics.Output)
 		set(&u.cacheRead, e.Metrics.CacheRead)
 		set(&u.cacheWrite, e.Metrics.CacheWrite)

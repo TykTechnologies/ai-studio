@@ -499,7 +499,8 @@ func (v *Bedrock) GetEmbedder(_ *models.EmbedderSpec) (*embeddings.EmbedderImpl,
 }
 
 // AnalyzeResponse reads the usage of a buffered answer: Converse's, or that of
-// InvokeModel, whose answer is in the model's own format.
+// InvokeModel or Bedrock's OpenAI-compatible API, whose answer is in the
+// model's own format.
 func (v *Bedrock) AnalyzeResponse(llm *models.LLM, app *models.App, _ int, body []byte, _ *http.Request) (*models.LLM, *models.App, models.ITokenResponse, error) {
 	if !json.Valid(body) {
 		logrus.Warn("Failed to parse Bedrock response for analytics: not valid JSON")
@@ -507,36 +508,45 @@ func (v *Bedrock) AnalyzeResponse(llm *models.LLM, app *models.App, _ int, body 
 	}
 	var converse responses.BedrockConverseResponse
 	err := json.Unmarshal(body, &converse)
-	usage := requestformat.ParseUsage(string(models.BEDROCK), body)
-	if err == nil && converse.Usage.InputTokens == usage.InputTokens && converse.Usage.OutputTokens == usage.OutputTokens &&
-		converse.Usage.CacheReadInputTokens == usage.CacheReadTokens && converse.Usage.CacheWriteInputTokens == usage.CacheWriteTokens {
-		return llm, app, &converse, nil
-	}
-	return llm, app, invokeUsage(body, usage), nil
-}
-
-// invokeUsage is the usage of an InvokeModel answer: Claude's and Nova's count
-// cached tokens apart from the input, as Converse does, the OpenAI format
-// (Mistral and others) counts them in it.
-func invokeUsage(body []byte, usage requestformat.Usage) *responses.GenericResponse {
 	var own struct {
 		Content []json.RawMessage `json:"content"`
 		Choices []json.RawMessage `json:"choices"`
-		Usage   struct {
-			PromptTokens  int                              `json:"prompt_tokens"`
-			CacheCreation responses.AnthropicCacheCreation `json:"cache_creation"`
-		} `json:"usage"`
+		Usage   json.RawMessage   `json:"usage"`
 	}
 	_ = json.Unmarshal(body, &own) // a member of another type is left out
-	if own.Usage.PromptTokens > 0 {
+	usage := OwnUsage(own.Usage)
+	if err == nil && converse.Usage.InputTokens == usage.PromptTokens && converse.Usage.OutputTokens == usage.CompletionTokens &&
+		converse.Usage.CacheReadInputTokens == usage.CacheReadPromptTokens && converse.Usage.CacheWriteInputTokens == usage.CacheWritePromptTokens {
+		return llm, app, &converse, nil
+	}
+	usage.Choices = max(len(own.Choices), min(len(own.Content), 1))
+	return llm, app, &usage, nil
+}
+
+// OwnUsage reads a usage object in a model's own format. Claude's and Nova's
+// count cached tokens apart from the input, as Converse does. OpenAI's (chat
+// completions, which Mistral has too, and Responses) count them in it; they are
+// taken out, as each has its own price.
+func OwnUsage(raw json.RawMessage) responses.GenericResponse {
+	body, err := json.Marshal(map[string]json.RawMessage{"usage": raw})
+	if err != nil {
+		return responses.GenericResponse{}
+	}
+	usage := requestformat.ParseUsage(string(models.BEDROCK), body)
+	var own struct {
+		PromptTokens       int                              `json:"prompt_tokens"`
+		InputTokensDetails json.RawMessage                  `json:"input_tokens_details"`
+		CacheCreation      responses.AnthropicCacheCreation `json:"cache_creation"`
+	}
+	_ = json.Unmarshal(raw, &own)
+	if own.PromptTokens > 0 || own.InputTokensDetails != nil {
 		usage.InputTokens = max(0, usage.InputTokens-usage.CacheReadTokens-usage.CacheWriteTokens)
 	}
-	return &responses.GenericResponse{
-		Choices:                  max(len(own.Choices), min(len(own.Content), 1)),
+	return responses.GenericResponse{
 		PromptTokens:             usage.InputTokens,
 		CompletionTokens:         usage.OutputTokens,
 		CacheWritePromptTokens:   usage.CacheWriteTokens,
-		CacheWrite1hPromptTokens: own.Usage.CacheCreation.Ephemeral1hInputTokens,
+		CacheWrite1hPromptTokens: own.CacheCreation.Ephemeral1hInputTokens,
 		CacheReadPromptTokens:    usage.CacheReadTokens,
 	}
 }
