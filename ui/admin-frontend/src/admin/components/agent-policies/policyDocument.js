@@ -135,11 +135,13 @@ export const SECTIONS = [
     key: "credential",
     title: "Sign-in to the gateway",
     start: { mode: "gateway_login" },
+    communityStart: { mode: "static" },
     fields: [
       {
         path: ["mode"],
         kind: "select",
         label: "How the agent signs in",
+        enterprise: ["gateway_login", "helper", "oauth"],
         options: [
           ["gateway_login", "Its built-in gateway login"],
           ["helper", "A helper command (tyk-ai token)"],

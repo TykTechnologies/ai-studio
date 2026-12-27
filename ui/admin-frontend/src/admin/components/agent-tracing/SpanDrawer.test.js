@@ -40,6 +40,25 @@ describe("SpanDrawer identity rows", () => {
     expect(agentTracingService.getSpan).toHaveBeenCalledWith(ids.llm1, detail().session.app_id);
   });
 
+  it.each([
+    ["verified", ""],
+    ["declared", "(declared, not verified)"],
+    ["asserted", "(asserted by the agent)"],
+    ["none", "(not verified)"],
+    ["something new", "(not verified)"],
+    [undefined, ""],
+  ])("marks a subject whose verification is %s", async (verification, mark) => {
+    const attributes = verification ? { "tyk.identity.subject.verification": verification } : {};
+    agentTracingService.getSpan.mockResolvedValue({
+      span: { ...spans[0], on_behalf_of: "alice", attributes },
+      events: [],
+      resources: [],
+    });
+    renderDrawer();
+    const cell = await rowValue("On behalf of");
+    expect(cell.textContent.trim()).toBe(`alice ${mark}`.trim());
+  });
+
   it("leaves the rows out for a span without an identity", async () => {
     const read = Promise.resolve({ span: spans[0], events: [], resources: [] });
     agentTracingService.getSpan.mockReturnValue(read);

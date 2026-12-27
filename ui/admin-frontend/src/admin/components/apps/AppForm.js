@@ -742,7 +742,7 @@ const AppForm = ({ kind = "app" }) => {
               />
             </Grid>
             <Grid item xs={12}>
-              <FormControl fullWidth error={!!errors.user_id}>
+              <FormControl fullWidth required error={!!errors.user_id}>
                 <InputLabel id="appform-user-label">{isAgent ? "Owner" : "User"}</InputLabel>
                 <Select
                   labelId="appform-user-label"
@@ -750,7 +750,6 @@ const AppForm = ({ kind = "app" }) => {
                   value={app.user_id}
                   onChange={handleChange}
                   disabled={memberApp}
-                  required
                 >
                   {users.map((user) => (
                     <MenuItem key={user.id} value={user.id}>

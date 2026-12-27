@@ -87,7 +87,7 @@ func (f *settingsFixture) assign(t *testing.T, projectID *uint, packID string) *
 
 func (f *settingsFixture) assignTo(t *testing.T, agentType string, projectID *uint, packID string) *models.AgentPolicyAssignment {
 	t.Helper()
-	a, err := f.packs.Assign(agentType, projectID, packID)
+	a, err := f.packs.Assign(agentType, projectID, packID, agentType)
 	require.NoError(t, err)
 	return a
 }

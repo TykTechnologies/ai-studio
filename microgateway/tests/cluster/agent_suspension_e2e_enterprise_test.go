@@ -392,9 +392,9 @@ func TestE2E_DeactivatedAgentApp(t *testing.T) {
 				Client:  &authidentity.Client{ID: "carrier"},
 				Subject: &authidentity.Principal{ID: subject, Verification: authidentity.VerificationVerified}}
 			if actor != "" {
-				id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationVerified}
+				id.Actor = &authidentity.Principal{Issuer: studio.issuer.IssuerURL, ID: actor, Verification: authidentity.VerificationVerified}
 			}
-			got, err := services.InstalledAgents().Resolve(agentregistry.Request{Identity: id, IssuerID: studio.issuer.ID, TenantID: "t"})
+			got, err := services.InstalledAgents().Resolve(agentregistry.Request{Identity: id, IssuerID: studio.issuer.ID, IssuerURL: studio.issuer.IssuerURL, TenantID: "t"})
 			if r := refusal(err); r != nil {
 				return r
 			}

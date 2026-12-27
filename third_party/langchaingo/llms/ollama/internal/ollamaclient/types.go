@@ -96,6 +96,9 @@ type ChatResponse struct {
 	Message   *Message  `json:"message,omitempty"`
 
 	Done bool `json:"done"`
+	// Tyk: why the answer ended: "stop", or "length" at num_predict. Older
+	// servers leave it out.
+	DoneReason string `json:"done_reason,omitempty"`
 
 	Metrics
 }

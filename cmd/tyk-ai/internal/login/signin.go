@@ -27,16 +27,29 @@ func call(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, httpx.Timeout)
 }
 
-// refuseLocked returns an error when t's current login is in a locked store: a new
-// one could not be kept there either. It does not matter with InFile.
-func (m *Manager) refuseLocked(ctx context.Context, t cliflags.Target) error {
-	if m.InFile {
+// checkKey is a key that the system's store never has.
+const checkKey = "check"
+
+// checkStore returns an error when a new login could not be kept in the system's
+// store, as far as reading tells: before the user approves it. A locked store is
+// only found out when t's current login is in it. It does not matter with InFile.
+func (m *Manager) checkStore(ctx context.Context, t cliflags.Target) error {
+	if m.InFile || m.System == nil {
 		return nil
 	}
 	if _, _, err := m.current(ctx, t); errors.Is(err, secret.ErrLocked) {
 		return err
 	}
-	return nil
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	switch _, err := m.System.Get(ctx, checkKey); {
+	case err == nil, errors.Is(err, secret.ErrNotFound):
+		return nil
+	case errors.Is(err, secret.ErrLocked):
+		return m.storeLocked(t)
+	default:
+		return m.storeFailed(t, err)
+	}
 }
 
 // LoginDevice signs t in with a code the user approves in any browser
@@ -50,7 +63,7 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 		ExpiresIn  int    `json:"expires_in"`
 		Interval   int    `json:"interval"`
 	}
-	if err := m.refuseLocked(ctx, t); err != nil {
+	if err := m.checkStore(ctx, t); err != nil {
 		return err
 	}
 	reqCtx, cancel := call(ctx)
@@ -109,7 +122,7 @@ const callbackPath = "/callback"
 func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
 	defer cancel()
-	if err := m.refuseLocked(ctx, t); err != nil {
+	if err := m.checkStore(ctx, t); err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -214,9 +227,9 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 		revoke(tok)
 		switch {
 		case errors.Is(err, secret.ErrLocked):
-			return fmt.Errorf("the sign-in could not be saved: %w", storeLocked(t))
+			return fmt.Errorf("the sign-in could not be saved: %w", m.storeLocked(t))
 		case rec.Store != secret.FileName:
-			return storeFailed(t, err)
+			return m.storeFailed(t, err)
 		}
 		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}

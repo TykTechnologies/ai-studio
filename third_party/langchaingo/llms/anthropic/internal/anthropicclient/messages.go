@@ -11,6 +11,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
 var (
@@ -275,48 +277,41 @@ func (c *Client) createMessage(ctx context.Context, payload *messagePayload, bet
 	return &response, nil
 }
 
-type MessageEvent struct {
-	Response *MessageResponsePayload
-	Err      error
-}
-
 func parseStreamingMessageResponse(ctx context.Context, r *http.Response, payload *messagePayload) (*MessageResponsePayload, error) {
 	scanner := bufio.NewScanner(r.Body)
-	eventChan := make(chan MessageEvent)
-
-	go func() {
-		defer close(eventChan)
-		var response MessageResponsePayload
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" || !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			data := strings.TrimPrefix(line, "data: ")
-			event, err := parseStreamEvent(data)
-			if err != nil {
-				eventChan <- MessageEvent{Response: nil, Err: fmt.Errorf("failed to parse stream event: %w", err)}
-				return
-			}
-			response, err = processStreamEvent(ctx, event, payload, response, eventChan)
-			if err != nil {
-				eventChan <- MessageEvent{Response: nil, Err: fmt.Errorf("failed to process stream event: %w", err)}
-				return
-			}
+	// Tyk: read on the caller's goroutine. Upstream used a second one, which
+	// stayed blocked on its channel when this function returned early.
+	var response MessageResponsePayload
+	var final *MessageResponsePayload // set by message_stop
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" || !strings.HasPrefix(line, "data:") {
+			continue
 		}
-		if err := scanner.Err(); err != nil {
-			eventChan <- MessageEvent{Response: nil, Err: fmt.Errorf("issue scanning response: %w", err)}
+		data := strings.TrimPrefix(line, "data: ")
+		event, err := parseStreamEvent(data)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse stream event: %w", err)
 		}
-	}()
-
-	var lastResponse *MessageResponsePayload
-	for event := range eventChan {
-		if event.Err != nil {
-			return nil, event.Err
+		switch event["type"] {
+		case "message_stop":
+			stopped := response
+			final = &stopped
+			continue
+		case "error":
+			return nil, fmt.Errorf("received error event: %v", event)
 		}
-		lastResponse = event.Response
+		response, err = processStreamEvent(ctx, event, payload, response)
+		if err != nil {
+			return nil, fmt.Errorf("failed to process stream event: %w", err)
+		}
 	}
-	return lastResponse, nil
+	// Tyk: without message_stop the stream was cut off; upstream returned
+	// what had arrived. After it, a read error no longer matters.
+	if final == nil {
+		return nil, fmt.Errorf("issue scanning response: %w", llms.StreamCutOffError(ctx, scanner.Err()))
+	}
+	return final, nil
 }
 
 func parseStreamEvent(data string) (map[string]interface{}, error) {
@@ -325,7 +320,7 @@ func parseStreamEvent(data string) (map[string]interface{}, error) {
 	return event, err
 }
 
-func processStreamEvent(ctx context.Context, event map[string]interface{}, payload *messagePayload, response MessageResponsePayload, eventChan chan<- MessageEvent) (MessageResponsePayload, error) {
+func processStreamEvent(ctx context.Context, event map[string]interface{}, payload *messagePayload, response MessageResponsePayload) (MessageResponsePayload, error) {
 	eventType, ok := event["type"].(string)
 	if !ok {
 		return response, ErrInvalidEventType
@@ -341,12 +336,8 @@ func processStreamEvent(ctx context.Context, event map[string]interface{}, paylo
 		return handleContentBlockStop(event, response)
 	case "message_delta":
 		return handleMessageDeltaEvent(event, response)
-	case "message_stop":
-		eventChan <- MessageEvent{Response: &response, Err: nil}
 	case "ping":
 		// Nothing to do here
-	case "error":
-		eventChan <- MessageEvent{Response: nil, Err: fmt.Errorf("received error event: %v", event)}
 	default:
 		log.Printf("unknown event type: %s - %v", eventType, event)
 	}

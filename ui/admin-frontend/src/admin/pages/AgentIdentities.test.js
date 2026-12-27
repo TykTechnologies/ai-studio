@@ -139,6 +139,7 @@ describe("AgentIdentities", () => {
   });
 
   it("shows allocation, spend and last seen from one call for the page", async () => {
+    mockEnterprise = true;
     listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 50 }), agent(2, {}), agent(3, { monthly_budget: 10 })]));
     getAppActivity.mockResolvedValue({
       byId: {
@@ -167,6 +168,7 @@ describe("AgentIdentities", () => {
   // Spend and allocation are in the period's currency; a period that mixes
   // currencies lists each and shows no share (znqr.150).
   it("shows spend and allocation in the period's currency", async () => {
+    mockEnterprise = true;
     listAgentApps.mockReturnValue(
       page([agent(1, { monthly_budget: 50 }), agent(2, { monthly_budget: 50 }), agent(3, { monthly_budget: 50 })])
     );
@@ -190,7 +192,23 @@ describe("AgentIdentities", () => {
     expect(screen.getByTestId("agent-spend-3")).not.toHaveTextContent("$");
   });
 
+  it("shows no allocation or spend in the Community Edition, but last seen", async () => {
+    listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 75 })]));
+    getAppActivity.mockResolvedValue({
+      byId: { 1: { app_id: 1, current_usage: 0, percentage: 0, last_seen: "2026-12-14T09:30:00Z" } },
+      lastSeenShown: true,
+    });
+    renderList();
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-last-seen-1")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString())
+    );
+    expect(screen.queryByText("Allocation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Spend this period")).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
   it("hides last seen without proxy-logs read, and spend without analytics read", async () => {
+    mockEnterprise = true;
     listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 50 })]));
     getAppActivity.mockResolvedValue({ byId: { 1: { app_id: 1, current_usage: 3, percentage: 6, last_seen: null } }, lastSeenShown: false });
     const { unmount } = renderList();

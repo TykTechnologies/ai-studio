@@ -112,8 +112,11 @@ func TestAgentApps_Bindings(t *testing.T) {
 	} {
 		_, err := s.CreateAppBinding(app.ID, b, user.ID)
 		var ee *BindingEditionError
-		assert.ErrorAs(t, err, &ee, b.Kind)
+		if assert.ErrorAs(t, err, &ee, b.Kind) {
+			assert.NotContains(t, ee.Error(), b.Kind, "named as users know it")
+		}
 	}
+	assert.Contains(t, (&BindingEditionError{Kind: models.AppBindingTokenClient}).Error(), "an identity provider's client is an Enterprise Edition feature")
 	EnterpriseBindingsAvailable = func() bool { return true }
 	// The token client has its own route (PUT token-binding) with the
 	// enterprise checks; this one refuses it in either edition.

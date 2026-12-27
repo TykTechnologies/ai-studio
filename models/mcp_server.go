@@ -400,6 +400,10 @@ type MCPServerResponse struct {
 	ToolCatalogueIDs []uint                   `json:"tool_catalogue_ids,omitempty"`
 	ToolCatalogues   []MCPServerCatalogueView `json:"tool_catalogues,omitempty"`
 	Bundle           []MCPServerPolicyPinView `json:"bundle,omitempty"`
+	BundleWarnings   []string                 `json:"bundle_warnings,omitempty"` // what an administrator should know about the bundle
+	// UpstreamWarnings say which audiences of its token exchange the server
+	// accepts or lacks. In server details only.
+	UpstreamWarnings []string `json:"upstream_warnings,omitempty"`
 
 	// AllowInternalHost is the server's admin-only "Allow internal host"
 	// switch (w4e); this is the administrator API shape.

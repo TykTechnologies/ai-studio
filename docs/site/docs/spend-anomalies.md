@@ -158,6 +158,8 @@ When nothing rose, or it cannot be worked out, there is no driver.
 
 **Contributors** are the top 3 values that grew the most against their own usual level, across these dimensions: model, App, LLM, token type (prompt, response, cache read, cache write), user, on behalf of, acting agent, interaction type and service tier. An App anomaly does not list Apps, and an LLM anomaly does not list LLMs. Chat usage with no App shows as "Studio Chat". Dimensions with a single value (every request used the same model, say) explain nothing on their own, so they are listed only when there is room.
 
+An "on behalf of" name is marked when any of that user's calls in the window was not verified, as [agent sessions](./agent-tracing.md#sessions) mark theirs. "(verification not recorded)" means that AI Studio doesn't know how the name was established, for example because the calls were recorded before 2.4.
+
 After these come the **project** and the **agent type** that grew the most, if there are any. They are listed apart because each covers several of the values above. An App anomaly has no project. Agent types are those of the [catalog](./coding-agents.md#agent-types), whether verified or only recognised.
 
 In a mass event with more than 200 scopes flagged in the same window, the Apps with the smallest excess are recorded without contributors, to keep the check fast. Their contributor list is empty.

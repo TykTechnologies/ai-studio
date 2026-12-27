@@ -42,8 +42,11 @@ func testRegistry() *Registry {
 	})
 }
 
+// issuer is token issuer 1, which names the verified principals below.
+const issuer = "https://idp.example"
+
 func verified(id string) *authidentity.Principal {
-	return &authidentity.Principal{ID: id, Verification: authidentity.VerificationVerified}
+	return &authidentity.Principal{Issuer: issuer, ID: id, Verification: authidentity.VerificationVerified}
 }
 
 func code(err error) string {
@@ -64,31 +67,31 @@ func TestResolve(t *testing.T) {
 		refuse string
 	}{
 		{name: "client credentials: the client is the actor",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Actor: verified("client-10"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Actor: verified("client-10"), Client: &authidentity.Client{ID: "client-10"}}},
 			agent: 10},
 		{name: "an agent bound by its token subject acts as itself (subject mode not human)",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("sub-10")}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("sub-10")}},
 			agent: 10},
 		{name: "Entra agent actor",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
 			agent: 11},
 		{name: "actor and client on different agents: the actor wins",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("alice"), Actor: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("alice"), Actor: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
 			agent: 11},
 		{name: "human subject with no actor: the Agent comes from the client",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("alice"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("alice"), Client: &authidentity.Client{ID: "client-10"}}},
 			agent: 10},
 		{name: "a human subject bound as an agent is a misconfiguration",
-			req:    Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("sub-10"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:    Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("sub-10"), Client: &authidentity.Client{ID: "client-10"}}},
 			refuse: authidentity.ErrInvalidToken},
 		{name: "a human subject bound as an Entra agent too",
-			req:    Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:    Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("agent-oid-11"), Client: &authidentity.Client{ID: "client-10"}}},
 			refuse: authidentity.ErrInvalidToken},
 		{name: "bindings are per issuer and tenant",
-			req:   Request{IssuerID: 1, TenantID: "other", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("client-10"), Client: &authidentity.Client{ID: "client-10"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "other", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("client-10"), Client: &authidentity.Client{ID: "client-10"}}},
 			agent: 0},
 		{name: "a declared actor resolves nothing",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: &authidentity.Principal{ID: "agent-oid-11", Verification: authidentity.VerificationDeclared}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: &authidentity.Principal{ID: "agent-oid-11", Verification: authidentity.VerificationDeclared}}},
 			agent: 0},
 		{name: "SPIFFE ID",
 			req:   Request{Identity: &authidentity.IdentityContext{AppID: 99, CredentialType: authidentity.CredentialSVIDJWT, Actor: verified("spiffe://example.org/bot")}},
@@ -103,7 +106,7 @@ func TestResolve(t *testing.T) {
 			req:   Request{OAuthClient: true, Identity: &authidentity.IdentityContext{AppID: 99, Subject: verified("7"), Client: &authidentity.Client{ID: "https://client.example/meta.json"}}},
 			agent: 12},
 		{name: "an OAuth client id is not a token client",
-			req:   Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Subject: verified("alice"), Client: &authidentity.Client{ID: "mcp-client"}}},
+			req:   Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Subject: verified("alice"), Client: &authidentity.Client{ID: "mcp-client"}}},
 			agent: 0},
 		{name: "key: the agent App's own key",
 			req:   Request{Identity: &authidentity.IdentityContext{AppID: 15, CredentialType: authidentity.CredentialAppSecret}},
@@ -118,10 +121,10 @@ func TestResolve(t *testing.T) {
 			req:    Request{Identity: &authidentity.IdentityContext{AppID: 14, CredentialType: authidentity.CredentialAppSecret}},
 			refuse: authidentity.ErrAgentSuspended},
 		{name: "suspended agent as the actor",
-			req:    Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Actor: verified("client-13")}},
+			req:    Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Actor: verified("client-13")}},
 			refuse: authidentity.ErrAgentSuspended},
 		{name: "an active actor does not unlock a suspended agent App",
-			req:    Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 13, Actor: verified("agent-oid-11")}},
+			req:    Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 13, Actor: verified("agent-oid-11")}},
 			refuse: authidentity.ErrAgentSuspended},
 	}
 	for _, c := range cases {
@@ -150,7 +153,7 @@ func TestResolve_RefusalStatuses(t *testing.T) {
 	var ie *authidentity.Error
 	require.ErrorAs(t, err, &ie)
 	assert.Equal(t, 403, ie.Status())
-	_, err = r.Resolve(Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("sub-10")}})
+	_, err = r.Resolve(Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 10, Subject: verified("sub-10")}})
 	require.ErrorAs(t, err, &ie)
 	assert.Equal(t, 401, ie.Status())
 	assert.Equal(t, ReasonSubjectIsAgent, ie.Detail, "the reason is for the log")
@@ -273,7 +276,7 @@ func TestNewUnchecked(t *testing.T) {
 		"an ordinary App":          {id: authidentity.IdentityContext{AppID: 99}},
 		"an agent known suspended": {id: authidentity.IdentityContext{AppID: 13}, code: authidentity.ErrAgentSuspended},
 	} {
-		_, err := r.Resolve(Request{IssuerID: 1, TenantID: "t1", Identity: &tc.id})
+		_, err := r.Resolve(Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &tc.id})
 		switch {
 		case tc.want != nil:
 			assert.ErrorIs(t, err, tc.want, name)
@@ -301,7 +304,7 @@ func TestActorAgent(t *testing.T) {
 		{"asserted actor", &authidentity.Principal{ID: "sub-10", Verification: authidentity.VerificationAsserted}, 0, ""},
 		{"no actor", nil, 0, ""},
 	} {
-		agent, kind := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{
+		agent, kind := r.ActorAgent(Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{
 			Actor: tc.actor, Client: &authidentity.Client{ID: "client-10"}}})
 		assert.Equal(t, tc.kind, kind, tc.name)
 		if tc.app == 0 {
@@ -310,7 +313,54 @@ func TestActorAgent(t *testing.T) {
 			assert.Equal(t, tc.app, agent.AppID, tc.name)
 		}
 	}
-	agent, _ := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1"})
+	// Contract R2: the actor is (act.iss or iss, act.sub). The token's issuer
+	// speaks for its own actors only.
+	for _, id := range []string{"sub-10", "agent-oid-11", "client-10", "client-13"} {
+		for iss, own := range map[string]bool{issuer: true, issuer + "/": true, "https://other.example": false, "HTTPS://IDP.EXAMPLE": false,
+			issuer + "/realm": false, "": false} {
+			actor := verified(id)
+			actor.Issuer = iss
+			req := Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: actor}}
+			agent, kind := r.ActorAgent(req)
+			resolved, err := r.Resolve(req)
+			assert.Equal(t, own, agent != nil, "%s of %q", id, iss)
+			assert.Equal(t, own, kind != "", "%s of %q", id, iss)
+			switch {
+			case !own:
+				assert.NoError(t, err, "%s of %q", id, iss)
+				assert.Nil(t, resolved, "%s of %q: Resolve agrees", id, iss)
+			case !agent.Usable():
+				var refused *authidentity.Error
+				require.ErrorAs(t, err, &refused, "%s of %q", id, iss)
+				assert.Equal(t, authidentity.ErrAgentSuspended, refused.Code, "%s of %q", id, iss)
+			default:
+				require.NoError(t, err, "%s of %q", id, iss)
+				assert.Same(t, agent, resolved, "%s of %q: Resolve agrees", id, iss)
+			}
+		}
+	}
+	// Nobody can say whose the actor is when the issuer's URL is not known:
+	// refused, never served as if no agent acted.
+	gone := Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{AppID: 99, Actor: verified("sub-10")}}
+	agent, _ := r.ActorAgent(gone)
+	assert.Nil(t, agent)
+	assert.True(t, gone.IssuerUnknown())
+	_, err := r.Resolve(gone)
+	assert.ErrorIs(t, err, ErrUnresolved)
+	gone.Identity = &authidentity.IdentityContext{AppID: 99, Client: &authidentity.Client{ID: "client-10"}}
+	assert.False(t, gone.IssuerUnknown(), "no actor")
+	own, err := r.Resolve(gone)
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, own.AppID, "the client is bound by the issuer's id")
+	// A workload's SPIFFE ID is no subject of the token beside its certificate.
+	workload := verified("spiffe://example.org/bot")
+	workload.Issuer = "spiffe://example.org"
+	agent, kind := r.ActorAgent(Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1",
+		Identity: &authidentity.IdentityContext{CredentialType: authidentity.CredentialSVIDX509, Actor: workload}})
+	require.NotNil(t, agent)
+	assert.Equal(t, models.AppBindingSPIFFE, kind)
+
+	agent, _ = r.ActorAgent(Request{IssuerID: 1, IssuerURL: issuer, TenantID: "t1"})
 	assert.Nil(t, agent, "no identity")
 	agent, _ = (*Registry)(nil).ActorAgent(Request{})
 	assert.Nil(t, agent, "no registry")

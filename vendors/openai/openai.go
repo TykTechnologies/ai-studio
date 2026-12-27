@@ -140,32 +140,32 @@ func (v *OpenAI) AnalyzeResponse(llm *models.LLM, app *models.App, statusCode in
 // reportedUsage is the token usage in an answer of any endpoint, under either
 // pair of names OpenAI uses; nil when it has none, as for audio.
 func reportedUsage(body []byte) *responses.GenericResponse {
-	type details struct {
-		Cached int `json:"cached_tokens"`
-	}
 	var answer struct {
 		Model string `json:"model"`
 		Usage struct {
-			Prompt            *int    `json:"prompt_tokens"`
-			Input             *int    `json:"input_tokens"`
-			Completion        int     `json:"completion_tokens"`
-			Output            int     `json:"output_tokens"`
-			PromptDetails     details `json:"prompt_tokens_details"`
-			InputTokenDetails details `json:"input_tokens_details"`
+			Prompt            *int                          `json:"prompt_tokens"`
+			Input             *int                          `json:"input_tokens"`
+			Completion        int                           `json:"completion_tokens"`
+			Output            int                           `json:"output_tokens"`
+			PromptDetails     responses.PromptTokensDetails `json:"prompt_tokens_details"`
+			InputTokenDetails responses.PromptTokensDetails `json:"input_tokens_details"`
 		} `json:"usage"`
 	}
 	_ = json.Unmarshal(body, &answer) // a field of another type leaves the rest
 	u := answer.Usage
-	prompt, completion, cached := u.Prompt, u.Completion, u.PromptDetails.Cached
+	prompt, completion, cache := u.Prompt, u.Completion, u.PromptDetails
 	if prompt == nil {
-		prompt, completion, cached = u.Input, u.Output, u.InputTokenDetails.Cached
+		prompt, completion, cache = u.Input, u.Output, u.InputTokenDetails
 	}
 	if prompt == nil {
 		return nil
 	}
-	// Counts are never negative, and cached tokens are part of the prompt's.
+	// Counts are never negative, and those read from the cache and written to it
+	// are part of the prompt's.
 	in := max(*prompt, 0)
-	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: min(max(cached, 0), in)}
+	read := min(max(cache.CachedTokens, 0), in)
+	write := min(max(cache.CacheWriteTokens, 0), in-read)
+	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: read, CacheWritePromptTokens: write}
 }
 
 func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {

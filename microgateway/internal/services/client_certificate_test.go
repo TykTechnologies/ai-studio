@@ -319,6 +319,7 @@ func TestTokenAuthenticator_CertificateAndToken(t *testing.T) {
 		"a user, another agent's client the binding table has not yet": "user:alice:other-new",
 		"a user, the token names another agent":                        "act:alice:web:other-entra",
 		"a user, the token names an actor that is no agent":            "act:alice:web:someone",
+		"a user, the token names the agent's subject elsewhere":        "act:alice:web:bot-sub@other.example.test",
 		"a user, through another agent's Entra identity":               "act:alice:other-entra:other-entra",
 		"a user, the agent's client, the token names another agent":    "act:alice:bot-cli:other-entra",
 		"no user, another agent's client":                              "cc:other-cli",
@@ -360,12 +361,17 @@ func TestTokenAuthenticator_CertificateAndToken(t *testing.T) {
 		refused(t, bot, "user:new:web", authidentity.ErrSubjectNotProvisioned, "")
 		assert.Len(t, asks.all(), 1, "the hub is asked to provision the user, as for any acting agent")
 	})
-	t.Run("the SPIFFE ID as another agent's client under the token's issuer", func(t *testing.T) {
+	// The certificate names the workload, not the token's issuer: a subject of
+	// that issuer that reads the same is another identity (contract R2).
+	t.Run("the SPIFFE ID as another agent's subject under the token's issuer", func(t *testing.T) {
 		installAgentApps([]*pb.AgentAppConfig{
 			{AppId: agent, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{spiffe(bot)}},
 			{AppId: second, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{issued(models.AppBindingTokenSubject, bot)}},
 		}, time.Time{}, time.Time{})
-		refused(t, bot, "user:alice:web", "", tokenauth.ReasonAgentMismatch)
+		got, err := auth(bot, "user:alice:web")
+		require.NoError(t, err)
+		assert.EqualValues(t, agent, got.AppID)
+		refused(t, bot, "act:alice:web:"+bot, "", tokenauth.ReasonAgentMismatch)
 		registry(models.AgentStatusActive)
 	})
 	// A full table replaces the live SPIFFE IDs too.

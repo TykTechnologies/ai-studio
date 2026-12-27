@@ -39,6 +39,8 @@ var (
 	// ErrUnexpected: something answered, but not as Studio does: a wrong URL,
 	// a proxy, a sign-in client that was removed. The login is kept.
 	ErrUnexpected = errors.New("unexpected answer from AI Studio")
+	// ErrUnreadable: the secret store failed. A locked one is secret.ErrLocked.
+	ErrUnreadable = errors.New("could not read the saved token")
 )
 
 const (
@@ -69,6 +71,8 @@ type Manager struct {
 	// InFile keeps a new login in a file, though there is a System. The
 	// login's record says so to every later call.
 	InFile bool
+	// InFileCommand is the command that errors name to do so, "" for a login.
+	InFileCommand string
 }
 
 // record is a login without its tokens.
@@ -153,14 +157,21 @@ func notLoggedIn(t cliflags.Target) error {
 }
 
 // storeLocked says so, with the command that does without the store at the end.
-func storeLocked(t cliflags.Target) error {
-	return fmt.Errorf("%w. Unlock it, or keep the sign-in in a file: %s --in-file", secret.ErrLocked, t.Command("login"))
+func (m *Manager) storeLocked(t cliflags.Target) error {
+	return fmt.Errorf("%w. Unlock it, or keep the sign-in in a file: %s", secret.ErrLocked, m.inFileCommand(t))
 }
 
 // storeFailed is storeLocked for any other reason that a new login could not
 // be kept in the system's store.
-func storeFailed(t cliflags.Target, err error) error {
-	return fmt.Errorf("the sign-in could not be saved (%w). To keep it in a file, run: %s --in-file", err, t.Command("login"))
+func (m *Manager) storeFailed(t cliflags.Target, err error) error {
+	return fmt.Errorf("the sign-in could not be saved (%w). To keep it in a file, run: %s", err, m.inFileCommand(t))
+}
+
+func (m *Manager) inFileCommand(t cliflags.Target) string {
+	if m.InFileCommand != "" {
+		return m.InFileCommand
+	}
+	return t.Command("login") + " --in-file"
 }
 
 func loginEnded(t cliflags.Target) error {
@@ -246,10 +257,10 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 		return tok, notLoggedIn(rec.target())
 	}
 	if errors.Is(err, secret.ErrLocked) {
-		return tok, storeLocked(rec.target())
+		return tok, m.storeLocked(rec.target())
 	}
 	if err != nil {
-		return tok, fmt.Errorf("could not read the saved token: %w", err)
+		return tok, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
 	if json.Unmarshal([]byte(v), &tok) != nil || tok.Access == "" {
 		return tokens{}, notLoggedIn(rec.target())

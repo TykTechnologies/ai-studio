@@ -36,6 +36,7 @@ const (
 	AttrManagedPolicyID           = "tyk.identity.managed_policy.id"
 	AttrManagedPolicyVersion      = "tyk.identity.managed_policy.version"
 	AttrManagedPolicyVerification = "tyk.identity.managed_policy.verification"
+	AttrManagedPolicyChecksum     = "tyk.identity.managed_policy.checksum"
 	AttrManagedPolicyConflict     = "tyk.identity.managed_policy.conflict"
 	AttrDelegationMode            = "tyk.identity.delegation_mode"
 	AttrIdentityUserID            = "tyk.identity.user.id"
@@ -147,6 +148,7 @@ func Fields(c *authidentity.IdentityContext, agentName string) [][2]string {
 		add(AttrManagedPolicyID, p.ID)
 		add(AttrManagedPolicyVersion, p.Version)
 		add(AttrManagedPolicyVerification, string(p.Verification))
+		add(AttrManagedPolicyChecksum, p.Checksum)
 	}
 	if c.AgentTypeConflict {
 		add(AttrAgentTypeConflict, "true")

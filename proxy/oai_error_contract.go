@@ -284,10 +284,18 @@ func (f attemptFailure) withLoopback(relay *loopbackRelay) attemptFailure {
 		return f
 	}
 	f.headers = relay.failureHeaders()
-	inner, status, ok := relay.failure()
-	if !ok {
-		return f
+	if inner, status, ok := relay.failure(); ok {
+		f.inner, f.status, f.hasStatus = inner, status, true
 	}
-	f.inner, f.status, f.hasStatus = inner, status, true
+	return f.withInnerTimeout(relay)
+}
+
+// withInnerTimeout makes a failure whose cause was a gateway limit in the
+// inner hop the timeout it is. Both hops have limits, and which one passes
+// first must change neither the client's status nor the failover rule.
+func (f attemptFailure) withInnerTimeout(relay *loopbackRelay) attemptFailure {
+	if f.err != nil && !f.driverError && relay.timedOut() {
+		f.status, f.timedOut = http.StatusGatewayTimeout, true
+	}
 	return f
 }

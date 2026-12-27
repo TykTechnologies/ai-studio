@@ -36,13 +36,15 @@ The table displays the following columns:
    - The price charged for tokens written to the LLM's prompt cache.
    - Used for models that support prompt caching (e.g., Anthropic Claude with prompt caching).
    - If not set, cache write costs default to the input token price.
-   - For Anthropic and Bedrock models this is the price of a five-minute cache write. One-hour writes have their own price (below).
+   - For Anthropic and Bedrock models this is the price of a five-minute cache write. One-hour writes have their own price (below). For OpenAI models it is the price of a 30-minute cache write, and 12-hour writes have their own price.
    - OpenAI reports cache writes for some models only. They are part of the input tokens in its answer, and are recorded apart from them, for Chat Completions, Responses, legacy completions and batches alike.
 
-6. **Cost per 1 Hour Cache Write Token** *(Optional)*:
-   - The price charged for tokens written to the prompt cache with the one-hour TTL (`cache_control: {"type": "ephemeral", "ttl": "1h"}`, which Claude Code sends when `promptCacheTtl` is `"1h"`). Anthropic and Bedrock bill these at twice the input price, and five-minute writes at 1.25 times.
-   - Both vendors report how many of a request's cache writes had each TTL. The gateway bills the one-hour writes at this price and the rest at the cache write price, on the native Anthropic endpoint and on every Bedrock endpoint, including the Anthropic endpoint Claude Code uses.
-   - If not set (0), one-hour writes are billed at the cache write price, as before 2.4.0.
+6. **Cost per 1 Hour or 12 Hour Cache Write Token** *(Optional)*:
+   - The price for tokens that stay in the prompt cache for longer: 1 hour for Anthropic and Bedrock, 12 hours for OpenAI. The form names the price after the vendor you select.
+   - **Anthropic and Bedrock** use it for tokens written with the one-hour TTL (`cache_control: {"type": "ephemeral", "ttl": "1h"}`, which Claude Code sends when `promptCacheTtl` is `"1h"`). Anthropic and Bedrock bill these at twice the input price, and five-minute writes at 1.25 times.
+   - Both report how many of a request's cache writes had each TTL. The gateway bills the one-hour writes at this price and the rest at the cache write price, on the native Anthropic endpoint and on every Bedrock endpoint, including the Anthropic endpoint Claude Code uses. Results of Anthropic's Message Batches API are billed the same way.
+   - **OpenAI** uses it for tokens that a client asks to keep for 12 hours on the Responses API (`"prompt_cache_options": {"ttl": "12h"}`). OpenAI [bills these at 2.5 times the input price](https://developers.openai.com/api/docs/guides/prompt-caching), and 30-minute writes, its default, at 1.25 times. It reports both counts, and the gateway bills each at its own price.
+   - **If not set (0), these tokens are billed at the cache write price, so their recorded cost is too low.** For OpenAI it is at most half of what OpenAI charges. Budgets and spend are then too low as well. Set the price for each model whose clients use the longer lifetime. To correct earlier records too, use **Update and Recalculate**; it only corrects calls recorded with 2.4.0 or later, because earlier ones don't say how many tokens had the longer lifetime.
    - In the API it is `cache_write_1h_pt`, per token like the other prices.
 
 7. **Cost per Cache Read Token** *(Optional)*:

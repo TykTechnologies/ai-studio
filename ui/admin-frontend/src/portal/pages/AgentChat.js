@@ -225,7 +225,7 @@ const AgentChat = () => {
   };
 
   const handleBack = () => {
-    navigate('/agents');
+    navigate('/chat/agents');
   };
 
   const handleNewChat = () => {

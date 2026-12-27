@@ -164,6 +164,8 @@ Connected Microgateways get a change of status within a second or two, without a
 
 These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
+Only an administrator can undo an administrator's suspension, of a standalone agent as well as of a project's agent.
+
 The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
 
 ## Assurance levels
@@ -213,6 +215,8 @@ Anything else is refused with 403 `subject_not_entitled`. An admin is entitled t
 With a Model Router the user does not hold, the router picks only from the LLMs the user holds. With a Semantic Router, the user must hold the router itself.
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
+
+The preview also shows when a Microgateway would refuse every call, and why: the user has no linked token identity, or the agent is off because it is suspended or revoked, or because its App, its key or its owner is switched off.
 
 **Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). A person's own token, with which they [act as their user](./token-authentication.md#acting-as-the-user), is narrowed in the same way. App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 

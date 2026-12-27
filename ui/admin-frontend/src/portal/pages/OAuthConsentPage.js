@@ -21,6 +21,12 @@ export function redirectWarningText(kind) {
   return 'This redirect address was registered before the current redirect policy and would not be accepted today. Only continue if you trust it.';
 }
 
+// What a scope allows, for the person who is asked. Others show as they are.
+const SCOPE_TEXT = {
+  llm: 'Use LLMs through AI Studio',
+  mcp: 'Use the tools of the app you select, over MCP',
+};
+
 function OAuthConsentPage() {
   const theme = useTheme();
   const [clientName, setClientName] = useState('');
@@ -211,7 +217,7 @@ function OAuthConsentPage() {
           {scopes.length > 0 ? scopes.map((scope, index) => (
             <ListItem key={index} sx={{ py: 0.5, px: 0 }}>
               <ListItemText 
-                primary={scope} 
+                primary={SCOPE_TEXT[scope] || scope}
                 primaryTypographyProps={{ 
                   color: theme.palette.text.primary,
                   variant: 'bodyMediumDefault'
@@ -221,7 +227,7 @@ function OAuthConsentPage() {
           )) : (
             <ListItem sx={{ py: 0.5, px: 0 }}>
               <ListItemText 
-                primary={signIn ? 'Use the LLMs of the app you select' : 'Use the tools of the app you select, over MCP'}
+                primary={signIn ? 'Use the LLMs of the app you select' : SCOPE_TEXT.mcp}
                 primaryTypographyProps={{ 
                   color: theme.palette.text.primary,
                   variant: 'bodyMediumDefault'

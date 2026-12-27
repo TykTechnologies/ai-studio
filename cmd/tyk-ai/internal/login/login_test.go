@@ -165,12 +165,17 @@ type memory struct {
 	locked bool
 	// unreadable is what Get fails with.
 	unreadable error
+	// broken is what Get fails with, whatever is asked for.
+	broken error
 }
 
 func (*memory) Name() string { return "memory" }
 func (m *memory) Get(_ context.Context, k string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.broken != nil {
+		return "", m.broken
+	}
 	v, ok := m.items[k]
 	if !ok {
 		return "", secret.ErrNotFound
@@ -783,6 +788,28 @@ func TestLogin_StoreFails(t *testing.T) {
 	_, err = f.Token(t.Context(), cliflags.Target{Agent: "codex", Studio: f.target.Studio}, 0)
 	require.ErrorIs(t, err, ErrNotLoggedIn)
 	assert.Equal(t, "mcpat_secret-1", f.token(t))
+}
+
+// A keyring that does not work at all is found out before the user approves
+// anything, for a first sign-in and for a new one.
+func TestLogin_NoStore(t *testing.T) {
+	f := signedIn(t)
+	f.store.broken, f.said = errors.New("secret-tool: exit status 1: Cannot autolaunch D-Bus without X11 $DISPLAY"), nil
+	f.OpenBrowser = func(string) error { t.Error("the browser opened"); return nil }
+	for _, agent := range []string{"claude-code", "codex"} {
+		target := cliflags.Target{Agent: agent, Studio: f.target.Studio}
+		for _, signIn := range []func(context.Context, cliflags.Target) error{f.LoginDevice, f.LoginBrowser} {
+			err := signIn(t.Context(), target)
+			require.ErrorIs(t, err, f.store.broken)
+			assert.Equal(t, "the sign-in could not be saved ("+f.store.broken.Error()+"). To keep it in a file, run: "+target.Command("login")+" --in-file", err.Error())
+		}
+	}
+	assert.Zero(t, f.studio.grants("/x/claude-code/oauth/device_authorization"))
+	assert.Empty(t, f.said)
+	assert.Empty(t, f.studio.revoked)
+	f.InFile = true
+	require.NoError(t, f.LoginDevice(t.Context(), f.target))
+	assert.Equal(t, "mcpat_secret-2", f.token(t))
 }
 
 // A locked keyring is said to be locked, never taken for a missing sign-in, and

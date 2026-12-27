@@ -105,7 +105,7 @@ func (s *Store) payload(a *models.SpendAnomaly, eventID, topic string, change *E
 		if c.Dimension == DimProject || c.Dimension == DimAgentType {
 			continue
 		}
-		ev.Contributors = append(ev.Contributors, EventContributor{Dimension: c.Dimension, Value: c.Value, Expected: c.Expected * scale, Actual: c.Actual * scale})
+		ev.Contributors = append(ev.Contributors, EventContributor{Dimension: c.Dimension, Value: c.Value, Verification: c.Verification, Expected: c.Expected * scale, Actual: c.Actual * scale})
 	}
 	ev.RelatedScopes = append(ev.RelatedScopes, a.RelatedScopes...)
 	if a.Budget != nil {

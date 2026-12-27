@@ -58,8 +58,9 @@ type Denial struct {
 	// UserID is the Studio user the subject resolved to.
 	UserID uint `json:"user_id,omitempty"`
 	// ActorID is the request's actor, and SubjectID who the request was
-	// for, each with how it was established.
+	// for, each with the issuer that names it and how it was established.
 	ActorID             string                    `json:"actor_id,omitempty"`
+	ActorIssuer         string                    `json:"actor_issuer,omitempty"`
 	ActorVerification   authidentity.Verification `json:"actor_verification,omitempty"`
 	SubjectID           string                    `json:"subject_id,omitempty"`
 	SubjectIssuer       string                    `json:"subject_issuer,omitempty"`
@@ -105,7 +106,7 @@ func (d *Denial) SetIdentity(c *authidentity.IdentityContext) {
 		d.AgentID = uint(n)
 	}
 	if c.Actor != nil {
-		d.ActorID, d.ActorVerification = c.Actor.ID, c.Actor.Verification
+		d.ActorID, d.ActorIssuer, d.ActorVerification = c.Actor.ID, c.Actor.Issuer, c.Actor.Verification
 	}
 	if c.Subject != nil {
 		d.SubjectID, d.SubjectIssuer, d.SubjectVerification = c.Subject.ID, c.Subject.Issuer, c.Subject.Verification

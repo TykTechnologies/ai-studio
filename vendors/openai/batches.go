@@ -288,18 +288,14 @@ type batchLine struct {
 type batchLineBody struct {
 	Model string `json:"model"`
 	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		PromptTokensDetails struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
+		PromptTokens            int                               `json:"prompt_tokens"`
+		CompletionTokens        int                               `json:"completion_tokens"`
+		PromptTokensDetails     responses.PromptTokensDetails     `json:"prompt_tokens_details"`
 		CompletionTokensDetails responses.CompletionTokensDetails `json:"completion_tokens_details"`
 		InputTokens             int                               `json:"input_tokens"`
 		OutputTokens            int                               `json:"output_tokens"`
-		InputTokensDetails      struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
-		OutputTokensDetails responses.CompletionTokensDetails `json:"output_tokens_details"`
+		InputTokensDetails      responses.PromptTokensDetails     `json:"input_tokens_details"`
+		OutputTokensDetails     responses.CompletionTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -325,21 +321,22 @@ func viewBatchLine(line []byte) (nativeapi.ResultView, error) {
 	if b.Usage == nil {
 		return v, nil
 	}
-	in, out, cached := b.Usage.PromptTokens, b.Usage.CompletionTokens, b.Usage.PromptTokensDetails.CachedTokens
+	in, out, cache := b.Usage.PromptTokens, b.Usage.CompletionTokens, b.Usage.PromptTokensDetails
 	reasoning := b.Usage.CompletionTokensDetails.ReasoningTokens
 	if in == 0 && out == 0 {
-		in, out, cached = b.Usage.InputTokens, b.Usage.OutputTokens, b.Usage.InputTokensDetails.CachedTokens
+		in, out, cache = b.Usage.InputTokens, b.Usage.OutputTokens, b.Usage.InputTokensDetails
 		reasoning = b.Usage.OutputTokensDetails.ReasoningTokens
 	}
 	v.Usage = nativeapi.Usage{
-		Model:                b.Model,
-		InputTokens:          in,
-		OutputTokens:         out,
-		CacheReadInputTokens: cached,
-		ReasoningTokens:      reasoning,
-		Tier:                 "batch",
-		Multiplier:           BatchPriceMultiplier,
-		Billed:               true,
+		Model:                    b.Model,
+		InputTokens:              in,
+		OutputTokens:             out,
+		CacheCreationInputTokens: cache.CacheWriteTokens,
+		CacheReadInputTokens:     cache.CachedTokens,
+		ReasoningTokens:          reasoning,
+		Tier:                     "batch",
+		Multiplier:               BatchPriceMultiplier,
+		Billed:                   true,
 	}
 	return v, nil
 }

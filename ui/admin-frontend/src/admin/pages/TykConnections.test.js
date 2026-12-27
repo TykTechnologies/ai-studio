@@ -165,6 +165,15 @@ describe("TykConnections", () => {
     expect(await screen.findByText("Prod Dashboard deleted")).toBeInTheDocument();
   });
 
+  it("names the policies a deleted connection leaves at Tyk", async () => {
+    apiClient.delete.mockResolvedValue({ data: { policies_left_at_tyk: [{ id: "pol-9", name: "Limit for Weather", reason: "Tyk refused" }] } });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Actions for Prod Dashboard"));
+    fireEvent.click(await screen.findByTestId("menu-delete"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/Prod Dashboard deleted\. .*Limit for Weather \(pol-9\): Tyk refused/)).toBeInTheDocument();
+  });
+
   it("marks the host-managed connection and offers no delete for it", async () => {
     apiClient.get.mockImplementation((path) => {
       if (path === "/tyk-mcp/status") return Promise.resolve(enabled);

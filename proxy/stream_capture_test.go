@@ -156,6 +156,17 @@ func TestStreamCaptureOtherDialects(t *testing.T) {
 		assert.Equal(t, []string{"STOP"}, got.Extracts.FinishReasons)
 		assert.False(t, got.Extracts.StreamIncomplete)
 	})
+	t.Run("google json array with enums as numbers", func(t *testing.T) {
+		body := func(reason string) []byte {
+			return []byte(`[{"candidates":[{"content":{"parts":[{"text":"Hi"}]},"finishReason":` + reason + `}]}]`)
+		}
+		got := capture("vertex", "application/json", body("2"), 0, 0)
+		assert.Equal(t, []string{"MAX_TOKENS"}, got.Extracts.FinishReasons)
+		assert.False(t, got.Extracts.StreamIncomplete)
+		got = capture("vertex", "application/json", body("0"), 0, 0)
+		assert.Equal(t, []string{"error"}, got.Extracts.FinishReasons, "how a cut stream is recorded")
+		assert.True(t, got.Extracts.StreamIncomplete)
+	})
 	t.Run("responses events under the openai dialect", func(t *testing.T) {
 		got := capture("openai", "text/event-stream", streamFixture(t, "openai_responses_stream.sse"), 0, 0)
 		assert.Len(t, got.Extracts.ToolCalls, 2)

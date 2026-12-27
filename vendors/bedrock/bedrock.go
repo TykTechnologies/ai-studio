@@ -415,7 +415,7 @@ func ConvertConverseStopReason(reason types.StopReason) string {
 		return "stop"
 	case types.StopReasonToolUse:
 		return "tool_calls"
-	case types.StopReasonMaxTokens:
+	case types.StopReasonMaxTokens, types.StopReasonModelContextWindowExceeded:
 		return "length"
 	case types.StopReasonStopSequence:
 		return "stop"

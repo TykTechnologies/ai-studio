@@ -210,7 +210,7 @@ func googlePathModel(p string) (model, method string) {
 // Usage is the token usage a response reports.
 //
 // InputTokens is the vendor's own input count. OpenAI and Google count
-// cached tokens inside it (CacheReadTokens is a part of it); Anthropic and
+// cached tokens inside it (CacheReadTokens and CacheWriteTokens are parts of it); Anthropic and
 // Bedrock count them apart (CacheReadTokens and CacheWriteTokens come on top).
 // TotalTokens is the vendor's total when it reports one, and never less than
 // InputTokens + OutputTokens.
@@ -305,13 +305,15 @@ type wireUsage struct {
 	CompletionTokens    *count `json:"completion_tokens"`
 	TotalTokens         *count `json:"total_tokens"`
 	PromptTokensDetails *struct {
-		CachedTokens *count `json:"cached_tokens"`
+		CachedTokens     *count `json:"cached_tokens"`
+		CacheWriteTokens *count `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	// OpenAI Responses and Anthropic.
 	InputTokens        *count `json:"input_tokens"`
 	OutputTokens       *count `json:"output_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens *count `json:"cached_tokens"`
+		CachedTokens     *count `json:"cached_tokens"`
+		CacheWriteTokens *count `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	CacheCreationInputTokens *count `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     *count `json:"cache_read_input_tokens"`
@@ -378,9 +380,11 @@ func (u *Usage) mergeWire(raw json.RawMessage) {
 	set(&u.CacheReadTokens, w.CacheReadInputTokens, w.CacheReadInputTokensC, w.CachedContentTokenCount)
 	if w.PromptTokensDetails != nil {
 		set(&u.CacheReadTokens, w.PromptTokensDetails.CachedTokens)
+		set(&u.CacheWriteTokens, w.PromptTokensDetails.CacheWriteTokens)
 	}
 	if w.InputTokensDetails != nil {
 		set(&u.CacheReadTokens, w.InputTokensDetails.CachedTokens)
+		set(&u.CacheWriteTokens, w.InputTokensDetails.CacheWriteTokens)
 	}
 	set(&u.CacheWriteTokens, w.CacheCreationInputTokens, w.CacheWriteInputTokens)
 }

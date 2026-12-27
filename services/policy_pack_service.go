@@ -222,8 +222,8 @@ func getPolicyPackVersion(db *gorm.DB, id, version string) (*models.PolicyPackVe
 
 // Publish stores doc as the pack's next version ("1", "2", ...) and makes
 // it current, for its assignments too. confirmed are the agent types for which
-// the admin accepts that they do not enforce all that the policy locks: without
-// one that is needed, the error is a *PolicyConfirmationError.
+// the admin accepts that they do not enforce all that the policy locks, or may
+// not work: without one that is needed, the error is a *PolicyConfirmationError.
 func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint, confirmed ...string) (*models.PolicyPackVersion, error) {
 	content, checksum, err := ValidatePolicy(doc)
 	if err != nil {

@@ -159,6 +159,7 @@ Not covered:
 
 - Bedrock's own API called directly (midsommar-clean-d5wx.277), Google's Interactions API, and legacy text completions through a bridge
 - requests that refer to context the vendor stores; the comment on `FPVersion` lists them
+- background responses (`"background": true`): no row and not in `aistudio_ledger_calls_total`; cost and spend are still right
 - calls without usage from the vendor, where the gateway estimated the tokens
 - calls through a bridge if a filter or plugin on the inner hop changed the translated body
 - calls over a bound (see above), and all calls that build on a missing one
