@@ -32,7 +32,7 @@ The Model Pricing system provides the mechanism to define and manage the costs a
     *   Includes `UpdateModelPriceAndRecalculate`: Updates a price and triggers a recalculation of costs in `llm_chat_records`.
     *   *Dependency:* Interacts with the **Database** (`models.ModelPrice`).
 *   **Database Model (`models/prices.go`):** Defines the `ModelPrice` struct and database interaction methods (using GORM).
-    *   `ModelPrice` struct: `ID`, `ModelName`, `Vendor`, `CPT` (Cost Per output Token), `CPIT` (Cost Per Input Token), `CacheWritePT` (Cost Per Token for cache writes), `CacheReadPT` (Cost Per Token for cache reads), `Currency`.
+    *   `ModelPrice` struct: `ID`, `ModelName`, `Vendor`, `CPT` (Cost Per output Token), `CPIT` (Cost Per Input Token), `CacheWritePT` (Cost Per Token for cache writes), `CacheWrite1hPT` (Cost Per Token for cache writes with the long lifetime: 1 hour for Anthropic and Bedrock, 12 hours for OpenAI; 0 bills them at `CacheWritePT`), `CacheReadPT` (Cost Per Token for cache reads), `Currency`.
     *   `idx_model_vendor`: Unique index ensuring only one price entry per model/vendor combination.
     *   Includes `GetOrCreateByModelName` and `GetByModelNameAndVendor` methods for retrieving or creating default entries.
 *   **Proxy (`proxy/analyze_utils.go`):** Calculates the cost of LLM interactions.
