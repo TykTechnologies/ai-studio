@@ -337,6 +337,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. A tok
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
 | `agent_unproven` | The client of a token for a user is bound as an Entra agent, and the token lacks the claims that identify the agent. The log line names them. Add the [optional claims](#microsoft-entra-id) to the API application. Or the claims say that the client is no agent identity: check that the binding names one. |
+| `agent_tenant_mismatch` | The token names an agent, and none of the agent's `entra_agent` or `token_subject` bindings for that ID has the token's tenant ID. Check the agent's [bindings](./agent-identity.md#identity-bindings). If one has a wrong tenant ID or none, remove it and add it again with the agent's tenant ID. |
 
 ### Identity and project refusals
 

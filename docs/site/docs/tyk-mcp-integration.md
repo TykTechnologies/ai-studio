@@ -884,10 +884,9 @@ Dashboard, unless a submission adopted them.
 
 Tyk refuses the OAuth 2.1 calls of a server with `stripAuthorizationData`. If
 another sign-in method is in use there, AI Studio leaves the setting on,
-because it may keep that method's credential from the upstream. If the server
-has the header `Connection: Authorization` too, or exchanges the token on every
-call, administrators get the notification *OAuth 2.1 calls refused by Tyk*;
-otherwise it is in the list above. To have the calls accepted, remove the other
+because it may keep that method's credential from the upstream. Administrators
+get the notification *OAuth 2.1 calls refused by Tyk*, unless the server is in
+the list above for another reason. To have the calls accepted, remove the other
 sign-in method. On a full-mode connection, the next sync then takes the setting
 out. A push leaves the setting on in the same way and shows a warning.
 
@@ -1120,6 +1119,9 @@ about a server that:
   audience in the **Definition** section of the server's page;
 - shares the audience with another MCP server: a token for one can work at the
   other. Give each an audience of its own;
+- has a token exchange provider with the JWT bearer grant and no audience, so AI
+  Studio cannot tell whether the server accepts the exchanged token. Set the
+  provider's audience to the one your identity provider issues;
 - still accepts the audience after token exchange was turned off, or its
   audience changed, on the Tyk Dashboard. Remove the audience from the allowed
   audiences of the server's JWT scheme there. A later push does not remove it,
@@ -1131,9 +1133,11 @@ needs no sign-in, or if the definition has another OAuth 2.1 scheme without
 token exchange, even one that is switched off. AI Studio then keeps the header
 `Connection: Authorization` on the proxy. Neither the client's token nor an
 exchanged one reaches the upstream, and administrators get a notification. Set
-the default audience of each provider, require the sign-in everywhere and remove
-the other scheme, or turn token exchange off. Once every call is exchanged, the
-next push or full-mode sync takes the header out.
+the default audience of each provider (**Audience** in the registration form),
+require the sign-in everywhere and remove the other scheme, or turn token
+exchange off. Remove the scheme at Tyk: AI Studio refuses a push that adds or
+removes one. Once every call is exchanged, the next push or full-mode sync takes
+the header out.
 
 #### Token exchange with Microsoft Entra ID
 

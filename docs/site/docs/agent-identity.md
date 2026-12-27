@@ -140,6 +140,8 @@ A binding says which credential is this agent. An identity can be bound to one A
 | `entra_agent` | A Microsoft Entra agent identity's object ID. The API application needs [four optional claims](./token-authentication.md#microsoft-entra-id) first | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
 
+`token_subject` and `entra_agent` bindings need a tenant ID, as it is in the token's [tenant claim](./token-authentication.md). For Microsoft Entra ID, it is the directory (tenant) ID. The Microgateway refuses an agent's token with `invalid_token` if none of the agent's bindings for that ID has the token's tenant ID. To correct a binding, remove it and add it again with the right tenant ID. The agent's list of bindings marks those without one.
+
 An agent's own key works without a `key` binding: a request made with it is always that agent's. The agent is the verified actor, and no user is named.
 
 For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). A `cimd` binding names an MCP client by its [client metadata URL](./mcp-oauth.md#client-metadata-urls). It says which agent the client is. It does not give the client access: the user still approves an App on the consent page.
@@ -246,11 +248,11 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`, and `invalid_token` when the client of a token for a user is bound as an Entra agent and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`, and `invalid_token` when the client of a token for a user is bound as an Entra agent and the token lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity. It also records `invalid_token` when a token names an agent and none of the agent's [bindings](#identity-bindings) for that ID has the token's tenant ID: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
-| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. Or it is a token for a user whose client is bound as an Entra agent, and it lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity. |
+| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. Or it is a token for a user whose client is bound as an Entra agent, and it lacks the [claims that identify the agent](./token-authentication.md#microsoft-entra-id), or they say that the client is no agent identity. Or the token names an agent, and none of the agent's [bindings](#identity-bindings) for that ID has the token's tenant ID. |
 | 401 | `insufficient_user_authentication` | The user must sign in with a stronger method. `WWW-Authenticate` lists the accepted `acr_values` (RFC 9470). |
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
