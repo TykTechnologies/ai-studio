@@ -608,13 +608,20 @@ type bedrockUsage struct {
 	model                                   string
 	prompt, response, cacheWrite, cacheRead int
 	cacheWrite1h                            int
+	reported                                bool // by the event that ends a stream (read)
 }
 
-func (u *bedrockUsage) GetPromptTokens() int           { return u.prompt }
-func (u *bedrockUsage) GetResponseTokens() int         { return u.response }
-func (u *bedrockUsage) GetChoiceCount() int            { return 1 }
-func (u *bedrockUsage) GetToolCount() int              { return 0 }
-func (u *bedrockUsage) GetModel() string               { return u.model }
+func (u *bedrockUsage) GetPromptTokens() int   { return u.prompt }
+func (u *bedrockUsage) GetResponseTokens() int { return u.response }
+func (u *bedrockUsage) GetChoiceCount() int    { return 1 }
+func (u *bedrockUsage) GetToolCount() int      { return 0 }
+func (u *bedrockUsage) GetModel() string       { return u.model }
+
+// MissingUsage reports what a stream that broke off before its usage lacks:
+// Claude's gives the prompt at its start.
+func (u *bedrockUsage) MissingUsage() (prompt, completion bool) {
+	return !u.reported && u.prompt == 0 && u.cacheWrite == 0 && u.cacheRead == 0, !u.reported && u.response == 0
+}
 func (u *bedrockUsage) GetCacheWritePromptTokens() int { return u.cacheWrite }
 func (u *bedrockUsage) GetCacheReadPromptTokens() int  { return u.cacheRead }
 func (u *bedrockUsage) GetCacheWrite1hPromptTokens() int {

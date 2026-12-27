@@ -47,7 +47,8 @@ var errClientGone = errors.New("the client left before the end of the answer")
 // that left, or took the answer too slowly for the time limit, is recorded as
 // such once it has part of the answer. That shows either in the read, which is
 // canceled with the request, or in a write that fails, on which ReverseProxy
-// panics. An answer of which part went out is charged for a limit too.
+// panics. An answer of which part went out is charged for a limit too, and a
+// stream always, as on the streaming route.
 func (p *Proxy) serveUpstream(httpProxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request, read *bodyReadError,
 	llm *models.LLM, app *models.App, reqBody []byte, status *int) (whole bool) {
 	defer func() {
@@ -68,17 +69,24 @@ func (p *Proxy) serveUpstream(httpProxy *httputil.ReverseProxy, w http.ResponseW
 			end = streamClientLeft
 		}
 		noteStreamEnd(r, string(llm.Vendor), end)
+		var answer answerBuffer
+		if b, ok := w.(*bufferedResponseCapture); ok {
+			answer = b.answerBuffer
+		} else if c != nil {
+			answer = c.answerBuffer
+		}
+		streamed := answer.streamType != ""
 		if end == streamClientLeft {
-			if partOut {
-				p.analyzePassedOn(llm, app, c, read.whole, c.statusCode, end.cutReason(), reqBody, r)
+			if partOut || streamed {
+				p.analyzePassedOn(llm, app, answer, read.whole, answer.statusCode, end.cutReason(), reqBody, r)
 			}
 			return
 		}
 		tellOuterHop(r, end)
 		failed := end.logStatus()
 		*status = failed
-		if partOut && end.timedOut() {
-			p.analyzePassedOn(llm, app, c, false, failed, end.cutReason(), reqBody, r)
+		if partOut && end.timedOut() || streamed {
+			p.analyzePassedOn(llm, app, answer, false, failed, end.cutReason(), reqBody, r)
 			return
 		}
 		body := upstreamFailureBody(failed, err)

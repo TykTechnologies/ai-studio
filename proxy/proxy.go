@@ -1506,6 +1506,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	if hasHooks || hasResponseFilters {
 		bufferedCapture := newBufferedResponseCapture(w)
 		bufferedCapture.limit = p.config.maxResponseBytes()
+		bufferedCapture.dialect = streamDialect(requestFilterFormatFor(r, llm))
 		defer bufferedCapture.close()
 		if !p.serveUpstream(httpProxy, bufferedCapture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
 			abortStream(w, r)
@@ -1519,6 +1520,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, bufferedCapture.statusCode, reqBody)
 			return
 		}
+
+		// A stream is charged from what the vendor sent, whatever a hook
+		// makes of it.
+		streamed := bufferedCapture.streamed()
 
 		// Execute REST-only response hooks (hooks modify the buffered response in-place)
 		if hasHooks {
@@ -1556,6 +1561,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`,
 					blockMsg, loggedOriginal(bufferedCapture.buffer.Bytes()))
 				p.goAnalyzeFor(r, func() {
+					if streamed != nil {
+						p.analyzeStreamedCut(llm, app, streamed, cutBlocked, http.StatusBadRequest, []byte(blockedResponseBody), reqBody, r)
+						return
+					}
 					p.analyzeResponse(llm, app, http.StatusBadRequest, []byte(blockedResponseBody), reqBody, r)
 				})
 				return
@@ -1566,18 +1575,27 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		bufferedCapture.WriteToClient()
 
 		p.goAnalyzeFor(r, func() {
+			if streamed != nil {
+				streamed.logCode = bufferedCapture.statusCode
+				if body := bufferedCapture.buffer.Bytes(); !bytes.Equal(body, streamed.raw) {
+					streamed.logBody = []byte(loggedText(body))
+				}
+				p.analyzeStreamed(llm, app, streamed, reqBody, r)
+				return
+			}
 			p.analyzeResponse(llm, app, bufferedCapture.statusCode, bufferedCapture.buffer.Bytes(), reqBody, r)
 		})
 	} else {
 		capture := newResponseCapture(r.Context(), w)
 		capture.limit = p.config.maxResponseBytes()
+		capture.dialect = streamDialect(requestFilterFormatFor(r, llm))
 		defer capture.close()
 		if !p.serveUpstream(httpProxy, capture, r, &upstreamRead, llm, app, reqBody, &respStatus) {
 			abortStream(w, r)
 			return
 		}
 		// Recorded first: a client that takes its time can't put off the charge.
-		p.analyzePassedOn(llm, app, capture, true, capture.statusCode, cutTooLarge, reqBody, r)
+		p.analyzePassedOn(llm, app, capture.answerBuffer, true, capture.statusCode, cutTooLarge, reqBody, r)
 		if err := capture.release(capture.buffer.Bytes()); err != nil {
 			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
 		}

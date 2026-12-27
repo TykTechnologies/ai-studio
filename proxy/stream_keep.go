@@ -47,9 +47,10 @@ const (
 // when its events were large. So one stream takes up to about 2.5 times the
 // limit: the copy, the text, and what growing buffers leave unused.
 type keptStream struct {
-	limit   int
-	dialect streamDialect
-	framer  *eventFramer
+	limit       int
+	contentType string
+	dialect     streamDialect
+	framer      *eventFramer
 	// collected: the stream is a bridge's, whose driver keeps all text and
 	// tool call arguments.
 	collected bool
@@ -77,7 +78,7 @@ type keptStream struct {
 }
 
 func newKeptStream(limit int, contentType string, dialect streamDialect, collected bool) *keptStream {
-	return &keptStream{limit: limit, dialect: dialect, framer: newEventFramer(contentType), collected: collected}
+	return &keptStream{limit: limit, contentType: contentType, dialect: dialect, framer: newEventFramer(contentType), collected: collected}
 }
 
 func (k *keptStream) add(b []byte) {

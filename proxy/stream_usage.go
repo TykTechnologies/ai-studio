@@ -61,6 +61,10 @@ type cutStream struct {
 	// (keptStream). text is then the size of the whole stream's text.
 	past bool
 	text int
+	// logCode and logBody, when set, are what a response plugin made of the
+	// stream, which the proxy log then shows (analyzeEndedStream).
+	logCode int
+	logBody []byte
 }
 
 // because is cut with its reason.
@@ -102,7 +106,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 	}
 	whole, text := wholeEvents(stream, cut.contentType, cut.dialect)
 
-	llm, app, response, perr := parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+	llm, app, response, perr := parseStream(llm, app, cut, whole, r, chunks)
 	if perr != nil {
 		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not parsed, its usage is estimated: %v", perr)
 	}
@@ -117,7 +121,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 		}
 	}
 	if logBody == nil {
-		logBody = stream
+		logBody = cut.logged(stream, text)
 	}
 	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
 }
@@ -139,7 +143,11 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	framed := sync.OnceValues(func() ([]byte, string) {
 		return wholeEvents(stream, cut.contentType, cut.dialect)
 	})
-	llm, app, response, err := parseStream(llm, app, cut.upstreamStatus, stream, r, chunks)
+	if err == nil && cut.binary() {
+		_, text := framed()
+		logBody = cut.logged(stream, text)
+	}
+	llm, app, response, err := parseStream(llm, app, cut, stream, r, chunks)
 	// The counts to estimate where the response has none: both when the vendor
 	// reported no usage, else those that could not be read. A zero the vendor
 	// did report next to another count stays.
@@ -148,7 +156,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 		// What can be read of it is still charged.
 		if whole, _ := framed(); len(whole) > 0 && !bytes.Equal(whole, stream) {
 			missPrompt, missCompletion = true, true // what was left out may have held them
-			llm, app, response, err = parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+			llm, app, response, err = parseStream(llm, app, cut, whole, r, chunks)
 		}
 	}
 	if err != nil {
@@ -169,13 +177,40 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(noUsage))
 		}
 	}
-	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, logBody, reqBody, r, timestamp)
+	logCode := cut.upstreamStatus
+	if cut.logCode != 0 {
+		logCode = cut.logCode
+	}
+	if cut.logBody != nil {
+		logBody = cut.logBody
+	}
+	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+}
+
+// binary reports Bedrock's binary event stream.
+func (c cutStream) binary() bool {
+	return newEventFramer(c.contentType).wire == wireEventStream
+}
+
+// logged is a stream as the proxy log shows it: a binary one by its text.
+func (c cutStream) logged(stream []byte, text string) []byte {
+	if c.binary() {
+		return []byte(text)
+	}
+	return stream
 }
 
 // parseStream reads a stream with the vendor's parser. One the parser refuses
 // has no response, and keeps the llm and app it came with.
-func parseStream(llm *models.LLM, app *models.App, statusCode int, stream []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
-	parsedLLM, parsedApp, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, stream, r, chunks)
+func parseStream(llm *models.LLM, app *models.App, cut cutStream, stream []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
+	if cut.binary() {
+		var usage bedrockUsage
+		for _, ev := range newEventFramer(cut.contentType).feed(stream) {
+			usage.read(ev)
+		}
+		return llm, app, &usage, nil
+	}
+	parsedLLM, parsedApp, response, err := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, stream, r, chunks)
 	if err != nil {
 		return llm, app, nil, err
 	}

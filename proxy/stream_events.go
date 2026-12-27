@@ -28,7 +28,7 @@ import (
 // reads untouched, as it always has.
 
 // bedrockInvokeStream reports a Bedrock InvokeModelWithResponseStream path,
-// whose binary event stream the gateway does not read.
+// whose events the response filters do not read: they hold the model's own.
 func bedrockInvokeStream(path string) bool {
 	return strings.Contains(strings.ToLower(path), "invoke-with-response-stream")
 }
@@ -493,6 +493,9 @@ func (d streamDialect) textParts(ev streamEvent) (reasoning, answer string) {
 		return "", ""
 	}
 	if d == "bedrock" {
+		if ev.name == "chunk" {
+			return bedrockChunkText(bedrockChunk(ev))
+		}
 		if ev.name != "contentBlockDelta" {
 			return "", ""
 		}

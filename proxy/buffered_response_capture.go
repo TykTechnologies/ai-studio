@@ -14,8 +14,6 @@ import (
 type bufferedResponseCapture struct {
 	http.ResponseWriter
 	answerBuffer
-	statusCode   int
-	header       http.Header
 	written      bool
 	decompressed bool // Track if we've already decompressed response body
 }
@@ -24,7 +22,6 @@ func newBufferedResponseCapture(w http.ResponseWriter) *bufferedResponseCapture 
 	return &bufferedResponseCapture{
 		ResponseWriter: w,
 		answerBuffer:   newAnswerBuffer(),
-		header:         make(http.Header),
 		written:        false,
 		decompressed:   false,
 	}
@@ -35,7 +32,7 @@ func (rc *bufferedResponseCapture) Header() http.Header {
 }
 
 func (rc *bufferedResponseCapture) WriteHeader(statusCode int) {
-	rc.statusCode = statusCode
+	rc.answered(statusCode)
 	// Don't write to client immediately - buffer for hooks to process
 }
 

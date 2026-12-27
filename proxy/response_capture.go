@@ -20,12 +20,10 @@ import (
 type responseCapture struct {
 	http.ResponseWriter
 	answerBuffer
-	ctx        context.Context
-	statusCode int
-	header     http.Header
-	held       bool // nothing has gone out yet
-	sent       bool // part of the answer has
-	stalled    bool // the time limit passed while the client took no more
+	ctx     context.Context
+	held    bool // nothing has gone out yet
+	sent    bool // part of the answer has
+	stalled bool // the time limit passed while the client took no more
 }
 
 func newResponseCapture(ctx context.Context, w http.ResponseWriter) *responseCapture {
@@ -33,7 +31,6 @@ func newResponseCapture(ctx context.Context, w http.ResponseWriter) *responseCap
 		ResponseWriter: w,
 		answerBuffer:   newAnswerBuffer(),
 		ctx:            ctx,
-		header:         make(http.Header),
 	}
 }
 
@@ -42,7 +39,7 @@ func (rc *responseCapture) Header() http.Header {
 }
 
 func (rc *responseCapture) WriteHeader(statusCode int) {
-	rc.statusCode = statusCode
+	rc.answered(statusCode)
 	if statusCode >= http.StatusOK && isJSON(rc.header.Get("Content-Type")) {
 		rc.held = true
 		return
