@@ -59,7 +59,7 @@ const KeyApproval = ({ appId, canApprove, canReject, onApproved, onReject }) => 
  * (onRejectKey, which confirms first).
  */
 const AgentApproval = ({ app, canPublish, canWrite, canDelete, onApproved, onRejected, onRejectKey }) =>
-  awaitsTokenApproval(app.attributes) ? (
+  isMemberApp(app.attributes) || awaitsTokenApproval(app.attributes) ? (
     <AgentTokenApproval
       appId={app.id}
       projectAgent={isMemberApp(app.attributes)}

@@ -365,9 +365,21 @@ func TestPortalAgentApproval_ShownAndListedAsAwaiting(t *testing.T) {
 	assertListed("suspended", "suspended", "own SPIFFE")
 	assertListed("suspended", "awaiting_approval", "own key", "member key", "member SPIFFE")
 	assert.Equal(t, http.StatusConflict, post("own SPIFFE", "token-binding/approve").Code)
-	require.Equal(t, http.StatusOK, post("own SPIFFE", "reactivate").Code)
+	// The answers to a change say so too, not only a read after it.
+	answered := func(w *httptest.ResponseRecorder) AppResponse {
+		t.Helper()
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var body AgentStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		return body.Data
+	}
+	assert.True(t, answered(post("own SPIFFE", "reactivate")).Attributes.AwaitingApproval)
 	awaiting, _ := shown("own SPIFFE")
 	assert.True(t, awaiting)
+	patched := answered(f.do("PATCH", fmt.Sprintf("/api/v1/apps/%d", ids["own SPIFFE"]), map[string]interface{}{
+		"data": map[string]interface{}{"type": "apps", "attributes": map[string]interface{}{"agent_type": "support"}}}, f.owner))
+	assert.Equal(t, "support", patched.Attributes.AgentType)
+	assert.True(t, patched.Attributes.AwaitingApproval)
 
 	require.Equal(t, http.StatusNoContent, post("own key", "activate-credential").Code)
 	require.Equal(t, http.StatusOK, post("own SPIFFE", "token-binding/approve").Code)
@@ -377,5 +389,59 @@ func TestPortalAgentApproval_ShownAndListedAsAwaiting(t *testing.T) {
 	assertListed("decided", "active", "own key", "own SPIFFE", "member key")
 	assertListed("decided", "suspended")
 	assertListed("decided", "revoked", "member SPIFFE")
-	assert.Equal(t, http.StatusOK, post("own key", "reactivate").Code, "an approved agent that is active: nothing to do")
+	assert.False(t, answered(post("own key", "reactivate")).Attributes.AwaitingApproval, "an approved agent that is active: nothing to do")
+}
+
+// An agent outside a project whose pending SPIFFE ID an administrator removes,
+// or replaces with an approved one, still awaits approval, and is still
+// approved or rejected: approving it switches on both the App and its key.
+func TestPortalAgentApproval_PendingSPIFFERemoved(t *testing.T) {
+	f := setupRBACFixture(t)
+	for _, replaced := range []bool{false, true} {
+		for _, verb := range []string{"approve", "reject"} {
+			t.Run(fmt.Sprintf("%s, replaced %t", verb, replaced), func(t *testing.T) {
+				id := fmt.Sprintf("spiffe://example.org/%s/%t", verb, replaced)
+				w := f.do("POST", "/common/agent-identities", spiffeAgent("Agent", id, nil), f.viewer)
+				require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+				var reg PortalAgentRegisteredBody
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reg))
+				path := fmt.Sprintf("/api/v1/apps/%d", reg.Data.ID)
+
+				var binding models.AppTokenBinding
+				require.NoError(t, f.api.service.DB.Where("app_id = ? AND kind = ?", reg.Data.ID, models.AppBindingSPIFFE).First(&binding).Error)
+				w = f.do("DELETE", fmt.Sprintf("%s/bindings/%d", path, binding.ID), nil, f.owner)
+				require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+				if replaced {
+					w = f.do("POST", path+"/bindings", map[string]interface{}{"kind": models.AppBindingSPIFFE, "value": id + "/new"}, f.owner)
+					require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+				}
+				w = f.do("GET", path, nil, f.owner)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				var got struct {
+					Data AppResponse `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+				require.True(t, got.Data.Attributes.AwaitingApproval)
+
+				w = f.do("POST", path+"/token-binding/"+verb, nil, f.owner)
+				app, err := f.api.service.GetAppByID(reg.Data.ID)
+				if verb == "reject" {
+					require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+					assert.Error(t, err, "deleted")
+					return
+				}
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				require.NoError(t, err)
+				assert.True(t, app.IsActive)
+				assert.True(t, app.Credential.Active)
+				awaiting, err := models.AgentsAwaitingApproval(f.api.service.DB, []models.App{*app})
+				require.NoError(t, err)
+				assert.False(t, awaiting[app.ID])
+				for _, again := range []string{"approve", "reject"} {
+					w = f.do("POST", path+"/token-binding/"+again, nil, f.owner)
+					assert.Equal(t, http.StatusConflict, w.Code, "%s: decided already: %s", again, w.Body.String())
+				}
+			})
+		}
+	}
 }

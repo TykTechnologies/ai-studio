@@ -224,8 +224,11 @@ export const AppTokenClientSection = ({ client, appId }) => {
 };
 
 /** Why the App awaits approval. */
-const pendingText = (binding, { ids, known }) => {
+const pendingText = (binding, { ids, known }, projectAgent) => {
   if (!binding) {
+    // An agent outside a project is here for a client or a SPIFFE ID.
+    if (known && !ids.length && !projectAgent)
+      return "The identity this agent awaited approval for is no longer pending. Its calls are refused until the agent is approved, which also switches on its key. Review its identity and what it was granted before approving.";
     // Without a client it was registered with one or the other.
     const identity = ids?.length ? `SPIFFE ID ${ids.join(", ")}` : known ? "a generated key" : "a SPIFFE ID or a generated key";
     return `This agent was registered in the portal with ${identity} and awaits approval: its calls are refused until it is approved. Review its identity and what it was granted before approving.`;
@@ -315,7 +318,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
   return (
     <Alert severity="warning" data-testid="token-client-pending" sx={{ mb: 2 }}>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        {pendingText(binding, pendingSpiffe)}
+        {pendingText(binding, pendingSpiffe, projectAgent)}
       </Typography>
       {binding?.auto_provisioned ? (
         <>

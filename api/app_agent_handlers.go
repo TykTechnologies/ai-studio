@@ -236,7 +236,11 @@ func (a *API) setAgentStatus(status string) gin.HandlerFunc {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 			return
 		}
-		out := AgentStatusResponse{Data: serializeApp(app)}
+		data, ok := a.savedAppResponse(c, app, serializeApp(app))
+		if !ok {
+			return
+		}
+		out := AgentStatusResponse{Data: data}
 		if status != models.AgentStatusActive {
 			out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, authz.Can(c, authz.FullAdmin))
 		}

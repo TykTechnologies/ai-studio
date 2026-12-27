@@ -169,13 +169,35 @@ describe("AgentIdentityDetail", () => {
     });
 
     it("says that an agent suspended before its approval still awaits it once reactivated", async () => {
-      svc.getAgentApp.mockResolvedValueOnce(agent({ agent_status: "suspended" })).mockResolvedValue(waiting());
-      svc.setAgentStatus.mockResolvedValue({ app: agent(), warnings: [] });
+      svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended" }));
+      svc.setAgentStatus.mockResolvedValue({ app: waiting(), warnings: [] });
       renderDetail();
       fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
       fireEvent.click(within(dialog()).getByRole("button", { name: "Reactivate" }));
       expect(await screen.findByText("The suspension is lifted. The agent still awaits approval.")).toBeInTheDocument();
       expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.queryByText("active")).not.toBeInTheDocument();
+      expect(svc.getAgentApp).toHaveBeenCalledTimes(1);
+    });
+
+    it("decides a project's agent in the token approvals even without the flag", async () => {
+      mockEnterprise = true;
+      svc.getAgentApp.mockResolvedValue(waiting({ managed_by_project: true, owner_type: "project", project_id: 4, agent_status: "suspended" }));
+      renderDetail();
+      expect(await screen.findByTestId("token-client-pending")).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-key-pending")).not.toBeInTheDocument();
+    });
+
+    it("still awaits approval after an edit", async () => {
+      svc.getAgentApp.mockResolvedValue(waiting());
+      svc.updateAgent.mockResolvedValue(waiting({ agent_type: "support" }));
+      renderDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit agent" }));
+      fireEvent.change(screen.getByTestId("agent-type"), { target: { value: "support" } });
+      fireEvent.click(within(screen.getByTestId("agent-edit-dialog")).getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("support")).toBeInTheDocument();
+      expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+      expect(screen.getByTestId("agent-key-pending")).toBeInTheDocument();
     });
   });
 

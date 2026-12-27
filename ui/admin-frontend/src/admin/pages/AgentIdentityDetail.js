@@ -131,14 +131,11 @@ const AgentIdentityDetail = () => {
 
   const load = useCallback(async () => {
     try {
-      const a = await getAgentApp(id);
-      setApp(a);
+      setApp(await getAgentApp(id));
       setNotFound(false);
-      return a;
     } catch (e) {
       if (e?.response?.status === 404) setNotFound(true);
       else setError(errorDetail(e, "Failed to load the agent"));
-      return null;
     }
   }, [id]);
 
@@ -180,10 +177,8 @@ const AgentIdentityDetail = () => {
       const res = await setAgentStatus(id, STATUS_ACTION[action] || action);
       setWarnings(res.warnings);
       setApp(res.app);
-      // Suspended before it was approved, it awaits approval again: only
-      // reading the agent says so.
-      const now = action === "reactivate" ? await load() : null;
-      const done = now?.attributes?.awaiting_approval ? "stillAwaiting" : action;
+      // Suspended before it was approved, it awaits approval again.
+      const done = action === "reactivate" && res.app.attributes.awaiting_approval ? "stillAwaiting" : action;
       if (DONE_TEXT[done]) notify(DONE_TEXT[done]);
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
@@ -321,9 +316,7 @@ const AgentIdentityDetail = () => {
           isEnterprise={isEnterprise}
           onClose={() => setEditing(false)}
           onSaved={(saved) => {
-            // The answer to a save does not say whether the agent awaits
-            // approval, which a save does not change.
-            setApp({ ...saved, attributes: { ...saved.attributes, awaiting_approval: at.awaiting_approval } });
+            setApp(saved);
             setEditing(false);
             notify("Agent updated");
           }}

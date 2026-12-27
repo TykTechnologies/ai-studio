@@ -696,8 +696,9 @@ type AppResponse struct {
 		AwaitingPortalApproval bool `json:"awaiting_portal_approval,omitempty"`
 		// AwaitingApproval: the agent waits for an administrator before it
 		// serves, whatever agent_status says (a user's agent is stored as
-		// active until then, a project's as suspended). Set in GET /apps and
-		// GET /apps/{id}, absent elsewhere.
+		// active until then, a project's as suspended). Set in GET /apps, GET
+		// and PATCH /apps/{id}, and the answers of suspend, reactivate and
+		// revoke; absent elsewhere.
 		AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`

@@ -401,7 +401,11 @@ func (a *API) updateApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	out, ok := a.savedAppResponse(c, app, a.serializeAppWithPluginResources(app))
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 // appUpdateGate is the object check of an update of stored (PATCH and
@@ -1248,6 +1252,19 @@ func (a *API) addAwaitingApproval(out []AppResponse, apps []models.App) error {
 		out[i].Attributes.AwaitingApproval = awaiting[apps[i].ID]
 	}
 	return nil
+}
+
+// savedAppResponse is out, the answer to a change of app that is stored, with
+// AwaitingApproval set. If that cannot be read it writes a 500 and returns
+// false, rather than show an agent that awaits approval as active.
+func (a *API) savedAppResponse(c *gin.Context, app *models.App, out AppResponse) (AppResponse, bool) {
+	one := []AppResponse{out}
+	if err := a.addAwaitingApproval(one, []models.App{*app}); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error",
+			"The change was saved, but whether the agent awaits approval could not be read. Reload it to see its status.")
+		return AppResponse{}, false
+	}
+	return one[0], true
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a

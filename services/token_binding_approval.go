@@ -93,6 +93,14 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 	return append(clients, spiffe...), nil
 }
 
+// awaitsWithoutPendingBinding reports whether app is an agent outside a
+// project that still awaits its approval although no binding of it is pending:
+// the pending one was removed or replaced, or an approval stopped halfway. It
+// is off and flagged, so it is still approved or rejected (znqr.641).
+func awaitsWithoutPendingBinding(app *models.App) bool {
+	return app.IsAgent() && !app.ManagedByProject && app.AgentStatus != models.AgentStatusRevoked && tokenClientFlagged(app)
+}
+
 // CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin when activating the
 // App would approve a pending SPIFFE ID and userID is no administrator, for a
 // caller that writes something else before SetAppActive, which refuses it
@@ -116,7 +124,8 @@ func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 // pending. It is all or nothing: if any step fails, the binding is pending
 // again and the App inactive and flagged, so it stays in the approvals list.
 // A SPIFFE ID needs userID to be an administrator
-// (ErrSPIFFEApprovalNeedsAdmin); without one nothing changes.
+// (ErrSPIFFEApprovalNeedsAdmin); without one nothing changes. An agent whose
+// pending binding is gone is approved too (awaitsWithoutPendingBinding).
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -134,18 +143,20 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 		return s.GetAppByID(appID)
 	}
 	var approved []uint
+	stillAwaits := false
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
 		stored, err := lockApp(tx, appID)
 		if err != nil {
 			return err
 		}
 		app.Metadata = stored.Metadata // its flags as they are now
+		stillAwaits = awaitsWithoutPendingBinding(stored)
 		approved, err = approvePendingBindings(tx, stored, userID)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	if len(approved) == 0 {
+	if len(approved) == 0 && !stillAwaits {
 		return nil, ErrTokenBindingNotPending
 	}
 	activated, err := s.activateApprovedTokenClient(context.Background(), appID, true)
@@ -217,7 +228,8 @@ func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.Ap
 }
 
 // RejectTokenBinding refuses an App awaiting approval of its identity:
-// it is deleted, with its bindings.
+// it is deleted, with its bindings. So is an agent whose pending binding is
+// gone (awaitsWithoutPendingBinding).
 func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -235,7 +247,7 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if err := approvalBindings(s.DB, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
 		return err
 	}
-	if pending == 0 {
+	if pending == 0 && !awaitsWithoutPendingBinding(app) {
 		return ErrTokenBindingNotPending
 	}
 	if err := s.DeleteApp(appID); err != nil {
