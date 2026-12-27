@@ -160,25 +160,16 @@ func (l *largeAnswer) logged() string {
 	return fmt.Sprintf("not text: %s, %d bytes", http.DetectContentType(l.start), l.size)
 }
 
-// charged is a JSON object of the members a vendor's parser reads for the
-// charge, found at the end or the start of the answer. It is nil when there are
-// none.
+// charged is a JSON object of the top-level members a vendor's parser reads for
+// the charge, found at the start or the end of the answer, and whether the usage
+// is among them. It is nil when there are none.
 func (l *largeAnswer) charged() (body []byte, usage bool) {
 	found := map[string]json.RawMessage{}
-	first := func(key string) json.RawMessage {
-		return memberAt(l.start, bytes.Index(l.start, []byte(`"`+key+`"`)), key)
-	}
-	// Before the content: the arguments of a tool call may have a model too.
-	if v := first("model"); v != nil {
-		found["model"] = v
-	}
+	first := startMembers(l.start)
 	for _, key := range []string{"model", "modelVersion", "service_tier", "usage", "usageMetadata", "done", "prompt_eval_count", "eval_count"} {
-		if found[key] != nil {
-			continue
-		}
-		if v := lastMember(l.end, key); v != nil {
+		if v := first[key]; v != nil {
 			found[key] = v
-		} else if v := first(key); v != nil {
+		} else if v := lastMember(l.end, key, 1); v != nil {
 			found[key] = v
 		}
 	}
@@ -187,6 +178,25 @@ func (l *largeAnswer) charged() (body []byte, usage bool) {
 	}
 	body, _ = json.Marshal(found) // of members that were just decoded
 	return body, saysSomething(found["usage"]) || saysSomething(found["usageMetadata"]) || found["eval_count"] != nil
+}
+
+// startMembers are the members of the JSON object b is the start of, up to the
+// one that is cut off.
+func startMembers(b []byte) map[string]json.RawMessage {
+	members := map[string]json.RawMessage{}
+	d := json.NewDecoder(bytes.NewReader(b))
+	if open, _ := d.Token(); open != json.Delim('{') {
+		return nil
+	}
+	for {
+		key, _ := d.Token()
+		name, ok := key.(string)
+		var v json.RawMessage
+		if !ok || d.Decode(&v) != nil {
+			return members
+		}
+		members[name] = v
+	}
 }
 
 // analyzeLargeAnswer records an answer over the limit, which the vendor bills

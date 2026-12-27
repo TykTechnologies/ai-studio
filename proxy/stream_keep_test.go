@@ -153,7 +153,7 @@ func TestKeptStream_BelowTheLimitIsWhole(t *testing.T) {
 func TestPlainJSONAnswer_LargestLimit(t *testing.T) {
 	t.Parallel()
 	resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"a":1}`))}
-	body, whole, err := plainJSONAnswer(resp, (&Config{MaxResponseBytes: math.MaxInt64}).maxResponseBytes())
+	body, _, whole, err := plainJSONAnswer(resp, (&Config{MaxResponseBytes: math.MaxInt64}).maxResponseBytes())
 	require.NoError(t, err)
 	assert.True(t, whole)
 	assert.Equal(t, `{"a":1}`, string(body))

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -292,7 +293,8 @@ func TestLongAnswer_MemoryIsBounded(t *testing.T) {
 	piece := strings.Repeat("word ", 1000)
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("refused=%v", refused), func(t *testing.T) {
-			var before, during uint64
+			var before uint64
+			var during atomic.Uint64
 			h := cutOffVendorOf(t, a.vendor).harness(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, a.start)
@@ -300,7 +302,7 @@ func TestLongAnswer_MemoryIsBounded(t *testing.T) {
 					_, _ = io.WriteString(w, piece)
 				}
 				w.(http.Flusher).Flush()
-				during = settledHeap() // the gateway has read what was sent
+				during.Store(settledHeap()) // the gateway has read what was sent
 				_, _ = io.WriteString(w, a.end)
 			}, false)
 			h.proxy.config.MaxResponseBytes = limit
@@ -323,7 +325,7 @@ func TestLongAnswer_MemoryIsBounded(t *testing.T) {
 				assert.Greater(t, got.n.Load(), int64(size))
 			}
 			assert.Equal(t, status, resp.StatusCode)
-			assert.Less(t, int64(during)-int64(before), int64(2*limit), "heap growth while the answer is read")
+			assert.Less(t, int64(during.Load())-int64(before), int64(2*limit), "heap growth while the answer is read")
 			assertCharged(t, h, status)
 		})
 	}
@@ -386,6 +388,8 @@ func TestLargeAnswer_Charged(t *testing.T) {
 		`{"usage": {"n":2},"data":"` + big + `","model": "m"}`:                            `{"model":"m","usage":{"n":2}}`,
 		`{"model":"m","text":"` + big + `\"usage\":{\"n\":9}"}`:                           `{"model":"m"}`,
 		`{"data":"` + big + `"}`: ``,
+		`{"data":"` + big + `","tools":[{"usage":{"n":9},"model":"x"}]}`: ``,
+		`["` + big + `",{"usage":{"n":2}}]`:                              ``,
 	} {
 		for _, read := range []int{100, 10_000, len(in)} {
 			l := newLargeAnswer("", 1000)
