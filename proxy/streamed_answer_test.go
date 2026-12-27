@@ -508,7 +508,7 @@ func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
 			string(invokeChunk(t, fmt.Sprintf(`{"metadata":{"usage":{"inputTokens":4,"outputTokens":3,"cacheReadInputTokenCount":%d,"cacheWriteInputTokenCount":%d}},`+
 				`"amazon-bedrock-invocationMetrics":{"inputTokenCount":0,"outputTokenCount":0}}`, read, write)))
 	}
-	claude := string(invokeChunk(t, `{"type":"message_start","message":{"usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":1871,"cache_creation_input_tokens":20}}}`)) +
+	claude := string(invokeChunk(t, `{"type":"message_start","message":{"usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":1871,"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":8,"ephemeral_1h_input_tokens":12}}}}`)) +
 		string(invokeChunk(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`)) +
 		string(invokeChunk(t, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`)) +
 		string(invokeChunk(t, `{"type":"message_stop","amazon-bedrock-invocationMetrics":{"inputTokenCount":4,"outputTokenCount":3,"cacheReadInputTokenCount":1871,"cacheWriteInputTokenCount":20}}`))
@@ -538,6 +538,11 @@ func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
 				recs, _ := h.usage()
 				assert.Equal(t, a.read, recs[0].CacheReadPromptTokens)
 				assert.Equal(t, a.write, recs[0].CacheWritePromptTokens)
+				hour := 0
+				if name == "claude" {
+					hour = 12
+				}
+				assert.Equal(t, hour, recs[0].CacheWrite1hPromptTokens)
 			})
 		}
 	}

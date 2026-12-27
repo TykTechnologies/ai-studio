@@ -571,6 +571,7 @@ func (u *bedrockUsage) read(ev streamEvent) {
 			set(&u.prompt, own.PromptTokens)
 			set(&u.cacheRead, own.CacheReadPromptTokens)
 			set(&u.cacheWrite, own.CacheWritePromptTokens)
+			set(&u.cacheWrite1h, own.CacheWrite1hPromptTokens)
 			if e.Type != "message_start" { // its output count is a placeholder
 				set(&u.response, own.CompletionTokens)
 			}
