@@ -290,12 +290,14 @@ func (f attemptFailure) withLoopback(relay *loopbackRelay) attemptFailure {
 	return f.withInnerTimeout(relay)
 }
 
+const codeResponseTooLarge = "response_too_large"
+
 // responseTooLarge is the error for an answer over Config.MaxResponseBytes.
 func responseTooLarge() *APIError {
 	return &APIError{
 		Message: "the answer is larger than the gateway can hold (GATEWAY_MAX_RESPONSE_SIZE on a Microgateway)",
 		Type:    oaiErrorType(http.StatusBadRequest),
-		Code:    "response_too_large",
+		Code:    codeResponseTooLarge,
 	}
 }
 

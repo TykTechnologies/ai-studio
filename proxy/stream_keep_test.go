@@ -675,8 +675,13 @@ func TestLongStream_HeldToolCallOverTheLimit(t *testing.T) {
 				}
 				h := l.harness(t, l.serve(size, nil), streamCallGuardrail(true))
 				h.proxy.config.MaxResponseBytes = limit
+				hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)}
+				h.proxy.AddResponseHook(hook)
 				_, got, err := l.stream(t, h)
+				done := oneCompletion(t, hook)
 				if long {
+					assert.Equal(t, "true", done.Context.Metadata["response_truncated"])
+					assert.Empty(t, done.AccumulatedResponse)
 					assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 					assert.Less(t, got.n.Load(), int64(limit), "nothing of the call is sent")
 				} else {
@@ -687,6 +692,93 @@ func TestLongStream_HeldToolCallOverTheLimit(t *testing.T) {
 		}
 	}
 }
+
+// Nor do they when one Bedrock event ends the stream before anything kept for
+// them is over the limit.
+func TestLongStream_CompletionAfterAnOversizedBedrockEvent(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	l := longWireOf(t, "bedrock", 0)
+	l.end = string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": strings.Repeat("word ", limit)}})) + l.end
+	h := l.harness(t, l.serve(2000, nil))
+	h.proxy.config.MaxResponseBytes = limit
+	hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)}
+	h.proxy.AddResponseHook(hook)
+	_, _, err := l.stream(t, h)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	done := oneCompletion(t, hook)
+	assert.Equal(t, http.StatusBadRequest, done.StatusCode)
+	assert.Empty(t, done.AccumulatedResponse)
+	assert.Equal(t, "true", done.Context.Metadata["response_truncated"])
+}
+
+// A JSON answer to a streaming request that is over the limit once decoded is
+// refused, when the filters have to read it: no part of it is sent.
+func TestLongStream_JSONAnswerOverTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	for encoding, encoder := range map[string]func(io.Writer) io.WriteCloser{
+		"":     func(w io.Writer) io.WriteCloser { return nopWriteCloser{w} },
+		"gzip": func(w io.Writer) io.WriteCloser { return gzip.NewWriter(w) },
+		"br":   func(w io.Writer) io.WriteCloser { return brotli.NewWriter(w) },
+	} {
+		for _, large := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/large=%v", encoding, large), func(t *testing.T) {
+				t.Parallel()
+				size := limit / 2
+				if large {
+					size = 64 << 20
+				}
+				var written atomic.Int64
+				l := longWireOf(t, "openai", 0)
+				h := l.harness(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if encoding != "" {
+						w.Header().Set("Content-Encoding", encoding)
+					}
+					zw := encoder(w)
+					defer zw.Close()
+					_, _ = io.WriteString(zw, `{"model":"gpt-4o","choices":[{"message":{"content":"`)
+					for piece := strings.Repeat("word ", 1000); written.Load() < int64(size); written.Add(int64(len(piece))) {
+						if _, err := io.WriteString(zw, piece); err != nil {
+							return
+						}
+					}
+					_, _ = io.WriteString(zw, `"},"finish_reason":"stop"}],"usage":{"prompt_tokens":700,"completion_tokens":500}}`)
+				}, forbiddenResponseGuardrail())
+				h.proxy.config.MaxResponseBytes = limit
+				hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 2)}
+				h.proxy.AddResponseHook(hook)
+				resp, got := h.post(l.route())
+				recs, logs := h.usage()
+				require.Len(t, logs, 1)
+				require.Len(t, recs, 1)
+				done := oneCompletion(t, hook)
+				if !large {
+					assert.Equal(t, http.StatusOK, resp.StatusCode)
+					assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+					return
+				}
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				assert.Contains(t, string(got), "response_too_large")
+				assert.Contains(t, string(got), "GATEWAY_MAX_RESPONSE_SIZE")
+				assert.NotContains(t, string(got), "word word")
+				assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
+				assert.Positive(t, recs[0].PromptTokens, "estimated")
+				assert.Equal(t, http.StatusBadRequest, done.StatusCode)
+				assert.Empty(t, done.AccumulatedResponse)
+				assert.Equal(t, "true", done.Context.Metadata["response_truncated"])
+				if encoding == "" {
+					assert.Less(t, written.Load(), int64(size), "the rest is not read")
+				}
+			})
+		}
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
 
 // The hooks still learn that such a stream ended, but get no part of it as if
 // it were the whole: a cache would store it.

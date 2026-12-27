@@ -2487,7 +2487,21 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// relayed as it came.
 	screenedWhole := false
 	if p.hasResponseFilters(llm) && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
-		body, whole, err := plainJSONAnswer(resp)
+		body, whole, err := plainJSONAnswer(resp, p.config.maxResponseBytes())
+		if errors.Is(err, errAnswerTooLarge) {
+			// The filters can't be given all of it, so none of it is sent. The
+			// rest is not read, so neither is the usage: the charge is an estimate.
+			end := streamTooLarge
+			respStatus, sc.truncated = end.logStatus(), true
+			noteStreamEnd(r, string(llm.Vendor), end)
+			tellOuterHop(r, end)
+			cut := cutStream{reason: end.cutReason(), upstreamStatus: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), dialect: streamDialect(requestFilterFormatFor(r, llm))}
+			p.goAnalyzeFor(r, func() {
+				p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut, respStatus, nil, body, reqBody, nil)
+			})
+			writeErrorResponse(w, ErrorResponse{Status: respStatus, Message: responseTooLarge().Message, Error: codeResponseTooLarge}, false)
+			return
+		}
 		if err != nil {
 			respStatus = loopbackAwareTransportStatus(r, err)
 			end := failedStreamEnd(r, err)

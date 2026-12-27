@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,8 +42,9 @@ func bedrockInvokeStream(path string) bool {
 // streamGenerateContent without alt=sse is JSON, but an array, and stays a
 // stream. whole is true with the body read in full; otherwise resp.Body is
 // left to be read as a stream (replaced by a reader holding what was
-// peeked).
-func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
+// peeked). Of one larger than limit no more than limit+1 bytes are read, or
+// decoded, and err is errAnswerTooLarge.
+func plainJSONAnswer(resp *http.Response, limit int) (body []byte, whole bool, err error) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
 		return nil, false, nil
@@ -64,12 +66,17 @@ func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
 		case ' ', '\t', '\r', '\n':
 			continue
 		case '{':
-			body, err = io.ReadAll(resp.Body)
+			body, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+			if err == nil && len(body) > limit {
+				err = errAnswerTooLarge
+			}
 			return body, err == nil, err
 		}
 		return nil, false, nil
 	}
 }
+
+var errAnswerTooLarge = errors.New("the answer is over the size limit")
 
 // streamWire is how a streamed body is framed.
 type streamWire int

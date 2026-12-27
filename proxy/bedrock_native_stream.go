@@ -338,6 +338,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				// The text is kept for every stream here, not only for the
 				// filters. As in handleStreamingLLMRequest.
 				end, isErr, upstreamBroke = streamTooLarge, true, true
+				full, sc.truncated = bytes.Buffer{}, true
 				break
 			}
 			if hasResponseFilters && len(events) > 0 {
