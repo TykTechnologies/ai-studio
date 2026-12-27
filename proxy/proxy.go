@@ -1578,7 +1578,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		// Recorded first: a client that takes its time can't put off the charge.
 		p.analyzePassedOn(llm, app, capture, true, capture.statusCode, cutTooLarge, reqBody, r)
-		if err := capture.release(); err != nil {
+		if err := capture.release(capture.buffer.Bytes()); err != nil {
 			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
 		}
 	}

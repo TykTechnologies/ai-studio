@@ -63,29 +63,30 @@ func (rc *responseCapture) writeHeader() {
 }
 
 func (rc *responseCapture) Write(b []byte) (int, error) {
-	if rc.held && rc.buffer.Len()+len(b) > rc.limit {
-		if err := rc.release(); err != nil {
+	before := rc.buffer.Bytes()
+	rc.add(b, rc.header.Get("Content-Encoding")) // first: b counts also if the client has left
+	if rc.held {
+		if rc.large == nil {
+			return len(b), nil
+		}
+		if err := rc.release(before); err != nil {
 			return 0, err
 		}
-	}
-	rc.add(b, rc.header.Get("Content-Encoding"))
-	if rc.held {
-		return len(b), nil
 	}
 	return rc.send(b)
 }
 
-// release sends what is held.
-func (rc *responseCapture) release() error {
+// release sends body, which is what was held.
+func (rc *responseCapture) release(body []byte) error {
 	if !rc.held {
 		return nil
 	}
 	rc.held = false
 	rc.writeHeader()
-	if rc.buffer.Len() == 0 {
+	if len(body) == 0 {
 		return nil
 	}
-	_, err := rc.send(rc.buffer.Bytes())
+	_, err := rc.send(body)
 	return err
 }
 

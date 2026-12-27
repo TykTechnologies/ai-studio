@@ -772,6 +772,24 @@ func TestServeUpstream_WriteFails(t *testing.T) {
 	}
 }
 
+// The end of an answer just over the limit arrives with the chunk that is too
+// much, before anything has been sent. It is charged from its usage all the same.
+func TestServeUpstream_JustOverTheLimit(t *testing.T) {
+	t.Parallel()
+	a := longAnswers()[0]
+	const limit = 128 << 10
+	for _, over := range []int{1, 100} {
+		for _, waits := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/waits=%v", over, waits), func(t *testing.T) {
+				t.Parallel()
+				body := a.start + strings.Repeat("a", limit+over-len(a.start)-len(a.end)) + a.end
+				h := a.sendTo(t, &failingWriter{ResponseWriter: httptest.NewRecorder(), left: 50_000}, waits, limit, "application/json", "", []byte(body))
+				assertCharged(t, h, http.StatusOK)
+			})
+		}
+	}
+}
+
 // What a client that leaves midway is charged is the text that had arrived, not
 // what else is in the answer, and it is the same for one that takes no more
 // until the time limit has passed. That is no vendor failure.
