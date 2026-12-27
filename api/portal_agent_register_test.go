@@ -618,6 +618,16 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		app, err := f.a.service.GetAppByID(reg.Data.ID)
 		require.NoError(t, err, "not deleted")
 		assert.Equal(t, models.AgentStatusActive, app.AgentStatus)
+
+		// Its owner is disabled, so it is not served now; it was approved, so
+		// it is not deleted either.
+		require.NoError(t, db.Model(&models.User{}).Where("id = ?", app.UserID).UpdateColumn("disabled", true).Error)
+		defer func() {
+			require.NoError(t, db.Model(&models.User{}).Where("id = ?", app.UserID).UpdateColumn("disabled", false).Error)
+		}()
+		assert.ErrorIs(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), services.ErrAgentInUse)
+		_, err = f.a.service.GetAppByID(reg.Data.ID)
+		assert.NoError(t, err, "not deleted")
 	})
 
 	// The decision to reject and the deletion are one step: whatever is tried

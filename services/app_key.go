@@ -38,12 +38,21 @@ var ErrAgentKeyNeedsPublish = errors.New("this agent awaits approval, and switch
 // be read whether that would approve the agent.
 var errAgentApprovalUnknown = errors.New("it could not be read whether this agent awaits approval, so its key was not switched on: try again")
 
+// AgentApprover reports whether a caller may approve the agent app. It is asked
+// with the App as it is stored under its lock, inside a transaction, so it
+// compares what is known already and reads nothing. nil approves no agent.
+type AgentApprover func(app *models.App) bool
+
+// approvesAnyAgent is the AgentApprover of a caller that acts for no user, or
+// whose permission to approve is established.
+func approvesAnyAgent(*models.App) bool { return true }
+
 // refuseUnapprovedAgentKey refuses switching on key when that would approve
-// app and mayApprove is false (ErrAgentKeyNeedsPublish). app and key are read
-// under their locks in tx, so an agent suspended and resumed meanwhile is
-// still found to await approval. A key that is on already approves nothing.
-func refuseUnapprovedAgentKey(tx *gorm.DB, app *models.App, key *models.Credential, mayApprove bool) error {
-	if mayApprove || app == nil || key.Active {
+// app and mayApprove does not allow it (ErrAgentKeyNeedsPublish). app and key
+// are read under their locks in tx, so an agent suspended and resumed meanwhile
+// is still found to await approval. A key that is on already approves nothing.
+func refuseUnapprovedAgentKey(tx *gorm.DB, app *models.App, key *models.Credential, mayApprove AgentApprover) error {
+	if app == nil || key.Active || (mayApprove != nil && mayApprove(app)) {
 		return nil
 	}
 	awaiting, err := models.AgentsAwaitingApproval(tx, []models.App{*app})

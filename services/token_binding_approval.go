@@ -208,7 +208,7 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 		return nil, err
 	}
 	if app.Credential.ID != 0 && !app.Credential.Active {
-		if err := s.activateAppCredential(ctx, appID, false, true); err != nil {
+		if err := s.activateAppCredential(ctx, appID, false, approvesAnyAgent); err != nil {
 			return nil, err
 		}
 		if app, err = s.GetAppByID(appID); err != nil {
@@ -263,9 +263,10 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 }
 
 // refuseRejection refuses rejecting an App that awaits no approval
-// (ErrTokenBindingNotPending), and an agent that serves already because its App
-// and key are on, though a binding is still pending (ErrAgentInUse). app is as
-// lockApp reads it in tx.
+// (ErrTokenBindingNotPending), and an agent that is in use already, though a
+// binding is still pending (ErrAgentInUse): one that is served, or would be if
+// its owner were not disabled. Someone approved that one too, and a rejection
+// would delete it for good. app is as lockApp reads it in tx.
 func refuseRejection(tx *gorm.DB, app *models.App) error {
 	var pending int64
 	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
@@ -281,14 +282,11 @@ func refuseRejection(tx *gorm.DB, app *models.App) error {
 	if !app.IsAgent() || app.ManagedByProject {
 		return nil // refuseAppDeletion refuses a project's, in use or not
 	}
-	var appOn, keyOn int64
-	if err := tx.Model(&models.App{}).Where("id = ? AND is_active = ?", app.ID, true).Count(&appOn).Error; err != nil {
+	off, err := appNotServed(tx, app.ID)
+	if err != nil {
 		return err
 	}
-	if err := tx.Model(&models.Credential{}).Where("id = ? AND active = ?", app.CredentialID, true).Count(&keyOn).Error; err != nil {
-		return err
-	}
-	if appOn > 0 && keyOn > 0 {
+	if off == "" || off == AppOwnerDisabled {
 		return ErrAgentInUse
 	}
 	return nil

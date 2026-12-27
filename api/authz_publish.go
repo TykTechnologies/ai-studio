@@ -73,25 +73,33 @@ func (a *API) requirePublish(c *gin.Context, resource string) bool {
 	return false
 }
 
-// mayApproveAgentKey reports whether the caller may approve an agent by
-// switching on the key of the Apps that match cond: with apps:publish in the
-// App's Workspace, as every other approval of an agent needs. The service
-// decides with it, under its locks, whether the switch is an approval
-// (services.ErrAgentKeyNeedsPublish); an ordinary App's key needs only the
-// permission of the route. ok is false when the answer is written.
-func (a *API) mayApproveAgentKey(c *gin.Context, cond string, id uint) (may, ok bool) {
+// mayApproveAgentKey returns which agents the caller may approve by switching
+// on the key of the Apps that match cond: those in a Workspace where they hold
+// apps:publish, as every other approval of an agent needs. The service asks it
+// under its locks, when the switch is an approval
+// (services.ErrAgentKeyNeedsPublish), so it holds for the Workspace that was
+// checked only: not for an App moved since, nor for one not found here. An
+// ordinary App's key needs only the permission of the route. ok is false when
+// the answer is written.
+func (a *API) mayApproveAgentKey(c *gin.Context, cond string, id uint) (may services.AgentApprover, ok bool) {
 	var apps []models.App
 	if err := a.service.DB.Select("id", "workspace_id").Where(cond, id).Find(&apps).Error; err != nil {
 		logger.Error(fmt.Sprintf("the Workspace of the App of a key (%s %d) could not be read: %v", cond, id, err))
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "The App of this key could not be read, so the key was not switched on. Try again.")
-		return false, false
+		return nil, false
 	}
+	publishIn := map[uint]uint{} // App to the Workspace checked for it
 	for _, app := range apps {
-		if !a.holdsIn(c, app.WorkspaceID, authz.Publish("apps")) {
-			return false, !c.IsAborted()
+		if a.holdsIn(c, app.WorkspaceID, authz.Publish("apps")) {
+			publishIn[app.ID] = app.WorkspaceID
+		} else if c.IsAborted() {
+			return nil, false
 		}
 	}
-	return true, true
+	return func(app *models.App) bool {
+		workspace, checked := publishIn[app.ID]
+		return checked && workspace == app.WorkspaceID
+	}, true
 }
 
 // writeAgentKeyNeedsPublish answers services.ErrAgentKeyNeedsPublish as a

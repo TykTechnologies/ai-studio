@@ -133,6 +133,47 @@ func TestAgentKeyApprovalNeedsPublish(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 			assert.False(t, keyOn(suspended))
 
+			// The permission counts for the Workspace it was checked in: not for
+			// an agent that is moved, or first found, once that is done.
+			between := func(app *models.App, column string, value any) *httptest.ResponseRecorder {
+				t.Helper()
+				done := false
+				require.NoError(t, f.db.Callback().Query().After("gorm:after_query").Register(cb, func(tx *gorm.DB) {
+					if _, ok := tx.Statement.Dest.(*[]models.App); !ok || done {
+						return
+					}
+					done = true
+					assert.NoError(t, f.db.Unscoped().Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn(column, value).Error)
+				}))
+				w := on(app)
+				require.NoError(t, f.db.Callback().Query().Remove(cb))
+				assert.True(t, done)
+				return w
+			}
+			for _, kind := range []string{models.AppKindAgent, models.AppKindApp} {
+				grants = authz.Grants{Workspaces: map[uint]authz.Set{
+					f.w1: authz.NewSet(write...),
+					f.w2: authz.NewSet(append([]authz.Permission{authz.Publish("apps")}, write...)...),
+				}}
+				moved := mk(kind)
+				require.NoError(t, f.db.Model(moved).UpdateColumn("workspace_id", f.w2).Error)
+				wMoved := between(moved, "workspace_id", f.w1)
+				grants = writer
+				found := mk(kind)
+				require.NoError(t, f.db.Delete(&models.App{}, found.ID).Error)
+				wFound := between(found, "deleted_at", nil)
+				if kind == models.AppKindApp {
+					assert.Less(t, wMoved.Code, 300, wMoved.Body.String())
+					assert.Less(t, wFound.Code, 300, wFound.Body.String())
+					continue
+				}
+				assert.Equal(t, http.StatusForbidden, wMoved.Code, wMoved.Body.String())
+				assert.False(t, keyOn(moved))
+				assert.Equal(t, http.StatusForbidden, wFound.Code, wFound.Body.String())
+				assert.False(t, keyOn(found))
+			}
+			grants = writer
+
 			// A key that is on already is not switched on, so nothing is approved.
 			serving := mk(models.AppKindAgent)
 			require.NoError(t, serving.ActivateCredential(f.db))

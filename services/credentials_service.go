@@ -189,12 +189,12 @@ func deleteCredentialRow(tx *gorm.DB, id uint) (*eventbridge.CredentialChanged, 
 // It approves an agent that awaits approval: a caller that acts for a user
 // uses ActivateCredentialFor.
 func (s *Service) ActivateCredential(id uint) error {
-	return s.ActivateCredentialFor(id, true)
+	return s.ActivateCredentialFor(id, approvesAnyAgent)
 }
 
-// ActivateCredentialFor is ActivateCredential for a user, who may approve an
-// agent or not (ErrAgentKeyNeedsPublish).
-func (s *Service) ActivateCredentialFor(id uint, mayApprove bool) error {
+// ActivateCredentialFor is ActivateCredential for a user, who may approve the
+// agents mayApprove allows (else ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateCredentialFor(id uint, mayApprove AgentApprover) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func (s *Service) ActivateCredentialFor(id uint, mayApprove bool) error {
 
 // switchCredential switches a key on or off by hand, with its App's row
 // locked.
-func (s *Service) switchCredential(id uint, active, mayApprove bool) error {
+func (s *Service) switchCredential(id uint, active bool, mayApprove AgentApprover) error {
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockCredentialApp(tx, id)
 		if err != nil {
@@ -248,7 +248,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.switchCredential(id, false, false); err != nil {
+	if err := s.switchCredential(id, false, nil); err != nil {
 		return err
 	}
 	defer s.syncMCPGrantsOfCredential(id)

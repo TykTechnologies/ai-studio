@@ -234,7 +234,7 @@ func (s *Service) CreateMemberApp(ctx context.Context, spec projects.MemberAppSp
 			return undo(err)
 		}
 	}
-	if err := s.activateAppCredential(ctx, app.ID, true, true); err != nil {
+	if err := s.activateAppCredential(ctx, app.ID, true, approvesAnyAgent); err != nil {
 		return undo(err)
 	}
 	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {

@@ -893,16 +893,16 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // It approves an agent that awaits approval: a caller that acts for a user
 // uses ActivateAppCredentialFor.
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.ActivateAppCredentialFor(appID, true)
+	return s.ActivateAppCredentialFor(appID, approvesAnyAgent)
 }
 
 // ActivateAppCredentialFor is ActivateAppCredential for a user, who may
-// approve an agent or not (ErrAgentKeyNeedsPublish).
-func (s *Service) ActivateAppCredentialFor(appID uint, mayApprove bool) error {
+// approve the agents mayApprove allows (else ErrAgentKeyNeedsPublish).
+func (s *Service) ActivateAppCredentialFor(appID uint, mayApprove AgentApprover) error {
 	return s.activateAppCredential(context.Background(), appID, false, mayApprove)
 }
 
-func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost, mayApprove bool) error {
+func (s *Service) activateAppCredential(ctx context.Context, appID uint, projectHost bool, mayApprove AgentApprover) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err

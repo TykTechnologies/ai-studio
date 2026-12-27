@@ -44,8 +44,8 @@ func TestAgentKeyNeedsApproval_WhileResumed_Postgres(t *testing.T) {
 			assert.NoError(t, err)
 		})
 		for _, on := range []func() error{
-			func() error { return s.ActivateAppCredentialFor(app.ID, false) },
-			func() error { return s.ActivateCredentialFor(app.CredentialID, false) },
+			func() error { return s.ActivateAppCredentialFor(app.ID, nil) },
+			func() error { return s.ActivateCredentialFor(app.CredentialID, nil) },
 		} {
 			run(func() {
 				for n := 0; n < 3; n++ {
