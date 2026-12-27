@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -81,12 +82,17 @@ func (p *revocationIDP) userToken(t *testing.T, user string) string {
 	return p.sign(t, "coding-tool", user)
 }
 
-func (p *revocationIDP) sign(t *testing.T, client, sub string) string {
+// sign is a valid token of client for sub, with the claims of extra as well.
+func (p *revocationIDP) sign(t *testing.T, client, sub string, extra ...map[string]any) string {
 	t.Helper()
 	b64 := base64.RawURLEncoding.EncodeToString
 	h, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
-	c, _ := json.Marshal(map[string]any{"iss": revocationIssuer, "aud": "api://gw", "tid": "t", "azp": client, "sub": sub,
-		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
+	claims := map[string]any{"iss": revocationIssuer, "aud": "api://gw", "tid": "t", "azp": client, "sub": sub,
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}
+	for _, more := range extra {
+		maps.Copy(claims, more)
+	}
+	c, _ := json.Marshal(claims)
 	input := b64(h) + "." + b64(c)
 	d := sha256.Sum256([]byte(input))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, p.key, crypto.SHA256, d[:])
@@ -196,6 +202,21 @@ func (s *revocationStudio) bind(t *testing.T, client string) (*models.App, *mode
 	require.NoError(t, s.db.Create(app).Error)
 	require.NoError(t, s.db.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: s.issuer.ID, TenantID: "t", ClientID: client, ApprovalStatus: models.TokenBindingApproved}).Error)
 	return app, owner
+}
+
+// person creates a user linked to the issuer's subject name, who is a member
+// of project, their default one, with key n.
+func (s *revocationStudio) person(t *testing.T, project *models.Project, name string, n int) *models.User {
+	t.Helper()
+	app := hubKey(t, s.db, name, key(n), true)
+	u := &models.User{Email: name + "@example.test", Name: name, DefaultProjectID: &project.ID}
+	require.NoError(t, s.db.Create(u).Error)
+	require.NoError(t, s.db.Model(app).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true,
+		"project_id": project.ID, "user_id": u.ID}).Error)
+	require.NoError(t, s.db.Create(&models.ProjectMember{ProjectID: project.ID, UserID: u.ID, AppID: &app.ID, Status: models.ProjectMemberActive, JoinedAt: time.Now()}).Error)
+	require.NoError(t, s.db.Create(&models.UserExternalIdentity{UserID: u.ID, IssuerID: s.issuer.ID, Subject: name,
+		Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: s.issuer.LinkKey()}).Error)
+	return u
 }
 
 // studioWriter is replica r's Studio service, raising its events on r's
@@ -360,19 +381,8 @@ func TestE2E_UserTokenRevocationWithin30s(t *testing.T) {
 		}
 		studio := newRevocationStudio(t, a.db, idp)
 		require.NoError(t, a.db.Create(project).Error)
-		user := func(name string, n int) *models.User {
-			app := hubKey(t, a.db, name, key(n), true)
-			u := &models.User{Email: name + "@example.test", Name: name, DefaultProjectID: &project.ID}
-			require.NoError(t, a.db.Create(u).Error)
-			require.NoError(t, a.db.Model(app).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true,
-				"project_id": project.ID, "user_id": u.ID}).Error)
-			require.NoError(t, a.db.Create(&models.ProjectMember{ProjectID: project.ID, UserID: u.ID, AppID: &app.ID, Status: models.ProjectMemberActive, JoinedAt: time.Now()}).Error)
-			require.NoError(t, a.db.Create(&models.UserExternalIdentity{UserID: u.ID, IssuerID: studio.issuer.ID, Subject: name,
-				Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: studio.issuer.LinkKey()}).Error)
-			return u
-		}
-		alice, bob := user("alice", 21), user("bob", 22)
-		user("carol", 23)
+		alice, bob := studio.person(t, project, "alice", 21), studio.person(t, project, "bob", 22)
+		studio.person(t, project, "carol", 23)
 
 		fwd := newForwarder(t, a.addr)
 		one := startAgentEdge(t, "edge-1", fwd, true, time.Hour, 30*time.Second)

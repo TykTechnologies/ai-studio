@@ -34,6 +34,8 @@ type groupTokens struct {
 	before func()
 	// issuerID, when set, is the result's issuer instead of the one asked for.
 	issuerID uint
+	// unproven: the token lacks the claims that identify an agent.
+	unproven bool
 }
 
 func (g *groupTokens) ValidateUserToken(context.Context, string, uint) (*tokenauth.Result, error) {
@@ -62,8 +64,12 @@ func (g *groupTokens) ValidateGroupsToken(_ context.Context, token string, issue
 	if g.issuerID != 0 {
 		issuerID = g.issuerID
 	}
-	return &tokenauth.Result{IssuerID: issuerID, ClientID: "cli", Claims: claims, Identity: &authidentity.IdentityContext{
-		Subject: &authidentity.Principal{ID: parts[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "cli"}}}, nil
+	res := &tokenauth.Result{IssuerID: issuerID, ClientID: "cli", Claims: claims, Identity: &authidentity.IdentityContext{
+		Subject: &authidentity.Principal{ID: parts[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "cli"}}}
+	if g.unproven {
+		res.UnprovenAgent = &tokenauth.UnprovenAgent{ClientID: "cli", Detail: "the token lacks xms_act_fct"}
+	}
+	return res, nil
 }
 
 type failingResolver struct{}
@@ -311,6 +317,44 @@ func TestSyncTokenUser_Refusals(t *testing.T) {
 	got, err = ask(f.issuer.ID, token)
 	require.NoError(t, err)
 	assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, got.Status, "no link of the issuer as it is")
+}
+
+// A token without the claims that identify an agent is refused when its client
+// is bound as an Entra agent.
+func TestSyncTokenUser_UnprovenAgent(t *testing.T) {
+	f := newSyncFixture(t)
+	f.tokens.unproven = true
+	app := &models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, f.db.Create(app).Error)
+	binding := &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingEntraAgent, IssuerID: f.issuer.ID, ClientID: "cli", ApprovalStatus: models.TokenBindingApproved}
+	require.NoError(t, f.db.Create(binding).Error)
+	got, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status)
+	assert.Equal(t, string(tokenauth.ReasonAgentUnproven), got.Reason)
+	assert.Empty(t, f.groups(t))
+
+	// An agent of another namespace, which this edge does not get.
+	require.NoError(t, f.db.Model(app).Update("namespace", "eu").Error)
+	got, err = f.sync(tokenAt(time.Now().Unix(), "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, got.Status)
+	require.NoError(t, f.db.Model(app).Update("namespace", models.DefaultNamespace).Error)
+	got, err = f.sync(tokenAt(time.Now().Unix(), "ops"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status, "one of this namespace")
+	assert.Equal(t, []uint{f.eng}, f.groups(t))
+
+	require.NoError(t, f.db.Delete(binding).Error)
+	got, err = f.sync(tokenAt(time.Now().Unix(), "eng"))
+	require.NoError(t, err)
+	assert.NotEqual(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status, "any other client")
+	assert.Equal(t, []uint{f.eng}, f.groups(t))
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.AppTokenBinding{}))
+	_, err = f.sync(tokenAt(time.Now().Unix(), "ops"))
+	assert.Equal(t, codes.Unavailable, status.Code(err), "the bindings cannot be read: the edge tries again")
+	assert.Equal(t, []uint{f.eng}, f.groups(t))
 }
 
 // A fault that every request meets is logged once in a while, per issuer.

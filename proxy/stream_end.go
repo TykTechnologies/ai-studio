@@ -24,6 +24,7 @@ const (
 	streamIdled       streamEnd = "idle_limit"   // the vendor sent nothing for too long
 	streamTooLong     streamEnd = "max_duration" // the stream did not end in time
 	streamTimedOut    streamEnd = "timeout"      // another gateway limit: the request's, or the outer hop's
+	streamTooLarge    streamEnd = "max_size"     // more than the gateway can hold (Config.MaxResponseBytes)
 	streamVendorBroke streamEnd = "vendor_broke" // the connection broke, or closed before the end marker
 	streamClientLeft  streamEnd = "client_left"
 )
@@ -31,17 +32,24 @@ const (
 const attrStreamEnd = "aistudio.stream.end"
 
 // cutOff reports an answer that is not whole through no doing of the client.
-func (e streamEnd) cutOff() bool { return e.timedOut() || e == streamVendorBroke }
+func (e streamEnd) cutOff() bool {
+	return e.timedOut() || e == streamTooLarge || e == streamVendorBroke
+}
 
-// timedOut reports that a gateway limit ended the answer.
+// timedOut reports that one of the gateway's time limits ended the answer.
 func (e streamEnd) timedOut() bool {
 	return e == streamIdled || e == streamTooLong || e == streamTimedOut
 }
 
-// logStatus is the proxy log's status for an answer that was cut off.
+// logStatus is the proxy log's status for an answer that was cut off. One that
+// is too large is no failure of the vendor: a load balancer's plugin must not
+// count it as one, and asking again gets the same.
 func (e streamEnd) logStatus() int {
-	if e.timedOut() {
+	switch {
+	case e.timedOut():
 		return http.StatusGatewayTimeout
+	case e == streamTooLarge:
+		return http.StatusBadRequest
 	}
 	return http.StatusBadGateway
 }
@@ -53,6 +61,8 @@ func (e streamEnd) cutReason() streamCut {
 		return cutTimeout
 	case e == streamClientLeft:
 		return cutClientGone
+	case e == streamTooLarge:
+		return cutTooLarge
 	}
 	return cutUpstreamError
 }

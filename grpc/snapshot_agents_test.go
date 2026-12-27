@@ -1,12 +1,15 @@
 package grpc
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -135,4 +138,59 @@ func TestLiveTokenBindingsMarkSuspendedAgentsOff(t *testing.T) {
 	assert.ElementsMatch(t, []string{"agent", "plain"}, clients(), "reactivated")
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusRevoked))
 	assert.Equal(t, []string{"plain"}, clients(), "revoked")
+}
+
+// The hub has an Entra agent in a namespace exactly when the registry that the
+// namespace's edges get has it.
+func TestBoundEntraAgent_AsTheRegistry(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	for i, app := range []models.App{
+		{Name: "global", Kind: models.AppKindAgent, IsActive: true},
+		{Name: "local", Kind: models.AppKindAgent, IsActive: true, Namespace: "default"},
+		{Name: "eu", Kind: models.AppKindAgent, IsActive: true, Namespace: "eu"},
+		{Name: "off", Kind: models.AppKindAgent},
+		{Name: "suspended", Kind: models.AppKindAgent, IsActive: true, AgentStatus: models.AgentStatusSuspended},
+		{Name: "ordinary", IsActive: true},
+		{Name: "pending", Kind: models.AppKindAgent, IsActive: true},
+		{Name: "deleted", Kind: models.AppKindAgent, IsActive: true},
+	} {
+		status := models.TokenBindingApproved
+		if app.Name == "pending" {
+			status = models.TokenBindingPending
+		}
+		require.NoError(t, db.Create(&app).Error)
+		// Create stores an inactive App as active, the column's default.
+		require.NoError(t, db.Model(&app).Update("is_active", app.Name != "off").Error)
+		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingEntraAgent, IssuerID: 1, TenantID: fmt.Sprint("t", i%2), ClientID: app.Name, ApprovalStatus: status}).Error)
+		if app.Name == "deleted" {
+			require.NoError(t, db.Delete(&app).Error)
+		}
+	}
+	for namespace, want := range map[string][]string{"default": {"global", "local", "off", "suspended"}, "eu": {"global", "eu", "off", "suspended"}, "us": {"global", "off", "suspended"}} {
+		cfgs, err := namespaceAgentApps(db, namespace)
+		require.NoError(t, err)
+		registry := agentregistry.New(cfgs)
+		var got []string
+		for _, client := range []string{"global", "local", "eu", "off", "suspended", "ordinary", "pending", "deleted", "nobody"} {
+			bound, err := boundEntraAgent(db, namespace, 1, client)
+			require.NoError(t, err)
+			assert.Equal(t, registry.EntraAgent(1, client) != nil, bound, "%s: %s", namespace, client)
+			if bound {
+				got = append(got, client)
+			}
+			elsewhere, err := boundEntraAgent(db, namespace, 2, client)
+			require.NoError(t, err)
+			assert.False(t, elsewhere, "another issuer")
+		}
+		assert.Equal(t, want, got, namespace)
+	}
+	// Every name of the default namespace.
+	for _, namespace := range []string{"", "global", "default"} {
+		for client, want := range map[string]bool{"global": true, "local": true, "eu": false} {
+			got, err := unprovenAgent(db, namespace, &tokenauth.Result{IssuerID: 1, UnprovenAgent: &tokenauth.UnprovenAgent{ClientID: client}})
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%q: %s", namespace, client)
+		}
+	}
 }

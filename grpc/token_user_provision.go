@@ -95,7 +95,7 @@ func (s *ControlServer) handleTokenUserProvisionFrame(edgeID, namespace string, 
 	}
 	go func() {
 		defer func() { <-p.slots }()
-		s.provisionTokenUser(p, edgeID, req)
+		s.provisionTokenUser(p, edgeID, namespace, req)
 	}()
 }
 
@@ -109,7 +109,7 @@ func (s *ControlServer) handleTokenUserProvisionFrame(edgeID, namespace string, 
 // (its groups follow the claims only on the hub's own resolutions).
 // Whether a user is created is ResolveTokenUser's decision (the account
 // rules); it audits the creation.
-func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID string, req tokenauth.UserProvisionRequest) {
+func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID, namespace string, req tokenauth.UserProvisionRequest) {
 	token := tokenauth.BearerToken(req.Token)
 	if req.IssuerID == 0 || token == "" {
 		return
@@ -136,6 +136,14 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 	}
 	if res == nil || res.IssuerID != req.IssuerID {
 		log.Warn().Msg("Token user provisioning: the token is not the issuer's; no user is provisioned")
+		return
+	}
+	if unproven, err := unprovenAgent(s.db.WithContext(ctx), namespace, res); err != nil {
+		log.Warn().Err(err).Msg("Token user provisioning: could not read whether the token's client is an agent; no user is provisioned")
+		return
+	} else if unproven {
+		log.Warn().Str("reason", string(tokenauth.ReasonAgentUnproven)).Str("client_id", res.UnprovenAgent.ClientID).Str("detail", res.UnprovenAgent.Detail).
+			Msg("Token user provisioning: the token lacks the claims that identify its agent; it is refused")
 		return
 	}
 	subject, ok := tokenauth.UserSubject(res.Identity, res.ClientID)
@@ -170,6 +178,16 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 	case r.Status != services.TokenUserResolved:
 		log.Info().Str("reason", r.Reason).Msg("Token user not provisioned at an edge's request")
 	}
+}
+
+// unprovenAgent reports whether res is refused as an edge of namespace does it:
+// its client is bound as an Entra agent there, and the token lacks the claims
+// that identify the agent (tokenauth.UnprovenAgent).
+func unprovenAgent(db *gorm.DB, namespace string, res *tokenauth.Result) (bool, error) {
+	if res.UnprovenAgent == nil {
+		return false, nil
+	}
+	return boundEntraAgent(db, models.CanonicalNamespace(namespace), res.IssuerID, res.UnprovenAgent.ClientID)
 }
 
 // tokenUserRequest is the request to resolve subject from a token of issuer

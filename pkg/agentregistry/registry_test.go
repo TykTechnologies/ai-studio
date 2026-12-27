@@ -251,6 +251,17 @@ func TestNewKnowing_Unresolved(t *testing.T) {
 	assert.False(t, none.Unresolved(20))
 }
 
+func TestNewUntold(t *testing.T) {
+	r := NewUntold([]*pb.AgentAppConfig{{AppId: 10, Status: models.AgentStatusActive}}, map[uint32]bool{10: true, 20: true})
+	assert.True(t, r.Untold())
+	assert.False(t, r.Unchecked())
+	assert.False(t, r.Unresolved(10), "the snapshot's agents are served")
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, New(nil).Untold(), "told of no agents")
+	assert.False(t, NewUnchecked(nil, nil).Untold())
+	assert.True(t, (*Registry)(nil).Untold())
+}
+
 // v8zi: a gateway that could not read the agents it last held vouches for
 // no agent and for no actor; a suspension it does know is refused as such.
 func TestNewUnchecked(t *testing.T) {
@@ -364,4 +375,27 @@ func TestActorAgent(t *testing.T) {
 	assert.Nil(t, agent, "no identity")
 	agent, _ = (*Registry)(nil).ActorAgent(Request{})
 	assert.Nil(t, agent, "no registry")
+}
+
+// An Entra agent is found by issuer and value, whatever tenant its binding
+// names, and never under another issuer.
+func TestEntraAgent(t *testing.T) {
+	r := New([]*pb.AgentAppConfig{
+		{AppId: 1, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "bot"), binding(models.AppBindingTokenClient, 1, "t1", "cli")}},
+		{AppId: 2, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 2, "t1", "bot"), binding(models.AppBindingEntraAgent, 1, "", "no-tenant")}},
+		{AppId: 3, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "twice")}},
+		{AppId: 4, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingEntraAgent, 1, "t1", "twice")}},
+	})
+	for _, tc := range []struct {
+		issuer uint
+		value  string
+		want   uint
+	}{{1, "bot", 1}, {2, "bot", 2}, {3, "bot", 0}, {1, "no-tenant", 2}, {2, "no-tenant", 0}, {1, "cli", 0}, {1, "", 0}, {1, "twice", 3}} {
+		var got uint
+		if a := r.EntraAgent(tc.issuer, tc.value); a != nil {
+			got = a.AppID
+		}
+		assert.Equal(t, tc.want, got, "%d %q", tc.issuer, tc.value)
+	}
+	assert.Nil(t, (*Registry)(nil).EntraAgent(1, "bot"))
 }
