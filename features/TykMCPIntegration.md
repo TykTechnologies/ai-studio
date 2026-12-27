@@ -601,7 +601,8 @@ User documentation: `docs/site/docs/tyk-mcp-integration.md`. An agent is an App,
 
 **OAuth 2.1 token validation.** `X-Tyk-OAuth2` publishes metadata and runs the exchange but does not validate the token, so AI Studio requires a JWT scheme (`jwtAuth`) with it.
 - Issuer, `jwks_uri` and algorithm family come from the authorization server's metadata, fetched under the URL policy. Refused: another issuer, no `jwks_uri`, HMAC keys, more than one family.
-- The audience is `token_audience`, else the protected resource, else the endpoint URL.
+- The audience is `token_audience`, else the first one the JWT scheme already allows, else the endpoint URL (`tokenAudience`). It is written to `jwtAuth.allowedAudiences` only.
+- The protected resource (`resource`) is the endpoint URL, never the token audience: clients ignore metadata whose `resource` is not the URL they called (`publishEndpoint`). It is filled in where the definition names none, and follows a push that changes the listen path or custom domain. An allowed audience that is exactly the old endpoint URL follows as well (`moveAudience`), every other one stays; the push is refused if another server uses the new URL (`audienceUser`), the server's own exchange targets it, or the endpoint URL is the audience and the new host is neither the present one nor in the connection's gateway URLs (`movedEndpoint`, `ownHost`). A resource that an administrator set stays, but that alone does not make Tyk accept tokens for it.
 - `defaultPolicies` holds `jwt_policy_id` (administrators only; never edited by AI Studio) or a policy AI Studio owns: tag `ai-studio-jwt`, `meta_data.studio_connection_id` and `studio_jwt_api_id`. Only a policy with all three marks is reused or deleted.
 - A push cannot change the OAuth 2.1 schemes (token exchange aside) or the security requirements (`checkPushedTokenValidation`); the live JWT scheme is written back.
 - `MCPAuthDetails.token_validation` is derived from the live definition.
