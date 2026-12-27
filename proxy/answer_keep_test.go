@@ -772,8 +772,10 @@ func TestServeUpstream_WriteFails(t *testing.T) {
 	}
 }
 
-// The end of an answer just over the limit arrives with the chunk that is too
-// much, before anything has been sent. It is charged from its usage all the same.
+// The end of an answer just over the limit may arrive with the chunk that is too
+// much, before anything has been sent. Then it is charged from its usage. When
+// the end comes in a read of its own, which is not made once the client has left,
+// it is charged from the estimate.
 func TestServeUpstream_JustOverTheLimit(t *testing.T) {
 	t.Parallel()
 	a := longAnswers()[0]
