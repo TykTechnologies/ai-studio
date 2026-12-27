@@ -62,9 +62,11 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
     }
   }, [app.id]);
 
+  // Again when the App changes: suspending or reactivating the agent
+  // switches its key.
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, app]);
 
   useEffect(() => {
     if (!isEnterprise || !canWrite) return;

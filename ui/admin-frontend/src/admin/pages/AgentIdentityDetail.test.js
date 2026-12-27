@@ -576,6 +576,17 @@ describe("AgentIdentityDetail", () => {
       expect(screen.getByTestId("binding-7")).toHaveTextContent("agent-b (tenant t1)");
     });
 
+    it("reads the identities again after a status change, which switches the key", async () => {
+      const own = { kind: "key", own_key: true, assurance_levels: ["key"] };
+      svc.listBindings.mockResolvedValueOnce([own]).mockResolvedValue([{ ...own, switched_off: true }]);
+      svc.setAgentStatus.mockResolvedValue({ app: agent({ agent_status: "suspended" }), warnings: [] });
+      renderDetail();
+      expect(await screen.findByTestId("binding-own-key")).not.toHaveTextContent("Switched off");
+      fireEvent.click(screen.getByRole("button", { name: "Suspend" }));
+      fireEvent.click(within(await screen.findByTestId("agent-status-dialog")).getByRole("button", { name: "Suspend" }));
+      await waitFor(() => expect(screen.getByTestId("binding-own-key")).toHaveTextContent("Switched off"));
+    });
+
     it("shows the server's refusal of a binding", async () => {
       mockEnterprise = true;
       svc.createBinding.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "this identity is already bound" }] } } });
