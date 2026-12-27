@@ -102,9 +102,10 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 // is flagged and awaits approval by the shared rule
 // (models.AgentsAwaitingApproval), so it is still approved or rejected
 // (znqr.641). Activating the App clears the flag (clearAwaitingApproval), so
-// this is never so for an agent that has served. The flag alone is not enough:
-// an agent suspended before its approval has it too. app is as lockApp reads it
-// in tx.
+// this is never so for an agent that has served. One whose App was never on is
+// not approved, also when its key was on for a while. The flag alone is not
+// enough: an agent suspended before its approval has it too. app is as lockApp
+// reads it in tx.
 func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
 	if app.ManagedByProject || !tokenClientFlagged(app) {
 		return false, nil
