@@ -96,9 +96,16 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 // awaitsWithoutPendingBinding reports whether app is an agent outside a
 // project that still awaits its approval although no binding of it is pending:
 // the pending one was removed or replaced, or an approval stopped halfway. It
-// is off and flagged, so it is still approved or rejected (znqr.641).
-func awaitsWithoutPendingBinding(app *models.App) bool {
-	return app.IsAgent() && !app.ManagedByProject && app.AgentStatus != models.AgentStatusRevoked && tokenClientFlagged(app)
+// is flagged and awaits approval by the shared rule
+// (models.AgentsAwaitingApproval), so it is still approved or rejected
+// (znqr.641). The flag alone is not enough: activating the App and its key can
+// leave it on an agent that serves. app is as lockApp reads it in tx.
+func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
+	if app.ManagedByProject || !tokenClientFlagged(app) {
+		return false, nil
+	}
+	awaiting, err := models.AgentsAwaitingApproval(tx, []models.App{*app})
+	return awaiting[app.ID], err
 }
 
 // CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin when activating the
@@ -150,7 +157,9 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 			return err
 		}
 		app.Metadata = stored.Metadata // its flags as they are now
-		stillAwaits = awaitsWithoutPendingBinding(stored)
+		if stillAwaits, err = awaitsWithoutPendingBinding(tx, stored); err != nil {
+			return err
+		}
 		approved, err = approvePendingBindings(tx, stored, userID)
 		return err
 	}); err != nil {
@@ -243,18 +252,65 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
-	var pending int64
-	if err := approvalBindings(s.DB, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+	held, err := s.holdForRejection(appID)
+	if err != nil {
 		return err
 	}
-	if pending == 0 && !awaitsWithoutPendingBinding(app) {
-		return ErrTokenBindingNotPending
-	}
 	if err := s.DeleteApp(appID); err != nil {
+		if held != "" {
+			// Not deleted: it awaits a decision again.
+			if rerr := s.DB.Model(&models.App{}).Where("id = ? AND agent_status = ?", appID, models.AgentStatusRevoked).
+				Update("agent_status", held).Error; rerr != nil {
+				logger.Error(fmt.Sprintf("App %d could not be rejected, and its agent is left revoked: %v", appID, rerr))
+			}
+		}
 		return err
 	}
 	s.emitTokenBindingChanged(appID, userID)
 	return nil
+}
+
+// holdForRejection decides, with the App's row locked, that the App may be
+// rejected: ErrTokenBindingNotPending if it awaits no approval, or is an agent
+// that serves already (its App and key are on), whatever is still pending. An
+// agent is revoked in the same transaction, so no approval or activation that
+// comes before the deletion makes it serve; its status until then is
+// returned, for a deletion that fails.
+func (s *Service) holdForRejection(appID uint) (held string, err error) {
+	err = s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockApp(tx, appID)
+		if err != nil {
+			return err
+		}
+		var pending int64
+		if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+			return err
+		}
+		if pending == 0 {
+			if awaits, err := awaitsWithoutPendingBinding(tx, app); err != nil {
+				return err
+			} else if !awaits {
+				return ErrTokenBindingNotPending
+			}
+		}
+		if !app.IsAgent() {
+			return nil
+		}
+		var live int64
+		if err := tx.Model(&models.App{}).Joins("JOIN credentials ON credentials.id = apps.credential_id").
+			Where("apps.id = ? AND apps.is_active = ? AND credentials.active = ?", appID, true, true).Count(&live).Error; err != nil {
+			return err
+		}
+		if live > 0 {
+			return ErrTokenBindingNotPending
+		}
+		if app.AgentStatus == models.AgentStatusRevoked {
+			return nil
+		}
+		held = app.AgentStatus
+		return models.SetAgentStatus(tx, appID, models.AgentStatusRevoked)
+	})
+	return held, err
 }
 
 // pendingAgentMember reports whether app is a pending agent member's App
