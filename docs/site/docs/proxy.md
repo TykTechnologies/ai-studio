@@ -118,6 +118,10 @@ A single OpenAI-compatible endpoint at the root of the gateway, fronting every L
       }'
     ```
 
+#### Google's Interactions API
+
+Calls to Google's Interactions API (`/v1beta/interactions`, and the same API on Vertex) are refused with `400`, because the gateway cannot meter their usage. Use `generateContent` or `streamGenerateContent`. OpenCode 2.6.6 uses the Interactions API for Google models by default, so it cannot reach Google through the gateway with that default.
+
 #### Gemini Platform (Vertex)
 
 A Gemini Platform (Vertex) LLM serves Google's Gemini models from a Google Cloud project. From AI Studio 2.3 it works on every gateway endpoint: the vendor-native routes, the OpenAI-compatible `/ai/{llmSlug}/v1` endpoint, the Main Ingress `/v1` and routers, in AI Studio's embedded gateway and on edge gateways. Before 2.3 the native routes answered `400` for Vertex LLMs and the OpenAI-compatible endpoints refused them.
@@ -200,7 +204,7 @@ For OpenAI LLMs the [Responses API](https://platform.openai.com/docs/api-referen
 
 *   **Response IDs are signed for the App and LLM.** The `id` (and `previous_response_id`) the gateway returns looks like `resp_67cc….t1k3f2a9c1d.9b…`, in JSON responses and in every streamed event. Use it exactly as returned. Continuing from another App's response (`previous_response_id`), or retrieving, cancelling or deleting it, gets `404`, and the request never reaches OpenAI. The same check applies to `responses.input_tokens` and `responses.compact`.
 *   **Conversation IDs are signed too.** Using another App's conversation (the `conversation` parameter, or any `/v1/conversations/...` call) gets `404`. Items stored in a conversation are screened by the LLM's filters when they are stored.
-*   **Filters and guardrails see the prompt.** They read `instructions`, a string `input` or each input item (message text, tool call outputs, tool call arguments, and the text of built-in items such as MCP call results, code interpreter logs and reasoning summaries) and `prompt` variables, and a redaction is written back into the same field. With filters attached, a request whose prompt fields the gateway cannot read, or that contains an input item type the gateway does not know, is refused (`400`). Files attached as `input_file` are not screened. Batch lines with `url` `/v1/responses` are screened the same way.
+*   **Filters and guardrails see the prompt.** They read `instructions`, a string `input` or each input item (message text, tool call outputs, tool call arguments, and the text of built-in items such as MCP call results, code interpreter logs and reasoning summaries) and `prompt` variables, and a redaction is written back into the same field. The items Codex sends for its tools (`additional_tools`, `tool_search_call` and `tool_search_output`) are supported: the arguments of a tool search are screened as one JSON text, and the tools are read as [tool definitions](./guardrails.md#tool-definitions). If a filter rewrites a tool search's arguments into something that is not valid JSON, for example by replacing a number without quotes with a word, the request is refused. With filters attached, a request whose prompt fields the gateway cannot read, or that contains an input item type the gateway does not know, is refused (`400`). Files attached as `input_file` are not screened. Batch lines with `url` `/v1/responses` are screened the same way.
 *   **Usage is recorded as for chat completions.** A synchronous or streamed response is priced from its `usage` (cached input tokens at the cache price). A background response (`background: true`) is accounted once, by the gateway that created it, when it ends: a background reconciler polls it, and deleting it accounts it first.
 
 Limitations:
@@ -479,6 +483,7 @@ A JSON answer that is not streamed goes to the client once it has arrived whole.
 *   **Error responses.** When the gateway cannot complete a request (the vendor cannot be reached, times out or drops the connection, or a tool call fails), the JSON error body has `status` and `message`, and no `error` field. The underlying error stays in the gateway's log, so upstream URLs, internal addresses and driver detail do not reach the client. A refusal by the outbound network policy and an LLM credential that cannot be used still name their reason in `message`, and a spent budget still gives its reason in `error`. Before 2.4 every such body also carried an `error` field with the underlying error text.
 *   **Logs and analytics.** When the gateway logs or records a failed vendor call, it strips the query string from the upstream URL in the error text.
 *   **Redirects.** Streaming requests no longer follow a vendor's redirect. The redirect response goes back to the client as it came, as on non-streaming requests. This applies to Bedrock streams too.
+*   **Streams the vendor breaks off.** When the vendor's connection breaks in the middle of a streamed answer, the client's connection breaks too, as it would without the gateway. The client then sees an error and not an answer that just stops. What arrived before the break is passed on, except for an event that response filters have not read. On `/ai/`, a break before the first event is an HTTP error or goes to the fallback, and a later one is an error event. With a Bedrock LLM on `/ai/`, `/v1` and `/anthropic/`, it is always an error event in the stream.
 
 ### Request limits and client headers
 

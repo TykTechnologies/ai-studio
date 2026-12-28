@@ -70,7 +70,7 @@ When SSO is enabled:
 6.  TIB validates the assertion and extracts user profile information.
 7.  Tyk AI Studio finds an existing user matching the unique identifier or provisions a new user account based on the received profile information (Just-In-Time Provisioning). A newly provisioned user gets the profile's New User Defaults for Portal and Chat visibility.
 8.  Group memberships are updated based on configured mapping rules.
-9.  The user is logged into Tyk AI Studio.
+9.  The user is logged into Tyk AI Studio and sees the page they opened before signing in, or the home page.
 
 A user that an administrator has disabled in Tyk AI Studio is refused at step 7, before anything about the account is updated. Step 7 also refuses, before anything is written:
 
@@ -78,6 +78,23 @@ A user that an administrator has disabled in Tyk AI Studio is refused at step 7,
 *   an email outside the profile's domain (`sso_domain_not_allowed`);
 *   an account that another profile provisioned or signs in (`sso_profile_mismatch`): each account signs in through one profile;
 *   an existing local account the profile did not provision, unless the profile has **Link Existing Users** on (`sso_account_exists`: "An account with this email already exists; ask an administrator to allow this identity provider to sign in to it").
+
+### The page after signing in
+
+A signed-out user who opens a page of AI Studio is sent to the login page, and back to that page after signing in. This works with a password and with SSO (OIDC, SAML and LDAP). An SSO sign-in that takes longer than 30 minutes ends on the home page.
+
+To link to the login page yourself, name the page in `next`, URL-encoded and without the [base path](./configuration.md#serving-under-a-path-prefix):
+
+```
+https://studio.example.com/login?next=%2Fportal%2Fdashboard
+```
+
+Only pages of this AI Studio are accepted. The login ends on the home page when `next` names:
+
+*   another host, or a path that does not start with `/`;
+*   a path with a `.` or `..` segment, `//` or a backslash, also when written as `%2e`, `%2f` or `%5c`;
+*   a sign-in or password page;
+*   an address longer than 2048 characters.
 
 ## Provisioned Users, API Keys and Offboarding
 

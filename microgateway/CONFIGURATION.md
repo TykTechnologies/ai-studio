@@ -68,6 +68,7 @@ The microgateway supports multiple configuration methods in order of precedence:
 | `GATEWAY_UNIFIED_ROUTER_DISABLED` | false | Remove the unified endpoint entirely; per-route endpoints (`/ai/`, `/llm/`, `/anthropic/`) are unaffected |
 | `GATEWAY_ENABLE_FILTERS` | true | Accepted, but has no effect: filters always run |
 | `GATEWAY_ENABLE_ANALYTICS` | true | Accepted, but has no effect. Use `ANALYTICS_ENABLED` |
+| `GATEWAY_ON_BEHALF_OF_HINT` | ignore | What happens to an `X-Tyk-User-Id` header that names a user the caller may not name: `ignore` (served, the name recorded as declared) or `reject` (`403`, code `on_behalf_of_not_permitted`). Any other value stops the start. Set the same value on every Microgateway |
 
 ### Analytics Configuration
 

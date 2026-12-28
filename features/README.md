@@ -82,6 +82,11 @@ Each feature specification below provides detailed documentation on the individu
 - Asynchronous processing for performance
 - Dashboard visualization for administrators and developers
 
+### [LLM Performance Analytics](LLMPerformance.md)
+- Time to first token, output speed and errors per LLM and model, for the embedded gateway and hub-managed Microgateways
+- Where a slow request lost its time: in the gateway or at the provider
+- Router target view (Enterprise)
+
 ### [Spend Anomalies](SpendAnomalies.md)
 - Hourly, daily and early-signal detection of abnormal LLM spend per App, Team (Enterprise), LLM and organisation (median/MAD baseline, org-scaled floors)
 - Root-cause contributors, grouping of parent scopes, acknowledge / resolve / mark expected and scheduled mutes
@@ -170,6 +175,35 @@ Each feature specification below provides detailed documentation on the individu
 - Token issuers, validation defaults, auto-provisioning and template mappings on Settings > Token authentication
 - Per-endpoint switch on LLMs, tools, datasources, routers and plugin endpoints; one client bound to one App
 - Binding table pushed to edges with revocation in about 1 s; replaces the deprecated OAuth2 Client Credentials plugin
+
+### [Agent Identity](AgentIdentity.md)
+- One identity context per authenticated gateway request: subject, actor, OAuth client, agent and assurance level
+- Agents are Apps of kind `agent`, with identity bindings, suspend and revoke
+- Identity requirements on LLMs and data sources, and delegation limited to what the user may reach (Enterprise)
+- Read by analytics, spans, plugins and access policy; error codes shared with the Agent Identity Contract
+
+### [Coding Agents](CodingAgents.md)
+- Detection of coding agents, their versions and their sessions from request headers, in both editions
+- Agent type catalog, custom agent types and the order of the sources
+- Information only: detection never allows or refuses a call
+
+### [Coding Agent Policies](CodingAgentPolicies.md)
+- One policy document for Claude Code and Codex, compiled into each agent's own settings
+- Versions, assignments, preview and rollback; setup in the Portal
+- Locked sections, files for managed machines and served settings (Enterprise)
+
+### [Context Ledger](ContextLedger.md) (Enterprise)
+- What the context of each coding agent call was made of, by category, without storing content
+- Recorded on hub-managed Microgateways after the response; a call's rows add up to the vendor's token totals
+- Coverage, retention, rollups and archive
+
+### [Context Ledger: Taxonomies and Classifier](ContextLedgerTaxonomies.md) (Enterprise)
+- Versioned categories of the context ledger
+- An optional decision model that fills the categories an administrator adds
+
+### [Context Cost, Screening Hits, Insights and What-if](ContextCost.md) (Enterprise)
+- Cost of a session's context by category and tool, computed from the context ledger
+- Screening hits, insights from fixed rules, and what-if calculations
 
 ### [Chat Session System](Chat.md)
 - Stateful conversation management with LLMs

@@ -81,6 +81,8 @@ Plain struct, not `gorm.Model`: no soft-delete column, no update path. Indexed o
 
 `AuthMethod` is how the actor authenticated: `session` (browser cookie) or `api_key` (user API key, header or `?token=`), read from the gin context key `models.AuthMethodContextKey` that `auth.GetAuthenticatedUser` sets. It is empty on the login routes, where the handler creates the session itself. Filter with `auth_method=` on `/api/v1/audit/records`, `/summary` and `/export`; the CSV export and the file sink's text line (`auth=api_key`) carry it too.
 
+`ActorType` (`user`, `service_account`, `agent`) says what the actor is. `OnBehalfOf` is the subject an agent acted for, by its identity provider's id, cut to the column as `models.BoundTraceIdentity` does; never a token or a claim set. `ActorVerification` and `SubjectVerification` say how each was established (`verified`, `asserted`, `declared`, `none`; empty when not recorded). The management API's middleware records the signed-in user as `verified` and the email of a failed login as `declared`. The filters `actor_type=` (exact) and `on_behalf_of=` (the whole value, ignoring case) are on `/records`, `/summary`, `/export` and `/resources`. All four columns and `user_name` are in the CSV export, after the older columns, and in the file sink's text line. `(actor_type, timestamp)` and `(lower(on_behalf_of), timestamp)` are indexed outside AutoMigrate (`models.ConcurrentIndexes`), so a query on the subject must compare `LOWER(on_behalf_of) = LOWER(?)`.
+
 `Diff`, `RequestDump` and `ResponseDump` are `models.RawJSON` (a string column that marshals to the API as the JSON value itself, or `null` when empty).
 
 ### Route classification (`actions.go`)
@@ -110,10 +112,12 @@ A target can also list **grant sets** (`grantSet`): ids held in join tables, whi
 
 Redaction rules live in a `redactor` built once per service from the built-in lists plus `AuditConfig.RedactKeys` / `RedactHeaders`; operator additions extend, never replace, the built-ins.
 
+URLs are redacted by `url_redaction.go`: the request URI, the query of a detailed dump, and URLs in error messages, headers and values. The values of parameters whose name is a sensitive key, or is listed in `sensitiveQueryNames` or `sensitiveQuerySuffixes`, become `[REDACTED]`, and so does a URL's user info. URLs inside a parameter are read two levels deep; one nested deeper, or a query that cannot be parsed, is replaced whole. A query over 16 KB is recorded as `[query too long, not recorded]`.
+
 `redactor.computeDiff(before, after)`:
 - normalises driver values (`[]byte`, `time.Time`, integers) so SQLite and PostgreSQL produce the same diff;
 - skips `created_at`, `updated_at`, `deleted_at`, `session_token`, heartbeat columns;
-- redacts sensitive keys (by name fragment) but still reports them as changed;
+- redacts sensitive keys (by name fragment, and by table for `secrets.value` and a token issuer's `request_headers`) but still reports them as changed;
 - parses JSON-valued string columns and redacts nested keys;
 - caps output at `MaxBodyBytes`, dropping the largest fields into `_truncated_fields`.
 
@@ -125,7 +129,7 @@ Path policy: audited prefixes `/api/v1/`, `/common/`, `/auth/`, `/oauth/`, `/api
 
 Method policy: `POST/PUT/PATCH/DELETE` always; `GET` only when `RecordReads` or the route is an auth event; `OPTIONS`/`HEAD` never.
 
-Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live.
+Body handling: the request body is buffered only for detailed recording or auth events (to capture the attempted email on a failed login), only for JSON/form content types, and only up to 1 MB; it is always restored for the handler. The response is teed through a bounded `bodyCapture` writer for every recorded request, because that is where created ids (`data.id`) and error messages live. `redactBody` returns only a JSON object or array of at most `MaxBodyBytes`; of any other body the dump holds `body_bytes` (and `truncated` when it is over the limit), and the error column names the size.
 
 Actor: `c.Get("user")` after the chain, plus `auth_method` from the context; on auth routes without a user, the email from the login payload. `Login`/`SSO Login` with status ≥ 400 becomes `Login Failed`/`SSO Login Failed`.
 
@@ -133,10 +137,24 @@ Request id: inbound `X-Request-ID` (≤ 64 chars, no whitespace/quotes) or a UUI
 
 Panics: the middleware defers a recover that records the request as `500` with `error: "panic: ..."` and then re-panics so the Recovery middleware (`pkg/middleware.Recovery`, registered above it; it logs the method, route, request id and panic but never the headers) still produces the 500 response. Without this a crashed handler would leave no trace, because Recovery unwinds past the audit frame.
 
+### Identity events (`services/identity_audit.go`)
+
+These are written through `Service.Record` with method `SYSTEM`, not by the middleware:
+
+- **`Agent suspended`, `Agent reactivated`, `Agent revoked`**: a change of an agent's status, with the old and new status in the diff. The actor is the user who made it. A change that came through a project membership says `changed_through`; its actor is the user who asked for it, passed on in the context (`audit.WithActingUser`). One that no user asked for has no actor.
+- **`agent_member_pending`, `agent_member_approved`, `agent_member_rejected`** (Enterprise, `recordMemberAudit` in `enterprise/features/projects/pending_agents.go`): a project's agent was registered and awaits approval, was approved, or was rejected. The resource is the project; the diff has `member_id`, `app_id` and `status`. The actor is the user who registered the agent in the portal, or who decided about it. Without such a user, the record has the email `system`, the name `Token auth provisioning` and no actor type: for a client that was provisioned automatically, and for a registration that failed and was withdrawn (recorded as rejected). An approval switches the agent on without an `Agent reactivated` record.
+- **`Identity assurance denied`, `Delegation depth denied`**: a gateway request refused with `insufficient_identity_assurance` or `delegation_depth_exceeded` (`identityaudit.Audited`; other identity refusals are only logged, except those below). `Diff` holds facts, each as the field's `new` value: `code`, `app_id`, `app`, `agent_id`, `actor_issuer` (only when the actor is no resolved agent and has an issuer: its name alone may read like one's), `on_behalf_of_issuer`, `edge_id`, `edge_namespace`, `suppressed_since_last_record`.
+  - **Actor:** the resolved agent (verified), else the token's actor, else the user whose own credential it was (a personal key or a project member's key). Any other App's key names nobody. AI Studio's own gateway has no agent registry: there, an agent's key names the agent by the App's kind.
+  - **Rate limit:** `identityaudit.Reporter` passes on one refusal per agent (or App), resource and code a minute; the next one carries the count. It follows at most 1024 combinations at once. A report that is not delivered counts in the next like one, after 10 s at the earliest. `Close` logs what is still held back.
+  - **From a Microgateway:** the report goes over the control stream itself (`eventbridge.IdentityDenialTopic`), never the event bus plugins see, and holds ids only. The hub (`grpc/identity_denial.go`) takes the edge from the connection, reads the names itself, refuses an App or resource outside the edge's namespace, drops reports of an unlicensed namespace, and limits the reports of a connection. A headless control plane records them too. There is no answer to a report: the edge logs those the hub may not have when a stream ends (`denialReports`), and does not send them again, which could record them twice.
+- **`Agent token refused`**: a Microgateway refused a token for a user whose client is bound as an Entra agent (`agent_unproven`, [TokenAuth.md](TokenAuth.md)), or a token of an agent that has no binding for that ID with the token's tenant (`agent_tenant_mismatch`, [AgentIdentity.md](AgentIdentity.md)). The code is `invalid_token`, which is recorded only for an agent's refusal that asks for it (`authidentity.Error.Audit`, `identityaudit.Records`; `Denial.Recordable` on the hub). Same path, fields and rate limit as the refusals above. The status is 401 and the actor is the agent.
+- **`On-behalf-of hint rejected`, `On-behalf-of hint ignored`**: a Microgateway refused, or served without, an `X-Tyk-User-Id` the caller may not give (`on_behalf_of_not_permitted`; [AgentIdentity.md](AgentIdentity.md)). Same path and fields as the refusals above; an ignored one has status 200 (`Denial.Ignored`). `identityaudit.EdgeReporter` keeps ignored hints apart, so that many of them never cost a refusal its record: one per agent (or App) and resource an hour, at most 512 a minute per Microgateway, and 8192 combinations at once.
+- **`Agent subject assertion changed`**: a full administrator changed which subjects an agent may assert, or created an agent with it (`auditSubjectAssertion`). The diff has only what that write changed, taken from the values it replaced, and `subjects_allowed` `any value` when the agent may assert anyone.
+
 ### Service (`service.go`)
 
 - `Record()` enqueues; on a full queue it increments `dropped` and returns an error without blocking.
-- One writer goroutine batches (100 records or 250 ms) into `CreateInBatches` and/or the file sink; `Stop()` cancels, drains, flushes and closes the file. `API.Shutdown()` calls it.
+- One writer goroutine batches (100 records or 250 ms) into `CreateInBatches` and/or the file sink; `Stop()` cancels, drains, flushes and closes the file. `API.StopAuditTrail()` calls it, after `Shutdown`, the gateway and the control server, whose identity refusals it records too.
 - Retention goroutine runs 1 minute after start and then hourly when `StoreType` includes `db` and `RetentionDays > 0`.
 - `List` omits dumps; `Get` includes them. `Summary` uses `date(timestamp)` which works on both PostgreSQL and SQLite; the day is scanned as a string (SQLite returns text).
 - `Export` streams up to 50,000 rows using keyset pagination on `(timestamp, id)` so equal timestamps cannot skip or duplicate rows. CSV cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` (`csvSafe`) to neutralise spreadsheet formula injection.

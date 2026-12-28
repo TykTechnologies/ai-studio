@@ -9,10 +9,10 @@ An Enterprise licence limits how much of AI Studio a deployment may use. This pa
 | **Edge namespaces** | Each edge namespace other than the default one. See [Licensed Namespaces](./edge-gateways.md#licensed-namespaces-enterprise). |
 | **Users with admin access** | Each enabled user who can open the admin area, whatever their role: Viewers and Auditors count, and so does access through a team's role or a role within a [Workspace](./workspaces.md). Each enabled [service account](./users.md#service-accounts) takes one of these seats, whatever its roles. |
 | **Users with portal access** | Each enabled user with portal access. |
-| **Apps** | Each App, however it was created. |
+| **Apps** | Each App, however it was created, except the App of an agent member of a project that was removed or rejected. |
 | **LLMs** | Each LLM, active or not, however it was created. |
 
-A limit is a number or unlimited. Disabling a user frees their seats; deleting an App or an LLM frees its slot.
+A limit is a number or unlimited. Disabling a user frees their seats; deleting an App or an LLM frees its slot, and so does removing or rejecting an agent member of a project. Suspending an agent does not, and neither does removing a person from a project: they can come back with the same App. Revoking any other agent does not free its slot until you delete its App.
 
 The default OpenAI and Anthropic LLMs that AI Studio adds on first start count towards the LLM limit. If the limit leaves no room for one, it is not added and AI Studio logs a warning; a default LLM you delete is not added again.
 
@@ -62,12 +62,12 @@ The 2.3.0 release notes (`CHANGELOG-v2.3.0.md`, "Before you upgrade" and "Upgrad
 
 ## App quota
 
-Administrators can limit how many Apps each user creates for themselves, through the AI Portal or a plugin. Apps an administrator creates in the admin area do not count against it; they count only against the licence's App limit.
+Administrators can limit how many Apps each user creates for themselves, through the AI Portal or a plugin. The quota does not stop an administrator from creating Apps for a user in the admin area, but those Apps count toward the user's quota.
 
 - **The global default** is set with the environment variable `DEFAULT_APP_QUOTA`: a number, or `*` for unlimited. When it is not set, each user may create **1** App.
 - **A team's quota** overrides the default for its members: open the team (**Admin > Access > Teams**), and in **App quota** set **Apps per member**, or choose **Unlimited**. Removing a team's quota returns its members to the default. The API is `GET`, `PUT` and `DELETE /api/v1/groups/{id}/app-quota`.
 - **A user in several teams** gets the most generous quota among their teams that set one, and the default only if none does.
-- The quota counts the Apps the user owns. The AI Portal's App builder shows "You are using 1 of 3 apps you may create", and creating one more is refused with the same 409 `QUOTA_EXCEEDED` message. A user's quota is at `GET /common/me/app-quota`.
+- The quota counts the Apps and agents the user owns. Apps that a project manages, such as the App of each member, do not count. The AI Portal's App builder shows "You are using 1 of 3 apps you may create", and creating one more is refused with the same 409 `QUOTA_EXCEEDED` message. A user's quota is at `GET /common/me/app-quota`.
 
 Community Edition has no App quota.
 

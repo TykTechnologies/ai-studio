@@ -44,6 +44,7 @@ defer s.Stop(ctx)
 
 mux.Handle("/ai-studio/", s.HTTPHandler()) // with conf.BasePath = "/ai-studio"
 mux.Handle("/.well-known/oauth-authorization-server/ai-studio", s.OAuthMetadataHandler())
+mux.Handle("/.well-known/oauth-authorization-server/ai-studio/", s.OAuthMetadataHandler()) // coding agents' sign-in
 go s.StartProxy()                      // AI gateway on Config.ProxyPort
 go s.StartGRPC(edgeListener)           // edge control plane, when GatewayMode is "control"
 ```
@@ -74,7 +75,9 @@ go s.StartGRPC(edgeListener)           // edge control plane, when GatewayMode i
   the host's.
 - `OAuthMetadataHandler` serves the OAuth authorization server metadata for
   MCP clients; with a base path, mount it at
-  `/.well-known/oauth-authorization-server<base path>` on the host root.
+  `/.well-known/oauth-authorization-server<base path>` on the host root, and
+  at the same path with a trailing slash. The paths below it are the coding
+  agents' sign-in clients (`<base path>/x/opencode`).
 - `ListenAndServe`, `StartProxy` and `StartGRPC` block until `Stop` or a
   serving error. `StartProxy` returns `ErrGatewayNotLicensed` at once without
   the gateway entitlement; `StartGRPC` returns `ErrNotControlPlane` outside

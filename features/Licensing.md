@@ -29,7 +29,7 @@ A licence limits five things across the whole deployment:
 | Edge namespaces | each edge namespace other than the default one (see [Edge Gateways](../docs/site/docs/edge-gateways.md#licensed-namespaces-enterprise)) |
 | Users with admin access | each enabled user who can open the admin area, whatever their role (a role bound globally or within a Workspace, directly or through a team), and each enabled **service account**, whatever its roles |
 | Users with portal access | each enabled user with portal access |
-| Apps | each App |
+| Apps | each App, except a project's revoked agent member (`CountLicensedApps` in `enterprise/features/licensing/app_count.go`): it stays for the reports and can never become active again |
 | LLMs | each LLM, active or not |
 
 Each limit is a number or unlimited. Reaching a limit stops new use only:
@@ -57,7 +57,8 @@ are notified.
 
 Enterprise Edition also has a per-user **App quota** for self-service App
 creation (portal and plugin SDK), set globally with `DEFAULT_APP_QUOTA` and
-per team. It is not part of the licence. See the admin guide,
+per team. It counts the Apps and agents a user owns, without the Apps a
+project manages. It is not part of the licence. See the admin guide,
 [License and Quotas](../docs/site/docs/license.md).
 
 ## Validation
@@ -105,7 +106,9 @@ Enterprise Edition sends anonymised usage counts (LLMs, Apps, users, chats
 and HTTP interactions) to Tyk only when `LICENSE_DISABLE_TELEMETRY=false`
 (off by default since 2.3; any other value, or none, keeps it off). The
 licence key is hashed before it is sent. One report per deployment: only
-the leader replica reports.
+the leader replica reports. Its App count is the one the App limit uses. The
+usage telemetry of both editions (`services/telemetry_service.go`) counts
+every App.
 
 ## Configuration
 

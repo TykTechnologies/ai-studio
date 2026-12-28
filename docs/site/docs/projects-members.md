@@ -46,6 +46,7 @@ Select a project to open its page:
 
 - **Your key**: your project key, which you can show, copy or rotate, and when it was last used.
 - **Quick start**: the gateway address of each of the project's model providers, with OpenAI SDK, Anthropic SDK and curl examples.
+- **Set up a coding agent**: [the settings for Claude Code and Codex](./coding-agent-setup.md#enterprise-with-a-project).
 - **What you can use**: the project's assets.
 - **My usage**: your spend this period against your allocation, your requests in the last 30 days, a spend trend, and how much of the project's budget has been used this period, as a percentage. You never see another member's spend.
 - **Leave project**: your key stops working at once. Your usage history stays. To come back you need a new invite.
@@ -266,13 +267,14 @@ The native addresses (`/llm/rest/...` and `/llm/call/...`, including an Anthropi
 }
 ```
 
-The `error` text describes which budget is spent and differs between AI Studio and edge gateways. `/anthropic/` answers in Anthropic's format, with the message `Budget limit exceeded: ...` and no code. Treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
+The `error` text describes which budget is spent and differs between AI Studio and edge gateways. On edge gateways, `project allocation` is your allocation, and `user monthly budget` (or weekly, or daily) is a limit your administrator set on everything you spend. `/anthropic/` answers in Anthropic's format, with the message `Budget limit exceeded: ...` and no code. Treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
 
 A temporary failure to look up the project answers 503. Retry it.
 
 ## Budgets
 
 - **Your allocation** is the most you may spend in a project per budget period (monthly, weekly or daily, as the project's). When it is spent, your requests in that project are refused with 403 ([`budget_exceeded`](#budget-refusals)) until the next period. Your other projects are not affected.
+- **Your own budget**, if your administrator has set one for you, covers what you spend with all your project keys, your personal key and the coding tools you are signed in to. Edge gateways refuse your requests once it is spent. See [Budgets per User and per Agent Type](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise).
 - **The project's budget** covers everyone's spend in the project, including chat. When the administrator has set the project to block, every member's requests are refused once it is spent, whatever is left of their own allocation. The project page shows how much of it has been used, as a percentage.
 
 Your Leads and Coordinators are alerted as you approach your allocation.

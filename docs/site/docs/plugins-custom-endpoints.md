@@ -295,6 +295,16 @@ The `App` object includes:
 | `rate_limit` | int32 | Rate limit (requests per minute) |
 | `metadata` | map[string]string | Custom key-value metadata |
 
+### Agents, personal keys and identity provider tokens
+
+From 2.4 an endpoint with `require_auth` applies the same identity rules as the LLM endpoints, with the same [codes](./token-authentication.md#identity-and-project-refusals):
+
+- **Personal keys:** the request runs as the user's member App in the project that `X-Tyk-Project` names, or in the default project. The plugin gets that App.
+- **Tokens that act as or for a user** are refused with 403 `subject_not_entitled`, because a user's access doesn't include plugin endpoints. A service client's token is served as its App.
+- **Agents:** a suspended agent, or a request below the agent's minimum assurance, is refused.
+- **An agent that acts through another App's client:** the plugin gets the App the request authenticated as, with only the plugin resource instances that both that App and the agent hold. A plugin that looks the App up itself through the management API sees all of its resources, so use the ones in the request.
+- **`X-Tyk-User-Id`:** the rules for [agents that name their user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for) apply. The plugin gets the header as it came, so read [`ctx.Identity`](./plugins-sdk.md#request-identity) instead.
+
 ### Access Control via App Metadata
 
 The recommended pattern for per-app access control is to store ACL rules in App metadata, which admins configure per-app:
@@ -581,6 +591,8 @@ Custom endpoint routes are managed automatically across all plugin lifecycle eve
 | Plugin returns error via gRPC | 502 Bad Gateway |
 | gRPC timeout (60s unary / configurable stream) | 504 Gateway Timeout |
 | Auth required but missing/invalid | 401 Unauthorized |
+| App inactive (401 for an identity provider token), or an identity or project rule refuses the request | 403 Forbidden, for some [codes](./token-authentication.md#identity-and-project-refusals) 400 or 401 |
+| The credential, its App or its project can't be checked now | 503 Service Unavailable |
 | Streaming error after headers sent | Connection closed, error logged |
 
 ## Configuration

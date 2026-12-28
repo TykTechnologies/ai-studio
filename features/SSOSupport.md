@@ -244,7 +244,17 @@ if config.TIBEnabled {
 
 6. **Session Creation:**
    - System creates a new session for the authenticated user
-   - User is redirected to the return URL with a valid session
+   - User is redirected to the page they came from with a valid session, or to the home page
+
+### Return page
+
+The login page passes its `?next=` on to the start link (`/auth/:id/:provider?next=`). `handleTIBAuth` keeps it in the cookie `studio_sso_next` for 30 minutes and takes it off the request, so the identity provider never sees it. `GET /sso`, where every provider type ends, reads it once.
+
+- `safeReturnPath` checks the path when it is stored and again when it is used. The login page has the same rules in `ui/admin-frontend/src/admin/utils/authRedirect.js`: change both together.
+- `sendToLogin` (`AuthMiddlewareOr`) sends a signed-out browser from `/oauth/authorize` and `/x/{agent-type}/oauth/authorize` to the login page. Callers that don't accept HTML, or that send an `Authorization` header, get the `401`.
+- The request log redacts secret-like values inside `?next=` too.
+
+**File Location:** [api/return_path.go](../api/return_path.go), [api/sso_handlers_enterprise.go](../api/sso_handlers_enterprise.go)
 
 ---
 

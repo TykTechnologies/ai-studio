@@ -52,7 +52,7 @@ What each may do, **on the project they are assigned to only**:
 |---|---|---|---|
 | See the project, its assets, Leads and Coordinators, members, invites, budget report, governance views and exports | yes | yes | yes |
 | Invite people; resend and revoke invites | yes | yes | yes |
-| Suspend, reactivate and remove members | yes | yes | yes |
+| Suspend, reactivate and remove members | yes, but cannot reactivate an agent suspended with `projects` write | yes, but cannot reactivate an agent suspended with `projects` write | yes |
 | Edit the project's assets | no | yes, see below | yes |
 | Set the default and per-member allocations | no | yes | yes |
 | Change the ceiling, period, enforcement; reset the period | no | no | yes |
@@ -88,21 +88,37 @@ The **Members** tab lists each member's status, allocation, spend this period, w
 
 ![The Members tab of a project](./img/projects/members.png)
 
-- **Suspend** switches the member's key off for this project; **Reactivate** switches it back on.
+- **Suspend** switches the member's key off for this project; **Reactivate** switches it back on. A suspended or removed member who is a Project Lead or Coordinator also loses that role's access to the project. Reinstating the membership brings it back.
 - **Remove** ends the membership. The member App is deactivated and kept, with its history, for reports. Members can also leave themselves from the portal.
 - **Allocation** (administrators and Leads) sets the member's own allocation, or puts them back on the project default.
 
-A removed member needs a new invite to come back. Rejoining reactivates the same member App with the project's current assets.
+A removed member needs a new invite to come back. Rejoining reactivates the same member App with the project's current assets and the allocation of the new invite, or the project default if it has none.
 
 **Member Apps are managed by the project.** The App pages, the App API and the portal cannot change a member App's assets, project, owner, Workspace, budget, period or name, nor delete it: they get `409 managed_by_project`. An object hook that changes the name, owner, budget, period or assets gets the same `409`; a hook's changes to the project or Workspace are silently put back. Manage the member from the project instead. Binding a [token authentication](./token-authentication.md) client to a member App is allowed. Member Apps do not appear in the portal's Apps list.
 
 When a user is disabled or deleted, their memberships end and their personal key goes with them.
+
+### Agent members
+
+An [agent](./agent-identity.md) can be a member too. The **Members** tab lists agents apart from people. Add one with a name and, if you like, an agent type, a minimum assurance and an allocation. AI Studio creates an App for the agent, owned by the project, with the project's assets and period. No invite is needed.
+
+- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it. When someone with `projects` write has suspended the agent, a Lead or Coordinator of the project cannot reactivate it (409). If a Lead suspended it first, someone with `projects` write can add this hold by setting the agent's `status` to `suspended` again through the API. In the UI, they must reactivate the agent and suspend it again, and its calls are accepted in between.
+- **Remove** revokes the agent for good. Its App and history stay for reports, and the App no longer counts toward the [license](./license.md). To replace it, add a new agent.
+- Coordinators can add agents on the default allocation. Setting an allocation needs a Lead or `projects` write.
+
+Add the agent's identity bindings on its own page, under **Agents**.
+
+**Agents awaiting approval.** A [token authentication](./token-authentication.md#auto-provisioning-and-approval) mapping can name a project instead of a template App. An unknown client that matches it joins the project as a pending agent. Its key is off and its tokens are refused until someone approves it. Rejecting it revokes the agent, and that client is not provisioned again.
+
+In the API: `GET` and `POST /api/v1/projects/{id}/members/agents`, and `PATCH` and `DELETE /api/v1/projects/{id}/members/agents/{app_id}`.
 
 ## Assets and pushing to edges
 
 The **Assets** tab shows what members can use. Administrators and Leads edit it; Coordinators see it read-only.
 
 Before a change is saved, AI Studio shows its impact: how many member Apps it changes, how many of those are served by edge gateways, and in which namespaces. Saving updates every member App in one transaction. An asset you remove is gone from every member App at once.
+
+A project can hold a tool that is for chat only (its REST and MCP access are both off), but member Apps do not get it. The tab and the impact preview say so, and the project assets API marks the tool with `left_out: "chat_only"`. If the tool's access is switched off later, member Apps lose it. If it is switched on, they gain it, provided the project's assets still pass the checks a new member gets, for example on the tool's privacy score.
 
 Edge gateways do not get the change until you push it. The tab then says how many of the project's Apps wait for a push, in which namespaces, with a **Review and push** link to the edge gateways page. See [Edge Gateways](./edge-gateways.md) for pushing.
 
@@ -114,6 +130,43 @@ The project's page, and Settings > Projects, warn about edge gateways serving pr
 - **Edges without full credential sync.** They support projects but refuse personal keys (`403 personal_keys_unavailable`). Set `EDGE_CREDENTIAL_SYNC=full` on them; see [Full credential sync](./edge-gateways.md#full-credential-sync-enterprise).
 
 Project keys of member Apps and pinned Apps work on both kinds: spend is still charged to the project, and the ceiling and allocations are still enforced there.
+
+## Expected agent types
+
+A project can say which [coding agents](./coding-agents.md) its model calls should come from. Open the project's **Settings** tab (this needs `projects` write; Leads and Coordinators can't change it):
+
+1. Under **Agent types**, choose one or more types, such as `claude_code`. If you can't read the agent type catalog, type the ID. With none listed, every type is accepted.
+2. Under **Calls of another type**, choose **Flag** or **Refuse when verified, else flag**.
+3. Choose **Save agent types**, then push the configuration to your Microgateways.
+
+What happens to a call:
+
+| Agent type of the call | Flag | Refuse when verified, else flag |
+|---|---|---|
+| On the list | Served | Served |
+| Another type, [verified](./coding-agents.md#which-agent-type-wins) by a sign-in token or the agent registry | Served and flagged | **Refused** (`403 agent_type_not_expected`) |
+| Another type that the client only declared, or that was detected | Served and flagged | Served and flagged |
+| None | Served and flagged | Served and flagged |
+
+A flagged call is marked **Not expected by the project**, or **No agent type** if it has none, among the calls of its [coding session](./coding-agents.md#coding-sessions) and in the [proxy logs](./coding-agents.md#proxy-logs) of its App and model provider. A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+
+**Notifications.** Administrators who have notifications on, and the project's Leads, get one notification (in-app and by email) for each unexpected agent type per project and day (UTC). It names the type, says whether it was verified, detected or only declared by the client, and gives the time and App of the latest call with the strongest of these. AI Studio checks for such calls every 10 minutes and reports at most 10 agent types per project in one check, because a client can send any name.
+
+There is no notification for:
+
+- calls without an agent type, because any SDK or script makes such calls;
+- calls refused because of their agent type. They were stopped, and are in the App's proxy logs.
+
+> **This does not stop someone who uses a project key in another tool.** With a key, the agent type comes from headers that any client can send, so such a call is only flagged. To have calls refused, have your users [sign in from their coding tools](./coding-agent-sign-in.md).
+
+Where it applies:
+
+- **Model calls through hub-managed Microgateways only.** Calls through AI Studio's own gateway, and calls to tools, data sources and plugin endpoints, are neither flagged nor refused.
+- **Older Microgateways ignore the setting.** The Settings tab lists those that serve the project's Apps.
+- **The version doesn't matter.** To flag versions, use [version rules](./coding-agents.md#version-rules).
+- **Batches and background responses:** the call that starts one is checked. The usage recorded for it later has no flag.
+
+In the API, the project has `expected_agent_types` (an empty list turns the check off) and `agent_type_mismatch_action` (`flag` or `refuse`).
 
 ## Pinning ordinary Apps
 
@@ -140,11 +193,69 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 
 **Over-allocation.** Allocations may add up to more than the ceiling. That is allowed, and the tab warns: the ceiling may then stop members before their own allocation does.
 
-**Team budgets apply too.** A member App belongs to a team like any App, from its owner. Team budgets and the project ceiling apply independently: whichever refuses first refuses the request. See [How Spend Is Attributed](./spend-attribution.md).
+**Team budgets apply too.** A member App belongs to a team like any App, from its owner. Team budgets and the project ceiling apply independently: whichever refuses first refuses the request.
+
+**Allocations come out of the team budget.** With team budgets on, the allocations of a person's member Apps in all projects count against their team's budget, together with the team's other Apps. So one project for each coding agent needs one allocation for each agent. A new default allocation is added up for all the members it applies to, team by team. If the increase, or that of a member's own allocation, is more than a team has left, the change is refused, and neither the project nor any member is changed. People who can read teams see the team's name and the amounts; others, such as most Leads, are told whom to ask. If there is no room when someone joins, their invite stays open; raise the team's budget or lower the allocation, and they can join. See [How Spend Is Attributed](./spend-attribution.md).
+
+Removing a member or archiving a project gives their allocations back to the team's budget; what they already spent still counts as the team's spend. While they are out, the team's budget table lists such an App only if it spent something this period, as **Decommissioned**, also when its project is only archived. Rejoining and unarchiving take the allocations up again, and are refused if the team has no room: the invite stays open, or the project stays archived. To make room, raise the team's budget, or lower the allocation: with a new invite or a lower default for someone who rejoins, and on the archived project (the default or a member's own) before you unarchive it.
 
 **Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
 Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.
+
+## A budget for each coding agent
+
+To limit what each coding agent may spend, and charge it to its own budget code, create **one project per agent**. For example:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Budget code | `AGENT-CLAUDE` | `AGENT-CODEX` |
+| Assets | the Anthropic provider | the OpenAI provider |
+| Project budget | $5,000 a month, **Block requests** | $2,000 a month, **Block requests** |
+| Default member allocation | $200 | $100 |
+| Expected agent types | `claude_code` | `codex` |
+
+1. Create the projects and invite the same people to each.
+2. Set the [expected agent types](#expected-agent-types) and push the configuration.
+3. Have each person use the right project in each tool. They choose it when they [sign in](./coding-agent-sign-in.md), or use that project's key. For sign-in, you can set the project as the tool's **Default project** under **Settings > Coding agent sign-in**.
+
+What to know before you start:
+
+- **The project comes from the sign-in or the key, not from the agent.** Whoever uses the Claude Code project's key in another tool spends the Claude Code budget. The expected agent types show you those calls.
+- **A call is charged to one project.** Spend charged to "Claude Code" can't also be charged to a customer's project. If your projects already stand for customers or cost centers, an [identity budget](#identity-budgets) for the agent type can limit the agent instead, but **only if people sign in from it**. It doesn't see calls with a person's key.
+- **An allocation covers one person in one project.** With the example, a person can spend $200 with Claude Code and $100 with Codex.
+
+### Which limit to use
+
+| To limit | Use | Refuses calls through |
+|---|---|---|
+| A coding agent, with its own budget code, members and reports | A project for it, with **Block requests** | AI Studio's gateway and Microgateways |
+| One person in a project | Their allocation | AI Studio's gateway and Microgateways |
+| A team, over all its projects and coding agents | A [team budget](./budgeting.md#team-budgets-enterprise) that blocks requests | AI Studio's gateway and Microgateways |
+| A coding agent over all projects, if people sign in from it | An [identity budget](#identity-budgets) for the agent type | Hub-managed Microgateways |
+| One person over all projects, if they sign in or use a personal key or project key | An [identity budget](#identity-budgets) for the user | Hub-managed Microgateways |
+
+You can combine them. They don't know of each other: the first one that is used up refuses the call.
+
+**Chat in AI Studio is never refused.** It counts towards project and team budgets, also when they block requests.
+
+**Team budget or project budget?** Every member's App belongs to one team and one project, so a call counts towards both. A team budget of $3,000 can stop a team while the Claude Code project still has money left, and the other way round.
+
+### Identity budgets
+
+You set these on the **Identity budgets** page (Enterprise). They count only identities that AI Studio has verified, and only hub-managed Microgateways refuse calls because of them.
+
+| Call | Agent type's budget | User's budget |
+|---|---|---|
+| From a coding agent [signed in](./coding-agent-sign-in.md) to AI Studio | Counts | Counts |
+| From a [registered agent](./agent-identity.md#agents) with that agent type, through a Microgateway | Counts | Only if it acts for a verified user |
+| From a coding agent with a [personal key](./projects-members.md#personal-key) | **Doesn't count** | Counts for the key's owner |
+| From a coding agent with a project key | **Doesn't count** | Counts for the project member |
+| From a coding agent with the key of another App that is not an agent | **Doesn't count** | **Doesn't count** |
+| Through AI Studio's own gateway | **Doesn't count** | Counts if the user is verified, for example by a personal key or a project key, but is never refused |
+| Chat in AI Studio | Doesn't count | Doesn't count |
+
+A call that doesn't count is not refused either. With a person's key, AI Studio only recognizes the coding agent by its headers, and that is not enough for a budget.
 
 ## Rate limits
 
@@ -180,7 +291,7 @@ The page also lists edge gateways that refuse personal keys, as above.
 
 On a project's **Settings** tab:
 
-- **Archive** switches the member Apps' keys off, so they are refused as invalid keys (`401`). Personal keys naming the project are refused with `403 project_archived`. Pinned ordinary Apps keep working. History and reports stay. **Unarchive** switches back on the member keys that archiving switched off.
+- **Archive** switches the member Apps' keys off, so they are refused as invalid keys (`401`). Personal keys naming the project are refused with `403 project_archived`. Pinned ordinary Apps keep working. History and reports stay. **Unarchive** switches back on the member keys that archiving switched off. With team budgets on, it is refused if the members' allocations no longer fit their teams' budgets (see [Budgets and allocations](#budgets-and-allocations)).
 - **Delete** (needs `projects` delete) works only for a project that has no spend and never had an App: once anyone has joined or an App has been pinned to it, even if those Apps are deleted, archive it instead.
 
 ## Access reviews

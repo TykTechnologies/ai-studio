@@ -139,6 +139,14 @@ App to an additional server reaches a new proxy, so it waits for an
 administrator's approval like any other widening change. Rights someone added
 to a key on the gateway for other APIs are kept and reported as external.
 
+When limits change:
+
+- Any change to a server's limits starts the used quota of **all** servers on
+  the key again, also of those whose limits did not change.
+- A server that leaves a key and comes back with another rate keeps its old
+  rate until it has had no call for about 10 minutes, or until a limit on the
+  key changes. The key itself shows the new rate.
+
 Minted keys have no key-wide rate limit and no quota (`quota_max: -1`) beyond
 what each server's key access sets.
 
@@ -179,11 +187,20 @@ Dashboard, with these differences:
   runs) and writes nothing.
 - AI Studio sets `stripAuthorizationData` on the proxies it creates with
   access-key auth, so the client's Tyk key is not forwarded to the upstream
-  MCP server.
+  MCP server. Overrides cannot change it, and a sync in full mode sets it on
+  every node if it is missing.
 - Upstream credentials go into the definition on every node's disk. Prefer a
   gateway secret reference as the value, for example
   `$secret_env.WEATHER_TOKEN` (read from the gateway's `TYK_SECRET_WEATHER_TOKEN`
   environment variable), over a literal token.
+- **OAuth 2.1** consumer authentication is not offered, and neither is the
+  token exchange that depends on it. Tyk needs an access policy to validate
+  the tokens, and AI Studio manages no policies on these connections.
+- [Advanced overrides](./tyk-mcp-integration.md#advanced-overrides) are
+  validated in the preview, by the node's dry run.
+- [Tool overrides](./tyk-mcp-integration.md#tool-names-and-descriptions) and
+  [aggregators](./tyk-mcp-integration.md#one-endpoint-for-an-app-s-servers)
+  need Tyk Gateway 5.17 on every node.
 
 ## MCP analytics
 

@@ -151,6 +151,11 @@ conventions, and keep their own names:
 | `aistudio_policy_blocks_total` | `rule_name`, `block_type` | Blocked requests. `block_type` is `budget` (spend limit), `rate_limit` (a [rate limit](rate-limiting.md) rule, Microgateways), `firewall` (request filter) or `filter` (response or tool filter) |
 | `aistudio_compliance_events_total` | `event_type`, `severity`, `filter_name` | Raised by filter scripts |
 | `aistudio_tool_calls_total` | `tool_name`, `app_id` | Tool / MCP invocations |
+| `aistudio_agent_tokens_total` | `agent_type`, `request_class`, `vendor`, `type` | Tokens of calls with a known agent type. See [Agent token metric](#agent-token-metric) |
+| `aistudio_agent_sessions_not_recorded_total` | | [Coding sessions](./coding-agents.md#coding-sessions) that could not be stored. The usage of their calls is recorded |
+| `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognized coding agent that were malformed and ignored |
+| `aistudio_agent_types_not_listed_total` | | Unknown agent types left out of the [catalog](./coding-agents.md#agent-types) because the discovered list was full |
+| `aistudio_agent_type_calls_dropped_total` | | Calls not counted in the agent type catalog because too many different types came at once. Their usage is recorded |
 | `aistudio_decision_questions_total` | `vendor`, `model`, `outcome` | Questions put to [decision models](./decision-models.md); `outcome` is `answered` or `refused` |
 | `aistudio_native_requests_total` | `vendor`, `operation`, `status_code` | [Native API operations](./proxy.md#message-batches-and-other-native-api-operations) such as `anthropic.message_batches.create` |
 | `aistudio_native_request_duration_seconds` | `vendor`, `operation`, `status_code` | Native API operation latency (histogram; results downloads can run for minutes) |
@@ -167,6 +172,40 @@ conventions, and keep their own names:
 | `aistudio_guardrail_calls_abandoned_total` | `provider` | Guardrail provider calls given up on after their timeout because the provider did not return |
 | `aistudio_guardrail_templates_total` | `provider`, `result` | Messages tried against an App's trusted prompt templates: `hit`, `miss`, `mimicry`, `over_cap`, `backstop_only` |
 | `aistudio_guardrail_template_exempt_share` | `provider` | Histogram of the share of a matched message left unscored by its template |
+
+#### Agent token metric
+
+`aistudio_agent_tokens_total` counts the tokens of calls with an agent type, from [any source](./coding-agents.md#which-agent-type-wins), so the type is not always verified:
+
+- `agent_type` is `claude_code`, `codex`, `opencode`, `goose` or `generic`. Every other type, such as a registered support bot, is `other`.
+- `request_class` is `main`, `subagent`, `compaction`, `auxiliary` or `unknown`.
+- `type` is `prompt`, `completion`, `cache_read` or `cache_write`.
+
+It has no App or model label. For tokens per model, use `gen_ai_client_token_usage`; for cost per agent type, use [analytics](./analytics.md). Calls made by a guardrail judge are not counted. Apart from `aistudio_agent_headers_invalid_total`, no other metric has agent labels.
+
+The OpenTelemetry SDK keeps 2,000 series per metric and puts the rest in one overflow series. This metric has at most 120 series per vendor, so 16 vendors always fit.
+
+### Context ledger metrics
+
+These describe the [context ledger](./context-ledger.md) (Enterprise). The Microgateways export the first group, AI Studio the second.
+
+| Metric | Labels | Description |
+|---|---|---|
+| `aistudio_ledger_calls_total` | `outcome` | Coding agent calls handed to the ledger: `recorded`, `not_covered`, `too_large`, `queue_full`, `sink_full` or `error`. `not_delivered` counts recorded calls that were given up before AI Studio had them |
+| `aistudio_ledger_classifier_blocks_total` | `outcome` | Blocks the ledger's classifier model could be asked about, by what became of them |
+| `aistudio_ledger_classifier_call_duration_seconds` | `outcome` | Calls to the classifier model (histogram): `answered`, `timeout` or `error` |
+| `aistudio_ledger_classifier_cost_total` | `currency` | Estimated cost of these calls, in units of the currency. `aistudio_llm_cost_total` includes it |
+| `aistudio_ledger_classifier_queue_depth` | | Calls to the classifier model that wait |
+
+| Metric | Labels | Description |
+|---|---|---|
+| `aistudio_ledger_rollup_lag_seconds` | | Age of the oldest change that is not in the ledger's figures yet. A few minutes are normal. Only the leading replica reports it, the others report 0 |
+| `aistudio_ledger_sessions_over_limit_total` | | Sessions too large to be broken down in full |
+| `aistudio_ledger_sessions_given_up_total` | | Sessions whose figures could not be calculated before their detailed records expired |
+| `aistudio_ledger_rule_failures_total` | `rule`, `reason` | Insight rules that failed or took too long. Their insights are missing for that session. If the insights could not be saved, the rule is `all` and the reason `store` |
+| `aistudio_ledger_calls_unarchived_total` | | Calls that arrived after their day was archived, so they are not in the archive |
+| `aistudio_partitions_created_total`, `aistudio_partitions_dropped_total` | `table` | Partitions of the ledger's tables that AI Studio created and dropped (PostgreSQL) |
+| `aistudio_partition_failures_total` | `table`, `step` | Failed steps of that upkeep: `inspect`, `create`, `retention`, `pre_drop` or `drop`. Each is tried again after 10 minutes |
 
 ### Database metrics
 
@@ -525,6 +564,10 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
   found) keeps the name `aistudio.request`; a failed authentication shows as
   `aistudio.request` with an `aistudio.auth` child whose `error.type` is
   `unauthenticated` or `forbidden`.
+- **Identity** goes on the hop span: `tyk.identity.*` attributes for the subject,
+  agent, assurance level and, when the request was refused for its identity,
+  the reason. See [Identity in traces](./agent-identity.md#identity-in-traces).
+  For coding agents, see [Coding agents on spans](#coding-agents-on-spans).
 - **Vendor call** (`CLIENT`): `gen_ai.provider.name`, `gen_ai.request.model`,
   `server.address`, `server.port`, `http.response.status_code` and
   `aistudio.upstream.time_to_first_byte` (seconds). For a stream it covers the
@@ -555,6 +598,31 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
   trace, so an edge request and its hub lookup appear as one trace. Background
   RPCs (registration, configuration sync, analytics) start their own traces.
   The long-lived configuration stream is not traced.
+
+### Coding agents on spans
+
+The hop span of a call from a [recognized coding agent](./coding-agents.md) also has these attributes. The client reports them itself, and nothing verifies them. An attribute is left out when its value is unknown or malformed.
+
+| Attribute | Value |
+|---|---|
+| `gen_ai.conversation.id` | The client's session ID |
+| `tyk.session.parent_external_id` | The client's ID of the session that started this one |
+| `tyk.turn.id` | The ID of the user's prompt that the call belongs to |
+| `tyk.subagent.id` | The sub-agent within the session |
+| `tyk.request.class` | `main`, `subagent`, `compaction` or `auxiliary` |
+| `tyk.session.autonomy` | `interactive` or `autonomous` |
+
+The agent type and version are in `tyk.identity.agent_type.*`. `gen_ai.conversation.id` is also set for other clients that send `X-Tyk-Session-Id`.
+
+If you also export [agent traces](./agent-tracing.md#opentelemetry-export), some IDs differ between the two:
+
+| Case | Live span | Agent trace | How to join them |
+|---|---|---|---|
+| OpenCode v2 sub-agent | The sub-agent's own session | The root session | The trace's ID is the live span's `tyk.session.parent_external_id`. We have not checked this for a sub-agent of a sub-agent |
+| A coding agent that also sends `X-Tyk-Session-Id` | The agent's own session ID | The header's value | Not possible from the live span |
+| Codex sub-agent | `tyk.turn.id` is the user's prompt | The sub-agent's own turn | Not possible by turn |
+
+`tyk.session.id` in the agent trace export is AI Studio's own number for the session, not the client's ID.
 
 ### Trace propagation
 

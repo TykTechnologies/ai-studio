@@ -49232,7 +49232,7 @@ const docTemplate = `{
                                     "type": "number"
                                 },
                                 "cache_write_1h_pt": {
-                                    "description": "Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.",
+                                    "description": "Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock) or the 12 hour TTL (OpenAI), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.",
                                     "type": "number"
                                 },
                                 "cache_write_pt": {
@@ -49286,7 +49286,7 @@ const docTemplate = `{
                             "type": "number"
                         },
                         "cache_write_1h_pt": {
-                            "description": "Price per token written to the prompt cache with the 1 hour TTL, per single token. 0 bills those writes at cache_write_pt.",
+                            "description": "Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock) or the 12 hour TTL (OpenAI), per single token. 0 bills those writes at cache_write_pt.",
                             "type": "number"
                         },
                         "cache_write_pt": {
@@ -54596,11 +54596,11 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "cache_write_1h_pt": {
-                    "description": "for each token kept for an hour",
+                    "description": "for each token kept for an hour (OpenAI: 12 hours)",
                     "type": "number"
                 },
                 "cache_write_pt": {
-                    "description": "for each token kept for 5 minutes",
+                    "description": "for each token kept for 5 minutes (OpenAI: 30 minutes)",
                     "type": "number"
                 },
                 "cpit": {

@@ -280,7 +280,20 @@ Changing any tracing setting needs `traces:write`. Without it the sections are r
 
 A session closes after its idle timeout, and a later call reopens it.
 
-**Who a call was for.** When the gateway authenticates a call with a token that names a subject and an actor (RFC 8693 `sub` and `act.sub`, set by an auth plugin or token authentication), the span records them as `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it). The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+**Who a call was for.** The span records `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it, or else the OAuth client) when the call's identity names them. They come from a token, an auth plugin, or a key: a personal key or a project member's key names its user, and an agent's key names the agent. On a Microgateway, `on_behalf_of` can also be the name in the `X-Tyk-User-Id` header, which nothing checked.
+
+**So don't take `on_behalf_of` as proven.** The span attribute `tyk.identity.subject.verification` says how it was established: only `verified` was checked, `asserted` is the word of an agent that [may name its user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for), and `declared` is the word of the client or an auth plugin.
+
+AI Studio marks a name that was not verified: "(asserted by the agent)", "(declared, not verified)" or "(not verified)". A proxy log entry or a span that doesn't record how the name was established has no mark. A session is marked as soon as one of its calls for that user was not verified; calls for other users in the same session do not count. The sessions list, the session detail and the JSON export say so in `on_behalf_of_verification`. "(verification not recorded)" means that AI Studio doesn't know how the name was established, for example because the session was recorded before 2.4, its calls went through an older Microgateway, or its calls were not stored because of sampling.
+
+**Names the client declared.** Some names on a session are only the client's own word. AI Studio marks them "(declared, not verified)":
+
+- **The end user**, also when it is shown as a pseudonym. The session API and the JSON export say `declared` in `end_user_verification`. The exception is an end user who is also the `on_behalf_of` user: the name is shown once, with the mark of the `on_behalf_of` user, if it has one.
+- **Agent names** from the `X-Tyk-Agent-Name` or `X-Tyk-Agent-Path` header, from the [compatible header](#compatible-headers) `Helicone-Session-Path`, from baggage, or of a coding tool recognized by its request headers. The mark is on the sessions list, the session's summary, the timeline, the sub-agents in the transcript and the Markdown export. The JSON export has `declared` on each agent.
+
+A name the client declares never replaces the acting agent, which comes from the call's token or key, or from an auth plugin.
+
+The session keeps the first `on_behalf_of` and `acting_agent` it sees, as it keeps the first end user. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -333,7 +346,7 @@ The gateway works without any help, but a few headers let it group calls exactly
 | `X-Tyk-Agent-Name` | The agent making the call | 120 characters |
 | `X-Tyk-Agent-Path` | The agent's place in a hierarchy, such as `/planner/researcher` | Starts with `/`, up to 16 segments of 120 characters, 512 bytes |
 | `X-Tyk-Agent-Id` | A stable agent id | ASCII, 200 |
-| `X-Tyk-User-Id` | The end user the agent acts for | 200 characters |
+| `X-Tyk-User-Id` | The end user the agent acts for. A Microgateway can be set to refuse a name the caller [may not give](./agent-identity.md#let-an-agent-name-the-user-it-acts-for) | 200 characters |
 | `X-Tyk-Trace-Id`, `X-Tyk-Span-Id`, `X-Tyk-Parent-Span-Id` | Trace context when you cannot send `traceparent` | 32 and 16 lowercase hex |
 | `X-Tyk-Trace-Capture` | Ask for a content mode for this request | `off`, `metadata`, `hashed`, `redacted`, `full`, within the ceiling |
 
@@ -363,6 +376,8 @@ The gateway also recognises these:
   - Claude Code 2.1.0 and later;
   - Codex CLI 0.160.0 and later;
   - OpenCode 1.18.0 and later.
+
+  Their sessions and costs are also available without tracing. See [Coding Agents](./coding-agents.md).
 
 ### Precedence
 
@@ -399,9 +414,11 @@ curl https://studio.example.com/llm/rest/my-llm/v1/chat/completions \
 
 **Agent Sessions** in the admin UI lists sessions with filters for:
 
-- time, App, user, status and source;
+- time, App, App owner, status and source;
 - models, tools and agents;
 - errors, cost, tokens and duration.
+
+**User** is who the session was for: the [`on_behalf_of` user](#sessions), or else the end user the client declared. It is a dash when neither is known. The person who owns the App is shown separately, as **App owner**. The session detail also shows the declared end user, as **End user**, when it differs from the `on_behalf_of` user. The agents column shows the acting agent first, and below it the agent names the client declared, [marked as such](#sessions).
 
 A session opens as:
 
@@ -779,14 +796,50 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
   - captured content after the payload retention: the global value, or the App's **Keep captured content**.
 - **Sampling.** `AGENT_TRACING_STORE_SAMPLE_RATE` stores a share of sessions, decided per session. Unsampled sessions keep their summary row, with counts and cost, but no spans or content.
 - **Purge a session.** `DELETE /api/v1/agent-tracing/sessions/{id}` removes its spans, links, content and correlation keys, and the captures still waiting to be assembled for a declared session. An inferred session's waiting captures carry no session id, so they are not deleted: the call that completes the session may re-create it. A purge never races the assembler: calls it already read are not written back.
-- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes every session declared for that end user or with a call made on their behalf (`on_behalf_of`), and their captures still waiting to be assembled. This is the complete path for a data subject. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes the calls declared for that end user or made on their behalf (`on_behalf_of`), with everything captured for them, including captures still waiting to be assembled. See [Erasing one end user](#erasing-one-end-user) for sessions that several people share and for the limits. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+
+### Erasing one end user
+
+A session can have calls for more than one end user.
+
+- **A session that names the person and nobody else** is deleted whole.
+- **Calls that name nobody**, such as an agent's calls for itself, are deleted when they belong to one of the person's calls or are in the same turn. In any other session the rest of them stay, and can lose their content like other people's calls.
+- **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
+- **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, everybody's calls lose their captured content, their error messages and the reasons of their gateway events. Calls before it keep theirs. If older calls of the session have already expired, this goes for all its calls, as one of the expired ones can have been the person's. The session also loses its name.
+- **The same goes for sessions connected to it.** A session that continues it loses the content of all its calls. A session with a call that ran a tool for one of these calls or returned the result, declared one of them as its parent or is in the same client trace loses the content from that call on. This is followed from session to session, for example to a sub-agent's sub-agent. A call in the person's client trace that is still waiting to be assembled loses its content even if it started before the person's first call.
+- **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
+
+**The audit trail has two entries.** `started` is written before anything is deleted and lists the sessions found. `completed` has what was changed: the sessions, the deleted rows and the number of other people's calls that lost content. If an erasure stops part-way, the second entry says `incomplete`, or is missing when AI Studio itself stopped. In both cases run the erasure again, and check the sessions that `started` lists: after a partial erasure, one can be left that the second run can no longer find.
+
+**An erasure holds up the assembly of captured calls, not the calls themselves.** Agents keep working, and their calls are still captured. While the erasure plans, changes a session or finishes, new calls don't appear on **Agent Sessions**, and other purges wait. Assembly can go on between these steps. How long a step takes depends on how many calls the person has and how many spans the App has. In our tests on PostgreSQL no step took more than 10 seconds, with 20,000 calls in shared sessions, 40,000 more waiting to be assembled and up to 3 million other spans in the App. One case took longer: 16 seconds, with 40,000 waiting calls of as many users, all in the person's client trace, and 2,000 stored sessions of these users.
+
+**What an erasure doesn't cover:**
+
+- **Calls that arrive after it.** The erasure covers what AI Studio holds when it starts. Calls that a Microgateway still buffers come later, and so do new requests that repeat the conversation. If the person's agents keep calling, stop them first, or run the erasure again.
+- **A tool result returned while the erasure runs**, in another session, when the person's tool call it belongs to is already deleted.
+- **Another person's session that a waiting tool call of the person would have joined.** This is about tool calls without a session id that AI Studio assigns by the tool's name. Later calls there can keep their content.
+- **A session that doesn't name the person and has none of their calls stored**, because these have expired or because the session isn't sampled (`AGENT_TRACING_STORE_SAMPLE_RATE`). Other people's calls that repeat the person's text, in it or in a session connected to it, can keep it until they expire too.
+- **A conversation that goes on in a session with no connection to the first**, for example when a client sends the same history under a new session id.
+- **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool, as long as AI Studio still knows what that call asked for: while the call is waiting itself, or for as long as its entries in the correlation index are kept (`AGENT_TRACING_CORRELATION_KEY_TTL`, 24 hours by default).
+- **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
+- **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
+- **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
+
+**Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
+
+- If the session names the person, the whole session is deleted, including any calls by others, except calls made on behalf of somebody else (`on_behalf_of`).
+- If the session names somebody else, an erasure can't find the person's calls by `end_user`. It still finds calls made on their behalf (`on_behalf_of`). If you know the session, delete it by its id.
+
+These sessions expire with the normal retention: 30 days after their last activity by default (`AGENT_TRACING_METADATA_RETENTION_DAYS`), and their content after 7 days (`AGENT_TRACING_PAYLOAD_RETENTION_DAYS`).
 
 ### Privacy and erasure
 
-- The end user (the on-behalf-of subject of a delegated token, else `X-Tyk-User-Id`, baggage `user.id`, the body `user` field, the IdP subject, or else the Studio user) reaches **every** OTel exporter as `user.id`, including third parties such as Langfuse or Datadog. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how:
+- **The end user reaches every OTel exporter as `user.id`**, including third parties such as Langfuse or Datadog. In the sessions that AI Studio exports, it is the `on_behalf_of` user, else the name the client declared in `X-Tyk-User-Id`, baggage `user.id` or the body `user` field, or else the owner of the App. If a project owns the App, this last fallback is the user who created it for calls through AI Studio's own gateway; for calls through a Microgateway there is no such fallback, so a session that names no user has no `user.id`. In a session with several `on_behalf_of` users, spans without one carry no `user.id`. A gateway's own live spans carry only the `on_behalf_of` user, and no `user.id` without one. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how it is sent:
   - `hashed` (default): a pseudonym, an HMAC-SHA-256 of the end user under a key derived from `AGENT_TRACING_KEY` for this purpose only, 32 hex characters. It is the same on every replica and after restarts, so a backend can still group a user's sessions; it changes when the key is rotated. **A pseudonym is still personal data**: anyone who holds the key, or can guess and hash candidate values, can link it back.
-  - `raw`: the end user as declared, which may be an email address.
+  - `raw`: the end user as it is, which may be an email address.
   - `off`: no `user.id`.
+- **`user.id` alone doesn't prove who the user is.** Treat it as verified only on a span where `tyk.identity.subject.verification` is `verified`. Without an `on_behalf_of` user, an exported session doesn't say whether `user.id` is a name the client sent or the App's owner or creator.
+- **Live spans from Microgateways** send the `on_behalf_of` user in the same mode as AI Studio (Enterprise). In `hashed` mode agent tracing must be running on AI Studio, which sends its Microgateways the key that makes the pseudonyms: derived from `AGENT_TRACING_KEY`, encrypted in transit and held in memory only. So a Microgateway can compute the pseudonym of any end user, AI Studio user or external session ID. Rotating `AGENT_TRACING_KEY` changes the pseudonyms on Microgateways as well. In the Community Edition, with `off`, or with an older AI Studio, Microgateways send no `user.id`.
 - `gen_ai.conversation.id` carries the client's declared session id (`X-Tyk-Session-Id` and its compatible headers) verbatim, whatever `AGENT_TRACING_EXPORT_USER_ID_MODE` says; with `AGENT_TRACING_EXPORT_CONVERSATION_ID_FALLBACK=inferred` it also carries inferred session ids. Clients should not put personal data, such as an email address, in their session ids.
 - **A purge or erasure does not reach spans already exported.** Send erasure requests to your OTel backends too.
 - Exporter credentials must travel over TLS. Use `env:` or `file:` references in the exporters file, not literal secrets.

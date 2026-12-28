@@ -95,7 +95,7 @@ credentials.
 | `excess` | `actual` minus `expected` (never negative). |
 | `severity`, `confidence` | `medium`, `high` or `critical`; `low` confidence means a short history. |
 | `driver` | What moved most against the baseline: `volume` (requests), `size` (tokens per request), `mix` (cost per token), or empty. |
-| `contributors` | Up to three dimension values with the largest excess. Empty when detection did not break the anomaly down (many scopes broke out at once). |
+| `contributors` | Up to three dimension values with the largest excess. Empty when detection did not break the anomaly down (many scopes broke out at once). The project and the agent type that AI Studio shows after them are not in the event. For the dimension `on_behalf_of`, `verification` says how the user was established: `verified`, or `declared`, `asserted` or `none` when any of the user's calls in the window was not verified. It is absent when that is not known. |
 | `related_scopes` | Parent scopes this anomaly explains (their own anomalies are not raised). |
 | `budget` | The scope's budget and how much of it is used, when it has one. |
 | `change` | On `status_changed`, and on a resolve made by hand: `action` (`acknowledged`, `expected`, `resolved` or `muted`), `actor_id` (`0` for the system), `reason`, and the mute's `starts_at` and `ends_at`. |
