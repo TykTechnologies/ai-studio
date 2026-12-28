@@ -318,20 +318,11 @@ ANALYTICS_RETENTION_DAYS=90
 # Runs daily to remove events older than retention period
 ```
 
-### Data Anonymization
-```bash
-# Analytics data includes:
-# - Request metadata (non-sensitive)
-# - Token counts and costs
-# - Performance metrics
-# - Error information
+### What Is Stored
 
-# Analytics data excludes:
-# - Request content/payloads
-# - Response content/payloads
-# - User personal information
-# - API keys or credentials
-```
+Analytics events hold request metadata such as the App, the user ID and the model, token counts, costs, durations and errors. They are not anonymized.
+
+Request and response bodies are not stored by default. With `ANALYTICS_STORE_REQUESTS=true` or `ANALYTICS_STORE_RESPONSES=true` they are stored as they are, up to `ANALYTICS_MAX_BODY_SIZE`. See [Proxy Logs](proxy-logs.md).
 
 ## Best Practices
 

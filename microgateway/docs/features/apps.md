@@ -47,7 +47,6 @@ mgw app create \
   --description="Main application" \
   --budget=5000.0 \
   --reset-day=1 \
-  --allowed-ips="203.0.113.1,203.0.113.2" \
   --llm-ids="1,2,3"
 ```
 
@@ -61,7 +60,7 @@ mgw app create \
 --description="Description"   # Application description
 --budget=1000.0              # Monthly budget limit (0 = unlimited)
 --reset-day=1                # Budget reset day (1-28)
---allowed-ips="ip1,ip2"      # Comma-separated IP whitelist
+--allowed-ips="ip1,ip2"      # Comma-separated IPs; stored, but not enforced
 --llm-ids="1,2,3"            # Comma-separated LLM IDs
 ```
 
@@ -100,9 +99,6 @@ mgw app update 1 --budget=2000.0
 mgw app update 1 \
   --budget=1500.0 \
   --description="Updated description"
-
-# Update IP whitelist
-mgw app update 1 --allowed-ips="203.0.113.1,203.0.113.5"
 ```
 
 ### Delete Applications
@@ -208,21 +204,6 @@ curl -X POST http://localhost:8080/llm/rest/gpt-4/chat/completions \
 --reset-day=15               # Reset on 15th of each month (1-28)
 ```
 
-### IP Whitelisting
-```bash
-# Single IP
---allowed-ips="203.0.113.1"
-
-# Multiple IPs
---allowed-ips="203.0.113.1,203.0.113.2,203.0.113.3"
-
-# IP ranges (CIDR notation)
---allowed-ips="203.0.113.0/24"
-
-# Disable IP restrictions (default)
-# Omit --allowed-ips parameter
-```
-
 ## Application Scenarios
 
 ### Development Environment
@@ -242,7 +223,6 @@ mgw app create \
   --name="Production API" \
   --email=ops@company.com \
   --budget=10000.0 \
-  --allowed-ips="prod-server-1,prod-server-2" \
   --llm-ids="1,2"  # OpenAI and Anthropic
 ```
 
@@ -253,7 +233,6 @@ mgw app create \
   --name="Customer ABC Corp" \
   --email=abc-corp@customer.com \
   --budget=500.0 \
-  --allowed-ips="customer-network" \
   --llm-ids="1,2,3"
 ```
 
@@ -374,7 +353,6 @@ curl -X POST http://localhost:8080/api/v1/apps/1/credentials \
 
 ### Security
 - Rotate credentials regularly
-- Use IP whitelisting for sensitive applications
 - Monitor authentication failures and unusual access patterns
 - Implement least-privilege access with minimal LLM associations
 

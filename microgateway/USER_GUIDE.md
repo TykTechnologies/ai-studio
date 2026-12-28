@@ -21,10 +21,8 @@ make build-both
 cp configs/.env.example .env
 nano .env  # Edit with your settings
 
-# Set security keys
-JWT_SECRET=$(openssl rand -hex 32)
+# Set the encryption key
 ENCRYPTION_KEY=$(openssl rand -hex 16)
-echo "JWT_SECRET=$JWT_SECRET" >> .env
 echo "ENCRYPTION_KEY=$ENCRYPTION_KEY" >> .env
 ```
 
@@ -323,11 +321,8 @@ df -h  # Check disk space for analytics data
 ```bash
 # Rotate tokens regularly
 OLD_TOKEN="old-token-value"
-NEW_TOKEN=$(./dist/mgw token create --app-id=1 --name="New Token" --expires=30d)
+NEW_TOKEN=$(./dist/mgw token create --app-id=1 --name="New Token" --expires=720h)
 ./dist/mgw token revoke $OLD_TOKEN
-
-# Use scoped tokens
-./dist/mgw token create --app-id=1 --name="Read Only" --scopes="read"
 ```
 
 ### Credential Security
@@ -340,9 +335,6 @@ NEW_TOKEN=$(./dist/mgw token create --app-id=1 --name="New Token" --expires=30d)
 
 ### Access Control
 ```bash
-# Use IP restrictions for sensitive apps
-./dist/mgw app update 1 --allowed-ips="203.0.113.1,203.0.113.2"
-
 # Monitor authentication failures
 ./dist/mgw analytics events 1 --format=json | \
   jq '.data[] | select(.status_code >= 400 and .status_code < 500)'
@@ -419,7 +411,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/llms
 
 ### Security
 - Rotate secrets regularly (quarterly recommended)
-- Use minimal scopes for tokens
+- Give the `admin` scope only to tokens that need the management API
 - Monitor authentication failures
 - Regular security audits of configurations
 

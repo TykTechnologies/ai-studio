@@ -10,7 +10,6 @@ Monitoring configuration features:
 - **Structured Logging**: JSON-formatted logs for log aggregation
 - **Distributed Tracing**: OpenTelemetry integration for request tracing
 - **Performance Profiling**: Go pprof endpoints for performance analysis
-- **Custom Metrics**: Application-specific metrics and dashboards
 
 ## Prometheus Metrics
 
@@ -91,12 +90,6 @@ GET /health
 # Readiness check with dependency validation
 GET /ready
 # Returns: {"status": "ready", "service": "microgateway"}
-
-# Health check configuration
-HEALTH_CHECK_ENABLED=true
-HEALTH_CHECK_PATH=/health
-READINESS_CHECK_PATH=/ready
-HEALTH_CHECK_TIMEOUT=10s
 ```
 
 ### Kubernetes Health Checks
@@ -132,10 +125,6 @@ readinessProbe:
 
 # Plugin health check
 # Verifies plugin processes are responsive
-
-# External dependency health checks
-HEALTH_CHECK_EXTERNAL_DEPS=true
-HEALTH_CHECK_TIMEOUT=30s
 ```
 
 ## Logging Configuration
@@ -145,15 +134,9 @@ HEALTH_CHECK_TIMEOUT=30s
 # Logging configuration
 LOG_LEVEL=info              # debug, info, warn, error
 LOG_FORMAT=json             # json, text (default text)
-LOG_OUTPUT=stdout           # stdout, file, both
-
-# Log file configuration
-LOG_FILE_PATH=/var/log/microgateway/microgateway.log
-LOG_FILE_MAX_SIZE=100MB
-LOG_FILE_MAX_BACKUPS=10
-LOG_FILE_MAX_AGE=30         # Days
-LOG_FILE_COMPRESS=true
 ```
+
+The gateway writes its log to stdout only.
 
 ### Log Levels
 ```bash
@@ -197,18 +180,15 @@ LOG_FORMAT=text
 ```bash
 # Enable distributed tracing
 ENABLE_TRACING=true
-TRACING_ENDPOINT=http://jaeger:14268/api/traces
-TRACING_SERVICE_NAME=microgateway
-TRACING_SERVICE_VERSION=v1.0.0
+TRACING_ENDPOINT=http://otel-collector:4317   # OTLP over gRPC
 
-# Sampling configuration
-TRACING_SAMPLE_RATE=0.1     # Sample 10% of requests
-TRACING_SAMPLE_RATE=1.0     # Sample all requests (development)
-
-# Trace export configuration
-TRACING_EXPORT_TIMEOUT=30s
-TRACING_EXPORT_BATCH_SIZE=100
+# Service name and sampling (default: all traces)
+OTEL_SERVICE_NAME=microgateway
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1                   # About a tenth of the traces
 ```
+
+For the other `OTEL_*` variables, see [Observability](../../../docs/site/docs/observability.md).
 
 ### Trace Context Propagation
 ```bash
@@ -216,19 +196,6 @@ TRACING_EXPORT_BATCH_SIZE=100
 # - traceparent: W3C trace context
 # - tracestate: Vendor-specific trace state
 # - X-Request-ID: Custom request correlation
-
-# Automatic trace context injection
-TRACING_INJECT_CONTEXT=true
-TRACING_EXTRACT_CONTEXT=true
-```
-
-### Jaeger Integration
-```bash
-# Jaeger collector configuration
-JAEGER_ENDPOINT=http://jaeger-collector:14268/api/traces
-JAEGER_AGENT_ENDPOINT=jaeger-agent:6831
-JAEGER_SERVICE_NAME=microgateway
-JAEGER_TAGS=environment=production,region=us-west-1
 ```
 
 ## Performance Profiling
@@ -427,78 +394,6 @@ output {
 </match>
 ```
 
-## Application Performance Monitoring
-
-### APM Integration
-```bash
-# Datadog APM
-DD_TRACE_ENABLED=true
-DD_SERVICE=microgateway
-DD_ENV=production
-DD_VERSION=v1.0.0
-DD_TRACE_AGENT_URL=http://datadog-agent:8126
-
-# New Relic APM
-NEW_RELIC_ENABLED=true
-NEW_RELIC_APP_NAME=microgateway
-NEW_RELIC_LICENSE_KEY=${NEW_RELIC_LICENSE_KEY}
-
-# Elastic APM
-ELASTIC_APM_ENABLED=true
-ELASTIC_APM_SERVICE_NAME=microgateway
-ELASTIC_APM_SERVER_URL=http://apm-server:8200
-```
-
-### Custom Application Metrics
-```bash
-# Business metrics
-CUSTOM_METRICS_ENABLED=true
-BUSINESS_METRICS_INTERVAL=60s
-
-# Track business KPIs:
-# - Active applications
-# - Token usage by application
-# - Cost per application
-# - LLM usage distribution
-# - Geographic request distribution
-```
-
-## Alerting Configuration
-
-### Alert Destinations
-```bash
-# Webhook alerting
-ALERT_WEBHOOK_ENABLED=true
-ALERT_WEBHOOK_URL=https://alerts.company.com/webhook
-ALERT_WEBHOOK_TIMEOUT=10s
-
-# Email alerting
-ALERT_EMAIL_ENABLED=true
-ALERT_EMAIL_SMTP_HOST=smtp.company.com
-ALERT_EMAIL_SMTP_PORT=587
-ALERT_EMAIL_FROM=alerts@company.com
-ALERT_EMAIL_TO=ops@company.com
-
-# Slack alerting
-ALERT_SLACK_ENABLED=true
-ALERT_SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL}
-ALERT_SLACK_CHANNEL=#alerts
-```
-
-### Alert Conditions
-```bash
-# Performance alerts
-ALERT_HIGH_LATENCY_THRESHOLD=5000    # 5 seconds
-ALERT_HIGH_ERROR_RATE_THRESHOLD=0.05 # 5% error rate
-ALERT_HIGH_MEMORY_THRESHOLD=0.8      # 80% memory usage
-ALERT_HIGH_CPU_THRESHOLD=0.9         # 90% CPU usage
-
-# Business alerts
-ALERT_BUDGET_THRESHOLD=0.9           # 90% budget used
-ALERT_RATE_LIMIT_VIOLATIONS=100      # 100 violations/hour
-ALERT_AUTH_FAILURES=50               # 50 failures/hour
-```
-
 ## Monitoring Dashboards
 
 ### Service Overview Dashboard
@@ -553,16 +448,6 @@ ALERT_AUTH_FAILURES=50               # 50 failures/hour
 
 ## Log Monitoring
 
-### Log Aggregation Configuration
-```bash
-# Log shipping configuration
-LOG_SHIPPING_ENABLED=true
-LOG_SHIPPING_ENDPOINT=https://logs.company.com/api/v1/logs
-LOG_SHIPPING_API_KEY=${LOG_SHIPPING_API_KEY}
-LOG_SHIPPING_BATCH_SIZE=1000
-LOG_SHIPPING_FLUSH_INTERVAL=30s
-```
-
 ### Log Analysis
 ```bash
 # Log analysis queries
@@ -584,28 +469,14 @@ jq 'select(.message | contains("auth"))' /var/log/microgateway/microgateway.log
 ### Metrics Security
 ```bash
 # Secure metrics endpoint
-METRICS_AUTH_REQUIRED=true
 METRICS_AUTH_TOKEN=${METRICS_AUTH_TOKEN}
 
 # Access metrics securely
 curl -H "Authorization: Bearer $METRICS_AUTH_TOKEN" \
   http://localhost:8080/metrics
-
-# TLS for metrics
-METRICS_TLS_ENABLED=true
 ```
 
-### Sensitive Data in Metrics
-```bash
-# Redact sensitive information from metrics
-METRICS_REDACT_SENSITIVE=true
-
-# Labels to exclude from metrics
-METRICS_EXCLUDED_LABELS=api_key,user_email,client_ip
-
-# Metric value redaction
-METRICS_REDACT_VALUES=true  # Replace actual values with placeholder
-```
+Metrics have no TLS setting of their own. They are served on the main port, so `TLS_ENABLED` applies to them too.
 
 ## Monitoring Best Practices
 
@@ -665,23 +536,6 @@ services:
     ports: ["9093:9093"]
 ```
 
-### Cloud Monitoring
-```bash
-# AWS CloudWatch
-AWS_CLOUDWATCH_ENABLED=true
-AWS_CLOUDWATCH_REGION=us-west-2
-AWS_CLOUDWATCH_NAMESPACE=MicroGateway
-
-# Google Cloud Monitoring
-GCP_MONITORING_ENABLED=true
-GCP_PROJECT_ID=my-project
-GCP_MONITORING_RESOURCE_TYPE=generic_task
-
-# Azure Monitor
-AZURE_MONITOR_ENABLED=true
-AZURE_MONITOR_INSTRUMENTATION_KEY=${AZURE_INSTRUMENTATION_KEY}
-```
-
 ## Troubleshooting Monitoring
 
 ### Metrics Issues
@@ -693,7 +547,6 @@ curl http://localhost:8080/metrics
 curl -s http://localhost:8080/metrics | promtool check metrics
 
 # Debug metrics collection
-ENABLE_METRICS_DEBUG=true
 LOG_LEVEL=debug
 ```
 
@@ -704,7 +557,6 @@ curl http://localhost:8080/health
 curl http://localhost:8080/ready
 
 # Debug health check failures
-HEALTH_CHECK_DEBUG=true
 LOG_LEVEL=debug
 ```
 
@@ -712,7 +564,6 @@ LOG_LEVEL=debug
 ```bash
 # Check tracing configuration
 echo $TRACING_ENDPOINT
-echo $TRACING_SAMPLE_RATE
 
 # Test trace export
 curl -X POST $TRACING_ENDPOINT/api/traces \
@@ -720,7 +571,6 @@ curl -X POST $TRACING_ENDPOINT/api/traces \
   -d '{"test": "trace"}'
 
 # Debug trace collection
-TRACING_DEBUG=true
 LOG_LEVEL=debug
 ```
 
