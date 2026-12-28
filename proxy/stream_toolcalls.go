@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -41,13 +42,15 @@ type heldCall struct {
 
 // toolCallHold assembles and holds a stream's tool calls.
 type toolCallHold struct {
-	dialect streamDialect
-	calls   []*heldCall
-	byKey   map[string]*heldCall
-	queue   []byte
-	holding bool
-	since   time.Time
-	// overflow is why the held calls cannot be scanned (size, time).
+	dialect  streamDialect
+	calls    []*heldCall
+	byKey    map[string]*heldCall
+	chat     streamtools.Assembler[*heldCall]
+	openChat int
+	queue    []byte
+	holding  bool
+	since    time.Time
+	// overflow is why the held calls cannot be scanned (size, time or conflicting identity).
 	overflow string
 }
 
@@ -57,8 +60,14 @@ func newToolCallHold(d streamDialect) *toolCallHold {
 
 // callOp is what an event does to a call.
 type callOp struct {
-	key, id, name, args string
-	start, stop         bool
+	// Only chat completions can reuse a tool index within the same choice.
+	chat, endChoice bool
+	index           streamtools.Index
+	choice          int
+	typ             string
+	id, name, args  string
+	key             string
+	start, stop     bool
 	// whole: args are the call's complete arguments (replacing any).
 	whole bool
 }
@@ -73,7 +82,12 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	known := ops[:0]
 	starts := false
 	for _, op := range ops {
-		if op.start || h.byKey[op.key] != nil {
+		// Identity can follow arguments on chat streams. Hold the first
+		// fragment even if it only carries the type or arguments.
+		if op.chat {
+			op.start = true
+		}
+		if op.endChoice || op.start || h.byKey[op.key] != nil {
 			known = append(known, op)
 			starts = starts || op.start
 		}
@@ -87,6 +101,41 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	}
 	h.queue = append(h.queue, ev.raw...)
 	for _, op := range ops {
+		if op.endChoice {
+			h.chat.FinishChoice(op.choice, func(c *heldCall) { c.open = false; h.openChat-- })
+			if fc := h.byKey[op.key]; fc != nil {
+				fc.open = false
+			}
+			continue
+		}
+		if op.chat {
+			call, err := h.chat.Add(op.choice, op.index, streamtools.Fragment{ID: op.id, Name: op.name, Type: op.typ, Arguments: op.args})
+			if err != nil {
+				h.overflow = "identity"
+				if err == streamtools.ErrTooManyCalls || err == streamtools.ErrTooMuchData {
+					h.overflow = "size"
+				}
+				if len(h.calls) == 0 {
+					h.calls = append(h.calls, &heldCall{id: op.id, name: op.name})
+				}
+				return nil, true
+			}
+			if call == nil {
+				continue
+			}
+			if call.Value == nil {
+				call.Value = &heldCall{open: true}
+				h.openChat++
+				h.calls = append(h.calls, call.Value)
+			}
+			c := call.Value
+			c.id, c.name = call.ID, call.Name
+			c.args.WriteString(op.args)
+			if c.args.Len() > maxHeldCallBytes {
+				h.overflow = "size"
+			}
+			continue
+		}
 		c := h.byKey[op.key]
 		if c == nil || (op.start && !c.open) {
 			c = &heldCall{open: true}
@@ -111,6 +160,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		}
 	}
 	if closeAll {
+		h.openChat = 0
 		for _, c := range h.calls {
 			c.open = false
 		}
@@ -122,6 +172,9 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 }
 
 func (h *toolCallHold) anyOpen() bool {
+	if h.openChat > 0 {
+		return true
+	}
 	for _, c := range h.calls {
 		if c.open {
 			return true
@@ -135,7 +188,30 @@ func (h *toolCallHold) take() ([]byte, []*heldCall, string) {
 	q, calls, overflow := h.queue, h.calls, h.overflow
 	h.queue, h.calls, h.overflow, h.holding = nil, nil, "", false
 	h.byKey = map[string]*heldCall{}
+	h.openChat = 0
+	h.chat = streamtools.Assembler[*heldCall]{Limit: h.chat.Limit}
 	return q, calls, overflow
+}
+
+// chatStreamChoice is decoded identically for inspection and trace capture.
+type chatStreamChoice struct {
+	Index streamtools.Index `json:"index"`
+	Delta struct {
+		ToolCalls []struct {
+			Index    streamtools.Index `json:"index"`
+			Type     string            `json:"type"`
+			ID       string            `json:"id"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+		FunctionCall *struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function_call"`
+	} `json:"delta"`
+	FinishReason *string `json:"finish_reason"`
 }
 
 // callOps reads the tool call parts of an event. closeAll reports an event
@@ -261,36 +337,23 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 	// OpenAI chat completions (and Ollama's OpenAI-compatible endpoint),
 	// then Ollama's native message.tool_calls (whole calls).
 	if raw, ok := m["choices"]; ok {
-		var choices []struct {
-			Index int `json:"index"`
-			Delta struct {
-				ToolCalls []struct {
-					Index    int    `json:"index"`
-					ID       string `json:"id"`
-					Function struct {
-						Name      string `json:"name"`
-						Arguments string `json:"arguments"`
-					} `json:"function"`
-				} `json:"tool_calls"`
-				FunctionCall *struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function_call"`
-			} `json:"delta"`
-			FinishReason *string `json:"finish_reason"`
-		}
+		var choices []chatStreamChoice
 		_ = json.Unmarshal(raw, &choices)
 		for _, ch := range choices {
-			// A call's first delta carries its id and name.
+			// Empty continuations carry no additional material to classify.
 			for _, tc := range ch.Delta.ToolCalls {
-				ops = append(ops, callOp{key: fmt.Sprintf("c%d.%d", ch.Index, tc.Index), id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
+				if tc.ID == "" && tc.Type == "" && tc.Function.Name == "" && tc.Function.Arguments == "" {
+					continue
+				}
+				ops = append(ops, callOp{id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
+					chat: true, choice: ch.Index.Value, index: tc.Index, typ: tc.Type,
 					start: tc.ID != "" || tc.Function.Name != ""})
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {
-				ops = append(ops, callOp{key: fmt.Sprintf("c%d.fn", ch.Index), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
+				ops = append(ops, callOp{key: fmt.Sprintf("c%d.fn", ch.Index.Value), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
-				closeAll = true
+				ops = append(ops, callOp{endChoice: true, choice: ch.Index.Value, key: fmt.Sprintf("c%d.fn", ch.Index.Value)})
 			}
 		}
 		return ops, closeAll

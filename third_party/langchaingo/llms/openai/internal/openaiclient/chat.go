@@ -3,6 +3,7 @@ package openaiclient
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
@@ -435,13 +437,14 @@ type StreamedChatResponsePayload struct {
 	Model   string  `json:"model,omitempty"`
 	Object  string  `json:"object,omitempty"`
 	Choices []struct {
-		Index float64 `json:"index,omitempty"`
+		// Tyk: tolerate quoted and integral decimal choice numbers consistently.
+		Index streamtools.Index `json:"index,omitzero"`
 		Delta struct {
 			Role         string        `json:"role,omitempty"`
 			Content      string        `json:"content,omitempty"`
 			FunctionCall *FunctionCall `json:"function_call,omitempty"`
-			// ToolCalls is a list of tools that were called in the message.
-			ToolCalls []*ToolCall `json:"tool_calls,omitempty"`
+			// Tyk: preserve the optional index until the call is assembled.
+			ToolCalls []toolCallDelta `json:"tool_calls,omitempty"`
 			// This field is only used with the deepseek-reasoner model and represents the reasoning contents of the assistant message before the final answer.
 			ReasoningContent string `json:"reasoning_content,omitempty"`
 		} `json:"delta,omitempty"`
@@ -571,6 +574,8 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 
 	go func() {
 		defer close(responseChan)
+		// Tyk: prefer choice zero even when another choice streams first.
+		selected := streamChoice{preferZero: payload.N > 1, limit: streamtools.MaxBytes(ctx)}
 		for scanner.Scan() {
 			// Check if context is cancelled
 			select {
@@ -600,7 +605,7 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			data := strings.TrimPrefix(line, "data:") // here use `data:` instead of `data: ` for compatibility
 			data = strings.TrimSpace(data)
 			if data == "[DONE]" {
-				return
+				break
 			}
 			// Tyk: an error object in the stream ends it with that error, as
 			// the official SDKs raise it (a gateway's mid-stream block, a
@@ -622,11 +627,30 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
+			// Tyk: never mix tool indices from different choices.
+			// This filters Choices only. Always forward frame metadata now,
+			// including usage and tier when a choice was buffered or dropped.
+			selected.retain(&streamPayload, len(data))
 			// Non-blocking send with context check
 			select {
 			case <-readerCtx.Done():
 				return
 			case responseChan <- streamPayload:
+			}
+		}
+		// Tyk: one-based stream, or only a nonzero choice was returned.
+		if selected.overflow {
+			select {
+			case <-readerCtx.Done():
+			case responseChan <- StreamedChatResponsePayload{Error: errors.New("streamed alternate choice exceeds buffer limit")}:
+			}
+			return
+		}
+		for _, frame := range selected.fallback {
+			select {
+			case <-readerCtx.Done():
+				return
+			case responseChan <- frame:
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -642,6 +666,54 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	return combineStreamingChatResponse(readerCtx, payload, responseChan)
 }
 
+// Tyk: the client returns one choice. Single-choice streams are immediate.
+// For n > 1, retain just the first alternative until zero arrives or the
+// stream ends. Usage and service tier pass through on their original frames.
+type streamChoice struct {
+	index                int
+	preferZero, selected bool
+	fallback             []StreamedChatResponsePayload
+	buffered, limit      int
+	overflow             bool
+}
+
+func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) {
+	if len(p.Choices) == 0 {
+		return
+	}
+	if !s.selected {
+		s.index, s.selected = p.Choices[0].Index.Value, true
+	}
+	if s.preferZero && s.index != 0 {
+		for _, choice := range p.Choices {
+			if choice.Index.Value == 0 {
+				s.index, s.fallback, s.overflow = 0, nil, false
+				break
+			}
+		}
+	}
+	for i, choice := range p.Choices {
+		if choice.Index.Value != s.index {
+			continue
+		}
+		p.Choices = p.Choices[i : i+1]
+		if s.preferZero && s.index != 0 {
+			// Include per-frame overhead so tiny deltas cannot grow the queue indefinitely.
+			// An oversized alternative must not abort a later choice zero.
+			const frameOverhead = 512
+			if s.overflow || size+frameOverhead > s.limit-s.buffered {
+				s.fallback, s.overflow, p.Choices = nil, true, nil
+				return
+			}
+			s.buffered += size + frameOverhead
+			s.fallback = append(s.fallback, StreamedChatResponsePayload{Choices: p.Choices})
+			p.Choices = nil
+		}
+		return
+	}
+	p.Choices = nil
+}
+
 func combineStreamingChatResponse(
 	ctx context.Context,
 	payload *ChatRequest,
@@ -653,6 +725,9 @@ func combineStreamingChatResponse(
 		},
 	}
 
+	// Tyk: assemble indexed calls separately from the legacy callback payload.
+	var tools toolCallStream
+	tools.Limit = streamtools.MaxBytes(ctx)
 	for streamResponse := range responseChan {
 		if streamResponse.Error != nil {
 			return nil, streamResponse.Error
@@ -690,8 +765,18 @@ func combineStreamingChatResponse(
 
 		outputToTextStream := true
 		if len(choice.Delta.ToolCalls) > 0 {
-			chunk, response.Choices[0].Message.ToolCalls = updateToolCalls(response.Choices[0].Message.ToolCalls,
-				choice.Delta.ToolCalls)
+			// Tyk: stop on conflicting identity or excessive buffered data.
+			if err := tools.add(choice.Delta.ToolCalls); err != nil {
+				return nil, err
+			}
+			if payload.StreamingReasoningFunc != nil {
+				// Tyk: preserve the callback's existing ToolCall JSON without stream indices.
+				calls := make([]ToolCall, len(choice.Delta.ToolCalls))
+				for i, delta := range choice.Delta.ToolCalls {
+					calls[i] = delta.ToolCall
+				}
+				chunk, _ = json.Marshal(calls)
+			}
 			outputToTextStream = false
 		}
 
@@ -708,6 +793,12 @@ func combineStreamingChatResponse(
 			}
 		}
 	}
+	// Tyk: reject nameless calls before exposing any of the batch.
+	calls, err := tools.finish()
+	if err != nil {
+		return nil, err
+	}
+	response.Choices[0].Message.ToolCalls = calls
 	return &response, nil
 }
 
@@ -721,53 +812,46 @@ func updateFunctionCall(message ChatMessage, functionCall *FunctionCall) []byte 
 	return chunk
 }
 
-func updateToolCalls(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
-	if len(delta) == 0 {
-		return []byte{}, tools
-	}
-	for _, t := range delta {
-		// if we have arguments append to the last Tool call
-		if t.Type == `` && t.Function.Arguments != `` {
-			lindex := len(tools) - 1
-			if lindex < 0 {
-				continue
-			}
-
-			tools[lindex].Function.Arguments += t.Function.Arguments
-			continue
-		}
-
-		// Otherwise, this is a new tool call, append that to the stack
-		tools = append(tools, *t)
-	}
-
-	chunk, _ := json.Marshal(delta) // nolint:errchkjson
-
-	return chunk, tools
+// Tyk: index belongs to the streamed delta, not the completed tool call.
+// An omitted index is different from index zero on a parallel stream.
+type toolCallDelta struct {
+	Index streamtools.Index `json:"index,omitzero"`
+	ToolCall
 }
 
-// StreamingChatResponseTools is a helper function to append tool calls to the stack.
-func StreamingChatResponseTools(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
-	if len(delta) == 0 {
-		return []byte{}, tools
-	}
-	for _, t := range delta {
-		// if we have arguments append to the last Tool call
-		if t.Type == `` && t.Function.Arguments != `` {
-			lindex := len(tools) - 1
-			if lindex < 0 {
-				continue
-			}
+// Tyk: the decoder, guardrail hold and tracing share one assembler.
+// Only the selected choice reaches this point.
+type toolCallStream struct {
+	streamtools.Assembler[strings.Builder]
+}
 
-			tools[lindex].Function.Arguments += t.Function.Arguments
-			continue
+func (s *toolCallStream) add(deltas []toolCallDelta) error {
+	for _, d := range deltas {
+		c, err := s.Add(0, d.Index, streamtools.Fragment{
+			ID: d.ID, Type: string(d.Type), Name: d.Function.Name, Arguments: d.Function.Arguments,
+		})
+		if err != nil {
+			return err
 		}
-
-		// Otherwise, this is a new tool call, append that to the stack
-		tools = append(tools, *t)
+		if c != nil {
+			c.Value.WriteString(d.Function.Arguments)
+		}
 	}
+	return nil
+}
 
-	chunk, _ := json.Marshal(delta) // nolint:errchkjson
-
-	return chunk, tools
+// Tyk: reject nameless calls before publishing any of the batch.
+func (s *toolCallStream) finish() ([]ToolCall, error) {
+	if len(s.Calls()) == 0 {
+		return nil, nil
+	}
+	calls := make([]ToolCall, len(s.Calls()))
+	for i, c := range s.Calls() {
+		if c.Name == "" {
+			return nil, errors.New("stream ended with a tool call missing its function name")
+		}
+		calls[i] = ToolCall{ID: c.ID, Type: cmp.Or(ToolType(c.Type), ToolTypeFunction),
+			Function: ToolFunction{Name: c.Name, Arguments: c.Value.String()}}
+	}
+	return calls, nil
 }
