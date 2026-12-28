@@ -103,7 +103,7 @@ Every response to a request that `enforce` rules were checked against carries th
 | `X-RateLimit-Reset` | When the window resets (Unix seconds). |
 | `X-RateLimit-Shadow-Breach` | A `log` rule was breached. |
 | `X-RateLimit-Error` | `storage_unavailable` when the counters could not be checked and the request was let through. |
-| `X-RateLimit-Tokens-Used` | The response's tokens, for requests checked against a `tokens` rule. Only on JSON answers that are not streamed and are within the [size limit](./proxy.md#large-answers). |
+| `X-RateLimit-Tokens-Used` | The response's tokens as the rule counts them (see [Token counting](#token-counting)), for requests checked against a `tokens` rule. Only on JSON answers that are not streamed and are within the [size limit](./proxy.md#large-answers). |
 
 The headers are set on the response to the client, never sent to the LLM; a vendor's own rate limit headers with other names pass through unchanged.
 
@@ -115,9 +115,9 @@ A `tokens` rule counts each response's input plus output tokens, as the vendor r
 
 | Vendor | Counted |
 |---|---|
-| OpenAI, Google AI | Input including cached prompt tokens, plus output. |
+| OpenAI, Ollama, System One, Google AI | Input including cached prompt tokens, plus output. |
 | Vertex | Input as Gemini reports it (cached included), plus output. |
-| Anthropic, Bedrock | Input plus output. Cache reads and writes, which these vendors report beside the input, are not added. |
+| Anthropic, Bedrock | Input plus output. Cache reads and writes, which these vendors report beside the input, are not added. OpenAI models on Bedrock report cached tokens inside the input; the gateway takes them out. |
 
 Output includes reasoning and thinking tokens. Tokens are added after the response, so a request is checked against the tokens counted before it: one large request can take a counter past its limit, and the next request is refused.
 

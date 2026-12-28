@@ -35,19 +35,19 @@ The table displays the following columns:
 5. **Cost per Cache Write Token** *(Optional)*:
    - The price charged for tokens written to the LLM's prompt cache.
    - Used for models that support prompt caching (e.g., Anthropic Claude with prompt caching).
-   - If not set, cache write costs default to the input token price.
+   - If not set (0), cache writes are billed at the input price, for every vendor. See [Unset cache prices](#unset-cache-prices).
    - For Anthropic and Bedrock models this is the price of a five-minute cache write. One-hour writes have their own price (below).
 
 6. **Cost per 1 Hour Cache Write Token** *(Optional)*:
    - The price charged for tokens written to the prompt cache with the one-hour TTL (`cache_control: {"type": "ephemeral", "ttl": "1h"}`, which Claude Code sends when `promptCacheTtl` is `"1h"`). Anthropic and Bedrock bill these at twice the input price, and five-minute writes at 1.25 times.
    - Both vendors report how many of a request's cache writes had each TTL. The gateway bills the one-hour writes at this price and the rest at the cache write price, on the native Anthropic endpoint and on every Bedrock endpoint, including the Anthropic endpoint Claude Code uses.
-   - If not set (0), one-hour writes are billed at the cache write price, as before 2.4.0.
+   - If not set (0), one-hour writes are billed at the cache write price, or at the input price if that is not set either.
    - In the API it is `cache_write_1h_pt`, per token like the other prices.
 
 7. **Cost per Cache Read Token** *(Optional)*:
    - The price charged for tokens read from the LLM's prompt cache (cache hits).
    - Typically significantly lower than input token costs.
-   - If not set, cache read costs default to the input token price.
+   - If not set (0), cache reads are billed at the input price, for every vendor. See [Unset cache prices](#unset-cache-prices).
 
 8. **Currency**:
    - The currency in which the model's pricing is defined (e.g., USD).
@@ -86,6 +86,28 @@ This section simplifies the process of tracking and updating LLM pricing, ensuri
 Vendors often answer a model alias with the dated snapshot it resolved to: a call to `claude-haiku-4-5` is reported as `claude-haiku-4-5-20251001`. AI Studio prices a call by the model the vendor **reported**; when that model has no price, it uses the price of the model the client **asked for**. So you can set a price under the alias, under the dated name, or both; when both exist the dated (reported) model's price applies. A model with no price under either name is recorded at zero cost.
 
 The same rule covers usage that is recorded after the request has ended: Anthropic Message Batches, OpenAI Batches and background Responses. Their cost is the applicable price times the tier's multiplier (batch usage is billed at half the list price unless the model provider's price multipliers say otherwise). Records keep both names: the reported model as the model name and the model the client asked for as the requested model. A batch whose requests name several models that share no prefix with the model the vendor reports is priced by the reported name only.
+
+#### **Unset cache prices**
+
+A cache price of 0 means "not set", not "free". Those tokens are billed at the model's input price, for every vendor. An unset one-hour price is the cache write price, or the input price if that is not set either. A model with no prices at all is recorded at zero cost.
+
+Enter the vendor's cache prices for every model that supports prompt caching. Without them the recorded cost, and the budgets that follow it, are off:
+
+- **Cache reads are recorded too high.** Vendors charge a fraction of the input price for them, often about 10%. A long conversation or a coding agent reads most of its prompt from the cache, so the recorded cost can be several times what the vendor charges.
+- **Cache writes can be recorded too low.** Anthropic, for example, charges 1.25 times the input price for a five-minute write and twice the input price for a one-hour write.
+
+##### Upgrading to 2.4.0
+
+Before 2.4.0, the fallback to the input price applied only to OpenAI, Google AI and Vertex. For other vendors, such as Anthropic and Bedrock, cached tokens cost nothing until a cache price was entered. After the upgrade, recorded spend for those models rises and their budgets fill sooner.
+
+Enter the cache prices of these models **before you upgrade**. The upgrade does not change past costs. If you want past cached tokens charged too, correct them **before you upgrade and in one step**: enter the prices on the model's edit page and choose **update and recalculate**. This reprices all past requests of the model at the prices you enter, so don't use it if the model's prices have changed over time.
+
+The order matters for requests recorded before 2.3, or by a Microgateway older than 2.3:
+
+- If you save the prices first and recalculate later, these requests keep their old cost, and recalculating again does not correct it.
+- If you recalculate after the upgrade, these requests come out too low, even lower than before, if they used the cache while it had no price.
+
+Requests recorded by 2.3 or later come out right in any order. Microgateways calculate the cost themselves, so the new rule applies to each one when you upgrade it.
 
 #### **Units in the API**
 The admin form and detail page show prices **per million tokens**. The REST API (`/api/v1/model-prices`) stores and returns them **per single token**:
@@ -137,11 +159,12 @@ The **Edit/Create Model Price Form** allows administrators to define or update t
 
 5. **Cost per Cache Write Token** *(Decimal, Optional)*:
    - The price charged per token written to the prompt cache.
-   - Leave empty to default to input token pricing.
+   - Empty or 0 means not set: cache writes are billed at the input price. Enter the vendor's price if the model supports prompt caching.
 
 6. **Cost per Cache Read Token** *(Decimal, Optional)*:
    - The price charged per cached token read (cache hits).
    - Typically much lower than input costs (e.g., 10% of input token price).
+   - Empty or 0 means not set: cache reads are billed at the input price. Enter the vendor's price if the model supports prompt caching.
 
 7. **Currency** *(Text, Required)*:
    - The currency in which the pricing is defined (e.g., USD).
