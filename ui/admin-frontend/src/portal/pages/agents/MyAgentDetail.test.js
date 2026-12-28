@@ -11,6 +11,8 @@ jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn() },
 }));
+let mockEnterprise = true;
+jest.mock("../../../admin/context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
   ...jest.requireActual("react-router-dom"),
@@ -54,7 +56,10 @@ const projectAgent = agent(2, {
 });
 
 describe("MyAgentDetail", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockEnterprise = true;
+  });
 
   it("shows owner, project, type, assurance, spend, last seen and the bound identities", async () => {
     answer({ data: { ...projectAgent, access: access() }, spend_tracked: true });
@@ -87,16 +92,53 @@ describe("MyAgentDetail", () => {
     expect(screen.getByLabelText("About assurance levels")).toBeInTheDocument();
   });
 
+  it("says which calls last seen counts", async () => {
+    answer({ data: agent(2, { last_seen_at: null }), spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-last-seen")).toHaveTextContent("Not in the last 90 days");
+    fireEvent.mouseOver(screen.getByLabelText("About last seen"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "The latest model call, or MCP call through a Tyk Gateway, in the last 90 days. Calls to AI Studio's tools and data sources don't count."
+    );
+  });
+
+  it("shows no project or assurance in the Community Edition", async () => {
+    mockEnterprise = false;
+    answer({ data: { ...projectAgent, min_assurance: "", access: access() }, spend_tracked: false });
+    renderAt();
+    const key = await screen.findByTestId("my-agent-binding-5");
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Kind", "Identifier", "Tenant", "Approval"]);
+    expect(within(key).getAllByRole("cell")).toHaveLength(4);
+    expect(screen.queryByTestId("my-agent-project")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("About assurance levels")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/assurance|shared secret|delegated|attested/i);
+  });
+
+  it("shows a stored minimum assurance in the Community Edition, which refuses the agent's calls", async () => {
+    mockEnterprise = false;
+    answer({ data: agent(2, { min_assurance: "jwt" }), spend_tracked: false });
+    renderAt();
+    expect(await screen.findByText("Minimum assurance required")).toBeInTheDocument();
+    expect(screen.getByText("jwt")).toBeInTheDocument();
+  });
+
   it("shows my own agent as mine, without a budget in the Community Edition", async () => {
+    mockEnterprise = false;
     answer({ data: agent(2, { name: "release-bot", bindings: undefined, access: access() }), spend_tracked: false });
     renderAt();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
     expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
     expect(screen.getByTestId("my-agent-owner")).toHaveTextContent("You");
-    expect(screen.getByTestId("my-agent-project")).toHaveTextContent("None");
+    expect(screen.queryByTestId("my-agent-project")).not.toBeInTheDocument();
     expect(screen.getByTestId("my-agent-access-intro")).toHaveTextContent("A call can still be refused, for example for how it signed in.");
     expect(document.body).not.toHaveTextContent(/budget|spend this period|\$/i);
     expect(screen.getByTestId("my-agent-no-bindings")).toBeInTheDocument();
+  });
+
+  it("says that my own agent has no project in the Enterprise Edition", async () => {
+    answer({ data: agent(2), spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-project")).toHaveTextContent("None");
   });
 
   it("leaves out the project of another member's agent when it is not one of mine", async () => {

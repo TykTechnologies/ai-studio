@@ -607,12 +607,13 @@ describe("AgentIdentityDetail", () => {
       expect(within(dlg).getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it("cannot set a minimum assurance in the Community Edition", async () => {
+    it("shows no minimum assurance in the Community Edition", async () => {
       svc.getAgentApp.mockResolvedValue(agent({ min_assurance: undefined }));
       renderDetail();
       await openEdit();
-      expect(screen.getByTestId("agent-assurance")).toHaveAttribute("aria-disabled", "true");
-      expect(screen.getByText("Minimum assurance is an Enterprise feature.")).toBeInTheDocument();
+      expect(screen.getByTestId("agent-type")).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-assurance")).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/assurance/i);
     });
 
     it("can only clear a stored minimum assurance in the Community Edition, and shows a 402", async () => {
@@ -620,7 +621,9 @@ describe("AgentIdentityDetail", () => {
         response: { status: 402, data: { errors: [{ detail: "Identity requirements need the Enterprise Edition" }] } },
       });
       renderDetail();
+      expect(await screen.findByText("Minimum assurance required")).toBeInTheDocument();
       const dlg = await openEdit();
+      expect(screen.getByText("Minimum assurance is an Enterprise feature. You can only clear it.")).toBeInTheDocument();
       fireEvent.mouseDown(screen.getByTestId("agent-assurance"));
       expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "JWT"]);
       fireEvent.click(screen.getByRole("option", { name: "None" }));
@@ -709,6 +712,7 @@ describe("AgentIdentityDetail", () => {
     });
 
     it.each(["active", "suspended", "revoked"])("shows the assurance levels of each identity of an %s agent", async (agent_status) => {
+      mockEnterprise = true;
       svc.getAgentApp.mockResolvedValue(agent({ agent_status }));
       svc.listBindings.mockResolvedValue([
         { kind: "key", own_key: true, assurance_levels: ["key"] },
@@ -727,6 +731,16 @@ describe("AgentIdentityDetail", () => {
       expect(screen.getByText("Minimum assurance required")).toBeInTheDocument();
       fireEvent.mouseOver(screen.getByLabelText("About assurance levels"));
       expect(await screen.findByRole("tooltip")).toHaveTextContent("jwt: a token from a trusted issuer that identifies the client, but no person.");
+    });
+
+    it("shows no assurance of the identities in the Community Edition", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ min_assurance: undefined }));
+      svc.listBindings.mockResolvedValue([{ kind: "key", own_key: true, assurance_levels: ["key"] }]);
+      renderDetail();
+      const own = await screen.findByTestId("binding-own-key");
+      expect(within(own).getAllByRole("cell")).toHaveLength(4);
+      expect(screen.queryByLabelText("About assurance levels")).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/assurance|shared secret/i);
     });
 
     it.each([

@@ -70,7 +70,7 @@ describe("AgentIdentities", () => {
       page([
         agent(1, { agent_type: "coding" }),
         agent(2, { agent_type: "coding", agent_status: "suspended" }),
-        agent(3, { agent_type: "support", min_assurance: "jwt" }),
+        agent(3, { agent_type: "support" }),
       ])
     );
     renderList();
@@ -81,10 +81,11 @@ describe("AgentIdentities", () => {
     expect(screen.queryByTestId("group-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("group-3")).toHaveTextContent("support");
     expect(within(screen.getByTestId("agent-row-2")).getByText("suspended")).toBeInTheDocument();
-    expect(within(screen.getByTestId("agent-row-3")).getByText("jwt")).toBeInTheDocument();
     await waitFor(() => expect(within(screen.getByTestId("agent-row-1")).getByText("Alice")).toBeInTheDocument());
-    // Projects are Enterprise: no project column or filter here.
+    // Projects and assurance are Enterprise: no column, filter or text here.
     expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Min assurance")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/assurance|project/i);
     expect(listProjects).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("agent-3"));
@@ -126,9 +127,13 @@ describe("AgentIdentities", () => {
   });
 
   it("sends the filters and goes back to page 1", async () => {
-    listAgentApps.mockReturnValue(page([agent(1, { agent_type: "coding" })]));
+    mockEnterprise = true;
+    listAgentApps.mockReturnValue(page([agent(1, { agent_type: "coding", min_assurance: "jwt" })]));
     renderList();
     await screen.findByText("agent-1");
+    expect(screen.getByRole("columnheader", { name: "Min assurance" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("agent-row-1")).getByText("jwt")).toBeInTheDocument();
+    expect(screen.getByText(/a minimum identity assurance and the identities/)).toBeInTheDocument();
 
     await choose("Status", "suspended");
     await waitFor(() => expect(lastParams()).toMatchObject({ agent_status: "suspended", page: 1 }));
@@ -236,6 +241,8 @@ describe("AgentIdentities", () => {
     await waitFor(() =>
       expect(screen.getByTestId("agent-last-seen-1")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString())
     );
+    expect(screen.getByRole("columnheader", { name: /Last seen/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("About last seen")).toBeInTheDocument();
     expect(screen.queryByText("Allocation")).not.toBeInTheDocument();
     expect(screen.queryByText("Spend this period")).not.toBeInTheDocument();
     expect(screen.queryByText(/\$/)).not.toBeInTheDocument();

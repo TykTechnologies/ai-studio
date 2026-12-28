@@ -53,7 +53,11 @@ export const spendText = (usage) => {
 // LAST_SEEN_DAYS is how far back last seen looks (lastSeenDays in the API).
 export const LAST_SEEN_DAYS = 90;
 
-/** Last seen: the time of the agent's latest LLM, tool or MCP call in the window. */
+/**
+ * Last seen: the time of the agent's latest LLM call, or MCP call through a
+ * Tyk Gateway, in the window. Calls to Studio's tools and data sources do not
+ * count (LastSeenHeading says so).
+ */
 export const lastSeenText = (agent) =>
   agent?.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : `Not in the last ${LAST_SEEN_DAYS} days`;
 

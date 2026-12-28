@@ -469,8 +469,10 @@ definitions:
         type: number
       last_seen:
         description: |-
-          LastSeen is the App's newest proxy log in the last 90 days; null when
-          there is none or the caller may not read proxy logs.
+          LastSeen is the time of the App's newest proxy log (LLM calls) or MCP
+          call through a Tyk Gateway in the last 90 days; null when there is
+          none or the caller may not read proxy logs. Calls to AI Studio's
+          tools and data sources do not count.
         type: string
       mixed_currency_spend:
         additionalProperties:
@@ -5642,9 +5644,10 @@ definitions:
         type: boolean
       last_seen_at:
         description: |-
-          LastSeenAt is the agent's latest recorded call of any kind in the
-          last 90 days, as the admin Agents list shows it: LLM, tool and MCP
-          routes, and MCP calls through a Tyk Gateway (nil: none).
+          LastSeenAt is the agent's latest recorded LLM call (through AI
+          Studio's own gateway or a Microgateway) or MCP call through a Tyk
+          Gateway in the last 90 days, as the admin Agents list shows it (nil:
+          none). Calls to AI Studio's tools and data sources do not count.
         type: string
       min_assurance:
         type: string
@@ -16313,8 +16316,11 @@ paths:
     get:
       description: 'The Agents list''s per-row figures (TAS-118) in one call: each
         App''s spend this budget period (as /analytics/budget-usage-for-app reports
-        it), its allocation, and its newest proxy log in the last 90 days. Apps the
-        caller may not see are left out; last_seen needs proxy-logs read.'
+        it), its allocation, and last_seen, the time of its newest proxy log (LLM
+        calls, through AI Studio''s own gateway or a Microgateway) or MCP call through
+        a Tyk Gateway in the last 90 days; calls to AI Studio''s tools and data sources
+        do not count. Apps the caller may not see are left out; last_seen needs proxy-logs
+        read.'
       parameters:
       - description: Comma-separated App ids, at most 500
         in: query
@@ -22259,9 +22265,11 @@ paths:
         status (active, suspended, revoked, or awaiting_approval for an agent that
         waits for an administrator, which none of the others lists) and agent_type.
         Each agent carries its spend this period against its allocation and 30-day
-        requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is
-        true for its owner and its project''s Leads. Newest first, paged by page and
-        page_size (at most 100).'
+        requests, and last_seen_at, its latest LLM call (through AI Studio''s own
+        gateway or a Microgateway) or MCP call through a Tyk Gateway in the last 90
+        days (calls to AI Studio''s tools and data sources do not count); can_manage
+        is true for its owner and its project''s Leads. Newest first, paged by page
+        and page_size (at most 100).'
       parameters:
       - description: own or project
         in: query
@@ -22378,7 +22386,8 @@ paths:
         serve to its App, each MCP server with who governs access to it. suspend_in
         is idp when an identity provider alone governs everything it reaches, so suspending
         it in AI Studio would stop nothing, and unknown when what it reaches could
-        not be read (access is then left out). Any other App answers 404.'
+        not be read (access is then left out). last_seen_at counts the same calls
+        as in the list. Any other App answers 404.'
       parameters:
       - description: Agent App ID
         in: path

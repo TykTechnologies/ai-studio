@@ -14,7 +14,8 @@ import (
 
 // GetAppsLastSeen is each asked-for App's newest call at or after since, a
 // proxy log or an MCP call through a Tyk Gateway; Apps with none (or only
-// older ones, or only deleted logs), and Apps not asked for, are absent.
+// older ones, or only deleted logs), and Apps not asked for, are absent. A
+// call to one of Studio's tools does not count.
 func runAppsLastSeenSuite(t *testing.T, db *gorm.DB) {
 	require.NoError(t, models.InitModels(db))
 	require.NoError(t, Migrate(db))
@@ -41,6 +42,9 @@ func runAppsLastSeenSuite(t *testing.T, db *gorm.DB) {
 	mcp(6, now.Add(-30*time.Minute)) // App 6: MCP calls only
 	mcp(6, now.Add(-5*time.Hour))
 	mcp(7, now.AddDate(0, 0, -100)) // App 7: only before since
+
+	toolApp := uint(5) // App 5: calls to Studio's tools only
+	require.NoError(t, db.Create(&models.ToolCallRecord{ToolID: 1, Name: "find", TimeStamp: now.Add(-time.Hour), AppID: &toolApp}).Error)
 
 	seen, err := GetAppsLastSeen(db, []uint{1, 2, 4, 5, 6, 7}, since)
 	require.NoError(t, err)

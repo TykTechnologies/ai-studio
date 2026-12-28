@@ -89,7 +89,8 @@ export const LAST_SEEN_DAYS = 90;
 
 /**
  * When the App was last seen in the last LAST_SEEN_DAYS days (its newest
- * proxy log or MCP call), or null: the figure the agents list shows, read
+ * LLM call, or MCP call through a Tyk Gateway; calls to Studio's tools and
+ * data sources do not count), or null: the figure the agents list shows, read
  * from the same endpoint (getAppActivity).
  */
 export const getLastSeen = async (id) => {

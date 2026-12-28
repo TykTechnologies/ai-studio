@@ -21,6 +21,7 @@ import {
   listAgentApps,
 } from "../services/agentIdentityService";
 import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
+import LastSeenHeading from "../components/agent-identities/LastSeenHeading";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
 import { GROUP_BY, groupLabel, groupStarts, listSort } from "../components/agent-identities/agentGroups";
@@ -29,7 +30,7 @@ import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/wo
 // Agents (TAS-118): agent Apps (Apps of kind agent), filtered by status,
 // type, assurance, owner and project and grouped by agent type or project.
 // Paging and grouping are server-side, so a project with hundreds of agents
-// pages like any list. Not the Managed Agents plugin feature (/admin/agents).
+// pages like any list. Projects and assurance are Enterprise only. Not the Managed Agents plugin feature (/admin/agents).
 
 export const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 
@@ -169,10 +170,11 @@ const AgentIdentities = () => {
         ]
       : []),
     { field: "agent_status", headerName: "Status", sortable: !groupBy, renderCell: (a) => <AgentStatusChip attributes={a.attributes} /> },
-    { field: "min_assurance", headerName: "Min assurance", sortable: !groupBy, renderCell: (a) => a.attributes.min_assurance || "None" },
-    // The Community Edition has no budgets and tracks no spend against them.
+    // The Community Edition has no minimum assurance, and no budgets: it
+    // tracks no spend against them.
     ...(isEnterprise
       ? [
+          { field: "min_assurance", headerName: "Min assurance", sortable: !groupBy, renderCell: (a) => a.attributes.min_assurance || "None" },
           {
             field: "monthly_budget",
             headerName: "Allocation",
@@ -202,7 +204,7 @@ const AgentIdentities = () => {
       ? [
           {
             field: "last_seen",
-            headerName: "Last seen",
+            headerName: <LastSeenHeading />,
             sortable: false,
             renderCell: (a) => (
               <span data-testid={`agent-last-seen-${a.id}`}>
@@ -232,7 +234,7 @@ const AgentIdentities = () => {
       </TitleBox>
       <Box sx={{ p: 3 }}>
         <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
-          Agents are Apps of kind agent: each has an owner, an agent type, a minimum identity assurance and the identities
+          Agents are Apps of kind agent: each has an owner, an agent type{isEnterprise && ", a minimum identity assurance"} and the identities
           (keys, tokens, workload IDs) that resolve to it. Suspend an agent to stop its calls at once.
         </Typography>
       </Box>
@@ -251,12 +253,14 @@ const AgentIdentities = () => {
             value={filters.agent_type}
             onChange={(e) => setFilter("agent_type")(e.target.value)}
           />
-          <FilterSelect
-            label="Min assurance"
-            value={filters.min_assurance}
-            onChange={setFilter("min_assurance")}
-            options={ASSURANCE_LEVELS.map((s) => [s, s])}
-          />
+          {isEnterprise && (
+            <FilterSelect
+              label="Min assurance"
+              value={filters.min_assurance}
+              onChange={setFilter("min_assurance")}
+              options={ASSURANCE_LEVELS.map((s) => [s, s])}
+            />
+          )}
           <FilterSelect
             label="Owner"
             value={filters.user_id}

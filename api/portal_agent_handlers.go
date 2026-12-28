@@ -59,9 +59,10 @@ type PortalAgent struct {
 	// else sees it read-only.
 	CanManage bool      `json:"can_manage"`
 	CreatedAt time.Time `json:"created_at"`
-	// LastSeenAt is the agent's latest recorded call of any kind in the
-	// last 90 days, as the admin Agents list shows it: LLM, tool and MCP
-	// routes, and MCP calls through a Tyk Gateway (nil: none).
+	// LastSeenAt is the agent's latest recorded LLM call (through AI
+	// Studio's own gateway or a Microgateway) or MCP call through a Tyk
+	// Gateway in the last 90 days, as the admin Agents list shows it (nil:
+	// none). Calls to AI Studio's tools and data sources do not count.
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	// Usage is spend this period against the agent's allocation (its
 	// budget) and 30-day LLM requests, from its analytics records.
@@ -315,7 +316,7 @@ func portalAgentManagedBy(c *gin.Context, user *models.User, app *models.App, me
 }
 
 // @Summary My agents
-// @Description The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked, or awaiting_approval for an agent that waits for an administrator, which none of the others lists) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
+// @Description The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked, or awaiting_approval for an agent that waits for an administrator, which none of the others lists) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM call (through AI Studio's own gateway or a Microgateway) or MCP call through a Tyk Gateway in the last 90 days (calls to AI Studio's tools and data sources do not count); can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
 // @Tags portal
 // @Produce json
 // @Param scope query string false "own or project"
@@ -366,7 +367,7 @@ func (a *API) listMyAgents(c *gin.Context) {
 }
 
 // @Summary One of my agents
-// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing, and unknown when what it reaches could not be read (access is then left out). Any other App answers 404.
+// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing, and unknown when what it reaches could not be read (access is then left out). last_seen_at counts the same calls as in the list. Any other App answers 404.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
