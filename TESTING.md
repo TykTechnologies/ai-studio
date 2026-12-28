@@ -303,7 +303,7 @@ versions and the results. No pull request or release waits for this workflow.
 |---|---|
 | `SIGNIN_CLAUDE_VERSION`, `SIGNIN_CODEX_VERSION` | Test these versions instead of the current releases |
 | `SIGNIN_REPORT` | Append the versions and results to this file (absolute path), as a Markdown table |
-| `SIGNIN_KEEP_DIR` | Keep logs, databases and the agents' home folders here. They can contain sign-in tokens |
+| `SIGNIN_KEEP_DIR` | Keep logs, databases and the agents' home folders here. They can contain sign-in tokens, so delete the folder afterwards |
 
 ### Sign-in
 
@@ -315,8 +315,8 @@ SIGNIN_RUN=TestCodex make test-signin-conformance # one agent
 This also covers token renewal, two sessions of Claude Code on one sign-in,
 sign-out and an outage of Studio. With `SIGNIN_POSTGRES_URL` (the URL of a
 Postgres server, with a user that may create databases), the two sessions also run against two
-Studio replicas. Except with
-`SIGNIN_RUN=TestCodex`, it needs `claude` on the `PATH` too.
+Studio replicas. It needs `claude` on the `PATH` too, except with
+`SIGNIN_RUN=TestCodex` or `SIGNIN_RUN=TestPolicy`.
 `tests/signinconformance/doc.go` lists all settings, including the ones that
 use a real vendor and cost money.
 
