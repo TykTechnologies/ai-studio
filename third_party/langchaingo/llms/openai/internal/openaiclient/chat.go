@@ -816,6 +816,11 @@ func (s *toolCallStream) position(d toolCallDelta) (int, bool) {
 		if d.ID != "" && last.ID != "" {
 			return i, d.ID == last.ID
 		}
+		// Legacy providers can repeat just the name on argument fragments.
+		// A fresh typed opening can use the same name for a different call.
+		if d.ID == "" && d.Type == "" && d.Function.Name == last.Function.Name && d.Function.Arguments != "" {
+			return i, true
+		}
 		return i, last.Function.Name == "" || d.Function.Name == ""
 	}
 	i, ok := s.byIndex[*d.Index]

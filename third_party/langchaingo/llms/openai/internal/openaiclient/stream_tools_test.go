@@ -123,6 +123,22 @@ func TestStreamedToolFragments(t *testing.T) {
 			want: []ToolCall{call("", "ping", "{}"), call("", "search", `{"q":1}`)},
 		},
 		{
+			name: "legacy unindexed continuation repeats only the name",
+			deltas: []string{
+				`[{"type":"function","function":{"name":"lookup","arguments":"{\"q\":"}}]`,
+				`[{"function":{"name":"lookup","arguments":"1}"}}]`,
+			},
+			want: []ToolCall{call("", "lookup", `{"q":1}`)},
+		},
+		{
+			name: "legacy unindexed repeated name with two complete calls",
+			deltas: []string{
+				`[{"type":"function","function":{"name":"lookup","arguments":"{\"q\":1}"}}]`,
+				`[{"type":"function","function":{"name":"lookup","arguments":"{\"q\":2}"}}]`,
+			},
+			want: []ToolCall{call("", "lookup", `{"q":1}`), call("", "lookup", `{"q":2}`)},
+		},
+		{
 			name: "unindexed arguments before identity",
 			deltas: []string{
 				`[{"function":{"arguments":"{\"q\":"}}]`,
