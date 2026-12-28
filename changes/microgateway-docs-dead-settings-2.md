@@ -2,7 +2,7 @@
 section: upgrade
 group: Gateway
 ---
-- **The rest of the Microgateway docs no longer describe settings and protections that do not exist.** This continues the cleanup of the security and performance pages. If you set one of the variables below on a Microgateway, removing it changes nothing.
+- **More Microgateway docs pages no longer describe settings and protections that do not exist.** This continues the cleanup of the security and performance pages. If you set one of the variables below on a Microgateway, removing it changes nothing.
   - **Never read:** `PROXY_LOGGING_ENABLED`, `LOG_REQUEST_BODY`, `LOG_RESPONSE_BODY`, `LOG_HEADERS`, `LOG_FILE_PATH`, `LOG_OUTPUT`, `REDACT_*`, `REDACTION_PATTERNS`, `SECURITY_ENABLE_HSTS`, `SECURITY_ENABLE_CSP`, `SECURITY_ENABLE_CSRF`, `TOKEN_EXPIRY`, `GATEWAY_ENABLE_BUDGETS`, `BUDGET_CHECK_ENABLED`, `MAX_EDGE_CONNECTIONS`, `EDGE_FAILOVER_ENABLED`, `DB_ANALYTICS_*`, `DB_FAILOVER_*`, `GRPC_KEEPALIVE_*`, `FEATURE_*`, `PLUGINS_ENABLED` and `AI_STUDIO_CONTROLLER_*`, among others.
   - **Read, but without effect:** `GATEWAY_ENABLE_FILTERS` (filters always run), `GATEWAY_ENABLE_ANALYTICS`, `ANALYTICS_REALTIME`, `PLUGINS_CONFIG_POLL_INTERVAL` and `CACHE_*`. The reference tables now say so.
   - **Wrong names:** these are the ones that work: `ENABLE_METRICS` (not `METRICS_ENABLED`), `ENABLE_TRACING` (not `TRACING_ENABLED`), `ENABLE_PROFILING` (not `PROFILE_ENABLED`), `CORS_ALLOWED_ORIGINS` (not `SECURITY_CORS_ORIGINS`), `ANALYTICS_RETENTION_DAYS` (not `DB_ANALYTICS_RETENTION_DAYS`), and `CONTROL_ENDPOINTS` for a list of control planes (`CONTROL_ENDPOINT` takes one).
