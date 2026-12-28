@@ -1234,9 +1234,9 @@ as it masks `upstream.authentication`, the value of every header added by
 a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
 secrets, introspection and token exchange client secrets, a token endpoint
-URL that contains a credential, and a token exchange provider's `customParams`
-with a name like that of a credential, such as `requested_token_use`). Header
-values are
+URL that contains a credential, and `requested_token_use` in a token exchange
+provider's `customParams`). Put credentials only in the fields made for them,
+such as **Client secret**, and never in `customParams`. Header values are
 masked whatever the header is called, so a harmless one such as `X-Region`
 shows `***` too. The one exception is `Connection: Authorization`, which AI
 Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID

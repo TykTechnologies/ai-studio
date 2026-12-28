@@ -2,7 +2,7 @@
 
 One identity context per authenticated gateway request: the subject it is for, the actor making it, the OAuth client, the registered agent, and how strongly each was established. Analytics, spans, plugins and access policy all read it.
 
-- **Contract:** [Agent Identity Contract v1](https://tyktech.atlassian.net/wiki/spaces/EN/pages/4969267212) (Confluence, shared with Tyk Gateway). Field names, error codes, headers and span attributes in code match it. A new name needs a change-log entry there first. "R*n*" and "section *n*" below refer to it.
+- **Contract:** Agent Identity Contract v1 (internal, shared with Tyk Gateway). Field names, error codes, headers and span attributes in code match it. A new name needs a change-log entry there first. "R*n*" and "section *n*" below refer to it.
 - **Jira:** TAS-84. **User docs:** `docs/site/docs/agent-identity.md`.
 - **Not this feature:** the agent-plugin feature (`AgentConfig`, `/api/v1/agents`, SDK `AgentPlugin`), labelled **Managed Agents** in the UI.
 

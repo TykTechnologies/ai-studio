@@ -157,7 +157,7 @@ Covered are successful calls with a session ID to Anthropic Messages (also on Ve
 
 Not covered:
 
-- Bedrock's own API called directly (midsommar-clean-d5wx.277), Google's Interactions API, and legacy text completions through a bridge
+- Bedrock's own API called directly, Google's Interactions API, and legacy text completions through a bridge
 - requests that refer to context the vendor stores; the comment on `FPVersion` lists them
 - background responses (`"background": true`): no row and not in `aistudio_ledger_calls_total`; cost and spend are still right
 - calls without usage from the vendor, where the gateway estimated the tokens
