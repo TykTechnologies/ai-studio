@@ -58,7 +58,7 @@ func (u Usage) CacheReadShare() float64 {
 
 // Cost is what u costs at p, in units of p.Currency. It is what the gateway
 // records for the same usage, including its rule that an unset cache price
-// on OpenAI and Google bills at the input price.
+// bills at the input price.
 func Cost(p models.ModelPrice, u Usage) float64 {
 	return models.ChatRecordCostTTL(p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT,
 		u.Input, u.Output, u.CacheWrite, u.CacheWrite1h, u.CacheRead) / 10000

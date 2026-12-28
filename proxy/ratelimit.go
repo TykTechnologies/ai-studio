@@ -153,7 +153,7 @@ func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
 // The output includes reasoning and thinking tokens.
 func rateLimitTokens(rec *models.LLMChatRecord) int {
 	input := rec.PromptTokens
-	if slices.Contains(models.CacheFallbackVendors, rec.Vendor) {
+	if slices.Contains(models.PromptIncludesCacheVendors, rec.Vendor) {
 		input += rec.CacheReadPromptTokens + rec.CacheWritePromptTokens
 	}
 	return input + rec.ResponseTokens

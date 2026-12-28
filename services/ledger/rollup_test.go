@@ -576,11 +576,11 @@ func TestRoll_Cost(t *testing.T) {
 	assert.Zero(t, cost(testPrice).CostNanos)
 
 	negative := models.ModelPrice{CPIT: 1, CacheReadPT: -1, CacheWritePT: -1, CacheWrite1hPT: -1, CPT: -1}
-	assert.Equal(t, rates{input: 1}, ratesOf("anthropic", negative, &models.LedgerCall{CacheWriteTokens: 1, CacheWrite1hTokens: 1}))
+	assert.Equal(t, rates{input: 1}, ratesOf(negative, &models.LedgerCall{CacheWriteTokens: 1, CacheWrite1hTokens: 1}))
 
 	// More tokens written for an hour than written count as all.
 	cheap := models.ModelPrice{CPIT: 1, CacheWritePT: 2, CacheWrite1hPT: 1}
-	assert.Equal(t, 1.0, ratesOf("anthropic", cheap, &models.LedgerCall{CacheWriteTokens: 10, CacheWrite1hTokens: 100}).write)
+	assert.Equal(t, 1.0, ratesOf(cheap, &models.LedgerCall{CacheWriteTokens: 10, CacheWrite1hTokens: 100}).write)
 }
 
 func TestRoll_Currencies(t *testing.T) {

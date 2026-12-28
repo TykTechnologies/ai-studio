@@ -43,25 +43,19 @@ type ModelPrice struct {
 
 type ModelPrices []ModelPrice
 
-// CachePricesFor returns the per-token prices to bill a vendor's cache write
-// and cache read tokens at.
+// CachePricesFor returns the per-token prices to bill cache write and cache
+// read tokens at.
 //
-// OpenAI's prompt_tokens and Gemini's promptTokenCount (Google AI and Vertex)
-// already include the cache tokens, so the gateway carves them out of the
-// prompt count and bills them separately. Before that split (OpenAI until 2.2.1) they were billed as
-// ordinary input tokens. Cache prices default to 0, and most price rows never
-// set them, so for these vendors a cache price of 0 means "not set" and the
-// tokens fall back to the input price: an unset cache price must never make
-// cached tokens free. Other vendors report cache tokens apart from the prompt
-// count, so their cache prices are used as set.
+// Cache prices default to 0, and most price rows never set them, so a cache
+// price of 0 means "not set" and the tokens fall back to the input price: an
+// unset cache price must never make cached tokens free. That holds for every
+// vendor, whether it counts them in the prompt or apart
+// (PromptIncludesCacheVendors).
 //
 // The analytics cost breakdown (analytics.costBreakdownColumns) applies the
 // same rule in SQL, so change both together; the analytics test
 // TestCostBreakdown_MatchesChatRecordCost fails when they drift.
-func CachePricesFor(vendor string, cpit, cacheWritePT, cacheReadPT float64) (write, read float64) {
-	if !slices.Contains(CacheFallbackVendors, vendor) {
-		return cacheWritePT, cacheReadPT
-	}
+func CachePricesFor(cpit, cacheWritePT, cacheReadPT float64) (write, read float64) {
 	if cacheWritePT == 0 {
 		cacheWritePT = cpit
 	}
@@ -83,16 +77,18 @@ func CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT float64) float64 {
 	return cacheWrite1hPT
 }
 
-// CacheFallbackVendors are the vendors whose unset (zero) cache prices bill at
-// the input price; see CachePricesFor.
-var CacheFallbackVendors = []string{string(OPENAI), string(GOOGLEAI), string(VERTEX)}
+// PromptIncludesCacheVendors are the vendors whose prompt count includes the
+// cache tokens: OpenAI's prompt_tokens and Gemini's promptTokenCount (Google AI
+// and Vertex). Bedrock is not one of them: the few models there that do it are
+// handled where their usage is read (bedrock.OwnUsage).
+var PromptIncludesCacheVendors = []string{string(OPENAI), string(GOOGLEAI), string(VERTEX)}
 
 // PromptTokensExcludingCache returns the prompt token count to record for a
 // vendor's response: OpenAI's and Gemini's prompt counts include the cache
-// tokens (see CachePricesFor), so they are subtracted to avoid counting them
+// tokens (PromptIncludesCacheVendors), so they are subtracted to avoid counting them
 // twice in TotalTokens and in ChatRecordCost. Other vendors report them apart.
 func PromptTokensExcludingCache(vendor string, promptTokens, cacheWriteTokens, cacheReadTokens int) int {
-	if !slices.Contains(CacheFallbackVendors, vendor) {
+	if !slices.Contains(PromptIncludesCacheVendors, vendor) {
 		return promptTokens
 	}
 	return promptTokens - cacheWriteTokens - cacheReadTokens
@@ -110,9 +106,9 @@ func ChatRecordCost(vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64,
 // ChatRecordCostTTL is ChatRecordCost with the cache writes split by TTL:
 // cacheWrite1hTokens of the cacheWriteTokens were written with the 1 hour
 // TTL and bill at CacheWrite1hPriceFor, the rest (the 5 minute writes) at
-// the cache write price.
-func ChatRecordCostTTL(vendor string, cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT float64, promptTokens, responseTokens, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens int) float64 {
-	cacheWritePT, cacheReadPT = CachePricesFor(vendor, cpit, cacheWritePT, cacheReadPT)
+// the cache write price. The vendor makes no difference to the cost.
+func ChatRecordCostTTL(_ string, cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT float64, promptTokens, responseTokens, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens int) float64 {
+	cacheWritePT, cacheReadPT = CachePricesFor(cpit, cacheWritePT, cacheReadPT)
 	cacheWrite1hPT = CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT)
 	return ((cpt * float64(responseTokens)) +
 		(cpit * float64(promptTokens)) +

@@ -12,7 +12,7 @@ import (
 
 // The recalculation runs Postgres-only SQL (::DECIMAL), so it is tested here.
 // It must bill cache tokens the way the gateway does when it records them:
-// for OpenAI an unset (zero) cache price falls back to the input price.
+// an unset (zero) cache price falls back to the input price.
 func TestUpdateModelPriceAndRecalculate_UnsetCachePriceBillsAtInputPrice(t *testing.T) {
 	s := setupPostgresServiceTest(t)
 
