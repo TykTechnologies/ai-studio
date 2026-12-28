@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -23,7 +24,7 @@ func TestLiveTokenBindingsFollowTheAgentStatus(t *testing.T) {
 	require.NoError(t, db.Create(owner).Error)
 	agent, err := svc.CreateApp("bot", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(svc, agent.ID))
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenClient, IssuerID: 1,
 		ClientID: "bot-client", ApprovalStatus: models.TokenBindingApproved}).Error)
 	// Its other approved bindings are no token clients: the table never has them.

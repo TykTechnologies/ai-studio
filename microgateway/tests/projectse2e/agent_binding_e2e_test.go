@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -24,7 +25,7 @@ func TestE2E_AgentBindingOnTheEdge(t *testing.T) {
 	require.NoError(t, s.db.Create(owner).Error)
 	agent, err := s.svc.CreateApp("Support bot", "", owner.ID, nil, nil, nil, nil, nil, nil, coresvc.WithAgent(coresvc.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s.svc, agent.ID))
 	bind := func() *models.AppTokenBinding {
 		t.Helper()
 		b := &models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingOAuthClient, ClientID: "agent-client", ApprovalStatus: models.TokenBindingApproved}

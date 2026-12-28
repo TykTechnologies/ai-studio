@@ -14,6 +14,7 @@ import (
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -391,7 +392,7 @@ func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
 	require.NoError(t, db.Create(owner).Error)
 	agent, err := api.service.CreateApp("agent", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(api.service, agent.ID))
 	switchOff := func() int {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -434,7 +435,7 @@ func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
 	assert.Zero(t, tokens(), "the repeat ends them")
 
 	// A suspended agent's: the reason stays.
-	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(api.service, agent.ID))
 	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	token("two")

@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -41,7 +42,7 @@ func TestHub_AgentTypeRuleLimitsVerifiedAgentsOnly(t *testing.T) {
 					app, err := s.svc.CreateApp("Agent "+agentType, "", owner.ID, nil, []uint{llm.ID}, nil, nil, nil, nil,
 						coresvc.WithAgent(coresvc.AgentSpec{AgentType: &agentType}))
 					require.NoError(t, err)
-					require.NoError(t, s.svc.ActivateAppCredential(app.ID))
+					require.NoError(t, agentkey.Approve(s.svc, app.ID))
 					app, err = s.svc.GetAppByID(app.ID)
 					require.NoError(t, err)
 					return app.Credential.Secret

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -93,7 +94,7 @@ func TestE2E_SuspendedAgentOwnCredentials(t *testing.T) {
 		t.Helper()
 		app, err := s.svc.CreateApp(name, "", owner.ID, nil, []uint{llm.ID}, nil, nil, nil, nil, coresvc.WithAgent(coresvc.AgentSpec{}))
 		require.NoError(t, err)
-		require.NoError(t, s.svc.ActivateAppCredential(app.ID))
+		require.NoError(t, agentkey.Approve(s.svc, app.ID))
 		app, err = s.svc.GetAppByID(app.ID)
 		require.NoError(t, err)
 		require.NotEmpty(t, app.Credential.Secret)

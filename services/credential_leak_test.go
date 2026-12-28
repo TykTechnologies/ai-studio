@@ -95,7 +95,7 @@ func TestAppKeyIsNotInSQLLogsOrEvents(t *testing.T) {
 	require.NoError(t, err)
 	second := fresh.Secret
 	cred.Secret = second
-	require.NoError(t, svc.UpdateCredential(cred))
+	require.NoError(t, svc.rotateCredential(cred))
 	loaded, err = svc.GetAppByID(app.ID)
 	require.NoError(t, err)
 	require.Equal(t, second, loaded.Credential.Secret)

@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
@@ -345,7 +346,7 @@ func TestRegisterMyAgent_KeyRefusedUntilApproved(t *testing.T) {
 	}
 	assert.False(t, check(), "the owner's resume is not an approval")
 
-	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+	require.NoError(t, agentkey.Approve(f.a.service, reg.Data.ID))
 	assert.True(t, check(), "accepted once an administrator activates the key")
 }
 
@@ -578,7 +579,7 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		id := register("activated-client")
 		_, err := f.a.service.SetAppActive(id, true, 1)
 		require.NoError(t, err)
-		require.NoError(t, f.a.service.ActivateAppCredential(id))
+		require.NoError(t, agentkey.Approve(f.a.service, id))
 		f.assertFlagged(t, false, id)
 		assert.ErrorIs(t, f.a.service.RejectTokenBinding(id, 1), services.ErrTokenBindingNotPending)
 		_, err = f.a.service.ApproveTokenBinding(id, 1)
@@ -596,7 +597,7 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, awaiting[id])
 		assert.ErrorIs(t, f.a.service.RejectTokenBinding(id, 1), services.ErrTokenBindingNotPending)
-		require.NoError(t, f.a.service.ActivateAppCredential(id))
+		require.NoError(t, agentkey.Approve(f.a.service, id))
 		live(id)
 
 		id = register("rejected-client")
@@ -611,7 +612,7 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		code, reg, raw := f.register(t, f.alice, idpAgent("Live", iss.ID, "live-client", nil))
 		require.Equal(t, http.StatusCreated, code, raw)
 		require.NoError(t, db.Model(&models.App{}).Where("id = ?", reg.Data.ID).UpdateColumn("is_active", true).Error)
-		require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+		require.NoError(t, agentkey.Approve(f.a.service, reg.Data.ID))
 		assert.ErrorIs(t, f.a.service.RejectTokenBinding(reg.Data.ID, 1), services.ErrAgentInUse)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -1137,7 +1138,7 @@ func TestMyAgents_AwaitingApproval(t *testing.T) {
 	assert.False(t, body.Data.AwaitingApproval)
 
 	// The administrator switches the key on: no longer awaiting.
-	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+	require.NoError(t, agentkey.Approve(f.a.service, reg.Data.ID))
 	assert.False(t, awaiting()[reg.Data.ID])
 
 	// A revoked agent awaits nothing.
@@ -1162,7 +1163,7 @@ func TestRegisterMyAgent_KeyNotOnToolApps(t *testing.T) {
 		require.NoError(t, db.Exec("INSERT INTO app_tools (app_id, tool_id) VALUES (?, ?)", id, tool.ID).Error)
 	}
 	// An administrator approves the agent: its key works now.
-	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+	require.NoError(t, agentkey.Approve(f.a.service, reg.Data.ID))
 
 	w := apitest.PerformAuthRequest(f.a.router, "GET", fmt.Sprintf("/common/tools/%d/user-apps", tool.ID), nil, f.alice.APIKey)
 	if w.Code == http.StatusPaymentRequired {
@@ -1209,7 +1210,7 @@ func TestMyAgents_AdminHold(t *testing.T) {
 			tool := &models.Tool{Name: "Held tool", Slug: "held-tool"}
 			require.NoError(t, db.Create(tool).Error)
 			require.NoError(t, db.Model(&models.App{ID: reg.Data.ID}).Association("Tools").Append(tool))
-			require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+			require.NoError(t, agentkey.Approve(f.a.service, reg.Data.ID))
 			cv := proxy.NewCredentialValidator(f.a.service, nil)
 
 			for i, s := range steps {
@@ -1344,7 +1345,7 @@ func TestRejectAgent_NeverDeletesOneThatServed(t *testing.T) {
 				}
 				_, err := s.SetAppActive(id, true, admin)
 				require.NoError(t, err)
-				require.NoError(t, s.ActivateAppCredential(id))
+				require.NoError(t, agentkey.Approve(s, id))
 				before, err := s.GetAppByID(id)
 				require.NoError(t, err)
 				require.True(t, before.IsActive && before.Credential.Active)
