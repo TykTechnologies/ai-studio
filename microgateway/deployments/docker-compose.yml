@@ -1,6 +1,4 @@
 # deployments/docker-compose.yml
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -12,7 +10,6 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
     networks:
       - gateway-net
     healthcheck:
@@ -24,8 +21,9 @@ services:
 
   microgateway:
     build:
-      context: ..
-      dockerfile: deployments/Dockerfile
+      # The build needs the whole repository, not only microgateway/
+      context: ../..
+      dockerfile: microgateway/deployments/Dockerfile
       args:
         VERSION: ${VERSION:-dev}
         BUILD_HASH: ${BUILD_HASH:-unknown}
@@ -37,7 +35,9 @@ services:
       
       # Security Configuration
       JWT_SECRET: development-secret-key-change-in-production
-      ENCRYPTION_KEY: development-encryption-key-32chars!
+      # Example only. Use your own key of exactly 32 characters. On an edge, it
+      # must be the same value as AI Studio's MICROGATEWAY_ENCRYPTION_KEY.
+      ENCRYPTION_KEY: example-key-change-me-32-chars!!
       
       # Server Configuration
       PORT: 8080
@@ -64,6 +64,9 @@ services:
       # Gateway
       GATEWAY_ENABLE_ANALYTICS: "true"
       GATEWAY_TIMEOUT: "5m"
+
+      # Metrics: example token, also in prometheus.yml
+      METRICS_AUTH_TOKEN: example-metrics-token
       
     ports:
       - "8080:8080"
@@ -77,7 +80,7 @@ services:
       - gateway-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -146,6 +149,3 @@ volumes:
 networks:
   gateway-net:
     driver: bridge
-    ipam:
-      config:
-        - subnet: 172.20.0.0/16
