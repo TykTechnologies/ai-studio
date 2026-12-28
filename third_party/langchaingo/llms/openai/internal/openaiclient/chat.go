@@ -3,6 +3,7 @@ package openaiclient
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -450,7 +451,7 @@ type StreamedChatResponsePayload struct {
 			Content      string        `json:"content,omitempty"`
 			FunctionCall *FunctionCall `json:"function_call,omitempty"`
 			// ToolCalls is a list of tools that were called in the message.
-			ToolCalls []*ToolCall `json:"tool_calls,omitempty"`
+			ToolCalls []toolCallDelta `json:"tool_calls,omitempty"`
 			// This field is only used with the deepseek-reasoner model and represents the reasoning contents of the assistant message before the final answer.
 			ReasoningContent string `json:"reasoning_content,omitempty"`
 		} `json:"delta,omitempty"`
@@ -633,6 +634,11 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
+			// Tyk: the streaming client returns choice zero. A different choice
+			// can reuse its tool indices and finish before it does.
+			for len(streamPayload.Choices) > 0 && streamPayload.Choices[0].Index != 0 {
+				streamPayload.Choices = streamPayload.Choices[1:]
+			}
 			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
 				finished = true
 			}
@@ -662,6 +668,7 @@ func combineStreamingChatResponse(
 		},
 	}
 
+	tools := toolCallStream{byIndex: make(map[int]int)}
 	for streamResponse := range responseChan {
 		if streamResponse.Error != nil {
 			return nil, streamResponse.Error
@@ -704,8 +711,12 @@ func combineStreamingChatResponse(
 
 		outputToTextStream := true
 		if len(choice.Delta.ToolCalls) > 0 {
-			chunk, response.Choices[0].Message.ToolCalls = updateToolCalls(response.Choices[0].Message.ToolCalls,
-				choice.Delta.ToolCalls)
+			if err := tools.add(choice.Delta.ToolCalls); err != nil {
+				return nil, err
+			}
+			if payload.StreamingReasoningFunc != nil {
+				chunk, _ = json.Marshal(choice.Delta.ToolCalls)
+			}
 			outputToTextStream = false
 		}
 
@@ -722,6 +733,12 @@ func combineStreamingChatResponse(
 			}
 		}
 	}
+	for _, call := range tools.calls {
+		if call.Function.Name == "" {
+			return nil, errors.New("stream ended with a tool call missing its function name")
+		}
+	}
+	response.Choices[0].Message.ToolCalls = tools.calls
 	return &response, nil
 }
 
@@ -735,53 +752,55 @@ func updateFunctionCall(message ChatMessage, functionCall *FunctionCall) []byte 
 	return chunk
 }
 
-func updateToolCalls(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
-	if len(delta) == 0 {
-		return []byte{}, tools
-	}
-	for _, t := range delta {
-		// if we have arguments append to the last Tool call
-		if t.Type == `` && t.Function.Arguments != `` {
-			lindex := len(tools) - 1
-			if lindex < 0 {
-				continue
-			}
-
-			tools[lindex].Function.Arguments += t.Function.Arguments
-			continue
-		}
-
-		// Otherwise, this is a new tool call, append that to the stack
-		tools = append(tools, *t)
-	}
-
-	chunk, _ := json.Marshal(delta) // nolint:errchkjson
-
-	return chunk, tools
+// Tyk: index belongs to the streamed delta, not the completed tool call.
+// An omitted index is different from index zero on a parallel stream.
+type toolCallDelta struct {
+	Index *int `json:"index,omitempty"`
+	ToolCall
 }
 
-// StreamingChatResponseTools is a helper function to append tool calls to the stack.
-func StreamingChatResponseTools(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
-	if len(delta) == 0 {
-		return []byte{}, tools
-	}
-	for _, t := range delta {
-		// if we have arguments append to the last Tool call
-		if t.Type == `` && t.Function.Arguments != `` {
-			lindex := len(tools) - 1
-			if lindex < 0 {
-				continue
-			}
+// Keep calls in first-seen order. A provider index is a lookup key, never
+// a slice size. Some compatible providers send sparse indices.
+type toolCallStream struct {
+	calls   []ToolCall
+	byIndex map[int]int
+}
 
-			tools[lindex].Function.Arguments += t.Function.Arguments
+func (s *toolCallStream) add(deltas []toolCallDelta) error {
+	for _, d := range deltas {
+		// Fireworks can send an empty continuation between two pieces of
+		// JSON. Only skip a true no-op: a named call can start with "".
+		if d.ID == "" && d.Function.Name == "" && d.Function.Arguments == "" {
 			continue
 		}
 
-		// Otherwise, this is a new tool call, append that to the stack
-		tools = append(tools, *t)
+		var pos int
+		var found bool
+		if d.Index != nil {
+			pos, found = s.byIndex[*d.Index]
+			if !found {
+				s.byIndex[*d.Index] = len(s.calls)
+			}
+		} else if d.ID == "" && d.Function.Name == "" && len(s.calls) > 0 {
+			// Unindexed providers stream one call at a time.
+			pos, found = len(s.calls)-1, true
+		}
+		if !found {
+			s.calls = append(s.calls, d.ToolCall)
+			continue
+		}
+
+		call := &s.calls[pos]
+		if d.ID != "" && call.ID != "" && d.ID != call.ID {
+			return errors.New("streamed tool call changed id")
+		}
+		if d.Function.Name != "" && call.Function.Name != "" && d.Function.Name != call.Function.Name {
+			return errors.New("streamed tool call changed function name")
+		}
+		call.ID = cmp.Or(call.ID, d.ID)
+		call.Type = cmp.Or(call.Type, d.Type)
+		call.Function.Name = cmp.Or(call.Function.Name, d.Function.Name)
+		call.Function.Arguments += d.Function.Arguments
 	}
-
-	chunk, _ := json.Marshal(delta) // nolint:errchkjson
-
-	return chunk, tools
+	return nil
 }

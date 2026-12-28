@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,4 +111,64 @@ func TestTextDeltaOmitsToolCalls(t *testing.T) {
 	raw, err := json.Marshal(ChatCompletionDelta{Content: "hi"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"content":"hi"}`, string(raw))
+}
+
+// Fireworks streamed an empty argument fragment immediately before the
+// last brace. Replay the fragment boundaries through the /ai/ translator.
+// The client must see exactly the two calls it can send results for.
+func TestStreamedToolCalls_FireworksEmptyContinuation(t *testing.T) {
+	t.Parallel()
+	vendor := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, delta := range []string{
+			`{"index":0,"id":"call_a","type":"function","function":{"name":"inspect","arguments":""}}`,
+			`{"index":0,"function":{"arguments":"{\"request\":{\"action\": \""}}`,
+			`{"index":0,"function":{"arguments":"inspect\", \"path\":"}}`,
+			`{"index":0,"function":{"arguments":" \"gateway/mw"}}`,
+			`{"index":0,"function":{"arguments":"_limit.go\""}}`,
+			`{"index":0,"function":{"arguments":"}"}}`,
+			`{"index":0,"function":{"arguments":"}"}}`,
+			`{"index":1,"id":"call_b","type":"function","function":{"name":"inspect","arguments":""}}`,
+			`{"index":1,"function":{"arguments":"{\"request\":"}}`,
+			`{"index":1,"function":{"arguments":"{\"action\": \"inspect"}}`,
+			`{"index":1,"function":{"arguments":"\", \"query\": \"Test"}}`,
+			`{"index":1,"function":{"arguments":"Retry\"}"}}`,
+			`{"index":1,"function":{"arguments":""}}`,
+			`{"index":1,"function":{"arguments":"}"}}`,
+		} {
+			fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[%s]},"finish_reason":null}]}`+"\n\n", delta)
+		}
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	}
+	h := newFailoverHarness(t, vendor, serveStatus(503), nil)
+	resp, body := h.post("/ai/primary/v1/chat/completions", `{"stream":true,"model":"gpt-4o","messages":[{"role":"user","content":"Inspect the limiter and its test"}],"tools":[{"type":"function","function":{"name":"inspect","parameters":{"type":"object"}}}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	_, chunks := streamedText(t, body)
+	var calls []ChatCompletionToolCallDelta
+	var finishes []string
+	for _, chunk := range chunks {
+		for _, choice := range chunk.Choices {
+			calls = append(calls, choice.Delta.ToolCalls...)
+			if choice.FinishReason != nil {
+				finishes = append(finishes, *choice.FinishReason)
+			}
+		}
+	}
+	require.Len(t, calls, 2, string(body))
+	for i, want := range []struct{ id, args string }{
+		{"call_a", `{"request":{"action":"inspect","path":"gateway/mw_limit.go"}}`},
+		{"call_b", `{"request":{"action":"inspect","query":"TestRetry"}}`},
+	} {
+		assert.Equal(t, i, calls[i].Index)
+		assert.Equal(t, want.id, calls[i].ID)
+		assert.Equal(t, "function", calls[i].Type)
+		require.NotNil(t, calls[i].Function)
+		assert.Equal(t, "inspect", calls[i].Function.Name)
+		assert.JSONEq(t, want.args, calls[i].Function.Arguments)
+	}
+	assert.Equal(t, []string{"tool_calls"}, finishes)
 }

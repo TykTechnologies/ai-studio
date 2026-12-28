@@ -1,0 +1,140 @@
+package openaiclient
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Exercise the actual SSE decoder. In particular, omitted index and index 0
+// have different meanings, and the client must survive a trailing usage frame.
+func parseToolStream(t *testing.T, deltas []string) (*ChatCompletionResponse, error) {
+	t.Helper()
+	var s strings.Builder
+	for _, delta := range deltas {
+		fmt.Fprintf(&s, `data: {"choices":[{"index":0,"delta":{"tool_calls":%s},"finish_reason":null}]}`+"\n\n", delta)
+	}
+	s.WriteString(`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"choices":[],"usage":{"total_tokens":42}}
+
+data: [DONE]
+
+`)
+	r := &http.Response{Body: io.NopCloser(strings.NewReader(s.String()))}
+	return parseStreamingChatResponse(t.Context(), r, &ChatRequest{})
+}
+
+func TestStreamedToolFragments(t *testing.T) {
+	t.Parallel()
+	call := func(id, name, args string) ToolCall {
+		return ToolCall{ID: id, Type: ToolTypeFunction, Function: ToolFunction{Name: name, Arguments: args}}
+	}
+	for _, tc := range []struct {
+		name   string
+		deltas []string
+		want   []ToolCall
+	}{
+		{
+			name: "Fireworks empty fragment before a closing brace",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"inspect","arguments":""}}]`,
+				`[{"index":0,"function":{"arguments":"{\"request\":{\"action\": \""}}]`,
+				`[{"index":0,"function":{"arguments":"inspect\", \"query\":"}}]`,
+				`[{"index":0,"function":{"arguments":" \"get"}}]`,
+				`[{"index":0,"function":{"arguments":"Limit\"}"}}]`,
+				`[{"index":0,"function":{"arguments":""}}]`,
+				`[{"index":0,"function":{"arguments":"}"}}]`,
+			},
+			want: []ToolCall{call("a", "inspect", `{"request":{"action": "inspect", "query": "getLimit"}}`)},
+		},
+		{
+			name: "parallel calls with interleaved fragments and repeated metadata",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"weather","arguments":"{\"city\":\""}},{"index":1,"id":"b","type":"function","function":{"name":"weather","arguments":"{\"city\":\""}}]`,
+				`[{"index":1,"function":{"arguments":"Zürich"}},{"index":0,"function":{"arguments":"東京"}}]`,
+				`[{"index":0,"id":"a","type":"function","function":{"name":"weather","arguments":"\"}"}}]`,
+				`[{"index":1,"function":{"arguments":"\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "weather", `{"city":"東京"}`), call("b", "weather", `{"city":"Zürich"}`)},
+		},
+		{
+			name: "late identity and sparse index",
+			deltas: []string{
+				`[{"index":1000000,"function":{"arguments":"{\"count\":"}}]`,
+				`[{"index":1000000,"id":"a","type":"function","function":{"name":"lookup","arguments":"2}"}}]`,
+			},
+			want: []ToolCall{call("a", "lookup", `{"count":2}`)},
+		},
+		{
+			name: "no arguments and empty trailing chunks",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"now","arguments":""}}]`,
+				`[{"index":0,"function":{}},{"index":0,"function":{"arguments":""}}]`,
+			},
+			want: []ToolCall{call("a", "now", "")},
+		},
+		{
+			name: "provider without indices",
+			deltas: []string{
+				`[{"id":"a","type":"function","function":{"name":"ping","arguments":"{}"}}]`,
+				`[{"id":"b","type":"function","function":{"name":"search","arguments":"{\"q\":"}}]`,
+				`[{"function":{"arguments":""}}]`,
+				`[{"function":{"arguments":"\"hello\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "ping", "{}"), call("b", "search", `{"q":"hello"}`)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := parseToolStream(t, tc.deltas)
+			require.NoError(t, err)
+			require.Len(t, resp.Choices, 1)
+			require.Equal(t, tc.want, resp.Choices[0].Message.ToolCalls)
+			require.Equal(t, FinishReasonToolCalls, resp.Choices[0].FinishReason)
+			require.EqualValues(t, 42, resp.Usage.TotalTokens)
+		})
+	}
+}
+
+func TestStreamedToolIdentityErrors(t *testing.T) {
+	t.Parallel()
+	const first = `[{"index":0,"id":"a","type":"function","function":{"name":"search","arguments":"{"}}]`
+	for _, tc := range []struct {
+		name   string
+		deltas []string
+		want   string
+	}{
+		{"orphan on a different index", []string{first, `[{"index":1,"function":{"arguments":"}"}}]`}, "missing its function name"},
+		{"conflicting ids", []string{first, `[{"index":0,"id":"b","function":{"arguments":"}"}}]`}, "changed id"},
+		{"conflicting names", []string{first, `[{"index":0,"function":{"name":"lookup","arguments":"}"}}]`}, "changed function name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := parseToolStream(t, tc.deltas)
+			require.ErrorContains(t, err, tc.want)
+			require.Nil(t, resp)
+		})
+	}
+}
+
+func TestStreamedToolIndexIsLocalToChoice(t *testing.T) {
+	t.Parallel()
+	const body = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"lookup","arguments":"{"}}]}}]}
+
+data: {"choices":[{"index":1,"delta":{"tool_calls":[{"index":0,"id":"b","type":"function","function":{"name":"other","arguments":"{}"}}]}}]}
+
+data: {"choices":[{"index":1,"delta":{},"finish_reason":"tool_calls"},{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	resp, err := parseStreamingChatResponse(t.Context(), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &ChatRequest{N: 2})
+	require.NoError(t, err)
+	calls := resp.Choices[0].Message.ToolCalls
+	require.Len(t, calls, 1)
+	require.Equal(t, "a", calls[0].ID)
+	require.Equal(t, "{}", calls[0].Function.Arguments)
+}
