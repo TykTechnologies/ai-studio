@@ -479,7 +479,7 @@ func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPric
 		}
 		return sum
 	}
-	sum := weigh(ratesOf(r.Vendor, price, c.LedgerCall))
+	sum := weigh(ratesOf(price, c.LedgerCall))
 	if sum <= 0 {
 		sum = weigh(usualRates)
 	}
@@ -562,8 +562,8 @@ type rates struct{ input, read, write, output float64 }
 // price today.
 var usualRates = rates{input: 1, read: 0.1, write: 1.25, output: 5}
 
-func ratesOf(vendor string, p models.ModelPrice, c *models.LedgerCall) rates {
-	write, read := models.CachePricesFor(vendor, p.CPIT, p.CacheWritePT, p.CacheReadPT)
+func ratesOf(p models.ModelPrice, c *models.LedgerCall) rates {
+	write, read := models.CachePricesFor(p.CPIT, p.CacheWritePT, p.CacheReadPT)
 	// Which blocks were written for an hour is not known.
 	write += hourShare(c) * (models.CacheWrite1hPriceFor(write, p.CacheWrite1hPT) - write)
 	return rates{input: max(p.CPIT, 0), read: max(read, 0), write: max(write, 0), output: max(p.CPT, 0)}

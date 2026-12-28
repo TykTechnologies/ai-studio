@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +73,7 @@ var tokenShapes = []struct {
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":60,\"candidatesTokenCount\":10,\"totalTokenCount\":110}}\r\n\r\n",
 		true, 110},
 	{"bedrock", models.BEDROCK, "/llm/rest/x/model/anthropic.claude-3/converse",
-		`{"output":{"message":{"role":"assistant","content":[{"text":"Paris."}]}},"stopReason":"end_turn","usage":{"inputTokens":12,"outputTokens":3,"totalTokens":15,"cacheReadInputTokens":4}}`,
+		`{"output":{"message":{"role":"assistant","content":[{"text":"Paris."}]}},"stopReason":"end_turn","usage":{"inputTokens":12,"outputTokens":3,"totalTokens":19,"cacheReadInputTokens":4}}`,
 		false, 15},
 	{"bedrock stream", models.BEDROCK, "/llm/stream/x/model/anthropic.claude-3/converse-stream",
 		"data: {\"type\":\"contentBlockDelta\",\"contentBlockIndex\":0,\"delta\":{\"text\":\"Hello\"}}\n\n" +
@@ -105,6 +106,10 @@ func TestRateLimitTokens_CountedPerVendorShape(t *testing.T) {
 				AnalyzeStreamingResponse(service, llm, app, http.StatusOK, []byte(tc.body), nil, r, nil, time.Now(), "")
 			} else {
 				AnalyzeResponse(service, llm, app, http.StatusOK, []byte(tc.body), nil, r)
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}
+				require.NoError(t, setTokensUsedHeader(resp, string(tc.vendor), 1<<20))
+				assert.Equal(t, fmt.Sprint(tc.want), resp.Header.Get("X-RateLimit-Tokens-Used"), "the header says what was counted")
 			}
 
 			next := lim.Evaluate(context.Background(), rules, ratelimit.Request{AppID: app.ID})

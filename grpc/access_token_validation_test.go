@@ -173,16 +173,13 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		svc := services.NewService(db)
 		for _, change := range []struct {
 			name  string
-			apply func(t *testing.T, credID uint)
+			apply func(t *testing.T, app *models.App)
 		}{
-			{"deactivated", func(t *testing.T, credID uint) { require.NoError(t, svc.DeactivateCredential(credID)) }},
-			{"regenerated", func(t *testing.T, credID uint) {
-				cred, err := svc.GetCredentialByID(credID)
+			{"deactivated", func(t *testing.T, app *models.App) { require.NoError(t, svc.DeactivateCredential(app.CredentialID)) }},
+			{"regenerated", func(t *testing.T, app *models.App) {
+				require.NoError(t, db.Model(app).UpdateColumn("managed_by_project", true).Error)
+				_, err := svc.RotateMemberAppKey(context.Background(), app.ID)
 				require.NoError(t, err)
-				fresh, err := models.NewCredential()
-				require.NoError(t, err)
-				cred.Secret = fresh.Secret
-				require.NoError(t, svc.UpdateCredential(cred))
 			}},
 		} {
 			t.Run(change.name, func(t *testing.T) {
@@ -193,7 +190,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 				require.NoError(t, db.Model(app).Update("credential_id", cred.ID).Error)
 				issued, _ := w.mint(t, app.ID)
 				require.True(t, validate(t, edgeHash(issued.AccessToken), "edge-a").Valid)
-				change.apply(t, cred.ID)
+				change.apply(t, app)
 				requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
 			})
 		}

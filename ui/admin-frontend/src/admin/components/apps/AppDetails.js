@@ -1017,12 +1017,23 @@ const AppDetails = () => {
             canReject={canOnApp(P.APPS_DELETE)}
             awaitingPortalApproval={app.attributes.awaiting_portal_approval === true}
             projectAgent={isMemberApp(app.attributes)}
-            onApproved={fetchAppDetails}
-            onRejected={() =>
-              isMemberApp(app.attributes)
-                ? fetchAppDetails()
-                : navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
-            }
+            agent={app.attributes.kind === "agent"}
+            onApproved={() => {
+              setSnackbar({
+                open: true,
+                message: `${app.attributes.kind === "agent" ? "Agent" : "App"} approved successfully`,
+                severity: "success",
+              });
+              fetchAppDetails();
+            }}
+            onRejected={() => {
+              if (!isMemberApp(app.attributes)) {
+                navigate("/admin/apps", { state: { snackbar: { message: `${app.attributes.kind === "agent" ? "Agent" : "App"} rejected and deleted`, severity: "success" } } });
+                return;
+              }
+              setSnackbar({ open: true, message: "Agent rejected", severity: "success" });
+              fetchAppDetails();
+            }}
           />
         )}
 

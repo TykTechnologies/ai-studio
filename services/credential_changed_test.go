@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -93,7 +95,7 @@ func TestCredentialChanged_RaisedForEveryKeyChange(t *testing.T) {
 	cred, err = svc.GetCredentialByID(cred.ID)
 	require.NoError(t, err)
 	cred.Secret = "a-regenerated-secret-0123456789abcdef"
-	require.NoError(t, svc.UpdateCredential(cred))
+	require.NoError(t, svc.rotateCredential(cred))
 	got = sink.take(t, 2)
 	assert.Equal(t, edgeHash(t, old), got[0].Hash, "the old key first")
 	assert.Equal(t, edgeHash(t, cred.Secret), got[1].Hash)
@@ -176,4 +178,60 @@ func TestCredentialChanged_RaisedWhenTheOwnerIsDeleted(t *testing.T) {
 	got, err = svc.GetCredentialByID(cred.ID)
 	require.NoError(t, err)
 	assert.False(t, got.Active)
+}
+
+// goneAtSync records, at each SyncAppGrants, whether the App is deleted.
+type goneAtSync struct {
+	tykmcp.Service
+	s    *Service
+	gone []bool
+}
+
+func (g *goneAtSync) SyncAppGrants(_ context.Context, appID uint) error {
+	var n int64
+	err := g.s.DB.Model(&models.App{}).Where("id = ?", appID).Count(&n).Error
+	g.gone = append(g.gone, n == 0)
+	return err
+}
+
+// Deleting an App with its key tells the edges and the Tyk MCP integration
+// once it is deleted; a deletion that fails, after the key's row went, tells
+// neither.
+func TestDeleteApp_ToldAfterTheCommitOnly(t *testing.T) {
+	s, db := setupAppTest(t)
+	bus := eventbridge.NewBus()
+	s.EventBus = bus
+	sink := &changeSink{}
+	sub := bus.Subscribe(eventbridge.CredentialChangedTopic, sink.handle)
+	t.Cleanup(func() { bus.Unsubscribe(sub) })
+	SetEdgeCredentialHasher(edgeKey)
+	t.Cleanup(func() { SetEdgeCredentialHasher("") })
+	syncs := &goneAtSync{s: s}
+	s.TykMCP = syncs
+
+	owner := createTestAppUser(t, s, "owner@example.com", "Owner")
+	app := &models.App{Name: "A", UserID: owner.ID}
+	require.NoError(t, app.Create(db))
+	require.NoError(t, app.ActivateCredential(db))
+	key, err := s.GetCredentialByID(app.CredentialID)
+	require.NoError(t, err)
+
+	refused := errors.New("refused")
+	const cb = "test:fail-app-delete"
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(cb, func(tx *gorm.DB) {
+		if tx.Statement.Table == "apps" {
+			_ = tx.AddError(refused)
+		}
+	}))
+	assert.ErrorIs(t, s.DeleteApp(app.ID), refused)
+	require.NoError(t, db.Callback().Delete().Remove(cb))
+	assert.Empty(t, sink.take(t, 0))
+	assert.Empty(t, syncs.gone)
+	stored, err := s.GetCredentialByID(app.CredentialID)
+	require.NoError(t, err, "the key is kept")
+	assert.True(t, stored.Active)
+
+	require.NoError(t, s.DeleteApp(app.ID))
+	assert.Equal(t, eventbridge.CredentialChanged{Hash: edgeHash(t, key.Secret)}, sink.take(t, 1)[0])
+	assert.Equal(t, []bool{true}, syncs.gone)
 }

@@ -43,8 +43,7 @@ mgw llm create \
   --vendor=openai \
   --model=gpt-4 \
   --api-key=$OPENAI_API_KEY \
-  --budget=1000.0 \
-  --rate-limit=100
+  --budget=1000.0
 
 # Create Anthropic LLM
 mgw llm create \
@@ -95,8 +94,6 @@ mgw app create \
   --description="Production AI application" \
   --budget=5000.0 \
   --reset-day=1 \
-  --rate-limit=1000 \
-  --allowed-ips="203.0.113.1,203.0.113.2" \
   --llm-ids="1,2,3"
 ```
 
@@ -149,12 +146,6 @@ mgw token create \
   --name="Admin Token" \
   --scopes="admin" \
   --expires=24h
-
-# Create read-only token
-mgw token create \
-  --app-id=1 \
-  --name="Read Only Token" \
-  --scopes="read"
 
 # Get token information
 mgw token info abc123def456

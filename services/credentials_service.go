@@ -48,71 +48,27 @@ func (s *Service) GetCredentialBySecret(secret string) (*models.Credential, erro
 	return credential, nil
 }
 
-// UpdateCredential updates an existing credential. A regenerated secret
-// replaces the old key at once: edges are told about the old one (as
-// deleted) as well as the new one. The old secret is read and replaced in
-// one transaction, with the row locked on PostgreSQL, so the old key the
-// event names is the one this write replaced.
+// rotateCredential saves a credential with a new secret, which replaces the
+// old key at once: edges are told about the old one (as deleted) as well as
+// the new one, and its OAuth grants end.
 //
-// credential.Active is the switch the caller wants, set by hand; the reason
-// a key is off is the stored one's. A caller that has nothing to say about
-// the switch rotates the secret instead (rotateCredential), and one that
-// only switches uses ActivateCredential or DeactivateCredential.
-//
-// A member App's key follows its membership and is rotated by its member:
-// refused (projects.ErrManagedByProject) here. The key of an agent that is
-// not active is not switched on (ErrAgentSuspended, models.ErrAgentRevoked).
-func (s *Service) UpdateCredential(credential *models.Credential) error {
-	if err := s.refuseMemberCredential(credential.ID); err != nil {
-		return err
-	}
-	return s.saveCredential(credential, func(app *models.App, stored *models.Credential) error {
-		if credential.Active {
-			if err := refuseInactiveAgentKey(app); err != nil {
-				return err
-			}
-		}
-		if credential.Active != stored.Active {
-			credential.SuspendedReason = switchedByHand(stored, credential.Active).reason
-		} else {
-			credential.SuspendedReason = stored.SuspendedReason
-		}
-		return nil
-	})
-}
-
-// rotateCredential saves a credential with a new secret and leaves its
-// switch as it is stored: the key may have been switched off since the
-// caller read it.
+// The old secret is read and replaced in one transaction, with the App's row
+// and then the credential's locked, as every change of a key takes them, so
+// the old key the event names is the one this write replaced. The switch and
+// its reason stay as they are stored: the key may have been switched off since
+// the caller read it. ActivateCredential and DeactivateCredential switch it.
 func (s *Service) rotateCredential(credential *models.Credential) error {
-	return s.saveCredential(credential, func(_ *models.App, stored *models.Credential) error {
-		credential.Active, credential.SuspendedReason = stored.Active, stored.SuspendedReason
-		return nil
-	})
-}
-
-// saveCredential saves the whole row, with the App's row and then the
-// credential's locked, as every change of a key takes them. reconcile sets
-// the switch and its reason from the stored row, so a save never undoes a
-// change made since the caller read the credential.
-func (s *Service) saveCredential(credential *models.Credential, reconcile func(app *models.App, stored *models.Credential) error) error {
 	var replaced *eventbridge.CredentialChanged
-	rotated, switched := false, false
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		app, err := lockCredentialApp(tx, credential.ID)
-		if err != nil {
+		if _, err := lockCredentialApp(tx, credential.ID); err != nil {
 			return err
 		}
 		stored := &models.Credential{}
 		if err := lockCredential(tx).First(stored, credential.ID).Error; err != nil {
 			return err
 		}
-		if err := reconcile(app, stored); err != nil {
-			return err
-		}
-		switched = stored.Active != credential.Active
+		credential.Active, credential.SuspendedReason = stored.Active, stored.SuspendedReason
 		if stored.Secret != credential.Secret {
-			rotated = true
 			if change, ok := credentialChange(stored); ok {
 				replaced = &change
 			}
@@ -122,19 +78,16 @@ func (s *Service) saveCredential(credential *models.Credential, reconcile func(a
 	if err != nil {
 		return err
 	}
-	// A new secret or name changes no MCP access. A key saved as off is synced
-	// again, as its OAuth grants are ended again below.
-	if switched || !credential.Active {
+	// A new secret changes no MCP access. The access of a key that is off is
+	// synced again, as its OAuth grants are ended again below.
+	if !credential.Active {
 		defer s.syncMCPGrantsOfCredential(credential.ID)
 	}
 	if replaced != nil {
 		s.publishCredentialChanged(*replaced)
 	}
 	s.credentialChanged(credential)
-	if rotated || !credential.Active {
-		return s.revokeCredentialOAuthGrants(credential.ID)
-	}
-	return nil
+	return s.revokeCredentialOAuthGrants(credential.ID)
 }
 
 // DeleteCredential deletes a credential. The edges' hash is of the secret:
@@ -186,14 +139,15 @@ func deleteCredentialRow(tx *gorm.DB, id uint) (*eventbridge.CredentialChanged, 
 // follows its membership; nor an agent's that is not active:
 // ErrAgentSuspended, models.ErrAgentRevoked).
 //
-// It approves an agent that awaits approval: a caller that acts for a user
-// uses ActivateCredentialFor.
+// It approves no agent: the key of one that awaits approval stays off
+// (ErrAgentKeyNeedsPublish). A caller that may approve agents uses
+// ActivateCredentialFor.
 func (s *Service) ActivateCredential(id uint) error {
-	return s.ActivateCredentialFor(id, approvesAnyAgent)
+	return s.ActivateCredentialFor(id, nil)
 }
 
-// ActivateCredentialFor is ActivateCredential for a user, who may approve the
-// agents mayApprove allows (else ErrAgentKeyNeedsPublish).
+// ActivateCredentialFor is ActivateCredential for a caller that may approve
+// the agents mayApprove allows (else ErrAgentKeyNeedsPublish).
 func (s *Service) ActivateCredentialFor(id uint, mayApprove AgentApprover) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err

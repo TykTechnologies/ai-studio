@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -55,7 +56,7 @@ func TestAgentStatusAudit(t *testing.T) {
 	require.NoError(t, svc.DB.Model(robot).Update("account_type", models.AccountTypeService).Error)
 	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, svc.ActivateAppCredential(agent.ID)) // approved: it awaits nothing
+	require.NoError(t, agentkey.Approve(svc, agent.ID)) // approved: it awaits nothing
 	trail.take()
 
 	for _, step := range []struct {
@@ -167,7 +168,7 @@ func TestAgentStatusAudit_FromThePortal(t *testing.T) {
 	boss := newTokenUser(t, svc, "admin@example.com")
 	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(svc, agent.ID))
 	trail.take()
 
 	_, err = svc.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)

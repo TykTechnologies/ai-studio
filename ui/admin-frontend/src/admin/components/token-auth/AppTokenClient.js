@@ -287,9 +287,10 @@ const useAppNames = (ids) => {
  * The approval banner of an App awaiting approval: for its client (binding),
  * or an agent registered in the portal with a SPIFFE ID or a generated key
  * (no binding). A project's agent is revoked when rejected, any other App
- * deleted. `onAgentPage` leaves out the link to the agent's page.
+ * deleted. `agent` says that the App is an agent, for the texts.
+ * `onAgentPage` leaves out the link to the agent's page.
  */
-const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, onApproved, onRejected, onAgentPage = false }) => {
+const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, canApprove, canReject, onApproved, onRejected, onAgentPage = false }) => {
   const templates = binding?.provisioned_template_ids || [];
   const names = useAppNames(templates);
   const { isAdmin } = usePermissions();
@@ -300,6 +301,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const what = agent ? "agent" : "App";
 
   const act = async (action) => {
     setBusy(true);
@@ -309,7 +311,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
       if (action === "approve") onApproved();
       else onRejected();
     } catch (err) {
-      setError(apiErrorText(err, `The App could not be ${action === "approve" ? "approved" : "rejected"}.`));
+      setError(apiErrorText(err, `The ${what} could not be ${action === "approve" ? "approved" : "rejected"}.`));
     } finally {
       setBusy(false);
     }
@@ -368,11 +370,11 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
       )}
       <ConfirmationDialog
         open={confirming}
-        title="Reject this App?"
+        title={`Reject this ${what}?`}
         message={
           projectAgent
-            ? "Rejecting revokes the App for good; its history stays with the project. Its key or client stays refused."
-            : "Rejecting deletes the App. Its key or client stays refused."
+            ? "Rejecting revokes the agent permanently; its history stays with the project. Its key or client stays refused."
+            : `Rejecting deletes the ${what}. Its key or client stays refused.`
         }
         buttonLabel={projectAgent ? "Reject and revoke" : "Reject and delete"}
         onConfirm={() => {
@@ -401,7 +403,7 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
         {loadError}
       </Alert>
     );
-  return <PendingBanner appId={appId} binding={binding?.approval_status === PENDING ? binding : null} onAgentPage {...props} />;
+  return <PendingBanner appId={appId} binding={binding?.approval_status === PENDING ? binding : null} agent onAgentPage {...props} />;
 };
 
 /**
@@ -412,6 +414,7 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
  * (apps:delete, as the App is deleted). `onApproved` reloads the App (it is
  * now active); `onRejected` leaves the page (the App is gone), or reloads a
  * project's agent (`projectAgent`: revoked, not deleted).
+ * `agent` says that the App is an agent, for the texts.
  * `awaitingPortalApproval` shows the banner for an agent registered in the
  * portal whose SPIFFE ID or generated key awaits approval.
  */
@@ -422,6 +425,7 @@ export const AppTokenClientPanel = ({
   canReject,
   awaitingPortalApproval = false,
   projectAgent = false,
+  agent = projectAgent,
   onApproved,
   onRejected,
 }) => {
@@ -449,6 +453,7 @@ export const AppTokenClientPanel = ({
           appId={appId}
           binding={pendingClient ? binding : null}
           projectAgent={projectAgent}
+          agent={agent}
           canApprove={canApprove}
           canReject={canReject}
           onApproved={() => {

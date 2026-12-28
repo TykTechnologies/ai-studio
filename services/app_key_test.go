@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -79,8 +80,10 @@ func agentStatusOps() []agentKeyOp {
 		{"owner suspends", status((*Service).SetOwnAgentStatus, models.AgentStatusSuspended)},
 		{"owner resumes", status((*Service).SetOwnAgentStatus, models.AgentStatusActive)},
 		{"revoke", status((*Service).SetAgentStatus, models.AgentStatusRevoked)},
-		{"key on", func(s *Service, app *models.App) error { return s.ActivateAppCredential(app.ID) }},
-		{"credential on", func(s *Service, app *models.App) error { return s.ActivateCredential(app.CredentialID) }},
+		{"key on", func(s *Service, app *models.App) error { return agentkey.Approve(s, app.ID) }},
+		{"credential on", func(s *Service, app *models.App) error {
+			return s.ActivateCredentialFor(app.CredentialID, approvesAnyAgent)
+		}},
 		{"key off", func(s *Service, app *models.App) error { return s.DeactivateAppCredential(app.ID) }},
 	}
 }
@@ -157,7 +160,7 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 				for n := 0; ; n++ { // 0: nothing fails
 					app, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 					require.NoError(t, err)
-					require.NoError(t, s.ActivateAppCredential(app.ID))
+					require.NoError(t, agentkey.Approve(s, app.ID))
 					for _, before := range setup {
 						require.NoError(t, before.run(s, app))
 					}
@@ -303,28 +306,10 @@ func TestCredentialSave_KeepsALaterSwitchOff(t *testing.T) {
 			assert.Equal(t, tc.reason, got.SuspendedReason)
 		})
 	}
-	// Saved as off, without a reason: the stored one stays, so resuming the
-	// agent switches its key on.
-	off := stored(agent.CredentialID)
-	off.SuspendedReason = ""
-	require.NoError(t, s.UpdateCredential(&off))
+	// The reason stayed, so resuming the agent switches its key on.
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
 	require.NoError(t, err)
 	assert.True(t, stored(agent.CredentialID).Active)
-}
-
-// Saving a key read while the agent was active does not switch it back on
-// once the agent is suspended.
-func TestAppKey_StaleCredentialSave(t *testing.T) {
-	s, agent := adminHoldAgent(t)
-	stale, err := s.GetCredentialByID(agent.CredentialID)
-	require.NoError(t, err)
-	require.True(t, stale.Active)
-	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
-	require.NoError(t, err)
-	want := readAgentKeyState(t, s, agent.ID)
-	assert.ErrorIs(t, s.UpdateCredential(stale), ErrAgentSuspended)
-	assert.Equal(t, want, readAgentKeyState(t, s, agent.ID))
 }
 
 // No change switches the key of an agent that is not active on, whatever it
@@ -405,7 +390,7 @@ func TestAgentStatus_TykIsAskedAfterTheCommit_Postgres(t *testing.T) {
 	require.NoError(t, user.Create(s.DB))
 	agent, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s, agent.ID))
 	probe := &lockProbeMCP{Service: tykmcp.NewCommunityService(), db: s.DB}
 	s.TykMCP = probe
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
@@ -449,18 +434,19 @@ func TestAppKey_TykIsAskedLast(t *testing.T) {
 		}
 	}
 	none := func(*Service, uint) error { return nil }
+	approve := func(s *Service, id uint) error { return agentkey.Approve(s, id) }
 	for _, tc := range []struct {
 		name            string
 		member          bool
 		before, change  func(*Service, uint) error
 		off, appUpdated bool
 	}{
-		{name: "key switched on", before: none, change: (*Service).ActivateAppCredential},
-		{name: "key switched off", before: (*Service).ActivateAppCredential, change: (*Service).DeactivateAppCredential, off: true},
-		{name: "agent suspended", before: (*Service).ActivateAppCredential, change: setStatus(models.AgentStatusSuspended), off: true, appUpdated: true},
-		{name: "agent revoked", before: (*Service).ActivateAppCredential, change: setStatus(models.AgentStatusRevoked), off: true, appUpdated: true},
+		{name: "key switched on", before: none, change: approve},
+		{name: "key switched off", before: approve, change: (*Service).DeactivateAppCredential, off: true},
+		{name: "agent suspended", before: approve, change: setStatus(models.AgentStatusSuspended), off: true, appUpdated: true},
+		{name: "agent revoked", before: approve, change: setStatus(models.AgentStatusRevoked), off: true, appUpdated: true},
 		{name: "agent resumed", before: func(s *Service, id uint) error {
-			return errors.Join(s.ActivateAppCredential(id), setStatus(models.AgentStatusSuspended)(s, id))
+			return errors.Join(approve(s, id), setStatus(models.AgentStatusSuspended)(s, id))
 		}, change: setStatus(models.AgentStatusActive), appUpdated: true},
 		{name: "membership suspended", member: true, before: none, change: func(s *Service, id uint) error {
 			return s.SetMemberAppActive(ctx, id, false, models.CredentialSuspendedMembership)
@@ -528,7 +514,7 @@ func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
 				s.TykMCP = nil
 				agent, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 				require.NoError(t, err)
-				require.NoError(t, s.ActivateAppCredential(agent.ID))
+				require.NoError(t, agentkey.Approve(s, agent.ID))
 				_, err = s.SetAgentStatus(agent.ID, tc.from, 0)
 				require.NoError(t, err)
 
@@ -580,7 +566,7 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 				for round := 0; round < 9; round++ {
 					app, err := s.CreateApp("pair", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
 					require.NoError(t, err)
-					require.NoError(t, s.ActivateAppCredential(app.ID))
+					require.NoError(t, agentkey.Approve(s, app.ID))
 					for _, before := range starts[names[round%3]] {
 						require.NoError(t, before.run(s, app))
 					}

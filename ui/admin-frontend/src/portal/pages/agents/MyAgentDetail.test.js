@@ -389,7 +389,7 @@ describe("MyAgentDetail", () => {
       answer({ data: agent(2, { name: "new-bot", awaiting_approval: true }), spend_tracked: true });
       renderAt();
       expect(await screen.findByTestId("my-agent-awaiting")).toHaveTextContent("awaits an administrator's approval");
-      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
+      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting approval");
     });
 
     // A user's agent is stored as active while it waits, a project's as

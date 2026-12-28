@@ -10,8 +10,7 @@ Plugin system features:
 - **Multiple Hook Types**: Various integration points throughout request lifecycle
 - **Hot Loading**: Dynamic plugin loading without service restart
 - **OCI Distribution**: Industry-standard plugin distribution via container registries
-- **Secure Execution**: Resource limits and sandboxing capabilities
-- **Command Validation**: Security validation prevents RCE and SSRF attacks
+- **Command Validation**: Plugin commands are checked for path traversal and internal addresses
 
 ## Plugin Architecture
 
@@ -26,7 +25,7 @@ Plugin system features:
 The microgateway (host) communicates with plugins (separate processes) via gRPC:
 - **Host Process**: Main microgateway service
 - **Plugin Process**: Independent binary implementing plugin interface
-- **gRPC Protocol**: Secure, versioned communication protocol
+- **gRPC Protocol**: Versioned communication protocol
 - **Process Lifecycle**: Host manages plugin process startup and shutdown
 
 ### Plugin Types
@@ -48,7 +47,7 @@ Handle data storage and analytics:
 1. **Discovery**: Host discovers plugins via configuration
 2. **Download**: Download plugin binary (if using OCI distribution)
 3. **Security Validation**: Validate plugin command for security risks
-4. **Verification**: Verify plugin signature and integrity
+4. **Verification**: Verify the signature of OCI plugins (Enterprise Edition)
 5. **Launch**: Start plugin process with handshake protocol
 6. **Registration**: Register plugin hooks with the host
 7. **Ready**: Plugin ready to process requests
@@ -150,19 +149,16 @@ plugins:
 ### Environment Configuration
 ```bash
 # Plugin system settings
-PLUGINS_ENABLED=true
 PLUGINS_CONFIG_PATH=./config/plugins.yaml
-PLUGINS_DIR=./plugins
-PLUGINS_TIMEOUT=30s
 
-# Plugin distribution (OCI)
-PLUGINS_REGISTRY_URL=registry.company.com
-PLUGINS_REGISTRY_USER=plugin-reader
-PLUGINS_REGISTRY_PASS=secret
+# Registry credentials. After OCI_PLUGINS_REGISTRY_ comes the registry host, in
+# upper case and with "_" for "."
+OCI_PLUGINS_REGISTRY_REGISTRY_COMPANY_COM_USERNAME=plugin-reader
+OCI_PLUGINS_REGISTRY_REGISTRY_COMPANY_COM_PASSWORDENV=REGISTRY_PASSWORD   # Variable that holds the password
 
-# Plugin security
-PLUGINS_VERIFY_SIGNATURES=true
-PLUGINS_TRUSTED_KEYS_PATH=./keys/trusted
+# OCI plugin security
+OCI_PLUGINS_REQUIRE_SIGNATURE=true   # Checked in Enterprise Edition only
+OCI_PLUGINS_PUBKEY_FILE_CI=/etc/microgateway/trusted/ci-cosign.pub
 ```
 
 ## Plugin Development
@@ -244,8 +240,9 @@ Plugins can:
 
 ### Error Handling
 - Plugin failures don't crash the main service
-- Failed plugins are logged and disabled
-- Request processing continues if plugin fails (configurable)
+- Plugin failures are logged
+- If a call to a `pre_auth` or `post_auth` plugin fails, the request is refused. There is no setting to let it through
+- If a `pre_auth` or `post_auth` plugin fails its health check, the gateway restarts it. Requests to its LLMs wait for it to load or are refused with status 503 until it does
 - Plugin health monitoring with automatic restart
 
 ## Plugin Security
@@ -253,23 +250,11 @@ Plugins can:
 ### Process Isolation
 - Plugins run in separate processes
 - No shared memory between host and plugins
-- Resource limits enforced by OS
 - Plugin crashes don't affect main service
 
 ### Communication Security
-- gRPC with optional TLS encryption
-- Authentication tokens for plugin communication
-- Request data validation and sanitization
+- The gateway talks to plugins over gRPC without TLS and without a token. Run a plugin that it reaches through `grpc://` only on a network you trust
 - Timeout controls for plugin execution
-
-### Resource Limits
-```bash
-# Plugin resource configuration
-PLUGINS_MAX_MEMORY=256MB      # Memory limit per plugin
-PLUGINS_MAX_CPU=50            # CPU percentage limit
-PLUGINS_TIMEOUT=30s           # Execution timeout
-PLUGINS_MAX_PROCESSES=10      # Maximum concurrent plugins
-```
 
 ## Plugin Management
 
@@ -373,10 +358,10 @@ import "github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/sdk"
   - Internal network access generates warnings or can be blocked
   - Commands outside allowlists generate security warnings
 - **Environment Configuration**: Configure security via environment variables
-  - `PLUGIN_COMMAND_ALLOWLIST`: Restrict commands to approved patterns
-  - `PLUGIN_BLOCK_INTERNAL_URLS=true`: Block internal network access
+  - `PLUGIN_COMMAND_ALLOWLIST`: Log a warning for commands that match none of the patterns; they are not blocked
+  - `PLUGIN_BLOCK_INTERNAL_URLS=true`: Block commands that name an internal address
+  - Both apply only to plugins created through this Microgateway's management API, and have no effect on an edge
 - **Process Isolation**: Plugins run as separate processes for security
-- **Resource Limits**: Configure memory and CPU limits for plugins
 - **Input Validation**: Validate all input data in plugins
 - **Signature Verification**: Use signed plugins with integrity checks
 - **Regular Audits**: Perform security audits of plugin code

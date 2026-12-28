@@ -20,7 +20,6 @@ Complete reference for all microgateway environment variables organized by funct
 | `TLS_ENABLED` | false | Enable HTTPS |
 | `TLS_CERT_PATH` | - | Path to TLS certificate file |
 | `TLS_KEY_PATH` | - | Path to TLS private key file |
-| `TLS_MIN_VERSION` | 1.2 | Minimum TLS version |
 
 ## Database Configuration
 
@@ -44,27 +43,27 @@ Complete reference for all microgateway environment variables organized by funct
 ### Authentication and Encryption
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `JWT_SECRET` | change-me-in-production | JWT token signing secret |
+| `JWT_SECRET` | change-me-in-production | No effect: tokens are random values, not JWTs. When it is not set, the gateway prints a warning at startup |
 | `ENCRYPTION_KEY` | change-me-in-production | AES encryption key, exactly 32 characters; must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. Generate with `openssl rand -base64 24` |
-| `BCRYPT_COST` | 10 | bcrypt hashing cost |
-| `TOKEN_LENGTH` | 32 | Generated token length |
-| `SESSION_TIMEOUT` | 24h | Authentication session timeout |
+| `BCRYPT_COST` | 10 | No effect on hashes. A value outside 4-31 stops the gateway from starting |
+| `TOKEN_LENGTH` | 32 | Accepted, but has no effect. Tokens are 32 random bytes |
+| `SESSION_TIMEOUT` | 24h | Accepted, but has no effect |
 
 ### Access Control
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ENABLE_IP_WHITELIST` | false | Enable IP address whitelisting |
+| `ENABLE_IP_WHITELIST` | false | Accepted, but has no effect: no request is checked against the allowed IPs of an App |
 
 ## Cache Configuration
 
 ### In-Memory Caching
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CACHE_ENABLED` | true | Enable in-memory caching |
-| `CACHE_MAX_SIZE` | 1000 | Maximum cache entries |
-| `CACHE_TTL` | 1h | Cache time-to-live |
-| `CACHE_CLEANUP_INTERVAL` | 10m | Cache cleanup interval |
-| `CACHE_PERSIST_TO_DB` | false | Persist cache to database |
+| `CACHE_ENABLED` | true | Accepted, but has no effect |
+| `CACHE_MAX_SIZE` | 1000 | Accepted, but has no effect. A value of 0 or less stops the gateway from starting |
+| `CACHE_TTL` | 1h | Accepted, but has no effect |
+| `CACHE_CLEANUP_INTERVAL` | 10m | Accepted, but has no effect |
+| `CACHE_PERSIST_TO_DB` | false | Accepted, but has no effect |
 
 ## Gateway Configuration
 
@@ -92,9 +91,8 @@ Complete reference for all microgateway environment variables organized by funct
 ### Features
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GATEWAY_ENABLE_FILTERS` | true | Enable request/response filtering |
-| `GATEWAY_ENABLE_ANALYTICS` | true | Enable analytics collection |
-| `GATEWAY_ENABLE_BUDGETS` | true | Enable budget enforcement |
+| `GATEWAY_ENABLE_FILTERS` | true | Accepted, but has no effect: filters always run |
+| `GATEWAY_ENABLE_ANALYTICS` | true | Accepted, but has no effect. Use `ANALYTICS_ENABLED` |
 
 ## Analytics Configuration
 
@@ -105,33 +103,13 @@ Complete reference for all microgateway environment variables organized by funct
 | `ANALYTICS_BUFFER_SIZE` | 1000 | Analytics buffer size before flush |
 | `ANALYTICS_FLUSH_INTERVAL` | 10s | Automatic buffer flush interval |
 | `ANALYTICS_RETENTION_DAYS` | 7 with the analytics pulse, else 90 | Days to retain analytics data on the gateway; expired rows are deleted in chunks every 10 minutes, and every 250 ms while a backlog remains |
-| `ANALYTICS_REALTIME` | false | Enable real-time analytics processing |
+| `ANALYTICS_REALTIME` | false | Accepted, but has no effect |
+| `ANALYTICS_STORE_REQUESTS` | false | Store request bodies on analytics events |
+| `ANALYTICS_STORE_RESPONSES` | false | Store response bodies on analytics events |
+| `ANALYTICS_MAX_BODY_SIZE` | 4096 | Maximum stored body size in bytes; `0` stores none |
 | `ANALYTICS_WRITER_QUEUE_SIZE` | 50000 | Analytics rows waiting to be written; rows beyond it are dropped and counted |
 | `ANALYTICS_WRITER_BATCH_SIZE` | 500 | Rows written per transaction |
 | `ANALYTICS_WRITER_FLUSH_INTERVAL` | 100ms | Longest a row, or recorded budget usage, waits before it is written |
-
-### Performance
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ANALYTICS_WORKERS` | 5 | Number of analytics processing workers |
-| `ANALYTICS_BATCH_SIZE` | 100 | Events processed per batch |
-| `ANALYTICS_MAX_MEMORY` | 512MB | Maximum memory for analytics buffers |
-
-## Budget Configuration
-
-### Budget Enforcement
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BUDGET_CHECK_ENABLED` | true | Enable budget enforcement |
-| `BUDGET_ESTIMATION_BUFFER` | 0.1 | Safety margin for cost estimation (10%) |
-| `BUDGET_RESET_TIMEZONE` | UTC | Timezone for budget reset calculations |
-
-### Cost Calculation
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `COST_CALCULATION_ENABLED` | true | Enable cost calculation |
-| `COST_PRECISION` | 4 | Decimal places for cost calculations |
-| `COST_ESTIMATION_ENABLED` | true | Enable pre-request cost estimation |
 
 ## Logging Configuration
 
@@ -140,23 +118,8 @@ Complete reference for all microgateway environment variables organized by funct
 |----------|---------|-------------|
 | `LOG_LEVEL` | info | Logging level: debug, info, warn, error |
 | `LOG_FORMAT` | text | Log format: `json` (one JSON object per line) or `text` (console). The Docker image and the Compose files set `json` |
-| `LOG_FILE_PATH` | - | Log file path (empty = stdout only) |
 
-### Proxy Logging
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PROXY_LOGGING_ENABLED` | true | Enable proxy request/response logging |
-| `LOG_REQUEST_BODY` | false | Log full request payloads |
-| `LOG_RESPONSE_BODY` | false | Log full response payloads |
-| `LOG_HEADERS` | true | Log HTTP headers |
-
-### Log Redaction
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `REDACT_SENSITIVE_HEADERS` | true | Redact Authorization headers |
-| `REDACT_API_KEYS` | true | Redact API keys in logs |
-| `REDACT_USER_CONTENT` | false | Redact user content for privacy |
-| `REDACTION_PATTERNS` | password,secret,key,token | Comma-separated redaction patterns |
+The gateway writes its log to stdout only.
 
 ## Monitoring Configuration
 
@@ -169,13 +132,6 @@ Complete reference for all microgateway environment variables organized by funct
 | `TRACING_ENDPOINT` | - | OpenTelemetry tracing endpoint |
 | `ENABLE_PROFILING` | false | Serve Go pprof endpoints (`/debug/pprof/`, with mutex and block sampling) on `PROFILING_ADDR` |
 | `PROFILING_ADDR` | 127.0.0.1:6060 | Listener for the pprof endpoints; bind wider only on a trusted network |
-
-### Health Checks
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HEALTH_CHECK_ENABLED` | true | Enable health check endpoints |
-| `HEALTH_CHECK_PATH` | /health | Health check endpoint path |
-| `READINESS_CHECK_PATH` | /ready | Readiness check endpoint path |
 
 ## Hub-and-Spoke Configuration
 
@@ -195,8 +151,6 @@ Complete reference for all microgateway environment variables organized by funct
 | `GRPC_TLS_CERT_PATH` | - | gRPC TLS certificate path |
 | `GRPC_TLS_KEY_PATH` | - | gRPC TLS key path |
 | `GRPC_AUTH_TOKEN` | - | gRPC authentication token |
-| `MAX_EDGE_CONNECTIONS` | 100 | Maximum edge connections |
-| `EDGE_HEARTBEAT_TIMEOUT` | 60s | Edge heartbeat timeout |
 
 ### Edge Mode Settings
 | Variable | Default | Description |
@@ -219,7 +173,7 @@ Complete reference for all microgateway environment variables organized by funct
 ### Edge TLS Settings
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EDGE_TLS_ENABLED` | false | Enable TLS for control connection |
+| `EDGE_TLS_ENABLED` | true | Enable TLS for control connection |
 | `EDGE_TLS_CERT_PATH` | - | Client certificate path |
 | `EDGE_TLS_KEY_PATH` | - | Client key path |
 | `EDGE_TLS_CA_PATH` | - | CA certificate path (PEM) the control plane's certificate is checked against; unset uses the system roots |
@@ -232,27 +186,14 @@ Complete reference for all microgateway environment variables organized by funct
 ### Plugin System
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PLUGINS_ENABLED` | true | Enable plugin system |
-| `PLUGINS_CONFIG_PATH` | ./config/plugins.yaml | Plugin configuration file path |
-| `PLUGINS_DIR` | ./plugins | Plugin directory path |
-| `PLUGINS_TIMEOUT` | 30s | Plugin execution timeout |
+| `PLUGINS_CONFIG_PATH` | - | Plugin configuration file path |
 
-### Plugin Security
+### Plugin Sources and Signatures (OCI)
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PLUGINS_VERIFY_SIGNATURES` | true | Verify plugin signatures |
-| `PLUGINS_TRUSTED_KEYS_PATH` | ./keys/trusted | Trusted keys directory |
-| `PLUGINS_ALLOW_UNSIGNED` | false | Allow unsigned plugins |
-| `PLUGINS_MAX_MEMORY` | 256MB | Memory limit per plugin |
-| `PLUGINS_MAX_CPU` | 50 | CPU percentage limit |
-
-### Plugin Distribution (OCI)
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PLUGINS_REGISTRY_URL` | - | OCI registry URL for plugins |
-| `PLUGINS_REGISTRY_USER` | - | Registry username |
-| `PLUGINS_REGISTRY_PASS` | - | Registry password |
-| `PLUGINS_ALLOWED_REGISTRIES` | - | Comma-separated allowed registries |
+| `OCI_PLUGINS_REQUIRE_SIGNATURE` | true | Refuse OCI plugins without a valid signature. Enterprise Edition only: Community Edition does not verify signatures |
+| `OCI_PLUGINS_PUBKEY_<n>` | - | Your own signing key, by content. `OCI_PLUGINS_PUBKEY_FILE_<name>` takes the path of a file |
+| `OCI_PLUGINS_ALLOWED_REGISTRIES` | - | Comma-separated registries OCI plugins may come from. Not set: all are allowed |
 
 ## Configuration Examples
 
@@ -262,12 +203,9 @@ Complete reference for all microgateway environment variables organized by funct
 PORT=8080
 DATABASE_TYPE=sqlite
 DATABASE_DSN=file:./data/microgateway.db
-JWT_SECRET=development-secret-key
-ENCRYPTION_KEY=development-key-32-characters!
+ENCRYPTION_KEY=<exactly-32-characters>
 LOG_LEVEL=debug
 LOG_FORMAT=text
-ANALYTICS_REALTIME=true
-PLUGINS_VERIFY_SIGNATURES=false
 ```
 
 ### Production Environment
@@ -284,13 +222,7 @@ DATABASE_DSN=postgres://mgw_user:${DB_PASSWORD}@postgres:5432/microgateway?sslmo
 DB_MAX_OPEN_CONNS=50
 DB_AUTO_MIGRATE=true
 
-JWT_SECRET=${JWT_SECRET}
 ENCRYPTION_KEY=${ENCRYPTION_KEY}
-ENABLE_IP_WHITELIST=true
-
-CACHE_ENABLED=true
-CACHE_MAX_SIZE=5000
-CACHE_TTL=30m
 
 ANALYTICS_ENABLED=true
 ANALYTICS_BUFFER_SIZE=2000
@@ -299,9 +231,6 @@ ANALYTICS_RETENTION_DAYS=365
 LOG_LEVEL=info
 LOG_FORMAT=json
 ENABLE_METRICS=true
-
-PLUGINS_VERIFY_SIGNATURES=true
-PLUGINS_TRUSTED_KEYS_PATH=/etc/microgateway/trusted
 ```
 
 ### Hub-and-Spoke Control Instance
@@ -312,7 +241,6 @@ GRPC_PORT=50051
 GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN}
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://control:${DB_PASSWORD}@postgres:5432/control_db?sslmode=require
-MAX_EDGE_CONNECTIONS=100
 ```
 
 ### Hub-and-Spoke Edge Instance
@@ -332,14 +260,15 @@ EDGE_RECONNECT_INTERVAL=5s
 These variables must be set for production:
 ```bash
 # Security (required)
-JWT_SECRET=must-be-32-characters-or-longer
-ENCRYPTION_KEY=must-be-exactly-32-characters!!
+# On an edge: the value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
+ENCRYPTION_KEY=<exactly-32-characters>
 
 # Hub-and-Spoke Security (required for hub-spoke deployments)
-MICROGATEWAY_ENCRYPTION_KEY=must-be-exactly-32-characters!!
 GRPC_AUTH_TOKEN=secure-random-token
 
-# Plugin Security (optional but recommended)
+# Plugin Security (optional). Both apply only to plugins created through this
+# Microgateway's management API and have no effect on an edge. The allowlist
+# only logs a warning.
 PLUGIN_COMMAND_ALLOWLIST=/usr/bin,/usr/local/bin,python,docker
 PLUGIN_BLOCK_INTERNAL_URLS=true
 
@@ -353,11 +282,6 @@ DATABASE_DSN=postgres://user:pass@host:port/db
 # Security configuration warnings
 Warning: Using default JWT secret. Change this in production!
 Warning: Using default encryption key. Change this in production!
-Warning: TLS not enabled. Enable TLS for production!
-
-# NEW: Hub-spoke security warnings
-🔒 STARTUP SECURITY WARNING: MICROGATEWAY_ENCRYPTION_KEY not configured!
-⚠️  SECURITY WARNING: MICROGATEWAY_ENCRYPTION_KEY not set - sending plaintext API key over gRPC!
 
 # NEW: Plugin security warnings
 ⚠️  PLUGIN SECURITY WARNING: Plugin command uses absolute path outside standard directories
@@ -376,19 +300,13 @@ Warning: TLS not enabled. Enable TLS for production!
 LOG_LEVEL=debug
 LOG_FORMAT=text
 DB_AUTO_MIGRATE=true
-ANALYTICS_REALTIME=true
 ENABLE_PROFILING=true
-PLUGINS_ALLOW_UNSIGNED=true
 ```
 
 ### Production Hardening
 ```bash
 # Production security settings
 TLS_ENABLED=true
-PLUGINS_VERIFY_SIGNATURES=true
-REDACT_SENSITIVE_HEADERS=true
-LOG_REQUEST_BODY=false
-LOG_RESPONSE_BODY=false
 ```
 
 ### High-Performance Settings
@@ -396,7 +314,6 @@ LOG_RESPONSE_BODY=false
 # High-performance configuration
 DB_MAX_OPEN_CONNS=50
 DB_MAX_IDLE_CONNS=50
-CACHE_MAX_SIZE=10000
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
 ```
@@ -409,8 +326,7 @@ ANALYTICS_FLUSH_INTERVAL=5s
 PORT=8080
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://user:password@localhost:5432/microgateway
-JWT_SECRET=your-production-jwt-secret-here
-ENCRYPTION_KEY=your-32-character-encryption-key!!
+ENCRYPTION_KEY=<exactly-32-characters>
 LOG_LEVEL=info
 ```
 
@@ -422,7 +338,6 @@ services:
     environment:
       DATABASE_TYPE: postgres
       DATABASE_DSN: postgres://gateway:gateway123@postgres:5432/microgateway?sslmode=disable
-      JWT_SECRET: ${JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       LOG_LEVEL: info
       ANALYTICS_ENABLED: "true"
@@ -437,7 +352,6 @@ metadata:
   name: microgateway-config
 data:
   LOG_LEVEL: "info"
-  CACHE_ENABLED: "true"
   ANALYTICS_ENABLED: "true"
   GATEWAY_TIMEOUT: "5m"
 
@@ -449,8 +363,7 @@ metadata:
   name: microgateway-secrets
 type: Opaque
 stringData:
-  JWT_SECRET: "your-jwt-secret"
-  ENCRYPTION_KEY: "your-encryption-key"
+  ENCRYPTION_KEY: "<exactly-32-characters>"
   DATABASE_DSN: "postgres://user:pass@postgres:5432/microgateway"
 ```
 
@@ -473,7 +386,6 @@ ENV_FILE=.env.${NODE_ENV:-development}
 # .env.template
 PORT=${PORT:-8080}
 DATABASE_DSN=postgres://${DB_USER}:${DB_PASS}@${DB_HOST}:${DB_PORT}/${DB_NAME}
-JWT_SECRET=${JWT_SECRET}
 ENCRYPTION_KEY=${ENCRYPTION_KEY}
 LOG_LEVEL=${LOG_LEVEL:-info}
 
@@ -484,13 +396,12 @@ envsubst < .env.template > .env
 ### Secret Management Integration
 ```bash
 # Vault integration
-export JWT_SECRET=$(vault kv get -field=jwt_secret secret/microgateway)
 export ENCRYPTION_KEY=$(vault kv get -field=encryption_key secret/microgateway)
 export DATABASE_DSN=$(vault kv get -field=database_dsn secret/microgateway)
 
 # AWS Secrets Manager
-export JWT_SECRET=$(aws secretsmanager get-secret-value \
-  --secret-id microgateway/jwt-secret \
+export ENCRYPTION_KEY=$(aws secretsmanager get-secret-value \
+  --secret-id microgateway/encryption-key \
   --query SecretString --output text)
 ```
 
@@ -508,7 +419,7 @@ Error: unsupported database type: mysql
 Error: TLS enabled but cert/key paths not provided
 
 # Weak security configuration
-Warning: Using default JWT secret. Change this in production!
+Warning: Using default encryption key. Change this in production!
 ```
 
 ### Configuration Validation
@@ -526,11 +437,10 @@ LOG_LEVEL=debug ./microgateway | grep "configuration loaded"
 ### Environment Variable Debugging
 ```bash
 # Show all microgateway environment variables
-env | grep -E "(PORT|DATABASE|JWT|ENCRYPTION|LOG|ANALYTICS|CACHE|GATEWAY|GRPC|EDGE)" | sort
+env | grep -E "(PORT|DATABASE|ENCRYPTION|LOG|ANALYTICS|GATEWAY|GRPC|EDGE)" | sort
 
 # Test environment variable expansion
 echo $DATABASE_DSN
-echo $JWT_SECRET
 echo $ENCRYPTION_KEY
 ```
 
@@ -545,7 +455,6 @@ echo $ENCRYPTION_KEY
 
 ### Performance
 - Tune database connection pools for your workload
-- Adjust cache sizes based on memory availability
 - Configure analytics buffers for your request volume
 - Monitor configuration impact on performance
 

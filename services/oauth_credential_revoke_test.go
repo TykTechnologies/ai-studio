@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -108,12 +109,9 @@ func TestCredentialChangeRevokesAppOAuthTokens(t *testing.T) {
 	t.Run("regenerating the secret", func(t *testing.T) {
 		app := newApp(t)
 		issued, family := mint(t, app)
-		cred, err := svc.GetCredentialByID(app.CredentialID)
+		require.NoError(t, db.Model(app).UpdateColumn("managed_by_project", true).Error)
+		_, err := svc.RotateMemberAppKey(context.Background(), app.ID)
 		require.NoError(t, err)
-		fresh, err := models.NewCredential()
-		require.NoError(t, err)
-		cred.Secret = fresh.Secret
-		require.NoError(t, svc.UpdateCredential(cred))
 		requireRevoked(t, issued, family)
 		drain()
 	})
@@ -165,15 +163,6 @@ func TestCredentialChangeRevokesAppOAuthTokens(t *testing.T) {
 		issued, family := mint(t, app)
 		_, err := svc.SetAppActive(app.ID, true, 0)
 		require.NoError(t, err)
-		requireLive(t, issued, family)
-	})
-
-	t.Run("an update that keeps the secret and the key active revokes nothing", func(t *testing.T) {
-		app := newApp(t)
-		issued, family := mint(t, app)
-		cred, err := svc.GetCredentialByID(app.CredentialID)
-		require.NoError(t, err)
-		require.NoError(t, svc.UpdateCredential(cred))
 		requireLive(t, issued, family)
 	})
 

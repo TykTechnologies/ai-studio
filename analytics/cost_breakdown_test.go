@@ -89,9 +89,9 @@ func forEachBreakdownDB(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 
 // With prices unchanged since recording, every vendor's components equal the
 // Go path's per-token-type cost (so the ratio is 1 and sync rows are not
-// rescaled), with and without cache prices set. A vendor whose unset cache
-// price falls back to the input price in models.CachePricesFor must do so
-// here too: editing one without the other fails this test.
+// rescaled), with and without cache prices set. An unset cache price falls
+// back to the input price in models.CachePricesFor and must do so here too:
+// editing one without the other fails this test.
 func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 	forEachBreakdownDB(t, func(t *testing.T, db *gorm.DB) {
 		now := time.Now().UTC().Truncate(time.Second)
@@ -102,8 +102,9 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 			// The 1 hour writes at their own price.
 			"set-1h": {CPIT: 0.000010, CPT: 0.000030, CacheWritePT: 0.000012, CacheWrite1hPT: 0.000020, CacheReadPT: 0.000001},
 			// Only the 1 hour price set: the 5 minute writes take the cache
-			// write price's fallback (the input price for OpenAI and Google).
+			// write price's fallback, the input price.
 			"only-1h": {CPIT: 0.000010, CPT: 0.000030, CacheWrite1hPT: 0.000020},
+			"none":    {},
 		}
 		type want struct {
 			vendor     string
@@ -132,17 +133,19 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 			assertBreakdown(t, row, w.components, model)
 		}
 
-		// The cpit fallback is what makes OpenAI and Google cache cost non-zero
-		// with unset cache prices; other vendors' unset cache prices stay free.
-		assert.Greater(t, rows["openai-unset-cache"].CacheReadCost, 0.0)
-		assert.Greater(t, rows["google_ai-unset-cache"].CacheWriteCost, 0.0)
-		assert.Greater(t, rows["vertex-unset-cache"].CacheReadCost, 0.0)
-		assert.Zero(t, rows["anthropic-unset-cache"].CacheReadCost)
+		// Unset cache prices are the input price, for every vendor; a model
+		// without any price is free.
+		for _, v := range breakdownVendors {
+			row := rows[string(v)+"-unset-cache"]
+			assert.InDelta(t, float64(breakdownUsage.cacheRead)*0.000010, row.CacheReadCost, 1e-12, v)
+			assert.InDelta(t, float64(breakdownUsage.cacheWrite)*0.000010, row.CacheWriteCost, 1e-12, v)
+			assert.Zero(t, rows[string(v)+"-none"].TotalCost, v)
+		}
 		// The 1 hour price prices the 1 hour writes, the cache write price the rest.
 		set1h, only1h := priceSets["set-1h"], priceSets["only-1h"]
 		writes5m, writes1h := float64(breakdownUsage.cacheWrite-breakdownUsage.cacheWrite1h), float64(breakdownUsage.cacheWrite1h)
 		assert.InDelta(t, writes5m*set1h.CacheWritePT+writes1h*set1h.CacheWrite1hPT, rows["anthropic-set-1h"].CacheWriteCost, 1e-12)
-		assert.InDelta(t, writes1h*only1h.CacheWrite1hPT, rows["anthropic-only-1h"].CacheWriteCost, 1e-12)
+		assert.InDelta(t, writes5m*only1h.CPIT+writes1h*only1h.CacheWrite1hPT, rows["anthropic-only-1h"].CacheWriteCost, 1e-12)
 	})
 }
 

@@ -6,11 +6,10 @@ The microgateway uses a two-tier authentication system with credentials and toke
 
 Authentication features:
 - **Two-Tier Authentication**: Credentials generate tokens for secure access
-- **Scoped Tokens**: Granular permission control with scope validation
+- **Scoped Tokens**: The management API needs a token with the `admin` scope
 - **Token Expiration**: Configurable token lifetimes
 - **Secure Storage**: AES-256 encryption for sensitive data
 - **Token Rotation**: Seamless credential and token rotation
-- **Audit Trail**: Complete authentication event logging
 
 ## Authentication Architecture
 
@@ -101,22 +100,9 @@ mgw token create \
   --expires=720h
 ```
 
-#### Read-Only Tokens
-```bash
-# Create read-only token
-mgw token create \
-  --app-id=1 \
-  --name="Read Only Token" \
-  --scopes="read" \
-  --expires=168h
-```
-
 ### Token Scopes
-Available token scopes:
-- **admin**: Full administrative access to management API
-- **api**: Access to gateway proxy endpoints
-- **read**: Read-only access to resources
-- **write**: Write access to resources (future)
+- **admin** (or `*`): Access to the management API
+- Any other scope, such as `api` or `read`, is stored but not checked. A token with the scope `read` is not read-only: it can call the gateway endpoints like any other token of its application.
 
 ### Token Operations
 ```bash
@@ -166,25 +152,15 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
 
 ## Token Configuration
 
-### Token Generation Settings
 ```bash
-# JWT configuration
-JWT_SECRET=your-jwt-secret-key    # JWT signing secret (32+ chars)
-TOKEN_LENGTH=32                   # Generated token length
-SESSION_TIMEOUT=24h               # Default token lifetime
-
-# Encryption settings
-ENCRYPTION_KEY=your-32-char-key   # AES encryption key (exactly 32 chars): openssl rand -base64 24
-BCRYPT_COST=10                    # bcrypt hashing cost
+# AES encryption key, exactly 32 characters. Generate with: openssl rand -base64 24
+# On an edge: the value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
+ENCRYPTION_KEY=<exactly-32-characters>
 ```
 
-### Security Settings
-```bash
-# Token validation
-ENABLE_TOKEN_VALIDATION=true
-TOKEN_CACHE_ENABLED=true
-TOKEN_CACHE_TTL=1h
-```
+Set the lifetime of a token with `--expires` when you create it, for example `--expires=720h`. A token created without it does not expire.
+
+On an edge, `EDGE_TOKEN_CACHE_ENABLED`, `EDGE_TOKEN_CACHE_TTL` and `EDGE_TOKEN_CACHE_MAX_SIZE` control how long the result of a token check is cached.
 
 ## Admin Token Bootstrap
 
@@ -214,7 +190,7 @@ mgw token list --app-id=1
 
 ### Best Practices
 - **Rotate tokens regularly**: Implement token rotation schedules
-- **Use minimal scopes**: Grant only necessary permissions
+- **Use minimal scopes**: Give the `admin` scope only to tokens that need the management API
 - **Set expiration times**: Avoid long-lived tokens
 - **Monitor token usage**: Track authentication patterns
 - **Secure storage**: Store tokens securely in applications
@@ -341,16 +317,6 @@ mgw token create \
   --name="CI Pipeline Token" \
   --scopes="api" \
   --expires=168h  # 7 days
-```
-
-### Read-Only Access
-```bash
-# Monitoring tokens (read-only)
-mgw token create \
-  --app-id=1 \
-  --name="Monitoring Token" \
-  --scopes="read" \
-  --expires=8760h  # 1 year
 ```
 
 ## Integration Examples

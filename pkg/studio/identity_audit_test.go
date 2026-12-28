@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
@@ -175,7 +176,7 @@ func TestStudioGatewayAuditsIdentityDenials(t *testing.T) {
 	shared, err := s.service.CreateApp("Shared", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	for _, a := range []*models.App{agent, member, shared} {
-		require.NoError(t, s.service.ActivateAppCredential(a.ID))
+		require.NoError(t, agentkey.Approve(s.service, a.ID))
 	}
 	require.NoError(t, s.proxy.Reload())
 

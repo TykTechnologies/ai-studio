@@ -915,10 +915,6 @@ type VendorModelCost struct {
 // price. Reading only the reported model's price made every component of
 // such a row zero while its total was not.
 var costBreakdownColumns = func() string {
-	quoted := make([]string, len(models.CacheFallbackVendors))
-	for i, v := range models.CacheFallbackVendors {
-		quoted[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
-	}
 	// reportedPriced mirrors proxy.unpriced: a row with all its rates zero
 	// (or no row) is no price.
 	reportedPriced := "(COALESCE(model_prices.cpt, 0) <> 0 OR COALESCE(model_prices.cpit, 0) <> 0 OR " +
@@ -930,8 +926,7 @@ var costBreakdownColumns = func() string {
 	}
 	cpit := rate("cpit")
 	cachePrice := func(col string) string {
-		return fmt.Sprintf("CASE WHEN llm_chat_records.vendor IN (%s) AND %s = 0 THEN %s ELSE %s END",
-			strings.Join(quoted, ", "), rate(col), cpit, rate(col))
+		return fmt.Sprintf("CASE WHEN %s = 0 THEN %s ELSE %s END", rate(col), cpit, rate(col))
 	}
 	prompt := "llm_chat_records.prompt_tokens * " + cpit
 	response := "llm_chat_records.response_tokens * " + rate("cpt")

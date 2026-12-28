@@ -211,7 +211,8 @@ func googlePathModel(p string) (model, method string) {
 //
 // InputTokens is the vendor's own input count. OpenAI and Google count
 // cached tokens inside it (CacheReadTokens and CacheWriteTokens are parts of it); Anthropic and
-// Bedrock count them apart (CacheReadTokens and CacheWriteTokens come on top).
+// Bedrock count them apart (CacheReadTokens and CacheWriteTokens come on top),
+// except for OpenAI's models on Bedrock, whose answers count them as OpenAI does.
 // TotalTokens is the vendor's total when it reports one, and never less than
 // InputTokens + OutputTokens.
 type Usage struct {

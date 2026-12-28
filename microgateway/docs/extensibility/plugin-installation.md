@@ -104,12 +104,6 @@ EOF
 ```bash
 # Install from OCI registry
 mgw plugin install registry.company.com/plugins/my-plugin:v1.0.0
-
-# Install with signature verification
-mgw plugin install \
-  --verify-signature \
-  --trusted-key=/path/to/public.key \
-  registry.company.com/plugins/my-plugin@sha256:abc123...
 ```
 
 For detailed OCI installation, see [Plugin Distribution](plugin-distribution.md).
@@ -126,9 +120,6 @@ global:
   enabled: true
   timeout: "30s"
   max_concurrent: 10
-  security:
-    verify_signatures: true
-    trusted_keys_path: "./keys/trusted"
 
 # Individual plugin configurations
 plugins:
@@ -156,20 +147,11 @@ plugins:
 ### Environment Variables
 ```bash
 # Plugin system configuration
-PLUGINS_ENABLED=true
 PLUGINS_CONFIG_PATH=./config/plugins.yaml
-PLUGINS_DIR=./plugins
-PLUGINS_TIMEOUT=30s
 
-# Security settings
-PLUGINS_VERIFY_SIGNATURES=true
-PLUGINS_TRUSTED_KEYS_PATH=./keys/trusted
-PLUGINS_ALLOW_UNSIGNED=false
-
-# Resource limits
-PLUGINS_MAX_MEMORY=256MB
-PLUGINS_MAX_CPU=50
-PLUGINS_MAX_PROCESSES=10
+# OCI plugin security
+OCI_PLUGINS_REQUIRE_SIGNATURE=true   # Checked in Enterprise Edition only
+OCI_PLUGINS_PUBKEY_FILE_CI=/etc/microgateway/trusted/ci-cosign.pub
 ```
 
 ## Local Development
@@ -344,7 +326,6 @@ version: "1.0"
 global:
   enabled: true
   timeout: "30s"
-  verify_signatures: true
   
 plugins:
   - name: "prod-auth"
@@ -423,7 +404,6 @@ COPY config/plugins.yaml /app/config/
 RUN chmod +x /app/plugins/*
 
 # Configure plugins
-ENV PLUGINS_ENABLED=true
 ENV PLUGINS_CONFIG_PATH=/app/config/plugins.yaml
 ```
 
