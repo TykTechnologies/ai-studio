@@ -98,16 +98,22 @@ Enter the vendor's cache prices for every model that supports prompt caching. Wi
 
 ##### Upgrading to 2.4.0
 
-Before 2.4.0, the fallback to the input price applied only to OpenAI, Google AI and Vertex. For other vendors, such as Anthropic and Bedrock, cached tokens cost nothing until a cache price was entered. After the upgrade, recorded spend for those models rises and their budgets fill sooner.
+Before 2.4.0, cached tokens of Anthropic and Bedrock models cost nothing until a cache price was entered. After the upgrade, recorded spend for models without cache prices rises and their budgets fill sooner. OpenAI, Google AI and Vertex models already worked this way.
 
-Enter the cache prices of these models **before you upgrade**. The upgrade does not change past costs. If you want past cached tokens charged too, correct them **before you upgrade and in one step**: enter the prices on the model's edit page and choose **update and recalculate**. This reprices all past requests of the model at the prices you enter, so don't use it if the model's prices have changed over time.
+Enter the cache read and cache write prices of your Anthropic and Bedrock models **before you upgrade**. The one-hour cache write price is new in 2.4.0, so enter it after the upgrade. Until then, one-hour writes are billed at the cache write price. Requests from before the upgrade don't say which writes had the one-hour TTL, so recalculating can't correct those.
+
+The upgrade does not change past costs. If you want past cached tokens charged too, correct them **before you upgrade and in one step**: enter the prices on the model's edit page and choose **update and recalculate**. This reprices all past requests of the model at the prices you enter, so don't use it if the model's prices have changed over time.
 
 The order matters for requests recorded before 2.3, or by a Microgateway older than 2.3:
 
 - If you save the prices first and recalculate later, these requests keep their old cost, and recalculating again does not correct it.
 - If you recalculate after the upgrade, these requests come out too low, even lower than before, if they used the cache while it had no price.
 
-Requests recorded by 2.3 or later come out right in any order. Microgateways calculate the cost themselves, so the new rule applies to each one when you upgrade it.
+Anthropic and Bedrock requests recorded by 2.3 or later come out right in any order.
+
+**Ollama, System One and Vertex:** after the upgrade, don't recalculate or backfill these models over requests from before the upgrade of Studio and all Microgateways. The input tokens of those requests still include the cached ones, which would be billed twice. For Ollama and System One, enter cache prices after the upgrade, and save them without recalculating.
+
+Microgateways calculate the cost themselves, so the new rule applies to each one when you upgrade it.
 
 #### **Units in the API**
 The admin form and detail page show prices **per million tokens**. The REST API (`/api/v1/model-prices`) stores and returns them **per single token**:
