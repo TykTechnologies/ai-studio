@@ -167,7 +167,7 @@ In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding'
 
 ### Approve and reject
 
-An agent registered in the portal awaits approval, and so does one an administrator creates, until its key is switched on. The gateways refuse its calls until then. The **Agents** pages, for administrators and in the portal, show it as awaiting approval. The status filter has a value of its own for it, and does not list it under `active` or `suspended`.
+An agent registered in the portal awaits approval, and so does one an administrator creates, until its key is switched on. The gateways refuse its calls until then. The **Agents** pages, for administrators and in the portal, show it as awaiting approval. The status filter has a value of its own for it, and does not list it under `active` or `suspended`. The one exception is an agent outside a project that was suspended before its approval (see below).
 
 An administrator decides on the agent's page, which offers **Approve** and **Reject** in place of the actions below. Connected Microgateways accept an approved agent's calls within seconds, without a configuration push.
 
@@ -179,7 +179,9 @@ An administrator decides on the agent's page, which offers **Approve** and **Rej
 
 Removing or replacing the SPIFFE ID of an agent outside a project before its approval does not approve the agent. You still approve or reject it as in the second row, and approving it also switches on its key. This changes once someone switches its App on: then only its key awaits approval, and you approve or reject it like an agent with a generated key.
 
-An agent outside a project whose key someone switched off by hand awaits approval again, so switching the key back on needs `apps` publish too, also through the credentials API. Switching a key off needs only the write permission. Reactivating an agent that awaits approval is refused with 409, because it is not suspended. An agent outside a project that was suspended before its approval shows as suspended: reactivate it first, then approve it.
+An agent outside a project whose key someone switched off by hand awaits approval again, so switching the key back on needs `apps` publish too, also through the credentials API. Switching a key off needs only the write permission. Reactivating an agent that awaits approval is refused with 409, because it is not suspended.
+
+An agent outside a project that was suspended before its approval shows as suspended, and the status filter lists it under `suspended`. Reactivate it first: it then awaits approval again, and you can approve or reject it.
 
 In the API, `awaiting_approval` is a value of the `agent_status` filter of `GET /api/v1/apps` and of the `status` filter of `GET /common/agent-identities`. Agents in the answers have `awaiting_approval: true` while they wait.
 

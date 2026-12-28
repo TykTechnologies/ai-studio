@@ -77,6 +77,7 @@ export default defineConfig({
           { text: 'Migrating from the OAuth2 Plugin', link: '/docs/token-authentication-migration' }, // Deprecated OAuth2 Client Credentials plugin 1.3.x
           { text: 'License & Quotas (Enterprise)', link: '/docs/license' }, // License page, limits, App quota
           { text: 'Analytics & Monitoring', link: '/docs/analytics' }, // New (replace dashboard)
+          { text: 'LLM Performance', link: '/docs/llm-performance' }, // Speed and errors per LLM and model (TAS-135)
           { text: 'Spend Anomaly Detection', link: '/docs/spend-anomalies' }, // Baseline-relative spend alerts (TAS-64)
           { text: 'Spend Anomaly Events', link: '/docs/spend-anomaly-events' }, // cost.anomaly.* events and notifications (TAS-64)
           { text: 'Compliance Events', link: '/docs/compliance-events' }, // v2.1
@@ -93,6 +94,22 @@ export default defineConfig({
           { text: 'Tyk Dashboard MCP Integration (Enterprise)', link: '/docs/tyk-mcp-integration' }, // MCP proxies as portal assets, keys, registration
           { text: 'Tyk Gateway (OSS) MCP Connections (Enterprise)', link: '/docs/tyk-oss-gateway-mcp' } // Same, against open-source gateways without a Dashboard
           // Removed: apps, model-prices, call-settings (to be merged)
+        ]
+      },
+      {
+        text: 'Agents & Coding Tools',
+        items: [
+          { text: 'Agent Identity', link: '/docs/agent-identity' }, // Agents, verified users, assurance levels (TAS-84)
+          { text: 'Workload Identity with SPIFFE (Enterprise)', link: '/docs/workload-identity' }, // SVIDs instead of stored keys (TAS-123)
+          { text: 'MCP OAuth', link: '/docs/mcp-oauth' }, // OAuth for MCP clients, ID-JAG, client metadata URLs
+          { text: 'Coding Agents', link: '/docs/coding-agents' }, // Recognised agents and their sessions (TAS-99)
+          { text: 'Set Up a Coding Agent from the Portal', link: '/docs/coding-agent-setup' }, // TAS-101
+          { text: 'Sign In from Coding Tools (Enterprise)', link: '/docs/coding-agent-sign-in' }, // TAS-122
+          { text: 'Install tyk-ai', link: '/docs/tyk-ai-install' }, // Sign-in helper; the Portal links this page
+          { text: 'Coding Agent Policies', link: '/docs/coding-agent-policies' }, // TAS-100, TAS-102
+          { text: 'Context Ledger (Enterprise)', link: '/docs/context-ledger' }, // TAS-103
+          { text: 'Taxonomies and Classifier Model (Enterprise)', link: '/docs/context-ledger-taxonomies' }, // TAS-104
+          { text: 'Context Cost and Insights (Enterprise)', link: '/docs/coding-agent-context-cost' } // TAS-105, TAS-106
         ]
       },
       {

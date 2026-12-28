@@ -764,7 +764,7 @@ authorization server publishes.
 |---|---|
 | Authorization servers | The issuer URLs, comma separated. At least one. |
 | Scopes | Optional. When set, the gateway checks the token's scopes. |
-| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL. Set it when your authorization server puts another audience in its tokens. |
+| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL, or the one the connection's API template sets. Set it when your authorization server puts another audience in its tokens. |
 | Access policy ID | The Tyk policy a validated token gets. Administrators only. Left empty, AI Studio creates one that grants only this proxy, and deletes it with the proxy. |
 
 AI Studio reads each authorization server's metadata (RFC 8414, else OpenID
@@ -869,7 +869,10 @@ if the proxy:
 - has the same field in two spellings. Remove one at Tyk.
 
 Check what the upstream of these servers gets. The notification comes once for
-each list of servers, not at every sync. A proxy that exchanges the token on
+each list of servers, not at every sync. If a sync finds the list empty or
+changed and the same list comes back later, the notification comes again. The
+other notifications about lists of MCP servers to check work the same way. A
+proxy that exchanges the token on
 every call does not need the header. It is on the list only if something is wrong
 with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
 
@@ -1231,9 +1234,9 @@ as it masks `upstream.authentication`, the value of every header added by
 a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
 secrets, introspection and token exchange client secrets, a token endpoint
-URL that contains a credential, and a token exchange provider's `customParams`
-with a name like that of a credential, such as `requested_token_use`). Header
-values are
+URL that contains a credential, and `requested_token_use` in a token exchange
+provider's `customParams`). Put credentials only in the fields made for them,
+such as **Client secret**, and never in `customParams`. Header values are
 masked whatever the header is called, so a harmless one such as `X-Region`
 shows `***` too. The one exception is `Connection: Authorization`, which AI
 Studio itself adds to OAuth 2.1 proxies. The protected resource and the ID
