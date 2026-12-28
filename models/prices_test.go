@@ -176,6 +176,7 @@ func TestCacheWrite1hPriceFor(t *testing.T) {
 
 func TestPromptTokensExcludingCache(t *testing.T) {
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OPENAI), 1600, 200, 400))
+	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OLLAMA), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(GOOGLEAI), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(VERTEX), 1600, 200, 400))
 	assert.Equal(t, 1600, PromptTokensExcludingCache(string(ANTHROPIC), 1600, 200, 400))

@@ -78,15 +78,16 @@ func CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT float64) float64 {
 }
 
 // PromptIncludesCacheVendors are the vendors whose prompt count includes the
-// cache tokens: OpenAI's prompt_tokens and Gemini's promptTokenCount (Google AI
-// and Vertex). Bedrock is not one of them: the few models there that do it are
+// cache tokens: OpenAI's prompt_tokens, also in the answers of an Ollama LLM's
+// OpenAI-compatible API (its native one reports no cache), input_tokens of a
+// decision (System One takes OpenAI's usage format), and Gemini's
+// promptTokenCount (Google AI and Vertex). Bedrock is not one of them: the few models there that do it are
 // handled where their usage is read (bedrock.OwnUsage).
-var PromptIncludesCacheVendors = []string{string(OPENAI), string(GOOGLEAI), string(VERTEX)}
+var PromptIncludesCacheVendors = []string{string(OPENAI), string(OLLAMA), string(SYSTEMONE), string(GOOGLEAI), string(VERTEX)}
 
 // PromptTokensExcludingCache returns the prompt token count to record for a
-// vendor's response: OpenAI's and Gemini's prompt counts include the cache
-// tokens (PromptIncludesCacheVendors), so they are subtracted to avoid counting them
-// twice in TotalTokens and in ChatRecordCost. Other vendors report them apart.
+// vendor's response. For the PromptIncludesCacheVendors the cache tokens are
+// subtracted, so that TotalTokens and ChatRecordCost count them once. Other vendors report them apart.
 func PromptTokensExcludingCache(vendor string, promptTokens, cacheWriteTokens, cacheReadTokens int) int {
 	if !slices.Contains(PromptIncludesCacheVendors, vendor) {
 		return promptTokens
