@@ -15,7 +15,7 @@ Security configuration features:
 ### Data Encryption
 ```bash
 # AES encryption for sensitive data
-ENCRYPTION_KEY=your-32-character-encryption-key!!
+ENCRYPTION_KEY=example-only-replace-this-key-32
 
 # Key requirements:
 # - Exactly 32 characters (256-bit AES)
@@ -152,7 +152,7 @@ export ENCRYPTION_KEY=$(kubectl get secret microgateway-secrets \
 ```bash
 # Minimal security for development
 TLS_ENABLED=false
-ENCRYPTION_KEY=development-key-32-characters!
+ENCRYPTION_KEY=example-only-replace-this-key-32
 LOG_LEVEL=debug
 ```
 

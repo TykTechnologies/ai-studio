@@ -207,7 +207,7 @@ Soft deletes the LLM (sets deleted_at timestamp).
       "is_active": true,
       "monthly_budget": 500.0,
       "budget_reset_day": 1,
-      "allowed_ips": ["203.0.113.1", "203.0.113.2"],
+      "allowed_ips": [],
       "created_at": "2024-01-01T00:00:00Z",
       "updated_at": "2024-01-01T00:00:00Z"
     }
@@ -227,7 +227,6 @@ Soft deletes the LLM (sets deleted_at timestamp).
   "owner_email": "user@company.com",
   "monthly_budget": 100.0,
   "budget_reset_day": 1,
-  "allowed_ips": ["203.0.113.1"],
   "llm_ids": [1, 2, 3]
 }
 ```
@@ -235,6 +234,8 @@ Soft deletes the LLM (sets deleted_at timestamp).
 **Required Fields:**
 - `name`: Application name
 - `owner_email`: Valid email address
+
+`allowed_ips` is stored and returned, but not enforced: no request is checked against it.
 
 ### Get Application
 **GET** `/api/v1/apps/{id}`
@@ -250,8 +251,7 @@ Soft deletes the LLM (sets deleted_at timestamp).
   "owner_email": "newowner@company.com",
   "is_active": true,
   "monthly_budget": 200.0,
-  "budget_reset_day": 15,
-  "allowed_ips": ["203.0.113.1", "203.0.113.2"]
+  "budget_reset_day": 15
 }
 ```
 
@@ -351,7 +351,7 @@ Soft deletes the LLM (sets deleted_at timestamp).
 {
   "app_id": 1,
   "name": "Admin Token", 
-  "scopes": ["admin", "read"],
+  "scopes": ["admin"],
   "expires_in": 86400000000000  // Duration in nanoseconds (24h)
 }
 ```

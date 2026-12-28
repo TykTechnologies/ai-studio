@@ -84,8 +84,7 @@ The gateway is configured through environment variables. See **[CONFIGURATION.md
 Key configuration areas:
 - **Server**: Port, TLS, timeouts
 - **Database**: PostgreSQL or SQLite connection
-- **Cache**: In-memory caching settings
-- **Security**: JWT secrets, encryption keys
+- **Security**: Encryption key, TLS
 - **Analytics**: Buffer size, flush intervals
 
 ## API Documentation
@@ -203,13 +202,11 @@ make docker-compose-down
 
 ### Production Checklist
 
-- [ ] Change default JWT secret (`JWT_SECRET`)
-- [ ] Set strong encryption key (`ENCRYPTION_KEY`)
+- [ ] Set strong encryption key (`ENCRYPTION_KEY`); on an edge, the value of AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`
 - [ ] Configure TLS certificates
 - [ ] Set up database backups
 - [ ] Configure monitoring/alerting
 - [ ] Set appropriate resource limits
-- [ ] Enable audit logging
 - [ ] Configure rate limiting
 - [ ] Set up log aggregation
 - [ ] Review security settings
@@ -255,13 +252,7 @@ The microgateway follows a clean three-tier architecture:
 - `DB_AUTO_MIGRATE` - Run migrations on startup (default: true)
 
 #### Security Configuration
-- `JWT_SECRET` - JWT signing secret (required)
-- `ENCRYPTION_KEY` - AES encryption key, 32 characters (required)
-
-#### Cache Configuration
-- `CACHE_ENABLED` - Enable token caching (default: true)
-- `CACHE_MAX_SIZE` - Maximum cache entries (default: 1000)
-- `CACHE_TTL` - Cache time-to-live (default: 1h)
+- `ENCRYPTION_KEY` - AES encryption key, exactly 32 characters (required); must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`
 
 ## Troubleshooting
 
@@ -273,12 +264,10 @@ The microgateway follows a clean three-tier architecture:
    - Ensure proper permissions
 
 2. **Authentication Failures**
-   - Verify JWT_SECRET is set correctly
    - Check token format and expiration
    - Validate app permissions
 
 3. **Performance Issues**
-   - Enable caching with CACHE_ENABLED=true
    - Adjust ANALYTICS_BUFFER_SIZE
    - Monitor database query performance
 

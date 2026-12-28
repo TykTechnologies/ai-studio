@@ -69,12 +69,6 @@ global_policies:
     budget_reset_day: 1
     overage_protection: true
     
-  # Security policies
-  security_policy:
-    require_tls: true
-    token_expiry_max: "720h"
-    ip_whitelisting_required: false
-    
   # Performance policies
   performance_policy:
     max_request_timeout: "60s"
@@ -86,21 +80,14 @@ global_policies:
 
 ### AI Studio Integration Configuration
 ```bash
-# Environment variables for AI Studio integration
-AI_STUDIO_CONTROLLER_ENABLED=true
-AI_STUDIO_CONTROLLER_URL=https://ai-studio.company.com
-AI_STUDIO_API_KEY=your-ai-studio-api-key
-GATEWAY_INSTANCE_ID=gateway-region-1
-
-# Registration settings
-GATEWAY_AUTO_REGISTER=true
-GATEWAY_REGISTRATION_TOKEN=registration-token
-GATEWAY_HEARTBEAT_INTERVAL=60s
-
-# Policy synchronization
-POLICY_SYNC_ENABLED=true
-POLICY_SYNC_INTERVAL=300s
-POLICY_OVERRIDE_LOCAL=false  # Allow local overrides
+# Environment variables of an edge gateway
+GATEWAY_MODE=edge
+CONTROL_ENDPOINT=ai-studio.company.com:50051
+EDGE_ID=gateway-region-1
+EDGE_NAMESPACE=production
+EDGE_AUTH_TOKEN=your-grpc-auth-token
+# The value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
+ENCRYPTION_KEY=example-only-replace-this-key-32
 ```
 
 ### Gateway Registration Process
@@ -283,24 +270,6 @@ curl -X POST https://ai-studio.company.com/api/v1/gateway-configs/apps \
   }'
 ```
 
-### Policy Management
-```bash
-# Deploy security policy to all gateways
-curl -X POST https://ai-studio.company.com/api/v1/gateway-policies \
-  -H "Authorization: Bearer $AI_STUDIO_API_KEY" \
-  -d '{
-    "policy_name": "enterprise-security",
-    "policy_type": "security",
-    "policy_data": {
-      "require_ip_whitelisting": true,
-      "max_token_lifetime": "24h",
-      "enforce_tls": true
-    },
-    "target_gateways": "all",
-    "effective_immediately": true
-  }'
-```
-
 ## Multi-Region Deployment
 
 ### Regional Gateway Configuration
@@ -405,18 +374,6 @@ curl https://ai-studio.company.com/api/v1/analytics/fleet \
 
 # AI Studio tracks configuration state per gateway
 # Ensures consistency across all instances
-```
-
-### Pull-Based Configuration
-```bash
-# Gateways poll AI Studio for configuration updates
-# Configurable poll intervals
-# Efficient change detection
-# Network-friendly for large fleets
-
-# Gateway configuration
-AI_STUDIO_POLL_INTERVAL=300s
-AI_STUDIO_CONFIG_ENDPOINT=https://ai-studio.company.com/api/v1/gateway-config
 ```
 
 ## Multi-Tenant Management
@@ -544,57 +501,16 @@ curl https://ai-studio.company.com/api/v1/billing/costs \
   }'
 ```
 
-## Security and Compliance
-
-### Gateway Authentication
-```yaml
-# AI Studio manages gateway authentication
-gateway_auth:
-  # Gateway registration tokens
-  registration_tokens:
-    - token: "reg-token-1"
-      allowed_regions: ["us-west", "us-east"]
-      expires_at: "2024-12-31T23:59:59Z"
-      
-  # API keys for ongoing communication
-  api_keys:
-    rotate_interval: "30d"
-    key_length: 64
-    encryption: "AES-256"
-```
-
-### Compliance Management
-```yaml
-# AI Studio enforces compliance policies
-compliance:
-  # Data residency
-  data_residency_rules:
-    - tenant: "eu-tenant"
-      allowed_regions: ["eu-west-1", "eu-central-1"]
-      data_classification: "gdpr"
-      
-  # Audit requirements
-  audit_policies:
-    log_all_requests: true
-    retain_logs_days: 2555  # 7 years
-    audit_configuration_changes: true
-    
-  # Security policies
-  security_requirements:
-    tls_required: true
-    token_rotation_days: 90
-    ip_whitelisting_enforced: true
-```
-
 ## Integration Examples
 
 ### Basic AI Studio Integration
 ```bash
 # Start gateway with AI Studio integration
-AI_STUDIO_CONTROLLER_ENABLED=true \
-AI_STUDIO_CONTROLLER_URL=https://ai-studio.company.com \
-AI_STUDIO_API_KEY=your-api-key \
-GATEWAY_INSTANCE_ID=gateway-1 \
+GATEWAY_MODE=edge \
+CONTROL_ENDPOINT=ai-studio.company.com:50051 \
+EDGE_ID=gateway-1 \
+EDGE_AUTH_TOKEN=your-grpc-auth-token \
+ENCRYPTION_KEY="$MICROGATEWAY_ENCRYPTION_KEY" \
 ./microgateway
 ```
 
@@ -624,11 +540,6 @@ ai_studio_integration:
     real_time_streaming: true
     batch_upload: true
     retention_days: 365
-    
-  # Compliance
-  compliance_mode: true
-  data_classification: "confidential"
-  encryption_required: true
 ```
 
 ## Monitoring and Operations

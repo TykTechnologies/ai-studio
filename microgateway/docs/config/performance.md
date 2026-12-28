@@ -45,40 +45,6 @@ wal_buffers = 16MB
 random_page_cost = 1.1      # For SSD storage
 ```
 
-## Cache Performance
-
-### In-Memory Cache Tuning
-```bash
-# Cache size optimization
-CACHE_ENABLED=true
-CACHE_MAX_SIZE=10000        # Number of cache entries
-CACHE_TTL=30m               # Cache time-to-live
-CACHE_CLEANUP_INTERVAL=5m   # Cleanup frequency
-
-# High-performance caching
-CACHE_MAX_SIZE=50000
-CACHE_TTL=15m
-CACHE_CLEANUP_INTERVAL=2m
-
-# Memory-conscious caching
-CACHE_MAX_SIZE=1000
-CACHE_TTL=1h
-CACHE_CLEANUP_INTERVAL=15m
-```
-
-### Cache Strategy
-```bash
-# Cache what to optimize
-# - Authentication tokens (high hit rate)
-# - LLM configurations (frequently accessed)
-# - Application settings (read-heavy)
-# - Model pricing (rarely changes)
-
-# Cache monitoring
-mgw system metrics | grep cache_hit_ratio
-mgw system metrics | grep cache_evictions_total
-```
-
 ## Overload Protection
 
 Past its CPU capacity, a gateway accepts requests faster than it can finish them. Each waiting request holds memory. Without a limit, the backlog grows until the process is killed for running out of memory, and that drops every request in flight.
@@ -191,7 +157,7 @@ GOGC=50                     # More aggressive GC (lower memory)
 GOGC=200                    # Less aggressive GC (higher performance)
 
 # Memory limits
-GOMEMLIMIT=512MB            # Soft memory limit
+GOMEMLIMIT=512MiB           # Soft memory limit
 GOMAXPROCS=4                # CPU cores to use
 ```
 
@@ -199,9 +165,6 @@ GOMAXPROCS=4                # CPU cores to use
 ```bash
 # Analytics buffers
 ANALYTICS_BUFFER_SIZE=2000
-
-# Cache memory
-CACHE_MAX_SIZE=10000
 ```
 
 ## Network Performance
@@ -224,7 +187,6 @@ curl http://localhost:8080/metrics | grep -E "(request_duration|throughput|laten
 # - requests_per_second (gauge)
 # - response_size_bytes (histogram)
 # - concurrent_requests (gauge)
-# - cache_hit_ratio (gauge)
 # - database_query_duration_seconds (histogram)
 ```
 
@@ -272,8 +234,6 @@ netstat -an | grep :8080 | wc -l
 # Optimized for maximum throughput
 DB_MAX_OPEN_CONNS=100
 DB_MAX_IDLE_CONNS=50
-CACHE_MAX_SIZE=50000
-CACHE_TTL=15m
 
 ANALYTICS_BUFFER_SIZE=10000
 ANALYTICS_FLUSH_INTERVAL=5s
@@ -284,8 +244,6 @@ GOGC=200                    # Less frequent GC
 ### Low-Latency Profile
 ```bash
 # Optimized for minimum latency
-CACHE_TTL=5m                # Shorter TTL for fresher data
-ANALYTICS_REALTIME=true     # Immediate analytics processing
 
 DB_MAX_OPEN_CONNS=25        # Fewer connections, faster access
 
@@ -296,8 +254,6 @@ GOGC=50                     # More frequent GC for lower latency
 ```bash
 # Balanced performance and resource usage
 DB_MAX_OPEN_CONNS=25
-CACHE_MAX_SIZE=10000
-CACHE_TTL=30m
 
 ANALYTICS_BUFFER_SIZE=2000
 ANALYTICS_FLUSH_INTERVAL=10s
@@ -312,14 +268,12 @@ GOGC=100                    # Default GC settings
 # Optimized for low resource usage
 DB_MAX_OPEN_CONNS=5
 DB_MAX_IDLE_CONNS=5
-CACHE_MAX_SIZE=500
-CACHE_TTL=2h
 
 ANALYTICS_BUFFER_SIZE=100
 ANALYTICS_FLUSH_INTERVAL=60s
 
 GOGC=50                     # Aggressive GC for memory efficiency
-GOMEMLIMIT=256MB
+GOMEMLIMIT=256MiB
 ```
 
 ## Performance Troubleshooting
@@ -345,9 +299,6 @@ mgw analytics events 1 --format=json | \
 ```bash
 # Monitor memory usage
 ps aux | grep microgateway
-
-# Check cache usage
-mgw system metrics | grep cache_entries
 
 # Monitor analytics buffer
 mgw system metrics | grep analytics_buffer_size
@@ -410,7 +361,7 @@ hey -n 100000 -c 10 -q 100 \
 # - Health endpoint: >10,000 RPS
 # - Management API: >1,000 RPS  
 # - LLM proxy: 500-2,000 RPS (depends on LLM latency)
-# - Memory usage: 100-500MB (depends on cache and buffer sizes)
+# - Memory usage: 100-500MB (depends on buffer sizes)
 # - CPU usage: 10-30% under normal load
 
 # Benchmark script
@@ -438,19 +389,14 @@ ps aux | grep microgateway | awk '{print "CPU: " $3 "%, Memory: " $4 "%"}'
 ```bash
 # CPU-bound optimizations
 GOMAXPROCS=4                # Match available CPU cores
-
-# Reduce CPU overhead
-ANALYTICS_REALTIME=false    # Use batch processing
-CACHE_CLEANUP_INTERVAL=30m  # Less frequent cleanup
 ```
 
 ### Memory Optimization
 ```bash
 # Memory-constrained optimizations
-CACHE_MAX_SIZE=1000
 ANALYTICS_BUFFER_SIZE=500
 GOGC=50                     # Aggressive garbage collection
-GOMEMLIMIT=512MB
+GOMEMLIMIT=512MiB
 
 # Monitor memory allocation
 mgw system metrics | grep go_memstats
@@ -479,26 +425,12 @@ DB_CONN_MAX_LIFETIME=5m
 # - Load balancing algorithm: Round-robin or least-connections
 ```
 
-### Vertical Scaling
-```bash
-# CPU scaling
-GOMAXPROCS=auto             # Use all available cores
-
-# Memory scaling
-CACHE_MAX_SIZE=auto         # Scale with available memory
-ANALYTICS_BUFFER_SIZE=auto  # Scale with memory
-
-# Auto-scaling formulas
-# CACHE_MAX_SIZE = (AVAILABLE_MEMORY_MB - 200) * 10
-# ANALYTICS_BUFFER_SIZE = AVAILABLE_MEMORY_MB * 5
-```
-
 ## Performance Monitoring
 
 ### Real-Time Monitoring
 ```bash
 # Monitor key performance indicators
-watch -n 1 'curl -s http://localhost:8080/metrics | grep -E "(request_duration|cache_hit|db_connections)"'
+watch -n 1 'curl -s http://localhost:8080/metrics | grep -E "(request_duration|db_connections)"'
 
 # Resource utilization
 watch -n 1 'ps aux | grep microgateway | awk "{print \"CPU: \" \$3 \"%, Memory: \" \$6 \" KB\"}"'
@@ -514,7 +446,6 @@ watch -n 1 'mgw analytics summary 1 --format=json | jq ".data.requests_per_hour"
 # Error rate > 5%
 # Memory usage > 80%
 # CPU usage > 90%
-# Cache hit rate < 80%
 
 # Example monitoring script
 #!/bin/bash
@@ -535,8 +466,6 @@ fi
 ```bash
 # Development optimizations
 LOG_LEVEL=debug             # More verbose logging
-ANALYTICS_REALTIME=true     # Immediate feedback
-CACHE_TTL=5m               # Shorter cache for rapid development
 DB_LOG_LEVEL=info          # Database query logging
 ```
 
@@ -547,8 +476,6 @@ LOG_LEVEL=info
 LOG_FORMAT=json
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=30s
-CACHE_MAX_SIZE=20000
-CACHE_TTL=1h
 DB_MAX_OPEN_CONNS=50
 ```
 
@@ -556,7 +483,6 @@ DB_MAX_OPEN_CONNS=50
 ```bash
 # High-load optimizations
 DB_MAX_OPEN_CONNS=100
-CACHE_MAX_SIZE=100000
 ANALYTICS_BUFFER_SIZE=20000
 GOGC=200
 ```

@@ -279,24 +279,23 @@ Most organizations use existing container registries:
 
 ### Authentication
 ```bash
-# Basic authentication
-PLUGIN_REGISTRY_USER=plugin-reader
-PLUGIN_REGISTRY_PASS=secret-password
+# Registry credentials. After OCI_PLUGINS_REGISTRY_ comes the registry host, in
+# upper case and with "_" for "."
+OCI_PLUGINS_REGISTRY_REGISTRY_COMPANY_COM_USERNAME=plugin-reader
+OCI_PLUGINS_REGISTRY_REGISTRY_COMPANY_COM_PASSWORDENV=REGISTRY_PASSWORD   # Variable that holds the password
 
-# Token-based authentication  
-PLUGIN_REGISTRY_TOKEN=ghp_token_here
-
-# Registry-specific authentication
-# Configure per registry requirements
+# Token-based authentication
+OCI_PLUGINS_REGISTRY_GHCR_IO_TOKENENV=GHCR_TOKEN   # Variable that holds the token
 ```
 
 ## Security Considerations
 
 ### Signature Verification
 ```bash
-# Required for production
-PLUGINS_VERIFY_SIGNATURES=true
-PLUGINS_TRUSTED_KEYS_PATH=/etc/microgateway/trusted
+# Refuse OCI plugins without a valid signature (default: true).
+# Enterprise Edition only: Community Edition does not verify signatures.
+OCI_PLUGINS_REQUIRE_SIGNATURE=true
+OCI_PLUGINS_PUBKEY_FILE_CI=/etc/microgateway/trusted/ci-cosign.pub
 
 # Public key distribution
 # Include trusted public keys in gateway deployment
@@ -305,8 +304,8 @@ PLUGINS_TRUSTED_KEYS_PATH=/etc/microgateway/trusted
 
 ### Registry Security
 ```bash
-# Registry allowlist
-PLUGINS_ALLOWED_REGISTRIES="registry.company.com,ghcr.io"
+# Registry allowlist (not set: all are allowed)
+OCI_PLUGINS_ALLOWED_REGISTRIES="registry.company.com,ghcr.io"
 
 # Digest pinning (recommended)
 # Always use digest references in production

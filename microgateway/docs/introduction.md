@@ -24,9 +24,8 @@ The Microgateway acts as a proxy between your applications and AI/LLM providers,
 - Horizontal scaling support
 
 ### **Security & Authentication**
-- **Token-Based Authentication**: Secure API access with scoped tokens
+- **Token-Based Authentication**: Secure API access with tokens
 - **AES-256 Encryption**: Secure storage of API keys and sensitive data
-- **IP Whitelisting**: Optional IP address restrictions per application
 - **TLS Support**: HTTPS encryption with certificate management
 - **Multi-Tenant Isolation**: Complete separation between applications
 
@@ -167,9 +166,8 @@ The microgateway supports three operational modes:
 
 ### **Security & Compliance**
 - **Centralized Security**: Single point for security policy enforcement
-- **Audit Trail**: Complete audit logging for compliance
-- **Data Privacy**: Configurable data retention and anonymization
-- **Access Control**: Fine-grained permission management
+- **Data Retention**: Configurable retention of analytics data
+- **Access Control**: Per-application access to LLMs
 
 ### **Operational Excellence**
 - **Unified Management**: Single interface for multiple LLM providers

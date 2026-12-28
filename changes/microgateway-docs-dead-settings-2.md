@@ -1,0 +1,11 @@
+---
+section: upgrade
+group: Gateway
+---
+- **The rest of the Microgateway docs no longer describe settings and protections that do not exist.** This continues the cleanup of the security and performance pages. If you set one of the variables below on a Microgateway, removing it changes nothing.
+  - **Never read:** `PROXY_LOGGING_ENABLED`, `LOG_REQUEST_BODY`, `LOG_RESPONSE_BODY`, `LOG_HEADERS`, `LOG_FILE_PATH`, `LOG_OUTPUT`, `REDACT_*`, `REDACTION_PATTERNS`, `SECURITY_ENABLE_HSTS`, `SECURITY_ENABLE_CSP`, `SECURITY_ENABLE_CSRF`, `TOKEN_EXPIRY`, `GATEWAY_ENABLE_BUDGETS`, `BUDGET_CHECK_ENABLED`, `MAX_EDGE_CONNECTIONS`, `EDGE_FAILOVER_ENABLED`, `DB_ANALYTICS_*`, `DB_FAILOVER_*`, `GRPC_KEEPALIVE_*`, `FEATURE_*`, `PLUGINS_ENABLED` and `AI_STUDIO_CONTROLLER_*`, among others.
+  - **Read, but without effect:** `GATEWAY_ENABLE_FILTERS` (filters always run), `GATEWAY_ENABLE_ANALYTICS`, `ANALYTICS_REALTIME`, `PLUGINS_CONFIG_POLL_INTERVAL` and `CACHE_*`. The reference tables now say so.
+  - **Wrong names:** these are the ones that work: `ENABLE_METRICS` (not `METRICS_ENABLED`), `ENABLE_TRACING` (not `TRACING_ENABLED`), `ENABLE_PROFILING` (not `PROFILE_ENABLED`), `CORS_ALLOWED_ORIGINS` (not `SECURITY_CORS_ORIGINS`), `ANALYTICS_RETENTION_DAYS` (not `DB_ANALYTICS_RETENTION_DAYS`), and `CONTROL_ENDPOINTS` for a list of control planes (`CONTROL_ENDPOINT` takes one).
+- **The Microgateway writes no proxy log file and has no redaction settings.** The proxy logs page described both. Request and response bodies are stored only with `ANALYTICS_STORE_REQUESTS` and `ANALYTICS_STORE_RESPONSES` (both off by default), and then as they are, up to `ANALYTICS_MAX_BODY_SIZE`.
+- **A Microgateway token with the scope `read` is not read-only.** The docs showed such tokens for monitoring. The scope is not checked, so the token can call the LLMs of its App like any other token. Revoke such a token if its holder should not call LLMs. Only the management API checks a scope: `admin` or `*`.
+- **Example values in the Microgateway docs that stopped the gateway from starting are corrected.** Several `ENCRYPTION_KEY` examples did not have exactly 32 characters, and `GOMEMLIMIT` needs a unit such as `MiB`, not `MB`.

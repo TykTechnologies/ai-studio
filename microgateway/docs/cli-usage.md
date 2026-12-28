@@ -134,7 +134,6 @@ mgw app create \
   --budget=5000.0 \
   --reset-day=1 \
   --rate-limit=1000 \
-  --allowed-ips="203.0.113.1,203.0.113.2" \
   --llm-ids="1,2,3"
 ```
 
@@ -189,12 +188,6 @@ mgw token create \
   --name="Admin Token" \
   --scopes="admin" \
   --expires=24h
-
-# Create read-only token
-mgw token create \
-  --app-id=1 \
-  --name="Read Only Token" \
-  --scopes="read"
 
 # Get token information
 mgw token info abc123def456
@@ -459,7 +452,7 @@ mgw analytics events 1 --format=json | jq '.data[] | select(.status_code >= 400)
 ```bash
 # Token rotation
 OLD_TOKEN="old-token-value"
-NEW_TOKEN=$(mgw token create --app-id=1 --name="New Token" --expires=30d --format=json | jq -r '.data.token')
+NEW_TOKEN=$(mgw token create --app-id=1 --name="New Token" --expires=720h --format=json | jq -r '.data.token')
 mgw token revoke $OLD_TOKEN
 
 # Configuration backup

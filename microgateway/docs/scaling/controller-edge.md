@@ -41,7 +41,7 @@ GATEWAY_MODE=control
 # gRPC server configuration
 GRPC_PORT=50051
 GRPC_HOST=0.0.0.0
-GRPC_TLS_ENABLED=false
+GRPC_TLS_ENABLED=true
 GRPC_TLS_CERT_PATH=/path/to/cert.pem
 GRPC_TLS_KEY_PATH=/path/to/key.pem
 GRPC_AUTH_TOKEN=secure-auth-token
@@ -49,11 +49,6 @@ GRPC_AUTH_TOKEN=secure-auth-token
 # Database configuration (required)
 DATABASE_TYPE=postgres
 DATABASE_DSN="postgres://user:pass@postgres:5432/microgateway"
-
-# Edge management
-MAX_EDGE_CONNECTIONS=100
-EDGE_HEARTBEAT_TIMEOUT=60s
-CONFIG_PROPAGATION_TIMEOUT=30s
 ```
 
 ### Control Instance Startup
@@ -86,8 +81,8 @@ EDGE_ID=edge-region-1
 EDGE_NAMESPACE=production
 EDGE_AUTH_TOKEN=secure-auth-token
 
-# TLS configuration (optional)
-EDGE_TLS_ENABLED=false
+# TLS configuration
+EDGE_TLS_ENABLED=true
 EDGE_TLS_CERT_PATH=/path/to/client-cert.pem
 EDGE_TLS_KEY_PATH=/path/to/client-key.pem
 EDGE_TLS_CA_PATH=/path/to/ca.pem
@@ -96,7 +91,6 @@ EDGE_SKIP_TLS_VERIFY=false
 # Reconnection settings
 EDGE_RECONNECT_INTERVAL=5s
 EDGE_HEARTBEAT_INTERVAL=30s
-EDGE_MAX_RECONNECT_ATTEMPTS=10
 ```
 
 ### Edge Instance Startup
@@ -266,9 +260,7 @@ services:
 ### Edge Failover
 ```bash
 # Edge with multiple control endpoints
-CONTROL_ENDPOINT=control-primary.company.com:50051,control-backup.company.com:50051
-EDGE_FAILOVER_ENABLED=true
-EDGE_FAILOVER_TIMEOUT=30s
+CONTROL_ENDPOINTS=control-primary.company.com:50051,control-backup.company.com:50051
 
 # Edge automatically switches to backup if primary fails
 ```
@@ -287,35 +279,9 @@ DATABASE_DSN="postgres://user:pass@postgres-primary:5432/microgateway?fallback_a
 ```bash
 # gRPC server tuning
 GRPC_MAX_CONCURRENT_STREAMS=1000
-GRPC_KEEPALIVE_TIME=30s
-GRPC_KEEPALIVE_TIMEOUT=5s
-GRPC_MAX_CONNECTION_IDLE=5m
 
-# Edge client tuning
-EDGE_MAX_RECEIVE_MESSAGE_SIZE=4MB
-EDGE_MAX_SEND_MESSAGE_SIZE=4MB
-EDGE_KEEPALIVE_TIME=30s
-```
-
-### Configuration Caching
-```bash
-# Edge cache configuration
-EDGE_CACHE_SIZE=1000
-EDGE_CACHE_TTL=1h
-EDGE_CACHE_CLEANUP_INTERVAL=10m
-
-# Control cache configuration
-CONTROL_EDGE_CACHE_SIZE=10000
-CONTROL_CONFIG_CACHE_TTL=5m
-```
-
-### Batch Configuration Updates
-```bash
-# Batch configuration changes for efficiency
-# Control batches multiple changes before propagation
-CONFIG_BATCH_SIZE=100
-CONFIG_BATCH_TIMEOUT=5s
-CONFIG_PROPAGATION_WORKERS=10
+# Control and edge: largest message, in bytes
+GRPC_MAX_MESSAGE_SIZE=16777216
 ```
 
 ## Monitoring and Debugging
