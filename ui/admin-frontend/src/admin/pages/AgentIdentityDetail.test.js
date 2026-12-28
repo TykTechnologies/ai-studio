@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import testTheme from "../utils/testTheme";
+import RouteSnackbar from "../../components/common/RouteSnackbar";
 import AgentIdentityDetail, { actionsFor } from "./AgentIdentityDetail";
 
 // One agent (TAS-118): details, spend and last seen from the App's
@@ -58,6 +59,7 @@ const renderDetail = () =>
           <Route path="/admin/agent-identities/:id" element={<AgentIdentityDetail />} />
           <Route path="/admin/agent-identities" element={<span>the agents list</span>} />
         </Routes>
+        <RouteSnackbar />
       </MemoryRouter>
     </ThemeProvider>
   );
@@ -132,9 +134,9 @@ describe("AgentIdentityDetail", () => {
     });
 
     it.each([
-      ["a user's agent", {}, "active", "Reject and delete", "the agents list"],
-      ["a project's agent", { managed_by_project: true, owner_type: "project", project_id: 4 }, "suspended", "Reject and revoke", "revoked"],
-    ])("approves and rejects %s in the token approvals", async (_, attributes, status, rejectLabel, afterReject) => {
+      ["a user's agent", {}, "active", "Reject and delete", "the agents list", "Agent rejected and deleted"],
+      ["a project's agent", { managed_by_project: true, owner_type: "project", project_id: 4 }, "suspended", "Reject and revoke", "revoked", "Agent rejected."],
+    ])("approves and rejects %s in the token approvals", async (_, attributes, status, rejectLabel, afterReject, notice) => {
       mockEnterprise = true;
       const pending = waiting({ ...attributes, agent_status: status, metadata: inApprovals });
       apiClient.post.mockResolvedValue({});
@@ -143,6 +145,7 @@ describe("AgentIdentityDetail", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
       expect(await screen.findByText("active")).toBeInTheDocument();
       expect(apiClient.post).toHaveBeenCalledWith("/apps/9/token-binding/approve");
+      expect(screen.getByText(/^Agent approved\./)).toBeInTheDocument();
 
       cleanupAndRender(() => svc.getAgentApp.mockResolvedValueOnce(pending).mockResolvedValue(agent({ ...attributes, agent_status: "revoked" })));
       expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
@@ -153,6 +156,7 @@ describe("AgentIdentityDetail", () => {
       fireEvent.click(await screen.findByRole("button", { name: rejectLabel }));
       await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/9/token-binding/reject"));
       expect(await screen.findByText(afterReject)).toBeInTheDocument();
+      expect(await screen.findByText(notice)).toBeInTheDocument();
       expect(svc.approveAgentKey).not.toHaveBeenCalled();
     });
 
