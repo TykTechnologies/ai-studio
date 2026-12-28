@@ -128,21 +128,22 @@ describe("Model price 1 hour cache write price (TAS-47)", () => {
     const unset = stored(0);
     Object.assign(unset.data.data.attributes, { cache_write_pt: 0, cache_read_pt: 0 });
     apiClient.get.mockResolvedValue(unset);
-    let view = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    const view = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
     expect(await screen.findByText(write)).toBeInTheDocument();
     expect(screen.getByText(read)).toBeInTheDocument();
     expect(screen.queryByText("0.00 USD")).not.toBeInTheDocument();
     view.unmount();
 
-    view = renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
+    renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
     expect(await screen.findByText(write)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Cache Write Tokens(?!,)/), { target: { value: "3.75" } });
     expect(screen.queryByText(write)).not.toBeInTheDocument();
     expect(screen.getByText(read)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Cache Read Tokens/), { target: { value: "0.3" } });
     expect(screen.queryByText(read)).not.toBeInTheDocument();
-    view.unmount();
+  });
 
+  it("shows set cache prices per million on the details page", async () => {
     apiClient.get.mockResolvedValue(stored(0));
     renderAt("/admin/model-prices/7", <ModelPriceDetail />);
     expect(await screen.findByText("3.75 USD")).toBeInTheDocument();

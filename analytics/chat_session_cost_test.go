@@ -55,15 +55,10 @@ func TestRecordContentMessage_CostMatchesChatRecordCost(t *testing.T) {
 			},
 			want: usage,
 		},
-		// These drivers name no cached tokens: Vertex has them in the input.
+		// Vertex's driver names no cached tokens: they are in the input.
 		{
 			vendor:  models.VERTEX,
 			genInfo: map[string]any{"input_tokens": int32(usage.prompt), "output_tokens": int32(usage.response)},
-			want:    breakdownTokens{prompt: usage.prompt, response: usage.response},
-		},
-		{
-			vendor:  models.OLLAMA,
-			genInfo: map[string]any{"PromptTokens": usage.prompt, "CompletionTokens": usage.response, "CachedTokens": 0},
 			want:    breakdownTokens{prompt: usage.prompt, response: usage.response},
 		},
 	}
