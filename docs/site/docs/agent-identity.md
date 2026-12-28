@@ -20,6 +20,7 @@ AI Studio records who is behind every authenticated gateway request: the **agent
 | Narrowing an agent to its user's access | No | Yes |
 | Sign-in tokens for coding tools | No | Yes |
 | Identity requirements on LLMs and data sources | No | Yes |
+| Assurance levels and the minimum assurance of agents | No | Yes |
 
 ## Terms
 
@@ -46,18 +47,20 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 |---|---|
 | Owner | A user or, for an agent in a project, the project. Set when the agent is created. |
 | Agent type | A label you choose, such as `coding`. It counts as verified in analytics. |
-| Minimum assurance | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Enterprise Microgateways enforce it: see [Before you set an agent's minimum assurance](#before-you-set-an-agent-s-minimum-assurance). |
+| Minimum assurance (Enterprise) | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Microgateways enforce it: see [Before you set an agent's minimum assurance](#before-you-set-an-agent-s-minimum-assurance). |
 | Status | `active`, `suspended` or `revoked`, or **Awaiting approval** until an administrator [approves](#approve-and-reject) the agent. |
 | Identity bindings | The credentials that resolve to this agent. |
 
-**Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
+**Agents** in the admin menu lists them all. You can filter by status, agent type and owner, in the Enterprise Edition also by minimum assurance and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
 
-Users see their own agents and their projects' agents under **Agents** in the portal. An agent's page there lists what it can reach: models, tools, data sources and MCP servers. For each MCP server it says [who governs access](./tyk-mcp-integration.md#who-governs-access). Like the admin page, it shows the [assurance level](#assurance-of-each-identity) of each of the agent's identities. When an identity provider alone governs everything the agent can reach, the page offers no **Suspend** and tells the user to suspend the agent at the identity provider.
+**Last seen** is the agent's latest model call, or its latest MCP call through a Tyk Gateway, in the last 90 days. Calls to AI Studio's tools and to data sources don't count.
+
+Users see their own agents and their projects' agents under **Agents** in the portal. An agent's page there lists what it can reach: models, tools, data sources and MCP servers. For each MCP server it says [who governs access](./tyk-mcp-integration.md#who-governs-access). In the Enterprise Edition it shows the [assurance level](#assurance-of-each-identity) of each of the agent's identities, like the admin page. When an identity provider alone governs everything the agent can reach, the page offers no **Suspend** and tells the user to suspend the agent at the identity provider.
 
 ### Create an agent
 
 - **In a project (Enterprise):** open the project's **Members** tab and add an agent. It gets the project's assets, and an allocation under the project's budget. See [Agent members](./projects-admin.md#agent-members).
-- **On its own:** open **Agents** and choose **Add agent**. The form is the App form, with an **Owner** (the user responsible for the agent), an **Agent type** and a **Minimum assurance**. It needs `apps` write. AI Studio then opens the agent's page, where you add its [identity bindings](#identity-bindings).
+- **On its own:** open **Agents** and choose **Add agent**. The form is the App form, with an **Owner** (the user responsible for the agent), an **Agent type** and, in the Enterprise Edition, a **Minimum assurance**. It needs `apps` write. AI Studio then opens the agent's page, where you add its [identity bindings](#identity-bindings).
 
 In the API, create an App with `kind` set to `agent`:
 
@@ -73,7 +76,7 @@ An App's kind and owner cannot change after it is created.
 
 ### Edit an agent
 
-**Edit agent** on the agent's page changes its agent type and minimum assurance. A full administrator can also set [which users it may name](#let-an-agent-name-the-user-it-acts-for). You can also change the type and minimum assurance on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
+**Edit agent** on the agent's page changes its agent type and, in the Enterprise Edition, its minimum assurance. A full administrator can also set [which users it may name](#let-an-agent-name-the-user-it-acts-for). You can also change the type and minimum assurance on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
 
 You cannot edit a revoked agent on its page.
 
@@ -118,9 +121,10 @@ These rules apply on Microgateways, including [custom plugin endpoints](./plugin
 
 The rules are those of [identity requirements](#identity-requirements-enterprise):
 
-- **It needs the Enterprise Edition.** In the Community Edition, saving a level is refused with 402. You can still clear one that is stored.
+- **It needs the Enterprise Edition.** In the Community Edition, saving a level is refused with 402. A level stored under an earlier Enterprise license stays visible on the agent's page, and you can clear it under **Edit agent**.
 - **Upgrade Microgateways first.** An older one ignores the level and serves the agent, so setting or changing it is refused with 409 while one that would receive the agent is connected. The answer lists them. An older Microgateway that connects later is not checked.
 - **A Community Edition Microgateway refuses every call as an agent that has a level**, because it cannot check it.
+- **Only Microgateways apply an agent's minimum assurance.** AI Studio's own gateway does not.
 
 ### Identity bindings
 
@@ -150,7 +154,7 @@ When a token names both an actor and a client, and they are bound to different a
 
 #### Assurance of each identity
 
-The **Assurance** column on an agent's page shows the [assurance level](#assurance-levels) that a call signed in with each identity gets:
+In the Enterprise Edition, the **Assurance** column on an agent's page shows the [assurance level](#assurance-levels) that a call signed in with each identity gets:
 
 | Identity | Level |
 |---|---|
@@ -161,7 +165,7 @@ The **Assurance** column on an agent's page shows the [assurance level](#assuran
 
 A key that is switched off is marked **Switched off**. While it is off, calls made with any of the agent's identities are refused, not only those made with the key.
 
-**Minimum assurance required** on the same page is a setting: the lowest level accepted. Enterprise Microgateways refuse a call below it.
+**Minimum assurance required** on the same page (Enterprise) is a setting: the lowest level accepted. Microgateways refuse a call below it.
 
 In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding's `assurance_levels`, and in `own_key` for the agent's own key. `switched_off` marks a key that is off.
 

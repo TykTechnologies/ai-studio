@@ -62,12 +62,12 @@ The 2.3.0 release notes (`CHANGELOG-v2.3.0.md`, "Before you upgrade" and "Upgrad
 
 ## App quota
 
-Administrators can limit how many Apps each user creates for themselves, through the AI Portal or a plugin. Apps an administrator creates in the admin area do not count against it; they count only against the licence's App limit.
+Administrators can limit how many Apps each user creates for themselves, through the AI Portal or a plugin. The quota does not stop an administrator from creating Apps for a user in the admin area, but those Apps count toward the user's quota.
 
 - **The global default** is set with the environment variable `DEFAULT_APP_QUOTA`: a number, or `*` for unlimited. When it is not set, each user may create **1** App.
 - **A team's quota** overrides the default for its members: open the team (**Admin > Access > Teams**), and in **App quota** set **Apps per member**, or choose **Unlimited**. Removing a team's quota returns its members to the default. The API is `GET`, `PUT` and `DELETE /api/v1/groups/{id}/app-quota`.
 - **A user in several teams** gets the most generous quota among their teams that set one, and the default only if none does.
-- The quota counts the Apps the user owns. The AI Portal's App builder shows "You are using 1 of 3 apps you may create", and creating one more is refused with the same 409 `QUOTA_EXCEEDED` message. A user's quota is at `GET /common/me/app-quota`.
+- The quota counts the Apps and agents the user owns. Apps that a project manages, such as the App of each member, do not count. The AI Portal's App builder shows "You are using 1 of 3 apps you may create", and creating one more is refused with the same 409 `QUOTA_EXCEEDED` message. A user's quota is at `GET /common/me/app-quota`.
 
 Community Edition has no App quota.
 

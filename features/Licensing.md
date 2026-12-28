@@ -57,7 +57,8 @@ are notified.
 
 Enterprise Edition also has a per-user **App quota** for self-service App
 creation (portal and plugin SDK), set globally with `DEFAULT_APP_QUOTA` and
-per team. It is not part of the licence. See the admin guide,
+per team. It counts the Apps and agents a user owns, without the Apps a
+project manages. It is not part of the licence. See the admin guide,
 [License and Quotas](../docs/site/docs/license.md).
 
 ## Validation
