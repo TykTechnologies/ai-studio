@@ -1,6 +1,6 @@
 # Coding Agents
 
-AI Studio recognises coding agents, such as Claude Code and Codex, by the headers they send. It records which agent made each call, its version, and the session the call belongs to. You use this to:
+AI Studio recognizes coding agents, such as Claude Code and Codex, by the headers they send. It records which agent made each call, its version, and the session the call belongs to. You use this to:
 
 - see what each coding agent and each coding session costs;
 - find calls from agent versions you don't accept;
@@ -10,7 +10,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 
 > **It is information, not access control.** A client can send any header. A detected agent is never treated as verified, and detection never allows or refuses a call. To have a verified agent type, use a [registered agent](./agent-identity.md#agents) or [sign-in from coding tools](./coding-agent-sign-in.md) (Enterprise).
 
-## What is recognised
+## What is recognized
 
 | Agent | Agent type ID | Version | Session headers read |
 |---|---|---|---|
@@ -19,7 +19,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 | OpenCode | `opencode` | Yes | From 1.18.0 |
 | Goose | `goose` | No | Yes |
 
-An older version is still recognised, but AI Studio doesn't read its session headers. We checked these headers with Claude Code 2.1.304 and 2.1.355, Codex 0.160.1 and 0.179.0, OpenCode 1.18.23, 1.19.6 and 2.6.6, and Goose 1.64.0.
+An older version is still recognized, but AI Studio doesn't read its session headers. We checked these headers with Claude Code 2.1.304 and 2.1.355, Codex 0.160.1 and 0.179.0, OpenCode 1.18.23, 1.19.6 and 2.6.6, and Goose 1.64.0.
 
 ### What you see for each agent
 
@@ -39,7 +39,7 @@ An older version is still recognised, but AI Studio doesn't read its session hea
 
 ### Other agents
 
-Cursor, Warp, Amp and Windsurf are not among the recognised agents, and AI Studio reads no session headers from them. **They cannot be governed per session.** For calls of theirs that reach the gateway, use the App: its key, budget, rate limits and filters apply as to any client.
+Cursor, Warp, Amp and Windsurf are not among the recognized agents, and AI Studio reads no session headers from them. **They cannot be governed per session.** For calls of theirs that reach the gateway, use the App: its key, budget, rate limits and filters apply as to any client.
 
 If a client lets you add request headers, you can name the agent and the session yourself:
 
@@ -48,9 +48,9 @@ If a client lets you add request headers, you can name the agent and the session
 | `X-Tyk-Agent-Type` | An agent type ID: lowercase letters, digits, `_`, `-` and `.`, at most 64 characters |
 | `X-Tyk-Session-Id` | An ID that is the same for the whole session: at most 200 printable ASCII characters, no spaces |
 
-You can also [add an agent type](#agent-types) that recognises the client by its `User-Agent`.
+You can also [add an agent type](#agent-types) that recognizes the client by its `User-Agent`.
 
-Don't send `X-Tyk-Agent-Type` from an agent that AI Studio recognises anyway. With an App key, the header replaces the detected type and the version is lost, so [version rules](#version-rules) never flag the call. Calls with a sign-in token keep their version.
+Don't send `X-Tyk-Agent-Type` from an agent that AI Studio recognizes anyway. With an App key, the header replaces the detected type and the version is lost, so [version rules](#version-rules) never flag the call. Calls with a sign-in token keep their version.
 
 A [policy pack](./coding-agent-policies.md) makes the agent send this header if `headers.agent_type` is `true`. Leave that setting off for agents that use an App key.
 
@@ -112,7 +112,7 @@ What you see depends on your permissions:
 - **A session belongs to one App and one user.** If the App's callers are not signed in, the user is unknown, and callers who send the same session ID share one session. Don't read such a session as one person's.
 - **Nothing says that a session is over.** AI Studio shows the first and the last call.
 - **Guardrail judge calls are left out.** They are not the agent's own calls.
-- **Tool calls** are counted from this release on. Earlier calls show 0. Calls through Amazon Bedrock's Converse API always show 0.
+- **Tool calls** are counted from version 2.4.0 on. Earlier calls show 0. Calls through Amazon Bedrock's Converse API always show 0.
 - **Reasoning tokens** (in the API) are not recorded for Bedrock's Converse API.
 - **Delay:** calls through AI Studio's own gateway appear after about a second. Microgateways send theirs in batches.
 - **After a crash of AI Studio,** up to a second of session updates can be missing, such as a session's last call time. Spend and budgets don't depend on them.
@@ -155,7 +155,7 @@ You can filter by agent type, agent type source and session ID. Two more filters
 
 | Status | Meaning | You can change | You can delete |
 |---|---|---|---|
-| **Built-in** | Comes with AI Studio: the four recognised agents, and `generic` for other tools that [sign in](./coding-agent-sign-in.md) | The version rules | No |
+| **Built-in** | Comes with AI Studio: the four recognized agents, and `generic` for other tools that [sign in](./coding-agent-sign-in.md) | The version rules | No |
 | **Custom** | Added by an administrator | Everything but the ID | Yes |
 | **Discovered** | Seen in calls only | Everything but the ID, which makes it custom | Yes |
 
@@ -209,7 +209,7 @@ To give a coding agent its own budget code and limit, create a [project for it](
 
 ## Rate limits
 
-A [rate limit rule](./rate-limiting.md) for an agent type counts **verified types only**: registered agents and sign-in tokens. A coding agent that AI Studio only recognised by its headers isn't limited by such a rule. Older Microgateways skip these rules until you upgrade them.
+A [rate limit rule](./rate-limiting.md) for an agent type counts **verified types only**: registered agents and sign-in tokens. A coding agent that AI Studio only recognized by its headers isn't limited by such a rule. Older Microgateways skip these rules until you upgrade them.
 
 ## See also
 

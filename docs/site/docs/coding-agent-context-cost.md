@@ -284,5 +284,5 @@ To start a what-if calculation, send either `start_date` and `end_date` or `sess
 
 - [Context Ledger](./context-ledger.md): switch it on, disk space, privacy, how exact it is
 - [Taxonomies and Classifier Model](./context-ledger-taxonomies.md): your own categories
-- [Coding Agents](./coding-agents.md): recognised agents and sessions
+- [Coding Agents](./coding-agents.md): recognized agents and sessions
 - [Compliance Events](./compliance-events.md)

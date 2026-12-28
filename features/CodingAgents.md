@@ -41,14 +41,14 @@ What a session's context was made of: [ContextLedger.md](ContextLedger.md).
 
 ## Detection
 
-| Type | Recognised by | Session headers read from | Verified with |
+| Type | Recognized by | Session headers read from | Verified with |
 |---|---|---|---|
 | `claude_code` | `User-Agent: claude-cli/` | 2.1.0 | 2.1.304, 2.1.355 |
 | `codex` | Codex's product names in `User-Agent` or `Originator` | 0.160.0 | 0.160.1, 0.179.0 |
 | `opencode` | `User-Agent: opencode/` | 1.18.0 | 1.18.23, 1.19.6, 2.6.6 |
 | `goose` | the format of `Agent-Session-Id` | any (sends no version) | 1.64.0 |
 
-The recordings are in `testdata/agent_tracing/harness`. An older version is recognised, but its session headers are not read. Agent tracing uses the same functions, so the two never disagree on a header's value.
+The recordings are in `testdata/agent_tracing/harness`. An older version is recognized, but its session headers are not read. Agent tracing uses the same functions, so the two never disagree on a header's value.
 
 ## Coverage
 
@@ -127,4 +127,4 @@ Three known differences to the agent trace, kept on purpose:
 
 ## Schema versions
 
-80 the `agent_types` and `work_units` tables and the chat record columns, 83 `last_seen_version` and `request_count`. Both are additive; the minimum reader stays 77.
+80 the `agent_types` and `work_units` tables and the chat record columns, 83 `last_seen_version` and `request_count`. Both are additive.

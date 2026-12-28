@@ -210,5 +210,5 @@ In `PUT /ledger-settings`, `enabled` and `retention_days` are required. What els
 
 - [Context Ledger](./context-ledger.md): what is recorded, disk space and exactness
 - [Decision Models](./decision-models.md): providers, prices and analytics
-- [Coding Agents](./coding-agents.md): recognised agents and coding sessions
+- [Coding Agents](./coding-agents.md): recognized agents and coding sessions
 - [Observability](./observability.md): all metrics

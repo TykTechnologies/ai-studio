@@ -102,7 +102,7 @@ export default defineConfig({
           { text: 'Agent Identity', link: '/docs/agent-identity' }, // Agents, verified users, assurance levels (TAS-84)
           { text: 'Workload Identity with SPIFFE (Enterprise)', link: '/docs/workload-identity' }, // SVIDs instead of stored keys (TAS-123)
           { text: 'MCP OAuth', link: '/docs/mcp-oauth' }, // OAuth for MCP clients, ID-JAG, client metadata URLs
-          { text: 'Coding Agents', link: '/docs/coding-agents' }, // Recognised agents and their sessions (TAS-99)
+          { text: 'Coding Agents', link: '/docs/coding-agents' }, // Recognized agents and their sessions (TAS-99)
           { text: 'Set Up a Coding Agent from the Portal', link: '/docs/coding-agent-setup' }, // TAS-101
           { text: 'Sign In from Coding Tools (Enterprise)', link: '/docs/coding-agent-sign-in' }, // TAS-122
           { text: 'Install tyk-ai', link: '/docs/tyk-ai-install' }, // Sign-in helper; the Portal links this page

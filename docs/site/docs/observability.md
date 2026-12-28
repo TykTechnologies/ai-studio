@@ -153,7 +153,7 @@ conventions, and keep their own names:
 | `aistudio_tool_calls_total` | `tool_name`, `app_id` | Tool / MCP invocations |
 | `aistudio_agent_tokens_total` | `agent_type`, `request_class`, `vendor`, `type` | Tokens of calls with a known agent type. See [Agent token metric](#agent-token-metric) |
 | `aistudio_agent_sessions_not_recorded_total` | | [Coding sessions](./coding-agents.md#coding-sessions) that could not be stored. The usage of their calls is recorded |
-| `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognised coding agent that were malformed and ignored |
+| `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognized coding agent that were malformed and ignored |
 | `aistudio_agent_types_not_listed_total` | | Unknown agent types left out of the [catalog](./coding-agents.md#agent-types) because the discovered list was full |
 | `aistudio_agent_type_calls_dropped_total` | | Calls not counted in the agent type catalog because too many different types came at once. Their usage is recorded |
 | `aistudio_decision_questions_total` | `vendor`, `model`, `outcome` | Questions put to [decision models](./decision-models.md); `outcome` is `answered` or `refused` |
@@ -601,7 +601,7 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
 
 ### Coding agents on spans
 
-The hop span of a call from a [recognised coding agent](./coding-agents.md) also has these attributes. The client reports them itself, and nothing verifies them. An attribute is left out when its value is unknown or malformed.
+The hop span of a call from a [recognized coding agent](./coding-agents.md) also has these attributes. The client reports them itself, and nothing verifies them. An attribute is left out when its value is unknown or malformed.
 
 | Attribute | Value |
 |---|---|

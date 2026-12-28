@@ -137,7 +137,7 @@ A pack can be assigned in three places. The first match applies, and packs are n
 2. the project, for every agent type (`project_id` only);
 3. the agent type everywhere (`agent_type` only).
 
-AI Studio has settings for Claude Code and Codex only. For another agent type an assignment changes nothing on the machine.
+AI Studio has settings for Claude Code and Codex only. A policy can't be assigned to OpenCode yet. For any other agent type an assignment changes nothing on the machine.
 
 **Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
 
@@ -389,7 +389,7 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 
 - **Wider path rules.** Claude Code reads some path rules more widely than they are written: `write:Makefile` also covers `sub/Makefile`. An allow rule like that is left out, and the warning says what to write instead.
 - **Sandbox.** The user can still exclude single commands from a locked sandbox. With it on, Claude Code does not start on native Windows, and on Linux and WSL2 it needs `bubblewrap` and `socat`. On Ubuntu 24.04, `bubblewrap` also needs [its AppArmor profile](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap); without it, Claude Code does not start with a locked sandbox. The lock was tested on Linux only.
-- **Telemetry with the gateway sign-in.** Claude Code only takes the endpoint from the settings that AI Studio serves after the sign-in, so [assign the policy](#publish-and-assign-a-policy), also if you install all settings on the machine. Each developer is asked to approve the endpoint the first time and when it changes; a developer who declines cannot start a session, and is asked again at the next start. `claude -p` does not ask. If a policy with an endpoint was assigned before AI Studio served it, its developers are asked once after the update. The endpoint must use `https` and be on another host than the gateway, otherwise telemetry is left out with a warning. See [Anthropic's documentation](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector).
+- **Telemetry with the gateway sign-in.** Claude Code only takes the endpoint from the settings that AI Studio serves after the sign-in, so [assign the policy](#publish-and-assign-a-policy), also if you install all settings on the machine. Each developer is asked to approve the endpoint the first time and when it changes; a developer who declines cannot start a session, and is asked again at the next start. `claude -p` does not ask. The endpoint must use `https` and be on another host than the gateway, otherwise telemetry is left out with a warning. See [Anthropic's documentation](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector).
 - **MCP servers by name.** Users choose the names, so any server can have an allowed name. Allow servers by URL or command.
 - **MCP servers by name and URL.** Claude Code checks only the URL, or the command, and not the name next to it. The preview says so.
 - **Denied MCP names with a space** were accepted by Claude Code 2.1.358. This was tested with a local server named `claude.ai Slack`, not with a real claude.ai connector.
@@ -413,7 +413,7 @@ Names with a URL or a command were tested with Codex 0.180.0, against local stan
 ## See also
 
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md): for developers
-- [Coding Agents](./coding-agents.md): which agents are recognised, their sessions and the agent type catalog
+- [Coding Agents](./coding-agents.md): which agents are recognized, their sessions and the agent type catalog
 - [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
 - [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
 - [Projects](./projects-admin.md)

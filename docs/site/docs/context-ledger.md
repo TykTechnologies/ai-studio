@@ -14,7 +14,7 @@ It is off by default. Turn it on to answer questions such as:
 - **Calls through a hub-managed Microgateway** that sends its analytics to AI Studio. Calls through AI Studio's own gateway are not recorded.
 - **Microgateways that know the ledger.** Older ones record nothing until you upgrade them.
 - **`TYK_AI_SECRET_KEY`** on AI Studio and the Microgateway encryption key: `MICROGATEWAY_ENCRYPTION_KEY` on AI Studio and the same value as `ENCRYPTION_KEY` on the Microgateways. The ledger's own key is stored and sent encrypted with them.
-- **Coding agents that send a session ID.** See [Coding Agents](./coding-agents.md#what-is-recognised). A call without one is not recorded.
+- **Coding agents that send a session ID.** See [Coding Agents](./coding-agents.md#what-is-recognized). A call without one is not recorded.
 - **PostgreSQL** for anything but a trial. See [AI Studio on SQLite](#ai-studio-on-sqlite).
 
 ## Turn it on
@@ -286,6 +286,6 @@ Check in this order:
 
 - [Context Cost and Insights](./coding-agent-context-cost.md): where you see the figures
 - [Taxonomies and Classifier Model](./context-ledger-taxonomies.md): your own categories
-- [Coding Agents](./coding-agents.md): recognised agents and coding sessions
+- [Coding Agents](./coding-agents.md): recognized agents and coding sessions
 - [Observability](./observability.md): all metrics
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session, with content if you allow it

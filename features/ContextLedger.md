@@ -193,3 +193,4 @@ A call is counted as `recorded` when it is queued; `not_delivered` counts record
 - **87:** `ledger_roll_requests`, `ledger_session_days` and `ledger_settings.session_days_from`. Additive.
 - **92:** `ledger_calls.edge_namespace` and `ledger_fingerprints.namespace`. The two dictionary tables are dropped once and fill again from new calls. Code before 92 can't use the database: it would write dictionary entries without a namespace, which the column refuses.
 - **94:** `whatif_results` gains `status`, `error` and `finished_at` and loses `projected`. Code before 94 can't use the database: its migration adds `projected` again without a default, which fails once a run is saved.
+- **98:** `cache_write_1h_tokens` (nullable) in `ledger_daily_rollups`, `ledger_session_days`, `ledger_session_rollups` and `ledger_turn_rollups`: the part of the cache writes that is kept for an hour. Additive; NULL means not known.

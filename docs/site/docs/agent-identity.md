@@ -261,7 +261,7 @@ The preview also shows when a Microgateway would refuse every call, and why: the
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 
-A token for a user that AI Studio does not know is refused with `subject_not_provisioned`. See [Token Authentication](./token-authentication.md).
+When an agent acts for a person who is not linked to an AI Studio user, the request is refused with `subject_not_provisioned`. For other tokens, see [Tokens that name a person](./token-authentication.md#tokens-that-name-a-person).
 
 ## Sign-in tokens from coding tools (Enterprise)
 
@@ -313,7 +313,7 @@ These describe the client. They are always `declared`, never decide access, and 
 
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
 
-Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
+Coding agents such as Claude Code and Codex are recognized without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
 
 ## Identity in analytics
 
@@ -373,7 +373,7 @@ An agent that acts for nobody also has one value with its own key and another wi
 
 ## See also
 
-- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
+- [Coding Agents](./coding-agents.md): recognized agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
 - [Audit Trail](./audit-trail.md)
 - [Workload Identity with SPIFFE](./workload-identity.md)

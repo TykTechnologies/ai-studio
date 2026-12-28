@@ -254,7 +254,7 @@ The answer is an access token without a refresh token. It is valid for `OAUTH_AC
 
 ### Where the token works
 
-Hub-managed Microgateways accept it on the MCP endpoints of the agent's tools, for as long as the client stays bound to that agent. AI Studio's embedded gateway refuses it. Upgrade Microgateways first: an older one does not know these tokens and generally refuses them.
+Hub-managed Microgateways accept it on the MCP endpoints of the agent's tools, for as long as the client stays bound to that agent. AI Studio's embedded gateway refuses it. Upgrade Microgateways first: older ones do not support these tokens.
 
 ## Client metadata URLs
 

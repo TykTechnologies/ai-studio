@@ -160,7 +160,7 @@ When nothing rose, or it cannot be worked out, there is no driver.
 
 An "on behalf of" name is marked when any of that user's calls in the window was not verified, as [agent sessions](./agent-tracing.md#sessions) mark theirs. "(verification not recorded)" means that AI Studio doesn't know how the name was established, for example because the calls were recorded before 2.4.
 
-After these come the **project** and the **agent type** that grew the most, if there are any. They are listed apart because each covers several of the values above. An App anomaly has no project. Agent types are those of the [catalog](./coding-agents.md#agent-types), whether verified or only recognised.
+After these come the **project** and the **agent type** that grew the most, if there are any. They are listed apart because each covers several of the values above. An App anomaly has no project. Agent types are those of the [catalog](./coding-agents.md#agent-types), whether verified or only recognized.
 
 In a mass event with more than 200 scopes flagged in the same window, the Apps with the smallest excess are recorded without contributors, to keep the check fast. Their contributor list is empty.
 

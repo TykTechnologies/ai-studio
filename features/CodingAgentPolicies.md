@@ -2,7 +2,7 @@
 
 One neutral policy document for Claude Code and Codex, compiled into each agent's own settings. **Jira:** TAS-100 (policies and compiler), TAS-101 (setup in the Portal), TAS-102 (served settings). **User docs:** `docs/site/docs/coding-agent-policies.md`, `docs/site/docs/coding-agent-setup.md`.
 
-How agents are recognised, and the agent type catalog: [CodingAgents.md](CodingAgents.md).
+How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingAgents.md).
 
 ## Parts
 
@@ -12,7 +12,7 @@ How agents are recognised, and the agent type catalog: [CodingAgents.md](CodingA
 | Permission rule grammar | `pkg/agentpolicy/permission` |
 | Packs, versions, assignments | `models`, `services/policy_pack_service.go`, `api/policy_pack_handlers.go` |
 | Which pack applies | `models.ResolveAgentPolicy` |
-| Emitter framework, and one emitter per agent | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex` |
+| Emitter framework, and one emitter per agent | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex`, `emit/opencode` |
 | Preview, and the confirmation of what an agent does not enforce | `services/policy_preview.go` |
 | Files for managed machines (Enterprise) | `services/policy_mdm_pack.go`, `services/mdmpack`, `enterprise/features/mdm_packs` |
 | Setup in the Portal, for a project (Enterprise) or an App (Community) | `services/agent_setup.go`, `api/project_agent_setup_handlers.go`, `api/app_agent_setup_handlers.go` |

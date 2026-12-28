@@ -592,7 +592,7 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   Studio may still be checking them when you get the answer, and says so.
   Servers already in the
   aggregator get more tools the same way; you don't need to save it again.
-  The aggregator allows more only after the App's key does.
+  Normally the aggregator allows more only after the App's key does.
 - **Custom domains:** the aggregator has its own address, on the default domain.
   A server with a custom domain can also be called through it there.
 - **Several Gateway nodes with shared storage:** a node that missed a reload and
