@@ -210,7 +210,8 @@ type Service interface {
 	// DeleteTeamAppQuota removes a team's own quota, so its members get the
 	// global default again.
 	DeleteTeamAppQuota(db *gorm.DB, groupID uint) error
-	// UserAppQuota returns how many Apps a user owns and how many their
-	// quota allows for self-service creation.
+	// UserAppQuota returns how many Apps count toward a user's self-service
+	// quota (those they own, without the Apps a project manages) and how many
+	// their quota allows.
 	UserAppQuota(db *gorm.DB, userID uint) (used int64, max int64, unlimited bool, err error)
 }
