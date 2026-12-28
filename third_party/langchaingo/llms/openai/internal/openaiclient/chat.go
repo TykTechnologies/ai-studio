@@ -592,7 +592,8 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 
 	go func() {
 		defer close(responseChan)
-		finished := false // Tyk: a choice carried its finish reason
+		var selected streamChoice
+		finished := false // Tyk: the selected choice carried its finish reason
 		for scanner.Scan() {
 			line := scanner.Text()
 			if line == "" {
@@ -634,11 +635,7 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
-			// Tyk: for n > 1 this client streams only choice zero. For a single
-			// choice keep accepting providers that start numbering at one.
-			for payload.N > 1 && len(streamPayload.Choices) > 0 && streamPayload.Choices[0].Index != 0 {
-				streamPayload.Choices = streamPayload.Choices[1:]
-			}
+			selected.retain(&streamPayload)
 			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
 				finished = true
 			}
@@ -657,6 +654,34 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	return combineStreamingChatResponse(ctx, payload, responseChan)
 }
 
+// Tyk: the streaming client returns one choice. Prefer zero in the
+// initial batch, or follow the first available choice on one-based
+// providers. Use the same choice for content, tool indices and finish.
+// Usage and service tier still pass through even on choice-less frames.
+type streamChoice struct {
+	index    float64
+	selected bool
+}
+
+func (s *streamChoice) retain(p *StreamedChatResponsePayload) {
+	if !s.selected && len(p.Choices) > 0 {
+		s.index, s.selected = p.Choices[0].Index, true
+		for _, choice := range p.Choices {
+			if choice.Index == 0 {
+				s.index = 0
+				break
+			}
+		}
+	}
+	for i, choice := range p.Choices {
+		if choice.Index == s.index {
+			p.Choices = p.Choices[i : i+1]
+			return
+		}
+	}
+	p.Choices = nil
+}
+
 func combineStreamingChatResponse(
 	ctx context.Context,
 	payload *ChatRequest,
@@ -668,7 +693,8 @@ func combineStreamingChatResponse(
 		},
 	}
 
-	tools := toolCallStream{byIndex: make(map[int]int)}
+	// Tyk: assemble indexed calls separately from the legacy callback payload.
+	tools := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
 	for streamResponse := range responseChan {
 		if streamResponse.Error != nil {
 			return nil, streamResponse.Error
@@ -738,12 +764,11 @@ func combineStreamingChatResponse(
 			}
 		}
 	}
-	for _, call := range tools.calls {
-		if call.Function.Name == "" {
-			return nil, errors.New("stream ended with a tool call missing its function name")
-		}
+	calls, err := tools.finish()
+	if err != nil {
+		return nil, err
 	}
-	response.Choices[0].Message.ToolCalls = tools.calls
+	response.Choices[0].Message.ToolCalls = calls
 	return &response, nil
 }
 
@@ -764,78 +789,118 @@ type toolCallDelta struct {
 	ToolCall
 }
 
-// Keep calls in first-seen order. A provider index is a lookup key, never
-// a slice size. Some compatible providers send sparse indices.
+// Tyk: calls keep their first-seen order. Sparse indices are keys, never
+// slice sizes. Pointers keep each strings.Builder stationary as calls arrive.
 type toolCallStream struct {
-	calls   []ToolCall
-	byIndex map[int]int
+	calls   []*pendingToolCall
+	byIndex map[int]*pendingToolCall
+}
+
+type pendingToolCall struct {
+	ToolCall
+	args            strings.Builder
+	depth           int
+	quoted, escaped bool
+}
+
+// Legacy providers sometimes reuse an index without sending IDs. Track
+// object boundaries only for disambiguation, not JSON validation. Scan
+// each byte once, including escapes and braces split across fragments.
+func (c *pendingToolCall) appendArgs(part string) {
+	c.args.WriteString(part)
+	for i := 0; i < len(part); i++ {
+		switch {
+		case c.escaped:
+			c.escaped = false
+		case c.quoted && part[i] == '\\':
+			c.escaped = true
+		case part[i] == '"':
+			c.quoted = !c.quoted
+		case c.quoted:
+			continue
+		case part[i] == '{' || part[i] == '[':
+			c.depth++
+		case part[i] == '}' || part[i] == ']':
+			c.depth--
+		}
+	}
+}
+
+// Only a fresh opening can separate calls on a reused index. Providers
+// may send a new ID before the name or attach an ID to an existing call.
+func (c *pendingToolCall) startsNext(d toolCallDelta) (bool, error) {
+	complete := c.depth == 0 && !c.quoted
+	differentName := c.Function.Name != "" && d.Function.Name != "" && c.Function.Name != d.Function.Name
+	if c.ID != "" && d.ID != "" && c.ID != d.ID {
+		if !complete {
+			return false, errors.New("streamed tool call changed id")
+		}
+		return true, nil
+	}
+	if differentName {
+		if !complete || c.ID != "" && c.ID == d.ID {
+			return false, errors.New("streamed tool call changed function name")
+		}
+		return true, nil
+	}
+	if !complete || c.ID != "" || c.Function.Name == "" || d.Function.Name == "" || c.args.Len() == 0 {
+		return false, nil
+	}
+	// No stable ID. A named object or a typed opening with no arguments
+	// can begin another call. Trailing whitespace still belongs to this one.
+	part := d.Function.Arguments
+	return (part == "" && d.Type != "" && d.ID == "") || strings.HasPrefix(strings.TrimSpace(part), "{"), nil
 }
 
 func (s *toolCallStream) add(deltas []toolCallDelta) error {
 	for _, d := range deltas {
-		// Fireworks can send an empty continuation between two pieces of
-		// JSON. Only skip a true no-op: a named call can start with "".
-		if d.ID == "" && d.Function.Name == "" && d.Function.Arguments == "" {
+		// Fireworks sends empty continuations. Type, ID and name can
+		// arrive on separate frames, so ignore only a genuine no-op.
+		if d.ToolCall == (ToolCall{}) {
 			continue
 		}
-
-		pos, found := s.position(d)
-		if !found {
-			if d.Index != nil {
-				s.byIndex[*d.Index] = len(s.calls)
+		var c *pendingToolCall
+		if d.Index != nil {
+			c = s.byIndex[*d.Index]
+		} else if len(s.calls) > 0 {
+			c = s.calls[len(s.calls)-1]
+		}
+		if c != nil {
+			next, err := c.startsNext(d)
+			if err != nil {
+				return err
 			}
-			s.calls = append(s.calls, d.ToolCall)
-			continue
+			if next {
+				c = nil
+			}
 		}
-
-		call := &s.calls[pos]
-		if d.ID != "" && call.ID != "" && d.ID != call.ID {
-			return errors.New("streamed tool call changed id")
+		if c == nil {
+			c = &pendingToolCall{}
+			s.calls = append(s.calls, c)
+			if d.Index != nil {
+				s.byIndex[*d.Index] = c
+			}
 		}
-		if d.Function.Name != "" && call.Function.Name != "" && d.Function.Name != call.Function.Name {
-			return errors.New("streamed tool call changed function name")
-		}
-		call.ID = cmp.Or(call.ID, d.ID)
-		call.Type = cmp.Or(call.Type, d.Type)
-		call.Function.Name = cmp.Or(call.Function.Name, d.Function.Name)
-		call.Function.Arguments += d.Function.Arguments
+		c.ID = cmp.Or(c.ID, d.ID)
+		c.Type = cmp.Or(c.Type, d.Type)
+		c.Function.Name = cmp.Or(c.Function.Name, d.Function.Name)
+		c.appendArgs(d.Function.Arguments)
 	}
 	return nil
 }
 
-// position finds an existing call or signals that this delta opens a new one.
-func (s *toolCallStream) position(d toolCallDelta) (int, bool) {
-	if d.Index == nil {
-		// Unindexed streams are sequential. An argument fragment may precede
-		// the name, and some providers repeat the ID on continuations.
-		i := len(s.calls) - 1
-		if i < 0 {
-			return 0, false
+func (s *toolCallStream) finish() ([]ToolCall, error) {
+	if len(s.calls) == 0 {
+		return nil, nil
+	}
+	calls := make([]ToolCall, len(s.calls))
+	for i, c := range s.calls {
+		if c.Function.Name == "" {
+			return nil, errors.New("stream ended with a tool call missing its function name")
 		}
-		last := s.calls[i]
-		if d.ID != "" && last.ID != "" {
-			return i, d.ID == last.ID
-		}
-		// Legacy providers can repeat just the name on argument fragments.
-		// A fresh typed opening can use the same name for a different call.
-		if d.ID == "" && d.Type == "" && d.Function.Name == last.Function.Name && d.Function.Arguments != "" {
-			return i, true
-		}
-		return i, last.Function.Name == "" || d.Function.Name == ""
+		calls[i] = c.ToolCall
+		calls[i].Type = cmp.Or(c.Type, ToolTypeFunction)
+		calls[i].Function.Arguments = c.args.String()
 	}
-	i, ok := s.byIndex[*d.Index]
-	if !ok || d.Function.Name == "" {
-		return i, ok
-	}
-	prev := s.calls[i]
-	// Some providers reuse index zero. A new named ID starts another
-	// call. Without IDs, a typed opening after a complete arguments
-	// object starts a new call, even if its own arguments arrive later.
-	if prev.ID != "" && d.ID != "" {
-		return i, prev.ID == d.ID
-	}
-	if d.Type != "" && prev.Function.Name != "" && json.Valid([]byte(prev.Function.Arguments)) {
-		return 0, false
-	}
-	return i, true
+	return calls, nil
 }

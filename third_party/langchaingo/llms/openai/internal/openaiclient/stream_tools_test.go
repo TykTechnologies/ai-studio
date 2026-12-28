@@ -154,6 +154,57 @@ func TestStreamedToolFragments(t *testing.T) {
 			},
 			want: []ToolCall{call("a", "search", `{"q":"hello"}`)},
 		},
+		{
+			name: "unindexed late id repeats the name",
+			deltas: []string{
+				`[{"type":"function","function":{"name":"search","arguments":"{\"q\":"}}]`,
+				`[{"id":"a","function":{"name":"search","arguments":"\"hi\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "search", `{"q":"hi"}`)},
+		},
+		{
+			name: "reused index with new id before the name",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"id":"b","type":"function","function":{"arguments":"{\"city\":"}}]`,
+				`[{"index":0,"function":{"name":"weather","arguments":"\"London\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "now", "{}"), call("b", "weather", `{"city":"London"}`)},
+		},
+		{
+			name: "type before id and name",
+			deltas: []string{
+				`[{"index":2,"type":"function"}]`,
+				`[{"index":2,"id":"a","function":{"name":"now","arguments":""}}]`,
+				`[{"index":2,"function":{"arguments":"{}"}}]`,
+			},
+			want: []ToolCall{call("a", "now", "{}")},
+		},
+		{
+			name: "reused index for no argument tools without ids",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":""}}]`,
+				`[{"index":0,"type":"function","function":{"name":"ping","arguments":""}}]`,
+			},
+			want: []ToolCall{call("", "now", ""), call("", "ping", "")},
+		},
+		{
+			name: "reused index where second call omits type",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"function":{"name":"search","arguments":""}}]`,
+				`[{"index":0,"function":{"arguments":"{\"q\":1}"}}]`,
+			},
+			want: []ToolCall{call("", "now", "{}"), call("", "search", `{"q":1}`)},
+		},
+		{
+			name: "repeated metadata on trailing whitespace",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":" "}}]`,
+			},
+			want: []ToolCall{call("", "now", "{} ")},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, err := parseToolStream(t, tc.deltas)
@@ -229,6 +280,71 @@ data: {"choices":[{"index":%[1]d,"delta":{"tool_calls":[{"index":0,"id":"a","typ
 			require.NoError(t, err)
 			require.Equal(t, "checking", text.String())
 			require.JSONEq(t, `[{"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}]`, tools.String())
+		})
+	}
+}
+
+func TestOnlyAvailableStreamChoice(t *testing.T) {
+	for _, done := range []bool{false, true} {
+		t.Run(fmt.Sprint(done), func(t *testing.T) {
+			body := `data: {"choices":[{"index":1,"delta":{"content":"hello"},"finish_reason":"stop"}]}
+
+`
+			if done {
+				body += "data: [DONE]\n\n"
+			}
+			r, err := parseStreamingChatResponse(t.Context(), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &ChatRequest{N: 2})
+			require.NoError(t, err)
+			require.Equal(t, "hello", r.Choices[0].Message.Content)
+			require.Equal(t, FinishReasonStop, r.Choices[0].FinishReason)
+		})
+	}
+}
+
+// Repeat the metadata on every byte, even between a backslash and its
+// escaped quote. Braces in a string must never open another call.
+func TestStreamedToolArgumentBoundaries(t *testing.T) {
+	const args = `{"files":[{"text":"start\"} { \\ end"},{"text":"{}"}]}`
+	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+	index := 0
+	delta := toolCallDelta{Index: &index, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}
+	for i := 0; i < len(args); i++ {
+		delta.Function.Arguments = args[i : i+1]
+		require.NoError(t, stream.add([]toolCallDelta{delta}))
+	}
+	delta.Function.Arguments = `{"files":[]}`
+	require.NoError(t, stream.add([]toolCallDelta{delta}))
+	calls, err := stream.finish()
+	require.NoError(t, err)
+	require.Len(t, calls, 2)
+	require.Equal(t, args, calls[0].Function.Arguments)
+	require.Equal(t, delta.Function.Arguments, calls[1].Function.Arguments)
+}
+
+func BenchmarkStreamedToolArguments(b *testing.B) {
+	for _, n := range []int{1000, 2000, 4000} {
+		b.Run(fmt.Sprintf("%d_fragments", n), func(b *testing.B) {
+			idx := 0
+			delta := []toolCallDelta{{Index: &idx, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}}
+			b.ReportAllocs()
+			for b.Loop() {
+				stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+				send := func(part string) {
+					delta[0].Function.Arguments = part
+					if err := stream.add(delta); err != nil {
+						b.Fatal(err)
+					}
+				}
+				send(`{"code":"`)
+				for range n {
+					send("0123456789")
+				}
+				send(`"}`)
+				calls, err := stream.finish()
+				if err != nil || len(calls) != 1 || len(calls[0].Function.Arguments) != 10*n+11 {
+					b.Fatal("incomplete tool call", err)
+				}
+			}
 		})
 	}
 }
