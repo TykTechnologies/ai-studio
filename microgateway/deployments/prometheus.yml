@@ -1,0 +1,11 @@
+# Scrapes the gateway of docker-compose.yml
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: microgateway
+    metrics_path: /metrics
+    authorization:
+      credentials: example-metrics-token # METRICS_AUTH_TOKEN of the gateway
+    static_configs:
+      - targets: ["microgateway:8080"]

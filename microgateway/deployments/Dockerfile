@@ -21,8 +21,9 @@ COPY . .
 # Change to microgateway directory
 WORKDIR /build/microgateway
 
-# Download dependencies (now the replace directive can find the parent)
-RUN go mod download
+# No "go mod download" here: it needs enterprise/go.mod, which a checkout
+# without the enterprise submodule does not have. go build downloads what the
+# edition needs.
 
 # Build arguments for version information and edition
 ARG VERSION=dev
