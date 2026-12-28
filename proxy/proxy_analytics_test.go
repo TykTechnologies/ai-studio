@@ -313,7 +313,7 @@ func TestAnalyzeCompletionResponseWithCache(t *testing.T) {
 	assert.Equal(t, 10, record.ResponseTokens)
 	assert.Equal(t, 20, record.TotalTokens) // 5 prompt + 10 response + 3 cache write + 2 cache read
 	assert.Equal(t, 1, record.Choices)
-	assert.Equal(t, 0.025, record.Cost) // (10 * 0.002) + (5 * 0.001)
+	assert.InDelta(t, 0.03, record.Cost, 1e-9) // (10 * 0.002) + ((5 + 3 + 2) * 0.001): the model has no cache prices
 }
 
 func TestAnalyzeCompletionResponse(t *testing.T) {
