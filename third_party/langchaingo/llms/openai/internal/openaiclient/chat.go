@@ -446,7 +446,8 @@ type StreamedChatResponsePayload struct {
 	Model   string  `json:"model,omitempty"`
 	Object  string  `json:"object,omitempty"`
 	Choices []struct {
-		Index float64 `json:"index,omitempty"`
+		// Tyk: tolerate quoted and integral decimal choice numbers consistently.
+		Index streamtools.Index `json:"index,omitzero"`
 		Delta struct {
 			Role         string        `json:"role,omitempty"`
 			Content      string        `json:"content,omitempty"`
@@ -679,7 +680,7 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 // For n > 1, retain just the first alternative until zero arrives or the
 // stream ends. Usage and service tier pass through on their original frames.
 type streamChoice struct {
-	index                float64
+	index                int
 	preferZero, selected bool
 	fallback             []StreamedChatResponsePayload
 	buffered, limit      int
@@ -691,18 +692,18 @@ func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) {
 		return
 	}
 	if !s.selected {
-		s.index, s.selected = p.Choices[0].Index, true
+		s.index, s.selected = p.Choices[0].Index.Value, true
 	}
 	if s.preferZero && s.index != 0 {
 		for _, choice := range p.Choices {
-			if choice.Index == 0 {
+			if choice.Index.Value == 0 {
 				s.index, s.fallback, s.overflow = 0, nil, false
 				break
 			}
 		}
 	}
 	for i, choice := range p.Choices {
-		if choice.Index != s.index {
+		if choice.Index.Value != s.index {
 			continue
 		}
 		p.Choices = p.Choices[i : i+1]

@@ -44,13 +44,14 @@ type heldCall struct {
 
 // toolCallHold assembles and holds a stream's tool calls.
 type toolCallHold struct {
-	dialect streamDialect
-	calls   []*heldCall
-	byKey   map[callKey]*heldCall
-	chat    streamtools.Assembler[*heldCall]
-	queue   []byte
-	holding bool
-	since   time.Time
+	dialect  streamDialect
+	calls    []*heldCall
+	byKey    map[callKey]*heldCall
+	chat     streamtools.Assembler[*heldCall]
+	openChat int
+	queue    []byte
+	holding  bool
+	since    time.Time
 	// overflow is why the held calls cannot be scanned (size, time or conflicting identity).
 	overflow string
 }
@@ -119,7 +120,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	h.queue = append(h.queue, ev.raw...)
 	for _, op := range ops {
 		if op.endChoice {
-			h.chat.ForChoice(op.choice, func(c *heldCall) { c.open = false })
+			h.chat.FinishChoice(op.choice, func(c *heldCall) { c.open = false; h.openChat-- })
 			if fc := h.byKey[op.key]; fc != nil {
 				fc.open = false
 			}
@@ -142,6 +143,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 			}
 			if call.Value == nil {
 				call.Value = &heldCall{open: true}
+				h.openChat++
 				h.calls = append(h.calls, call.Value)
 			}
 			c := call.Value
@@ -184,6 +186,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		}
 	}
 	if closeAll {
+		h.openChat = 0
 		for _, c := range h.calls {
 			c.open = false
 		}
@@ -204,6 +207,9 @@ func (h *toolCallHold) call(op callOp) *heldCall {
 }
 
 func (h *toolCallHold) anyOpen() bool {
+	if h.openChat > 0 {
+		return true
+	}
 	for _, c := range h.calls {
 		if c.open {
 			return true
@@ -217,13 +223,14 @@ func (h *toolCallHold) take() ([]byte, []*heldCall, string) {
 	q, calls, overflow := h.queue, h.calls, h.overflow
 	h.queue, h.calls, h.overflow, h.holding = nil, nil, "", false
 	h.byKey = map[callKey]*heldCall{}
+	h.openChat = 0
 	h.chat = streamtools.Assembler[*heldCall]{Limit: h.chat.Limit}
 	return q, calls, overflow
 }
 
 // chatStreamChoice is decoded identically for inspection and trace capture.
 type chatStreamChoice struct {
-	Index int `json:"index"`
+	Index streamtools.Index `json:"index"`
 	Delta struct {
 		ToolCalls []struct {
 			Index    streamtools.Index `json:"index"`
@@ -346,14 +353,14 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 					continue
 				}
 				ops = append(ops, callOp{id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
-					chat: true, choice: ch.Index, index: tc.Index, typ: tc.Type,
+					chat: true, choice: ch.Index.Value, index: tc.Index, typ: tc.Type,
 					start: tc.ID != "" || tc.Function.Name != ""})
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {
-				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.fn", ch.Index)), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
+				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.fn", ch.Index.Value)), name: fc.Name, args: fc.Arguments, start: fc.Name != ""})
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
-				ops = append(ops, callOp{endChoice: true, choice: ch.Index, key: named(fmt.Sprintf("c%d.fn", ch.Index))})
+				ops = append(ops, callOp{endChoice: true, choice: ch.Index.Value, key: named(fmt.Sprintf("c%d.fn", ch.Index.Value))})
 			}
 		}
 		return ops, closeAll

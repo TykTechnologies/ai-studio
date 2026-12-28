@@ -45,10 +45,10 @@ type streamCapture struct {
 	finishes []string
 	complete bool
 
-	calls          []*streamCall
-	byKey          map[string]*streamCall
-	chat           streamtools.Assembler[*streamCall]
-	chatIncomplete bool
+	calls        []*streamCall
+	byKey        map[string]*streamCall
+	chat         streamtools.Assembler[*streamCall]
+	chatOverflow bool
 }
 
 // streamCall is one tool call being assembled.
@@ -62,6 +62,7 @@ type streamCall struct {
 	// unavailable: the argument bytes went over the cap, or the stream ended
 	// with the call still open; the call keeps its id and name.
 	unavailable bool
+	invalid     bool // rejected continuation, independent of stream termination
 }
 
 // captureStreamedResponse captures a relayed stream in one call, for the
@@ -71,6 +72,9 @@ type streamCall struct {
 // byte), maxArgs AGENT_TRACING_MAX_STREAM_BUFFER_BYTES.
 func captureStreamedResponse(r *http.Request, llm *models.LLM, contentType string, body []byte, maxArgs int, fp agenttrace.Fingerprinter) streamCaptureResult {
 	c := newStreamCapture(contentType, streamDialect(requestFilterFormatFor(r, llm)), maxArgs, fp)
+	// The response was already bounded by the gateway. Keep tracing’s
+	// own argument retention cap independent of the gateway default.
+	c.chat.Limit = len(body)
 	c.Feed(body)
 	return c.Finish()
 }
@@ -128,7 +132,8 @@ func (c *streamCapture) Finish() streamCaptureResult {
 	var res streamCaptureResult
 	x := &res.Extracts
 	x.Stream = true
-	x.StreamIncomplete = !c.complete || c.chatIncomplete
+	x.StreamIncomplete = !c.complete
+	res.ArgsOverflow = c.chatOverflow
 	x.ResponseID = boundStreamID(c.id)
 	res.Model = boundStreamText(c.model, extract.MaxNameBytes)
 	x.FinishReasons = c.finishes
@@ -149,7 +154,7 @@ func (c *streamCapture) Finish() streamCaptureResult {
 	}
 	for _, sc := range calls {
 		sc.id, sc.name = boundStreamID(sc.id), boundStreamText(sc.name, extract.MaxNameBytes)
-		unavailable := sc.unavailable || (!c.complete && sc.open)
+		unavailable := sc.unavailable || sc.invalid || (!c.complete && sc.open)
 		var fp agenttrace.Fingerprint
 		if !unavailable {
 			args := sc.args.String()
@@ -209,7 +214,7 @@ func (c *streamCapture) open(key, id, name string, server bool) *streamCall {
 
 // appendArgs adds argument bytes to a call, within the response's cap.
 func (c *streamCapture) appendArgs(sc *streamCall, s string) {
-	if sc == nil || s == "" || sc.unavailable {
+	if sc == nil || s == "" || sc.unavailable || sc.invalid {
 		return
 	}
 	if c.argBytes+len(s) > c.maxArgs {
@@ -322,9 +327,15 @@ func (c *streamCapture) openAI(m map[string]json.RawMessage) {
 		_ = json.Unmarshal(raw, &choices)
 		for _, ch := range choices {
 			for _, tc := range ch.Delta.ToolCalls {
-				call, err := c.chat.Add(ch.Index, tc.Index, streamtools.Fragment{ID: tc.ID, Type: tc.Type, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
+				call, err := c.chat.Add(ch.Index.Value, tc.Index, streamtools.Fragment{ID: tc.ID, Type: tc.Type, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 				if err != nil {
-					c.chatIncomplete = true
+					if err == streamtools.ErrTooManyCalls || err == streamtools.ErrTooMuchData {
+						c.chatOverflow = true
+					}
+					if call != nil && call.Value != nil {
+						call.Value.invalid = true
+						call.Value.args.Reset()
+					}
 					continue
 				}
 				if call == nil {
@@ -338,13 +349,13 @@ func (c *streamCapture) openAI(m map[string]json.RawMessage) {
 				c.appendArgs(call.Value, tc.Function.Arguments)
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {
-				sc := c.open("c"+strconv.Itoa(ch.Index)+".fn", "", fc.Name, false)
+				sc := c.open("c"+strconv.Itoa(ch.Index.Value)+".fn", "", fc.Name, false)
 				c.appendArgs(sc, fc.Arguments)
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				c.finish(*ch.FinishReason)
-				c.chat.ForChoice(ch.Index, func(sc *streamCall) { sc.open = false })
-				if fc := c.byKey["c"+strconv.Itoa(ch.Index)+".fn"]; fc != nil {
+				c.chat.FinishChoice(ch.Index.Value, func(sc *streamCall) { sc.open = false })
+				if fc := c.byKey["c"+strconv.Itoa(ch.Index.Value)+".fn"]; fc != nil {
 					fc.open = false
 				}
 			}

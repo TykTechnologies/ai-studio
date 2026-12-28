@@ -19,7 +19,10 @@ func TestAssembler(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, first, bound)
 	require.Len(t, s.Calls(), 2)
-	s.ForChoice(1, func(v int) { require.Equal(t, 2, v) })
+	var finished []int
+	s.FinishChoice(1, func(v int) { finished = append(finished, v) })
+	s.FinishChoice(1, func(v int) { t.Fatal("repeated choice finish") })
+	require.Equal(t, []int{2}, finished)
 	next, err := s.Add(0, idx, Fragment{ID: "c", Name: "three", Arguments: "{}"})
 	require.NoError(t, err)
 	require.NotSame(t, first, next)

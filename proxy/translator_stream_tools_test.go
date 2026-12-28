@@ -309,7 +309,7 @@ func TestStreamedToolCalls_HoldChoiceFinish(t *testing.T) {
 	h := newToolCallHold("openai")
 	for i, data := range []string{
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"one","arguments":"{"}}]}}]}`,
-		`{"choices":[{"index":1,"delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"two","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+		`{"choices":[{"index":"1","delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"two","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`,
 	} {
 		release, ready := h.observe(streamEvent{data: []byte(data), raw: []byte(data)})
@@ -334,4 +334,52 @@ func TestStreamedToolCalls_HoldCallLimit(t *testing.T) {
 	_, calls, reason := h.take()
 	require.Equal(t, "size", reason)
 	require.Len(t, calls, streamtools.MaxCalls)
+}
+
+func TestStreamedToolCalls_MissingNameBeforeText(t *testing.T) {
+	t.Parallel()
+	vendor := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	}
+	h := newFailoverHarness(t, vendor, serveOpenAIText("unexpected fallback"), nil)
+	resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode, string(body))
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(body, &envelope))
+	require.NotEmpty(t, envelope.Error)
+	require.Empty(t, h.fallbackVendor.calls())
+}
+
+func TestStreamedToolCalls_TraceRejectedArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		overflow bool
+	}{{"conflicting identity", "b", false}, {"budget", "a", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newStreamCapture("text/event-stream", "openai", 0, captureFP)
+			if tc.overflow {
+				c.chat.Limit = len("a") + len("read") + len("{")
+			}
+			c.Feed([]byte(fmt.Sprintf(`data: {"choices":[{"index":"1","delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{"}}]}}]}
+
+data: {"choices":[{"index":1.0,"delta":{"tool_calls":[{"index":0,"id":"%s","function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`, tc.id)))
+			result := c.Finish()
+			require.False(t, result.Extracts.StreamIncomplete)
+			require.Equal(t, tc.overflow, result.ArgsOverflow)
+			require.Len(t, result.Extracts.ToolCalls, 1)
+			require.True(t, result.Extracts.ToolCalls[0].ArgsUnavailable)
+			require.Nil(t, result.Extracts.ToolCalls[0].ArgsFP)
+		})
+	}
 }

@@ -15,7 +15,7 @@ var (
 type Call[T any] struct {
 	ID, Name, Type string
 	Value          T
-	choice         int
+	previous       *Call[T]
 	indexed        bool
 	boundary       Boundary
 }
@@ -35,17 +35,18 @@ type Assembler[T any] struct {
 
 func (s *Assembler[T]) Calls() []*Call[T] { return s.calls }
 
-// ForChoice applies a finish event to just the calls in that choice.
-func (s *Assembler[T]) ForChoice(choice int, finish func(T)) {
-	for _, c := range s.calls {
-		if c.choice == choice {
-			finish(c.Value)
-		}
+// FinishChoice visits just the open calls in one choice, once. Consumers
+// initialize Value when Add first returns a call. Other choices stay open.
+func (s *Assembler[T]) FinishChoice(choice int, finish func(T)) {
+	for c := s.last[choice]; c != nil; c = c.previous {
+		finish(c.Value)
 	}
+	delete(s.last, choice)
 }
 
 // Add returns the call to which the consumer should append d.Arguments.
-// Empty continuations return nil. An invalid delta never mutates the batch.
+// Empty continuations return nil. On error the batch is unchanged. A non-nil
+// call on error identifies an existing partial result to mark unavailable.
 func (s *Assembler[T]) Add(choice int, idx Index, d Fragment) (*Call[T], error) {
 	if d == (Fragment{}) {
 		return nil, nil
@@ -53,7 +54,7 @@ func (s *Assembler[T]) Add(choice int, idx Index, d Fragment) (*Call[T], error) 
 	key := slot{choice, idx.Value}
 	c := s.last[choice]
 	if idx.Set {
-		if match := s.index[key]; match != nil || (c != nil && c.indexed) {
+		if match := s.index[key]; c != nil && (match != nil || c.indexed) {
 			c = match
 		}
 		// Otherwise the opening omitted its index. Bind it on the first
@@ -65,7 +66,7 @@ func (s *Assembler[T]) Add(choice int, idx Index, d Fragment) (*Call[T], error) 
 	if c != nil {
 		next, err := c.boundary.Next(Fragment{ID: c.ID, Name: c.Name, Type: c.Type}, d)
 		if err != nil {
-			return nil, err
+			return c, err
 		}
 		if next {
 			c = nil
@@ -76,7 +77,7 @@ func (s *Assembler[T]) Add(choice int, idx Index, d Fragment) (*Call[T], error) 
 		if len(s.calls) >= MaxCalls {
 			return nil, ErrTooManyCalls
 		}
-		c = &Call[T]{choice: choice}
+		c = &Call[T]{previous: s.last[choice]}
 	}
 	added := len(d.Arguments)
 	if c.ID == "" {
@@ -89,7 +90,10 @@ func (s *Assembler[T]) Add(choice int, idx Index, d Fragment) (*Call[T], error) 
 		added += len(d.Type)
 	}
 	if added > cmp.Or(s.Limit, DefaultMaxBytes)-s.bytes {
-		return nil, ErrTooMuchData
+		if fresh {
+			return nil, ErrTooMuchData
+		}
+		return c, ErrTooMuchData
 	}
 	s.bytes += added
 	if fresh {
