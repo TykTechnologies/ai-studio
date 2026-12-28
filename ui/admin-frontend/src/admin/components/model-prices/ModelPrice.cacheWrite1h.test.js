@@ -99,14 +99,14 @@ describe("Model price 1 hour cache write price (TAS-47)", () => {
   it("says an unset 1 hour price bills at the cache write price", async () => {
     apiClient.get.mockResolvedValue(stored(0));
     renderAt("/admin/model-prices/7", <ModelPriceDetail />);
-    expect(await screen.findByText(/^Not set: 1-hour cache writes are billed at the cache write price, so their recorded cost is too low/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Not set: 1-hour cache writes are billed at the cache write price, or at the input price if that is not set either, so their recorded cost is too low/)).toBeInTheDocument();
   });
 
   it("names OpenAI's price after its 12 hour cache writes", async () => {
     apiClient.get.mockResolvedValue(stored(0, "openai"));
     const { unmount } = renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
     const field = await screen.findByLabelText(/Cost per Million Cache Write Tokens, 12 Hours/);
-    const unset = /^Not set: 12-hour cache writes are billed at the cache write price, so their recorded cost is too low/;
+    const unset = /^Not set: 12-hour cache writes are billed at the cache write price, or at the input price if that is not set either, so their recorded cost is too low/;
     expect(screen.getByText(unset)).toBeInTheDocument();
     fireEvent.change(field, { target: { value: "0.5" } });
     expect(screen.queryByText(unset)).not.toBeInTheDocument();
@@ -120,5 +120,33 @@ describe("Model price 1 hour cache write price (TAS-47)", () => {
     apiClient.get.mockResolvedValue(stored(0, "ollama"));
     renderAt("/admin/model-prices/7", <ModelPriceDetail />);
     expect(await screen.findByText("Not set")).toBeInTheDocument();
+  });
+
+  it("says that unset cache prices bill at the input price", async () => {
+    const write = "Not set: cache writes are billed at the input price, so their recorded cost can be too low.";
+    const read = "Not set: cache reads are billed at the input price, so their recorded cost can be too high.";
+    const unset = stored(0);
+    Object.assign(unset.data.data.attributes, { cache_write_pt: 0, cache_read_pt: 0 });
+    apiClient.get.mockResolvedValue(unset);
+    const view = renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    expect(await screen.findByText(write)).toBeInTheDocument();
+    expect(screen.getByText(read)).toBeInTheDocument();
+    expect(screen.queryByText("0.00 USD")).not.toBeInTheDocument();
+    view.unmount();
+
+    renderAt("/admin/model-prices/7/edit", <ModelPriceForm />);
+    expect(await screen.findByText(write)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Cache Write Tokens(?!,)/), { target: { value: "3.75" } });
+    expect(screen.queryByText(write)).not.toBeInTheDocument();
+    expect(screen.getByText(read)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Cache Read Tokens/), { target: { value: "0.3" } });
+    expect(screen.queryByText(read)).not.toBeInTheDocument();
+  });
+
+  it("shows set cache prices per million on the details page", async () => {
+    apiClient.get.mockResolvedValue(stored(0));
+    renderAt("/admin/model-prices/7", <ModelPriceDetail />);
+    expect(await screen.findByText("3.75 USD")).toBeInTheDocument();
+    expect(screen.getByText("0.30 USD")).toBeInTheDocument();
   });
 });

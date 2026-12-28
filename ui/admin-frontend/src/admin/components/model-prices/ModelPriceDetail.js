@@ -18,7 +18,7 @@ import {
   PrimaryButton,
 } from "../../styles/sharedStyles";
 import { getVendorName, getVendorLogo } from "../../utils/vendorLogos";
-import { longCacheWriteLabel, longCacheWriteUnset } from "../../utils/longCacheWrites";
+import { longCacheWriteLabel, longCacheWriteUnset, CACHE_WRITE_UNSET, CACHE_READ_UNSET } from "../../utils/longCacheWrites";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const SectionTitle = ({ children }) => (
@@ -112,7 +112,9 @@ const ModelPriceDetail = () => {
           </Grid>
           <Grid item xs={8}>
             <FieldValue>
-              {`${(price.attributes.cache_write_pt * 1000000).toFixed(2)} ${price.attributes.currency}`}
+              {price.attributes.cache_write_pt
+                ? `${(price.attributes.cache_write_pt * 1000000).toFixed(2)} ${price.attributes.currency}`
+                : CACHE_WRITE_UNSET}
             </FieldValue>
           </Grid>
           <Grid item xs={4}>
@@ -130,7 +132,9 @@ const ModelPriceDetail = () => {
           </Grid>
           <Grid item xs={8}>
             <FieldValue>
-              {`${(price.attributes.cache_read_pt * 1000000).toFixed(2)} ${price.attributes.currency}`}
+              {price.attributes.cache_read_pt
+                ? `${(price.attributes.cache_read_pt * 1000000).toFixed(2)} ${price.attributes.currency}`
+                : CACHE_READ_UNSET}
             </FieldValue>
           </Grid>
           <Grid item xs={4}>

@@ -40,7 +40,7 @@ import {
   getVendorLogo,
   getVendorCodes,
 } from "../../utils/vendorLogos";
-import { longCacheWriteLabel, longCacheWriteTooltip, longCacheWriteUnset } from "../../utils/longCacheWrites";
+import { longCacheWriteLabel, longCacheWriteTooltip, longCacheWriteUnset, CACHE_WRITE_UNSET, CACHE_READ_UNSET } from "../../utils/longCacheWrites";
 import {
   ManagedEditBanner,
   ManagedReadOnlyNotice,
@@ -370,7 +370,8 @@ const ModelPriceForm = () => {
                   }
                 })}
                 required
-                tooltip="The cost per million tokens for writing to the cache (e.g., 0.20 for $0.20 per million tokens)"
+                helperText={Number(displayPrice.cache_write_pt_million) ? "" : CACHE_WRITE_UNSET}
+                tooltip="The cost per million tokens for writing to the cache (e.g., 0.20 for $0.20 per million tokens). At 0, these tokens are billed at the input price."
               />
             </Grid>
             <Grid item xs={12}>
@@ -406,7 +407,8 @@ const ModelPriceForm = () => {
                   }
                 })}
                 required
-                tooltip="The cost per million tokens for reading from the cache (e.g., 0.10 for $0.10 per million tokens)"
+                helperText={Number(displayPrice.cache_read_pt_million) ? "" : CACHE_READ_UNSET}
+                tooltip="The cost per million tokens for reading from the cache (e.g., 0.10 for $0.10 per million tokens). At 0, these tokens are billed at the input price."
               />
             </Grid>
             <Grid item xs={12}>

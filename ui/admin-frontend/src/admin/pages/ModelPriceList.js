@@ -24,6 +24,7 @@ import {
   StyledDialogContent,
 } from "../styles/sharedStyles";
 import { getVendorName, getVendorLogo } from "../utils/vendorLogos";
+import { CACHE_WRITE_UNSET, CACHE_READ_UNSET } from "../utils/longCacheWrites";
 import useListQuery from "../hooks/useListQuery";
 import useBulkActions, { standardBulkActions } from "../hooks/useBulkActions";
 import Can from "../components/rbac/Can";
@@ -38,6 +39,10 @@ import {
 
 const perMillion = (price, field) =>
   `${((price.attributes[field] || 0) * 1000000).toFixed(2)} ${price.attributes.currency}`;
+
+// A cache price of 0 is not set: the input price applies.
+const cachePerMillion = (price, field) =>
+  price.attributes[field] ? perMillion(price, field) : "Not set (input price)";
 
 const priceName = (price) => price?.attributes?.model_name || String(price?.id ?? "");
 
@@ -201,8 +206,8 @@ const ModelPriceList = () => {
     },
     { field: "cpit", headerName: "Cost per Million Input Tokens", renderCell: (price) => perMillion(price, "cpit") },
     { field: "cpt", headerName: "Cost per Million Output Tokens", renderCell: (price) => perMillion(price, "cpt") },
-    { field: "cache_write_pt", headerName: "Cost per Million Cache Write Tokens", renderCell: (price) => perMillion(price, "cache_write_pt") },
-    { field: "cache_read_pt", headerName: "Cost per Million Cache Read Tokens", renderCell: (price) => perMillion(price, "cache_read_pt") },
+    { field: "cache_write_pt", headerName: "Cost per Million Cache Write Tokens", renderCell: (price) => cachePerMillion(price, "cache_write_pt") },
+    { field: "cache_read_pt", headerName: "Cost per Million Cache Read Tokens", renderCell: (price) => cachePerMillion(price, "cache_read_pt") },
     { field: "currency", headerName: "Currency", renderCell: (price) => price.attributes.currency },
     {
       field: "unpriced_rows",
@@ -309,6 +314,7 @@ const ModelPriceList = () => {
             inputProps={{ step: 0.01, min: 0, inputMode: "decimal" }}
             value={updatedCacheWritePrice}
             onChange={(e) => setUpdatedCacheWritePrice(e.target.value.replace(',', '.'))}
+            helperText={Number(updatedCacheWritePrice) ? "" : CACHE_WRITE_UNSET}
             margin="normal"
           />
           <TextField
@@ -318,6 +324,7 @@ const ModelPriceList = () => {
             inputProps={{ step: 0.01, min: 0, inputMode: "decimal" }}
             value={updatedCacheReadPrice}
             onChange={(e) => setUpdatedCacheReadPrice(e.target.value.replace(',', '.'))}
+            helperText={Number(updatedCacheReadPrice) ? "" : CACHE_READ_UNSET}
             margin="normal"
           />
         </StyledDialogContent>

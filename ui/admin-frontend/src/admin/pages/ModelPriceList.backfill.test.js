@@ -63,3 +63,28 @@ describe("ModelPriceList backfill", () => {
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("ModelPriceList cache prices", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("shows an unset cache price as the input price, in the list and the update dialog", async () => {
+    const set = { ...price(0), id: "8", attributes: { ...price(0).attributes, model_name: "claude", cache_write_pt: 0.00000375, cache_read_pt: 0.0000003 } };
+    apiClient.get.mockResolvedValue({ data: { data: [price(0), set] }, headers: { "x-total-count": "2", "x-total-pages": "1" } });
+    renderPage();
+
+    expect(await screen.findAllByText("Not set (input price)")).toHaveLength(2);
+    expect(screen.getByText("3.75 USD")).toBeInTheDocument();
+    expect(screen.queryByText("0.00 USD")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByTestId("row-actions")[0]);
+    fireEvent.click(await screen.findByText("Update model price", { selector: "li, li *" }));
+    const dialog = await screen.findByRole("dialog");
+    const write = "Not set: cache writes are billed at the input price, so their recorded cost can be too low.";
+    expect(within(dialog).getByText(write)).toBeInTheDocument();
+    expect(within(dialog).getByText("Not set: cache reads are billed at the input price, so their recorded cost can be too high.")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Cost per Million Cache Write Tokens"), { target: { value: "0.4" } });
+    expect(within(dialog).queryByText(write)).not.toBeInTheDocument();
+  });
+});
