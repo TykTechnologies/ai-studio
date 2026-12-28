@@ -844,4 +844,3 @@ func (p *Proxy) sendStreamError(w http.ResponseWriter, flusher http.Flusher, mes
 	fmt.Fprintf(w, "data: %s\n\n", jsonBytes)
 	flusher.Flush()
 }
-
