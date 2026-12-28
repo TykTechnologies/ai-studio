@@ -172,3 +172,27 @@ data: [DONE]
 	}
 	assert.Equal(t, []string{"tool_calls"}, finishes)
 }
+
+// A committed stream cannot fail over or send a second HTTP status. Never
+// expose a nameless tool to a client that has already received text.
+func TestStreamedToolCalls_MissingNameAfterText(t *testing.T) {
+	t.Parallel()
+	vendor := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"checking"}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	}
+	h := newFailoverHarness(t, vendor, serveOpenAIText("unexpected fallback"), nil)
+	resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), `"content":"checking"`)
+	assert.NotContains(t, string(body), `"tool_calls"`)
+	assert.Contains(t, string(body), `"error":`)
+	assert.Contains(t, string(body), "[DONE]")
+	assert.Empty(t, h.fallbackVendor.calls())
+}

@@ -634,9 +634,9 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
-			// Tyk: the streaming client returns choice zero. A different choice
-			// can reuse its tool indices and finish before it does.
-			for len(streamPayload.Choices) > 0 && streamPayload.Choices[0].Index != 0 {
+			// Tyk: for n > 1 this client streams only choice zero. For a single
+			// choice keep accepting providers that start numbering at one.
+			for payload.N > 1 && len(streamPayload.Choices) > 0 && streamPayload.Choices[0].Index != 0 {
 				streamPayload.Choices = streamPayload.Choices[1:]
 			}
 			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
@@ -715,7 +715,12 @@ func combineStreamingChatResponse(
 				return nil, err
 			}
 			if payload.StreamingReasoningFunc != nil {
-				chunk, _ = json.Marshal(choice.Delta.ToolCalls)
+				// Preserve the callback's existing ToolCall JSON without stream indices.
+				calls := make([]ToolCall, len(choice.Delta.ToolCalls))
+				for i, delta := range choice.Delta.ToolCalls {
+					calls[i] = delta.ToolCall
+				}
+				chunk, _ = json.Marshal(calls)
 			}
 			outputToTextStream = false
 		}
@@ -774,18 +779,11 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 			continue
 		}
 
-		var pos int
-		var found bool
-		if d.Index != nil {
-			pos, found = s.byIndex[*d.Index]
-			if !found {
+		pos, found := s.position(d)
+		if !found {
+			if d.Index != nil {
 				s.byIndex[*d.Index] = len(s.calls)
 			}
-		} else if d.ID == "" && d.Function.Name == "" && len(s.calls) > 0 {
-			// Unindexed providers stream one call at a time.
-			pos, found = len(s.calls)-1, true
-		}
-		if !found {
 			s.calls = append(s.calls, d.ToolCall)
 			continue
 		}
@@ -803,4 +801,36 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 		call.Function.Arguments += d.Function.Arguments
 	}
 	return nil
+}
+
+// position finds an existing call or signals that this delta opens a new one.
+func (s *toolCallStream) position(d toolCallDelta) (int, bool) {
+	if d.Index == nil {
+		// Unindexed streams are sequential. An argument fragment may precede
+		// the name, and some providers repeat the ID on continuations.
+		i := len(s.calls) - 1
+		if i < 0 {
+			return 0, false
+		}
+		last := s.calls[i]
+		if d.ID != "" && last.ID != "" {
+			return i, d.ID == last.ID
+		}
+		return i, last.Function.Name == "" || d.Function.Name == ""
+	}
+	i, ok := s.byIndex[*d.Index]
+	if !ok || d.Function.Name == "" {
+		return i, ok
+	}
+	prev := s.calls[i]
+	// Some providers reuse index zero. A new named ID starts another
+	// call. Without IDs, a typed opening after a complete arguments
+	// object starts a new call, even if its own arguments arrive later.
+	if prev.ID != "" && d.ID != "" {
+		return i, prev.ID == d.ID
+	}
+	if d.Type != "" && prev.Function.Name != "" && json.Valid([]byte(prev.Function.Arguments)) {
+		return 0, false
+	}
+	return i, true
 }

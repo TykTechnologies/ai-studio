@@ -1,6 +1,7 @@
 package openaiclient
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,6 +89,55 @@ func TestStreamedToolFragments(t *testing.T) {
 			},
 			want: []ToolCall{call("a", "ping", "{}"), call("b", "search", `{"q":"hello"}`)},
 		},
+		{
+			name: "legacy reused index with distinct ids",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"weather","arguments":"{\"city\":\"Rome\"}"}}]`,
+				`[{"index":0,"id":"b","type":"function","function":{"name":"weather","arguments":"{\"city\":\"Lima\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "weather", `{"city":"Rome"}`), call("b", "weather", `{"city":"Lima"}`)},
+		},
+		{
+			name: "legacy reused index in a batch then continuation",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"ping","arguments":"{}"}},{"index":0,"id":"b","type":"function","function":{"name":"search","arguments":"{\"q\":"}}]`,
+				`[{"index":0,"function":{"arguments":"\"hello\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "ping", "{}"), call("b", "search", `{"q":"hello"}`)},
+		},
+		{
+			name: "legacy complete calls with no ids and reused index",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"ping","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","function":{"name":"ping","arguments":"{}"}}]`,
+			},
+			want: []ToolCall{call("", "ping", "{}"), call("", "ping", "{}")},
+		},
+		{
+			name: "legacy reused index without ids then streamed arguments",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"ping","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","function":{"name":"search","arguments":""}}]`,
+				`[{"index":0,"function":{"arguments":"{\"q\":1}"}}]`,
+			},
+			want: []ToolCall{call("", "ping", "{}"), call("", "search", `{"q":1}`)},
+		},
+		{
+			name: "unindexed arguments before identity",
+			deltas: []string{
+				`[{"function":{"arguments":"{\"q\":"}}]`,
+				`[{"id":"a","type":"function","function":{"name":"search","arguments":"\"hello\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "search", `{"q":"hello"}`)},
+		},
+		{
+			name: "unindexed continuation repeats the id",
+			deltas: []string{
+				`[{"id":"a","type":"function","function":{"name":"search","arguments":"{\"q\":"}}]`,
+				`[{"id":"a","function":{"arguments":"\"hello\"}"}}]`,
+			},
+			want: []ToolCall{call("a", "search", `{"q":"hello"}`)},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, err := parseToolStream(t, tc.deltas)
@@ -137,4 +187,32 @@ data: [DONE]
 	require.Len(t, calls, 1)
 	require.Equal(t, "a", calls[0].ID)
 	require.Equal(t, "{}", calls[0].Function.Arguments)
+}
+
+// The reasoning callback historically receives ToolCall JSON without the
+// upstream delta index. A single-choice provider may number from one.
+func TestLegacyStreamCallbacks(t *testing.T) {
+	for _, idx := range []int{0, 1} {
+		t.Run(fmt.Sprint(idx), func(t *testing.T) {
+			body := fmt.Sprintf(`data: {"choices":[{"index":%[1]d,"delta":{"content":"checking"}}]}
+
+data: {"choices":[{"index":%[1]d,"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+`, idx)
+			var text, tools strings.Builder
+			req := &ChatRequest{
+				StreamingFunc: func(_ context.Context, chunk []byte) error { text.Write(chunk); return nil },
+				StreamingReasoningFunc: func(_ context.Context, _, chunk []byte) error {
+					if len(chunk) > 0 && chunk[0] == '[' {
+						tools.Write(chunk)
+					}
+					return nil
+				},
+			}
+			_, err := parseStreamingChatResponse(t.Context(), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, req)
+			require.NoError(t, err)
+			require.Equal(t, "checking", text.String())
+			require.JSONEq(t, `[{"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}]`, tools.String())
+		})
+	}
 }
