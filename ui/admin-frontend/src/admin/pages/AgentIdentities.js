@@ -30,7 +30,8 @@ import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/wo
 // Agents (TAS-118): agent Apps (Apps of kind agent), filtered by status,
 // type, assurance, owner and project and grouped by agent type or project.
 // Paging and grouping are server-side, so a project with hundreds of agents
-// pages like any list. Projects and assurance are Enterprise only. Not the Managed Agents plugin feature (/admin/agents).
+// pages like any list. Projects and assurance are Enterprise only. Not the
+// Managed Agents plugin feature (/admin/agents).
 
 export const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
 

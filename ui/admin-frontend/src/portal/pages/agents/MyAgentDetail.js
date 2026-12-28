@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { AssuranceHeading, assuranceLevelsText } from "../../../admin/components/agent-identities/AssuranceLevels";
+import { AssuranceHeading, assuranceLevelsText, showsMinAssurance } from "../../../admin/components/agent-identities/AssuranceLevels";
 import LastSeenHeading from "../../../admin/components/agent-identities/LastSeenHeading";
 import { useIsEnterprise } from "../../../admin/context/EditionContext";
 import MyAgentAccess, { NotStopped, SuspendAtProviderNotice, switchedOff } from "./MyAgentAccess";
@@ -203,9 +203,7 @@ const MyAgentDetail = () => {
           </Field>
         )}
         <Field label="Agent type">{agent.agent_type || "None"}</Field>
-        {/* A minimum stored under an earlier Enterprise license makes the
-            Community Edition refuse the agent's calls, so it stays visible. */}
-        {(isEnterprise || agent.min_assurance) && (
+        {showsMinAssurance(isEnterprise, agent.min_assurance) && (
           <Field label="Minimum assurance required">{agent.min_assurance || "None"}</Field>
         )}
         {body.spend_tracked && (

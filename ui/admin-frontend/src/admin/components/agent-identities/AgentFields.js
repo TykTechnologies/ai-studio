@@ -1,6 +1,7 @@
 import React from "react";
 import { MenuItem, TextField } from "@mui/material";
 import { ASSURANCE_LEVELS } from "../../services/agentIdentityService";
+import { showsMinAssurance } from "./AssuranceLevels";
 
 // The identity assurance a call as the agent must carry (models.ValidateMinAssurance).
 const ASSURANCE_LABELS = { key: "Key", jwt: "JWT", delegated: "Delegated", attested: "Attested" };
@@ -11,10 +12,9 @@ export const ASSURANCE_OPTIONS = [
 
 /**
  * An agent App's own fields: its type and its minimum assurance. Setting a
- * minimum assurance is Enterprise, so the Community Edition leaves it out. A
- * value stored there (`storedAssurance`, from an earlier Enterprise license)
- * is shown and can be cleared: the API refuses only a new one, and the
- * gateways refuse the agent's calls while it is set.
+ * minimum assurance is Enterprise: the Community Edition shows only a stored
+ * one (`storedAssurance`, see showsMinAssurance), and only to clear it, as
+ * the API refuses a new one.
  */
 const AgentFields = ({
   agentType,
@@ -44,7 +44,7 @@ const AgentFields = ({
         inputProps={{ "data-testid": `${testIdPrefix}-type` }}
         sx={sx}
       />
-      {(isEnterprise || storedAssurance) && (
+      {showsMinAssurance(isEnterprise, storedAssurance) && (
         <TextField
           select
           fullWidth

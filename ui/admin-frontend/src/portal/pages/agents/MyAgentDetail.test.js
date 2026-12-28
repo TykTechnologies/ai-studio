@@ -102,13 +102,16 @@ describe("MyAgentDetail", () => {
     );
   });
 
-  it("shows no project or assurance in the Community Edition", async () => {
+  it("shows no Project field or assurance in the Community Edition, but a project that owns the agent", async () => {
     mockEnterprise = false;
     answer({ data: { ...projectAgent, min_assurance: "", access: access() }, spend_tracked: false });
     renderAt();
     const key = await screen.findByTestId("my-agent-binding-5");
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Kind", "Identifier", "Tenant", "Approval"]);
     expect(within(key).getAllByRole("cell")).toHaveLength(4);
+    // Owned by a project since an earlier Enterprise license: its owner is
+    // still named, only the Project field is gone.
+    expect(screen.getByTestId("my-agent-owner")).toHaveTextContent("Project Apollo");
     expect(screen.queryByTestId("my-agent-project")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("About assurance levels")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/assurance|shared secret|delegated|attested/i);

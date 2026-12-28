@@ -33,7 +33,8 @@ import RegisterAgentDialog from "./RegisterAgentDialog";
 // My agents (znqr.69, TAS-132): the agents the user owns and their projects'
 // agents, with last seen and, in the Enterprise Edition, spend against
 // allocation. The Community Edition has no projects, so it shows no filter or
-// text about them (znqr.666). Filters and paging run on the server. Not the Managed Agents (agent plugin) pages.
+// text about them (znqr.666). Filters and paging run on the server. Not the
+// Managed Agents (agent plugin) pages.
 
 const PAGE_SIZE = 25;
 const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };

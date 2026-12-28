@@ -1,7 +1,8 @@
 import pubClient from "../../admin/utils/pubClient";
 import { formatCurrencySpend, formatMoney } from "../utils/currency";
+import { LAST_SEEN_DAYS } from "../../admin/services/agentIdentityService";
 
-export { BINDING_KIND_LABELS } from "../../admin/services/agentIdentityService";
+export { BINDING_KIND_LABELS, LAST_SEEN_DAYS } from "../../admin/services/agentIdentityService";
 
 // The portal's My agents routes (znqr.69, api/portal_agent_handlers.go):
 // the caller's own agent Apps and their projects' agents, never another
@@ -49,9 +50,6 @@ export const spendText = (usage) => {
       : "";
   return `${spent} of ${formatMoney(Number(usage.monthly_budget), usage.currency)}${pct}`;
 };
-
-// LAST_SEEN_DAYS is how far back last seen looks (lastSeenDays in the API).
-export const LAST_SEEN_DAYS = 90;
 
 /**
  * Last seen: the time of the agent's latest LLM call, or MCP call through a
