@@ -4,10 +4,29 @@
 package streamtools
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
 )
+
+// DefaultMaxBytes is the gateway default for one response.
+const DefaultMaxBytes = 50 << 20
+
+type maxBytesKey struct{}
+
+// WithMaxBytes passes the configured response budget to a streaming driver.
+func WithMaxBytes(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, maxBytesKey{}, limit)
+}
+
+// MaxBytes also covers direct driver users without a gateway.
+func MaxBytes(ctx context.Context) int {
+	if n, ok := ctx.Value(maxBytesKey{}).(int); ok && n > 0 {
+		return n
+	}
+	return DefaultMaxBytes
+}
 
 // MaxCalls bounds the per-response bookkeeping even for calls without arguments.
 const MaxCalls = 4096
@@ -68,9 +87,14 @@ func (b *Boundary) Append(part string) {
 	}
 }
 
+// Fragment carries only the fields used for call assembly.
+type Fragment struct{ ID, Name, Type, Arguments string }
+
 // Next reports whether an incoming delta opens a separate call on this
 // index. A changed identity during an unfinished value is a conflict.
-func (b *Boundary) Next(id, name, nextID, nextName, typ, args string) (bool, error) {
+func (b *Boundary) Next(previous, incoming Fragment) (bool, error) {
+	id, name := previous.ID, previous.Name
+	nextID, nextName := incoming.ID, incoming.Name
 	complete := b.depth == 0 && !b.quoted
 	if id != "" && nextID != "" && id != nextID {
 		if !complete {
@@ -89,9 +113,9 @@ func (b *Boundary) Next(id, name, nextID, nextName, typ, args string) (bool, err
 	}
 	// Repeated metadata and empty trailing deltas alone never split a call.
 	// A new typed ID can arrive before the next name on an ID-less stream.
-	if id == "" && nextID != "" && typ != "" && nextName == "" && b.started {
+	if id == "" && nextID != "" && incoming.Type != "" && nextName == "" {
 		return true, nil
 	}
-	part := strings.TrimLeft(args, " \t\r\n")
+	part := strings.TrimLeft(incoming.Arguments, " \t\r\n")
 	return b.started && len(part) > 0 && (part[0] == '{' || part[0] == '['), nil
 }

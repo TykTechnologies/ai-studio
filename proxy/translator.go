@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"github.com/google/uuid"
@@ -152,6 +153,7 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 
 	// SDK call routes through /llm/call/ which executes all plugin hooks
 	// Auth, plugins, budget, analytics all happen on the /llm/call/ hop
+	ctx = streamtools.WithMaxBytes(ctx, p.config.maxResponseBytes())
 	resp, err := llm.GenerateContent(ctx, messages, opts...)
 	if err == nil && thoughts != nil {
 		thoughts.recordOn(resp)
@@ -873,4 +875,3 @@ func sendStreamErrorDetail(w http.ResponseWriter, flusher http.Flusher, detail C
 	fmt.Fprintf(w, "data: %s\n\n", jsonBytes)
 	flusher.Flush()
 }
-

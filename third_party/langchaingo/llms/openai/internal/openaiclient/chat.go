@@ -594,7 +594,7 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	go func() {
 		defer close(responseChan)
 		// Tyk: prefer choice zero even when another choice streams first.
-		selected := streamChoice{preferZero: payload.N > 1}
+		selected := streamChoice{preferZero: payload.N > 1, limit: streamtools.MaxBytes(ctx)}
 		done := false
 		finished := false // Tyk: the selected choice carried its finish reason
 		for scanner.Scan() {
@@ -640,10 +640,9 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			}
 
 			// Tyk: never mix tool indices from different choices.
-			if err := selected.retain(&streamPayload, len(data)); err != nil {
-				send(StreamedChatResponsePayload{Error: err})
-				return
-			}
+			// This filters Choices only. Always forward frame metadata now,
+			// including usage and tier when a choice was buffered or dropped.
+			selected.retain(&streamPayload, len(data))
 			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
 				finished = true
 			}
@@ -652,6 +651,10 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			}
 		}
 		// Tyk: one-based stream, or only a nonzero choice was returned.
+		if selected.overflow {
+			send(StreamedChatResponsePayload{Error: errors.New("streamed alternate choice exceeds buffer limit")})
+			return
+		}
 		for _, frame := range selected.fallback {
 			finished = finished || frame.Choices[0].FinishReason.isSet()
 			if !send(frame) {
@@ -672,10 +675,6 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	return combineStreamingChatResponse(ctx, payload, responseChan)
 }
 
-// Tyk: bound assembly even for direct driver users without the gateway's
-// response-size check. The byte ceiling matches the gateway's default.
-const maxStreamBytes = 50 << 20
-
 // Tyk: the client returns one choice. Single-choice streams are immediate.
 // For n > 1, retain just the first alternative until zero arrives or the
 // stream ends. Usage and service tier pass through on their original frames.
@@ -683,12 +682,13 @@ type streamChoice struct {
 	index                float64
 	preferZero, selected bool
 	fallback             []StreamedChatResponsePayload
-	buffered             int
+	buffered, limit      int
+	overflow             bool
 }
 
-func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) error {
+func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) {
 	if len(p.Choices) == 0 {
-		return nil
+		return
 	}
 	if !s.selected {
 		s.index, s.selected = p.Choices[0].Index, true
@@ -696,7 +696,7 @@ func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) error {
 	if s.preferZero && s.index != 0 {
 		for _, choice := range p.Choices {
 			if choice.Index == 0 {
-				s.index, s.fallback = 0, nil
+				s.index, s.fallback, s.overflow = 0, nil, false
 				break
 			}
 		}
@@ -708,17 +708,19 @@ func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) error {
 		p.Choices = p.Choices[i : i+1]
 		if s.preferZero && s.index != 0 {
 			// Include per-frame overhead so tiny deltas cannot grow the queue indefinitely.
-			s.buffered += size + 512
-			if s.buffered > maxStreamBytes {
-				return errors.New("streamed alternate choice exceeds buffer limit")
+			// An oversized alternative must not abort a later choice zero.
+			const frameOverhead = 512
+			if s.overflow || size+frameOverhead > s.limit-s.buffered {
+				s.fallback, s.overflow, p.Choices = nil, true, nil
+				return
 			}
+			s.buffered += size + frameOverhead
 			s.fallback = append(s.fallback, StreamedChatResponsePayload{Choices: p.Choices})
 			p.Choices = nil
 		}
-		return nil
+		return
 	}
 	p.Choices = nil
-	return nil
 }
 
 func combineStreamingChatResponse(
@@ -733,7 +735,7 @@ func combineStreamingChatResponse(
 	}
 
 	// Tyk: assemble indexed calls separately from the legacy callback payload.
-	tools := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+	tools := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.MaxBytes(ctx)}
 	for streamResponse := range responseChan {
 		if streamResponse.Error != nil {
 			return nil, streamResponse.Error
@@ -833,9 +835,9 @@ type toolCallDelta struct {
 // Tyk: calls keep their first-seen order. Sparse indices are keys, never
 // slice sizes. Pointers keep each strings.Builder stationary as calls arrive.
 type toolCallStream struct {
-	calls   []*pendingToolCall
-	byIndex map[int]*pendingToolCall
-	bytes   int
+	calls        []*pendingToolCall
+	byIndex      map[int]*pendingToolCall
+	bytes, limit int
 }
 
 // Tyk: inspect boundaries incrementally, without re-reading prior bytes.
@@ -860,7 +862,10 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 			c = s.calls[len(s.calls)-1]
 		}
 		if c != nil {
-			next, err := c.boundary.Next(c.ID, c.Function.Name, d.ID, d.Function.Name, string(d.Type), d.Function.Arguments)
+			next, err := c.boundary.Next(
+				streamtools.Fragment{ID: c.ID, Name: c.Function.Name},
+				streamtools.Fragment{ID: d.ID, Name: d.Function.Name, Type: string(d.Type), Arguments: d.Function.Arguments},
+			)
 			if err != nil {
 				return err
 			}
@@ -888,7 +893,7 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 		if c.Function.Name == "" {
 			s.bytes += len(d.Function.Name)
 		}
-		if s.bytes > maxStreamBytes {
+		if s.bytes > s.limit {
 			return errors.New("streamed tool call data exceeds limit")
 		}
 		c.ID = cmp.Or(c.ID, d.ID)

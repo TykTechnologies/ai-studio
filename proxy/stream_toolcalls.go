@@ -125,7 +125,10 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		}
 		c := h.call(op)
 		if op.chat && c != nil && c.open {
-			next, err := c.boundary.Next(c.id, c.name, op.id, op.name, op.typ, op.args)
+			next, err := c.boundary.Next(
+				streamtools.Fragment{ID: c.id, Name: c.name},
+				streamtools.Fragment{ID: op.id, Name: op.name, Type: op.typ, Arguments: op.args},
+			)
 			if err != nil {
 				// Apply the existing unscanned-call policy to conflicting identity.
 				h.overflow = "identity"

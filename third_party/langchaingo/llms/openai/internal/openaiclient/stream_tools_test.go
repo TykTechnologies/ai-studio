@@ -234,6 +234,15 @@ func TestStreamedToolFragments(t *testing.T) {
 			want: []ToolCall{call("", "now", "{}"), call("b", "ping", "")},
 		},
 		{
+			name: "typed ID between two empty calls",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":""}}]`,
+				`[{"index":0,"type":"function","id":"b"}]`,
+				`[{"index":0,"function":{"name":"ping","arguments":""}}]`,
+			},
+			want: []ToolCall{call("", "now", ""), call("b", "ping", "")},
+		},
+		{
 			name: "only first ID and repeated names with array arguments",
 			deltas: []string{
 				`[{"index":0,"id":"a","type":"function","function":{"name":"read","arguments":"[1]"}}]`,
@@ -357,7 +366,7 @@ func TestOnlyAvailableStreamChoice(t *testing.T) {
 // escaped quote. Braces in a string must never open another call.
 func TestStreamedToolArgumentBoundaries(t *testing.T) {
 	const args = `{"files":[{"text":"start\"} { \\ end"},{"text":"{}"}]}`
-	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
 	delta := toolCallDelta{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}
 	for i := 0; i < len(args); i++ {
 		delta.Function.Arguments = args[i : i+1]
@@ -378,7 +387,7 @@ func BenchmarkStreamedToolArguments(b *testing.B) {
 			delta := []toolCallDelta{{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}}
 			b.ReportAllocs()
 			for b.Loop() {
-				stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+				stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
 				send := func(part string) {
 					delta[0].Function.Arguments = part
 					if err := stream.add(delta); err != nil {
@@ -414,7 +423,7 @@ data: {"choices":[{"index":0,"delta":{"content":"wanted"},"finish_reason":"stop"
 }
 
 func TestToolStreamLimits(t *testing.T) {
-	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
 	d := toolCallDelta{ToolCall: ToolCall{Function: ToolFunction{Name: "f", Arguments: "{}"}}}
 	d.Index.Set = true
 	for i := range streamtools.MaxCalls {
@@ -423,8 +432,65 @@ func TestToolStreamLimits(t *testing.T) {
 	}
 	d.Index.Value = streamtools.MaxCalls
 	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "count exceeds limit")
-	stream = toolCallStream{byIndex: make(map[int]*pendingToolCall), bytes: maxStreamBytes - 3}
+	stream = toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: len(d.Function.Name) + len(d.Function.Arguments)}
 	require.NoError(t, stream.add([]toolCallDelta{d}))
 	d.Function.Arguments = " "
 	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "data exceeds limit")
+}
+
+func TestBufferedChoiceMetadata(t *testing.T) {
+	for _, zero := range []bool{false, true} {
+		body := `data: {"choices":[{"index":1,"delta":{"content":"alternate"},"finish_reason":"stop"}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20},"service_tier":"priority"}
+
+`
+		want := "alternate"
+		if zero {
+			want = "main"
+			body += `data: {"choices":[{"index":0,"delta":{"content":"main"},"finish_reason":"stop"}]}
+
+`
+		}
+		r, err := parseStreamingChatResponse(t.Context(), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &ChatRequest{N: 2})
+		require.NoError(t, err)
+		require.Equal(t, want, r.Choices[0].Message.Content)
+		require.Equal(t, 20, r.Usage.TotalTokens)
+		require.Equal(t, 13, r.Usage.PromptTokens)
+		require.Equal(t, 7, r.Usage.CompletionTokens)
+		require.Equal(t, "priority", r.ServiceTier)
+	}
+}
+
+func TestAlternateChoiceLimit(t *testing.T) {
+	const first = `data: {"choices":[{"index":1,"delta":{"content":"overflow"},"finish_reason":"stop"}]}
+
+`
+	const main = `data: {"choices":[{"index":0,"delta":{"content":"main"},"finish_reason":"stop"}]}
+
+`
+	parse := func(body string) (*ChatCompletionResponse, error) {
+		return parseStreamingChatResponse(streamtools.WithMaxBytes(t.Context(), 1), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &ChatRequest{N: 2})
+	}
+	r, err := parse(first)
+	require.ErrorContains(t, err, "alternate choice exceeds buffer limit")
+	require.Nil(t, r)
+	r, err = parse(first + main)
+	require.NoError(t, err)
+	require.Equal(t, "main", r.Choices[0].Message.Content)
+}
+
+func TestConfiguredToolStreamLimit(t *testing.T) {
+	const body = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+`
+	const size = len("a") + len("f") + len("{}")
+	for _, limit := range []int{size - 1, size} {
+		r, err := parseStreamingChatResponse(streamtools.WithMaxBytes(t.Context(), limit), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &ChatRequest{})
+		if limit < size {
+			require.ErrorContains(t, err, "data exceeds limit")
+			require.Nil(t, r)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, r.Choices[0].Message.ToolCalls, 1)
+	}
 }

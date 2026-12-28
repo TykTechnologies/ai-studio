@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 )
 
 // DefaultMaxResponseBytes is the most the gateway keeps of one answer when
 // Config.MaxResponseBytes is zero (GATEWAY_MAX_RESPONSE_SIZE).
-const DefaultMaxResponseBytes int64 = 50 << 20
+const DefaultMaxResponseBytes int64 = streamtools.DefaultMaxBytes
 
 func (c *Config) maxResponseBytes() int {
 	if c == nil || c.MaxResponseBytes <= 0 {
