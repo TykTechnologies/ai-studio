@@ -694,6 +694,12 @@ type AppResponse struct {
 		// SPIFFE ID, or in a project with a generated key, awaits an
 		// approver. It is approved and rejected as a token client is.
 		AwaitingPortalApproval bool `json:"awaiting_portal_approval,omitempty"`
+		// AwaitingApproval: the agent waits for an administrator before it
+		// serves, whatever agent_status says (a user's agent is stored as
+		// active until then, a project's as suspended). Set in GET and
+		// POST /apps, GET and PATCH /apps/{id}, and the answers of activate,
+		// deactivate, suspend, reactivate and revoke; absent elsewhere.
+		AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`
 		// WorkspaceID is the Workspace that owns the App (Enterprise
@@ -950,7 +956,7 @@ type ModelPriceInput struct {
 			CacheWritePT float64 `json:"cache_write_pt"`
 			// Price per token read from the provider's prompt cache, per single token. Values above 0.01 are rejected.
 			CacheReadPT float64 `json:"cache_read_pt"`
-			// Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.
+			// Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock) or the 12 hour TTL (OpenAI), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.
 			CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
 			Currency       string  `json:"currency"`
 		} `json:"attributes"`
@@ -973,7 +979,7 @@ type ModelPriceResponse struct {
 		CacheWritePT float64 `json:"cache_write_pt"`
 		// Price per token read from the provider's prompt cache, per single token.
 		CacheReadPT float64 `json:"cache_read_pt"`
-		// Price per token written to the prompt cache with the 1 hour TTL, per single token. 0 bills those writes at cache_write_pt.
+		// Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock) or the 12 hour TTL (OpenAI), per single token. 0 bills those writes at cache_write_pt.
 		CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
 		Currency       string  `json:"currency"`
 		ExternalRefAttributes

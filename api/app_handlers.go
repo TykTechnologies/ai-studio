@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -57,7 +59,7 @@ func (a *API) createApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	c.JSON(http.StatusCreated, gin.H{"data": a.savedAppResponse(app, a.serializeAppWithPluginResources(app))})
 }
 
 // createAppCore creates an App from a bound create input with every gate
@@ -327,7 +329,12 @@ func (a *API) getApp(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	out := []AppResponse{a.serializeAppWithPluginResources(app)}
+	if err := a.addAwaitingApproval(out, []models.App{*app}); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load whether the agent awaits approval")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out[0]})
 }
 
 // @Summary Update an app
@@ -396,7 +403,7 @@ func (a *API) updateApp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	c.JSON(http.StatusOK, gin.H{"data": a.savedAppResponse(app, a.serializeAppWithPluginResources(app))})
 }
 
 // appUpdateGate is the object check of an update of stored (PATCH and
@@ -1003,13 +1010,14 @@ func (a *API) getAppByName(c *gin.Context) {
 }
 
 // @Summary Activate app credential
-// @Description Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).
+// @Description Activate the credential associated with an app. For an agent App that awaits approval this approves it and needs apps:publish (403 without it). 409 for an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags apps
 // @Accept json
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 204 "No Content"
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id}/activate-credential [post]
@@ -1026,7 +1034,11 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 
-	err = a.service.ActivateAppCredential(uint(id))
+	mayApprove, ok := a.mayApproveAppKey(c, uint(id))
+	if !ok {
+		return
+	}
+	err = a.service.ActivateAppCredentialFor(uint(id), mayApprove)
 	if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 		return
 	}
@@ -1141,7 +1153,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Param token_approval query string false "pending: only Apps an approver decides about: a token client or a SPIFFE ID awaiting approval, or an agent registered into a project with a generated key"
 // @Param kind query string false "app, project_member or agent: only Apps of this kind"
-// @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
+// @Param agent_status query string false "active, suspended, revoked or awaiting_approval: only agent Apps with this status. An agent that waits for an administrator is listed under awaiting_approval only"
 // @Param agent_type query string false "Only agent Apps of this agent type"
 // @Param min_assurance query string false "key, jwt, delegated or attested: only agent Apps with this minimum assurance"
 // @Param user_id query int false "Only Apps of this user"
@@ -1178,7 +1190,7 @@ func (a *API) listApps(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "kind must be app, project_member or agent")
 		return
 	}
-	agentScopes, ok := agentListFilters(c)
+	agentScopes, ok := a.agentListFilters(c)
 	if !ok {
 		return
 	}
@@ -1222,10 +1234,40 @@ func (a *API) listApps(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load the Apps' token clients")
 		return
 	}
+	if err := a.addAwaitingApproval(out, apps); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load which agents await approval")
+		return
+	}
 
 	c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
 	c.Header("X-Total-Pages", strconv.Itoa(totalPages))
 	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// addAwaitingApproval sets AwaitingApproval on the agents that wait for an
+// administrator, by the portal's rule, with one query for all of apps.
+func (a *API) addAwaitingApproval(out []AppResponse, apps []models.App) error {
+	awaiting, err := models.AgentsAwaitingApproval(a.service.DB, apps)
+	if err != nil {
+		return err
+	}
+	for i := range apps {
+		out[i].Attributes.AwaitingApproval = awaiting[apps[i].ID]
+	}
+	return nil
+}
+
+// savedAppResponse is out, the answer to a write of app that is stored, with
+// AwaitingApproval set. If that cannot be read, it is logged and the answer is
+// that of the write without it: an error would say that nothing was stored and
+// invite doing it again. The answer to a read is a 500 then, as an agent that
+// awaits approval would be shown as active.
+func (a *API) savedAppResponse(app *models.App, out AppResponse) AppResponse {
+	one := []AppResponse{out}
+	if err := a.addAwaitingApproval(one, []models.App{*app}); err != nil {
+		logger.Error(fmt.Sprintf("App %d is stored, but whether it awaits approval could not be read: %v", app.ID, err))
+	}
+	return one[0]
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a

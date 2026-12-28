@@ -304,7 +304,9 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 // actor that is a client whose App is switched off. An actor that another
 // issuer names is bound to nothing here (contract R2). While the edge cannot
 // read the agents it last held, or no longer has the token's issuer (removed
-// while the token was validated), any verified actor is a retryable 503.
+// while the token was validated), any verified actor is a retryable 503. Until
+// the control plane has first sent its agents, so is one that is resolved
+// neither to an agent nor to an ordinary App's client.
 //
 // So is one that the binding table has as an agent before the registry does:
 // the proxy limits the request to the acting agent's grants by the registry,
@@ -341,6 +343,12 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32
 			}
 			return b.AppID, nil
 		}
+		if ok {
+			return 0, nil // an ordinary App's client
+		}
+	}
+	if registry.Untold() && res.Identity != nil && res.Identity.Actor.Verified() {
+		return 0, fmt.Errorf("the token's actor may be an agent, and the control plane has not sent this gateway its agents yet: %w", coresvc.ErrCredentialCheckUnavailable)
 	}
 	return 0, nil
 }

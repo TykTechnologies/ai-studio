@@ -14,6 +14,7 @@ import (
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -121,6 +122,7 @@ func TestAgentAppsAPI(t *testing.T) {
 	// and CIMD bindings need the Enterprise Edition.
 	var stored models.App
 	require.NoError(t, api.service.DB.First(&stored, created.Data.ID).Error)
+	require.NoError(t, api.service.DB.Model(&models.Credential{}).Where("id = ?", stored.CredentialID).UpdateColumn("active", true).Error)
 	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "key", "value": fmt.Sprint(stored.CredentialID)})
 	require.Equal(t, http.StatusCreated, code, string(body))
 	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "key", "value": fmt.Sprint(stored.CredentialID)})
@@ -143,6 +145,29 @@ func TestAgentAppsAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.NotEmpty(t, list.Data)
 	assert.Equal(t, "key", list.Data[0].Kind)
+	assert.Equal(t, []string{"key"}, list.Data[0].AssuranceLevels)
+	if services.EnterpriseBindingsAvailable() {
+		require.Len(t, list.Data, 2)
+		assert.Equal(t, []string{"attested"}, list.Data[1].AssuranceLevels)
+	}
+	assert.Contains(t, string(body), `"own_key":{"assurance_levels":["key"]}`, "nothing else of the key")
+	assert.NotContains(t, string(body), "switched_off")
+	setKey := func(on bool) {
+		require.NoError(t, api.service.DB.Model(&models.Credential{}).Where("id = ?", stored.CredentialID).UpdateColumn("active", on).Error)
+	}
+	setKey(false)
+	_, body = as(admin, "GET", path+"/bindings", nil)
+	assert.Contains(t, string(body), `"own_key":{"switched_off":true,"assurance_levels":["key"]}`)
+	var off AppBindingsResponse
+	require.NoError(t, json.Unmarshal(body, &off))
+	for _, b := range off.Data {
+		assert.Equal(t, b.Kind == models.AppBindingKey, b.SwitchedOff, b.Kind)
+	}
+	setKey(true)
+	require.NoError(t, api.service.DB.Model(&stored).UpdateColumn("credential_id", 0).Error)
+	_, body = as(admin, "GET", path+"/bindings", nil)
+	assert.NotContains(t, string(body), "own_key", "the App has no key")
+	require.NoError(t, api.service.DB.Model(&stored).UpdateColumn("credential_id", list.Data[0].Value).Error)
 	code, _ = as(admin, "DELETE", fmt.Sprintf("%s/bindings/%d", path, list.Data[0].ID), nil)
 	assert.Equal(t, http.StatusNoContent, code)
 
@@ -256,6 +281,9 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 		w := bind(writer, writerApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
 		assert.Equal(t, "only an admin may add "+kind+" bindings", errorDetail(t, w.Body.Bytes()), "exactly, without the owner-or-admin prefix (znqr.136)")
+		w = bind(admin, adminApp, kind, " ", "id-"+kind)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%s without a tenant: %s", kind, w.Body.String())
+		assert.Contains(t, errorDetail(t, w.Body.Bytes()), "needs a tenant")
 		w = bind(admin, adminApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
 		w = bind(admin, otherApp, kind, "t2", "id-"+kind)
@@ -364,7 +392,7 @@ func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
 	require.NoError(t, db.Create(owner).Error)
 	agent, err := api.service.CreateApp("agent", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(api.service, agent.ID))
 	switchOff := func() int {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -407,7 +435,7 @@ func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
 	assert.Zero(t, tokens(), "the repeat ends them")
 
 	// A suspended agent's: the reason stays.
-	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(api.service, agent.ID))
 	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	token("two")

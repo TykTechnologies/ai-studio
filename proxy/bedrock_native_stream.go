@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
@@ -211,34 +212,18 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	ttftSeen := false
 	var usage bedrockUsage
 	// ended is set by the events only a stream's end carries: messageStop,
-	// metadata (the usage, sent last) or an exception.
+	// the usage, sent last (bedrockUsage.read), or an exception.
 	ended := false
 	usageFrom := func(ev streamEvent) {
-		if ev.name == "messageStop" || strings.HasPrefix(ev.name, "exception:") {
-			ended = true
-		}
-		if ev.name != "metadata" {
-			return
-		}
-		ended = true
-		var m struct {
-			Usage struct {
-				InputTokens           int                            `json:"inputTokens"`
-				OutputTokens          int                            `json:"outputTokens"`
-				CacheWriteInputTokens int                            `json:"cacheWriteInputTokens"`
-				CacheReadInputTokens  int                            `json:"cacheReadInputTokens"`
-				CacheDetails          []responses.BedrockCacheDetail `json:"cacheDetails"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(ev.data, &m) == nil {
-			usage = bedrockUsage{prompt: m.Usage.InputTokens, response: m.Usage.OutputTokens,
-				cacheWrite: m.Usage.CacheWriteInputTokens, cacheRead: m.Usage.CacheReadInputTokens,
-				cacheWrite1h: responses.BedrockCacheWrite1hTokens(m.Usage.CacheDetails)}
-		}
+		usage.read(ev)
+		ended = ended || usage.reported || ev.name == "messageStop" || strings.HasPrefix(ev.name, "exception:")
 	}
 	buf := make([]byte, 32<<10)
-	// The events as the vendor sent them, as data: lines, for OnStreamComplete
+	// The events as the vendor sent them, as data: lines, for OnStreamComplete.
+	// Up to the limit, whatever the text takes: see keptStream.
 	var full bytes.Buffer
+	limit := p.config.maxResponseBytes()
+	args := 0 // the size of the tool call arguments a bridge collects
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its
 	// analytics records. Other guardrails may not have read all that was sent,
@@ -294,8 +279,16 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			var delta strings.Builder
 			var release []byte
 			for _, ev := range events {
-				if hooks {
-					full.Write(converseEventLine(ev))
+				if hooks && !sc.truncated {
+					line := converseEventLine(ev)
+					if full.Len()+len(line) > limit {
+						full, sc.truncated = bytes.Buffer{}, true
+					} else {
+						full.Write(line)
+					}
+				}
+				if IsInternalHop(r) {
+					args += dialect.argsSize(ev)
 				}
 				delta.WriteString(textBuffer.observe(ev))
 				if hold == nil {
@@ -323,6 +316,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				}
 				textBuffer.pass(hold)
 				release = append(release, held...)
+			}
+			if heldToScreen(textBuffer, hold, framer)+args > limit {
+				// The text is kept for every stream here, not only for the
+				// filters. As in handleStreamingLLMRequest.
+				end, isErr, upstreamBroke = streamTooLarge, true, true
+				full, sc.truncated = bytes.Buffer{}, true
+				break
 			}
 			if hasResponseFilters && len(events) > 0 {
 				blocked, msg, ferr := ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), textBuffer.unreadableNow(), http.StatusOK, chunkIndex, textBuffer.String(), r)
@@ -438,6 +438,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	}
 
 	// As in handleStreamingLLMRequest.
+	unsent = unsent || end == streamTooLarge
 	lost := false
 	switch {
 	case upstreamBroke:
@@ -454,39 +455,51 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if lost {
 		tellOuterHop(r, end)
 	}
-	if usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0 {
-		// No usage arrived: the tokens are estimated from the request and
-		// the text streamed so far (stream_usage.go).
-		reason := noUsage
+	noPrompt, noResponse := usage.MissingUsage()
+	noUsageArrived := noPrompt || noResponse
+	reason := noUsage
+	if noUsageArrived {
 		switch {
 		case isErr:
 			reason = end.cutReason()
 		case clientGone: // end is streamCompleted if it left after messageStop
 			reason = cutClientGone
 		}
-		usage.prompt = estimateTokens(requestText(reqBody))
-		usage.response = estimateTokens(textBuffer.String())
-		if usage.prompt > 0 || usage.response > 0 {
-			r = withoutLedger(r)
+		r = withoutLedger(r)
+	}
+	answer := textBuffer.String()
+	responseText, status := answer, http.StatusOK
+	if isErr {
+		status = end.logStatus() // as sc.complete has it below
+	}
+	if leftBlocked != "" {
+		responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
+	}
+	if capture != nil {
+		bt.setExtracts(capture.Finish().Extracts)
+	}
+	bt.handOff()
+	p.goAnalyze(func() {
+		if noUsageArrived {
+			// The tokens are estimated from the request and the text streamed
+			// so far (stream_usage.go). That takes seconds for a long answer,
+			// and the client's connection must not wait for it.
+			if noPrompt {
+				usage.prompt = estimateTokens(requestText(reqBody))
+			}
+			if noResponse {
+				usage.response = estimateTokens(answer)
+			}
+			if usage.prompt == 0 && usage.response == 0 {
+				if bt != nil {
+					bt.release()
+				}
+				return
+			}
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(reason))
 		}
-	}
-	if usage.prompt > 0 || usage.response > 0 || usage.cacheWrite > 0 || usage.cacheRead > 0 {
-		responseText, status := textBuffer.String(), http.StatusOK
-		if isErr {
-			status = end.logStatus() // as sc.complete has it below
-		}
-		if leftBlocked != "" {
-			responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
-		}
-		if capture != nil {
-			bt.setExtracts(capture.Finish().Extracts)
-		}
-		bt.handOff()
-		go func() {
-			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, status, usage, r, startTime, bt)
-		}()
-	}
+		recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, status, usage, r, startTime, bt)
+	})
 	if isErr {
 		// The upstream broke off mid-stream: the client has a truncated
 		// stream, which no cache may store.
@@ -501,6 +514,110 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	sc.complete(resp.StatusCode, resp.Header, full.Bytes(), chunkIndex)
+}
+
+// read takes the usage from an event of a Bedrock stream, and notes whether the
+// event was the one that has it, the last: metadata of a Converse stream, and
+// of an InvokeModelWithResponseStream the chunk with Bedrock's own metrics. The
+// metrics of some models (Nova) are zero, and the model's own event in the same
+// chunk has the counts. A Claude stream reports its prompt in message_start,
+// before any answer.
+func (u *bedrockUsage) read(ev streamEvent) {
+	switch ev.name {
+	case "metadata":
+		var m struct {
+			Usage struct {
+				InputTokens           int                            `json:"inputTokens"`
+				OutputTokens          int                            `json:"outputTokens"`
+				CacheWriteInputTokens int                            `json:"cacheWriteInputTokens"`
+				CacheReadInputTokens  int                            `json:"cacheReadInputTokens"`
+				CacheDetails          []responses.BedrockCacheDetail `json:"cacheDetails"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal(ev.data, &m) == nil {
+			*u = bedrockUsage{prompt: m.Usage.InputTokens, response: m.Usage.OutputTokens,
+				cacheWrite: m.Usage.CacheWriteInputTokens, cacheRead: m.Usage.CacheReadInputTokens,
+				cacheWrite1h: responses.BedrockCacheWrite1hTokens(m.Usage.CacheDetails)}
+		}
+		u.reported = true
+	case "chunk":
+		inner := bedrockChunk(ev)
+		if !bytes.Contains(inner, []byte(`"usage"`)) && !bytes.Contains(inner, []byte(`"amazon-bedrock-invocationMetrics"`)) {
+			return // most chunks
+		}
+		var e struct {
+			Type    string `json:"type"`
+			Metrics *struct {
+				Input      int `json:"inputTokenCount"`
+				Output     int `json:"outputTokenCount"`
+				CacheRead  int `json:"cacheReadInputTokenCount"`
+				CacheWrite int `json:"cacheWriteInputTokenCount"`
+			} `json:"amazon-bedrock-invocationMetrics"`
+		}
+		_ = json.Unmarshal(inner, &e) // what is not JSON has no usage
+		set := func(count *int, n int) {
+			if n > 0 {
+				*count = n
+			}
+		}
+		own := requestformat.ParseUsage(string(models.BEDROCK), inner)
+		set(&u.prompt, own.InputTokens)
+		set(&u.cacheRead, own.CacheReadTokens)
+		set(&u.cacheWrite, own.CacheWriteTokens)
+		if e.Type != "message_start" { // its output count is a placeholder
+			set(&u.response, own.OutputTokens)
+		}
+		if e.Metrics == nil {
+			return
+		}
+		set(&u.prompt, e.Metrics.Input)
+		set(&u.response, e.Metrics.Output)
+		set(&u.cacheRead, e.Metrics.CacheRead)
+		set(&u.cacheWrite, e.Metrics.CacheWrite)
+		u.reported = true
+	}
+}
+
+// bedrockChunk is the model's own event in a chunk of an
+// InvokeModelWithResponseStream, nil when it can't be read.
+func bedrockChunk(ev streamEvent) []byte {
+	var c struct {
+		Bytes []byte `json:"bytes"` // base64
+	}
+	_ = json.Unmarshal(ev.data, &c)
+	return c.Bytes
+}
+
+// bedrockChunkText is the text of a model's own event (bedrockChunk): Claude's
+// and Nova's have the shape of their APIs, OpenAI's of chat completions, and
+// Titan, Llama, Mistral, Cohere and older Claude models a member of their own.
+func bedrockChunkText(inner []byte) (reasoning, answer string) {
+	if reasoning, answer = streamDialect("anthropic").textParts(streamEvent{data: inner}); reasoning+answer != "" {
+		return reasoning, answer
+	}
+	var e struct {
+		ContentBlockDelta json.RawMessage `json:"contentBlockDelta"`
+		OutputText        string          `json:"outputText"`
+		Generation        string          `json:"generation"`
+		Completion        string          `json:"completion"`
+		Text              string          `json:"text"`
+		Outputs           []struct {
+			Text string `json:"text"`
+		} `json:"outputs"`
+	}
+	_ = json.Unmarshal(inner, &e)
+	if e.ContentBlockDelta != nil {
+		return streamDialect("bedrock").textParts(streamEvent{name: "contentBlockDelta", data: e.ContentBlockDelta})
+	}
+	var text strings.Builder
+	text.WriteString(e.OutputText + e.Generation + e.Completion + e.Text)
+	for _, o := range e.Outputs {
+		text.WriteString(o.Text)
+	}
+	if text.Len() > 0 {
+		return "", text.String()
+	}
+	return streamDialect("openai").textParts(streamEvent{data: inner})
 }
 
 // converseEventLine is a Converse stream event as OnStreamComplete gets it:

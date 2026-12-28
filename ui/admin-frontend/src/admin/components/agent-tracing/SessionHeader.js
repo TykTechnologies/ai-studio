@@ -6,6 +6,7 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
+import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
@@ -126,7 +127,7 @@ export const SessionHeader = ({ onNotify }) => {
         </Fact>
         {s.on_behalf_of && s.end_user && s.end_user !== s.on_behalf_of && (
           <Fact label="End user">
-            <SessionUser session={{ end_user: s.end_user }} masked={!viewer.can_read_content} />
+            <SessionUser session={{ ...s, on_behalf_of: "" }} masked={!viewer.can_read_content} />
           </Fact>
         )}
         {s.acting_agent && (
@@ -162,13 +163,20 @@ export const SummaryStrip = () => {
       data-testid="summary-strip"
       sx={{ py: 1, mb: 1, borderTop: 1, borderBottom: 1, borderColor: "divider" }}
     >
-      <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ minWidth: 0, maxWidth: "100%" }}>
         <Typography variant="caption" color="text.secondary">
           Agents
         </Typography>
         {agents.length ? (
           agents.map((a) => (
-            <Chip key={a.id} size="small" variant={a.declared ? "filled" : "outlined"} label={a.declared ? a.name : `${a.name} (inferred)`} />
+            <Stack key={a.id} direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0, maxWidth: "100%" }}>
+              <Chip size="small" sx={{ minWidth: 0, flexShrink: 1 }} variant={a.declared ? "filled" : "outlined"} label={a.declared ? a.name : `${a.name} (inferred)`} />
+              {a.declared && (
+                <Box sx={{ flexShrink: 0 }}>
+                  <Unverified verification="declared" />
+                </Box>
+              )}
+            </Stack>
           ))
         ) : (
           <Typography variant="body2">—</Typography>

@@ -25,23 +25,26 @@ type UnexpectedAgentType struct {
 	ProjectName string
 	Expected    []string
 	AgentType   string // the catalog's id
-	// Source is where the type of the latest call came from, or of the latest
-	// verified call if there is one.
-	Source authidentity.AgentTypeSource
-	Calls  int64
-	// LastCall is the time (UTC) of the latest call.
+	// Source is the strongest evidence of the type among the calls: verified,
+	// then detected, then declared. SourceCall is the time (UTC) of the latest
+	// call with it, and SourceApp the App of that call.
+	Source     authidentity.AgentTypeSource
+	SourceCall time.Time
+	Calls      int64
+	// LastCall is the time (UTC) of the latest call, whatever its evidence.
 	LastCall time.Time
 
-	recordedAs string // the agent type on the latest call's record
+	recordedAs string // the agent type on SourceCall's record
 	start, end time.Time
 }
 
-// LastApp is the id of the latest call's App. It is read on its own: grouping
+// SourceApp is the id of the App of SourceCall. It is read on its own: grouping
 // the calls by App too would fill maxUnexpectedAgentTypeRows with the Apps of
 // one agent type.
-func (u *UnexpectedAgentType) LastApp(db *gorm.DB) (uint, error) {
+func (u *UnexpectedAgentType) SourceApp(db *gorm.DB) (uint, error) {
 	var ids []uint
-	err := unexpectedCalls(db, u.start, u.end).Where("project_id = ? AND agent_type_id = ?", u.ProjectID, u.recordedAs).
+	err := unexpectedCalls(db, u.start, u.end).
+		Where("project_id = ? AND agent_type_id = ? AND COALESCE(agent_type_source, '') = ?", u.ProjectID, u.recordedAs, string(u.Source)).
 		Order("time_stamp DESC").Limit(1).Pluck("app_id", &ids).Error
 	if err != nil || len(ids) == 0 {
 		return 0, err
@@ -53,6 +56,17 @@ func (u *UnexpectedAgentType) LastApp(db *gorm.DB) (uint, error) {
 // declared by the client or detected from the request.
 func (u *UnexpectedAgentType) Verified() bool {
 	return (&authidentity.AgentType{ID: u.AgentType, Source: u.Source}).Verified()
+}
+
+// evidence ranks Source, the strongest first.
+func (u *UnexpectedAgentType) evidence() int {
+	switch {
+	case u.Verified():
+		return 0
+	case u.Source == authidentity.AgentTypeDetected:
+		return 1
+	}
+	return 2
 }
 
 // UnexpectedAgentTypes lists the unexpected agent types of the calls recorded
@@ -124,7 +138,7 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, start, end time.Time)
 		if flag, _ := rule.Check(&authidentity.AgentType{ID: u.AgentType, Source: u.Source}); at == nil || flag != models.AgentTypeMismatchUnexpected {
 			continue
 		}
-		u.LastCall, u.recordedAs = *at, u.AgentType
+		u.LastCall, u.SourceCall, u.recordedAs = *at, *at, u.AgentType
 		if u.Source == authidentity.AgentTypeDeclared {
 			u.AgentType = cmp.Or(models.DiscoveredAgentTypeID(u.AgentType), u.AgentType)
 		}
@@ -135,11 +149,11 @@ func unexpectedAgentTypesOf(db *gorm.DB, p models.Project, start, end time.Time)
 		}
 		o := &out[i]
 		o.Calls += u.Calls
-		if o.Verified() == u.Verified() && u.LastCall.After(o.LastCall) {
-			o.Source = u.Source
+		if by := cmp.Compare(u.evidence(), o.evidence()); by < 0 || by == 0 && u.SourceCall.After(o.SourceCall) {
+			o.Source, o.SourceCall, o.recordedAs = u.Source, u.SourceCall, u.recordedAs
 		}
 		if u.LastCall.After(o.LastCall) {
-			o.LastCall, o.recordedAs = u.LastCall, u.recordedAs
+			o.LastCall = u.LastCall
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -93,6 +93,26 @@ it("reloads the App once its client is approved", async () => {
   fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
   await waitFor(() => expect(appLoads()).toBeGreaterThan(before));
+  expect(await screen.findByText("App approved successfully")).toBeInTheDocument();
+});
+
+it("says that a project's agent was approved or rejected, and stays on its page", async () => {
+  const get = apiClient.get.getMockImplementation();
+  const agent = { ...app, attributes: { ...app.attributes, kind: "agent", managed_by_project: true, project_id: 4 } };
+  apiClient.get.mockImplementation((url) => (url === "/apps/7" ? Promise.resolve({ data: { data: agent } }) : get(url)));
+  renderDetails();
+  fireEvent.click(within(await screen.findByTestId("token-client-pending")).getByRole("button", { name: "Approve" }));
+  expect(await screen.findByText("Agent approved successfully")).toBeInTheDocument();
+  cleanup();
+
+  renderDetails();
+  const banner = await screen.findByTestId("token-client-pending");
+  const before = appLoads();
+  fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reject and revoke" }));
+  expect(await screen.findByText("Agent rejected")).toBeInTheDocument();
+  await waitFor(() => expect(appLoads()).toBeGreaterThan(before));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
 it("returns to the Apps list once the App is rejected", async () => {

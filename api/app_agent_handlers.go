@@ -130,9 +130,11 @@ func writeAgentError(c *gin.Context, err error) bool {
 		return false
 	case errors.As(err, &ee):
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
+	case errors.Is(err, services.ErrAgentKeyNeedsPublish):
+		writeAgentKeyNeedsPublish(c)
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
 		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
-		errors.Is(err, services.ErrAgentSuspended):
+		errors.Is(err, services.ErrAgentSuspended), errors.Is(err, services.ErrAgentAwaitsApproval):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
@@ -148,21 +150,22 @@ func writeAgentError(c *gin.Context, err error) bool {
 	return true
 }
 
-// agentListFilters reads GET /apps' agent filters: agent_status,
-// agent_type and min_assurance (exact matches), and user_id and project_id
+// agentListFilters reads GET /apps' agent filters: agent_status (the status
+// shown: models.AgentsWithShownStatus), agent_type and min_assurance (exact
+// matches), and user_id and project_id
 // (the App's user and project). It writes a 400 and returns false for a
 // value that is not one the field can hold.
-func agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
+func (a *API) agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
 	var scopes []func(*gorm.DB) *gorm.DB
 	where := func(cond string, v interface{}) {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where(cond, v) })
 	}
 	if v, ok := c.GetQuery("agent_status"); ok {
-		if err := models.ValidateAgentStatus(v); err != nil {
-			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended or revoked")
+		if err := models.ValidateShownAgentStatus(v); err != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended, revoked or awaiting_approval")
 			return nil, false
 		}
-		where("apps.agent_status = ?", v)
+		scopes = append(scopes, models.AgentsWithShownStatus(v))
 	}
 	if v, ok := c.GetQuery("agent_type"); ok {
 		if v == "" {
@@ -204,7 +207,7 @@ type AgentStatusResponse struct {
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.
+// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). Reactivating an agent that awaits approval answers 409: approve or reject it. After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -235,7 +238,7 @@ func (a *API) setAgentStatus(status string) gin.HandlerFunc {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 			return
 		}
-		out := AgentStatusResponse{Data: serializeApp(app)}
+		out := AgentStatusResponse{Data: a.savedAppResponse(app, serializeApp(app))}
 		if status != models.AgentStatusActive {
 			out.Warnings = a.service.MCPKeyWarnings(c.Request.Context(), app.ID, authz.Can(c, authz.FullAdmin))
 		}
@@ -266,24 +269,52 @@ type AppBindingOutput struct {
 	TenantID       string `json:"tenant_id,omitempty"`
 	Value          string `json:"value"`
 	ApprovalStatus string `json:"approval_status"`
-	// SwitchedOff is true for an agent's own key that is switched off (the
-	// portal's agent detail only): it identifies no call until it is on.
+	// SwitchedOff is true for the App's own key when it is switched off: it
+	// identifies no call until it is on. Only the portal's agent detail and
+	// the list of an App's bindings say so.
 	SwitchedOff bool `json:"switched_off,omitempty"`
+	// AssuranceLevels are the assurance levels the gateways record for calls
+	// identified this way, weakest first. An identity provider's client,
+	// subject or Entra agent has two: jwt when the agent calls on its own,
+	// delegated when its token also proves the user it acts for.
+	AssuranceLevels []string `json:"assurance_levels" enums:"key,jwt,delegated,attested"`
 }
 
 // AppBindingsResponse lists an App's identity bindings.
 type AppBindingsResponse struct {
 	Data []AppBindingOutput `json:"data"`
+	// OwnKey is there when the App has a key of its own, which identifies it
+	// without a binding, whether or not a key binding is stored too.
+	OwnKey *AppOwnKeyOutput `json:"own_key,omitempty"`
+}
+
+// AppOwnKeyOutput says that an App has a key of its own, and the assurance
+// levels the gateways record for calls with it. It names nothing of the key.
+type AppOwnKeyOutput struct {
+	// SwitchedOff: the key is switched off, so it identifies no call until it
+	// is on.
+	SwitchedOff     bool     `json:"switched_off,omitempty"`
+	AssuranceLevels []string `json:"assurance_levels" enums:"key,jwt,delegated,attested"`
 }
 
 func bindingOutput(b models.AppTokenBinding) AppBindingOutput {
-	return AppBindingOutput{ID: b.ID, Kind: b.Kind, IssuerID: b.IssuerID, TenantID: b.TenantID, Value: b.ClientID, ApprovalStatus: b.ApprovalStatus}
+	return AppBindingOutput{ID: b.ID, Kind: b.Kind, IssuerID: b.IssuerID, TenantID: b.TenantID, Value: b.ClientID, ApprovalStatus: b.ApprovalStatus,
+		AssuranceLevels: assuranceLevels(b.Kind)}
+}
+
+// assuranceLevels is models.BindingAssurances for an answer: never null.
+func assuranceLevels(kind string) []string {
+	out := []string{}
+	for _, level := range models.BindingAssurances(kind) {
+		out = append(out, string(level))
+	}
+	return out
 }
 
 // listAppBindings lists an App's identity bindings.
 //
 // @Summary List an App's identity bindings
-// @Description Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only.
+// @Description Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only. assurance_levels are the assurance levels the gateways record for calls identified by the binding, weakest first (key, jwt, delegated, attested): two when it depends on whether the agent calls on its own (jwt) or for a user its token proves (delegated). own_key is there when the App has a key of its own, which identifies it without a stored binding. switched_off says, on both, that the key is switched off and identifies no call.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -298,6 +329,11 @@ func (a *API) listAppBindings(c *gin.Context) {
 		return
 	}
 	bs, err := a.service.ListAppBindings(uint(id))
+	var keyID uint
+	var keyOn bool
+	if err == nil {
+		keyID, keyOn, err = a.service.AppOwnKey(uint(id))
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonError(c, http.StatusNotFound, "Not Found", "App not found")
 		return
@@ -308,9 +344,15 @@ func (a *API) listAppBindings(c *gin.Context) {
 	}
 	out := make([]AppBindingOutput, 0, len(bs))
 	for _, b := range bs {
-		out = append(out, bindingOutput(b))
+		o := bindingOutput(b)
+		o.SwitchedOff = keyID != 0 && !keyOn && b.Kind == models.AppBindingKey && b.ClientID == strconv.FormatUint(uint64(keyID), 10)
+		out = append(out, o)
 	}
-	c.JSON(http.StatusOK, AppBindingsResponse{Data: out})
+	res := AppBindingsResponse{Data: out}
+	if keyID != 0 {
+		res.OwnKey = &AppOwnKeyOutput{AssuranceLevels: assuranceLevels(models.AppBindingKey), SwitchedOff: !keyOn}
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // createAppBinding adds an identity binding to an App.

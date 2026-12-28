@@ -19,6 +19,9 @@ type streamCompletion struct {
 	app     *models.App
 	reqBody []byte
 	sent    bool
+	// truncated: the stream was over the limit, so there is no whole body to
+	// give the hooks. They still run, without one.
+	truncated bool
 }
 
 func (p *Proxy) newStreamCompletion(r *http.Request, llm *models.LLM, app *models.App, reqBody []byte) *streamCompletion {
@@ -37,6 +40,9 @@ func (c *streamCompletion) complete(status int, header http.Header, accumulated 
 	if c.p.responseHookManager == nil || !c.p.hasResponseHooks() {
 		return
 	}
+	if c.truncated {
+		accumulated = nil
+	}
 	resp := &http.Response{StatusCode: status, Header: header}
-	go c.p.executeOnStreamComplete(c.r, resp, c.llm, c.app, accumulated, c.reqBody, chunkCount)
+	go c.p.executeOnStreamComplete(c.r, resp, c.llm, c.app, accumulated, c.truncated, c.reqBody, chunkCount)
 }

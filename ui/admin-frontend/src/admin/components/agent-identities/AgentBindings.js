@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Box,
+  Chip,
   IconButton,
   MenuItem,
   Table,
@@ -16,6 +17,7 @@ import {
 import DeleteIcon from "@mui/icons-material/Delete";
 import apiClient from "../../utils/apiClient";
 import ConfirmationDialog from "../common/ConfirmationDialog";
+import { AssuranceHeading, assuranceLevelsText } from "./AssuranceLevels";
 import { PrimaryButton } from "../../styles/sharedStyles";
 import {
   BINDING_KIND_LABELS,
@@ -41,8 +43,9 @@ const VALUE_LABELS = {
  * The identities that resolve to an agent App (GET /apps/:id/bindings),
  * with add and remove. The Community Edition binds the App's key only; the
  * token client is managed on the App page (PUT /apps/:id/token-binding).
+ * onChanged is called after a binding was added or removed.
  */
-const AgentBindings = ({ app, isEnterprise, canWrite }) => {
+const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) => {
   const kinds = isEnterprise ? ENTERPRISE_BINDING_KINDS : CE_BINDING_KINDS;
   const credentialId = app.attributes.credential_id ? String(app.attributes.credential_id) : "";
   const blank = { kind: "key", issuer_id: "", tenant_id: "", value: credentialId };
@@ -60,9 +63,11 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
     }
   }, [app.id]);
 
+  // Again when the App changes: suspending or reactivating the agent
+  // switches its key.
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, app]);
 
   useEffect(() => {
     if (!isEnterprise || !canWrite) return;
@@ -78,7 +83,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
   };
 
   const needsIssuer = ISSUER_BINDING_KINDS.includes(form.kind);
-  const canAdd = form.value.trim() !== "" && (!needsIssuer || form.issuer_id !== "");
+  const canAdd = form.value.trim() !== "" && (!needsIssuer || (form.issuer_id !== "" && form.tenant_id.trim() !== ""));
 
   const add = async () => {
     setError("");
@@ -90,6 +95,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
       });
       setForm(blank);
       load();
+      onChanged();
     } catch (e) {
       setError(errorDetail(e, "Failed to add the binding"));
     }
@@ -102,6 +108,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
     try {
       await deleteBinding(app.id, b.id);
       load();
+      onChanged();
     } catch (e) {
       setError(errorDetail(e, "Failed to remove the binding"));
     }
@@ -122,6 +129,9 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
           <TableRow>
             <TableCell>Kind</TableCell>
             <TableCell>Identity</TableCell>
+            <TableCell>
+              <AssuranceHeading />
+            </TableCell>
             <TableCell>Status</TableCell>
             <TableCell />
           </TableRow>
@@ -129,19 +139,22 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
         <TableBody>
           {bindings.length === 0 && (
             <TableRow>
-              <TableCell colSpan={4}>No identities are bound to this agent.</TableCell>
+              <TableCell colSpan={5}>No identities are bound to this agent.</TableCell>
             </TableRow>
           )}
           {bindings.map((b) => (
-            <TableRow key={b.id} data-testid={`binding-${b.id}`}>
+            <TableRow key={b.own_key ? "own-key" : b.id} data-testid={`binding-${b.own_key ? "own-key" : b.id}`}>
               <TableCell>{BINDING_KIND_LABELS[b.kind] || b.kind}</TableCell>
               <TableCell>
-                {b.value}
+                {b.own_key ? "The agent's own key" : b.value}
                 {b.tenant_id ? ` (tenant ${b.tenant_id})` : ""}
+                {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
+                {!b.tenant_id && ISSUER_BINDING_KINDS.includes(b.kind) && " (no tenant ID: remove it and add it again)"}
               </TableCell>
-              <TableCell>{b.approval_status}</TableCell>
+              <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
+              <TableCell>{b.own_key ? "—" : b.approval_status}</TableCell>
               <TableCell align="right">
-                {canWrite && b.kind !== "token_client" && (
+                {canWrite && !b.own_key && b.kind !== "token_client" && (
                   <IconButton aria-label={`Remove ${b.value}`} size="small" onClick={() => setRemoving(b)}>
                     <DeleteIcon fontSize="small" />
                   </IconButton>
@@ -177,7 +190,14 @@ const AgentBindings = ({ app, isEnterprise, canWrite }) => {
                   </MenuItem>
                 ))}
               </TextField>
-              <TextField size="small" label="Tenant ID" value={form.tenant_id} onChange={setField("tenant_id")} />
+              <TextField
+                size="small"
+                required
+                label="Tenant ID"
+                value={form.tenant_id}
+                onChange={setField("tenant_id")}
+                helperText="As in the token's tenant claim. For Microsoft Entra ID, the directory (tenant) ID."
+              />
             </>
           )}
           <TextField

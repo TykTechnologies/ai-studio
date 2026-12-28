@@ -21,6 +21,30 @@ func edgeAppActive(app *models.App) bool {
 	return app.IsActive && app.AgentUsable()
 }
 
+// agentAppsOf narrows a query of apps to the agent Apps whose registry entries
+// a canonical namespace's edges get: global ones and the namespace's own.
+func agentAppsOf(q *gorm.DB, namespace string) *gorm.DB {
+	return q.Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace)
+}
+
+// sentBindings narrows a query of app_token_bindings to the ones that a
+// registry entry has: a pending one stays on the hub.
+func sentBindings(q *gorm.DB) *gorm.DB {
+	return q.Where("app_token_bindings.approval_status = ?", models.TokenBindingApproved)
+}
+
+// boundEntraAgent reports whether a canonical namespace's edges have client as
+// an Entra agent of the issuer, whatever tenant its binding names
+// (agentregistry.Registry.EntraAgent).
+func boundEntraAgent(db *gorm.DB, namespace string, issuerID uint, client string) (bool, error) {
+	var n int64
+	err := sentBindings(agentAppsOf(db.Model(&models.AppTokenBinding{}).
+		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL"), namespace)).
+		Where("app_token_bindings.kind = ? AND app_token_bindings.issuer_id = ? AND app_token_bindings.client_id = ?", models.AppBindingEntraAgent, issuerID, client).
+		Count(&n).Error
+	return n > 0, err
+}
+
 // snapshotAgentApps is the agent registry of a snapshot (TAS-84 znqr.12):
 // each agent App among apps (the snapshot's Apps), whatever its status, with
 // its approved identity bindings, ordered so the checksum is stable. Apps
@@ -46,7 +70,7 @@ func snapshotAgentApps(db *gorm.DB, apps []models.App) ([]*pb.AgentAppConfig, er
 	}
 	for chunk := range slices.Chunk(ids, models.IDsPerQuery) {
 		var bindings []models.AppTokenBinding
-		if err := db.Where("app_id IN ? AND approval_status = ?", chunk, models.TokenBindingApproved).
+		if err := sentBindings(db.Where("app_id IN ?", chunk)).
 			Order("app_id, kind, issuer_id, tenant_id, client_id").Find(&bindings).Error; err != nil {
 			return nil, err
 		}
@@ -91,10 +115,9 @@ func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, er
 		models.App
 		OwnerDisabled *bool
 	}
-	if err := services.JoinAppOwner(db.Model(&models.App{})).
+	if err := agentAppsOf(services.JoinAppOwner(db.Model(&models.App{})), namespace).
 		Select("apps.id", "apps.name", "apps.kind", "apps.is_active", "apps.credential_id", "apps.agent_type", "apps.agent_status", "apps.min_assurance",
 			"apps.may_assert_subject", "apps.assert_subject_pattern", "users.disabled AS owner_disabled").
-		Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace).
 		Order("apps.id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}

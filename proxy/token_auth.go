@@ -186,6 +186,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 			if ie.AppID == 0 && res.AppID != 0 {
 				ie = ie.ForApp(res.AppID)
 			}
+			cv.reportIdentityDenial(r, AuthIdentityFromContext(r.Context()), ie, false)
 			cv.refuseIdentity(w, r, ie, nil)
 			return true
 		}
@@ -246,7 +247,9 @@ func (cv *CredentialValidator) refuseToken(w http.ResponseWriter, r *http.Reques
 		respondIdentityError(w, r, authidentity.NewError(authidentity.ErrInvalidToken, string(reason)))
 		return
 	}
-	respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+	// A token's refusal can go away by itself (new keys, a client bound
+	// meanwhile); a request without a credential cannot succeed.
+	cv.respondInvalidCredential(w, r, "invalid credential", nil, reason == tokenauth.ReasonMissingCredential)
 }
 
 // RecordTokenAuthRefusal records a request native token auth refused: the

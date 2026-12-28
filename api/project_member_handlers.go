@@ -529,6 +529,7 @@ func portalProjectUser(c *gin.Context) (*models.User, bool) {
 // @Produce json
 // @Param id path int true "Invite ID"
 // @Success 200 {object} MyProjectBody
+// @Failure 400 {object} ErrorResponse "The caller's team has no budget left for the allocation; the invite stays pending"
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse

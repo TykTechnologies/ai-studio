@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -279,4 +280,72 @@ func TestWorkspaceB4c_AppMembersNeedRead(t *testing.T) {
 	w := f.do("POST", "/api/v1/apps", body(appAttrs("Linked", f.owner.ID, map[string]any{"llm_ids": []uint{1}})), u)
 	assertCode(t, w, http.StatusForbidden, authz.CodePermissionDenied)
 	assert.Contains(t, w.Body.String(), "llms:read")
+}
+
+// Switching on the App of an agent approves its pending client, so it needs
+// apps:publish in the App's own Workspace. A caller who sees the App there, or
+// may edit it, but holds publish only in another Workspace is refused, and
+// nothing changes.
+func TestWorkspaceB4c_ActivateNeedsPublishThere(t *testing.T) {
+	f := setupWSB4(t)
+	s, db := f.api.service, f.api.service.DB
+	w := f.do("POST", "/api/v1/rbac/roles", RoleInput{Name: "App writer", Permissions: []string{"apps:read", "apps:write"}}, f.owner)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var writer struct{ Data RoleResponse }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &writer))
+
+	bind := func(u *models.User, role, ws uint) {
+		t.Helper()
+		require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: u.ID, RoleID: role,
+			ScopeType: rbac.ScopeTypeWorkspace, ScopeID: rbac.WorkspaceScopeID(ws)}).Error)
+	}
+	for name, inW2 := range map[string]uint{"sees it": f.roles[models.SystemRoleViewer], "may edit it": uintFromString(t, writer.Data.ID)} {
+		t.Run(name, func(t *testing.T) {
+			id, ws := f.created(t, f.do("POST", "/api/v1/apps",
+				body(appAttrs(name, f.owner.ID, map[string]any{"workspace_id": f.w2, "kind": models.AppKindAgent})), f.owner))
+			require.Equal(t, f.w2, ws)
+			off := false
+			_, _, err := s.SetAppGovernanceState(id, &off,
+				map[string]string{services.TokenClientPendingApprovalFlag: services.TokenClientPendingApprovalValue}, "test", "test")
+			require.NoError(t, err)
+			require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: id, Kind: models.AppBindingTokenClient,
+				IssuerID: 1, TenantID: "t", ClientID: name, ApprovalStatus: models.TokenBindingPending}))
+			state := func() (*models.App, string) {
+				t.Helper()
+				app, err := s.GetAppByID(id)
+				require.NoError(t, err)
+				b, err := models.GetAppTokenBinding(db, id)
+				require.NoError(t, err)
+				return app, b.ApprovalStatus
+			}
+			before, _ := state()
+			require.False(t, before.IsActive || before.Credential.Active)
+
+			caller := models.NewUser()
+			caller.Email, caller.Name, caller.Password, caller.EmailVerified = name+"@tyk.io", name, "hash", true
+			require.NoError(t, caller.Create(db))
+			bind(caller, f.roles[models.SystemRoleEditor], f.w1)
+			bind(caller, inW2, f.w2)
+			activate := func(as *models.User) *httptest.ResponseRecorder {
+				return f.do("POST", fmt.Sprintf("/api/v1/apps/%d/activate", id), nil, as)
+			}
+			require.Equal(t, http.StatusOK, f.do("GET", fmt.Sprintf("/api/v1/apps/%d", id), nil, caller).Code)
+			w := activate(caller)
+			assertCode(t, w, http.StatusForbidden, authz.CodePermissionDenied)
+			assert.Contains(t, w.Body.String(), "apps:publish")
+			after, status := state()
+			assert.Equal(t, models.TokenBindingPending, status)
+			assert.Equal(t, before.IsActive, after.IsActive)
+			assert.Equal(t, before.Credential.Active, after.Credential.Active)
+			assert.Equal(t, before.Metadata, after.Metadata)
+			assert.True(t, before.UpdatedAt.Equal(after.UpdatedAt), "the App is not written")
+
+			// f.inW1W2 holds publish in W2.
+			w = activate(f.inW1W2)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			after, status = state()
+			assert.Equal(t, models.TokenBindingApproved, status)
+			assert.True(t, after.IsActive && after.Credential.Active)
+		})
+	}
 }

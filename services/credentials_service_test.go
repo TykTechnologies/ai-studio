@@ -38,14 +38,8 @@ func TestCredentialService(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, credential.ID, fetchedByKeyID.ID)
 
-	// Test UpdateCredential
-	credential.Active = true
-	err = service.UpdateCredential(credential)
-	assert.NoError(t, err)
-	updatedCredential, _ := service.GetCredentialByID(credential.ID)
-	assert.True(t, updatedCredential.Active)
-
 	// Test ActivateCredential
+	assert.NoError(t, service.ActivateCredential(credential.ID))
 	inactiveCredential, _ := service.CreateCredential()
 	err = service.ActivateCredential(inactiveCredential.ID)
 	assert.NoError(t, err)

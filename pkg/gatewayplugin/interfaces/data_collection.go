@@ -129,7 +129,7 @@ type AnalyticsData struct {
 	PriceMultiplier *float64 `json:"price_multiplier,omitempty"`
 
 	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
-	// written with the 1 hour cache TTL (Anthropic and Bedrock), billed at the
+	// written with the 1 hour cache TTL (Anthropic and Bedrock; 12 hours for OpenAI), billed at the
 	// model's 1 hour cache write price.
 	CacheWrite1hPromptTokens int `json:"cache_write_1h_prompt_tokens,omitempty"`
 

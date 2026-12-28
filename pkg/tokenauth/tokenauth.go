@@ -60,7 +60,8 @@ var Adapters = []string{AdapterGeneric, AdapterEntra}
 // with no act claim names a human subject.
 const (
 	// SubjectModeAuto: a human only when the subject differs from the
-	// client (client id claim, client_id and azp).
+	// client (client id claim, client_id and azp) and the token is not
+	// recognized as a service token of Keycloak, Auth0 or Entra.
 	SubjectModeAuto = "auto"
 	// SubjectModeAlways: the subject is always a human.
 	SubjectModeAlways = "always"
@@ -162,11 +163,26 @@ type Result struct {
 	Subject     string
 	Actor       string
 	Permissions []string
+	// UnprovenAgent is set for a Microsoft Entra ID token for a subject
+	// without the claims that identify an agent. Whoever knows the bindings
+	// refuses such a token of a client bound as an Entra agent.
+	UnprovenAgent *UnprovenAgent
 	// Claims are the token's verified claims, for the issuer's email, name
 	// and groups claims when a subject is provisioned a user (rule R12).
 	// Nil from a validator that does not keep them: such a subject is
 	// provisioned without an email, which just-in-time provisioning refuses.
 	Claims map[string]any
+}
+
+// UnprovenAgent says which of the claims that identify an agent a Microsoft
+// Entra ID token for a subject lacks. The token is refused
+// (ReasonAgentUnproven) when its client is bound as an Entra agent
+// (models.AppBindingEntraAgent).
+type UnprovenAgent struct {
+	// ClientID is the token's client as an Entra agent binding names it.
+	ClientID string
+	// Detail is what the token lacks, for the log and the audit trail.
+	Detail string
 }
 
 // Reason is why a request was refused, logged as the structured field
@@ -195,6 +211,13 @@ const (
 	// ReasonAgentMismatch: a token beside an X.509-SVID that is not for the
 	// certificate's agent.
 	ReasonAgentMismatch Reason = "agent_mismatch"
+
+	// ReasonAgentUnproven: a token whose client is bound as an Entra agent
+	// lacks the claims that identify the agent (UnprovenAgent).
+	ReasonAgentUnproven Reason = "agent_unproven"
+	// ReasonAgentTenant: a token of an agent whose binding names another tenant
+	// than the token's, or none.
+	ReasonAgentTenant Reason = "agent_tenant_mismatch"
 
 	ReasonUnknownClient   Reason = "unknown_client"
 	ReasonPendingApproval Reason = "pending_approval"

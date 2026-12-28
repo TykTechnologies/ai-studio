@@ -173,16 +173,13 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		svc := services.NewService(db)
 		for _, change := range []struct {
 			name  string
-			apply func(t *testing.T, credID uint)
+			apply func(t *testing.T, app *models.App)
 		}{
-			{"deactivated", func(t *testing.T, credID uint) { require.NoError(t, svc.DeactivateCredential(credID)) }},
-			{"regenerated", func(t *testing.T, credID uint) {
-				cred, err := svc.GetCredentialByID(credID)
+			{"deactivated", func(t *testing.T, app *models.App) { require.NoError(t, svc.DeactivateCredential(app.CredentialID)) }},
+			{"regenerated", func(t *testing.T, app *models.App) {
+				require.NoError(t, db.Model(app).UpdateColumn("managed_by_project", true).Error)
+				_, err := svc.RotateMemberAppKey(context.Background(), app.ID)
 				require.NoError(t, err)
-				fresh, err := models.NewCredential()
-				require.NoError(t, err)
-				cred.Secret = fresh.Secret
-				require.NoError(t, svc.UpdateCredential(cred))
 			}},
 		} {
 			t.Run(change.name, func(t *testing.T) {
@@ -193,7 +190,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 				require.NoError(t, db.Model(app).Update("credential_id", cred.ID).Error)
 				issued, _ := w.mint(t, app.ID)
 				require.True(t, validate(t, edgeHash(issued.AccessToken), "edge-a").Valid)
-				change.apply(t, cred.ID)
+				change.apply(t, app)
 				requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
 			})
 		}
@@ -226,6 +223,19 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		require.NoError(t, db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("is_active", false).Error)
 		defer db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("is_active", true)
 		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), services.AppInactiveMessage)
+	})
+
+	t.Run("no app binding", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		hash := edgeHash(issued.AccessToken)
+		require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", models.HashOAuthSecret(issued.AccessToken)).Update("app_id", nil).Error)
+		requireRefused(t, validate(t, hash, "edge-a"), "no app binding")
+	})
+
+	t.Run("app gone", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", models.HashOAuthSecret(issued.AccessToken)).Update("app_id", 999999).Error)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), "app no longer exists")
 	})
 
 	t.Run("disabled user", func(t *testing.T) {
@@ -293,6 +303,15 @@ func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
 		return resp
 	}
 
+	// Refused as token_refused, not as not_found: it can be accepted again.
+	requireRefused := func(t *testing.T, resp *pb.AccessTokenValidationResponse, msg string) {
+		t.Helper()
+		assert.False(t, resp.Valid)
+		assert.False(t, resp.NotFound)
+		assert.True(t, resp.TokenRefused)
+		assert.Contains(t, resp.ErrorMessage, msg)
+	}
+
 	idjag := mint(t, "id-jag-token", models.AccessTokenGrantIDJAG)
 	resp := validate(t, idjag)
 	require.True(t, resp.Valid, resp.ErrorMessage)
@@ -304,18 +323,15 @@ func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
 	// The same App with a consented token of Alice's: she does not own it.
 	consented := mint(t, "consented-token", "")
 	resp = validate(t, consented)
-	assert.False(t, resp.Valid)
-	assert.Contains(t, resp.ErrorMessage, "not owned by its user")
+	requireRefused(t, resp, "not owned by its user")
 
 	unknown := mint(t, "unknown-grant-token", "future_grant")
 	resp = validate(t, unknown)
-	assert.False(t, resp.Valid)
-	assert.Contains(t, resp.ErrorMessage, "grant is not supported")
+	requireRefused(t, resp, "grant is not supported")
 
 	require.NoError(t, db.Model(agent).Update("agent_status", models.AgentStatusSuspended).Error)
 	resp = validate(t, idjag)
-	assert.False(t, resp.Valid)
-	assert.Contains(t, resp.ErrorMessage, "suspended or revoked")
+	requireRefused(t, resp, "suspended or revoked")
 	require.NoError(t, db.Model(agent).Update("agent_status", models.AgentStatusActive).Error)
 	require.True(t, validate(t, idjag).Valid)
 
@@ -325,13 +341,11 @@ func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
 	require.NoError(t, db.Create(other).Error)
 	require.NoError(t, db.Model(binding).Update("app_id", other.ID).Error)
 	resp = validate(t, idjag)
-	assert.False(t, resp.Valid)
-	assert.Contains(t, resp.ErrorMessage, "no longer bound")
+	requireRefused(t, resp, "no longer bound")
 	require.NoError(t, db.Model(binding).Update("app_id", agent.ID).Error)
 	require.True(t, validate(t, idjag).Valid)
 
 	require.NoError(t, db.Delete(binding).Error)
 	resp = validate(t, idjag)
-	assert.False(t, resp.Valid)
-	assert.Contains(t, resp.ErrorMessage, "no longer bound")
+	requireRefused(t, resp, "no longer bound")
 }

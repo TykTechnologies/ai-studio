@@ -34,7 +34,9 @@ type ModelPrice struct {
 	// CacheWrite1hPT is the price per token of a cache write with the 1 hour
 	// TTL (Anthropic and Bedrock bill it at 2x input, a 5 minute write at
 	// 1.25x). CacheWritePT prices the 5 minute writes. 0 means unset: 1 hour
-	// writes then bill at the cache write price (CacheWrite1hPriceFor).
+	// writes then bill at the cache write price (CacheWrite1hPriceFor). For
+	// OpenAI it is the price of a 12 hour write (2.5x input), and CacheWritePT
+	// that of a 30 minute one (1.25x).
 	CacheWrite1hPT float64 `gorm:"column:cache_write_1h_pt;default:0" json:"cache_write_1h_pt"`
 	Currency       string  `json:"currency"`
 }

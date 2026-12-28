@@ -5,12 +5,11 @@ The microgateway provides extensive performance tuning options for optimal throu
 ## Overview
 
 Performance configuration areas:
-- **Connection Pooling**: Database and HTTP connection optimization
+- **Connection Pooling**: Database connection optimization
 - **Caching Strategy**: In-memory caching for frequently accessed data
-- **Request Processing**: Gateway timeout and concurrency settings
+- **Request Processing**: Gateway timeout, size and concurrency limits
 - **Analytics Performance**: Buffer and batch processing optimization
-- **Resource Limits**: Memory and CPU utilization controls
-- **Network Optimization**: Keep-alive and compression settings
+- **Resource Limits**: Go memory settings
 
 ## Database Performance
 
@@ -20,7 +19,6 @@ Performance configuration areas:
 DB_MAX_OPEN_CONNS=50
 DB_MAX_IDLE_CONNS=50
 DB_CONN_MAX_LIFETIME=10m
-DB_CONN_MAX_IDLE_TIME=30m
 
 # Low-concurrency settings
 DB_MAX_OPEN_CONNS=10
@@ -37,7 +35,6 @@ mgw system metrics | grep db_connections_in_use
 ```bash
 # Enable query performance monitoring
 DB_LOG_LEVEL=info
-DB_SLOW_QUERY_THRESHOLD=1s
 
 # Database-specific optimizations
 # PostgreSQL settings in postgresql.conf:
@@ -124,42 +121,39 @@ Monitor it with:
 ### Request Processing
 ```bash
 # Gateway timeout settings
-GATEWAY_TIMEOUT=5m          # Default (suitable for agentic workloads)
-GATEWAY_TIMEOUT=30s         # Low-latency applications
-GATEWAY_TIMEOUT=10m         # Very long agentic operations
+GATEWAY_TIMEOUT=5m                # Calls that are not streamed
+GATEWAY_STREAM_IDLE_TIMEOUT=5m    # Streams: longest silence from the vendor
+GATEWAY_STREAM_MAX_DURATION=30m   # Streams: longest whole stream
 
-# Request size limits
-GATEWAY_MAX_REQUEST_SIZE=10MB
-GATEWAY_MAX_RESPONSE_SIZE=50MB
+# Size limits, in bytes
+PROXY_MAX_REQUEST_BODY_BYTES=67108864
+GATEWAY_MAX_RESPONSE_SIZE=52428800
 
-# Concurrency settings
-GATEWAY_MAX_CONCURRENT_REQUESTS=1000
-GATEWAY_WORKER_POOL_SIZE=100
+# Limit of concurrent proxy requests (default 0: no limit)
+MAX_INFLIGHT_REQUESTS=1000
 ```
+
+Lower timeouts do not make answers faster. They only cut off slow ones.
+
+**Memory for large answers.** Plan for the number of large answers the gateway handles at the same time. This is what one call added to the resident memory of a fresh Microgateway in our tests, with the default `GATEWAY_MAX_RESPONSE_SIZE` of 50 MiB:
+
+| Answer | Added memory |
+|---|---|
+| Stream of 120 to 360 MiB | 310 to 430 MiB |
+| Stream of 120 to 720 MiB that answers a non-streamed call | 380 to 810 MiB |
+| Not streamed, over the limit | 130 MiB |
+| Not streamed, 48 MiB | 180 MiB |
+| Not streamed, 48 MiB, with a response plugin | 360 to 370 MiB |
+| Not streamed, 48 MiB, with a guardrail on responses | 450 to 470 MiB |
+
+If memory is short, lower `GATEWAY_MAX_RESPONSE_SIZE`. See [Large answers](../../../docs/site/docs/proxy.md#large-answers) for what that changes.
 
 ### HTTP Server Tuning
 ```bash
-# HTTP server performance
-READ_TIMEOUT=15s
-WRITE_TIMEOUT=15s
-IDLE_TIMEOUT=60s
-
-# Keep-alive settings
-HTTP_KEEP_ALIVE_ENABLED=true
-HTTP_KEEP_ALIVE_TIMEOUT=60s
-HTTP_MAX_IDLE_CONNS=100
-HTTP_MAX_CONNS_PER_HOST=50
-```
-
-### Compression
-```bash
-# Response compression
-COMPRESSION_ENABLED=true
-COMPRESSION_LEVEL=6         # Balance between speed and compression
-COMPRESSION_MIN_SIZE=1024   # Only compress responses > 1KB
-
-# Compression algorithms
-COMPRESSION_ALGORITHM=gzip  # gzip, deflate, br (brotli)
+# HTTP server
+READ_TIMEOUT=300s    # How long a client may take to send its request
+WRITE_TIMEOUT=300s   # How long sending to the client may take
+IDLE_TIMEOUT=60s     # How long an idle keep-alive connection stays open
 ```
 
 ## Analytics Performance
@@ -169,32 +163,22 @@ COMPRESSION_ALGORITHM=gzip  # gzip, deflate, br (brotli)
 # High-throughput settings
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
-ANALYTICS_WORKERS=10
-ANALYTICS_BATCH_SIZE=500
 
 # Balanced settings
 ANALYTICS_BUFFER_SIZE=2000
 ANALYTICS_FLUSH_INTERVAL=10s
-ANALYTICS_WORKERS=5
-ANALYTICS_BATCH_SIZE=200
 
 # Low-resource settings
 ANALYTICS_BUFFER_SIZE=500
 ANALYTICS_FLUSH_INTERVAL=30s
-ANALYTICS_WORKERS=2
-ANALYTICS_BATCH_SIZE=50
 ```
 
-### Real-Time vs Batch Processing
+### Batch Writes
 ```bash
-# Real-time analytics (higher resource usage)
-ANALYTICS_REALTIME=true
-ANALYTICS_IMMEDIATE_PROCESSING=true
-
-# Batch analytics (better performance)
-ANALYTICS_REALTIME=false
-ANALYTICS_BATCH_PROCESSING=true
-ANALYTICS_BATCH_INTERVAL=60s
+# Analytics rows are written in one transaction per batch: when this many
+# rows are waiting, or after this time
+ANALYTICS_WRITER_BATCH_SIZE=500
+ANALYTICS_WRITER_FLUSH_INTERVAL=100ms
 ```
 
 ## Memory Optimization
@@ -214,74 +198,18 @@ GOMAXPROCS=4                # CPU cores to use
 ### Buffer Management
 ```bash
 # Analytics buffers
-ANALYTICS_MAX_MEMORY=256MB
 ANALYTICS_BUFFER_SIZE=2000
 
 # Cache memory
-CACHE_MAX_MEMORY=128MB
 CACHE_MAX_SIZE=10000
-
-# Plugin memory
-PLUGINS_MAX_MEMORY=256MB
-PLUGINS_MAX_INSTANCES=5
-```
-
-## CPU Optimization
-
-### Concurrency Settings
-```bash
-# Worker pool optimization
-GATEWAY_WORKER_POOL_SIZE=100
-ANALYTICS_WORKERS=5
-BACKGROUND_WORKERS=3
-
-# CPU-bound operations
-CPU_INTENSIVE_OPERATIONS_WORKERS=2
-ENCRYPTION_WORKERS=4
-COMPRESSION_WORKERS=4
-```
-
-### Processing Optimization
-```bash
-# Async processing
-ASYNC_ANALYTICS_PROCESSING=true
-ASYNC_AUDIT_LOGGING=true
-ASYNC_PLUGIN_EXECUTION=false  # Plugins run synchronously
-
-# Batch processing
-BATCH_DATABASE_OPERATIONS=true
-BATCH_ANALYTICS_WRITES=true
-BATCH_SIZE=100
 ```
 
 ## Network Performance
 
-### Connection Optimization
+### gRPC (Hub-and-Spoke)
 ```bash
-# HTTP client settings
-HTTP_CLIENT_TIMEOUT=30s
-HTTP_CLIENT_KEEP_ALIVE=true
-HTTP_CLIENT_MAX_IDLE_CONNS=100
-HTTP_CLIENT_MAX_CONNS_PER_HOST=50
-
-# gRPC settings (hub-and-spoke)
 GRPC_MAX_CONCURRENT_STREAMS=1000
-GRPC_KEEPALIVE_TIME=30s
-GRPC_KEEPALIVE_TIMEOUT=5s
-GRPC_MAX_RECEIVE_MESSAGE_SIZE=4MB
-```
-
-### LLM Provider Optimization
-```bash
-# Provider-specific timeouts
-OPENAI_TIMEOUT=30s
-ANTHROPIC_TIMEOUT=45s
-OLLAMA_TIMEOUT=120s         # Local models may be slower
-
-# Connection pooling per provider
-LLM_CONNECTION_POOL_SIZE=10
-LLM_MAX_IDLE_CONNS=5
-LLM_CONN_TIMEOUT=10s
+GRPC_MAX_MESSAGE_SIZE=16777216   # In bytes
 ```
 
 ## Performance Monitoring
@@ -349,11 +277,6 @@ CACHE_TTL=15m
 
 ANALYTICS_BUFFER_SIZE=10000
 ANALYTICS_FLUSH_INTERVAL=5s
-ANALYTICS_WORKERS=20
-
-GATEWAY_WORKER_POOL_SIZE=200
-GATEWAY_MAX_CONCURRENT_REQUESTS=2000
-COMPRESSION_ENABLED=false   # Disable for maximum speed
 
 GOGC=200                    # Less frequent GC
 ```
@@ -361,15 +284,10 @@ GOGC=200                    # Less frequent GC
 ### Low-Latency Profile
 ```bash
 # Optimized for minimum latency
-GATEWAY_TIMEOUT=10s
-READ_TIMEOUT=5s
-WRITE_TIMEOUT=5s
-
 CACHE_TTL=5m                # Shorter TTL for fresher data
 ANALYTICS_REALTIME=true     # Immediate analytics processing
 
 DB_MAX_OPEN_CONNS=25        # Fewer connections, faster access
-COMPRESSION_ENABLED=false   # No compression overhead
 
 GOGC=50                     # More frequent GC for lower latency
 ```
@@ -383,11 +301,8 @@ CACHE_TTL=30m
 
 ANALYTICS_BUFFER_SIZE=2000
 ANALYTICS_FLUSH_INTERVAL=10s
-ANALYTICS_WORKERS=5
 
 GATEWAY_TIMEOUT=5m
-COMPRESSION_ENABLED=true
-COMPRESSION_LEVEL=6
 
 GOGC=100                    # Default GC settings
 ```
@@ -402,10 +317,6 @@ CACHE_TTL=2h
 
 ANALYTICS_BUFFER_SIZE=100
 ANALYTICS_FLUSH_INTERVAL=60s
-ANALYTICS_WORKERS=1
-
-GATEWAY_WORKER_POOL_SIZE=10
-COMPRESSION_ENABLED=true
 
 GOGC=50                     # Aggressive GC for memory efficiency
 GOMEMLIMIT=256MB
@@ -449,9 +360,6 @@ mgw system metrics | grep go_gc
 ```bash
 # Monitor CPU usage
 top -p $(pgrep microgateway)
-
-# Check worker utilization
-mgw system metrics | grep worker_pool
 
 # Monitor analytics processing
 mgw system metrics | grep analytics_processing_time
@@ -530,11 +438,8 @@ ps aux | grep microgateway | awk '{print "CPU: " $3 "%, Memory: " $4 "%"}'
 ```bash
 # CPU-bound optimizations
 GOMAXPROCS=4                # Match available CPU cores
-GATEWAY_WORKER_POOL_SIZE=200 # 50x CPU cores
-ANALYTICS_WORKERS=8         # 2x CPU cores
 
 # Reduce CPU overhead
-COMPRESSION_ENABLED=false   # Disable if CPU-bound
 ANALYTICS_REALTIME=false    # Use batch processing
 CACHE_CLEANUP_INTERVAL=30m  # Less frequent cleanup
 ```
@@ -556,28 +461,6 @@ mgw system metrics | grep go_memstats
 # Database I/O optimization
 DB_MAX_OPEN_CONNS=25
 DB_CONN_MAX_LIFETIME=5m
-DB_BATCH_SIZE=100
-
-# File I/O optimization
-LOG_BUFFER_SIZE=64KB
-LOG_SYNC_INTERVAL=1s
-ASYNC_LOG_WRITING=true
-```
-
-### Network Optimization
-```bash
-# HTTP optimization
-HTTP_KEEP_ALIVE_ENABLED=true
-HTTP_KEEP_ALIVE_TIMEOUT=60s
-HTTP_MAX_HEADER_SIZE=1MB
-
-# Compression for bandwidth
-COMPRESSION_ENABLED=true
-COMPRESSION_LEVEL=6         # Balance speed vs compression ratio
-
-# Connection reuse
-HTTP_MAX_IDLE_CONNS=100
-HTTP_IDLE_CONN_TIMEOUT=90s
 ```
 
 ## Scaling Configuration
@@ -600,14 +483,12 @@ HTTP_IDLE_CONN_TIMEOUT=90s
 ```bash
 # CPU scaling
 GOMAXPROCS=auto             # Use all available cores
-GATEWAY_WORKER_POOL_SIZE=auto # Scale with CPU cores
 
 # Memory scaling
 CACHE_MAX_SIZE=auto         # Scale with available memory
 ANALYTICS_BUFFER_SIZE=auto  # Scale with memory
 
 # Auto-scaling formulas
-# GATEWAY_WORKER_POOL_SIZE = CPU_CORES * 50
 # CACHE_MAX_SIZE = (AVAILABLE_MEMORY_MB - 200) * 10
 # ANALYTICS_BUFFER_SIZE = AVAILABLE_MEMORY_MB * 5
 ```
@@ -669,7 +550,6 @@ ANALYTICS_FLUSH_INTERVAL=30s
 CACHE_MAX_SIZE=20000
 CACHE_TTL=1h
 DB_MAX_OPEN_CONNS=50
-COMPRESSION_ENABLED=true
 ```
 
 ### High-Load Production
@@ -678,10 +558,7 @@ COMPRESSION_ENABLED=true
 DB_MAX_OPEN_CONNS=100
 CACHE_MAX_SIZE=100000
 ANALYTICS_BUFFER_SIZE=20000
-ANALYTICS_WORKERS=20
-GATEWAY_WORKER_POOL_SIZE=500
 GOGC=200
-COMPRESSION_LEVEL=1         # Fastest compression
 ```
 
 ## Performance Best Practices

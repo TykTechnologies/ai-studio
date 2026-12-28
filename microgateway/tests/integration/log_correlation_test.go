@@ -112,8 +112,9 @@ func TestEdgeLogLinesCarryTheRequestTrace(t *testing.T) {
 	post := func(traceparent string) []map[string]any {
 		t.Helper()
 		logged.take(t) // drop start-up lines and earlier requests
-		req, err := http.NewRequest(http.MethodPost, baseURL+"/llm/rest/sse-model/v1/chat/completions",
-			strings.NewReader(`{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`))
+		// A stream: an answer read whole runs the hooks only for an LLM that has plugins.
+		req, err := http.NewRequest(http.MethodPost, baseURL+"/llm/stream/sse-model/v1/chat/completions",
+			strings.NewReader(`{"model":"gpt-4","stream":true,"messages":[{"role":"user","content":"hello"}]}`))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+streamingTestToken)

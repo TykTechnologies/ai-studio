@@ -28,6 +28,7 @@ func TestListAppsAgentFilters(t *testing.T) {
 	agent := func(name string, user uint, project *uint, agentType, assurance string) *models.App {
 		a := &models.App{Name: name, UserID: user, Kind: models.AppKindAgent, AgentType: agentType, MinAssurance: assurance, ProjectID: project}
 		require.NoError(t, a.Create(db))
+		require.NoError(t, a.ActivateCredential(db))
 		return a
 	}
 	agent("coder-1", alice.ID, &p1.ID, "coding", "jwt")

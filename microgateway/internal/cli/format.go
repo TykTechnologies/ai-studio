@@ -515,7 +515,11 @@ func printPricingItem(dataMap map[string]interface{}, w *tabwriter.Writer) error
 	fmt.Fprintf(w, "Output Price ($/MTok):\t$%.2f\n", cptFloat)
 	fmt.Fprintf(w, "Cache Write Price ($/MTok):\t$%.2f\n", cacheWriteFloat)
 	fmt.Fprintf(w, "Cache Read Price ($/MTok):\t$%.2f\n", cacheReadFloat)
-	fmt.Fprintf(w, "Cache Write Price, 1 Hour ($/MTok):\t%s\n", cacheWrite1h)
+	lifetime := "1 Hour"
+	if v, _ := vendor.(string); strings.EqualFold(v, "openai") {
+		lifetime = "12 Hours"
+	}
+	fmt.Fprintf(w, "Cache Write Price, %s ($/MTok):\t%s\n", lifetime, cacheWrite1h)
 	fmt.Fprintf(w, "Currency:\t%v\n", currency)
 	fmt.Fprintf(w, "Created At:\t%v\n", createdAt)
 	

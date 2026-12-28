@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/caarlos0/env/v9"
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog/log"
@@ -177,7 +178,6 @@ type GatewayConfig struct {
 	StreamIdleTimeout time.Duration `env:"GATEWAY_STREAM_IDLE_TIMEOUT" envDefault:"5m"`
 	StreamMaxDuration time.Duration `env:"GATEWAY_STREAM_MAX_DURATION" envDefault:"30m"`
 
-	MaxRequestSize            int64         `env:"GATEWAY_MAX_REQUEST_SIZE" envDefault:"10485760"`   // 10MB
 	MaxResponseSize           int64         `env:"GATEWAY_MAX_RESPONSE_SIZE" envDefault:"52428800"`  // 50MB
 	EnableFilters             bool          `env:"GATEWAY_ENABLE_FILTERS" envDefault:"true"`
 	EnableAnalytics           bool          `env:"GATEWAY_ENABLE_ANALYTICS" envDefault:"true"`
@@ -551,6 +551,10 @@ func Load(envFile string) (*Config, error) {
 			Msg("NATIVE_API_MAX_BODY_BYTES is above the maximum of 256 MiB; using the maximum")
 	})
 
+	if w := cfg.Gateway.maxRequestSizeWarning(); w != "" {
+		log.Warn().Msg(w)
+	}
+
 	// Debug: Log OCI plugin configuration
 	log.Debug().
 		Str("cache_dir", cfg.OCIPlugins.CacheDir).
@@ -579,6 +583,21 @@ func Load(envFile string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// maxRequestSizeWarning is what to log at start when GATEWAY_MAX_REQUEST_SIZE
+// is still set, or "". Shipped configs had it before 2.4, but nothing ever read
+// it. An upgrade keeps an edited config file, so it must not stop the gateway,
+// whatever its value.
+func (g GatewayConfig) maxRequestSizeWarning() string {
+	if os.Getenv("GATEWAY_MAX_REQUEST_SIZE") == "" {
+		return ""
+	}
+	limit := g.MaxRequestBodyBytes
+	if limit <= 0 {
+		limit = proxy.DefaultMaxRequestBodyBytes
+	}
+	return fmt.Sprintf("GATEWAY_MAX_REQUEST_SIZE has no effect and can be removed. PROXY_MAX_REQUEST_BODY_BYTES limits request bodies; it is %d bytes now", limit)
 }
 
 // validateStreamLimits checks GATEWAY_STREAM_IDLE_TIMEOUT and

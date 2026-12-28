@@ -226,8 +226,17 @@ The Microgateway reads the **same settings under different names** — `GATEWAY_
 ### Gateway request limits
 The embedded gateway and the Microgateway read the same variable names. See [Request limits and client headers](./proxy.md#request-limits-and-client-headers).
 
-*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. Native API operations keep their own limits (below).
+*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset or `0` keeps the default. A value that is not a whole number keeps the default in AI Studio, but stops the Microgateway from starting. A larger body is refused with `413`. `/v1/chat/completions`, `/v1/completions`, `/v1/decisions` (or your own base path) and `/ai/{route}/v1/decisions` also refuse a body over 10 MiB, whatever this setting is. Native API operations keep their own limits (below).
 *   Extra client headers never forwarded to a vendor (`PROXY_STRIP_CLIENT_HEADERS`): comma-separated header names, added to the built-in list; a trailing `*` names a prefix (`X-Internal-*`). Default: none.
+
+The Microgateway also has a setting for how much of one answer it keeps in memory, `GATEWAY_MAX_RESPONSE_SIZE`. The embedded gateway's limit is fixed at the same default, 50 MiB. See [Large answers](./proxy.md#large-answers).
+
+### Gateway for agent plugins
+`AGENT_GATEWAY_URL` is the base URL of the gateway that [agent plugins](./plugins-studio-agent.md) send their LLM and decision calls to. Default: AI Studio's embedded gateway, `http://localhost:<PROXY_PORT>`. Set it to send these calls through a Microgateway, for example `https://gateway.example.com:8080`.
+
+*   Use `http://` or `https://` and a host, optionally with a port and a base path. AI Studio does not start with a user name, password, query or fragment in it.
+*   **`http://` sends the App's credential and the prompts unencrypted.** Use `https://` outside a trusted network.
+*   The agent's App and its LLM must be available in the Microgateway's namespace. If the Microgateway does not serve the App's namespace, calls fail with a `401` that names `AGENT_GATEWAY_URL`.
 
 ### Native API operations (Message Batches)
 SDK features served as native API operations on `/llm/call/{llmSlug}/...`, such as Anthropic Message Batches, have a few limits of their own. Unset or `0` keeps the default, and the Microgateway reads the same variable names.

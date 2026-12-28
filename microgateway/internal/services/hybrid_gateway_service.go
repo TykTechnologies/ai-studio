@@ -225,7 +225,13 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: %w", ie), true
 	}
-	if !row.Active || row.Deleted {
+	if row.Deleted {
+		c.counted(ValidationLocal)
+		return nil, fmt.Errorf("invalid token: the credential is deleted: %w", coresvc.ErrCredentialKnownBad), true
+	}
+	if !row.Active {
+		// Not ErrCredentialKnownBad: any refusal of the control plane marks
+		// the row inactive (Learned), also one that is not about the key.
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: the credential is not active"), true
 	}
@@ -366,6 +372,11 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 				}
 				return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable)
 			}
+			if resp.ErrorMessage == coresvc.CredentialInvalidMessage {
+				return nil, fmt.Errorf("invalid token: %w", coresvc.ErrCredentialKnownBad)
+			}
+			// Any other reason (the namespace has no license) says nothing
+			// about the key.
 			return nil, fmt.Errorf("invalid token: %s", resp.ErrorMessage)
 		}
 

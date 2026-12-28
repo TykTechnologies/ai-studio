@@ -1,0 +1,352 @@
+[
+  {
+    "name": "keycloak-live-client-credentials",
+    "provenance": "LIVE capture 2026-12-26, Keycloak 26.4, client_credentials of a client with a service account; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://keycloak.example/realms/qa",
+      "aud": "account",
+      "typ": "Bearer",
+      "acr": "1",
+      "azp": "Svc-Agent",
+      "scope": "email profile",
+      "sub": "service-account-user-id",
+      "preferred_username": "service-account-svc-agent",
+      "client_id": "Svc-Agent",
+      "clientHost": "172.17.0.1",
+      "clientAddress": "172.17.0.1",
+      "email_verified": false
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "notes": "sub is the service account's user id. The user name has the client id in lower case; client_id, clientHost and clientAddress come from the built-in service_account scope.",
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://keycloak.example/realms/qa",
+        "id": "Svc-Agent",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "Svc-Agent"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "keycloak-live-person-same-client",
+    "provenance": "LIVE capture 2026-12-26, Keycloak 26.4, a person signed in through the same client; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://keycloak.example/realms/qa",
+      "aud": "account",
+      "typ": "Bearer",
+      "acr": "1",
+      "azp": "Svc-Agent",
+      "scope": "email profile",
+      "sub": "alice-id",
+      "preferred_username": "alice",
+      "sid": "SESSION",
+      "name": "Alice Example",
+      "email": "alice@example.com",
+      "email_verified": true
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": {
+        "iss": "https://keycloak.example/realms/qa",
+        "id": "alice-id",
+        "verification": "verified"
+      },
+      "actor": null,
+      "client": {
+        "id": "Svc-Agent"
+      },
+      "assurance": "delegated",
+      "credential_type": "jwt"
+    }
+  },
+  {
+    "name": "auth0-live-client-credentials-rfc9068",
+    "provenance": "LIVE capture 2026-12-26, Auth0 Machine to Machine application, RFC 9068 token profile; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://tenant.eu.auth0.com/",
+      "sub": "m2m-client-id@clients",
+      "aud": "https://api.example",
+      "client_id": "m2m-client-id",
+      "scope": "read:models",
+      "permissions": [
+        "read:models"
+      ]
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto",
+      "client_claim": "client_id"
+    },
+    "notes": "No azp and no gty in this profile.",
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://tenant.eu.auth0.com/",
+        "id": "m2m-client-id",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "m2m-client-id"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "auth0-client-credentials-azp",
+    "provenance": "Auth0 documentation: the default (Auth0) token profile of a Machine to Machine application",
+    "claims": {
+      "iss": "https://tenant.eu.auth0.com/",
+      "sub": "m2m-client-id@clients",
+      "aud": "https://api.example",
+      "azp": "m2m-client-id",
+      "gty": "client-credentials",
+      "scope": "read:models"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://tenant.eu.auth0.com/",
+        "id": "m2m-client-id",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "m2m-client-id"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "auth0-person",
+    "provenance": "Auth0 documentation: a person's sub is the connection and the user's id",
+    "claims": {
+      "iss": "https://tenant.eu.auth0.com/",
+      "sub": "auth0|alice-id",
+      "aud": "https://api.example",
+      "azp": "chat-ui",
+      "scope": "openid read:models"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": {
+        "iss": "https://tenant.eu.auth0.com/",
+        "id": "auth0|alice-id",
+        "verification": "verified"
+      },
+      "actor": null,
+      "client": {
+        "id": "chat-ui"
+      },
+      "assurance": "delegated",
+      "credential_type": "jwt"
+    }
+  },
+  {
+    "name": "entra-generic-live-app-only-v2",
+    "provenance": "LIVE capture 2026-12-26, Entra test tenant, client_credentials, version 2 token without optional claims; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+      "ver": "2.0",
+      "aud": "api-app-guid",
+      "tid": "TENANT",
+      "azp": "client-app-id",
+      "azpacr": "1",
+      "oid": "sp-oid",
+      "sub": "sp-oid"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+        "id": "client-app-id",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "client-app-id"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "entra-generic-live-app-only-v2-idtyp",
+    "provenance": "LIVE capture 2026-12-26, Entra test tenant, client_credentials, version 2 token with the optional claim idtyp and an app role; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+      "ver": "2.0",
+      "aud": "api-app-guid",
+      "tid": "TENANT",
+      "azp": "client-app-id",
+      "azpacr": "1",
+      "idtyp": "app",
+      "oid": "sp-oid",
+      "sub": "sp-oid",
+      "roles": [
+        "llm.access"
+      ]
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+        "id": "client-app-id",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "client-app-id"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "entra-generic-live-app-only-v1",
+    "provenance": "LIVE capture 2026-12-26, Entra test tenant, client_credentials, version 1 token; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://sts.windows.net/TENANT/",
+      "ver": "1.0",
+      "aud": "api://api-app-guid",
+      "tid": "TENANT",
+      "appid": "client-app-id",
+      "appidacr": "1",
+      "idp": "https://sts.windows.net/TENANT/",
+      "oid": "sp-oid",
+      "sub": "sp-oid"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto",
+      "client_claim": "appid"
+    },
+    "expect": {
+      "subject": null,
+      "actor": {
+        "iss": "https://sts.windows.net/TENANT/",
+        "id": "client-app-id",
+        "verification": "verified"
+      },
+      "client": {
+        "id": "client-app-id"
+      },
+      "assurance": "jwt",
+      "credential_type": "jwt",
+      "delegation_depth": 1,
+      "delegation_mode": "as_self"
+    }
+  },
+  {
+    "name": "entra-generic-live-person-v2",
+    "provenance": "LIVE capture 2026-12-26, Entra test tenant, a person through a confidential client, with an app role; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+      "ver": "2.0",
+      "aud": "api-app-guid",
+      "tid": "TENANT",
+      "azp": "client-app-id",
+      "azpacr": "1",
+      "oid": "alice-oid",
+      "sub": "alice-pairwise-sub",
+      "scp": "use",
+      "roles": [
+        "llm.access"
+      ],
+      "preferred_username": "alice@example.com",
+      "name": "Alice Example",
+      "sid": "SESSION"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto"
+    },
+    "expect": {
+      "subject": {
+        "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+        "id": "alice-pairwise-sub",
+        "verification": "verified"
+      },
+      "actor": null,
+      "client": {
+        "id": "client-app-id"
+      },
+      "assurance": "delegated",
+      "credential_type": "jwt"
+    }
+  },
+  {
+    "name": "entra-generic-live-person-v1",
+    "provenance": "LIVE capture 2026-12-26, Entra test tenant, a person through a confidential client, version 1 token; ids replaced, opaque claims and timestamps dropped",
+    "claims": {
+      "iss": "https://sts.windows.net/TENANT/",
+      "ver": "1.0",
+      "aud": "api://api-app-guid",
+      "tid": "TENANT",
+      "appid": "client-app-id",
+      "appidacr": "1",
+      "oid": "alice-oid",
+      "sub": "alice-pairwise-sub",
+      "scp": "use",
+      "acr": "1",
+      "amr": [
+        "pwd"
+      ],
+      "upn": "alice@example.com",
+      "unique_name": "alice@example.com",
+      "sid": "SESSION"
+    },
+    "issuer_config": {
+      "adapter": "generic",
+      "subject_mode": "auto",
+      "client_claim": "appid"
+    },
+    "expect": {
+      "subject": {
+        "iss": "https://sts.windows.net/TENANT/",
+        "id": "alice-pairwise-sub",
+        "verification": "verified"
+      },
+      "actor": null,
+      "client": {
+        "id": "client-app-id"
+      },
+      "assurance": "delegated",
+      "credential_type": "jwt"
+    }
+  }
+]

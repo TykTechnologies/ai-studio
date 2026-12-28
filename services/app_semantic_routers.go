@@ -106,13 +106,6 @@ func (s *Service) setAppSemanticRouters(app *models.App, ids []uint) error {
 	return nil
 }
 
-// ClearAppSemanticRouters removes every Semantic Router grant (App deletion).
-func (s *Service) ClearAppSemanticRouters(appID uint) error {
-	app := models.App{}
-	app.ID = appID
-	return s.DB.Model(&app).Association("SemanticRouters").Clear()
-}
-
 // SetSemanticRouterCatalogues replaces the LLM catalogues a router is
 // published in. Every catalogue must exist.
 func (s *Service) SetSemanticRouterCatalogues(routerID uint, catalogueIDs []uint) ([]models.Catalogue, error) {

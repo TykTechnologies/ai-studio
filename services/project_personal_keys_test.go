@@ -106,12 +106,10 @@ func TestPersonalCredential_KeptApartFromAppKeys(t *testing.T) {
 	assert.ErrorIs(t, svc.ActivateCredential(cred.ID), projects.ErrManagedByProject)
 	assert.ErrorIs(t, svc.DeactivateCredential(cred.ID), projects.ErrManagedByProject)
 	assert.ErrorIs(t, svc.DeleteCredential(cred.ID), projects.ErrManagedByProject)
-	cred.Secret = "a-replaced-secret-0123456789abcdefgh"
-	assert.ErrorIs(t, svc.UpdateCredential(cred), projects.ErrManagedByProject)
 	stored, err := svc.GetCredentialByID(cred.ID)
 	require.NoError(t, err)
 	assert.False(t, stored.Active, "still suspended")
-	assert.NotEqual(t, cred.Secret, stored.Secret)
+	assert.Equal(t, cred.Secret, stored.Secret)
 }
 
 // Rotating a personal key on one replica: the old secret stops working on

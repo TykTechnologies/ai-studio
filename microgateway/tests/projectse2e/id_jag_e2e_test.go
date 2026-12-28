@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	ta "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -56,7 +57,7 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 
 	agent, err := s.svc.CreateApp("Support bot", "", owner.ID, nil, nil, []uint{tool.ID}, nil, nil, nil, coresvc.WithAgent(coresvc.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s.svc, agent.ID))
 	agent, err = s.svc.GetAppByID(agent.ID)
 	require.NoError(t, err)
 
@@ -121,7 +122,7 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 	code, body = served(issue())
 	assert.Equal(t, http.StatusForbidden, code, "and so is a new one: %s", body)
 	assert.Contains(t, body, authidentity.ErrAgentSuspended)
-	require.NoError(t, s.svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(s.svc, agent.ID))
 	require.Eventually(t, func() bool { code, body = served(issue()); return code == http.StatusOK },
 		10*time.Second, 100*time.Millisecond, "a new token is served once the key is on again: %d %s", code, body)
 

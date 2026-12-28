@@ -272,6 +272,17 @@ func TestTokenAuthenticator_CertificateAndToken(t *testing.T) {
 		return a.AuthenticateCertificateAndToken(context.Background(), certFor(t, certificate), "Bearer "+token, EndpointTokenAuthSetting{})
 	}
 
+	t.Run("before the control plane has sent its agents", func(t *testing.T) {
+		for token, user := range map[string]uint{"user:alice:web": 42, "act:alice:web:bot-sub": 42, "cc:bot-cli": 0, "cc:bot-entra": 0, "svid:" + bot: 0} {
+			got, err := auth(bot, token)
+			require.NoError(t, err, "%s: the snapshot has the certificate's agent", token)
+			assert.Equal(t, []uint{agent, user}, []uint{got.AppID, got.ForUserID}, token)
+		}
+		_, err := auth(bot, "act:alice:web:someone")
+		assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	})
+	tellNoAgents(t, store)
+
 	for name, tc := range map[string]struct {
 		token     string
 		app, user uint

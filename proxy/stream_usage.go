@@ -40,6 +40,7 @@ const (
 	cutUpstreamError streamCut = "upstream_error"
 	cutClientGone    streamCut = "client_gone"
 	cutTimeout       streamCut = "timeout"
+	cutTooLarge      streamCut = "too_large"
 	// noUsage is not a cut: the stream ended, but its vendor reported no
 	// usage (an OpenAI stream without stream_options.include_usage). The
 	// caller decides whether a stream carries usage, so such a stream is
@@ -56,6 +57,14 @@ type cutStream struct {
 	contentType     string
 	contentEncoding string
 	dialect         streamDialect
+	// past: the stream was over the limit, and raw is its start and end only
+	// (keptStream). text is then the size of the whole stream's text.
+	past bool
+	text int
+	// logCode and logBody, when set, are what a response plugin made of the
+	// stream, which the proxy log then shows (analyzeEndedStream).
+	logCode int
+	logBody []byte
 }
 
 // because is cut with its reason.
@@ -64,10 +73,27 @@ func (c cutStream) because(reason streamCut) cutStream {
 	return c
 }
 
+// estimate is withEstimatedUsage from text, the text of the raw stream. Where
+// raw is not all of the stream, the completion is scaled up to the whole text.
+func (c cutStream) estimate(response models.ITokenResponse, reqBody []byte, text string, prompt, completion bool) (models.ITokenResponse, bool) {
+	counted := response != nil && response.GetResponseTokens() > 0
+	if c.past && text == "" && c.text > 0 {
+		text = "text" // one token for its size, scaled up below
+	}
+	response, estimated := withEstimatedUsage(response, reqBody, text, prompt, completion)
+	if g, ok := response.(*responses.GenericResponse); ok && estimated && !counted && c.past && c.text > len(text) && text != "" {
+		g.CompletionTokens = int(float64(g.CompletionTokens) * float64(c.text) / float64(len(text)))
+	}
+	return response, estimated
+}
+
 // analyzeCutStream records a stream cut short. raw is what arrived from the
 // upstream (compressed as cut.contentEncoding says); logCode and logBody are
 // what the proxy log shows (logBody nil: the stream as it arrived).
 func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, logCode int, logBody, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
+	if cut.past {
+		r = withoutLedger(r) // it needs the whole answer
+	}
 	stream, err := decompressResponseBody(raw, cut.contentEncoding)
 	if err != nil {
 		// A compressed stream cut off mid-block may not decompress: it is
@@ -80,7 +106,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 	}
 	whole, text := wholeEvents(stream, cut.contentType, cut.dialect)
 
-	llm, app, response, perr := parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+	llm, app, response, perr := parseStream(llm, app, cut, whole, r, chunks)
 	if perr != nil {
 		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not parsed, its usage is estimated: %v", perr)
 	}
@@ -88,14 +114,14 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 	// whatever its stream showed; estimating it here would charge it twice.
 	if !backgroundResponses(cut.dialect, reqBody) {
 		var estimated bool
-		response, estimated = withEstimatedUsage(response, reqBody, text, true, true)
+		response, estimated = cut.estimate(response, reqBody, text, true, true)
 		if estimated {
 			r = withoutLedger(r)
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(cut.reason))
 		}
 	}
 	if logBody == nil {
-		logBody = stream
+		logBody = cut.logged(stream, text)
 	}
 	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
 }
@@ -105,6 +131,9 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 // can't be read, the missing tokens are estimated as for a stream cut short
 // (reason no_usage).
 func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
+	if cut.past {
+		r = withoutLedger(r) // it needs the whole answer
+	}
 	stream, err := decompressResponseBody(raw, cut.contentEncoding)
 	logBody := stream
 	if err != nil {
@@ -114,7 +143,11 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	framed := sync.OnceValues(func() ([]byte, string) {
 		return wholeEvents(stream, cut.contentType, cut.dialect)
 	})
-	llm, app, response, err := parseStream(llm, app, cut.upstreamStatus, stream, r, chunks)
+	if err == nil && cut.binary() {
+		_, text := framed()
+		logBody = cut.logged(stream, text)
+	}
+	llm, app, response, err := parseStream(llm, app, cut, stream, r, chunks)
 	// The counts to estimate where the response has none: both when the vendor
 	// reported no usage, else those that could not be read. A zero the vendor
 	// did report next to another count stays.
@@ -123,7 +156,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 		// What can be read of it is still charged.
 		if whole, _ := framed(); len(whole) > 0 && !bytes.Equal(whole, stream) {
 			missPrompt, missCompletion = true, true // what was left out may have held them
-			llm, app, response, err = parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+			llm, app, response, err = parseStream(llm, app, cut, whole, r, chunks)
 		}
 	}
 	if err != nil {
@@ -138,19 +171,46 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && (missPrompt || missCompletion) && !backgroundResponses(cut.dialect, reqBody) {
 		_, text := framed()
 		var estimated bool
-		response, estimated = withEstimatedUsage(response, reqBody, text, missPrompt, missCompletion)
+		response, estimated = cut.estimate(response, reqBody, text, missPrompt, missCompletion)
 		if estimated {
 			r = withoutLedger(r)
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(noUsage))
 		}
 	}
-	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, logBody, reqBody, r, timestamp)
+	logCode := cut.upstreamStatus
+	if cut.logCode != 0 {
+		logCode = cut.logCode
+	}
+	if cut.logBody != nil {
+		logBody = cut.logBody
+	}
+	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+}
+
+// binary reports Bedrock's binary event stream.
+func (c cutStream) binary() bool {
+	return newEventFramer(c.contentType).wire == wireEventStream
+}
+
+// logged is a stream as the proxy log shows it: a binary one by its text.
+func (c cutStream) logged(stream []byte, text string) []byte {
+	if c.binary() {
+		return []byte(text)
+	}
+	return stream
 }
 
 // parseStream reads a stream with the vendor's parser. One the parser refuses
 // has no response, and keeps the llm and app it came with.
-func parseStream(llm *models.LLM, app *models.App, statusCode int, stream []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
-	parsedLLM, parsedApp, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, stream, r, chunks)
+func parseStream(llm *models.LLM, app *models.App, cut cutStream, stream []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
+	if cut.binary() {
+		var usage bedrockUsage
+		for _, ev := range newEventFramer(cut.contentType).feed(stream) {
+			usage.read(ev)
+		}
+		return llm, app, &usage, nil
+	}
+	parsedLLM, parsedApp, response, err := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, stream, r, chunks)
 	if err != nil {
 		return llm, app, nil, err
 	}

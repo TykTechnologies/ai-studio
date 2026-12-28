@@ -107,7 +107,7 @@ Every response to a request that `enforce` rules were checked against carries th
 | `X-RateLimit-Reset` | When the window resets (Unix seconds). |
 | `X-RateLimit-Shadow-Breach` | A `log` rule was breached. |
 | `X-RateLimit-Error` | `storage_unavailable` when the counters could not be checked and the request was let through. |
-| `X-RateLimit-Tokens-Used` | The response's tokens, on buffered responses of requests checked against a `tokens` rule. |
+| `X-RateLimit-Tokens-Used` | The response's tokens, for requests checked against a `tokens` rule. Only on JSON answers that are not streamed and are within the [size limit](./proxy.md#large-answers). |
 
 The headers are set on the response to the client, never sent to the LLM; a vendor's own rate limit headers with other names pass through unchanged.
 

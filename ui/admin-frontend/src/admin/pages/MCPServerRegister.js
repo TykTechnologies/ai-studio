@@ -734,7 +734,7 @@ const MCPServerRegister = () => {
                       <TextField fullWidth label="Scopes (optional)" value={form.scopes_supported} onChange={set("scopes_supported")} />
                     </Grid>
                     <Grid item xs={12} md={4}>
-                      <TextField fullWidth label="Token audience (optional)" value={form.token_audience} onChange={set("token_audience")} inputProps={{ "data-testid": "token-audience" }} helperText="The audience Tyk requires in each token. Defaults to the proxy's endpoint URL, which is also published as the protected resource." />
+                      <TextField fullWidth label="Token audience (optional)" value={form.token_audience} onChange={set("token_audience")} inputProps={{ "data-testid": "token-audience" }} helperText="The audience Tyk requires in each token. Defaults to the proxy's endpoint URL. Set it when your identity provider puts another audience in its tokens, such as an application ID." />
                     </Grid>
                     {/* Administrators only: the API answers anyone else 403. */}
                     {isFullAdmin && (

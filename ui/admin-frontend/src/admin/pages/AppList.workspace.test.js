@@ -101,6 +101,28 @@ describe("AppList Workspaces", () => {
     expect(within(menu).queryByRole("menuitem")).not.toBeInTheDocument();
   });
 
+  it("offers to approve an agent's credentials only with the publish permission", async () => {
+    const agents = apps.map((a) => ({ ...a, attributes: { ...a.attributes, kind: "agent", agent_status: "active", workspace_id: a.id === "1" ? 2 : 3 } }));
+    const list = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) =>
+      url === "/apps" ? Promise.resolve({ data: { data: agents }, headers: { "x-total-count": "2", "x-total-pages": "1" } }) : list(url)
+    );
+    const w1 = scoped.attributes.workspaces[0];
+    renderWith({
+      ...scoped,
+      attributes: {
+        ...scoped.attributes,
+        workspaces: [w1, { id: 3, name: "W2", permissions: [...w1.permissions, "apps:publish"] }],
+      },
+    });
+    let menu = await openRowMenu("W1 Bot");
+    expect(within(menu).getByRole("menuitem", { name: /Disable credentials/ })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: /Approve credentials/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    menu = await openRowMenu("W2 Bot");
+    expect(within(menu).getByRole("menuitem", { name: /Approve credentials/ })).toBeInTheDocument();
+  });
+
   it("the Add button shows for a caller who may write in a Workspace", async () => {
     renderWith(scoped);
     await screen.findByText("W1 Bot");

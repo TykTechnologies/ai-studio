@@ -366,8 +366,12 @@ func (p *Proxy) bedrockPumpStream(
 		// The stream broke: end it with an OpenAI error object and [DONE],
 		// which SDKs raise, rather than a bare [DONE] that reads as a
 		// complete answer.
-		b, _ := json.Marshal(ChatCompletionStreamError{Error: ChatCompletionErrorDetail{
-			Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}})
+		detail := ChatCompletionErrorDetail{Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}
+		if relay.tooLarge() {
+			tooLarge := responseTooLarge()
+			detail = ChatCompletionErrorDetail{Message: tooLarge.Message, Type: tooLarge.Type}
+		}
+		b, _ := json.Marshal(ChatCompletionStreamError{Error: detail})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 		flusher.Flush()
 		return true, false, nil, streamErr
@@ -604,13 +608,23 @@ type bedrockUsage struct {
 	model                                   string
 	prompt, response, cacheWrite, cacheRead int
 	cacheWrite1h                            int
+	reported                                bool // by the event that ends a stream (read)
 }
 
-func (u *bedrockUsage) GetPromptTokens() int           { return u.prompt }
-func (u *bedrockUsage) GetResponseTokens() int         { return u.response }
-func (u *bedrockUsage) GetChoiceCount() int            { return 1 }
-func (u *bedrockUsage) GetToolCount() int              { return 0 }
-func (u *bedrockUsage) GetModel() string               { return u.model }
+func (u *bedrockUsage) GetPromptTokens() int   { return u.prompt }
+func (u *bedrockUsage) GetResponseTokens() int { return u.response }
+func (u *bedrockUsage) GetChoiceCount() int    { return 1 }
+func (u *bedrockUsage) GetToolCount() int      { return 0 }
+func (u *bedrockUsage) GetModel() string       { return u.model }
+
+// MissingUsage reports the counts to estimate: those a stream that broke off
+// before its usage lacks (Claude's gives the prompt at its start), and both when
+// the usage is all zero.
+func (u *bedrockUsage) MissingUsage() (prompt, completion bool) {
+	noPrompt := u.prompt == 0 && u.cacheWrite == 0 && u.cacheRead == 0
+	missing := !u.reported || noPrompt && u.response == 0
+	return missing && noPrompt, missing && u.response == 0
+}
 func (u *bedrockUsage) GetCacheWritePromptTokens() int { return u.cacheWrite }
 func (u *bedrockUsage) GetCacheReadPromptTokens() int  { return u.cacheRead }
 func (u *bedrockUsage) GetCacheWrite1hPromptTokens() int {

@@ -232,22 +232,44 @@ func (s *Service) pendingPortalBinding(db *gorm.DB, appID uint, id PortalAgentId
 
 // bindStandalonePortalAgent writes a standalone agent's pending binding and,
 // for a SPIFFE ID, marks the registration complete in the same transaction:
-// an approval or activation meanwhile finds both or neither.
+// an approval or activation meanwhile finds both or neither. An activation
+// before that has switched the App on and cleared its awaiting-approval flag
+// (clearAwaitingApproval), so the App is off and flagged again with the
+// binding: it is never on while an identity is pending.
 func (s *Service) bindStandalonePortalAgent(appID uint, id PortalAgentIdentity, reason string) error {
-	if id.Kind != PortalAgentIdentitySPIFFE {
-		return s.pendingPortalBinding(s.DB, appID, id)
-	}
-	return s.DB.Transaction(func(tx *gorm.DB) error {
+	wasOn := false
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		app, err := lockApp(tx, appID)
 		if err != nil {
 			return err
 		}
+		off := tx.Model(&models.App{}).Where("id = ? AND is_active = ?", appID, true).Update("is_active", false)
+		if off.Error != nil {
+			return off.Error
+		}
+		wasOn = off.RowsAffected > 0
 		if err := s.pendingPortalBinding(tx, appID, id); err != nil {
 			return err
 		}
-		writeGovernanceFlag(app, PortalAgentRegisteredFlag, portalAgentRegisteredValue, reason, portalAgentApprovalSetter)
+		writeGovernanceFlag(app, TokenClientPendingApprovalFlag, TokenClientPendingApprovalValue, reason, portalAgentApprovalSetter)
+		if id.Kind == PortalAgentIdentitySPIFFE {
+			writeGovernanceFlag(app, PortalAgentRegisteredFlag, portalAgentRegisteredValue, reason, portalAgentApprovalSetter)
+		}
 		return saveGovernanceFlags(tx, app)
 	})
+	if err != nil || !wasOn {
+		return err
+	}
+	// The edges were told that it is on.
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	s.appCredentialChanged(app)
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(app, appID, 0)
+	}
+	return nil
 }
 
 // registerStandalonePortalAgent creates an agent App the user owns, as a

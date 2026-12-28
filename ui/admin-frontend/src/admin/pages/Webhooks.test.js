@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { tryToDismissDialog } from "../../test-utils/oneTimeSecret";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import Webhooks from "./Webhooks";
@@ -257,7 +258,16 @@ describe("Webhooks", () => {
       url: "https://hooks.example.com/x",
       template_preset: "standard",
     })));
-    expect(await screen.findByTestId("signing-secret")).toHaveTextContent("deadbeef");
+    const secret = await screen.findByTestId("signing-secret");
+    expect(secret).toHaveTextContent("deadbeef");
+
+    // Only its button closes it: the secret is not shown again.
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+    tryToDismissDialog();
+    await new Promise((r) => setTimeout(r, 300)); // longer than the closing transition
+    expect(screen.getByTestId("signing-secret")).toHaveTextContent("deadbeef");
+    fireEvent.click(screen.getByRole("button", { name: "I have saved it" }));
+    await waitFor(() => expect(screen.queryByTestId("signing-secret")).not.toBeInTheDocument());
   });
 
   it("previews the payload template from the form", async () => {

@@ -99,7 +99,7 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 		q = q.Where(inProject)
 	}
 	if f.Status != "" {
-		q = q.Where("apps.agent_status = ?", f.Status)
+		q = AgentsWithShownStatus(f.Status)(q)
 	}
 	if f.AgentType != "" {
 		q = q.Where("apps.agent_type = ?", f.AgentType)
@@ -143,6 +143,14 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	return out, nil
 }
 
+// ApprovalBindingKinds are the kinds of identity an administrator approves or
+// rejects for an App: a token client and a SPIFFE ID. Only a pending binding of
+// these makes an App await approval, in the approvals list, the shown status
+// and the approval itself (services.approvalBindings).
+func ApprovalBindingKinds() []string {
+	return []string{AppBindingTokenClient, AppBindingSPIFFE}
+}
+
 // AppsInTokenApprovals narrows a query of Apps to those an approver decides
 // about: a token client or a SPIFFE ID pending approval, or a project's agent
 // whose key is held for it, which covers one with a generated key and no
@@ -150,68 +158,91 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 func AppsInTokenApprovals(db *gorm.DB) func(*gorm.DB) *gorm.DB {
 	return func(q *gorm.DB) *gorm.DB {
 		bindings := db.Model(&AppTokenBinding{}).Select("app_id").
-			Where("kind IN ? AND approval_status = ?", []string{AppBindingTokenClient, AppBindingSPIFFE}, TokenBindingPending)
+			Where("kind IN ? AND approval_status = ?", ApprovalBindingKinds(), TokenBindingPending)
 		held := db.Model(&Credential{}).Select("id").
 			Where("active = ? AND suspended_reason IN ?", false, []string{CredentialSuspendedPendingApproval, CredentialSuspendedApproving})
 		return q.Where("apps.id IN (?) OR apps.credential_id IN (?)", bindings, held)
 	}
 }
 
-// AgentsAwaitingApproval reports which of the agents wait for an
-// administrator before they serve (the portal's "Awaiting admin approval",
-// znqr.70): a binding pending approval, or a key that was never switched
-// on (off, not for a suspension: an App key is created off until an
-// administrator approves it, and an agent member awaiting approval holds
-// its key off for it). A revoked agent awaits nothing. A key an
-// administrator switched off reads the same as one never switched on, as
-// the portal's Apps show it. Another approved identity makes no difference:
-// approving it switches the key on, and the gateways refuse an agent whose
-// key is off by every identity (services.AppsNotServed).
+// AgentStatusAwaitingApproval is the status shown for an agent that waits for
+// an administrator before it serves. It is not stored: a user's agent waits
+// with the stored status active, and an agent member of a project with
+// suspended.
+const AgentStatusAwaitingApproval = "awaiting_approval"
+
+// ValidateShownAgentStatus checks a status to list agents by: a stored one or
+// AgentStatusAwaitingApproval.
+func ValidateShownAgentStatus(s string) error {
+	if s == AgentStatusAwaitingApproval || ValidateAgentStatus(s) == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: agent status %q: use %s, %s, %s or %s", ErrInvalidAppKind, s,
+		AgentStatusActive, AgentStatusSuspended, AgentStatusRevoked, AgentStatusAwaitingApproval)
+}
+
+// awaitingApproval is the one rule for which agents wait for an administrator
+// before they serve (znqr.70, znqr.631), as a condition on apps: a binding
+// pending approval (ApprovalBindingKinds), or a key that was never switched on (off, not for a
+// suspension: an App key is created off until an administrator approves it,
+// and an agent member awaiting approval holds its key off for it).
+//
+// A revoked agent awaits nothing. An agent outside a project that is
+// suspended reads as suspended: it has to be reactivated before it can be
+// approved. An agent member that awaits approval is stored as suspended.
+//
+// A key an administrator switched off reads the same as one never switched
+// on, as the portal's Apps show it. Another approved identity makes no
+// difference: approving the agent switches the key on, and the gateways
+// refuse an agent whose key is off by every identity (services.AppsNotServed).
+func awaitingApproval(db *gorm.DB) (string, []interface{}) {
+	fresh := func() *gorm.DB { return db.Session(&gorm.Session{NewDB: true}) }
+	bindings := fresh().Model(&AppTokenBinding{}).Select("1").
+		Where("app_token_bindings.app_id = apps.id AND app_token_bindings.kind IN ? AND app_token_bindings.approval_status = ?",
+			ApprovalBindingKinds(), TokenBindingPending)
+	keys := fresh().Model(&Credential{}).Select("1").
+		Where("credentials.id = apps.credential_id AND credentials.active = ? AND credentials.suspended_reason IN ?", false,
+			[]string{"", CredentialSuspendedPendingApproval, CredentialSuspendedApproving})
+	return "(apps.agent_status <> ? AND (apps.agent_status <> ? OR apps.managed_by_project = ?) AND (EXISTS (?) OR EXISTS (?)))",
+		[]interface{}{AgentStatusRevoked, AgentStatusSuspended, true, bindings, keys}
+}
+
+// AgentsWithShownStatus narrows a query of agent Apps to those shown with
+// status: AgentStatusAwaitingApproval, or a stored status of an agent that
+// does not await approval.
+func AgentsWithShownStatus(status string) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB {
+		if status == AgentStatusRevoked {
+			return q.Where("apps.agent_status = ?", status) // awaits nothing
+		}
+		awaiting, args := awaitingApproval(q)
+		if status == AgentStatusAwaitingApproval {
+			return q.Where("apps.kind = ?", AppKindAgent).Where(awaiting, args...)
+		}
+		return q.Where("apps.agent_status = ?", status).Where("NOT "+awaiting, args...)
+	}
+}
+
+// AgentsAwaitingApproval reports which of apps are agents that wait for an
+// administrator before they serve (awaitingApproval).
 func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
 	out := map[uint]bool{}
-	if len(apps) == 0 {
+	ids := make([]uint, 0, len(apps))
+	for _, a := range apps {
+		if a.IsAgent() {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
 		return out, nil
 	}
-	ids := make([]uint, 0, len(apps))
-	credIDs := make([]uint, 0, len(apps))
-	for _, a := range apps {
-		ids = append(ids, a.ID)
-		if a.CredentialID != 0 {
-			credIDs = append(credIDs, a.CredentialID)
-		}
-	}
-	var pending []uint
-	if err := db.Model(&AppTokenBinding{}).Where("app_id IN ? AND approval_status = ?", ids, TokenBindingPending).
-		Distinct().Pluck("app_id", &pending).Error; err != nil {
+	var waiting []uint
+	if err := db.Model(&App{}).Where("apps.id IN ?", ids).
+		Scopes(AgentsWithShownStatus(AgentStatusAwaitingApproval)).Pluck("apps.id", &waiting).Error; err != nil {
 		return nil, err
 	}
-	pendingSet := make(map[uint]bool, len(pending))
-	for _, id := range pending {
-		pendingSet[id] = true
-	}
-	var creds []Credential
-	if len(credIDs) > 0 {
-		if err := db.Select("id", "active", "suspended_reason").Where("id IN ?", credIDs).Find(&creds).Error; err != nil {
-			return nil, err
-		}
-	}
-	keyWaits := make(map[uint]bool, len(creds)) // off for no recorded reason, or until the agent is approved
-	for _, c := range creds {
-		if c.Active {
-			continue
-		}
-		switch c.SuspendedReason {
-		case "", CredentialSuspendedPendingApproval, CredentialSuspendedApproving:
-			keyWaits[c.ID] = true
-		}
-	}
-	for _, a := range apps {
-		if a.AgentStatus == AgentStatusRevoked {
-			continue
-		}
-		if pendingSet[a.ID] || keyWaits[a.CredentialID] {
-			out[a.ID] = true
-		}
+	for _, id := range waiting {
+		out[id] = true
 	}
 	return out, nil
 }
