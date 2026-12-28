@@ -163,8 +163,8 @@ func (s *Service) GetModelPriceByID(id uint) (*models.ModelPrice, error) {
 // the price was cleared, no price before, or the row was renamed onto this
 // model; or no recorded cost) gets the new list price at 1x.
 func (s *Service) recalculateChatRecordCosts(tx *gorm.DB, modelName, vendor string, old, updated models.ModelPrice) error {
-	oldList, oldArgs := chatRecordListCostSQL(vendor, old)
-	newList, newArgs := chatRecordListCostSQL(vendor, updated)
+	oldList, oldArgs := chatRecordListCostSQL(old)
+	newList, newArgs := chatRecordListCostSQL(updated)
 
 	ratio := `NULLIF(cost, 0) / NULLIF(` + oldList + `, 0)`
 	pricedBy, pricedByArgs := chatRecordsPricedBySQL(modelName, vendor)
@@ -210,7 +210,7 @@ func (s *Service) BackfillUnpricedHistory(id uint, from, to *time.Time) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	list, listArgs := chatRecordListCostSQL(mp.Vendor, *mp)
+	list, listArgs := chatRecordListCostSQL(*mp)
 	pricedBy, pricedByArgs := chatRecordsPricedBySQL(mp.ModelName, mp.Vendor)
 	query := `UPDATE llm_chat_records
 		SET cost = ` + list + ` * COALESCE(price_multiplier, 1), currency = ?
@@ -282,11 +282,11 @@ func (s *Service) CountUnpricedHistory(prices models.ModelPrices) (map[uint]int6
 // chatRecordListCostSQL is a chat record's cost at price p in SQL, in the
 // stored unit, matching models.ChatRecordCostTTL. The casts keep Postgres from
 // typing the price parameters as integers and also work on SQLite.
-func chatRecordListCostSQL(vendor string, p models.ModelPrice) (string, []any) {
+func chatRecordListCostSQL(p models.ModelPrice) (string, []any) {
 	// Bill cache tokens the way the gateway does when it records them: the
 	// 5 minute writes (all writes less the 1 hour ones) at the cache write
 	// price, the 1 hour writes at the 1 hour price.
-	cacheWritePT, cacheReadPT := models.CachePricesFor(vendor, p.CPIT, p.CacheWritePT, p.CacheReadPT)
+	cacheWritePT, cacheReadPT := models.CachePricesFor(p.CPIT, p.CacheWritePT, p.CacheReadPT)
 	cacheWrite1hPT := models.CacheWrite1hPriceFor(cacheWritePT, p.CacheWrite1hPT)
 	return `((COALESCE(response_tokens, 0) * CAST(? AS DOUBLE PRECISION) +
 			COALESCE(prompt_tokens, 0) * CAST(? AS DOUBLE PRECISION) +

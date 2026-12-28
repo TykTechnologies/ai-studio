@@ -362,6 +362,39 @@ func TestAnalyzeResponse(t *testing.T) {
 	})
 }
 
+// Converse answers are read as before. An InvokeModel answer has the model's own
+// format; proxy/bedrock_invoke_usage_test.go has the ones AWS sends.
+func TestAnalyzeResponse_Formats(t *testing.T) {
+	counts := func(body string) []int {
+		_, _, r, err := (&Bedrock{}).AnalyzeResponse(&models.LLM{}, &models.App{}, 200, []byte(body), nil)
+		require.NoError(t, err)
+		return []int{r.GetPromptTokens(), r.GetResponseTokens(), r.GetCacheReadPromptTokens(), r.GetCacheWritePromptTokens(),
+			models.CacheWrite1hPromptTokens(r), r.GetChoiceCount()}
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want []int
+	}{
+		"converse, cached": {`{"output":{"message":{"role":"assistant","content":[{"text":"hi"}]}},"usage":{"inputTokens":7,"outputTokens":8,"totalTokens":45,` +
+			`"cacheReadInputTokens":10,"cacheWriteInputTokens":20,"cacheDetails":[{"inputTokens":5,"ttl":"1h"},{"inputTokens":15,"ttl":"5m"}]}}`, []int{7, 8, 10, 20, 5, 1}},
+		"converse, over the size limit": {`{"usage":{"inputTokens":7,"outputTokens":8,"totalTokens":15}}`, []int{7, 8, 0, 0, 0, 0}},
+		"nova, cached":                  {`{"output":{"message":{"content":[{"text":"hi"}]}},"usage":{"inputTokens":7,"outputTokens":8,"cacheReadInputTokenCount":1871}}`, []int{7, 8, 1871, 0, 0, 1}},
+		"claude":                        {`{"content":[{"type":"thinking"},{"type":"text"}],"usage":{"input_tokens":7,"output_tokens":8}}`, []int{7, 8, 0, 0, 0, 1}},
+		"openai format":                 {`{"choices":[{},{}],"usage":{"prompt_tokens":7,"completion_tokens":8}}`, []int{7, 8, 0, 0, 0, 2}},
+		"openai responses, cached":      {`{"usage":{"input_tokens":1880,"input_tokens_details":{"cached_tokens":1871},"output_tokens":8}}`, []int{9, 8, 1871, 0, 0, 0}},
+		"more cached than prompt":       {`{"usage":{"prompt_tokens":7,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":9}}}`, []int{0, 8, 9, 0, 0, 0}},
+		"members of other types":        {`{"output":"hi","content":"hi","choices":3,"usage":{"input_tokens":7,"output_tokens":8,"cache_creation":3}}`, []int{7, 8, 0, 0, 0, 0}},
+		"usage elsewhere":               {`{"metadata":{"usage":{"input_tokens":1}},"prompt_eval_count":1,"usage":{"input_tokens":7,"output_tokens":8}}`, []int{7, 8, 0, 0, 0, 0}},
+		"an embedding":                  {`{"embedding":[0.1],"inputTextTokenCount":7}`, []int{0, 0, 0, 0, 0, 0}},
+		"an error":                      {`{"message":"no such model"}`, []int{0, 0, 0, 0, 0, 0}},
+		"a count":                       {`{"inputTokens":7}`, []int{0, 0, 0, 0, 0, 0}},
+		"not JSON":                      {"data: {\"usage\":{\"input_tokens\":7}}\n\n", []int{0, 0, 0, 0, 0, 0}},
+		"nothing":                       {"", []int{0, 0, 0, 0, 0, 0}},
+	} {
+		assert.Equal(t, tc.want, counts(tc.body), name)
+	}
+}
+
 // --- AnalyzeStreamingResponse ---
 
 func TestAnalyzeStreamingResponse(t *testing.T) {

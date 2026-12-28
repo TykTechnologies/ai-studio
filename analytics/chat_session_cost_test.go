@@ -55,6 +55,17 @@ func TestRecordContentMessage_CostMatchesChatRecordCost(t *testing.T) {
 			},
 			want: usage,
 		},
+		// These drivers name no cached tokens: Vertex has them in the input.
+		{
+			vendor:  models.VERTEX,
+			genInfo: map[string]any{"input_tokens": int32(usage.prompt), "output_tokens": int32(usage.response)},
+			want:    breakdownTokens{prompt: usage.prompt, response: usage.response},
+		},
+		{
+			vendor:  models.OLLAMA,
+			genInfo: map[string]any{"PromptTokens": usage.prompt, "CompletionTokens": usage.response, "CachedTokens": 0},
+			want:    breakdownTokens{prompt: usage.prompt, response: usage.response},
+		},
 	}
 	priceSets := map[string]models.ModelPrice{
 		"unset-cache": {CPIT: 0.000010, CPT: 0.000030},
@@ -89,6 +100,10 @@ func TestRecordContentMessage_CostMatchesChatRecordCost(t *testing.T) {
 				wantCost := models.ChatRecordCost(vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT,
 					w.prompt, w.response, w.cacheWrite, w.cacheRead)
 				assert.InDelta(t, wantCost, rec.Cost, 1e-9, "cost")
+				if setName == "unset-cache" { // every input token once, cached or not
+					input := w.prompt + w.cacheWrite + w.cacheRead
+					assert.InDelta(t, (p.CPIT*float64(input)+p.CPT*float64(w.response))*10000, rec.Cost, 1e-9, "cost")
+				}
 
 				require.NoError(t, db.Create(rec).Error)
 				row, ok := breakdownRows(t, db, llmID, now)[model]

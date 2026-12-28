@@ -19,7 +19,8 @@ import (
 
 // A stream that answers a call the gateway takes for a buffered one is charged
 // from the vendor's usage: Bedrock's streaming operation on /llm/rest, and a
-// request whose second "Stream" member hides the first.
+// request whose second "Stream" member hides the first. So is a buffered
+// InvokeModel answer, which is in the model's own format.
 func TestGatewayTraffic_StreamedAnswerIsCharged(t *testing.T) {
 	const converse = `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
 	var frames bytes.Buffer
@@ -40,6 +41,9 @@ func TestGatewayTraffic_StreamedAnswerIsCharged(t *testing.T) {
 		"openai": {"openai", "text/event-stream",
 			`data: {"model":"gpt-4","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":700,"completion_tokens":500,"total_tokens":1200}}` + "\n\ndata: [DONE]\n\n",
 			"/llm/call/mock-openai/v1/chat/completions", `{"model":"gpt-4","stream":true,"Stream":false,"messages":[{"role":"user","content":"hi"}]}`},
+		"bedrock invoke": {"bedrock", "application/json",
+			`{"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":700,"output_tokens":500}}`,
+			"/llm/rest/mock-openai/model/m/invoke", `{"max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
