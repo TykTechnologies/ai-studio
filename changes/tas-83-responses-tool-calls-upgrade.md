@@ -2,4 +2,4 @@
 section: upgrade
 group: Guardrails and filters
 ---
-- **More answers can be refused with tool call scanning on** (TAS-83). A guardrail with `tool_calls.scan` now reads more types of Responses tool calls. In every vendor format it also reads the tool calls of an answer that repeats a JSON key. An answer that passed before can be refused if a call in it is flagged.
+- **Check your guardrails with `tool_calls.scan`** (TAS-83). They read every Responses tool call the client acts on and, in every vendor format, the tool calls of an answer that repeats a JSON key. With the action `block`, an answer is refused if one of these calls is flagged.
