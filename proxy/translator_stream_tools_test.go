@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -236,7 +237,8 @@ func TestStreamedToolCalls_HoldReusedIndex(t *testing.T) {
 		return ready
 	}
 	for _, delta := range []string{
-		`{"index":0,"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}`,
+		`{"id":"a","type":"function","function":{"name":"now","arguments":"{"}}`,
+		`{"index":0,"function":{"arguments":"}"}}`,
 		`{"index":"0","id":"b","type":"function","function":{"arguments":"{"}}`,
 		`{"index":0.0,"function":{"name":"weather","arguments":"}"}}`,
 		`{"index":0,"type":"function","function":{"name":"weather","arguments":""}}`,
@@ -245,15 +247,45 @@ func TestStreamedToolCalls_HoldReusedIndex(t *testing.T) {
 	} {
 		require.False(t, observe(`{"choices":[{"index":0,"delta":{"tool_calls":[`+delta+`]}}]}`))
 	}
-	require.True(t, observe("[DONE]"))
+	require.True(t, observe(`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`))
 	raw, calls, overflow := h.take()
 	require.Empty(t, overflow)
 	require.Equal(t, wire, raw)
 	require.Len(t, calls, 3)
+	wire = append(wire, []byte("data: [DONE]\n\n")...)
+	capture := newStreamCapture("text/event-stream", "openai", 0, captureFP)
+	capture.Feed(wire)
+	traced := capture.Finish().Extracts
+	require.False(t, traced.StreamIncomplete)
+	require.Len(t, traced.ToolCalls, len(calls))
+	vendor := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write(wire)
+	}
+	harness := newFailoverHarness(t, vendor, serveStatus(503), nil)
+	resp, body := harness.post("/ai/primary/v1/chat/completions", failoverStreamBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, chunks := streamedText(t, body)
+	var translated []ChatCompletionToolCallDelta
+	for _, chunk := range chunks {
+		for _, choice := range chunk.Choices {
+			translated = append(translated, choice.Delta.ToolCalls...)
+		}
+	}
+	require.Len(t, translated, len(calls), string(body))
 	for i, want := range []struct{ id, name, args string }{{"a", "now", "{}"}, {"b", "weather", "{}"}, {"", "lookup", "[]"}} {
 		require.Equal(t, want.id, calls[i].id)
 		require.Equal(t, want.name, calls[i].name)
 		require.Equal(t, want.args, calls[i].args.String())
+		require.Equal(t, want.id, traced.ToolCalls[i].ID)
+		require.Equal(t, want.name, traced.ToolCalls[i].Name)
+		require.Equal(t, want.args, capture.calls[i].args.String())
+		if want.id != "" {
+			require.Equal(t, want.id, translated[i].ID)
+		}
+		require.NotNil(t, translated[i].Function)
+		require.Equal(t, want.name, translated[i].Function.Name)
+		require.JSONEq(t, want.args, translated[i].Function.Arguments)
 	}
 }
 
@@ -271,4 +303,35 @@ func TestStreamedToolCalls_HoldConflictingIdentity(t *testing.T) {
 	}
 	_, _, reason := h.take()
 	require.Equal(t, "identity", reason)
+}
+
+func TestStreamedToolCalls_HoldChoiceFinish(t *testing.T) {
+	h := newToolCallHold("openai")
+	for i, data := range []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"one","arguments":"{"}}]}}]}`,
+		`{"choices":[{"index":1,"delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"two","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`,
+	} {
+		release, ready := h.observe(streamEvent{data: []byte(data), raw: []byte(data)})
+		require.Empty(t, release)
+		require.Equal(t, i == 2, ready)
+	}
+	_, calls, reason := h.take()
+	require.Empty(t, reason)
+	require.Len(t, calls, 2)
+	for _, c := range calls {
+		require.Equal(t, "{}", c.args.String())
+	}
+}
+
+func TestStreamedToolCalls_HoldCallLimit(t *testing.T) {
+	h := newToolCallHold("openai")
+	for i := 0; i <= streamtools.MaxCalls; i++ {
+		data := []byte(fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":%d,"function":{"name":"one","arguments":"{}"}}]}}]}`, i))
+		_, ready := h.observe(streamEvent{data: data, raw: data})
+		require.Equal(t, i == streamtools.MaxCalls, ready)
+	}
+	_, calls, reason := h.take()
+	require.Equal(t, "size", reason)
+	require.Len(t, calls, streamtools.MaxCalls)
 }

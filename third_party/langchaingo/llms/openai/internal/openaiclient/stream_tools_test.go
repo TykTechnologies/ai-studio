@@ -366,7 +366,7 @@ func TestOnlyAvailableStreamChoice(t *testing.T) {
 // escaped quote. Braces in a string must never open another call.
 func TestStreamedToolArgumentBoundaries(t *testing.T) {
 	const args = `{"files":[{"text":"start\"} { \\ end"},{"text":"{}"}]}`
-	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
+	stream := toolCallStream{}
 	delta := toolCallDelta{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}
 	for i := 0; i < len(args); i++ {
 		delta.Function.Arguments = args[i : i+1]
@@ -387,7 +387,7 @@ func BenchmarkStreamedToolArguments(b *testing.B) {
 			delta := []toolCallDelta{{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}}
 			b.ReportAllocs()
 			for b.Loop() {
-				stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
+				stream := toolCallStream{}
 				send := func(part string) {
 					delta[0].Function.Arguments = part
 					if err := stream.add(delta); err != nil {
@@ -423,7 +423,7 @@ data: {"choices":[{"index":0,"delta":{"content":"wanted"},"finish_reason":"stop"
 }
 
 func TestToolStreamLimits(t *testing.T) {
-	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.DefaultMaxBytes}
+	stream := toolCallStream{}
 	d := toolCallDelta{ToolCall: ToolCall{Function: ToolFunction{Name: "f", Arguments: "{}"}}}
 	d.Index.Set = true
 	for i := range streamtools.MaxCalls {
@@ -432,7 +432,8 @@ func TestToolStreamLimits(t *testing.T) {
 	}
 	d.Index.Value = streamtools.MaxCalls
 	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "count exceeds limit")
-	stream = toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: len(d.Function.Name) + len(d.Function.Arguments)}
+	stream = toolCallStream{}
+	stream.Limit = len(d.Function.Name) + len(d.Function.Arguments)
 	require.NoError(t, stream.add([]toolCallDelta{d}))
 	d.Function.Arguments = " "
 	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "data exceeds limit")

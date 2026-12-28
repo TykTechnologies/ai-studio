@@ -2652,6 +2652,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	var hold *toolCallHold
 	if hasResponseFilters && responseFiltersScanToolCalls(llm) {
 		hold = newToolCallHold(dialect)
+		hold.chat.Limit = limit
 	}
 
 	for {

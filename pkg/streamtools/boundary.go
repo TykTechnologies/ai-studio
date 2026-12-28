@@ -82,7 +82,9 @@ func (b *Boundary) Append(part string) {
 			b.started = true
 			b.depth++
 		case part[i] == '}' || part[i] == ']':
-			b.depth--
+			if b.depth > 0 {
+				b.depth--
+			}
 		}
 	}
 }

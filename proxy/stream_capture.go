@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 )
 
 // Agent tracing reads a streamed response's correlation extracts (spec §4.5
@@ -44,8 +45,10 @@ type streamCapture struct {
 	finishes []string
 	complete bool
 
-	calls []*streamCall
-	byKey map[string]*streamCall
+	calls          []*streamCall
+	byKey          map[string]*streamCall
+	chat           streamtools.Assembler[*streamCall]
+	chatIncomplete bool
 }
 
 // streamCall is one tool call being assembled.
@@ -125,7 +128,7 @@ func (c *streamCapture) Finish() streamCaptureResult {
 	var res streamCaptureResult
 	x := &res.Extracts
 	x.Stream = true
-	x.StreamIncomplete = !c.complete
+	x.StreamIncomplete = !c.complete || c.chatIncomplete
 	x.ResponseID = boundStreamID(c.id)
 	res.Model = boundStreamText(c.model, extract.MaxNameBytes)
 	x.FinishReasons = c.finishes
@@ -315,29 +318,24 @@ func (c *streamCapture) openAI(m map[string]json.RawMessage) {
 	c.setID(jsonStr(m["id"]))
 	c.setModel(jsonStr(m["model"]))
 	if raw, ok := m["choices"]; ok {
-		var choices []struct {
-			Index int `json:"index"`
-			Delta struct {
-				ToolCalls []struct {
-					Index    int    `json:"index"`
-					ID       string `json:"id"`
-					Function struct {
-						Name      string `json:"name"`
-						Arguments string `json:"arguments"`
-					} `json:"function"`
-				} `json:"tool_calls"`
-				FunctionCall *struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function_call"`
-			} `json:"delta"`
-			FinishReason *string `json:"finish_reason"`
-		}
+		var choices []chatStreamChoice
 		_ = json.Unmarshal(raw, &choices)
 		for _, ch := range choices {
 			for _, tc := range ch.Delta.ToolCalls {
-				sc := c.open("c"+strconv.Itoa(ch.Index)+"."+strconv.Itoa(tc.Index), tc.ID, tc.Function.Name, false)
-				c.appendArgs(sc, tc.Function.Arguments)
+				call, err := c.chat.Add(ch.Index, tc.Index, streamtools.Fragment{ID: tc.ID, Type: tc.Type, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
+				if err != nil {
+					c.chatIncomplete = true
+					continue
+				}
+				if call == nil {
+					continue
+				}
+				if call.Value == nil {
+					call.Value = &streamCall{open: true}
+					c.calls = append(c.calls, call.Value)
+				}
+				call.Value.id, call.Value.name = call.ID, call.Name
+				c.appendArgs(call.Value, tc.Function.Arguments)
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {
 				sc := c.open("c"+strconv.Itoa(ch.Index)+".fn", "", fc.Name, false)
@@ -345,7 +343,10 @@ func (c *streamCapture) openAI(m map[string]json.RawMessage) {
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				c.finish(*ch.FinishReason)
-				c.closeAll()
+				c.chat.ForChoice(ch.Index, func(sc *streamCall) { sc.open = false })
+				if fc := c.byKey["c"+strconv.Itoa(ch.Index)+".fn"]; fc != nil {
+					fc.open = false
+				}
 			}
 		}
 		return

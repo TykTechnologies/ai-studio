@@ -735,7 +735,8 @@ func combineStreamingChatResponse(
 	}
 
 	// Tyk: assemble indexed calls separately from the legacy callback payload.
-	tools := toolCallStream{byIndex: make(map[int]*pendingToolCall), limit: streamtools.MaxBytes(ctx)}
+	var tools toolCallStream
+	tools.Limit = streamtools.MaxBytes(ctx)
 	for streamResponse := range responseChan {
 		if streamResponse.Error != nil {
 			return nil, streamResponse.Error
@@ -832,92 +833,39 @@ type toolCallDelta struct {
 	ToolCall
 }
 
-// Tyk: calls keep their first-seen order. Sparse indices are keys, never
-// slice sizes. Pointers keep each strings.Builder stationary as calls arrive.
+// Tyk: the decoder, guardrail hold and tracing share one assembler.
+// Only the selected choice reaches this point.
 type toolCallStream struct {
-	calls        []*pendingToolCall
-	byIndex      map[int]*pendingToolCall
-	bytes, limit int
+	streamtools.Assembler[strings.Builder]
 }
 
-// Tyk: inspect boundaries incrementally, without re-reading prior bytes.
-type pendingToolCall struct {
-	ToolCall
-	args     strings.Builder
-	boundary streamtools.Boundary
-}
-
-// Tyk: match parallel calls by index and unindexed continuations by order.
 func (s *toolCallStream) add(deltas []toolCallDelta) error {
 	for _, d := range deltas {
-		// Fireworks sends empty continuations. Type, ID and name can
-		// arrive on separate frames, so ignore only a genuine no-op.
-		if d.ToolCall == (ToolCall{}) {
-			continue
-		}
-		var c *pendingToolCall
-		if d.Index.Set {
-			c = s.byIndex[d.Index.Value]
-		} else if len(s.calls) > 0 {
-			c = s.calls[len(s.calls)-1]
+		c, err := s.Add(0, d.Index, streamtools.Fragment{
+			ID: d.ID, Type: string(d.Type), Name: d.Function.Name, Arguments: d.Function.Arguments,
+		})
+		if err != nil {
+			return err
 		}
 		if c != nil {
-			next, err := c.boundary.Next(
-				streamtools.Fragment{ID: c.ID, Name: c.Function.Name},
-				streamtools.Fragment{ID: d.ID, Name: d.Function.Name, Type: string(d.Type), Arguments: d.Function.Arguments},
-			)
-			if err != nil {
-				return err
-			}
-			if next {
-				c = nil
-			}
+			c.Value.WriteString(d.Function.Arguments)
 		}
-		if c == nil {
-			if len(s.calls) >= streamtools.MaxCalls {
-				return errors.New("streamed tool call count exceeds limit")
-			}
-			c = &pendingToolCall{}
-			s.calls = append(s.calls, c)
-			if d.Index.Set {
-				s.byIndex[d.Index.Value] = c
-			}
-		}
-		s.bytes += len(d.Function.Arguments)
-		if c.ID == "" {
-			s.bytes += len(d.ID)
-		}
-		if c.Type == "" {
-			s.bytes += len(d.Type)
-		}
-		if c.Function.Name == "" {
-			s.bytes += len(d.Function.Name)
-		}
-		if s.bytes > s.limit {
-			return errors.New("streamed tool call data exceeds limit")
-		}
-		c.ID = cmp.Or(c.ID, d.ID)
-		c.Type = cmp.Or(c.Type, d.Type)
-		c.Function.Name = cmp.Or(c.Function.Name, d.Function.Name)
-		c.boundary.Append(d.Function.Arguments)
-		c.args.WriteString(d.Function.Arguments)
 	}
 	return nil
 }
 
-// Tyk: publish the complete batch in its original order.
+// Tyk: reject nameless calls before publishing any of the batch.
 func (s *toolCallStream) finish() ([]ToolCall, error) {
-	if len(s.calls) == 0 {
+	if len(s.Calls()) == 0 {
 		return nil, nil
 	}
-	calls := make([]ToolCall, len(s.calls))
-	for i, c := range s.calls {
-		if c.Function.Name == "" {
+	calls := make([]ToolCall, len(s.Calls()))
+	for i, c := range s.Calls() {
+		if c.Name == "" {
 			return nil, errors.New("stream ended with a tool call missing its function name")
 		}
-		calls[i] = c.ToolCall
-		calls[i].Type = cmp.Or(c.Type, ToolTypeFunction)
-		calls[i].Function.Arguments = c.args.String()
+		calls[i] = ToolCall{ID: c.ID, Type: cmp.Or(ToolType(c.Type), ToolTypeFunction),
+			Function: ToolFunction{Name: c.Name, Arguments: c.Value.String()}}
 	}
 	return calls, nil
 }
