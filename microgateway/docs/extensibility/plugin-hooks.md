@@ -430,17 +430,11 @@ return &sdk.PluginResponse{
 
 ### Error Propagation
 - Plugin errors are logged but don't crash the service
-- Failed plugins can be configured to fail-open or fail-closed
-- Request processing continues unless plugin explicitly aborts
+- If a call to a `pre_auth` or `post_auth` plugin fails, the request is refused. There is no setting to let it through
 - Plugin health monitoring with automatic restart on failure
 
 ### Timeout Handling
-```bash
-# Configure plugin timeouts
-PLUGINS_TIMEOUT=30s
-PLUGINS_HEALTH_CHECK_INTERVAL=60s
-PLUGINS_MAX_FAILURES=3
-```
+The timeouts are fixed: 30 seconds for a call to a `pre_auth` or `post_auth` plugin and 5 seconds for an `auth` plugin.
 
 ## Plugin Development Best Practices
 
@@ -485,7 +479,6 @@ plugins:
 ### Debugging Tools
 ```bash
 # Enable plugin debugging
-PLUGINS_DEBUG=true
 LOG_LEVEL=debug
 
 # Monitor plugin execution

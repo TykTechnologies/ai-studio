@@ -240,8 +240,8 @@ Plugins can:
 
 ### Error Handling
 - Plugin failures don't crash the main service
-- Failed plugins are logged and disabled
-- Request processing continues if plugin fails (configurable)
+- Plugin failures are logged
+- If a call to a `pre_auth` or `post_auth` plugin fails, the request is refused. There is no setting to let it through
 - Plugin health monitoring with automatic restart
 
 ## Plugin Security

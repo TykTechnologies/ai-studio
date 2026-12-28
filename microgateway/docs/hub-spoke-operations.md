@@ -459,7 +459,8 @@ ps aux | grep microgateway
 docker stats microgateway-edge
 
 # Check for memory leaks
-pprof -http=:6060 http://edge:8080/debug/pprof/heap
+# On the edge, with ENABLE_PROFILING=true (served on PROFILING_ADDR)
+go tool pprof http://127.0.0.1:6060/debug/pprof/heap
 ```
 
 **Solutions:**
