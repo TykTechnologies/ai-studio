@@ -263,8 +263,8 @@ func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app 
 		ToolCalls:                tools,
 		AppID:                    app.ID,
 		UserID:                   app.UserID,
-		// An unset (zero) cache price bills those tokens at the input price
-		// (OpenAI, Google), an unset 1 hour price at the cache write price.
+		// An unset (zero) cache price bills those tokens at the input price,
+		// an unset 1 hour price at the cache write price.
 		Cost: models.ChatRecordCostTTL(string(llm.Vendor), cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT,
 			pt, rt, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens),
 		Currency:        currency, // Set the currency (defaults to USD if no price found)

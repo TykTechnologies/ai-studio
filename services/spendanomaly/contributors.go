@@ -592,10 +592,11 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 		case detect.MetricCost:
 			// Cost split by token type at the model's price (×10000).
 			if p, ok := rc.prices[priceKey{r.Name, r.Vendor}]; ok {
+				writePT, readPT := models.CachePricesFor(p.CPIT, p.CacheWritePT, p.CacheReadPT)
 				b.add(DimTokenType, "prompt", r.Bucket, r.Prompt*p.CPIT*detect.CostScale)
 				b.add(DimTokenType, "response", r.Bucket, r.Response*p.CPT*detect.CostScale)
-				b.add(DimTokenType, "cache_read", r.Bucket, r.CacheRead*p.CacheReadPT*detect.CostScale)
-				b.add(DimTokenType, "cache_write", r.Bucket, r.CacheWrite*p.CacheWritePT*detect.CostScale)
+				b.add(DimTokenType, "cache_read", r.Bucket, r.CacheRead*readPT*detect.CostScale)
+				b.add(DimTokenType, "cache_write", r.Bucket, r.CacheWrite*writePT*detect.CostScale)
 			}
 		case detect.MetricTokens:
 			b.add(DimTokenType, "prompt", r.Bucket, r.Prompt)

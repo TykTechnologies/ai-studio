@@ -137,14 +137,10 @@ DATABASE_DSN=postgres://mgw_user:secure_password@localhost:5432/microgateway?ssl
 
 ### 3. Security Keys
 ```bash
-# Generate JWT secret (32+ characters)
-JWT_SECRET=$(openssl rand -hex 32)
-
 # Generate encryption key (exactly 32 characters)
 ENCRYPTION_KEY=$(openssl rand -hex 16)
 
 # Add to .env file
-echo "JWT_SECRET=$JWT_SECRET" >> .env
 echo "ENCRYPTION_KEY=$ENCRYPTION_KEY" >> .env
 ```
 
@@ -212,7 +208,6 @@ docker-compose down
 environment:
   DATABASE_TYPE: postgres
   DATABASE_DSN: postgres://gateway:gateway123@postgres:5432/microgateway?sslmode=disable
-  JWT_SECRET: ${JWT_SECRET}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY}
   LOG_LEVEL: info
   DB_AUTO_MIGRATE: "true"
@@ -230,13 +225,11 @@ kubectl create namespace ai-gateway
 # Create ConfigMap
 kubectl create configmap microgateway-config \
   --from-literal=LOG_LEVEL=info \
-  --from-literal=CACHE_ENABLED=true \
   --from-literal=ANALYTICS_ENABLED=true \
   -n ai-gateway
 
 # Create Secrets
 kubectl create secret generic microgateway-secrets \
-  --from-literal=jwt-secret=$JWT_SECRET \
   --from-literal=encryption-key=$ENCRYPTION_KEY \
   --from-literal=database-dsn=$DATABASE_DSN \
   -n ai-gateway
@@ -303,8 +296,6 @@ TLS_CERT_PATH=/etc/ssl/certs/microgateway.crt
 TLS_KEY_PATH=/etc/ssl/private/microgateway.key
 
 # Security Settings
-ENABLE_IP_WHITELIST=true
-JWT_SECRET=<strong-random-secret-32chars+>
 ENCRYPTION_KEY=<strong-random-key-32chars>
 ```
 
@@ -314,10 +305,6 @@ ENCRYPTION_KEY=<strong-random-key-32chars>
 DB_MAX_OPEN_CONNS=50
 DB_MAX_IDLE_CONNS=25
 DB_CONN_MAX_LIFETIME=10m
-
-# Cache Settings
-CACHE_MAX_SIZE=10000
-CACHE_TTL=30m
 
 # Analytics
 ANALYTICS_BUFFER_SIZE=5000
@@ -427,9 +414,6 @@ psql $DATABASE_DSN
 
 #### Authentication Failures
 ```bash
-# Verify JWT secret is set
-echo $JWT_SECRET
-
 # Check token generation
 ./dist/mgw token create --app-id=1 --name="test"
 ```

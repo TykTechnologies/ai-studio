@@ -43,11 +43,11 @@ The microgateway supports multiple configuration methods in order of precedence:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CACHE_ENABLED` | true | Enable in-memory caching |
-| `CACHE_MAX_SIZE` | 1000 | Maximum cache entries |
-| `CACHE_TTL` | 1h | Cache time-to-live |
-| `CACHE_CLEANUP_INTERVAL` | 10m | Cache cleanup interval |
-| `CACHE_PERSIST_TO_DB` | false | Persist cache to database |
+| `CACHE_ENABLED` | true | Accepted, but has no effect |
+| `CACHE_MAX_SIZE` | 1000 | Accepted, but has no effect. A value of 0 or less stops the gateway from starting |
+| `CACHE_TTL` | 1h | Accepted, but has no effect |
+| `CACHE_CLEANUP_INTERVAL` | 10m | Accepted, but has no effect |
+| `CACHE_PERSIST_TO_DB` | false | Accepted, but has no effect |
 
 ### Gateway Configuration
 
@@ -66,8 +66,8 @@ The microgateway supports multiple configuration methods in order of precedence:
 | `GOMEMLIMIT` | 90% of the memory limit | Go soft memory limit. Unset and a memory limit known (`OVERLOAD_MEMORY_LIMIT` or the container's): the gateway sets 90% of it, so the larger heap never outgrows the container. Set it to override |
 | `GATEWAY_UNIFIED_ROUTER_PATH` | /v1 | Base path of the unified OpenAI-compatible endpoint (`{base}/chat/completions`, `{base}/completions`, `{base}/models`); move it when embedding in a host that owns `/v1` |
 | `GATEWAY_UNIFIED_ROUTER_DISABLED` | false | Remove the unified endpoint entirely; per-route endpoints (`/ai/`, `/llm/`, `/anthropic/`) are unaffected |
-| `GATEWAY_ENABLE_FILTERS` | true | Enable request/response filtering |
-| `GATEWAY_ENABLE_ANALYTICS` | true | Enable analytics collection |
+| `GATEWAY_ENABLE_FILTERS` | true | Accepted, but has no effect: filters always run |
+| `GATEWAY_ENABLE_ANALYTICS` | true | Accepted, but has no effect. Use `ANALYTICS_ENABLED` |
 | `GATEWAY_ON_BEHALF_OF_HINT` | ignore | What happens to an `X-Tyk-User-Id` header that names a user the caller may not name: `ignore` (served, the name recorded as declared) or `reject` (`403`, code `on_behalf_of_not_permitted`). Any other value stops the start. Set the same value on every Microgateway |
 
 ### Analytics Configuration
@@ -78,7 +78,7 @@ The microgateway supports multiple configuration methods in order of precedence:
 | `ANALYTICS_BUFFER_SIZE` | 1000 | Analytics buffer size before flush |
 | `ANALYTICS_FLUSH_INTERVAL` | 10s | Automatic buffer flush interval |
 | `ANALYTICS_RETENTION_DAYS` | 7 with the analytics pulse, else 90 | Days to retain analytics data on the gateway; expired rows are deleted in chunks every 10 minutes, and every 250 ms while a backlog remains |
-| `ANALYTICS_REALTIME` | false | Enable real-time analytics processing |
+| `ANALYTICS_REALTIME` | false | Accepted, but has no effect |
 | `ANALYTICS_WRITER_QUEUE_SIZE` | 50000 | Analytics rows waiting to be written; rows beyond it are dropped and counted |
 | `ANALYTICS_WRITER_BATCH_SIZE` | 500 | Rows written per transaction |
 | `ANALYTICS_WRITER_FLUSH_INTERVAL` | 100ms | Longest a row, or recorded budget usage, waits before it is written |
@@ -87,12 +87,12 @@ The microgateway supports multiple configuration methods in order of precedence:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `JWT_SECRET` | change-me-in-production | JWT token signing secret |
-| `ENCRYPTION_KEY` | change-me-in-production | AES encryption key (32 chars) |
-| `BCRYPT_COST` | 10 | bcrypt hashing cost |
-| `TOKEN_LENGTH` | 32 | Generated token length |
-| `SESSION_TIMEOUT` | 24h | Authentication session timeout |
-| `ENABLE_IP_WHITELIST` | false | Enable IP address whitelisting |
+| `JWT_SECRET` | change-me-in-production | No effect: tokens are random values, not JWTs. When it is not set, the gateway prints a warning at startup |
+| `ENCRYPTION_KEY` | change-me-in-production | AES encryption key, exactly 32 characters; must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. Generate with `openssl rand -base64 24` |
+| `BCRYPT_COST` | 10 | No effect on hashes. A value outside 4-31 stops the gateway from starting |
+| `TOKEN_LENGTH` | 32 | Accepted, but has no effect. Tokens are 32 random bytes |
+| `SESSION_TIMEOUT` | 24h | Accepted, but has no effect |
+| `ENABLE_IP_WHITELIST` | false | Accepted, but has no effect: no request is checked against the allowed IPs of an App |
 
 ### Edge Token Validation Cache (Hub-Spoke Mode)
 
@@ -140,8 +140,7 @@ DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://user:password@localhost:5432/microgateway?sslmode=disable
 
 # Security Configuration
-JWT_SECRET=your-production-jwt-secret-here
-ENCRYPTION_KEY=your-32-character-encryption-key!!
+ENCRYPTION_KEY=<exactly-32-characters>
 
 # Analytics Configuration
 ANALYTICS_ENABLED=true
@@ -152,7 +151,6 @@ ANALYTICS_FLUSH_INTERVAL=10s
 GATEWAY_TIMEOUT=5m
 GATEWAY_STREAM_IDLE_TIMEOUT=5m
 GATEWAY_STREAM_MAX_DURATION=30m
-GATEWAY_ENABLE_ANALYTICS=true
 ```
 
 ### Development vs Production
@@ -163,8 +161,6 @@ GATEWAY_ENABLE_ANALYTICS=true
 LOG_LEVEL=debug
 LOG_FORMAT=text
 DB_AUTO_MIGRATE=true
-CACHE_ENABLED=true
-ANALYTICS_REALTIME=true
 ENABLE_PROFILING=true
 ```
 
@@ -176,8 +172,7 @@ LOG_FORMAT=json
 TLS_ENABLED=true
 TLS_CERT_PATH=/etc/ssl/certs/microgateway.crt
 TLS_KEY_PATH=/etc/ssl/private/microgateway.key
-JWT_SECRET=production-secret-32-characters!
-ENCRYPTION_KEY=production-encryption-key-32chars!
+ENCRYPTION_KEY=<exactly-32-characters>
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://mgw_user:secure_password@postgres:5432/microgateway?sslmode=require
 ANALYTICS_RETENTION_DAYS=365
@@ -256,12 +251,6 @@ DB_CONN_MAX_LIFETIME=5m
 
 ## Security Configuration
 
-### JWT Secrets
-```bash
-# Generate secure JWT secret (32+ characters)
-JWT_SECRET=$(openssl rand -hex 32)
-```
-
 ### Encryption Keys
 ```bash
 # Generate AES encryption key (exactly 32 characters)
@@ -279,28 +268,6 @@ TLS_KEY_PATH=/path/to/private.key
 openssl req -x509 -newkey rsa:4096 -keyout private.key -out certificate.crt -days 365 -nodes
 ```
 
-## Cache Configuration
-
-### In-Memory Cache Settings
-```bash
-# Basic cache settings
-CACHE_ENABLED=true
-CACHE_MAX_SIZE=1000
-CACHE_TTL=1h
-CACHE_CLEANUP_INTERVAL=10m
-
-# High-performance settings
-CACHE_MAX_SIZE=10000
-CACHE_TTL=30m
-CACHE_CLEANUP_INTERVAL=5m
-```
-
-### Database Cache Persistence
-```bash
-# Enable database cache backing
-CACHE_PERSIST_TO_DB=true
-```
-
 ## Analytics Configuration
 
 ### Buffer Settings
@@ -308,12 +275,10 @@ CACHE_PERSIST_TO_DB=true
 # High-throughput settings
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
-ANALYTICS_REALTIME=true
 
 # Low-resource settings
 ANALYTICS_BUFFER_SIZE=500
 ANALYTICS_FLUSH_INTERVAL=30s
-ANALYTICS_REALTIME=false
 ```
 
 ### Data Retention
@@ -328,7 +293,6 @@ ANALYTICS_RETENTION_DAYS=30   # Short-term
 
 ### Memory Usage
 - **Base Memory**: ~50MB
-- **With Cache (1000 entries)**: ~75MB
 - **With Analytics Buffer (1000 events)**: ~100MB
 - **Production Recommendation**: 256MB minimum, 512MB recommended
 
@@ -396,10 +360,6 @@ DB_MAX_OPEN_CONNS=50
 DB_MAX_IDLE_CONNS=50
 DB_CONN_MAX_LIFETIME=10m
 
-# Cache
-CACHE_MAX_SIZE=10000
-CACHE_TTL=15m
-
 # Analytics  
 ANALYTICS_BUFFER_SIZE=5000
 ANALYTICS_FLUSH_INTERVAL=5s
@@ -416,10 +376,6 @@ IDLE_TIMEOUT=60s
 # Database
 DB_MAX_OPEN_CONNS=10
 DB_MAX_IDLE_CONNS=10
-
-# Cache
-CACHE_MAX_SIZE=500
-CACHE_TTL=2h
 
 # Analytics
 ANALYTICS_BUFFER_SIZE=100
@@ -439,7 +395,7 @@ Error: unsupported database type: mysql
 Error: TLS enabled but cert/key paths not provided
 
 # Weak security keys  
-Warning: Using default JWT secret. Change this in production!
+Warning: Using default encryption key. Change this in production!
 
 # Invalid timeout values
 Error: GATEWAY_TIMEOUT must be a valid duration (e.g., '30s', '1m')
@@ -467,12 +423,7 @@ DATABASE_DSN=postgres://mgw_user:${DB_PASSWORD}@postgres:5432/microgateway?sslmo
 DB_MAX_OPEN_CONNS=25
 DB_AUTO_MIGRATE=true
 
-JWT_SECRET=${JWT_SECRET}
 ENCRYPTION_KEY=${ENCRYPTION_KEY}
-
-CACHE_ENABLED=true
-CACHE_MAX_SIZE=5000
-CACHE_TTL=30m
 
 ANALYTICS_ENABLED=true
 ANALYTICS_BUFFER_SIZE=2000
@@ -490,12 +441,10 @@ PORT=8080
 DATABASE_TYPE=sqlite
 DATABASE_DSN=file:./data/microgateway.db
 
-JWT_SECRET=development-secret-key
-ENCRYPTION_KEY=development-key-32-characters!
+ENCRYPTION_KEY=<exactly-32-characters>
 
 LOG_LEVEL=debug
 LOG_FORMAT=text
-ANALYTICS_REALTIME=true
 ```
 
 ## Configuration Best Practices
@@ -504,15 +453,13 @@ ANALYTICS_REALTIME=true
 1. **Never use default secrets in production**
 2. **Use strong, randomly generated keys**
 3. **Enable TLS in production**
-4. **Restrict allowed IPs when possible**
-5. **Use environment variables for secrets**
+4. **Use environment variables for secrets**
 
 ### Performance
 1. **Use PostgreSQL for production**
-2. **Enable caching for better performance**
-3. **Tune database connection pools**
-4. **Adjust analytics buffer sizes based on load**
-5. **Monitor memory usage and adjust cache size**
+2. **Tune database connection pools**
+3. **Adjust analytics buffer sizes based on load**
+4. **Monitor memory usage**
 
 ### Monitoring
 1. **Enable Prometheus metrics**

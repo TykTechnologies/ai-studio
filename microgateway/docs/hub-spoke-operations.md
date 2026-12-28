@@ -459,21 +459,19 @@ ps aux | grep microgateway
 docker stats microgateway-edge
 
 # Check for memory leaks
-pprof -http=:6060 http://edge:8080/debug/pprof/heap
+# On the edge, with ENABLE_PROFILING=true (served on PROFILING_ADDR)
+go tool pprof http://127.0.0.1:6060/debug/pprof/heap
 ```
 
 **Solutions:**
 ```bash
-# 1. Limit configuration cache size
-export CONFIG_CACHE_MAX_SIZE=50MB
-
-# 2. Reduce sync frequency
+# 1. Reduce sync frequency
 export EDGE_HEARTBEAT_INTERVAL=60s
 
-# 3. Filter configurations by namespace
+# 2. Filter configurations by namespace
 export EDGE_NAMESPACE=production
 
-# 4. Increase memory limits (Kubernetes)
+# 3. Increase memory limits (Kubernetes)
 kubectl patch deployment microgateway-edge -p \
   '{"spec":{"template":{"spec":{"containers":[{"name":"microgateway","resources":{"limits":{"memory":"256Mi"}}}]}}}}'
 ```
@@ -586,22 +584,13 @@ ANALYZE llms, apps, api_tokens;
 
 **Memory Optimization (Edge):**
 ```bash
-# Configure cache limits
-export CONFIG_CACHE_MAX_SIZE=32MB
-export CONFIG_CACHE_TTL=1h
-
 # Optimize garbage collection
 export GOGC=100
-export GOMEMLIMIT=128MB
+export GOMEMLIMIT=128MiB
 ```
 
 **Network Optimization:**
 ```bash
-# Optimize gRPC keepalive settings
-export GRPC_KEEPALIVE_TIME=30s
-export GRPC_KEEPALIVE_TIMEOUT=5s
-export GRPC_KEEPALIVE_PERMIT_WITHOUT_CALLS=true
-
 # Reduce sync frequency for stable environments
 export EDGE_HEARTBEAT_INTERVAL=60s
 export EDGE_RECONNECT_INTERVAL=10s
@@ -930,21 +919,6 @@ echo "⚠ Some edges may temporarily lose connection until restarted"
 ```
 
 ### Security Auditing
-
-**Access Audit:**
-```bash
-# Review authentication logs
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/auth?hours=24" | jq .
-
-# Review configuration changes
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/config?hours=24" | jq .
-
-# Review edge connections
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/edges?hours=24" | jq .
-```
 
 **Security Baseline Check:**
 ```bash

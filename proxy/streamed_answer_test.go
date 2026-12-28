@@ -499,6 +499,7 @@ func TestStreamedAnswer_LargeBedrockEvents(t *testing.T) {
 // Bedrock reports cached tokens apart from the prompt's. Nova names them
 // differently on InvokeModelWithResponseStream (the counts are of a real
 // answer), and Claude reports them twice, at the start and in Bedrock's metrics.
+// OpenAI's formats count them in the prompt, where they are taken out.
 func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
 	t.Parallel()
 	c := streamedCall{vendor: models.BEDROCK, path: "/model/m/invoke-with-response-stream", body: `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`}
@@ -507,14 +508,26 @@ func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
 			string(invokeChunk(t, fmt.Sprintf(`{"metadata":{"usage":{"inputTokens":4,"outputTokens":3,"cacheReadInputTokenCount":%d,"cacheWriteInputTokenCount":%d}},`+
 				`"amazon-bedrock-invocationMetrics":{"inputTokenCount":0,"outputTokenCount":0}}`, read, write)))
 	}
-	claude := string(invokeChunk(t, `{"type":"message_start","message":{"usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":1871,"cache_creation_input_tokens":20}}}`)) +
+	claude := string(invokeChunk(t, `{"type":"message_start","message":{"usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":1871,"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":8,"ephemeral_1h_input_tokens":12}}}}`)) +
 		string(invokeChunk(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`)) +
 		string(invokeChunk(t, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`)) +
 		string(invokeChunk(t, `{"type":"message_stop","amazon-bedrock-invocationMetrics":{"inputTokenCount":4,"outputTokenCount":3,"cacheReadInputTokenCount":1871,"cacheWriteInputTokenCount":20}}`))
+	openAI := func(metrics string) string {
+		return string(invokeChunk(t, `{"choices":[{"index":0,"delta":{"content":"hello"}}]}`)) +
+			string(invokeChunk(t, `{"choices":[],"usage":{"prompt_tokens":1895,"completion_tokens":3,"total_tokens":1898,`+
+				`"prompt_tokens_details":{"cached_tokens":1871,"cache_write_tokens":20}}`+metrics+`}`))
+	}
 	for name, a := range map[string]struct {
 		body        string
 		read, write int
-	}{"nova writes": {nova(0, 1871), 0, 1871}, "nova reads": {nova(1871, 0), 1871, 0}, "claude": {claude, 1871, 20}} {
+	}{
+		"nova writes": {nova(0, 1871), 0, 1871}, "nova reads": {nova(1871, 0), 1871, 0}, "claude": {claude, 1871, 20},
+		"openai":                {openAI(""), 1871, 20},
+		"openai, metrics":       {openAI(`,"amazon-bedrock-invocationMetrics":{"inputTokenCount":1895,"outputTokenCount":3}`), 1871, 20},
+		"openai, metrics apart": {openAI(`,"amazon-bedrock-invocationMetrics":{"inputTokenCount":4,"outputTokenCount":3,"cacheReadInputTokenCount":1871,"cacheWriteInputTokenCount":20}`), 1871, 20},
+		"openai responses": {string(invokeChunk(t, `{"type":"response.output_text.delta","delta":"hello"}`)) +
+			string(invokeChunk(t, `{"type":"response.completed","response":{"usage":{"input_tokens":1895,"output_tokens":3,"input_tokens_details":{"cached_tokens":1871,"cache_write_tokens":20}}}}`)), 1871, 20},
+	} {
 		for _, prefix := range []string{"/llm/rest/primary", "/llm/stream/primary"} {
 			t.Run(name+prefix, func(t *testing.T) {
 				t.Parallel()
@@ -525,6 +538,11 @@ func TestStreamedAnswer_CachedTokensOnce(t *testing.T) {
 				recs, _ := h.usage()
 				assert.Equal(t, a.read, recs[0].CacheReadPromptTokens)
 				assert.Equal(t, a.write, recs[0].CacheWritePromptTokens)
+				hour := 0
+				if name == "claude" {
+					hour = 12
+				}
+				assert.Equal(t, hour, recs[0].CacheWrite1hPromptTokens)
 			})
 		}
 	}

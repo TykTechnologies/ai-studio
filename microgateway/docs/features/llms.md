@@ -10,7 +10,7 @@ LLM management features:
 - **Vendor Abstraction**: Unified interface across different providers
 - **Usage Tracking**: Per-LLM analytics and performance metrics
 - **Budget Controls**: Individual budget limits per LLM
-- **Rate Limiting**: Configurable request rate controls
+- **Rate Limiting**: Built-in rules per LLM, set on AI Studio (hub-managed gateways only)
 
 ## Supported Providers
 
@@ -22,8 +22,7 @@ mgw llm create \
   --vendor=openai \
   --model=gpt-4 \
   --api-key=$OPENAI_API_KEY \
-  --budget=1000.0 \
-  --rate-limit=100
+  --budget=1000.0
 
 # Supported models: gpt-3.5-turbo, gpt-4, gpt-4-turbo, etc.
 ```
@@ -94,7 +93,6 @@ mgw llm create \
 
 # All providers support optional parameters
 --budget=1000.0              # Monthly budget limit
---rate-limit=100             # Requests per minute
 --timeout=30                 # Request timeout in seconds
 --retry-count=3              # Number of retries on failure
 --max-tokens=4096            # Maximum tokens per request
@@ -109,7 +107,6 @@ mgw llm create \
   --model=gpt-4 \
   --api-key=$OPENAI_API_KEY \
   --budget=2000.0 \
-  --rate-limit=200 \
   --timeout=60 \
   --retry-count=5 \
   --max-tokens=8192 \
@@ -150,7 +147,6 @@ mgw llm update 1 --budget=1500.0
 # Update multiple settings
 mgw llm update 1 \
   --budget=2000.0 \
-  --rate-limit=150 \
   --active=true
 
 # Update API key
@@ -344,8 +340,7 @@ mgw llm create \
   --model=gpt-4 \
   --api-key=$OPENAI_API_KEY \
   --timeout=15 \
-  --retry-count=1 \
-  --rate-limit=500
+  --retry-count=1
 ```
 
 ### Cost-Optimized Setup

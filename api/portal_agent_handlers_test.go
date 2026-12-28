@@ -384,7 +384,7 @@ func TestMyAgents_Detail(t *testing.T) {
 	assert.Equal(t, 20.0, *got.Usage.MonthlyBudget, "the allocation")
 	require.NotNil(t, got.Usage.LastAccessAt, "its last LLM call")
 	require.NotNil(t, got.LastSeenAt)
-	assert.True(t, got.LastSeenAt.Equal(f.proxySeen), "last seen is its latest call of any kind: %v", got.LastSeenAt)
+	assert.True(t, got.LastSeenAt.Equal(f.proxySeen), "last seen is its latest LLM call: %v", got.LastSeenAt)
 	assert.Equal(t, int64(1), got.Usage.Requests30d)
 	if budget.IsEnterpriseAvailable() {
 		assert.True(t, body.SpendTracked)

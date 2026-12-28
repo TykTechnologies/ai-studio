@@ -15,7 +15,7 @@ Security configuration features:
 ### Data Encryption
 ```bash
 # AES encryption for sensitive data
-ENCRYPTION_KEY=your-32-character-encryption-key!!
+ENCRYPTION_KEY=<exactly-32-characters>
 
 # Key requirements:
 # - Exactly 32 characters (256-bit AES)
@@ -97,8 +97,9 @@ Set the scopes of a token with `mgw token create --scopes`. The management API n
 
 ### Rate Limiting
 
-The microgateway has no built-in rate limiter. Rate limiting is provided by
-plugins: `examples/plugins/studio/llm-rate-limiter-multiphase/` (requests,
+A microgateway managed by AI Studio enforces the rate-limit rules set there for
+each LLM. See [Rate Limiting](../../../docs/site/docs/rate-limiting.md). A
+standalone microgateway has no built-in rate limiter. Plugins can limit too: `examples/plugins/studio/llm-rate-limiter-multiphase/` (requests,
 tokens and concurrency per app, user and model, with a Studio dashboard) and
 `microgateway/plugins/examples/rate_limiter/` (minimal pre-auth RPM).
 
@@ -152,7 +153,7 @@ export ENCRYPTION_KEY=$(kubectl get secret microgateway-secrets \
 ```bash
 # Minimal security for development
 TLS_ENABLED=false
-ENCRYPTION_KEY=development-key-32-characters!
+ENCRYPTION_KEY=<exactly-32-characters>
 LOG_LEVEL=debug
 ```
 

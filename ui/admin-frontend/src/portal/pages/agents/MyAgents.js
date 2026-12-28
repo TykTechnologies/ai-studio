@@ -26,12 +26,15 @@ import {
   spendText,
 } from "../../services/myAgentsService";
 import { listMyProjects } from "../../services/projectsPortalService";
+import LastSeenHeading from "../../../admin/components/agent-identities/LastSeenHeading";
+import { useIsEnterprise } from "../../../admin/context/EditionContext";
 import RegisterAgentDialog from "./RegisterAgentDialog";
 
 // My agents (znqr.69, TAS-132): the agents the user owns and their projects'
 // agents, with last seen and, in the Enterprise Edition, spend against
-// allocation. Filters and paging
-// run on the server. Not the Managed Agents (agent plugin) pages.
+// allocation. The Community Edition has no projects, so it shows no filter or
+// text about them (znqr.666). Filters and paging run on the server. Not the
+// Managed Agents (agent plugin) pages.
 
 const PAGE_SIZE = 25;
 const STATUS_COLORS = { active: "success", suspended: "warning", revoked: "error" };
@@ -70,6 +73,7 @@ const Filter = ({ label, value, onChange, options }) => (
 
 const MyAgents = () => {
   const navigate = useNavigate();
+  const isEnterprise = useIsEnterprise();
   const [filters, setFilters] = useState({ scope: "", project_id: "", status: "", agent_type: "" });
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
@@ -82,8 +86,9 @@ const MyAgents = () => {
   // Bumped after a registration, to load the list again.
   const [reload, setReload] = useState(0);
 
-  // The user's projects (Enterprise; none otherwise), for the project filter.
+  // The user's projects (Enterprise), for the project filter.
   useEffect(() => {
+    if (!isEnterprise) return undefined;
     let live = true;
     listMyProjects()
       .then((mine) => {
@@ -100,7 +105,7 @@ const MyAgents = () => {
     return () => {
       live = false;
     };
-  }, []);
+  }, [isEnterprise]);
 
   useEffect(() => {
     let live = true;
@@ -152,8 +157,9 @@ const MyAgents = () => {
         </Button>
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        The agents you own and the agents of your projects. You manage your own agents and, as a Project Lead, your
-        project's agents; the others are shown read-only.
+        {isEnterprise
+          ? "The agents you own and the agents of your projects. You manage your own agents and, as a Project Lead, your project's agents; the others are shown read-only."
+          : "The agents you own."}
       </Typography>
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
@@ -161,16 +167,20 @@ const MyAgents = () => {
         </Alert>
       )}
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", mb: 2 }}>
-        <Filter
-          label="Owner"
-          value={filters.scope}
-          onChange={setFilter("scope")}
-          options={[
-            ["own", "Mine"],
-            ["project", "My projects'"],
-          ]}
-        />
-        <Filter label="Project" value={filters.project_id} onChange={setFilter("project_id")} options={projectOptions} />
+        {isEnterprise && (
+          <>
+            <Filter
+              label="Owner"
+              value={filters.scope}
+              onChange={setFilter("scope")}
+              options={[
+                ["own", "Mine"],
+                ["project", "My projects'"],
+              ]}
+            />
+            <Filter label="Project" value={filters.project_id} onChange={setFilter("project_id")} options={projectOptions} />
+          </>
+        )}
         <Filter label="Status" value={filters.status} onChange={setFilter("status")} options={STATUS_OPTIONS} />
         <TextField
           size="small"
@@ -190,7 +200,7 @@ const MyAgents = () => {
         <Typography variant="body2" color="text.secondary" data-testid="my-agents-empty">
           {filtered
             ? "No agent matches these filters."
-            : "You have no agents yet. Agents you own, and the agents of projects you are in, show here."}
+            : `You have no agents yet. Agents you own${isEnterprise ? ", and the agents of projects you are in," : ""} show here.`}
         </Typography>
       ) : (
         <>
@@ -202,7 +212,9 @@ const MyAgents = () => {
                 <TableCell>Agent type</TableCell>
                 <TableCell>Status</TableCell>
                 {result.spend_tracked && <TableCell>Spend this period</TableCell>}
-                <TableCell>Last seen</TableCell>
+                <TableCell>
+                  <LastSeenHeading />
+                </TableCell>
               </TableRow>
             </TableHead>
             <TableBody>

@@ -120,7 +120,6 @@ export MGW_TOKEN="your-admin-token"
 
 # Optional configuration
 export MGW_FORMAT="table"  # table, json, yaml
-export MGW_TIMEOUT="30s"
 ```
 
 ### Configuration File

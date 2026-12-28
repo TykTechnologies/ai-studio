@@ -12,10 +12,9 @@ This document provides a comprehensive overview of the microgateway's features a
 
 ### 🔐 **Authentication & Security**
 - **Token-Based Authentication**: Secure API token generation and validation
-- **Scope-Based Authorization**: Granular permission control (admin, read, api)
+- **Scope-Based Authorization**: The management API needs a token with the `admin` scope
 - **AES-256 Encryption**: Secure storage of API keys and sensitive data
 - **bcrypt Hashing**: Secure credential storage with salt
-- **IP Whitelisting**: Optional IP address restrictions per application
 - **TLS Support**: Full HTTPS encryption with certificate management
 
 ### 💰 **Budget Management**
@@ -69,12 +68,8 @@ This document provides a comprehensive overview of the microgateway's features a
 - **Usage Isolation**: Separate analytics and billing per application
 
 ### 🛡️ **Security Features**
-- **Token Scoping**: Granular permission control with scope validation
 - **Secret Encryption**: AES-256-GCM encryption for sensitive data
 - **Secure Generation**: Cryptographically secure token and key generation
-- **Session Management**: Configurable session timeouts and validation
-- **Audit Logging**: Comprehensive audit trail for all operations
-- **Input Sanitization**: Protection against injection attacks
 
 ### ⚡ **Performance Features**
 - **In-Memory Caching**: High-performance token and credential caching
@@ -187,7 +182,6 @@ This document provides a comprehensive overview of the microgateway's features a
 
 ### 🏢 **Multi-Tenancy**
 - **Application Isolation**: Complete separation between applications
-- **Resource Quotas**: Per-application resource limits and quotas
 - **Usage Attribution**: Accurate cost and usage tracking per tenant
 - **Security Boundaries**: Isolated credentials and permissions
 
@@ -198,9 +192,7 @@ This document provides a comprehensive overview of the microgateway's features a
 - **Cost Optimization**: Intelligent cost analysis and recommendations
 
 ### 🔒 **Compliance & Governance**
-- **Audit Trails**: Complete audit logging for compliance requirements
-- **Data Privacy**: Configurable data retention and anonymization
-- **Access Controls**: Role-based access control (RBAC) system
+- **Data Retention**: Configurable retention of analytics data
 - **Policy Enforcement**: Configurable governance policies
 
 ## Future Features (Roadmap)

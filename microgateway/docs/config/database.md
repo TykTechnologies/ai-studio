@@ -85,10 +85,6 @@ DATABASE_DSN=postgres://username:password@hostname:port/database?sslmode=require
 # Database connection
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://mgw_user:secure_password@postgres:5432/microgateway?sslmode=require
-
-# Connection validation
-DB_PING_TIMEOUT=10s
-DB_CONNECT_TIMEOUT=30s
 ```
 
 ### Connection Pool Settings
@@ -97,7 +93,6 @@ DB_CONNECT_TIMEOUT=30s
 DB_MAX_OPEN_CONNS=25        # Maximum open connections
 DB_MAX_IDLE_CONNS=25        # Maximum idle connections
 DB_CONN_MAX_LIFETIME=5m     # Maximum connection lifetime
-DB_CONN_MAX_IDLE_TIME=10m   # Maximum idle time before closure
 ```
 
 ### Advanced Connection Options
@@ -363,10 +358,8 @@ times the retention; see the Helm guide's "Sizing the edge's volume".
 
 ### Cleanup and Maintenance
 ```bash
-# Analytics data cleanup (if not automatic)
-DB_ANALYTICS_CLEANUP_ENABLED=true
-DB_ANALYTICS_CLEANUP_INTERVAL=24h
-DB_ANALYTICS_RETENTION_DAYS=90
+# Analytics rows older than this are deleted automatically
+ANALYTICS_RETENTION_DAYS=90
 
 # Manual cleanup
 DELETE FROM analytics_events WHERE created_at < NOW() - INTERVAL '90 days';
@@ -384,9 +377,6 @@ REINDEX INDEX idx_analytics_events_app_id_created_at;
 # Primary database
 DATABASE_DSN=postgres://user:pass@postgres-primary:5432/microgateway?sslmode=require
 
-# Read replica for analytics queries
-ANALYTICS_DB_DSN=postgres://user:pass@postgres-replica:5432/microgateway?sslmode=require
-
 # Failover configuration
 DATABASE_DSN=postgres://user:pass@postgres-primary:5432/microgateway?\
 sslmode=require&\
@@ -398,11 +388,6 @@ host=postgres-secondary
 ```bash
 # Multiple database hosts
 DATABASE_DSN=postgres://user:pass@postgres-1:5432,postgres-2:5432/microgateway?sslmode=require
-
-# Failover behavior
-DB_FAILOVER_ENABLED=true
-DB_FAILOVER_TIMEOUT=30s
-DB_MAX_RETRIES=3
 ```
 
 ## Migration Management
@@ -414,10 +399,6 @@ DB_MAX_RETRIES=3
 
 # Check migration status
 mgw system health | grep migration
-
-# Migration configuration
-DB_MIGRATION_TIMEOUT=300s
-DB_MIGRATION_LOCK_TIMEOUT=60s
 ```
 
 ### Migration Files

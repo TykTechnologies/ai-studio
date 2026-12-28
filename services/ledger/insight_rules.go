@@ -255,7 +255,7 @@ func missCost(c *call, r *models.LLMChatRecord, price models.ModelPrice, missed 
 		return float64(c.UncachedTokens)*p.input + float64(c.CacheReadTokens)*p.read + float64(c.CacheWriteTokens)*p.write + float64(c.OutputTokens)*p.output,
 			float64(write)*(p.write-p.read) + float64(missed-write)*(p.input-p.read)
 	}
-	all, extra := weigh(ratesOf(r.Vendor, price, c.LedgerCall))
+	all, extra := weigh(ratesOf(price, c.LedgerCall))
 	if all <= 0 {
 		all, extra = weigh(usualRates)
 	}

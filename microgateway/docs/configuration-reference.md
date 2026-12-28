@@ -70,8 +70,8 @@ TLS_KEY_PATH=/etc/certs/server.key
 | `MAX_INFLIGHT_REQUESTS` | int | `0` | Optional cap on concurrent proxy requests (0 = none). Size it for long streaming calls, which each hold a slot for their whole duration |
 | `GOGC` | int | adaptive, 100–400 (gateway default) | Go garbage-collector target. Unset, the gateway adapts it every second so the heap goal is about the live heap plus 256 MB: 400 for a small live heap (REST traffic), tapering towards 100 as it grows (thousands of streams in flight). At Go's default of 100 the small heap made the collector run ~20 times a second under load, costing ~1,000 req/s of capacity on 4 vCPU and causing p99 spikes; a fixed 400 doubled memory under heavy streaming. Set it to override (a fixed value is not adapted) |
 | `GOMEMLIMIT` | size | 90% of the memory limit | Go soft memory limit. Unset and a memory limit known (`OVERLOAD_MEMORY_LIMIT` or the container's): the gateway sets 90% of it, so the larger heap never outgrows the container. Set it to override |
-| `GATEWAY_ENABLE_FILTERS` | bool | `true` | Enable filter processing |
-| `GATEWAY_ENABLE_ANALYTICS` | bool | `true` | Enable analytics collection |
+| `GATEWAY_ENABLE_FILTERS` | bool | `true` | Accepted, but has no effect: filters always run |
+| `GATEWAY_ENABLE_ANALYTICS` | bool | `true` | Accepted, but has no effect. Use `ANALYTICS_ENABLED` |
 | `GATEWAY_UNIFIED_ROUTER_PATH` | string | `/v1` | Base path of the unified OpenAI-compatible endpoint (`{base}/chat/completions`, `{base}/completions`, `{base}/models`) |
 | `GATEWAY_UNIFIED_ROUTER_DISABLED` | bool | `false` | Remove the unified endpoint entirely (per-route endpoints unaffected) |
 | `GATEWAY_ON_BEHALF_OF_HINT` | string | `ignore` | What happens to an `X-Tyk-User-Id` header that names a user the caller may not name: `ignore` (served, the name recorded as declared) or `reject` (`403`, code `on_behalf_of_not_permitted`). Any other value stops the start. Set the same value on every Microgateway |
@@ -161,7 +161,7 @@ DATABASE_DSN="postgres://username:password@localhost:5432/microgateway?sslmode=r
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `EDGE_AUTH_TOKEN` | string | - | Authentication token |
-| `EDGE_TLS_ENABLED` | bool | `false` | Enable TLS for edge connection |
+| `EDGE_TLS_ENABLED` | bool | `true` | Enable TLS for edge connection |
 | `EDGE_TLS_CERT_PATH` | string | - | Client certificate path |
 | `EDGE_TLS_KEY_PATH` | string | - | Client private key path |
 | `EDGE_TLS_CA_PATH` | string | - | CA certificate path (PEM) the control plane's certificate is checked against; unset uses the system roots |
@@ -217,20 +217,16 @@ GRPC_AUTH_TOKEN="new-secure-token"
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `JWT_SECRET` | string | `change-me-in-production` | JWT signing secret |
+| `JWT_SECRET` | string | `change-me-in-production` | No effect: tokens are random values, not JWTs. When it is not set, the gateway prints a warning at startup |
 | `ENCRYPTION_KEY` | string | `change-me-in-production` | Encryption key, exactly 32 characters; must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. Generate with `openssl rand -base64 24` |
-| `BCRYPT_COST` | int | `12` | BCrypt hashing cost (4-31) |
-| `SESSION_TIMEOUT` | duration | `24h` | Session timeout duration |
-| `TOKEN_EXPIRY` | duration | `720h` | API token default expiry |
+| `BCRYPT_COST` | int | `10` | No effect on hashes. A value outside 4-31 stops the gateway from starting |
+| `SESSION_TIMEOUT` | duration | `24h` | Accepted, but has no effect |
 
-### Security Headers
+### CORS
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `SECURITY_ENABLE_HSTS` | bool | `true` | Enable HTTP Strict Transport Security |
-| `SECURITY_ENABLE_CSP` | bool | `true` | Enable Content Security Policy |
-| `SECURITY_ENABLE_CSRF` | bool | `true` | Enable CSRF protection |
-| `SECURITY_CORS_ORIGINS` | string | `*` | Allowed CORS origins |
+| `CORS_ALLOWED_ORIGINS` | list | - | Comma-separated origins a browser may call the tool and MCP endpoints (`/tools/`) and the OAuth protected resource metadata from. Not set: any origin |
 
 ## Observability Configuration
 
@@ -240,29 +236,24 @@ GRPC_AUTH_TOKEN="new-secure-token"
 |----------|------|---------|-------------|
 | `LOG_LEVEL` | string | `info` | Logging level (`trace`, `debug`, `info`, `warn`, `error`) |
 | `LOG_FORMAT` | string | `text` | Log format: `json` (one JSON object per line) or `text` (console). The Docker image and the Compose files set `json` |
-| `LOG_OUTPUT` | string | `stdout` | Log output destination |
-| `LOG_FILE_PATH` | string | - | Path to log file (if `LOG_OUTPUT=file`) |
-| `LOG_MAX_SIZE` | int | `100` | Maximum log file size in MB |
-| `LOG_MAX_BACKUPS` | int | `3` | Maximum number of log file backups |
-| `LOG_MAX_AGE` | int | `28` | Maximum age of log files in days |
+
+The gateway writes its log to stdout only.
 
 ### Metrics
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `METRICS_ENABLED` | bool | `true` | Enable Prometheus metrics |
+| `ENABLE_METRICS` | bool | `true` | Enable Prometheus metrics |
 | `METRICS_PATH` | string | `/metrics` | Metrics endpoint path |
-| `METRICS_PORT` | int | `8080` | Metrics server port (0 = same as main) |
-| `METRICS_NAMESPACE` | string | `microgateway` | Metrics namespace |
+| `METRICS_AUTH_TOKEN` | string | - | Bearer token required to access `/metrics`. If unset (and unauthenticated access is not explicitly allowed), the endpoint is not served |
+| `METRICS_ALLOW_UNAUTHENTICATED` | bool | `false` | Explicitly serve `/metrics` without authentication (only for trusted networks) |
 
 ### Tracing
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `TRACING_ENABLED` | bool | `false` | Enable distributed tracing |
+| `ENABLE_TRACING` | bool | `false` | Enable distributed tracing |
 | `TRACING_ENDPOINT` | string | - | Jaeger/OTLP endpoint |
-| `TRACING_SERVICE_NAME` | string | `microgateway` | Service name for tracing |
-| `TRACING_SAMPLE_RATE` | float | `0.1` | Trace sampling rate (0.0-1.0) |
 
 ## Performance Configuration
 
@@ -270,11 +261,11 @@ GRPC_AUTH_TOKEN="new-secure-token"
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `CACHE_ENABLED` | bool | `true` | Enable response caching |
-| `CACHE_MAX_SIZE` | int | `1000` | Maximum cache entries |
-| `CACHE_TTL` | duration | `1h` | Cache time-to-live |
-| `CACHE_CLEANUP_INTERVAL` | duration | `10m` | Cache cleanup interval |
-| `CACHE_PERSIST_TO_DB` | bool | `false` | Persist cache to database |
+| `CACHE_ENABLED` | bool | `true` | Accepted, but has no effect |
+| `CACHE_MAX_SIZE` | int | `1000` | Accepted, but has no effect. A value of 0 or less stops the gateway from starting |
+| `CACHE_TTL` | duration | `1h` | Accepted, but has no effect |
+| `CACHE_CLEANUP_INTERVAL` | duration | `10m` | Accepted, but has no effect |
+| `CACHE_PERSIST_TO_DB` | bool | `false` | Accepted, but has no effect |
 
 ### Analytics
 
@@ -284,22 +275,13 @@ GRPC_AUTH_TOKEN="new-secure-token"
 | `ANALYTICS_BUFFER_SIZE` | int | `1000` | Analytics buffer size |
 | `ANALYTICS_FLUSH_INTERVAL` | duration | `10s` | Analytics flush interval |
 | `ANALYTICS_RETENTION_DAYS` | int | `7` with the analytics pulse, else `90` | Days of analytics rows kept on the gateway. Expired rows are deleted in chunks of 5,000: every 10 minutes, and every 250 ms while a backlog remains. An edge whose analytics pulse sends every row to the control plane keeps 7 days by default |
-| `ANALYTICS_REALTIME` | bool | `false` | Enable real-time analytics |
+| `ANALYTICS_REALTIME` | bool | `false` | Accepted, but has no effect |
 | `ANALYTICS_STORE_REQUESTS` | bool | `false` | Store request bodies on analytics events. The pulse can only forward bodies stored here, so this also gates `include_request_response_data` |
 | `ANALYTICS_STORE_RESPONSES` | bool | `false` | Store response bodies on analytics events (same pulse rule as requests) |
 | `ANALYTICS_MAX_BODY_SIZE` | int | `4096` | Maximum stored body size in bytes; `0` stores none |
 | `ANALYTICS_WRITER_QUEUE_SIZE` | int | `50000` | Analytics rows waiting to be written. When the queue is full, rows are dropped and counted in `microgateway_analytics_writer_events_dropped_total`. The analytics pulse and budget accounting are unaffected |
 | `ANALYTICS_WRITER_BATCH_SIZE` | int | `500` | Rows written per transaction |
 | `ANALYTICS_WRITER_FLUSH_INTERVAL` | duration | `100ms` | Longest a row, or recorded budget usage, waits before it is written |
-
-### Connection Management
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `HTTP_MAX_IDLE_CONNS` | int | `100` | Maximum idle HTTP connections |
-| `HTTP_MAX_IDLE_CONNS_PER_HOST` | int | `10` | Maximum idle connections per host |
-| `HTTP_IDLE_CONN_TIMEOUT` | duration | `90s` | Idle connection timeout |
-| `HTTP_KEEPALIVE_TIMEOUT` | duration | `30s` | Keep-alive timeout |
 
 ## Advanced Configuration
 
@@ -310,25 +292,14 @@ GRPC_AUTH_TOKEN="new-secure-token"
 | `PLUGINS_CONFIG_PATH` | string | - | Path to plugin configuration file |
 | `PLUGINS_CONFIG_SERVICE_URL` | string | - | Plugin config service URL |
 | `PLUGINS_CONFIG_SERVICE_TOKEN` | string | - | Plugin config service token |
-| `PLUGINS_CONFIG_POLL_INTERVAL` | duration | `30s` | Plugin config poll interval |
+| `PLUGINS_CONFIG_POLL_INTERVAL` | duration | `30s` | Accepted, but has no effect: the configuration is read once, at startup |
 
-### Feature Flags
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `FEATURE_ASYNC_PROCESSING` | bool | `true` | Enable async request processing |
-| `FEATURE_RESPONSE_STREAMING` | bool | `true` | Enable response streaming |
-| `FEATURE_REQUEST_VALIDATION` | bool | `true` | Enable request validation |
-| `FEATURE_CIRCUIT_BREAKER` | bool | `false` | Enable circuit breaker |
-
-### Development Configuration
+### Profiling
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `DEV_MODE` | bool | `false` | Enable development mode |
-| `DEBUG_ENDPOINTS` | bool | `false` | Enable debug endpoints |
-| `PROFILE_ENABLED` | bool | `false` | Enable profiling endpoints |
-| `RELOAD_CONFIG` | bool | `false` | Enable config hot reload |
+| `ENABLE_PROFILING` | bool | `false` | Serve Go pprof endpoints (`/debug/pprof/`) on `PROFILING_ADDR` |
+| `PROFILING_ADDR` | string | `127.0.0.1:6060` | Listener for the pprof endpoints; bind wider only on a trusted network |
 
 ## Configuration Files
 
@@ -409,7 +380,6 @@ GATEWAY_MODE=standalone
 DATABASE_TYPE=sqlite
 DATABASE_DSN="file:./dev.db"
 LOG_LEVEL=debug
-DEV_MODE=true
 ```
 
 **Production Control Instance:**
@@ -423,7 +393,6 @@ GRPC_TLS_KEY_PATH=/etc/certs/server.key
 GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN}
 LOG_LEVEL=info
 LOG_FORMAT=json
-METRICS_ENABLED=true
 ```
 
 **Production Edge Instance:**
@@ -435,7 +404,6 @@ EDGE_TLS_ENABLED=true
 EDGE_AUTH_TOKEN=${EDGE_AUTH_TOKEN}
 LOG_LEVEL=info
 LOG_FORMAT=json
-CACHE_ENABLED=true
 ```
 
 ## Configuration Security
@@ -447,7 +415,6 @@ These variables should be stored securely and not committed to version control:
 - `DATABASE_DSN` (contains password)
 - `GRPC_AUTH_TOKEN`
 - `EDGE_AUTH_TOKEN`
-- `JWT_SECRET`
 - `ENCRYPTION_KEY`
 - API keys in LLM configurations
 
@@ -467,7 +434,7 @@ These variables should be stored securely and not committed to version control:
 kubectl create secret generic microgateway-secrets \
   --from-literal=database-dsn="postgres://..." \
   --from-literal=grpc-auth-token="secure-token" \
-  --from-literal=jwt-secret="jwt-secret"
+  --from-literal=encryption-key="$ENCRYPTION_KEY"
 
 # Docker Secrets
 echo "secure-token" | docker secret create grpc_auth_token -

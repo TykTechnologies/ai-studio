@@ -114,23 +114,19 @@ func TestCachePricesFor(t *testing.T) {
 	const cpit = 0.000002
 
 	tests := []struct {
-		name                string
-		vendor              Vendor
-		write, read         float64
-		wantWrite, wantRead float64
+		name                             string
+		cpit                             float64
+		write, read, wantWrite, wantRead float64
 	}{
-		{"openai unset falls back to input price", OPENAI, 0, 0, cpit, cpit},
-		{"openai set prices are kept", OPENAI, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
-		{"openai only read set", OPENAI, 0, 0.0000002, cpit, 0.0000002},
-		{"google unset falls back to input price", GOOGLEAI, 0, 0, cpit, cpit},
-		{"vertex unset falls back to input price", VERTEX, 0, 0, cpit, cpit},
-		{"vertex set prices are kept", VERTEX, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
-		{"anthropic unset stays zero", ANTHROPIC, 0, 0, 0, 0},
-		{"anthropic set prices are kept", ANTHROPIC, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
+		{"unset falls back to the input price", cpit, 0, 0, cpit, cpit},
+		{"set prices are kept", cpit, 0.0000025, 0.0000002, 0.0000025, 0.0000002},
+		{"only read set", cpit, 0, 0.0000002, cpit, 0.0000002},
+		{"only write set", cpit, 0.0000025, 0, 0.0000025, cpit},
+		{"no input price", 0, 0, 0, 0, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			write, read := CachePricesFor(string(tt.vendor), cpit, tt.write, tt.read)
+			write, read := CachePricesFor(tt.cpit, tt.write, tt.read)
 			assert.Equal(t, tt.wantWrite, write)
 			assert.Equal(t, tt.wantRead, read)
 		})
@@ -159,10 +155,17 @@ func TestChatRecordCostTTL(t *testing.T) {
 			"%s: no 1 hour writes, no change", vendor)
 	}
 
-	// OpenAI and Google bill an unset cache write price at the input price;
-	// an unset 1 hour price follows it.
-	assert.InDelta(t, writes*cpit*10000,
-		ChatRecordCostTTL(string(OPENAI), 0, cpit, 0, 0, 0, 0, 0, writes, writes1h, 0), 1e-9)
+	// Every vendor bills an unset cache price at the input price; an unset
+	// 1 hour price follows the cache write price. Without any price all is free.
+	for _, vendor := range []Vendor{OPENAI, GOOGLEAI, VERTEX, ANTHROPIC, BEDROCK} {
+		cost := func(cpt, cpit, write, write1h float64) float64 {
+			return ChatRecordCostTTL(string(vendor), cpt, cpit, write, write1h, 0, pt, rt, writes, writes1h, reads)
+		}
+		assert.InDelta(t, (rt*cpt+(pt+writes+reads)*cpit)*10000, cost(cpt, cpit, 0, 0), 1e-9, vendor)
+		assert.InDelta(t, (rt*cpt+(pt+reads)*cpit+writes*write)*10000, cost(cpt, cpit, write, 0), 1e-9, vendor)
+		assert.InDelta(t, (rt*cpt+(pt+writes-writes1h+reads)*cpit+writes1h*write1h)*10000, cost(cpt, cpit, 0, write1h), 1e-9, vendor)
+		assert.Zero(t, cost(0, 0, 0, 0), vendor)
+	}
 }
 
 func TestCacheWrite1hPriceFor(t *testing.T) {
@@ -173,6 +176,7 @@ func TestCacheWrite1hPriceFor(t *testing.T) {
 
 func TestPromptTokensExcludingCache(t *testing.T) {
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OPENAI), 1600, 200, 400))
+	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OLLAMA), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(GOOGLEAI), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(VERTEX), 1600, 200, 400))
 	assert.Equal(t, 1600, PromptTokensExcludingCache(string(ANTHROPIC), 1600, 200, 400))

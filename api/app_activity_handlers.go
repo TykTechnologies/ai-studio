@@ -39,8 +39,10 @@ type AppActivityRow struct {
 	StartDate          time.Time          `json:"start_date"`
 	Currency           string             `json:"currency,omitempty"`
 	MixedCurrencySpend map[string]float64 `json:"mixed_currency_spend,omitempty"`
-	// LastSeen is the App's newest proxy log in the last 90 days; null when
-	// there is none or the caller may not read proxy logs.
+	// LastSeen is the time of the App's newest proxy log (LLM calls) or MCP
+	// call through a Tyk Gateway in the last 90 days; null when there is
+	// none or the caller may not read proxy logs. Calls to AI Studio's
+	// tools and data sources do not count.
 	LastSeen *time.Time `json:"last_seen"`
 }
 
@@ -78,7 +80,7 @@ func parseAppIDs(raw string) ([]uint, bool) {
 }
 
 // @Summary Spend, allocation and last seen of a page of Apps
-// @Description The Agents list's per-row figures (TAS-118) in one call: each App's spend this budget period (as /analytics/budget-usage-for-app reports it), its allocation, and its newest proxy log in the last 90 days. Apps the caller may not see are left out; last_seen needs proxy-logs read.
+// @Description The Agents list's per-row figures (TAS-118) in one call: each App's spend this budget period (as /analytics/budget-usage-for-app reports it), its allocation, and last_seen, the time of its newest proxy log (LLM calls, through AI Studio's own gateway or a Microgateway) or MCP call through a Tyk Gateway in the last 90 days; calls to AI Studio's tools and data sources do not count. Apps the caller may not see are left out; last_seen needs proxy-logs read.
 // @Tags analytics
 // @Produce json
 // @Param app_ids query string true "Comma-separated App ids, at most 500"

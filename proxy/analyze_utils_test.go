@@ -405,10 +405,9 @@ func TestBuildChatRecord_OpenAICacheTokens(t *testing.T) {
 
 // TestBuildChatRecord_UnsetCachePriceBillsAtInputPrice pins that a price row
 // without cache prices, which is most of them, never makes cached tokens free.
-// OpenAI and Google count cache tokens inside the prompt, so with no cache
-// price they are billed at the input price, the same total 2.2.0 billed for
-// OpenAI. Anthropic reports cache tokens apart from the prompt and keeps its
-// cache prices as set.
+// They are billed at the input price, whether the vendor counts them inside the
+// prompt (OpenAI, Google) or apart (Anthropic, Bedrock). For OpenAI that is the
+// same total 2.2.0 billed.
 func TestBuildChatRecord_UnsetCachePriceBillsAtInputPrice(t *testing.T) {
 	t.Run("openai", func(t *testing.T) {
 		const model = "openai.gpt-5.6-luna"
@@ -454,21 +453,23 @@ func TestBuildChatRecord_UnsetCachePriceBillsAtInputPrice(t *testing.T) {
 		assert.InDelta(t, 10.2, rec.Cost, 1e-9)
 	})
 
-	t.Run("anthropic keeps its cache prices", func(t *testing.T) {
-		const model = "claude-luna"
-		mockService := new(MockService)
-		mockService.On("GetModelPriceByModelNameAndVendor", model, string(models.ANTHROPIC)).
-			Return(&models.ModelPrice{ModelName: model, Vendor: string(models.ANTHROPIC), CPT: 0.000015, CPIT: 0.000003, Currency: "USD"}, nil)
-		resp := &MockTokenResponse{model: model, promptTokens: 10, responseTokens: 5, cacheReadTokens: 1000}
-		req, err := http.NewRequest(http.MethodPost, "/", nil)
-		require.NoError(t, err)
+	for _, vendor := range []models.Vendor{models.ANTHROPIC, models.BEDROCK} {
+		t.Run(string(vendor), func(t *testing.T) {
+			const model = "claude-luna"
+			mockService := new(MockService)
+			mockService.On("GetModelPriceByModelNameAndVendor", model, string(vendor)).
+				Return(&models.ModelPrice{ModelName: model, Vendor: string(vendor), CPT: 0.000015, CPIT: 0.000003, Currency: "USD"}, nil)
+			resp := &MockTokenResponse{model: model, promptTokens: 10, responseTokens: 5, cacheReadTokens: 1000}
+			req, err := http.NewRequest(http.MethodPost, "/", nil)
+			require.NoError(t, err)
 
-		rec := buildChatRecord(mockService, &models.LLM{Vendor: models.ANTHROPIC}, &models.App{}, resp, req, time.Now())
+			rec := buildChatRecord(mockService, &models.LLM{Vendor: vendor}, &models.App{}, resp, req, time.Now())
 
-		assert.Equal(t, 10, rec.PromptTokens)
-		// completion 5×0.000015 + prompt 10×0.000003 = 0.000105, ×10000; cache reads at the unset price, as in 2.2.0.
-		assert.InDelta(t, 1.05, rec.Cost, 1e-9)
-	})
+			assert.Equal(t, 10, rec.PromptTokens)
+			// completion 5×0.000015 + prompt and cache reads 1010×0.000003 = 0.003105, ×10000.
+			assert.InDelta(t, 31.05, rec.Cost, 1e-9)
+		})
+	}
 }
 
 // priceAdjustedTokenResponse is a token response billed at a multiple of the
