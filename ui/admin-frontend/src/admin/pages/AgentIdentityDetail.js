@@ -75,7 +75,8 @@ const ACTION_TEXT = {
   reject: {
     label: "Reject",
     title: "Reject this agent?",
-    message: "Rejecting revokes the agent for good. Its key stays refused.",
+    message:
+      "Rejecting revokes the agent permanently: it can never be approved or reactivated. If it was in use and only its key was switched off, cancel and choose Approve, which switches the key on again.",
   },
 };
 
@@ -254,7 +255,7 @@ const AgentIdentityDetail = () => {
             onRejectKey={() => setPending("reject")}
             onRejected={() => {
               if (!isMemberApp(at)) {
-                navigate("/admin/agent-identities");
+                navigate("/admin/agent-identities", { state: { snackbar: { message: "Agent rejected and deleted", severity: "success" } } });
                 return;
               }
               notify(DONE_TEXT.reject);

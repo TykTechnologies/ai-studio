@@ -222,10 +222,10 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 }
 
 // clearAwaitingApproval clears the awaiting-approval flag of an agent that is
-// activated with no identity left to approve: its pending client or SPIFFE ID
-// was removed. From then on only its key awaits approval, as that of an agent
-// with a generated key does, so rejecting it revokes it and never deletes it.
-// app is as lockApp reads it in tx.
+// activated, in the transaction that does so: the activation approved its
+// pending identities, or none was left to approve. From then on only its key
+// awaits approval, as that of an agent with a generated key does, so rejecting
+// it revokes it and never deletes it. app is as lockApp reads it in tx.
 func clearAwaitingApproval(tx *gorm.DB, app *models.App) error {
 	if !app.IsAgent() || !tokenClientFlagged(app) {
 		return nil
@@ -242,7 +242,7 @@ func clearAwaitingApproval(tx *gorm.DB, app *models.App) error {
 func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.App, approved []uint, userID uint) {
 	appID := app.ID
 	if len(approved) == 0 {
-		return // clearAwaitingApproval cleared its flag, if it had one
+		return
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
 	if _, err := s.activateApprovedTokenClient(ctx, appID, false); err != nil {

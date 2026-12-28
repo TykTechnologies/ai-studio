@@ -24,8 +24,8 @@ const KeyApproval = ({ appId, canApprove, canReject, onApproved, onReject }) => 
   return (
     <Alert severity="warning" data-testid="agent-key-pending" sx={{ mb: 2 }}>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        This agent awaits approval: its key is off, so its calls are refused. Review its identity and what it was granted
-        before approving.
+        This agent awaits approval: its key is off, so its calls are refused. That is so for a new agent, and for one whose
+        key was switched off by hand. Approving switches the key on. Review its identity and what it was granted first.
       </Typography>
       {error && (
         <Typography color="error" variant="body2">

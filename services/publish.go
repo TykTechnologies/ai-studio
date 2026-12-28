@@ -143,7 +143,7 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 				return err
 			}
 		}
-		if active && len(approved) == 0 {
+		if active {
 			if err := clearAwaitingApproval(tx, stored); err != nil {
 				return err
 			}

@@ -48,7 +48,7 @@ export const MyAgentStatusChip = ({ agent }) =>
 // agent: its calls are refused until then (znqr.70).
 export const AwaitingApprovalChip = ({ agent }) =>
   agent?.awaiting_approval ? (
-    <Chip size="small" color="info" label="Awaiting admin approval" data-testid={`my-agent-awaiting-${agent.id}`} />
+    <Chip size="small" color="info" label="Awaiting approval" data-testid={`my-agent-awaiting-${agent.id}`} />
   ) : null;
 
 // An administrator suspended the agent: its owner cannot resume it.

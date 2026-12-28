@@ -62,7 +62,7 @@ export const STATUS_OPTIONS = [
   ["active", "Active"],
   ["suspended", "Suspended"],
   ["revoked", "Revoked"],
-  ["awaiting_approval", "Awaiting admin approval"],
+  ["awaiting_approval", "Awaiting approval"],
 ];
 
 // Registering, suspending and resuming (znqr.70,
