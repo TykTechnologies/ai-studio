@@ -242,6 +242,7 @@ Plugins can:
 - Plugin failures don't crash the main service
 - Plugin failures are logged
 - If a call to a `pre_auth` or `post_auth` plugin fails, the request is refused. There is no setting to let it through
+- If a `pre_auth` or `post_auth` plugin fails its health check, the gateway restarts it. Requests to its LLMs wait for it to load or are refused with status 503 until it does
 - Plugin health monitoring with automatic restart
 
 ## Plugin Security
