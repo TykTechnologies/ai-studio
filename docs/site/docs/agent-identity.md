@@ -190,7 +190,7 @@ In the API, `awaiting_approval` is a value of the `agent_status` filter of `GET 
 | Action | Effect |
 |---|---|
 | **Suspend** | Microgateways refuse calls made as the agent with 403 `agent_suspended`. Its key is switched off and its tokens stop working. AI Studio's embedded gateway answers 401 for the switched-off key. |
-| **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
+| **Reactivate** | Calls are accepted again, unless the agent still [awaits approval](#approve-and-reject). A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
 Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.

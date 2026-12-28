@@ -868,13 +868,14 @@ if the proxy:
 - has another sign-in method in use, such as access keys;
 - has the same field in two spellings. Remove one at Tyk.
 
-Check what the upstream of these servers gets. The notification comes once for
-each list of servers, not at every sync. If a sync finds the list empty or
-changed and the same list comes back later, the notification comes again. The
-other notifications about lists of MCP servers to check work the same way. A
-proxy that exchanges the token on
-every call does not need the header. It is on the list only if something is wrong
-with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
+Check what the upstream of these servers gets. A proxy that exchanges the token
+on every call does not need the header. It is on the list only if something is
+wrong with the [audiences it accepts](#accept-tokens-for-the-upstream-s-audience).
+
+The notification comes once for each list of servers, not at every sync. If a
+sync finds the list empty or changed and the same list comes back later, the
+notification comes again. The other notifications about lists of MCP servers to
+check work the same way.
 
 To send the upstream the client's token as well, replace the header on the Tyk
 Dashboard with another `Connection` header, such as `Connection: keep-alive`.
