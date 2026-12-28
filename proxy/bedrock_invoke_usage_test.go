@@ -103,6 +103,7 @@ func TestBedrockInvoke_BudgetAndRateLimit(t *testing.T) {
 			h.proxy.SetRateLimiter(rl)
 			resp, _ := a.call().send(t, h, "/llm/rest/primary", "")
 			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, fmt.Sprint(a.prompt+a.response), resp.Header.Get("X-RateLimit-Tokens-Used"))
 			a.assertCharged(t, h, http.StatusOK)
 			h.proxy.waitForAnalyzers()
 			require.Len(t, budget.spent, 1)

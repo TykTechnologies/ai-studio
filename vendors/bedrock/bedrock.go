@@ -519,7 +519,7 @@ func (v *Bedrock) AnalyzeResponse(llm *models.LLM, app *models.App, _ int, body 
 		converse.Usage.CacheReadInputTokens == usage.CacheReadPromptTokens && converse.Usage.CacheWriteInputTokens == usage.CacheWritePromptTokens {
 		return llm, app, &converse, nil
 	}
-	usage.Choices = max(len(own.Choices), min(len(own.Content), 1))
+	usage.Choices = max(len(own.Choices), min(len(own.Content), 1), converse.GetChoiceCount()) // Nova's content is where Converse's is
 	return llm, app, &usage, nil
 }
 

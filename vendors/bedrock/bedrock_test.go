@@ -378,6 +378,7 @@ func TestAnalyzeResponse_Formats(t *testing.T) {
 		"converse, cached": {`{"output":{"message":{"role":"assistant","content":[{"text":"hi"}]}},"usage":{"inputTokens":7,"outputTokens":8,"totalTokens":45,` +
 			`"cacheReadInputTokens":10,"cacheWriteInputTokens":20,"cacheDetails":[{"inputTokens":5,"ttl":"1h"},{"inputTokens":15,"ttl":"5m"}]}}`, []int{7, 8, 10, 20, 5, 1}},
 		"converse, over the size limit": {`{"usage":{"inputTokens":7,"outputTokens":8,"totalTokens":15}}`, []int{7, 8, 0, 0, 0, 0}},
+		"nova, cached":                  {`{"output":{"message":{"content":[{"text":"hi"}]}},"usage":{"inputTokens":7,"outputTokens":8,"cacheReadInputTokenCount":1871}}`, []int{7, 8, 1871, 0, 0, 1}},
 		"claude":                        {`{"content":[{"type":"thinking"},{"type":"text"}],"usage":{"input_tokens":7,"output_tokens":8}}`, []int{7, 8, 0, 0, 0, 1}},
 		"openai format":                 {`{"choices":[{},{}],"usage":{"prompt_tokens":7,"completion_tokens":8}}`, []int{7, 8, 0, 0, 0, 2}},
 		"openai responses, cached":      {`{"usage":{"input_tokens":1880,"input_tokens_details":{"cached_tokens":1871},"output_tokens":8}}`, []int{9, 8, 1871, 0, 0, 0}},

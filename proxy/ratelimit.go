@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
+	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
 )
@@ -160,6 +161,21 @@ func rateLimitTokens(rec *models.LLMChatRecord) int {
 	return input + rec.ResponseTokens
 }
 
+// reportedTokens is what a token rule will count for an answer (rateLimitTokens
+// of its record), read from the answer itself.
+func reportedTokens(vendor string, body []byte) int {
+	if vendor == string(models.BEDROCK) { // its total has the cached tokens in it, which are not counted
+		var answer struct {
+			Usage json.RawMessage `json:"usage"`
+		}
+		_ = json.Unmarshal(body, &answer) // what is not JSON has no usage
+		own := bedrockVendor.OwnUsage(answer.Usage)
+		return own.PromptTokens + own.CompletionTokens
+	}
+	u := requestformat.ParseUsage(vendor, body)
+	return ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)
+}
+
 // markStreamTokensUsed sets X-RateLimit-Tokens-Used as a trailer on a
 // stream answered to the gateway's own loopback hop for a request under
 // token rules. The /ai/ bridge streams from the inner hop even for a
@@ -174,8 +190,7 @@ func markStreamTokensUsed(w http.ResponseWriter, r *http.Request, vendor, conten
 	if err != nil {
 		return
 	}
-	u := requestformat.ParseUsage(vendor, plain)
-	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
+	if v := ratelimit.TokensUsedHeader(reportedTokens(vendor, plain)); v != "" {
 		w.Header().Set(http.TrailerPrefix+ratelimit.HeaderTokensUsed, v)
 	}
 }
@@ -217,8 +232,7 @@ func setTokensUsedHeader(resp *http.Response, vendor string, limit int) error {
 	if err != nil {
 		return nil // the client gets the body as sent; the header is a hint
 	}
-	u := requestformat.ParseUsage(vendor, plain)
-	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
+	if v := ratelimit.TokensUsedHeader(reportedTokens(vendor, plain)); v != "" {
 		resp.Header.Set(ratelimit.HeaderTokensUsed, v)
 	}
 	return nil
