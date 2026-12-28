@@ -919,21 +919,6 @@ echo "⚠ Some edges may temporarily lose connection until restarted"
 
 ### Security Auditing
 
-**Access Audit:**
-```bash
-# Review authentication logs
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/auth?hours=24" | jq .
-
-# Review configuration changes
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/config?hours=24" | jq .
-
-# Review edge connections
-curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "http://control:8080/api/v1/audit/edges?hours=24" | jq .
-```
-
 **Security Baseline Check:**
 ```bash
 #!/bin/bash

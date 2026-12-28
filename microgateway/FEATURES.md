@@ -182,7 +182,6 @@ This document provides a comprehensive overview of the microgateway's features a
 
 ### 🏢 **Multi-Tenancy**
 - **Application Isolation**: Complete separation between applications
-- **Resource Quotas**: Per-application resource limits and quotas
 - **Usage Attribution**: Accurate cost and usage tracking per tenant
 - **Security Boundaries**: Isolated credentials and permissions
 

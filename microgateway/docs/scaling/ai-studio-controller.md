@@ -87,7 +87,7 @@ EDGE_ID=gateway-region-1
 EDGE_NAMESPACE=production
 EDGE_AUTH_TOKEN=your-grpc-auth-token
 # The value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 ```
 
 ### Gateway Registration Process

@@ -14,7 +14,7 @@ ANALYTICS_STORE_RESPONSES=true   # Store response bodies (default: false)
 ANALYTICS_MAX_BODY_SIZE=4096     # Longest stored body, in bytes. Longer ones are cut off
 ```
 
-Bodies are stored as they are. The microgateway has no settings that redact them, so leave both settings off if prompts or answers may contain data you must not keep.
+Bodies are stored as they are. The microgateway has no settings that redact them, so leave both settings off if prompts or answers may contain data you must not keep. Data collection plugins receive the full bodies whatever these settings say.
 
 On an edge, the analytics pulse can only send bodies to AI Studio that are stored here.
 

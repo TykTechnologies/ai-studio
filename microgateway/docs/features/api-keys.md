@@ -155,7 +155,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
 ```bash
 # AES encryption key, exactly 32 characters. Generate with: openssl rand -base64 24
 # On an edge: the value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 ```
 
 Set the lifetime of a token with `--expires` when you create it, for example `--expires=720h`. A token created without it does not expire.

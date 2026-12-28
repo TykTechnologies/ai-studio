@@ -203,7 +203,7 @@ The gateway writes its log to stdout only.
 PORT=8080
 DATABASE_TYPE=sqlite
 DATABASE_DSN=file:./data/microgateway.db
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 LOG_LEVEL=debug
 LOG_FORMAT=text
 ```
@@ -261,7 +261,7 @@ These variables must be set for production:
 ```bash
 # Security (required)
 # On an edge: the value of AI Studio's MICROGATEWAY_ENCRYPTION_KEY
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 
 # Hub-and-Spoke Security (required for hub-spoke deployments)
 GRPC_AUTH_TOKEN=secure-random-token
@@ -326,7 +326,7 @@ ANALYTICS_FLUSH_INTERVAL=5s
 PORT=8080
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://user:password@localhost:5432/microgateway
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 LOG_LEVEL=info
 ```
 
@@ -363,7 +363,7 @@ metadata:
   name: microgateway-secrets
 type: Opaque
 stringData:
-  ENCRYPTION_KEY: "example-only-replace-this-key-32"
+  ENCRYPTION_KEY: "<exactly-32-characters>"
   DATABASE_DSN: "postgres://user:pass@postgres:5432/microgateway"
 ```
 

@@ -75,13 +75,13 @@ The Microgateway acts as a proxy between your applications and AI/LLM providers,
 - **Multiple Hook Types**: Pre/post auth, response processing, data collection
 - **Data Collection Plugins**: Custom analytics and monitoring integrations
 - **Hot Loading**: Dynamic plugin loading without service restart
-- **Secure Execution**: Isolated plugin execution with resource limits
+- **Process Isolation**: Plugins run as separate processes
 
 ### **Application Management**
 - **Multi-Tenancy**: Isolated applications with separate credentials
 - **LLM Associations**: Flexible LLM access control per application
 - **Credential Management**: Secure key generation and rotation
-- **Rate Limiting**: Per-application request rate controls
+- **Rate Limiting**: Built-in rules per LLM, set on AI Studio (hub-managed gateways only)
 - **Budget Allocation**: Independent budget management per application
 - **Usage Isolation**: Separate analytics and billing per application
 
@@ -140,7 +140,7 @@ The microgateway supports three operational modes:
 
 ### **SaaS AI Integration**
 - Multi-tenant AI service delivery
-- Customer-specific budgets and rate limiting
+- Customer-specific budgets
 - Usage analytics and billing integration
 - White-label AI service deployment
 

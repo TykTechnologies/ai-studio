@@ -139,7 +139,7 @@ DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://user:password@localhost:5432/microgateway?sslmode=disable
 
 # Security Configuration
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 
 # Analytics Configuration
 ANALYTICS_ENABLED=true
@@ -171,7 +171,7 @@ LOG_FORMAT=json
 TLS_ENABLED=true
 TLS_CERT_PATH=/etc/ssl/certs/microgateway.crt
 TLS_KEY_PATH=/etc/ssl/private/microgateway.key
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 DATABASE_TYPE=postgres
 DATABASE_DSN=postgres://mgw_user:secure_password@postgres:5432/microgateway?sslmode=require
 ANALYTICS_RETENTION_DAYS=365
@@ -440,7 +440,7 @@ PORT=8080
 DATABASE_TYPE=sqlite
 DATABASE_DSN=file:./data/microgateway.db
 
-ENCRYPTION_KEY=example-only-replace-this-key-32
+ENCRYPTION_KEY=<exactly-32-characters>
 
 LOG_LEVEL=debug
 LOG_FORMAT=text
