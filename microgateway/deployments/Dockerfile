@@ -1,7 +1,7 @@
 # deployments/Dockerfile
 
 # Build stage
-FROM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
+FROM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git make ca-certificates tzdata gcc musl-dev sqlite-dev
