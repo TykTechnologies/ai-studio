@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { VariableSizeList } from "react-window";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
+import Unverified from "../common/Unverified";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
 import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, turnRules, turnWindows, viewForSpan, viewForTurn, visibleTimelineRows, zoomView } from "./timelineModel";
@@ -274,12 +275,17 @@ const TimelineView = ({ height = 520 }) => {
     }
     if (r.type === "lane") {
       return (
-        <Box style={style} data-testid="timeline-lane" sx={{ display: "flex", alignItems: "center", pl: 1 + r.lane.depth * 2, borderTop: 1, borderColor: "divider" }}>
+        <Box style={style} data-testid="timeline-lane" sx={{ boxSizing: "border-box", display: "flex", alignItems: "center", pl: 1 + r.lane.depth * 2, borderTop: 1, borderColor: "divider" }}>
           <Typography variant="caption" sx={{ fontWeight: 600 }} noWrap>
             {r.lane.depth ? "↳ " : ""}
             {r.lane.name}
             {r.lane.inferred ? " (inferred)" : ""}
           </Typography>
+          {r.lane.declared && (
+            <Box sx={{ flexShrink: 0, ml: 0.5, display: "flex" }}>
+              <Unverified verification="declared" />
+            </Box>
+          )}
         </Box>
       );
     }

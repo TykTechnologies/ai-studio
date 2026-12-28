@@ -29,7 +29,7 @@ func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
 func TestContractVectors(t *testing.T) {
 	vectors, err := Contract()
 	require.NoError(t, err)
-	require.Len(t, vectors, 28)
+	require.Len(t, vectors, 38)
 	Run(t, vectors, map[string]Deriver{AdapterRequest: deriveRequest})
 }
 
@@ -69,6 +69,16 @@ func TestAdapterAndPending(t *testing.T) {
 		"r7-agent-app-key":                                  AdapterAppKey,
 		"r7-shared-app-key":                                 AdapterAppKey,
 		"r7-unknown-kind-app-key":                           AdapterAppKey,
+		"keycloak-live-client-credentials":                  AdapterGeneric,
+		"keycloak-live-person-same-client":                  AdapterGeneric,
+		"auth0-live-client-credentials-rfc9068":             AdapterGeneric,
+		"auth0-client-credentials-azp":                      AdapterGeneric,
+		"auth0-person":                                      AdapterGeneric,
+		"entra-generic-live-app-only-v2":                    AdapterGeneric,
+		"entra-generic-live-app-only-v2-idtyp":              AdapterGeneric,
+		"entra-generic-live-app-only-v1":                    AdapterGeneric,
+		"entra-generic-live-person-v2":                      AdapterGeneric,
+		"entra-generic-live-person-v1":                      AdapterGeneric,
 	}, got)
 	assert.Contains(t, pending(AdapterGeneric), "znqr.22")
 	assert.Contains(t, pending(AdapterEntra), "znqr.23")

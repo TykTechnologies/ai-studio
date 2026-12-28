@@ -5,6 +5,10 @@ import apiClient from "../utils/apiClient";
 // shows. Not the Managed Agents plugin feature (agentService.js).
 
 export const AGENT_STATUSES = ["active", "suspended", "revoked"];
+// The status an agent is listed under while it waits for an administrator
+// (awaiting_approval on the App), whatever its agent_status says.
+export const AWAITING_APPROVAL = "awaiting_approval";
+export const AWAITING_APPROVAL_LABEL = "Awaiting approval";
 export const ASSURANCE_LEVELS = ["key", "jwt", "delegated", "attested"];
 
 // The status actions and the status each one leads to (POST /apps/:id/<action>).
@@ -56,7 +60,21 @@ export const setAgentStatus = async (id, action) => {
   return { app: data, warnings };
 };
 
-export const listBindings = async (id) => (await apiClient.get(`/apps/${id}/bindings`)).data?.data || [];
+/** Approves an agent whose generated key awaits approval: the key is switched on. */
+export const approveAgentKey = (id) => apiClient.post(`/apps/${id}/activate-credential`);
+
+/**
+ * What identifies an App: its identity bindings. Its own key identifies it
+ * without one: unless a key binding is stored, it comes first, as
+ * { kind: "key", own_key: true, assurance_levels, switched_off }, with no id
+ * to remove.
+ */
+export const listBindings = async (id) => {
+  const { data, own_key: ownKey } = (await apiClient.get(`/apps/${id}/bindings`)).data || {};
+  const bindings = data || [];
+  if (!ownKey || bindings.some((b) => b.kind === "key")) return bindings;
+  return [{ ...ownKey, kind: "key", own_key: true }, ...bindings];
+};
 
 export const createBinding = async (id, binding) => (await apiClient.post(`/apps/${id}/bindings`, binding)).data;
 

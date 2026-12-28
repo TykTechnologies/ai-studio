@@ -10,6 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -41,6 +43,7 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "got %v", err)
 			assert.False(t, errors.Is(err, coresvc.ErrAppInactive))
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 		})
 	}
 
@@ -49,8 +52,50 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: "Invalid token"}})
 		_, err := h.ValidateAPIToken("tok-bad")
 		require.Error(t, err)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 		assert.False(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable))
 		assert.False(t, errors.Is(err, coresvc.ErrAppInactive))
+	})
+
+	// Every other reason of the control plane, also one this edge does not
+	// know, is no verdict on the key.
+	for _, reason := range []string{
+		"Associated app not found or inactive", "namespace not licensed", coresvc.AppInactiveMessage,
+		authidentity.ErrAgentSuspended, projects.PersonalKeyOnDemandMessage, "a reason of a later release", "",
+	} {
+		t.Run("no verdict on the key: "+reason, func(t *testing.T) {
+			h := newStaleGraceService(t, 0)
+			h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: reason}})
+			_, err := h.ValidateAPIToken("tok-reason")
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+
+			// With a synced list that has the key: the refusal marks it
+			// inactive there, and the list answers the second request.
+			list, err := NewCredentialSync(h.db, time.Hour)
+			require.NoError(t, err)
+			h.SetCredentialSync(list)
+			list.Learned(h.cacheKey("tok-reason"), 7, true)
+			_, err = h.ValidateAPIToken("tok-reason")
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+			list.lastSuccess.Store(time.Now().UnixNano())
+			_, err = h.ValidateAPIToken("tok-reason")
+			require.ErrorContains(t, err, "not active", "answered from the list")
+			assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad)
+		})
+	}
+
+	t.Run("a key deleted on the synced list", func(t *testing.T) {
+		h := newStaleGraceService(t, 0)
+		list, err := NewCredentialSync(h.db, time.Hour)
+		require.NoError(t, err)
+		h.SetCredentialSync(list)
+		list.lastSuccess.Store(time.Now().UnixNano())
+		require.NoError(t, h.db.Create(&database.SyncedCredential{SecretHash: h.cacheKey("tok-deleted"), AppID: 7, Deleted: true}).Error)
+		_, err = h.ValidateAPIToken("tok-deleted")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, coresvc.ErrCredentialKnownBad)
 	})
 
 	t.Run("inactive App rejection is marked as such", func(t *testing.T) {

@@ -136,16 +136,6 @@ func (s *Service) SetAppMCPServersIn(ctx context.Context, appID uint, serverIDs 
 	return out, nil
 }
 
-// ClearAppMCPServers removes every MCP binding (App deletion).
-func (s *Service) ClearAppMCPServers(appID uint) error {
-	app := models.App{}
-	app.ID = appID
-	if err := s.DB.Model(&app).Association("MCPServers").Clear(); err != nil {
-		return err
-	}
-	return nil
-}
-
 // GetAppMCPServers lists the MCP servers bound to an App.
 func (s *Service) GetAppMCPServers(appID uint) ([]models.MCPServer, error) {
 	var app models.App

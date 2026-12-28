@@ -256,13 +256,6 @@ func (s *Service) setAppModelRouters(app *models.App, ids []uint) error {
 	return nil
 }
 
-// ClearAppModelRouters removes every router grant (App deletion).
-func (s *Service) ClearAppModelRouters(appID uint) error {
-	app := models.App{}
-	app.ID = appID
-	return s.DB.Model(&app).Association("ModelRouters").Clear()
-}
-
 // SetModelRouterCatalogues replaces the LLM catalogues a router is published
 // in. Every catalogue must exist.
 func (s *Service) SetModelRouterCatalogues(routerID uint, catalogueIDs []uint) ([]models.Catalogue, error) {

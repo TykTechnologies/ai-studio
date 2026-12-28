@@ -5,6 +5,7 @@ import { Alert, Box, Button, Chip, Collapse, Divider, Link, Stack, Tooltip, Typo
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
+import Unverified from "../common/Unverified";
 import { useSessionDetail } from "./SessionDetailContext";
 import {
   agentRollup,
@@ -413,10 +414,10 @@ const SubAgentCard = ({ row, depth }) => {
         aria-expanded={open}
         sx={{ justifyContent: "flex-start", textTransform: "none", p: 1 }}
       >
-        <Stack sx={{ textAlign: "left" }}>
-          <Typography variant="subtitle2">
+        <Stack sx={{ textAlign: "left", minWidth: 0 }}>
+          <Typography variant="subtitle2" sx={{ overflowWrap: "anywhere" }}>
             {open ? "▾" : "▸"} Sub-agent: {row.agent.name}
-            {!row.agent.declared && " (inferred)"}
+            {row.agent.declared ? <> <Unverified verification="declared" /></> : " (inferred)"}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {r.llmCalls} LLM calls · {r.toolCalls} tool calls · {formatTokens(r.tokens)} tokens · {formatCost(r.costMicros)}

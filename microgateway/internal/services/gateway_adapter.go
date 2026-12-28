@@ -393,29 +393,40 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 
 	// Direct indexed lookup by hash (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
-	found := false
+	found, missing := false, true
 	if err != nil || present {
-		found = a.db.Where("token_hash = ?", tokenHash).First(&dbToken).Error == nil
+		readErr := a.db.Where("token_hash = ?", tokenHash).First(&dbToken).Error
+		found, missing = readErr == nil, errors.Is(readErr, gorm.ErrRecordNotFound)
 	}
 	// An access token's expiry never moves, so the control plane has nothing
 	// to add: with it down, asking would turn this refusal into a 503.
 	if found && !dbToken.ExpiresAt.After(time.Now()) {
-		return nil, errAccessTokenInvalid
+		return nil, errAccessTokenKnownBad
 	}
 	// Asked after the row is read, so that a revocation is never missed.
 	if revokedTokens.has(tokenHash) {
-		return nil, errAccessTokenInvalid
+		return nil, errAccessTokenKnownBad
 	}
 	// Once per event stream: a revocation before it opened may be missed.
 	if found && a.accessTokens != nil && !a.accessTokens.confirm(tokenHash, dbToken.ExpiresAt) {
+		if a.accessTokens.knownMissing(tokenHash) {
+			return nil, errAccessTokenKnownBad
+		}
+		// Its App or user may be why: not a verdict on the token.
 		return nil, errAccessTokenInvalid
 	}
 	if !found {
 		// A token minted after this edge's last snapshot is not here yet:
 		// ask the control plane. Only minted tokens are asked about, so app
 		// keys presented as Bearer credentials cost no round trip.
-		if a.accessTokens == nil || !strings.HasPrefix(token, services.AccessTokenPrefix) {
-			return nil, fmt.Errorf("invalid or expired access token")
+		minted := strings.HasPrefix(token, services.AccessTokenPrefix)
+		if a.accessTokens == nil || !minted {
+			if minted || !missing {
+				// It may arrive with the next snapshot, or its row could
+				// not be read.
+				return nil, errAccessTokenInvalid
+			}
+			return nil, errAccessTokenKnownBad
 		}
 		row, err := a.accessTokens.lookup(tokenHash)
 		if err != nil {

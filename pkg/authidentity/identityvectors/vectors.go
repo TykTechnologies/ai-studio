@@ -5,7 +5,9 @@
 //
 // The vectors live in vectors/ (contract-v1.json holds the contract's own;
 // entra-live-v11.json the Entra tokens captured live for contract v11 R3;
-// r12-user-resolution.json the resolution of subjects to users, R12),
+// r12-user-resolution.json the resolution of subjects to users, R12;
+// service-tokens.json service tokens and people's tokens of Keycloak, Auth0
+// and Entra, read by the generic adapter in subject mode auto, R4),
 // embedded so core, enterprise and Microgateway tests share one copy. A
 // test registers a Deriver per adapter it implements; Run skips a vector
 // whose adapter is not registered, naming the bead that adds it.

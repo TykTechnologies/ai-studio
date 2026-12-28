@@ -3,10 +3,10 @@
 // tests/integration/token_auth_live_enterprise_test.go
 //
 // TAS-51 criterion 1 against real identity providers: a client-credentials
-// token from Auth0 or Microsoft Entra ID authenticates on an assembled
+// token from Auth0, Microsoft Entra ID or Keycloak authenticates on an assembled
 // microgateway with no plugins and resolves to the App its client is bound
 // to, and the refusals a real token can produce are 401s with their reason
-// logged.
+// logged. With the issuer's default subject mode that token names no user.
 //
 // Credentials come from the environment, never the tree. Load them from
 // test-secrets/vendors.env:
@@ -14,11 +14,19 @@
 //	set -a; . <core checkout>/test-secrets/vendors.env; set +a
 //	cd microgateway && GOWORK=off go test -tags "enterprise live" -count=1 -run TestTokenAuthLive -v ./tests/integration/
 //
+// Keycloak is one you run yourself (a throwaway container), served over TLS:
+// a confidential client with a service account and direct access grants, and
+// a user with a password. KEYCLOAK_ISSUER (https://host:port/realms/name),
+// KEYCLOAK_CA_FILE, KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET,
+// KEYCLOAK_USERNAME and KEYCLOAK_PASSWORD name them.
+//
 // Each IdP skips when its variables are missing.
 package integration
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -44,9 +52,9 @@ import (
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
-	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -65,6 +73,8 @@ type liveIDP struct {
 	form                             map[string]string // extra token request fields
 	tenantClaim, clientIDClaim       string
 	tenant                           string // the tenant claim's value
+	caBundle                         string // PEM, for an IdP with a private CA
+	username, password               string // a person who can sign in to the client; "" is none
 }
 
 // auth0IDP is the Auth0 M2M app (AUTH0_*). Auth0 access tokens (RFC 9068)
@@ -104,15 +114,51 @@ func entraIDP(t *testing.T) liveIDP {
 	}
 }
 
+// keycloakIDP is a client of a Keycloak realm (KEYCLOAK_*). Its tokens carry
+// no tenant claim: the issuer stands for the tenant.
+func keycloakIDP(t *testing.T) liveIDP {
+	t.Helper()
+	issuer, ca, id, secret := os.Getenv("KEYCLOAK_ISSUER"), os.Getenv("KEYCLOAK_CA_FILE"), os.Getenv("KEYCLOAK_CLIENT_ID"), os.Getenv("KEYCLOAK_CLIENT_SECRET")
+	username, password := os.Getenv("KEYCLOAK_USERNAME"), os.Getenv("KEYCLOAK_PASSWORD")
+	if issuer == "" || ca == "" || id == "" || secret == "" || username == "" || password == "" {
+		t.Skip("KEYCLOAK_ISSUER, KEYCLOAK_CA_FILE, KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET, KEYCLOAK_USERNAME and KEYCLOAK_PASSWORD must be set")
+	}
+	pem, err := os.ReadFile(ca)
+	require.NoError(t, err)
+	return liveIDP{
+		slug: "keycloak", issuer: issuer, tokenURL: issuer + "/protocol/openid-connect/token", audience: "account",
+		clientID: id, clientSecret: secret, tenantClaim: "iss", tenant: issuer,
+		caBundle: string(pem), username: username, password: password,
+	}
+}
+
 // token gets a client-credentials access token.
 func (p liveIDP) token(t *testing.T) string {
 	t.Helper()
+	return p.grant(t, url.Values{"grant_type": {"client_credentials"}})
+}
+
+// personToken signs the IdP's person in to the client.
+func (p liveIDP) personToken(t *testing.T) string {
+	t.Helper()
+	return p.grant(t, url.Values{"grant_type": {"password"}, "username": {p.username}, "password": {p.password}})
+}
+
+func (p liveIDP) grant(t *testing.T, req url.Values) string {
+	t.Helper()
 	// Form-encoded (RFC 6749 4.4.2): Entra accepts nothing else.
-	req := url.Values{"grant_type": {"client_credentials"}, "client_id": {p.clientID}, "client_secret": {p.clientSecret}}
+	req.Set("client_id", p.clientID)
+	req.Set("client_secret", p.clientSecret)
 	for k, v := range p.form {
 		req.Set(k, v)
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).PostForm(p.tokenURL, req)
+	client := &http.Client{Timeout: 30 * time.Second}
+	if p.caBundle != "" {
+		roots := x509.NewCertPool()
+		require.True(t, roots.AppendCertsFromPEM([]byte(p.caBundle)))
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
+	}
+	resp, err := client.PostForm(p.tokenURL, req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	// The error body is not logged: it can echo the request.
@@ -143,7 +189,9 @@ type liveEdgeOpts struct {
 	tenantClaim, clientIDClaim string // "" keeps the defaults (tid, azp)
 	tenant, client             string // bound to the active App
 	inactive                   bool   // bind the client to an inactive App instead
-	subjectMode                string // "" keeps the default (auto)
+	caBundle                   string
+	agent                      bool // the active App is an agent, bound to the client
+	requirements               *pb.IdentityRequirements
 }
 
 // newLiveEdge starts a microgateway with no plugins: one LLM on a mock
@@ -205,7 +253,7 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 		Llms: []*pb.LLMConfig{{
 			Id: confLLMID, Name: "conf-llm", Slug: "conf-llm", Vendor: "openai", Endpoint: e.backend.URL,
 			ApiKeyEncrypted: upstreamKey, DefaultModel: "gpt-4", IsActive: true, CreatedAt: created, UpdatedAt: created,
-			TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true},
+			TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true}, IdentityRequirements: o.requirements,
 		}},
 		Apps: []*pb.AppConfig{
 			{Id: liveAppID, Name: "live", IsActive: true, LlmIds: []uint32{confLLMID}, CreatedAt: created, UpdatedAt: created},
@@ -214,15 +262,23 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 		TokenIssuers: []*pb.TokenIssuerConfig{{
 			Id: liveIssuerID, Slug: "live", Name: "live", IssuerUrl: o.issuerURL, Audience: o.audience,
 			TenantClaim: o.tenantClaim, ClientIdClaim: o.clientIDClaim, Enabled: true,
-			SubjectMode: o.subjectMode,
+			CaBundle: o.caBundle, // the subject mode is the default, auto
 		}},
 		TokenAuthSettings: &pb.TokenAuthSettingsConfig{JwksCacheTtlSeconds: 3600, JwksMaxStaleSeconds: 86400, TokenLeewaySeconds: 30},
+	}
+	if o.agent {
+		t.Cleanup(services.ForgetAgents) // process-wide
+		snapshot.AgentApps = []*pb.AgentAppConfig{{AppId: liveAppID, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+			{Kind: models.AppBindingTokenClient, IssuerId: liveIssuerID, TenantId: o.tenant, Value: o.client}}}}
 	}
 	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snapshot))
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	t.Cleanup(store.Close)
+	// The control plane's first message, without agents.
+	t.Cleanup(services.ForgetAgents)
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	app := uint32(liveAppID)
 	if o.inactive {
 		app = liveInactiveID
@@ -255,9 +311,17 @@ func TestTokenAuthLive(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		get  func(*testing.T) liveIDP
-	}{{"auth0", auth0IDP}, {"entra", entraIDP}} {
+	}{{"auth0", auth0IDP}, {"entra", entraIDP}, {"keycloak", keycloakIDP}} {
 		t.Run(tc.name, func(t *testing.T) { runLiveIDP(t, tc.get(t)) })
 	}
+}
+
+// liveEvent waits for the edge's one analytics event.
+func liveEvent(t *testing.T, e *confEdge) mgwdb.AnalyticsEvent {
+	t.Helper()
+	var ev mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool { return e.db.First(&ev).Error == nil }, 15*time.Second, 100*time.Millisecond, "no analytics event")
+	return ev
 }
 
 func runLiveIDP(t *testing.T, idp liveIDP) {
@@ -266,7 +330,7 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 	mapped := liveEdgeOpts{
 		issuerURL: idp.issuer, audience: idp.audience,
 		tenantClaim: idp.tenantClaim, clientIDClaim: idp.clientIDClaim,
-		tenant: idp.tenant, client: idp.clientID,
+		tenant: idp.tenant, client: idp.clientID, caBundle: idp.caBundle,
 	}
 
 	// refused sends tok to an edge built with o and expects a 401 with reason.
@@ -296,13 +360,13 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		assert.EqualValues(t, 1, e.backend.GetRequestCount(), "served upstream")
 		assert.Empty(t, e.logs.lines("Token auth refused the request"))
 
-		// The analytics record names the bound App and the token's identity.
-		claims := jwtClaims(t, tok)
-		sub, _ := claims["sub"].(string)
-		require.NotEmpty(t, sub)
-		ev := waitForIdentityEvent(t, e.db, sub)
+		// The analytics record names the bound App and the client as the
+		// actor, and no user.
+		ev := liveEvent(t, e)
 		assert.EqualValues(t, liveAppID, ev.AppID, "the App the client is bound to")
 		assert.Equal(t, idp.clientID, ev.ActingAgent, "the acting agent is the client")
+		assert.Empty(t, ev.OnBehalfOf, "no user")
+		assert.Equal(t, "jwt", ev.Assurance)
 
 		accepted := e.authSpan(t, 0, "")
 		assert.Equal(t, "token", accepted["aistudio.auth.method"])
@@ -314,6 +378,58 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		require.Equal(t, http.StatusOK, status, "%s", body)
 		t.Logf("second request (cached keys): %s", time.Since(start).Round(time.Millisecond))
 	})
+
+	t.Run("a client bound to an agent works as the agent", func(t *testing.T) {
+		o := mapped
+		o.agent = true
+		e := newLiveEdge(t, o)
+		status, body := e.chat(t, tok)
+		require.Equal(t, http.StatusOK, status, "%s", body)
+		ev := liveEvent(t, e)
+		require.NotNil(t, ev.AgentID)
+		assert.EqualValues(t, liveAppID, *ev.AgentID)
+		assert.Empty(t, ev.OnBehalfOf, "no user")
+	})
+
+	t.Run("identity requirements", func(t *testing.T) {
+		for want, req := range map[string]*pb.IdentityRequirements{
+			"insufficient_identity_assurance": {MinAssurance: "delegated"},
+			"subject_required":                {RequireSubject: "verified"},
+		} {
+			o := mapped
+			o.requirements = req
+			e := newLiveEdge(t, o)
+			status, body := e.chat(t, tok)
+			assert.Equal(t, http.StatusForbidden, status, want)
+			assert.Contains(t, string(body), want)
+			assert.Zero(t, e.backend.GetRequestCount(), "nothing went upstream")
+			if idp.username != "" {
+				status, body = e.chat(t, idp.personToken(t))
+				assert.Equal(t, http.StatusOK, status, "a person's token, %s: %s", want, body)
+			}
+		}
+	})
+
+	if idp.username != "" {
+		t.Run("a person's token of the same client", func(t *testing.T) {
+			person := idp.personToken(t)
+			sub, _ := jwtClaims(t, person)["sub"].(string)
+			require.NotEmpty(t, sub)
+			e := newLiveEdge(t, mapped)
+			status, body := e.chat(t, person)
+			require.Equal(t, http.StatusOK, status, "%s", body)
+			ev := waitForIdentityEvent(t, e.db, sub)
+			assert.Equal(t, "verified", ev.SubjectVerification)
+			assert.Equal(t, "delegated", ev.Assurance)
+
+			// Through an agent the user's limits apply: this one is no user.
+			o := mapped
+			o.agent = true
+			status, body = newLiveEdge(t, o).chat(t, person)
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Contains(t, string(body), "subject_not_provisioned")
+		})
+	}
 
 	t.Run("refusals", func(t *testing.T) {
 		parts := strings.Split(tok, ".")
@@ -333,17 +449,13 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 			o.audience = "api://not-this-api"
 			refused(t, o, tok, "wrong_audience")
 		})
-		// These tokens' sub differs from the client ID, so in subject mode
-		// auto an unbound client's is taken for a person's.
-		service := mapped
-		service.subjectMode = tokenauth.SubjectModeNever
 		t.Run("unbound client", func(t *testing.T) {
-			o := service
+			o := mapped
 			o.client = "some-other-client"
 			refused(t, o, tok, "unknown_client")
 		})
 		t.Run("client bound in another tenant", func(t *testing.T) {
-			o := service
+			o := mapped
 			o.tenant = "some-other-tenant"
 			refused(t, o, tok, "unknown_client")
 		})

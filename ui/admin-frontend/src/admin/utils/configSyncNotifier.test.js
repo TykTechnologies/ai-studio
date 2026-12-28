@@ -59,8 +59,19 @@ describe("isConfigSave", () => {
       expect(affectsGatewayConfig("post", `/apps/9/${action}`)).toBe(true);
       expect(isConfigSave("post", `/apps/9/${action}`)).toBe(false);
     });
-    expect(isConfigSave("post", "/apps/9/activate-credential")).toBe(true);
     expect(isConfigSave("patch", "/apps/9")).toBe(true);
+  });
+
+  it("does not count switching an App's key or deciding its approval, which edges get without a push", () => {
+    ["activate-credential", "deactivate-credential", "token-binding/approve", "token-binding/reject"].forEach((action) => {
+      expect(affectsGatewayConfig("post", `/apps/9/${action}`)).toBe(true);
+      expect(isConfigSave("post", `/apps/9/${action}`)).toBe(false);
+    });
+    // Other changes of an App still do.
+    expect(isConfigSave("post", "/apps")).toBe(true);
+    expect(isConfigSave("patch", "/apps/9")).toBe(true);
+    expect(isConfigSave("delete", "/apps/9")).toBe(true);
+    expect(isConfigSave("put", "/apps/9/token-binding")).toBe(true);
   });
 });
 

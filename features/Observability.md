@@ -366,7 +366,8 @@ below for the full enablement rule). The legacy `ENABLE_TRACING` and
 
 One span covers each proxy hop, carrying the same `gen_ai.*` attributes as the
 metrics, named `{operation} {model}` per the conventions, with `codes.Error` and
-`http.response.status_code` set on failures.
+`http.response.status_code` set on failures. `aistudio.stream.end` says why a
+stream ended (`proxy/stream_end.go`).
 
 Chat tool calls get their own span. `chat_session.executeRESTToolCall` starts
 `execute_tool {operation}` (`gen_ai.operation.name=execute_tool`,

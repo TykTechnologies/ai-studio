@@ -165,7 +165,8 @@ func reportedUsage(body []byte) *responses.GenericResponse {
 	in := max(*prompt, 0)
 	read := min(max(cache.CachedTokens, 0), in)
 	write := min(max(cache.CacheWriteTokens, 0), in-read)
-	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: read, CacheWritePromptTokens: write}
+	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: read, CacheWritePromptTokens: write,
+		CacheWrite1hPromptTokens: cache.CacheWriteTokensDetails.TTL12hTokens}
 }
 
 func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
@@ -217,6 +218,7 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 				// chat record with no cache tokens and the full prompt count, so
 				// the request would be mispriced and mislogged.
 				aggregate.CacheWritePromptTokens = tempResp.Usage.PromptTokensDetails.CacheWriteTokens
+				aggregate.CacheWrite1hPromptTokens = tempResp.Usage.PromptTokensDetails.CacheWriteTokensDetails.TTL12hTokens
 				aggregate.CacheReadPromptTokens = tempResp.Usage.PromptTokensDetails.CachedTokens
 			}
 		}

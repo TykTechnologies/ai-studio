@@ -56,6 +56,10 @@ func TestAgentsAwaitingApproval(t *testing.T) {
 		{agent("key off, only its own binding", "", false, AppTokenBinding{Kind: AppBindingKey, ClientID: "k4", ApprovalStatus: TokenBindingApproved}), true},
 		{agent("held for approval, client approved", CredentialSuspendedPendingApproval, false, client("c5", TokenBindingApproved)), true},
 		{agent("being approved, client approved", CredentialSuspendedApproving, false, client("c6", TokenBindingApproved)), true},
+		{agent("key on, client pending", "", true, client("c7", TokenBindingPending)), true},
+		{agent("key on, SPIFFE ID pending", "", true, AppTokenBinding{Kind: AppBindingSPIFFE, ClientID: "spiffe://example.org/a", ApprovalStatus: TokenBindingPending}), true},
+		// Nobody approves or rejects another kind of identity.
+		{agent("key on, token subject pending", "", true, AppTokenBinding{Kind: AppBindingTokenSubject, IssuerID: 1, TenantID: "t1", ClientID: "s8", ApprovalStatus: TokenBindingPending}), false},
 		{agent("suspended", CredentialSuspendedAgent, false), false},
 	} {
 		t.Run(tc.app.Name, func(t *testing.T) {

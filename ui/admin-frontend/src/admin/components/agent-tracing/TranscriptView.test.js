@@ -259,13 +259,21 @@ describe("TranscriptView", () => {
     const feed = screen.getByTestId("transcript");
     feed.scrollTop = 0;
     const card = screen.getByTestId("subagent-card");
-    expect(card).toHaveTextContent("Sub-agent: researcher");
+    expect(card).toHaveTextContent("Sub-agent: researcher (declared, not verified)");
     expect(card).toHaveTextContent("1 LLM calls · 0 tool calls · 15 tokens");
     expect(within(card).queryByText("sub chat")).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { expanded: false }));
     expect(within(card).getByRole("button", { expanded: true })).toBeInTheDocument();
     expect(within(card).getAllByTestId("assistant-step")).toHaveLength(1);
     expect(feed.scrollTop).toBe(0);
+  });
+
+  it("does not call an inferred sub-agent declared", () => {
+    const d = detail();
+    d.agents = d.agents.map((a) => (a.id === "agent-sub" ? { ...a, declared: false } : a));
+    renderTranscript({ d });
+    expect(screen.getByTestId("subagent-card")).toHaveTextContent("Sub-agent: researcher (inferred)");
+    expect(screen.getByTestId("subagent-card")).not.toHaveTextContent("declared");
   });
 
   it("expands every sub-agent with w (expand all)", async () => {

@@ -27,6 +27,7 @@ import {
   registerMyAgent,
 } from "../../services/myAgentsService";
 import { useIsEnterprise } from "../../../admin/context/EditionContext";
+import OneTimeSecretDialog from "../../../components/common/OneTimeSecretDialog";
 
 // Register an agent (znqr.70, TAS-132): an agent of the user's own, or one
 // in a project they lead, with a generated key (shown once), an identity
@@ -125,7 +126,7 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
 
   if (done) {
     return (
-      <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <OneTimeSecretDialog secretShown={Boolean(done.key)} open={open} onClose={onClose} maxWidth="sm" fullWidth>
         <DialogTitle>Agent registered</DialogTitle>
         <DialogContent>
           {done.awaiting_approval && (
@@ -159,7 +160,7 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
             Done
           </Button>
         </DialogActions>
-      </Dialog>
+      </OneTimeSecretDialog>
     );
   }
 

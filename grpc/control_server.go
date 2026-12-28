@@ -1386,7 +1386,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 
 			return &pb.TokenValidationResponse{
 				Valid:        false,
-				ErrorMessage: "Invalid token",
+				ErrorMessage: services.CredentialInvalidMessage,
 			}, nil
 		}
 
@@ -1428,7 +1428,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 			Msg("AI Studio control server: credential belongs to an App of another namespace")
 		return &pb.TokenValidationResponse{
 			Valid:        false,
-			ErrorMessage: "Invalid token",
+			ErrorMessage: services.CredentialInvalidMessage,
 		}, nil
 	}
 	if !app.AgentUsable() {

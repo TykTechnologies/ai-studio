@@ -48,13 +48,21 @@ type syncEdge struct {
 	client *edgegrpc.SimpleEdgeClient
 	h      *services.HybridGatewayService
 	list   *services.CredentialSync
-	stop   context.CancelFunc
-	once   sync.Once
+	// auth and store are set with syncEdgeOptions.tokens.
+	auth  *services.TokenAuthenticator
+	store *services.TokenBindingStore
+	stop  context.CancelFunc
+	once  sync.Once
 }
 
 type syncEdgeOptions struct {
 	maxAge        time.Duration
 	lastKnownGood bool
+	// tokens: the edge also authenticates IdP tokens.
+	tokens bool
+	// namespace is the edge's, and clientToken its own token there; without
+	// them it is in the default one with the control plane's.
+	namespace, clientToken string
 }
 
 func runSyncEdge(t *testing.T, path, id string, opts syncEdgeOptions, fwds ...*forwarder) *syncEdge {
@@ -65,10 +73,13 @@ func runSyncEdge(t *testing.T, path, id string, opts syncEdgeOptions, fwds ...*f
 	if opts.maxAge == 0 {
 		opts.maxAge = 24 * time.Hour
 	}
+	if opts.clientToken == "" {
+		opts.clientToken = authToken
+	}
 	hs := config.HubSpokeConfig{
-		Mode: "edge", EdgeID: id,
+		Mode: "edge", EdgeID: id, EdgeNamespace: opts.namespace,
 		ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 300 * time.Millisecond,
-		SyncTimeout: 5 * time.Second, ClientToken: authToken, AllowInsecure: true,
+		SyncTimeout: 5 * time.Second, ClientToken: opts.clientToken, AllowInsecure: true,
 		StartFromLastKnownGood: opts.lastKnownGood, StartupControlTimeout: 500 * time.Millisecond, LastKnownGoodMaxAge: 72 * time.Hour,
 		TokenCacheEnabled: true, TokenCacheTTL: time.Minute, TokenCacheMaxSize: 100, TokenCacheCleanupInt: time.Hour,
 		CredentialSync: config.CredentialSyncFull, CredentialSyncMaxAge: opts.maxAge,
@@ -81,14 +92,25 @@ func runSyncEdge(t *testing.T, path, id string, opts syncEdgeOptions, fwds ...*f
 
 	hasher, err := credhash.New(encryptionKey)
 	require.NoError(t, err)
-	h := services.NewHybridGatewayService(db, database.NewRepository(db), "", hs, hasher)
+	h := services.NewHybridGatewayService(db, database.NewRepository(db), opts.namespace, hs, hasher)
 	list, err := services.NewCredentialSync(db, opts.maxAge)
 	require.NoError(t, err)
 	h.SetCredentialSync(list)
 
 	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "hash", "now")
 	client.SyncCredentialsOnContact(list)
-	syncService := services.NewEdgeSyncService(db, "")
+	e := &syncEdge{db: db, client: client, h: h, list: list}
+	if opts.tokens {
+		services.ForgetAgents()                                          // the registry is the process's: a new process has none
+		require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
+		e.store, err = services.NewNamespaceTokenBindingStore(db, opts.namespace)
+		require.NoError(t, err)
+		client.RecordControlContactsIn(db)
+		client.SetTokenBindings(e.store)
+		e.auth = services.NewTokenAuthenticator(db, services.NewCryptoService(encryptionKey).Decrypt, e.store)
+		e.auth.SetCredentialSync(list)
+	}
+	syncService := services.NewEdgeSyncService(db, opts.namespace)
 	client.SetOnConfigChange(func(snap *pb.ConfigurationSnapshot) { _ = syncService.SyncConfiguration(snap) })
 	lkg, err := client.StartWithLastKnownGood(db)
 	require.NoError(t, err)
@@ -103,7 +125,7 @@ func runSyncEdge(t *testing.T, path, id string, opts syncEdgeOptions, fwds ...*f
 	ctx, cancel := context.WithCancel(context.Background())
 	go list.Run(ctx, client, time.Minute)
 	list.Kick()
-	e := &syncEdge{db: db, client: client, h: h, list: list, stop: cancel}
+	e.stop = cancel
 	t.Cleanup(func() { e.close() })
 	return e
 }
@@ -113,6 +135,9 @@ func (e *syncEdge) close() {
 		e.stop()
 		_ = e.client.Stop()
 		e.h.Stop()
+		if e.store != nil {
+			e.store.Close()
+		}
 		_ = database.Close(e.db)
 	})
 }

@@ -524,6 +524,7 @@ func runResponseFilters(
 	}
 
 	// Execute response filters in chain
+	var firstErr error // the first script filter that could not run
 	for _, filter := range llm.Filters {
 		if !filter.ResponseFilter {
 			continue
@@ -563,8 +564,12 @@ func runResponseFilters(
 					Metadata:    map[string]interface{}{"rest_not_checked": true, "request_id": filterRequestID(r), scripting.FilterIDKey: filter.ID},
 				}}}, filter.Name, "proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName)
 			}
-			// On error, allow response through (fail open for safety)
-			return false, "", fmt.Errorf("filter '%s' error: %w", filter.Name, err)
+			// The script fails open, but not for the filters after it: they
+			// still run, and the error is returned only if none blocks.
+			if firstErr == nil {
+				firstErr = fmt.Errorf("filter '%s' error: %w", filter.Name, err)
+			}
+			continue
 		}
 
 		// Record any compliance events reported by the script
@@ -598,5 +603,8 @@ func runResponseFilters(
 		}
 	}
 
-	return blocked, blockMessage, nil
+	if blocked {
+		return true, blockMessage, nil
+	}
+	return false, "", firstErr
 }

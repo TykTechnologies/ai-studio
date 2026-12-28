@@ -14,6 +14,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
 type tokenAnswer = func(hash string) (*pb.AccessTokenValidationResponse, error)
@@ -71,7 +72,7 @@ func TestAccessTokenCheck_Answers(t *testing.T) {
 	}{
 		{"not found", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
-		}, false, 2}, // the check, then a lookup, whose answer is kept
+		}, false, 1}, // the answer is kept
 		{"refused", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{ErrorMessage: "the access token's user is not active", TokenRefused: true}, nil
 		}, false, 2},
@@ -110,9 +111,62 @@ func TestAccessTokenCheck_RefusedTokenComesBack(t *testing.T) {
 	a, hub := newHeldTokens(t, func(string) (*pb.AccessTokenValidationResponse, error) {
 		return &pb.AccessTokenValidationResponse{ErrorMessage: "suspended", TokenRefused: true}, nil
 	}, token)
-	require.False(t, served(a, token))
+	_, err := a.GetValidAccessTokenByToken(token)
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialKnownBad, "it can come back")
 	hub.answer = accepted
 	assert.True(t, served(a, token))
+}
+
+// Of the control plane's refusals only "no such token" is a verdict on the
+// token. Every other reason, also one this edge does not know, may go away
+// without a new token.
+func TestAccessTokenRefusals_OnlyNoSuchTokenIsKnownBad(t *testing.T) {
+	refused := func(msg string) *pb.AccessTokenValidationResponse {
+		return &pb.AccessTokenValidationResponse{ErrorMessage: msg, TokenRefused: true}
+	}
+	for _, tc := range []struct {
+		name     string
+		answer   *pb.AccessTokenValidationResponse
+		knownBad bool
+	}{
+		{"no such token", &pb.AccessTokenValidationResponse{NotFound: true, ErrorMessage: "invalid or expired access token"}, true},
+		{"no app binding", refused("access token has no app binding"), false},
+		{"app gone", refused("the access token's app no longer exists"), false},
+		{"app inactive", refused(coresvc.AppInactiveMessage), false},
+		{"app of another user", refused("the access token's app is not owned by its user"), false},
+		{"client bound to another agent", refused("the access token's client is no longer bound to its Agent"), false},
+		{"agent suspended", refused("the access token's Agent is suspended or revoked"), false},
+		{"grant not supported", refused("the access token's grant is not supported"), false},
+		{"user not active", refused("the access token's user is not active"), false},
+		{"client gone", refused("the access token's client no longer exists"), false},
+		{"a new reason", refused("a reason of a later release"), false},
+		{"namespace not licensed", &pb.AccessTokenValidationResponse{ErrorMessage: "namespace is not licensed"}, false},
+		{"a control plane that gives no reason", &pb.AccessTokenValidationResponse{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := func(string) (*pb.AccessTokenValidationResponse, error) { return tc.answer, nil }
+
+			a, _ := newHeldTokens(t, answer)
+			_, err := a.GetValidAccessTokenByToken(mintedToken(4210))
+			require.ErrorIs(t, err, errAccessTokenInvalid)
+			assert.Equal(t, tc.knownBad, errors.Is(err, coresvc.ErrCredentialKnownBad), "looked up")
+
+			// Held by the edge: the first use checks it, the second looks
+			// it up if the check deleted it.
+			token := mintedToken(4211)
+			a, _ = newHeldTokens(t, answer, token)
+			for range 2 {
+				_, err = a.GetValidAccessTokenByToken(token)
+				if !tc.answer.NotFound && !tc.answer.TokenRefused {
+					require.NoError(t, err, "says nothing about the token: still served")
+					continue
+				}
+				require.ErrorIs(t, err, errAccessTokenInvalid)
+				assert.Equal(t, tc.knownBad, errors.Is(err, coresvc.ErrCredentialKnownBad), "held")
+			}
+		})
+	}
 }
 
 // So does one whose row could not be deleted when it was refused. Until the

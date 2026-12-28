@@ -47,8 +47,9 @@ const projectAgent = agent(2, {
   can_manage: false,
   usage: usage({ current_spend: 7, percentage: 35 }),
   bindings: [
-    { id: 5, kind: "key", value: "17", approval_status: "" },
-    { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" },
+    { id: 5, kind: "key", value: "17", approval_status: "", assurance_levels: ["key"] },
+    { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved", assurance_levels: ["jwt", "delegated"] },
+    { id: 8, kind: "spiffe", value: "spiffe://x/y", approval_status: "approved", assurance_levels: ["attested"] },
   ],
 });
 
@@ -78,6 +79,12 @@ describe("MyAgentDetail", () => {
     expect(within(client).getByText("client-abc")).toBeInTheDocument();
     expect(within(client).getByText("contoso")).toBeInTheDocument();
     expect(within(client).getByText("approved")).toBeInTheDocument();
+    // How strongly each identifies the agent, apart from the required minimum.
+    expect(within(key).getByText("key (shared secret)")).toBeInTheDocument();
+    expect(within(client).getByText("jwt (agent alone), delegated (acting for a user)")).toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-binding-8")).getByText("attested (workload identity)")).toBeInTheDocument();
+    expect(screen.getByText("Minimum assurance required")).toBeInTheDocument();
+    expect(screen.getByLabelText("About assurance levels")).toBeInTheDocument();
   });
 
   it("shows my own agent as mine, without a budget in the Community Edition", async () => {
@@ -382,7 +389,7 @@ describe("MyAgentDetail", () => {
       answer({ data: agent(2, { name: "new-bot", awaiting_approval: true }), spend_tracked: true });
       renderAt();
       expect(await screen.findByTestId("my-agent-awaiting")).toHaveTextContent("awaits an administrator's approval");
-      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
+      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting approval");
     });
 
     // A user's agent is stored as active while it waits, a project's as

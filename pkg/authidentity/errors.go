@@ -44,6 +44,10 @@ type Error struct {
 	// Like Detail it is never sent to the client: agent tracing asks that
 	// App whether the refusal may be recorded.
 	AppID uint
+	// Audit has the audit trail record the refusal of the agent AppID
+	// although it does not record every refusal with Code
+	// (identityaudit.Records).
+	Audit bool
 }
 
 // ForApp returns e with the App the refused credential belongs to, as a copy:

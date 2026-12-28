@@ -67,6 +67,7 @@ func ExecuteResponseFilters(
 	}
 
 	// Execute response filters in chain
+	var firstErr error // the first script filter that could not run
 	for _, filter := range responseFilters {
 		slog.Debug("executing chat response filter", "filter_name", filter.Name, "is_chunk", isChunk, "chunk_index", chunkIndex)
 
@@ -74,8 +75,12 @@ func ExecuteResponseFilters(
 		output, err := runner.RunScript(scriptInput, service)
 		if err != nil {
 			slog.Error("chat response filter execution error", "filter_name", filter.Name, "error", err)
-			// On error, allow response through (fail open for safety)
-			return false, "", fmt.Errorf("filter '%s' error: %w", filter.Name, err)
+			// The script fails open, but not for the filters after it: they
+			// still run, and the error is returned only if none blocks.
+			if firstErr == nil {
+				firstErr = fmt.Errorf("filter '%s' error: %w", filter.Name, err)
+			}
+			continue
 		}
 
 		// Record any compliance events reported by the script
@@ -98,6 +103,6 @@ func ExecuteResponseFilters(
 		}
 	}
 
-	// All filters passed
-	return false, "", nil
+	// No filter blocked
+	return false, "", firstErr
 }

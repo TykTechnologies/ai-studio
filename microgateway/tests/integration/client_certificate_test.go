@@ -153,6 +153,9 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		store, err = services.NewTokenBindingStore(d)
 		require.NoError(t, err)
 		t.Cleanup(store.Close)
+		// The control plane's first message, without agents.
+		t.Cleanup(services.ForgetAgents)
+		require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 		c.TokenBindings = store
 		c.IdentityDenied = denied.add
 		bind(workloadID, nestedWorkloadID)

@@ -10,6 +10,7 @@ import { adminAppPath } from "../mcp-analytics/mcpAnalytics";
 import { budgetLabel, formatBudgetDisplay } from "../../utils/budgetFormatter";
 import agentService from "../../services/agentService";
 import { resetAppBudget } from "../../services/appService";
+import { errorDetail } from "../../services/agentIdentityService";
 import SearchInput from "../common/SearchInput";
 import FailoverCell from "../common/FailoverCell";
 import OnBehalfOfCaption from "../common/OnBehalfOfCaption";
@@ -76,7 +77,7 @@ import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
-import { agentStatusOf, getAppStatus, isStoppedAgent, isWaitingProjectAgent } from "../../../utils/appStatus";
+import { agentStatusOf, getAppStatus, isStoppedAgent, isWaitingProjectAgent, mayApproveKey } from "../../../utils/appStatus";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -449,7 +450,7 @@ const AppDetails = () => {
       console.error("Error approving app", error);
       setSnackbar({
         open: true,
-        message: "Failed to approve app. Please try again.",
+        message: errorDetail(error, "Failed to approve app. Please try again."),
         severity: "error",
       });
     }
@@ -1016,12 +1017,23 @@ const AppDetails = () => {
             canReject={canOnApp(P.APPS_DELETE)}
             awaitingPortalApproval={app.attributes.awaiting_portal_approval === true}
             projectAgent={isMemberApp(app.attributes)}
-            onApproved={fetchAppDetails}
-            onRejected={() =>
-              isMemberApp(app.attributes)
-                ? fetchAppDetails()
-                : navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
-            }
+            agent={app.attributes.kind === "agent"}
+            onApproved={() => {
+              setSnackbar({
+                open: true,
+                message: `${app.attributes.kind === "agent" ? "Agent" : "App"} approved successfully`,
+                severity: "success",
+              });
+              fetchAppDetails();
+            }}
+            onRejected={() => {
+              if (!isMemberApp(app.attributes)) {
+                navigate("/admin/apps", { state: { snackbar: { message: `${app.attributes.kind === "agent" ? "Agent" : "App"} rejected and deleted`, severity: "success" } } });
+                return;
+              }
+              setSnackbar({ open: true, message: "Agent rejected", severity: "success" });
+              fetchAppDetails();
+            }}
           />
         )}
 
@@ -1098,7 +1110,7 @@ const AppDetails = () => {
                     </Alert>
                   </Grid>
                 )}
-                {!agentStopped && !credential.attributes.active && canOnApp(P.CREDENTIALS_WRITE) && (
+                {!agentStopped && !credential.attributes.active && mayApproveKey(app.attributes, canOnApp) && (
                   <Grid item xs={12}>
                     <Box mt={2}>
                       <PrimaryOutlineButton

@@ -35,8 +35,8 @@ Complete reference for all microgateway configuration options, environment varia
 |----------|------|---------|-------------|
 | `PORT` | int | `8080` | HTTP API server port |
 | `HOST` | string | `0.0.0.0` | HTTP API server bind address |
-| `READ_TIMEOUT` | duration | `30s` | HTTP read timeout |
-| `WRITE_TIMEOUT` | duration | `30s` | HTTP write timeout |
+| `READ_TIMEOUT` | duration | `300s` | How long a client may take to send its request. It does not cut off streams |
+| `WRITE_TIMEOUT` | duration | `300s` | How long the gateway may take to send a response. On the LLM routes only the time spent sending to the client counts, not the wait for the vendor: a stream has this long for each piece it sends, a whole answer has it in all. There, `0` means 10 minutes, not unlimited. See [Time limits](../../docs/site/docs/proxy.md#time-limits) |
 | `IDLE_TIMEOUT` | duration | `120s` | HTTP idle timeout |
 | `SHUTDOWN_TIMEOUT` | duration | `30s` | Graceful shutdown timeout |
 
@@ -59,9 +59,11 @@ TLS_KEY_PATH=/etc/certs/server.key
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `GATEWAY_TIMEOUT` | duration | `5m` | Timeout for upstream LLM requests (high default for agentic workloads) |
-| `GATEWAY_MAX_REQUEST_SIZE` | bytes | `10MB` | Maximum request body size |
-| `GATEWAY_MAX_RESPONSE_SIZE` | bytes | `50MB` | Maximum response size |
+| `GATEWAY_TIMEOUT` | duration | `5m` | How long an LLM call that is not streamed may take. Streams have their own limits, below |
+| `GATEWAY_STREAM_IDLE_TIMEOUT` | duration | `5m` | Ends a stream when the vendor has sent nothing for this long, also before its first byte. Must be more than 0 and not above `GATEWAY_STREAM_MAX_DURATION` |
+| `GATEWAY_STREAM_MAX_DURATION` | duration | `30m` | Ends a stream that is still running after this long, all failover attempts together. Must be more than 0. To set it below 5 minutes, lower `GATEWAY_STREAM_IDLE_TIMEOUT` too, or the gateway does not start. See [Time limits](../../docs/site/docs/proxy.md#time-limits) |
+| `PROXY_MAX_REQUEST_BODY_BYTES` | bytes | `67108864` (64 MiB) | Largest request body, in bytes (a plain number). A larger one is refused with `413`. Some routes have lower limits of their own. See [Request limits](../../docs/site/docs/proxy.md#request-limits-and-client-headers) |
+| `GATEWAY_MAX_RESPONSE_SIZE` | bytes | `52428800` (50 MiB) | Most of one answer the gateway keeps in memory, in bytes (a plain number), counted after decompression. Larger answers still reach the client, unless the gateway has to hold them whole. See [Large answers](../../docs/site/docs/proxy.md#large-answers) |
 | `OVERLOAD_SHEDDING_ENABLED` | bool | `true` | Refuse new proxy requests with `503` + `Retry-After: 1` (OpenAI-shaped error, code `overloaded`) while the gateway is overloaded, instead of risking an out-of-memory kill. Management, health, metrics and plugin endpoints are never refused |
 | `OVERLOAD_MEMORY_LIMIT` | size | `auto` | Memory limit shedding is judged against (`2GiB`, `1536MiB`, bytes). Unset: `GOMEMLIMIT`, else the container's cgroup limit; with neither, only `MAX_INFLIGHT_REQUESTS` applies |
 | `OVERLOAD_MEMORY_THRESHOLD` | float | `0.85` | Fraction of the limit at which shedding starts (Go heap goal + goroutine stacks); it stops 5 points below |

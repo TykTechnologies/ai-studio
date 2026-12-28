@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,9 +13,7 @@ import (
 // This version buffers everything until Flush() is called
 type bufferedResponseCapture struct {
 	http.ResponseWriter
-	statusCode   int
-	buffer       *bytes.Buffer
-	header       http.Header
+	answerBuffer
 	written      bool
 	decompressed bool // Track if we've already decompressed response body
 }
@@ -24,8 +21,7 @@ type bufferedResponseCapture struct {
 func newBufferedResponseCapture(w http.ResponseWriter) *bufferedResponseCapture {
 	return &bufferedResponseCapture{
 		ResponseWriter: w,
-		buffer:         &bytes.Buffer{},
-		header:         make(http.Header),
+		answerBuffer:   newAnswerBuffer(),
 		written:        false,
 		decompressed:   false,
 	}
@@ -36,27 +32,19 @@ func (rc *bufferedResponseCapture) Header() http.Header {
 }
 
 func (rc *bufferedResponseCapture) WriteHeader(statusCode int) {
-	rc.statusCode = statusCode
+	rc.answered(statusCode)
 	// Don't write to client immediately - buffer for hooks to process
 }
 
 func (rc *bufferedResponseCapture) Write(b []byte) (int, error) {
 	// Just buffer the data as-is, don't try to decompress yet
 	// Decompression happens in WriteToClient() when the full response is available
-	rc.buffer.Write(b)
+	rc.add(b, rc.header.Get("Content-Encoding"))
 	return len(b), nil
 }
 
 func (rc *bufferedResponseCapture) CapturedBody() []byte {
-	// Decompress gzip content if present for analytics
-	contentEncoding := rc.Header().Get("Content-Encoding")
-	decompressed, err := decompressResponseBody(rc.buffer.Bytes(), contentEncoding)
-	if err != nil {
-		logger.Errorf("CapturedBody: Failed to decompress body: %v", err)
-		return rc.buffer.Bytes()
-	}
-
-	return decompressed
+	return rc.captured(rc.Header().Get("Content-Encoding")) // decoded, for analytics
 }
 
 // ModifyHeaders allows hooks to modify response headers before sending to client
@@ -95,7 +83,7 @@ func (rc *bufferedResponseCapture) ModifyBody(body []byte) {
 		return // Too late to modify
 	}
 
-	rc.buffer = bytes.NewBuffer(body)
+	rc.replace(body)
 }
 
 // ModifyStatusCode allows hooks to modify response status code before sending to client
@@ -190,12 +178,12 @@ func (rc *bufferedResponseCapture) tryDecompression() error {
 		return nil // Nothing to decompress
 	}
 
-	decompressed, err := decompressResponseBody(rc.buffer.Bytes(), contentEncoding)
+	decompressed, err := rc.plain(contentEncoding)
 	if err != nil {
 		return fmt.Errorf("decompression failed for encoding \"%s\": %w", contentEncoding, err)
 	}
 
-	rc.buffer = bytes.NewBuffer(decompressed)
+	rc.replace(decompressed)
 	rc.Header().Del("Content-Encoding") // Data is decompressed
 
 	rc.decompressed = true

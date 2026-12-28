@@ -206,6 +206,25 @@ describe("Issuers", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("explains the selected subject mode below the field", async () => {
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    const mode = within(dialog).getByRole("combobox", { name: "Subject mode" });
+    expect(mode).toHaveTextContent(/^Automatic$/);
+    expect(mode).toHaveAccessibleDescription(/service token of Keycloak, Auth0 or Entra.*check the sub claim of a service client's token/);
+    fireEvent.mouseDown(mode);
+    fireEvent.click(await screen.findByRole("option", { name: "Never a person" }));
+    expect(mode).toHaveTextContent(/^Never a person$/);
+    expect(mode).toHaveAccessibleDescription(/^For tokens without an act claim\. The client acts for itself/);
+    // The Entra adapter never reads the mode; the choice is kept.
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Identity adapter" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Microsoft Entra ID (with Agent ID)" }));
+    expect(mode).toHaveAttribute("aria-disabled", "true");
+    expect(mode).toHaveTextContent(/^Never a person$/);
+    expect(mode).toHaveAccessibleDescription(/^Not used with the Entra adapter/);
+  });
+
   it("creates an issuer that provisions users and maps their groups to teams", async () => {
     renderPage();
     fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
@@ -292,6 +311,19 @@ describe("Issuers", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
     expect(apiClient.post).toHaveBeenCalledWith("/token-auth/issuers", expect.objectContaining({ audience: "", allow_any_audience: true }));
+  });
+
+  it("names the optional claims that Entra agents need, with the Entra adapter only", async () => {
+    renderPage();
+    const section = await issuersSection();
+    fireEvent.click(within(section).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/Required for Entra agents/)).not.toBeInTheDocument();
+    fireEvent.mouseDown(within(dialog).getByLabelText("Identity adapter"));
+    fireEvent.click(await screen.findByRole("option", { name: /Microsoft Entra ID/ }));
+    const note = await within(dialog).findByText(/Required for Entra agents/);
+    for (const claim of ["idtyp", "xms_act_fct", "xms_sub_fct", "xms_par_app_azp"]) expect(note).toHaveTextContent(claim);
+    expect(note).toHaveTextContent("When an agent has an Entra agent ID binding, the gateway refuses its tokens for a user when they lack the claims that identify the agent.");
   });
 
   it("asks before Escape or Cancel drops a dialog's edits; closes a clean one at once", async () => {

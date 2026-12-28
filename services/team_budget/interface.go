@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // ErrEnterpriseFeature is returned by Community Edition for every operation
@@ -157,4 +158,17 @@ type Service interface {
 
 	// ClearCache drops cached settings, budgets and spend.
 	ClearCache()
+}
+
+// AllocationsValidator is implemented by team budget services that can check
+// the budgets of several Apps together (Enterprise). The community stub, which
+// allocates nothing, does not.
+type AllocationsValidator interface {
+	// ValidateAllocations checks new budgets (by App id; nil: no limit) of
+	// Apps that stay in their teams, read with id, team_id and
+	// monthly_budget. It returns ErrAllocationExceedsPool when they raise an
+	// allocation and all of the changes together do not fit a team's pool. It
+	// reads through tx and locks the budgets of the teams it checks until tx
+	// ends.
+	ValidateAllocations(tx *gorm.DB, apps []models.App, budgets map[uint]*float64) error
 }

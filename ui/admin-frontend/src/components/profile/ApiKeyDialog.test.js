@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { tryToDismissDialog } from "../../test-utils/oneTimeSecret";
 import ApiKeyDialog from "./ApiKeyDialog";
 import { rollMyApiKey, revokeMyApiKey } from "../../admin/services/meService";
 
@@ -45,6 +46,18 @@ describe("ApiKeyDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy API key" }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith("tyk-new-key-123"));
+
+    // Only Close closes it while the key is on screen.
+    tryToDismissDialog();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on a click outside and on Escape while it shows no key", () => {
+    render(<ApiKeyDialog open onClose={onClose} attributes={{ has_api_key: true }} />);
+    tryToDismissDialog();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("the rolled key is gone after the dialog closes and reopens", async () => {

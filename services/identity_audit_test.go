@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/agentkey"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -55,6 +56,7 @@ func TestAgentStatusAudit(t *testing.T) {
 	require.NoError(t, svc.DB.Model(robot).Update("account_type", models.AccountTypeService).Error)
 	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
+	require.NoError(t, agentkey.Approve(svc, agent.ID)) // approved: it awaits nothing
 	trail.take()
 
 	for _, step := range []struct {
@@ -166,7 +168,7 @@ func TestAgentStatusAudit_FromThePortal(t *testing.T) {
 	boss := newTokenUser(t, svc, "admin@example.com")
 	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, agentkey.Approve(svc, agent.ID))
 	trail.take()
 
 	_, err = svc.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
@@ -261,6 +263,14 @@ func TestRecordIdentityDenial(t *testing.T) {
 	assert.Equal(t, "edge-1", diffOf(t, rec)["edge_id"]["new"])
 	assert.Equal(t, "eu", diffOf(t, rec)["edge_namespace"]["new"])
 
+	// An agent's refused token, on behalf of nobody the gateway vouches for.
+	rec = record(&services.IdentityDenialEdge{EdgeID: "edge-1", Namespace: "eu"}, func(d *identityaudit.Denial) {
+		d.Code, d.Detail, d.SubjectID, d.SubjectVerification, d.SubjectIssuer = authidentity.ErrInvalidToken, "agent_unproven: the token lacks xms_act_fct", "", "", ""
+	})
+	assert.Equal(t, []string{"Agent token refused", "coder", ""}, []string{rec.Action, rec.UserName, rec.OnBehalfOf})
+	assert.Equal(t, 401, rec.Status)
+	assert.Equal(t, "invalid_token: agent_unproven: the token lacks xms_act_fct", rec.Error)
+
 	// A person's own key, a shared App key and an actor that is no agent here.
 	rec = record(nil, func(d *identityaudit.Denial) {
 		d.AppID, d.AgentID, d.UserID, d.SubjectID = plain.ID, 0, owner.ID, strconv.Itoa(int(owner.ID))
@@ -340,6 +350,7 @@ func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
 		"unknown kind of resource":     {eu, func(d *identityaudit.Denial) { d.ResourceType = "users" }},
 		"another namespace's resource": {&services.IdentityDenialEdge{Namespace: "us"}, func(*identityaudit.Denial) {}},
 		"ignored, but not a hint":      {eu, func(d *identityaudit.Denial) { d.Ignored = true }},
+		"an invalid token, no agent's": {eu, func(d *identityaudit.Denial) { d.Code, d.AgentID = authidentity.ErrInvalidToken, 0 }},
 		"a code that is not audited":   {eu, func(d *identityaudit.Denial) { d.Code = authidentity.ErrSubjectRequired }},
 	} {
 		t.Run(name, func(t *testing.T) {

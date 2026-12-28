@@ -42,9 +42,9 @@ const ADAPTERS = [
   ["entra", "Microsoft Entra ID (with Agent ID)"],
 ];
 const SUBJECT_MODES = [
-  ["auto", "Automatic: a person unless the subject is the client itself"],
-  ["always", "Always a person"],
-  ["never", "Never a person (the client acts for itself)"],
+  ["auto", "Automatic", "A person, unless the subject is the client ID or it is a service token of Keycloak, Auth0 or Entra. With another provider, check the sub claim of a service client's token: if it is not the client ID, it counts as a person."],
+  ["always", "Always a person", "The subject is a person, also in a service client's token."],
+  ["never", "Never a person", "The client acts for itself, also in a token a person signed in for."],
 ];
 
 // Each row has a key of its own, so React keeps a row's inputs (and the
@@ -261,7 +261,12 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               label="Subject mode"
               value={draft.subject_mode}
               onChange={(e) => set("subject_mode", e.target.value)}
-              helperText="For tokens without an act claim: is the subject a person?"
+              disabled={draft.adapter === "entra"}
+              helperText={
+                draft.adapter === "entra"
+                  ? "Not used with the Entra adapter, which reads this from Entra's own claims."
+                  : `For tokens without an act claim. ${SUBJECT_MODES.find(([value]) => value === draft.subject_mode)?.[2] || ""}`
+              }
             >
               {SUBJECT_MODES.map(([value, label]) => (
                 <MenuItem key={value} value={value}>
@@ -270,6 +275,13 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               ))}
             </TextField>
           </Box>
+          {draft.adapter === "entra" && (
+            <Alert severity="info">
+              Required for Entra agents: in Microsoft Entra ID, add idtyp, xms_act_fct, xms_sub_fct and xms_par_app_azp to the
+              optional access token claims of the API&apos;s app registration. When an agent has an Entra agent ID binding, the
+              gateway refuses its tokens for a user when they lack the claims that identify the agent.
+            </Alert>
+          )}
 
           <Box>
             <Typography variant="body2" sx={{ mb: 1 }}>

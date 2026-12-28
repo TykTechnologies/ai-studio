@@ -18,6 +18,7 @@ import {
   PrimaryButton,
 } from "../../styles/sharedStyles";
 import { getVendorName, getVendorLogo } from "../../utils/vendorLogos";
+import { longCacheWriteLabel, longCacheWriteUnset } from "../../utils/longCacheWrites";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const SectionTitle = ({ children }) => (
@@ -115,13 +116,13 @@ const ModelPriceDetail = () => {
             </FieldValue>
           </Grid>
           <Grid item xs={4}>
-            <FieldLabel>Cost per Million Cache Write Tokens, 1 Hour:</FieldLabel>
+            <FieldLabel>{longCacheWriteLabel(price.attributes.vendor)}:</FieldLabel>
           </Grid>
           <Grid item xs={8}>
             <FieldValue>
               {price.attributes.cache_write_1h_pt
                 ? `${(price.attributes.cache_write_1h_pt * 1000000).toFixed(2)} ${price.attributes.currency}`
-                : "Not set (billed at the cache write price)"}
+                : longCacheWriteUnset(price.attributes.vendor) || "Not set"}
             </FieldValue>
           </Grid>
           <Grid item xs={4}>

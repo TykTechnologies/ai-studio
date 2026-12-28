@@ -1093,6 +1093,38 @@ func (p *MyAgent) HandleAgentMessage(
 | `/api/v1/agents/{id}/activate` | POST | Activate agent |
 | `/api/v1/agents/{id}/deactivate` | POST | Deactivate agent |
 
+#### Agent responses
+
+Getting, listing, creating and updating an agent return the agent with its App. This example leaves out some fields:
+
+```json
+{
+  "data": {
+    "id": 1,
+    "name": "My Custom Agent",
+    "is_active": true,
+    "created_at": "2026-12-26T05:52:35Z",
+    "updated_at": "2026-12-26T05:52:35Z",
+    "app_id": 1,
+    "app": {
+      "id": 1,
+      "name": "Support App",
+      "llms": [{ "id": 1, "name": "GPT", "vendor": "openai" }],
+      "tools": [{ "id": 1, "name": "Weather", "tool_type": "REST" }],
+      "datasources": [{ "id": 1, "name": "Manual", "db_source_type": "pgvector" }]
+    }
+  }
+}
+```
+
+- `created_at` and `updated_at` are also returned as `CreatedAt` and `UpdatedAt`, for existing clients.
+- `app.llms`, `app.tools` and `app.datasources` contain only the fields shown, never keys, endpoints or connection strings. To read more, use the API of the resource itself.
+- A list is empty if the App has no such resources, or if you don't have read permission for that kind of resource.
+- After a create or update, the lists are `null` if they could not be loaded. The agent is saved.
+- If you can't see the App because it is in another Workspace, `app` is left out and `app_hidden` is `true`.
+
+The Portal endpoints (`/common/agents`) return neither the App nor `created_at` and `updated_at`; the dates are only in `CreatedAt` and `UpdatedAt`.
+
 ### Agent Communication (Users)
 
 | Endpoint | Method | Description |
@@ -1148,6 +1180,8 @@ func (p *MyAgentPlugin) HandleAgentMessage(req *pb.AgentMessageRequest, stream p
 - Check SDK is initialized
 - Ensure LLMs are available in app configuration
 - Review LLM provider credentials
+- With `AGENT_GATEWAY_URL` set, a `401` can mean that this gateway doesn't serve the namespace of the agent's App. See [Gateway for agent plugins](./configuration.md#gateway-for-agent-plugins)
+- An LLM answer over 64 MB or a decision answer over 8 MB is an error
 
 ### Streaming Not Working
 

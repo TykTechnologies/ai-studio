@@ -114,9 +114,21 @@ describe("timeline model", () => {
 });
 
 describe("TimelineView", () => {
+  it.each([
+    ["no agent", []],
+    ["two root agents", [...agents, { id: "root2", name: "other", declared: true, first_seen: at(1) }]],
+  ])("does not mark the Session lane, which no client named: %s", (_, list) => {
+    renderTimeline(spans, { ...detail, agents: list });
+    expect(screen.getAllByTestId("timeline-lane")[0].textContent).toBe("Session");
+  });
+
   it("renders lanes, bars by kind, inferred hatching, error colour, gateway ticks, the gap label and turn rules", () => {
     renderTimeline();
-    expect(screen.getAllByTestId("timeline-lane").map((l) => l.textContent)).toEqual(["planner", "↳ researcher", "↳ Agent 3 (inferred)"]);
+    expect(screen.getAllByTestId("timeline-lane").map((l) => l.textContent)).toEqual([
+      "planner(declared, not verified)",
+      "↳ researcher(declared, not verified)",
+      "↳ Agent 3 (inferred)",
+    ]);
     expect(bar(tool.span_id)).toHaveStyle({ backgroundImage: expect.stringContaining("repeating-linear-gradient") });
     expect(bar(llm2.span_id)).toHaveStyle({ backgroundColor: testTheme.palette.error.main });
     expect(within(bar(llm2.span_id)).getByTestId("gateway-tick")).toBeInTheDocument();

@@ -112,7 +112,7 @@ func TestAppBindings_Uniqueness(t *testing.T) {
 
 		bind := func(app uint, kind string, issuer uint, value string) error {
 			b := &AppTokenBinding{AppID: app, Kind: kind, IssuerID: issuer, ClientID: value}
-			if kind == AppBindingTokenClient {
+			if issuer != 0 {
 				b.TenantID = "tenant"
 			}
 			return CreateAppBinding(db, b)
@@ -155,7 +155,10 @@ func TestAppBindings_Validation(t *testing.T) {
 		{"token client without issuer", AppTokenBinding{Kind: AppBindingTokenClient, TenantID: "t", ClientID: "c"}, false},
 		{"token client without tenant", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, false},
 		{"token client with a blank tenant", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, TenantID: "  ", ClientID: "c"}, false},
-		{"token subject needs no tenant", AppTokenBinding{Kind: AppBindingTokenSubject, IssuerID: 1, ClientID: "s"}, true},
+		{"token subject", AppTokenBinding{Kind: AppBindingTokenSubject, IssuerID: 1, TenantID: "t", ClientID: "s"}, true},
+		{"token subject without tenant", AppTokenBinding{Kind: AppBindingTokenSubject, IssuerID: 1, ClientID: "s"}, false},
+		{"entra agent", AppTokenBinding{Kind: AppBindingEntraAgent, IssuerID: 1, TenantID: "t", ClientID: "o"}, true},
+		{"entra agent with a blank tenant", AppTokenBinding{Kind: AppBindingEntraAgent, IssuerID: 1, TenantID: " ", ClientID: "o"}, false},
 		{"key", AppTokenBinding{Kind: AppBindingKey, ClientID: "12"}, true},
 		{"key not an id", AppTokenBinding{Kind: AppBindingKey, ClientID: "sk-abc"}, false},
 		{"key with issuer", AppTokenBinding{Kind: AppBindingKey, IssuerID: 1, ClientID: "12"}, false},
@@ -186,6 +189,18 @@ func TestAppBindings_Validation(t *testing.T) {
 				assert.ErrorIs(t, err, ErrInvalidBinding)
 			}
 		})
+	}
+}
+
+func TestNormalizeAppBinding_MessageNamesKind(t *testing.T) {
+	for want, b := range map[string]AppTokenBinding{
+		"an entra_agent binding needs a tenant ID":        {Kind: AppBindingEntraAgent, IssuerID: 1, ClientID: "v"},
+		"an entra_agent binding needs a token issuer":     {Kind: AppBindingEntraAgent, TenantID: "t", ClientID: "v"},
+		"a token_subject binding needs a tenant ID":       {Kind: AppBindingTokenSubject, IssuerID: 1, ClientID: "v"},
+		"an oauth_client binding has no issuer or tenant": {Kind: AppBindingOAuthClient, IssuerID: 1, ClientID: "v"},
+		"a cimd binding has no issuer or tenant":          {Kind: AppBindingCIMD, IssuerID: 1, ClientID: "https://client.example/metadata"},
+	} {
+		assert.ErrorContains(t, NormalizeAppBinding(&b), ": "+want)
 	}
 }
 

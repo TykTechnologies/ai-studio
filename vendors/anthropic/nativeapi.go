@@ -556,6 +556,7 @@ type resultMessage struct {
 		CacheReadInputTokens     int    `json:"cache_read_input_tokens"`
 		ServiceTier              string `json:"service_tier"`
 
+		CacheCreation       responses.AnthropicCacheCreation       `json:"cache_creation"`
 		OutputTokensDetails responses.AnthropicOutputTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
@@ -594,6 +595,7 @@ func viewResultLine(line []byte) (nativeapi.ResultView, error) {
 		OutputTokens:             m.Usage.OutputTokens,
 		CacheCreationInputTokens: m.Usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     m.Usage.CacheReadInputTokens,
+		CacheWrite1hInputTokens:  m.Usage.CacheCreation.Ephemeral1hInputTokens,
 		ReasoningTokens:          m.Usage.OutputTokensDetails.ThinkingTokens,
 		Tier:                     tier,
 		Multiplier:               mult,

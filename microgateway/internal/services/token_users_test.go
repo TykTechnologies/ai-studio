@@ -35,10 +35,13 @@ import (
 //
 //	user:<subject>:<client>     a token with a verified subject
 //	asserted:<subject>:<client> the same subject, asserted
+//	entra:<subject>:<client>    the same without the claims that identify an
+//	                            agent (UnprovenAgent)
 //	cc:<client>                 a client-credentials token (no subject)
 //	act:<subject>:<client>:<actor> a delegated token with a verified actor
 //	                               (no subject: one without a person)
 //	                               "<id>@<issuer>": the act names its issuer
+//	asserted-act:<subject>:<client>:<actor> the same, the actor asserted
 type userValidator struct{}
 
 func (userValidator) Update(tokenauth.Config) {}
@@ -47,7 +50,7 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 	parts := strings.SplitN(tokenauth.BearerToken(credential), ":", 4)
 	res := &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t"}
 	switch {
-	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted"):
+	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted" || parts[0] == "entra"):
 		v := authidentity.VerificationVerified
 		if parts[0] == "asserted" {
 			v = authidentity.VerificationAsserted
@@ -55,7 +58,14 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		res.ClientID = parts[2]
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: v}, Client: &authidentity.Client{ID: parts[2]}}
 		res.Subject = parts[1]
-	case len(parts) == 4 && parts[0] == "act":
+		if parts[0] == "entra" {
+			res.UnprovenAgent = &tokenauth.UnprovenAgent{ClientID: parts[2], Detail: "the token lacks xms_act_fct"}
+		}
+	case len(parts) == 4 && (parts[0] == "act" || parts[0] == "asserted-act"):
+		v := authidentity.VerificationVerified
+		if parts[0] == "asserted-act" {
+			v = authidentity.VerificationAsserted
+		}
 		actor, issuer, named := strings.Cut(parts[3], "@")
 		if named {
 			issuer = "https://" + issuer
@@ -64,7 +74,7 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		}
 		res.ClientID, res.Subject, res.Actor = parts[2], parts[1], actor
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified},
-			Actor: &authidentity.Principal{Issuer: issuer, ID: actor, Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[2]}}
+			Actor: &authidentity.Principal{Issuer: issuer, ID: actor, Verification: v}, Client: &authidentity.Client{ID: parts[2]}}
 		if parts[1] == "" {
 			res.Identity.Subject = nil
 		}
@@ -217,6 +227,7 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 		{IssuerId: 7, IssuerKey: "another-key", Subject: "stale", UserId: edgeUser},
 		tokenUserLink("cli", edgeUser, 1), // the client id, linked as a subject
 	}))
+	tellNoAgents(t, store)
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 	a.SetCredentialSync(currentCredentialList(t, db))
 	asks := &provisionRequests{}

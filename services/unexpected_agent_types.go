@@ -151,7 +151,7 @@ func unexpectedAgentTypeRecipients(db *gorm.DB, projectID uint) ([]models.User, 
 
 func (s *Service) unexpectedAgentTypeText(ctx context.Context, u projects.UnexpectedAgentType) (title, content string, err error) {
 	db := s.DB.WithContext(ctx)
-	appID, err := u.LastApp(db)
+	appID, err := u.SourceApp(db)
 	if err != nil {
 		return "", "", err
 	}
@@ -178,7 +178,7 @@ func (s *Service) unexpectedAgentTypeText(ctx context.Context, u projects.Unexpe
 	if app.Name != "" {
 		from = ", App " + EscapeMarkdown(app.Name)
 	}
-	content = fmt.Sprintf("Project %s received LLM calls from the agent type %s, which is not one of its expected agent types (%s). %s\n\nLatest call: %s UTC%s.\n\nIf this agent type may be used, add it to the project's expected agent types.",
-		name, agentType, EscapeMarkdown(strings.Join(u.Expected, ", ")), trust, u.LastCall.Format("2006-01-02 15:04"), from)
+	content = fmt.Sprintf("Project %s received LLM calls from the agent type %s, which is not one of its expected agent types (%s). %s\n\nLatest such call: %s UTC%s.\n\nIf this agent type may be used, add it to the project's expected agent types.",
+		name, agentType, EscapeMarkdown(strings.Join(u.Expected, ", ")), trust, u.SourceCall.Format("2006-01-02 15:04"), from)
 	return fmt.Sprintf("Unexpected agent type in project %s: %s", name, agentType), content, nil
 }

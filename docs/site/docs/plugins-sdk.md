@@ -591,6 +591,8 @@ From AI Studio 2.3, the Microgateway sets two keys in `ctx.Metadata` on post_aut
 
 They are a convenience only. Hosts before 2.3 do not set them, so a plugin that has to run on older hosts must not rely on them. Instead, read the request directly with `plugin_sdk.RequestModel(vendor, path, body)` and `plugin_sdk.IsStreamingRequest(vendor, path, body)`, which return the same values.
 
+From 2.4 `OnStreamComplete` also gets `response_truncated`, set to `"true"`, when the stream was larger than the gateway keeps in memory (see [Large answers](./proxy.md#large-answers)). `AccumulatedResponse` is then empty. A plugin that caches or stores answers must check this key.
+
 ### Runtime Detection
 
 Plugins can adapt behavior based on runtime:
@@ -774,7 +776,7 @@ func NewMyPlugin() *MyPlugin {
 
 Every hook call is one gRPC message between the host and your plugin: for `HandlePostAuth` the request body plus headers and context, for `OnBeforeWrite` the whole buffered response, for `OnStreamComplete` the accumulated stream plus the request body. `plugin_sdk.Serve` (and the older `gatewayplugin` SDK's `ServePlugin`) accept messages up to 64 MiB, or `PLUGIN_GRPC_MAX_MSG_BYTES` bytes when the operator sets it.
 
-Plugins built on an SDK before 2.3.0 accept only 4 MiB, gRPC's default. On the gateway, a request-path hook (`pre_auth`, `auth`, `post_auth`) refusing a larger request makes the request fail with `413`; a response hook refusing one is skipped. **Rebuild request-path plugins on the 2.3.0 SDK.** See [Plugin message size](./plugins-deployment.md#plugin-message-size).
+Plugins built on an SDK before 2.3.0 accept only 4 MiB, gRPC's default. On the gateway, a request-path hook (`pre_auth`, `auth`, `post_auth`) refusing a larger request makes the request fail with `413`; a response hook refusing a larger answer is skipped, so it neither changes nor blocks that answer. **Rebuild both kinds on SDK 2.3.0 or later.** See [Plugin message size](./plugins-deployment.md#plugin-message-size).
 
 ## Error Handling
 

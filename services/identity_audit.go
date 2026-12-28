@@ -167,6 +167,7 @@ var identityDenialActions = map[string]string{
 	authidentity.ErrInsufficientIdentityAssurance: "Identity assurance denied",
 	authidentity.ErrDelegationDepthExceeded:       "Delegation depth denied",
 	authidentity.ErrOnBehalfOfNotPermitted:        "On-behalf-of hint rejected",
+	authidentity.ErrInvalidToken:                  "Agent token refused",
 }
 
 // identityDenialTimeout bounds recording one refusal. It is under the time
@@ -204,7 +205,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		return nil
 	}
 	action, ok := identityDenialActions[d.Code]
-	if !ok || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
+	if !ok || !d.Recordable() || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return ErrIdentityDenialRefused
 	}
 	ctx, cancel := context.WithTimeout(ctx, identityDenialTimeout)
@@ -342,7 +343,7 @@ func BoundEdgeDenial(d *identityaudit.Denial) bool {
 	if _, ok := denialResourceTables[d.ResourceType]; !ok && d.ResourceType != "" {
 		return false
 	}
-	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
+	if !d.Recordable() || d.Suppressed < 0 || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return false
 	}
 	d.Suppressed = min(d.Suppressed, math.MaxInt32)

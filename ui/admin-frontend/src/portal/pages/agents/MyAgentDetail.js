@@ -15,6 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import { AssuranceHeading, assuranceLevelsText } from "../../../admin/components/agent-identities/AssuranceLevels";
 import MyAgentAccess, { NotStopped, SuspendAtProviderNotice, switchedOff } from "./MyAgentAccess";
 import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
@@ -198,7 +199,7 @@ const MyAgentDetail = () => {
           </Field>
         )}
         <Field label="Agent type">{agent.agent_type || "None"}</Field>
-        <Field label="Minimum assurance">{agent.min_assurance || "None"}</Field>
+        <Field label="Minimum assurance required">{agent.min_assurance || "None"}</Field>
         {body.spend_tracked && (
           <Field label="Spend this period" testId="my-agent-spend">
             {spendText(agent.usage)}
@@ -228,6 +229,9 @@ const MyAgentDetail = () => {
               <TableCell>Kind</TableCell>
               <TableCell>Identifier</TableCell>
               <TableCell>Tenant</TableCell>
+              <TableCell>
+                <AssuranceHeading />
+              </TableCell>
               <TableCell>Approval</TableCell>
             </TableRow>
           </TableHead>
@@ -240,6 +244,7 @@ const MyAgentDetail = () => {
                   {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
                 </TableCell>
                 <TableCell>{b.tenant_id || "—"}</TableCell>
+                <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
                 <TableCell>{b.approval_status || "—"}</TableCell>
               </TableRow>
             ))}

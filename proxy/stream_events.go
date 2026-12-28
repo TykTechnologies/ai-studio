@@ -28,7 +28,7 @@ import (
 // reads untouched, as it always has.
 
 // bedrockInvokeStream reports a Bedrock InvokeModelWithResponseStream path,
-// whose binary event stream the gateway does not read.
+// whose events the response filters do not read: they hold the model's own.
 func bedrockInvokeStream(path string) bool {
 	return strings.Contains(strings.ToLower(path), "invoke-with-response-stream")
 }
@@ -41,11 +41,12 @@ func bedrockInvokeStream(path string) bool {
 // streamGenerateContent without alt=sse is JSON, but an array, and stays a
 // stream. whole is true with the body read in full; otherwise resp.Body is
 // left to be read as a stream (replaced by a reader holding what was
-// peeked).
-func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
+// peeked). One larger than limit is read on for its usage, up to maxExpansion
+// times the limit, but not kept: large has what is needed to charge it.
+func plainJSONAnswer(resp *http.Response, limit int) (body []byte, large *largeAnswer, whole bool, err error) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	br := bufio.NewReader(resp.Body)
 	resp.Body = struct {
@@ -58,16 +59,22 @@ func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
 			// The body ended (or failed) before any JSON value: a stream
 			// reader deals with it.
 			_ = perr
-			return nil, false, nil
+			return nil, nil, false, nil
 		}
 		switch c := b[n-1]; c {
 		case ' ', '\t', '\r', '\n':
 			continue
 		case '{':
-			body, err = io.ReadAll(resp.Body)
-			return body, err == nil, err
+			body, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+			if err == nil && len(body) > limit {
+				large = newLargeAnswer("", limit)
+				_, _ = large.Write(body)
+				err = large.readFrom(large, resp.Body, maxExpansion-1)
+				body = nil
+			}
+			return body, large, err == nil, err
 		}
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 }
 
@@ -129,6 +136,11 @@ type eventFramer struct {
 	// event's end without finding one, so a large event arriving in many
 	// reads is not searched again from its start each time.
 	scanned int
+	// skip: how much of an AWS event stream's message is still to come, of which
+	// the start was dropped (dropUnfinished).
+	skip int
+	// dead: the rest of the body is not read (dropUnfinished).
+	dead bool
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -151,6 +163,17 @@ func newEventFramer(contentType string) *eventFramer {
 
 // feed adds b and returns the events it completed.
 func (f *eventFramer) feed(b []byte) []streamEvent {
+	if f.dead {
+		return nil
+	}
+	if f.skip > 0 {
+		n := min(f.skip, len(b))
+		if f.skip -= n; f.skip > 0 {
+			return nil
+		}
+		f.buf = append(f.buf, b[n:]...)
+		return append([]streamEvent{{raw: b[:n:n], undecoded: true}}, f.frame()...)
+	}
 	f.buf = append(f.buf, b...)
 	return f.frame()
 }
@@ -269,14 +292,24 @@ func (f *eventFramer) frame() []streamEvent {
 	return f.arrayEvents()
 }
 
+// messageLength is the length of the event stream message b starts with, not ok
+// when it is not a valid one.
+func messageLength(b []byte) (total int, ok bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	total = int(binary.BigEndian.Uint32(b))
+	return total, total >= 16 && total <= maxEventStreamMessage
+}
+
 // eventStreamEvents releases every complete event stream message: its name
 // is its :event-type header ("exception:<type>" for an exception), its data
 // the payload.
 func (f *eventFramer) eventStreamEvents() []streamEvent {
 	var out []streamEvent
 	for len(f.buf) >= 12 {
-		total := int(binary.BigEndian.Uint32(f.buf[:4]))
-		if total < 16 || total > maxEventStreamMessage {
+		total, ok := messageLength(f.buf)
+		if !ok {
 			// Not a stream the gateway can frame: no more events; the rest
 			// is relayed by flush.
 			return out
@@ -302,6 +335,35 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 		f.buf = f.buf[total:]
 	}
 	return out
+}
+
+// dropUnfinished drops the bytes of the event that is still arriving and
+// returns them. The framer goes on to look for its end: the next event it
+// releases is what was left of this one. In an AWS event stream the message's
+// length says where that is; one without a valid length is read no further, as
+// its bytes would pile up.
+func (f *eventFramer) dropUnfinished() []byte {
+	if f.wire == wireEventStream {
+		dropped := f.buf
+		f.buf = nil
+		if total, ok := messageLength(dropped); ok && total > len(dropped) {
+			f.skip = total - len(dropped)
+		} else {
+			f.dead = true
+		}
+		return dropped
+	}
+	n := len(f.buf)
+	if f.wire == wireSSE {
+		n -= min(3, n) // may be a part of the blank line
+	}
+	dropped := f.buf[:n]
+	f.buf = append([]byte(nil), f.buf[n:]...)
+	f.scan, f.scanned = 0, 0
+	if f.elemStart >= 0 {
+		f.elemStart = 0
+	}
+	return dropped
 }
 
 // flush returns what is left at the end of the body as one last event
@@ -457,6 +519,9 @@ func (d streamDialect) textParts(ev streamEvent) (reasoning, answer string) {
 		return "", ""
 	}
 	if d == "bedrock" {
+		if ev.name == "chunk" {
+			return bedrockChunkText(bedrockChunk(ev))
+		}
 		if ev.name != "contentBlockDelta" {
 			return "", ""
 		}

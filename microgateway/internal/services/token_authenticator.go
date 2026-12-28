@@ -11,9 +11,11 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
@@ -281,10 +283,73 @@ func (a *TokenAuthenticator) tokenClient(res *tokenauth.Result) (tokenClient, er
 		return c, a.clientAppOff(res, binding.AppID)
 	}
 	c.bound, c.appID = ok, binding.AppID
+	if err := a.unprovenAgent(res); err != nil {
+		return c, err
+	}
+	if err := agentOfOtherTenant(res); err != nil {
+		return c, err
+	}
 	if c.user = a.tokenUser(res); c.user.link.Disabled {
 		return c, userDisabled(res, c.appID)
 	}
 	return c, nil
+}
+
+// unprovenAgent refuses a token without the claims that identify an agent
+// (tokenauth.UnprovenAgent) when its client is bound as an Entra agent. The
+// registry answers from memory. While the edge cannot read the agents it last
+// held, or the control plane has not sent it any yet, a client it does not know
+// as one gets a retryable 503.
+func (a *TokenAuthenticator) unprovenAgent(res *tokenauth.Result) error {
+	token := res.UnprovenAgent
+	if token == nil {
+		return nil
+	}
+	registry := InstalledAgents()
+	agent := registry.EntraAgent(res.IssuerID, token.ClientID)
+	if agent == nil {
+		switch {
+		case registry.Unchecked():
+			return fmt.Errorf("the token's client may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+		case registry.Untold():
+			return fmt.Errorf("the token's client may be an agent, and the control plane has not sent this gateway its agents yet: %w", coresvc.ErrCredentialCheckUnavailable)
+		}
+		return nil
+	}
+	// The refusal names the agent, and no subject.
+	refused := *res
+	refused.Identity = &authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT, Client: &authidentity.Client{ID: res.ClientID},
+		Actor: &authidentity.Principal{Issuer: installedIssuer(res.IssuerID).GetIssuerUrl(), ID: token.ClientID, Verification: authidentity.VerificationVerified}}
+	if !agent.Usable() {
+		return refusedToken(&refused, agent.AppID, agentSuspended(agent.AppID))
+	}
+	return agentTokenRefused(&refused, agent, tokenauth.ReasonAgentUnproven, token.Detail)
+}
+
+// agentOfOtherTenant refuses a token that names an agent whose binding has
+// another tenant than the token, or none (agentregistry.Registry.OtherTenant).
+// While the edge cannot read the agents it last held, one it does not find is
+// left to the checks of the actor.
+func agentOfOtherTenant(res *tokenauth.Result) error {
+	agent := InstalledAgents().OtherTenant(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID,
+		IssuerURL: installedIssuer(res.IssuerID).GetIssuerUrl(), TenantID: res.TenantID})
+	switch {
+	case agent == nil:
+		return nil
+	case !agent.Usable():
+		return refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
+	}
+	return agentTokenRefused(res, agent, tokenauth.ReasonAgentTenant,
+		"the tenant ID of the agent's identity binding is not the token's: check the binding, and if it is wrong, remove it and add it with the agent's tenant ID")
+}
+
+// agentTokenRefused is the refusal of a token of agent's as invalid_token,
+// which the audit trail records with detail.
+func agentTokenRefused(res *tokenauth.Result, agent *agentregistry.Agent, reason tokenauth.Reason, detail string) error {
+	answer := authidentity.NewError(authidentity.ErrInvalidToken, string(reason)+": "+detail).ForApp(agent.AppID)
+	answer.Audit = true
+	return refusedToken(res, agent.AppID, &answeredRefusal{answer: answer,
+		refusal: &tokenauth.RefusalError{Reason: reason, IssuerSlug: res.IssuerSlug, Err: errors.New(detail)}})
 }
 
 // clientAppOff refuses a client bound to an App that is not served now: an

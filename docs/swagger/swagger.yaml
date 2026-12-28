@@ -510,6 +510,20 @@ definitions:
     properties:
       approval_status:
         type: string
+      assurance_levels:
+        description: |-
+          AssuranceLevels are the assurance levels the gateways record for calls
+          identified this way, weakest first. An identity provider's client,
+          subject or Entra agent has two: jwt when the agent calls on its own,
+          delegated when its token also proves the user it acts for.
+        items:
+          enum:
+          - key
+          - jwt
+          - delegated
+          - attested
+          type: string
+        type: array
       id:
         type: integer
       issuer_id:
@@ -518,8 +532,9 @@ definitions:
         type: string
       switched_off:
         description: |-
-          SwitchedOff is true for an agent's own key that is switched off (the
-          portal's agent detail only): it identifies no call until it is on.
+          SwitchedOff is true for the App's own key when it is switched off: it
+          identifies no call until it is on. Only the portal's agent detail and
+          the list of an App's bindings say so.
         type: boolean
       tenant_id:
         type: string
@@ -532,6 +547,12 @@ definitions:
         items:
           $ref: '#/definitions/api.AppBindingOutput'
         type: array
+      own_key:
+        allOf:
+        - $ref: '#/definitions/api.AppOwnKeyOutput'
+        description: |-
+          OwnKey is there when the App has a key of its own, which identifies it
+          without a binding, whether or not a key binding is stored too.
     type: object
   api.AppDetailResponse:
     description: App detail response model
@@ -830,6 +851,23 @@ definitions:
       slug:
         type: string
     type: object
+  api.AppOwnKeyOutput:
+    properties:
+      assurance_levels:
+        items:
+          enum:
+          - key
+          - jwt
+          - delegated
+          - attested
+          type: string
+        type: array
+      switched_off:
+        description: |-
+          SwitchedOff: the key is switched off, so it identifies no call until it
+          is on.
+        type: boolean
+    type: object
   api.AppPromptTemplateApproveInput:
     properties:
       content_hash:
@@ -909,6 +947,14 @@ definitions:
             type: string
           assert_subject_pattern:
             type: string
+          awaiting_approval:
+            description: |-
+              AwaitingApproval: the agent waits for an administrator before it
+              serves, whatever agent_status says (a user's agent is stored as
+              active until then, a project's as suspended). Set in GET and
+              POST /apps, GET and PATCH /apps/{id}, and the answers of activate,
+              deactivate, suspend, reactivate and revoke; absent elsewhere.
+            type: boolean
           awaiting_portal_approval:
             description: |-
               AwaitingPortalApproval: an agent registered in the portal with a
@@ -7709,8 +7755,9 @@ definitions:
         description: |-
           Adapter maps the tokens to the identity context: generic (the
           default). SubjectMode says whether a token without an act claim
-          names a human: auto (the default: when its subject is not the
-          client), always or never.
+          names a human: auto (the default: unless its subject is the client
+          or it is a service token of Keycloak, Auth0 or Entra), always or
+          never.
         type: string
       additional_claims:
         additionalProperties:
@@ -14890,10 +14937,11 @@ definitions:
       token_audience:
         description: |-
           TokenAudience is the audience an OAuth 2.1 client's token must carry.
-          Empty means the proxy's endpoint URL, which Studio also publishes as
-          the protected resource (RFC 9728 resource, RFC 8707). Tyk validates
-          the token against the authorization servers' JWKS (their RFC 8414
-          metadata); one that issues opaque tokens is refused.
+          Empty means the proxy's endpoint URL. The protected resource that
+          Studio publishes (RFC 9728 resource, RFC 8707) is the endpoint URL,
+          whatever the audience. Tyk validates the token against the
+          authorization servers' JWKS (their RFC 8414 metadata); one that issues
+          opaque tokens is refused.
         type: string
       tool_catalogue_ids:
         items:
@@ -18839,7 +18887,9 @@ paths:
         in: query
         name: kind
         type: string
-      - description: 'active, suspended or revoked: only agent Apps in this status'
+      - description: 'active, suspended, revoked or awaiting_approval: only agent
+          Apps with this status. An agent that waits for an administrator is listed
+          under awaiting_approval only'
         in: query
         name: agent_status
         type: string
@@ -19078,8 +19128,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate the credential associated with an app. 409 for an agent
-        App that is suspended (resume the agent instead) or revoked (final).
+      description: Activate the credential associated with an app. For an agent App
+        that awaits approval this approves it and needs apps:publish (403 without
+        it). 409 for an agent App that is suspended (resume the agent instead) or
+        revoked (final).
       parameters:
       - description: App ID
         in: path
@@ -19093,6 +19145,10 @@ paths:
           description: No Content
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
@@ -19112,7 +19168,13 @@ paths:
     get:
       description: 'Every identity that resolves to the App: its key, token clients
         and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A
-        binding resolves to one App only.'
+        binding resolves to one App only. assurance_levels are the assurance levels
+        the gateways record for calls identified by the binding, weakest first (key,
+        jwt, delegated, attested): two when it depends on whether the agent calls
+        on its own (jwt) or for a user its token proves (delegated). own_key is there
+        when the App has a key of its own, which identifies it without a stored binding.
+        switched_off says, on both, that the key is switched off and identifies no
+        call.'
       parameters:
       - description: App ID
         in: path
@@ -19838,8 +19900,9 @@ paths:
         if the suspension switched it off (a key deactivated by hand stays off). An
         agent suspended here, its owner''s suspension included, can be resumed only
         here: the portal''s resume answers 409. Revoked is final (409 afterwards).
-        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
-        not confirmed to be off. 400 for an App that is not an agent.'
+        Reactivating an agent that awaits approval answers 409: approve or reject
+        it. After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk
+        has not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -19907,8 +19970,9 @@ paths:
         if the suspension switched it off (a key deactivated by hand stays off). An
         agent suspended here, its owner''s suspension included, can be resumed only
         here: the portal''s resume answers 409. Revoked is final (409 afterwards).
-        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
-        not confirmed to be off. 400 for an App that is not an agent.'
+        Reactivating an agent that awaits approval answers 409: approve or reject
+        it. After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk
+        has not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -19947,8 +20011,9 @@ paths:
         if the suspension switched it off (a key deactivated by hand stays off). An
         agent suspended here, its owner''s suspension included, can be resumed only
         here: the portal''s resume answers 409. Revoked is final (409 afterwards).
-        After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk has
-        not confirmed to be off. 400 for an App that is not an agent.'
+        Reactivating an agent that awaits approval answers 409: approve or reject
+        it. After a suspend or revoke, warnings names the agent''s Tyk keys that Tyk
+        has not confirmed to be off. 400 for an App that is not an agent.'
       parameters:
       - description: App ID
         in: path
@@ -20110,8 +20175,9 @@ paths:
     post:
       description: 'Refuses an App auto-provisioned for a token client while approval
         was required, or an agent registered in the portal: the App is deleted, or
-        for a project''s agent revoked. 409 when the App is not awaiting approval.
-        Needs the delete permission on apps, as deleting an App does. Enterprise.'
+        for a project''s agent revoked. 409 when the App is not awaiting approval,
+        or is an agent in use already. Needs the delete permission on apps, as deleting
+        an App does. Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -22192,10 +22258,12 @@ paths:
         agents in the projects they are an active member of or hold a role on (owned
         by the project, or one of its agent members). Never another user''s agent
         that is only charged to a shared project. Filters: scope (own, project), project_id,
-        status (active, suspended, revoked) and agent_type. Each agent carries its
-        spend this period against its allocation and 30-day requests, and last_seen_at,
-        its latest LLM, tool or MCP call; can_manage is true for its owner and its
-        project''s Leads. Newest first, paged by page and page_size (at most 100).'
+        status (active, suspended, revoked, or awaiting_approval for an agent that
+        waits for an administrator, which none of the others lists) and agent_type.
+        Each agent carries its spend this period against its allocation and 30-day
+        requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is
+        true for its owner and its project''s Leads. Newest first, paged by page and
+        page_size (at most 100).'
       parameters:
       - description: own or project
         in: query
@@ -22205,7 +22273,7 @@ paths:
         in: query
         name: project_id
         type: integer
-      - description: active, suspended or revoked
+      - description: active, suspended, revoked or awaiting_approval
         in: query
         name: status
         type: string
@@ -23974,6 +24042,11 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/api.MyProjectBody'
+        "400":
+          description: The caller's team has no budget left for the allocation; the
+            invite stays pending
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "402":
           description: Payment Required
           schema:
@@ -25141,9 +25214,10 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing credential's information. 409 when active is
-        true for the key of an agent App that is suspended (resume the agent instead)
-        or revoked (final).
+      description: Update an existing credential's information. Setting active true
+        for the key of an agent App that awaits approval approves the agent and needs
+        apps:publish as well (403 without it). 409 when active is true for the key
+        of an agent App that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -25167,6 +25241,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: Conflict
           schema:
@@ -25184,8 +25262,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate a credential by its ID. 409 for the key of an agent App
-        that is suspended (resume the agent instead) or revoked (final).
+      description: Activate a credential by its ID. For the key of an agent App that
+        awaits approval this approves the agent and needs apps:publish as well (403
+        without it). 409 for the key of an agent App that is suspended (resume the
+        agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -25201,6 +25281,10 @@ paths:
             $ref: '#/definitions/api.CredentialResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":

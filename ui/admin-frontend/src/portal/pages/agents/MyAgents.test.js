@@ -115,10 +115,10 @@ describe("MyAgents", () => {
     routes([mine, agent(3, { name: "new-bot", awaiting_approval: true })]);
     renderPage();
     const row = await screen.findByTestId("my-agent-3");
-    expect(within(row).getByText("Awaiting admin approval")).toBeInTheDocument();
+    expect(within(row).getByText("Awaiting approval")).toBeInTheDocument();
     expect(within(row).queryByText("active")).not.toBeInTheDocument();
     expect(within(screen.getByTestId("my-agent-1")).getByText("active")).toBeInTheDocument();
-    expect(within(screen.getByTestId("my-agent-1")).queryByText("Awaiting admin approval")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-1")).queryByText("Awaiting approval")).not.toBeInTheDocument();
   });
 
   it("opens an agent", async () => {
@@ -144,6 +144,14 @@ describe("MyAgents", () => {
     await waitFor(() =>
       expect(lastParams()).toEqual({ scope: "project", project_id: "42", status: "suspended", agent_type: "codex", page: 1, page_size: 25 })
     );
+  });
+
+  it("filters by agents that await approval", async () => {
+    routes();
+    renderPage();
+    await screen.findByTestId("my-agent-1");
+    await choose("Status", "Awaiting approval");
+    await waitFor(() => expect(lastParams()).toEqual({ status: "awaiting_approval", page: 1, page_size: 25 }));
   });
 
   it("says when there is no agent, and when none matches the filters", async () => {

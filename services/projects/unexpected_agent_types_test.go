@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -60,5 +61,55 @@ func TestUnexpectedCalls_UseTheirIndex_Postgres(t *testing.T) {
 		}
 		require.NoError(t, rows.Err())
 		assert.Contains(t, strings.Join(plan, "\n"), models.ChatRecordUnexpectedAgentTypeIndex)
+	})
+}
+
+// The evidence, the time and the App are of one and the same call: the latest
+// of those with the strongest evidence, whatever the order.
+func TestUnexpectedAgentTypes_StrongestCall_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(&models.Project{}))
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		type call struct {
+			app       uint
+			agentType string
+			source    authidentity.AgentTypeSource
+		}
+		const token, registry, detected, declared = authidentity.AgentTypeToken, authidentity.AgentTypeRegistry, authidentity.AgentTypeDetected, authidentity.AgentTypeDeclared
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		for name, tc := range map[string]struct {
+			calls []call // a minute apart
+			want  int    // index of the call reported
+		}{
+			"verified, then detected":     {[]call{{1, "codex", token}, {2, "codex", detected}}, 0},
+			"detected, then verified":     {[]call{{1, "codex", detected}, {2, "codex", token}}, 1},
+			"detected, then declared":     {[]call{{1, "codex", detected}, {2, "codex", declared}}, 0},
+			"declared, then detected":     {[]call{{1, "codex", declared}, {2, "codex", detected}}, 1},
+			"the latest of the strongest": {[]call{{1, "codex", token}, {2, "codex", token}, {3, "codex", declared}, {4, "codex", detected}}, 1},
+			"verified in two ways":        {[]call{{1, "codex", registry}, {2, "codex", token}, {3, "codex", detected}}, 1},
+			"spelled in two ways":         {[]call{{1, "acme_bot", detected}, {2, "Acme-Bot", declared}}, 0},
+		} {
+			t.Run(name, func(t *testing.T) {
+				p := &models.Project{Name: name, BudgetCode: strings.ReplaceAll(strings.ReplaceAll(name, " ", "-"), ",", ""), ExpectedAgentTypes: []string{"claude_code"}}
+				require.NoError(t, db.Create(p).Error)
+				at := func(i int) time.Time { return now.Add(time.Duration(i) * time.Minute) }
+				for i, c := range tc.calls {
+					require.NoError(t, db.Create(&models.LLMChatRecord{ProjectID: &p.ID, AppID: c.app, TimeStamp: at(i), InteractionType: models.ProxyInteraction,
+						AnalyticsIdentity: models.AnalyticsIdentity{AgentTypeID: c.agentType, AgentTypeSource: string(c.source)},
+						AgentCall:         models.AgentCall{AgentTypeMismatch: models.AgentTypeMismatchUnexpected}}).Error)
+				}
+				found, err := unexpectedAgentTypesOf(db, *p, now.Add(-time.Hour), now.Add(time.Hour))
+				require.NoError(t, err)
+				require.Len(t, found, 1)
+				u, want := found[0], tc.calls[tc.want]
+				assert.Equal(t, want.source, u.Source)
+				assert.Equal(t, at(tc.want), u.SourceCall)
+				app, err := u.SourceApp(db)
+				require.NoError(t, err)
+				assert.Equal(t, want.app, app)
+				assert.Equal(t, at(len(tc.calls)-1), u.LastCall)
+				assert.EqualValues(t, len(tc.calls), u.Calls)
+			})
+		}
 	})
 }

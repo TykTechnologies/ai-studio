@@ -478,9 +478,11 @@ The same limit caps the request bodies the Microgateway reads for its plugins. O
 Plugins built on an SDK before 2.3.0 keep gRPC's default of **4 MiB**. Text-only requests rarely reach that, but a few base64 screenshots or one PDF document block do. When such a plugin refuses a request for its size:
 
 - `pre_auth`, `auth` and `post_auth`: the gateway answers `413` with `request too large for the gateway's plugins (<bytes> bytes)` and does not forward the request. It does not skip the plugin, since a request-path plugin may enforce policy. The log names the plugin; the response does not.
-- response hooks: the response goes to the client without that plugin's changes, and the gateway logs the plugin name, the size and the limit.
+- response hooks: the gateway skips the plugin for that answer. The client gets the answer without the plugin's changes, and the plugin can't block it. The gateway logs the plugin name, the size and the limit.
 
-Rebuild such plugins on the current SDK to lift the limit. `grpc://` plugins set their own server limits (`grpc.MaxRecvMsgSize`).
+The gateway has a limit of its own for answers. If a response plugin applies to the LLM, an answer that is not streamed and is over that limit (50 MiB by default) is refused with `400`. See [Large answers](./proxy.md#large-answers).
+
+Rebuild such plugins on the current SDK to lift the 4 MiB limit. `grpc://` plugins set their own server limits (`grpc.MaxRecvMsgSize`).
 
 Calls from a plugin into the host's service API (KV, events, edge payloads) are limited to 8 MiB per message, whatever `PLUGIN_GRPC_MAX_MSG_BYTES` says.
 
