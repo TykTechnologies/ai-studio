@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -190,9 +191,84 @@ data: [DONE]
 	h := newFailoverHarness(t, vendor, serveOpenAIText("unexpected fallback"), nil)
 	resp, body := h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	assert.Contains(t, string(body), `"content":"checking"`)
-	assert.NotContains(t, string(body), `"tool_calls"`)
-	assert.Contains(t, string(body), `"error":`)
-	assert.Contains(t, string(body), "[DONE]")
+	text, chunks := streamedText(t, body)
+	assert.Equal(t, "checking", text)
+	for _, chunk := range chunks {
+		for _, choice := range chunk.Choices {
+			assert.Empty(t, choice.Delta.ToolCalls)
+		}
+	}
+	var gotError, done bool
+	for _, line := range strings.Split(string(body), "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		if data == "[DONE]" {
+			done = true
+			break
+		}
+		var frame struct {
+			Error json.RawMessage `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(data), &frame))
+		if len(frame.Error) != 0 {
+			assert.Contains(t, string(frame.Error), "missing its function name")
+			gotError = true
+		}
+	}
+	assert.True(t, gotError)
+	assert.True(t, done)
 	assert.Empty(t, h.fallbackVendor.calls())
+}
+
+// The guardrail sees the same distinct calls as the translator. Raw
+// pass-through bytes must be identical after the hold is released.
+func TestStreamedToolCalls_HoldReusedIndex(t *testing.T) {
+	t.Parallel()
+	h := newToolCallHold("openai")
+	var wire []byte
+	observe := func(data string) bool {
+		raw := []byte("data: " + data + "\n\n")
+		wire = append(wire, raw...)
+		release, ready := h.observe(streamEvent{raw: raw, data: []byte(data)})
+		require.Empty(t, release)
+		return ready
+	}
+	for _, delta := range []string{
+		`{"index":0,"id":"a","type":"function","function":{"name":"now","arguments":"{}"}}`,
+		`{"index":"0","id":"b","type":"function","function":{"arguments":"{"}}`,
+		`{"index":0.0,"function":{"name":"weather","arguments":"}"}}`,
+		`{"index":0,"type":"function","function":{"name":"weather","arguments":""}}`,
+		`{"function":{"name":"lookup","arguments":"["}}`,
+		`{"function":{"arguments":"]"}}`,
+	} {
+		require.False(t, observe(`{"choices":[{"index":0,"delta":{"tool_calls":[`+delta+`]}}]}`))
+	}
+	require.True(t, observe("[DONE]"))
+	raw, calls, overflow := h.take()
+	require.Empty(t, overflow)
+	require.Equal(t, wire, raw)
+	require.Len(t, calls, 3)
+	for i, want := range []struct{ id, name, args string }{{"a", "now", "{}"}, {"b", "weather", "{}"}, {"", "lookup", "[]"}} {
+		require.Equal(t, want.id, calls[i].id)
+		require.Equal(t, want.name, calls[i].name)
+		require.Equal(t, want.args, calls[i].args.String())
+	}
+}
+
+func TestStreamedToolCalls_HoldConflictingIdentity(t *testing.T) {
+	t.Parallel()
+	h := newToolCallHold("openai")
+	for i, delta := range []string{
+		`{"index":0,"id":"a","function":{"name":"now","arguments":"{"}}`,
+		`{"index":0,"id":"b","function":{"arguments":"}"}}`,
+	} {
+		data := []byte(`{"choices":[{"index":0,"delta":{"tool_calls":[` + delta + `]}}]}`)
+		release, ready := h.observe(streamEvent{raw: data, data: data})
+		require.Empty(t, release)
+		require.Equal(t, i == 1, ready)
+	}
+	_, _, reason := h.take()
+	require.Equal(t, "identity", reason)
 }

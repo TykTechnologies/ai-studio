@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
@@ -450,7 +451,7 @@ type StreamedChatResponsePayload struct {
 			Role         string        `json:"role,omitempty"`
 			Content      string        `json:"content,omitempty"`
 			FunctionCall *FunctionCall `json:"function_call,omitempty"`
-			// ToolCalls is a list of tools that were called in the message.
+			// Tyk: preserve the optional index until the call is assembled.
 			ToolCalls []toolCallDelta `json:"tool_calls,omitempty"`
 			// This field is only used with the deepseek-reasoner model and represents the reasoning contents of the assistant message before the final answer.
 			ReasoningContent string `json:"reasoning_content,omitempty"`
@@ -592,7 +593,9 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 
 	go func() {
 		defer close(responseChan)
-		var selected streamChoice
+		// Tyk: prefer choice zero even when another choice streams first.
+		selected := streamChoice{preferZero: payload.N > 1}
+		done := false
 		finished := false // Tyk: the selected choice carried its finish reason
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -616,7 +619,8 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			data := strings.TrimPrefix(line, "data:") // here use `data:` instead of `data: ` for compatibility
 			data = strings.TrimSpace(data)
 			if data == "[DONE]" {
-				return
+				done = true
+				break
 			}
 			// Tyk: an error object in the stream ends it with that error, as
 			// the official SDKs raise it (a gateway's mid-stream block, a
@@ -635,13 +639,27 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 				continue
 			}
 
-			selected.retain(&streamPayload)
+			// Tyk: never mix tool indices from different choices.
+			if err := selected.retain(&streamPayload, len(data)); err != nil {
+				send(StreamedChatResponsePayload{Error: err})
+				return
+			}
 			if len(streamPayload.Choices) > 0 && streamPayload.Choices[0].FinishReason.isSet() {
 				finished = true
 			}
 			if !send(streamPayload) {
 				return
 			}
+		}
+		// Tyk: one-based stream, or only a nonzero choice was returned.
+		for _, frame := range selected.fallback {
+			finished = finished || frame.Choices[0].FinishReason.isSet()
+			if !send(frame) {
+				return
+			}
+		}
+		if done {
+			return
 		}
 		// Tyk: no [DONE]. Some compatible vendors leave it out, so a finish
 		// reason followed by a clean close also ends the answer. Anything
@@ -654,32 +672,53 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 	return combineStreamingChatResponse(ctx, payload, responseChan)
 }
 
-// Tyk: the streaming client returns one choice. Prefer zero in the
-// initial batch, or follow the first available choice on one-based
-// providers. Use the same choice for content, tool indices and finish.
-// Usage and service tier still pass through even on choice-less frames.
+// Tyk: bound assembly even for direct driver users without the gateway's
+// response-size check. The byte ceiling matches the gateway's default.
+const maxStreamBytes = 50 << 20
+
+// Tyk: the client returns one choice. Single-choice streams are immediate.
+// For n > 1, retain just the first alternative until zero arrives or the
+// stream ends. Usage and service tier pass through on their original frames.
 type streamChoice struct {
-	index    float64
-	selected bool
+	index                float64
+	preferZero, selected bool
+	fallback             []StreamedChatResponsePayload
+	buffered             int
 }
 
-func (s *streamChoice) retain(p *StreamedChatResponsePayload) {
-	if !s.selected && len(p.Choices) > 0 {
+func (s *streamChoice) retain(p *StreamedChatResponsePayload, size int) error {
+	if len(p.Choices) == 0 {
+		return nil
+	}
+	if !s.selected {
 		s.index, s.selected = p.Choices[0].Index, true
+	}
+	if s.preferZero && s.index != 0 {
 		for _, choice := range p.Choices {
 			if choice.Index == 0 {
-				s.index = 0
+				s.index, s.fallback = 0, nil
 				break
 			}
 		}
 	}
 	for i, choice := range p.Choices {
-		if choice.Index == s.index {
-			p.Choices = p.Choices[i : i+1]
-			return
+		if choice.Index != s.index {
+			continue
 		}
+		p.Choices = p.Choices[i : i+1]
+		if s.preferZero && s.index != 0 {
+			// Include per-frame overhead so tiny deltas cannot grow the queue indefinitely.
+			s.buffered += size + 512
+			if s.buffered > maxStreamBytes {
+				return errors.New("streamed alternate choice exceeds buffer limit")
+			}
+			s.fallback = append(s.fallback, StreamedChatResponsePayload{Choices: p.Choices})
+			p.Choices = nil
+		}
+		return nil
 	}
 	p.Choices = nil
+	return nil
 }
 
 func combineStreamingChatResponse(
@@ -737,11 +776,12 @@ func combineStreamingChatResponse(
 
 		outputToTextStream := true
 		if len(choice.Delta.ToolCalls) > 0 {
+			// Tyk: stop on conflicting identity or excessive buffered data.
 			if err := tools.add(choice.Delta.ToolCalls); err != nil {
 				return nil, err
 			}
 			if payload.StreamingReasoningFunc != nil {
-				// Preserve the callback's existing ToolCall JSON without stream indices.
+				// Tyk: preserve the callback's existing ToolCall JSON without stream indices.
 				calls := make([]ToolCall, len(choice.Delta.ToolCalls))
 				for i, delta := range choice.Delta.ToolCalls {
 					calls[i] = delta.ToolCall
@@ -764,6 +804,7 @@ func combineStreamingChatResponse(
 			}
 		}
 	}
+	// Tyk: reject nameless calls before exposing any of the batch.
 	calls, err := tools.finish()
 	if err != nil {
 		return nil, err
@@ -785,7 +826,7 @@ func updateFunctionCall(message ChatMessage, functionCall *FunctionCall) []byte 
 // Tyk: index belongs to the streamed delta, not the completed tool call.
 // An omitted index is different from index zero on a parallel stream.
 type toolCallDelta struct {
-	Index *int `json:"index,omitempty"`
+	Index streamtools.Index `json:"index,omitzero"`
 	ToolCall
 }
 
@@ -794,64 +835,17 @@ type toolCallDelta struct {
 type toolCallStream struct {
 	calls   []*pendingToolCall
 	byIndex map[int]*pendingToolCall
+	bytes   int
 }
 
+// Tyk: inspect boundaries incrementally, without re-reading prior bytes.
 type pendingToolCall struct {
 	ToolCall
-	args            strings.Builder
-	depth           int
-	quoted, escaped bool
+	args     strings.Builder
+	boundary streamtools.Boundary
 }
 
-// Legacy providers sometimes reuse an index without sending IDs. Track
-// object boundaries only for disambiguation, not JSON validation. Scan
-// each byte once, including escapes and braces split across fragments.
-func (c *pendingToolCall) appendArgs(part string) {
-	c.args.WriteString(part)
-	for i := 0; i < len(part); i++ {
-		switch {
-		case c.escaped:
-			c.escaped = false
-		case c.quoted && part[i] == '\\':
-			c.escaped = true
-		case part[i] == '"':
-			c.quoted = !c.quoted
-		case c.quoted:
-			continue
-		case part[i] == '{' || part[i] == '[':
-			c.depth++
-		case part[i] == '}' || part[i] == ']':
-			c.depth--
-		}
-	}
-}
-
-// Only a fresh opening can separate calls on a reused index. Providers
-// may send a new ID before the name or attach an ID to an existing call.
-func (c *pendingToolCall) startsNext(d toolCallDelta) (bool, error) {
-	complete := c.depth == 0 && !c.quoted
-	differentName := c.Function.Name != "" && d.Function.Name != "" && c.Function.Name != d.Function.Name
-	if c.ID != "" && d.ID != "" && c.ID != d.ID {
-		if !complete {
-			return false, errors.New("streamed tool call changed id")
-		}
-		return true, nil
-	}
-	if differentName {
-		if !complete || c.ID != "" && c.ID == d.ID {
-			return false, errors.New("streamed tool call changed function name")
-		}
-		return true, nil
-	}
-	if !complete || c.ID != "" || c.Function.Name == "" || d.Function.Name == "" || c.args.Len() == 0 {
-		return false, nil
-	}
-	// No stable ID. A named object or a typed opening with no arguments
-	// can begin another call. Trailing whitespace still belongs to this one.
-	part := d.Function.Arguments
-	return (part == "" && d.Type != "" && d.ID == "") || strings.HasPrefix(strings.TrimSpace(part), "{"), nil
-}
-
+// Tyk: match parallel calls by index and unindexed continuations by order.
 func (s *toolCallStream) add(deltas []toolCallDelta) error {
 	for _, d := range deltas {
 		// Fireworks sends empty continuations. Type, ID and name can
@@ -860,13 +854,13 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 			continue
 		}
 		var c *pendingToolCall
-		if d.Index != nil {
-			c = s.byIndex[*d.Index]
+		if d.Index.Set {
+			c = s.byIndex[d.Index.Value]
 		} else if len(s.calls) > 0 {
 			c = s.calls[len(s.calls)-1]
 		}
 		if c != nil {
-			next, err := c.startsNext(d)
+			next, err := c.boundary.Next(c.ID, c.Function.Name, d.ID, d.Function.Name, string(d.Type), d.Function.Arguments)
 			if err != nil {
 				return err
 			}
@@ -875,20 +869,38 @@ func (s *toolCallStream) add(deltas []toolCallDelta) error {
 			}
 		}
 		if c == nil {
+			if len(s.calls) >= streamtools.MaxCalls {
+				return errors.New("streamed tool call count exceeds limit")
+			}
 			c = &pendingToolCall{}
 			s.calls = append(s.calls, c)
-			if d.Index != nil {
-				s.byIndex[*d.Index] = c
+			if d.Index.Set {
+				s.byIndex[d.Index.Value] = c
 			}
+		}
+		s.bytes += len(d.Function.Arguments)
+		if c.ID == "" {
+			s.bytes += len(d.ID)
+		}
+		if c.Type == "" {
+			s.bytes += len(d.Type)
+		}
+		if c.Function.Name == "" {
+			s.bytes += len(d.Function.Name)
+		}
+		if s.bytes > maxStreamBytes {
+			return errors.New("streamed tool call data exceeds limit")
 		}
 		c.ID = cmp.Or(c.ID, d.ID)
 		c.Type = cmp.Or(c.Type, d.Type)
 		c.Function.Name = cmp.Or(c.Function.Name, d.Function.Name)
-		c.appendArgs(d.Function.Arguments)
+		c.boundary.Append(d.Function.Arguments)
+		c.args.WriteString(d.Function.Arguments)
 	}
 	return nil
 }
 
+// Tyk: publish the complete batch in its original order.
 func (s *toolCallStream) finish() ([]ToolCall, error) {
 	if len(s.calls) == 0 {
 		return nil, nil

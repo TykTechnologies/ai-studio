@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -36,6 +37,7 @@ var (
 
 // heldCall is one tool call assembled from its events.
 type heldCall struct {
+	boundary streamtools.Boundary
 	id, name string
 	args     strings.Builder
 	open     bool
@@ -43,13 +45,14 @@ type heldCall struct {
 
 // toolCallHold assembles and holds a stream's tool calls.
 type toolCallHold struct {
-	dialect streamDialect
-	calls   []*heldCall
-	byKey   map[callKey]*heldCall
-	queue   []byte
-	holding bool
-	since   time.Time
-	// overflow is why the held calls cannot be scanned (size, time).
+	dialect  streamDialect
+	calls    []*heldCall
+	byKey    map[callKey]*heldCall
+	lastChat map[int]callKey // sequential fallback per OpenAI choice
+	queue    []byte
+	holding  bool
+	since    time.Time
+	// overflow is why the held calls cannot be scanned (size, time or conflicting identity).
 	overflow string
 }
 
@@ -73,8 +76,12 @@ func named(s string) callKey { return callKey{name: s} }
 
 // callOp is what an event does to a call.
 type callOp struct {
-	id, name, args string
-	key            callKey
+	// Only chat completions can reuse a tool index within the same choice.
+	chat, unindexed bool
+	choice          int
+	typ             string
+	id, name, args  string
+	key             callKey
 	// alt is a second key of the same call, or empty (responsesKeyed).
 	alt         callKey
 	start, stop bool
@@ -92,6 +99,11 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	known := ops[:0]
 	starts := false
 	for _, op := range ops {
+		// Identity can follow arguments on chat streams. Hold the first
+		// fragment even if it only carries the type or arguments.
+		if op.chat {
+			op.start = true
+		}
 		if op.start || h.call(op) != nil {
 			known = append(known, op)
 			starts = starts || op.start
@@ -106,14 +118,46 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	}
 	h.queue = append(h.queue, ev.raw...)
 	for _, op := range ops {
+		if op.chat && op.unindexed {
+			if last, ok := h.lastChat[op.choice]; ok {
+				op.key = last
+			}
+		}
 		c := h.call(op)
+		if op.chat && c != nil && c.open {
+			next, err := c.boundary.Next(c.id, c.name, op.id, op.name, op.typ, op.args)
+			if err != nil {
+				// Apply the existing unscanned-call policy to conflicting identity.
+				h.overflow = "identity"
+				return nil, true
+			}
+			if next {
+				c = nil
+			}
+		}
 		if c == nil || (op.start && !c.open) {
+			if op.chat {
+				if len(h.calls) >= streamtools.MaxCalls {
+					h.overflow = "size"
+					return nil, true
+				}
+				if h.lastChat == nil {
+					h.lastChat = make(map[int]callKey)
+				}
+				if op.unindexed {
+					op.key = named(fmt.Sprintf("c%d.unindexed", op.choice))
+				}
+				h.lastChat[op.choice] = op.key
+			}
 			c = &heldCall{open: true}
 			h.byKey[op.key] = c
 			if op.alt != (callKey{}) {
 				h.byKey[op.alt] = c
 			}
 			h.calls = append(h.calls, c)
+		}
+		if op.chat {
+			c.boundary.Append(op.args)
 		}
 		if op.id != "" {
 			c.id = op.id
@@ -171,6 +215,7 @@ func (h *toolCallHold) take() ([]byte, []*heldCall, string) {
 	q, calls, overflow := h.queue, h.calls, h.overflow
 	h.queue, h.calls, h.overflow, h.holding = nil, nil, "", false
 	h.byKey = map[callKey]*heldCall{}
+	h.lastChat = nil
 	return q, calls, overflow
 }
 
@@ -273,8 +318,9 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 			Index int `json:"index"`
 			Delta struct {
 				ToolCalls []struct {
-					Index    int    `json:"index"`
-					ID       string `json:"id"`
+					Index    streamtools.Index `json:"index"`
+					Type     string            `json:"type"`
+					ID       string            `json:"id"`
 					Function struct {
 						Name      string `json:"name"`
 						Arguments string `json:"arguments"`
@@ -289,9 +335,13 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		}
 		_ = json.Unmarshal(raw, &choices)
 		for _, ch := range choices {
-			// A call's first delta carries its id and name.
+			// Empty continuations carry no additional material to classify.
 			for _, tc := range ch.Delta.ToolCalls {
-				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.%d", ch.Index, tc.Index)), id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
+				if tc.ID == "" && tc.Type == "" && tc.Function.Name == "" && tc.Function.Arguments == "" {
+					continue
+				}
+				ops = append(ops, callOp{key: named(fmt.Sprintf("c%d.%d", ch.Index, tc.Index.Value)), id: tc.ID, name: tc.Function.Name, args: tc.Function.Arguments,
+					chat: true, choice: ch.Index, unindexed: !tc.Index.Set, typ: tc.Type,
 					start: tc.ID != "" || tc.Function.Name != ""})
 			}
 			if fc := ch.Delta.FunctionCall; fc != nil {

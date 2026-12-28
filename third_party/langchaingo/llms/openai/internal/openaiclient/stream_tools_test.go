@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/streamtools"
 )
 
 // Exercise the actual SSE decoder. In particular, omitted index and index 0
@@ -205,6 +207,56 @@ func TestStreamedToolFragments(t *testing.T) {
 			},
 			want: []ToolCall{call("", "now", "{} ")},
 		},
+		{
+			name: "typed empty continuation after complete call without ID",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":""}}]`,
+			},
+			want: []ToolCall{call("", "now", "{}")},
+		},
+		{
+			name: "prior call omits ID next ID precedes name and argument suffix",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","id":"b","function":{"arguments":"{\"city\":"}}]`,
+				`[{"index":0,"function":{"name":"weather","arguments":"\"London\"}"}}]`,
+			},
+			want: []ToolCall{call("", "now", "{}"), call("b", "weather", `{"city":"London"}`)},
+		},
+		{
+			name: "prior call omits ID next typed ID precedes name without arguments",
+			deltas: []string{
+				`[{"index":0,"type":"function","function":{"name":"now","arguments":"{}"}}]`,
+				`[{"index":0,"type":"function","id":"b"}]`,
+				`[{"index":0,"function":{"name":"ping","arguments":""}}]`,
+			},
+			want: []ToolCall{call("", "now", "{}"), call("b", "ping", "")},
+		},
+		{
+			name: "only first ID and repeated names with array arguments",
+			deltas: []string{
+				`[{"index":0,"id":"a","type":"function","function":{"name":"read","arguments":"[1]"}}]`,
+				`[{"index":0,"type":"function","function":{"name":"read","arguments":" [2]"}}]`,
+			},
+			want: []ToolCall{call("a", "read", "[1]"), call("", "read", " [2]")},
+		},
+		{
+			name: "numeric strings and integral floats preserve parallel indices",
+			deltas: []string{
+				`[{"index":"0","id":"a","function":{"name":"one","arguments":"{"}},{"index":1,"id":"b","function":{"name":"two","arguments":"["}}]`,
+				`[{"index":0.0,"function":{"arguments":"}"}},{"index":"1","function":{"arguments":"]"}}]`,
+			},
+			want: []ToolCall{call("a", "one", "{}"), call("b", "two", "[]")},
+		},
+		{
+			name: "unrecognized index retains sequential frame",
+			deltas: []string{
+				`[{"index":"unknown","function":{"name":"lookup","arguments":"{"}}]`,
+				`[{"index":0.5,"function":{"arguments":"}"}}]`,
+			},
+			want: []ToolCall{call("", "lookup", "{}")},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, err := parseToolStream(t, tc.deltas)
@@ -306,8 +358,7 @@ func TestOnlyAvailableStreamChoice(t *testing.T) {
 func TestStreamedToolArgumentBoundaries(t *testing.T) {
 	const args = `{"files":[{"text":"start\"} { \\ end"},{"text":"{}"}]}`
 	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
-	index := 0
-	delta := toolCallDelta{Index: &index, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}
+	delta := toolCallDelta{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}
 	for i := 0; i < len(args); i++ {
 		delta.Function.Arguments = args[i : i+1]
 		require.NoError(t, stream.add([]toolCallDelta{delta}))
@@ -324,8 +375,7 @@ func TestStreamedToolArgumentBoundaries(t *testing.T) {
 func BenchmarkStreamedToolArguments(b *testing.B) {
 	for _, n := range []int{1000, 2000, 4000} {
 		b.Run(fmt.Sprintf("%d_fragments", n), func(b *testing.B) {
-			idx := 0
-			delta := []toolCallDelta{{Index: &idx, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}}
+			delta := []toolCallDelta{{Index: streamtools.Index{Set: true}, ToolCall: ToolCall{Type: ToolTypeFunction, Function: ToolFunction{Name: "write"}}}}
 			b.ReportAllocs()
 			for b.Loop() {
 				stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
@@ -347,4 +397,34 @@ func BenchmarkStreamedToolArguments(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestPreferChoiceZeroWhenItArrivesLater(t *testing.T) {
+	const body = `data: {"choices":[{"index":1,"delta":{"content":"other"},"finish_reason":"stop"}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"wanted"},"finish_reason":"stop"}]}
+
+`
+	var seen strings.Builder
+	req := &ChatRequest{N: 2, StreamingFunc: func(_ context.Context, chunk []byte) error { seen.Write(chunk); return nil }}
+	r, err := parseStreamingChatResponse(t.Context(), &http.Response{Body: io.NopCloser(strings.NewReader(body))}, req)
+	require.NoError(t, err)
+	require.Equal(t, "wanted", r.Choices[0].Message.Content)
+	require.Equal(t, "wanted", seen.String())
+}
+
+func TestToolStreamLimits(t *testing.T) {
+	stream := toolCallStream{byIndex: make(map[int]*pendingToolCall)}
+	d := toolCallDelta{ToolCall: ToolCall{Function: ToolFunction{Name: "f", Arguments: "{}"}}}
+	d.Index.Set = true
+	for i := range streamtools.MaxCalls {
+		d.Index.Value = i
+		require.NoError(t, stream.add([]toolCallDelta{d}))
+	}
+	d.Index.Value = streamtools.MaxCalls
+	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "count exceeds limit")
+	stream = toolCallStream{byIndex: make(map[int]*pendingToolCall), bytes: maxStreamBytes - 3}
+	require.NoError(t, stream.add([]toolCallDelta{d}))
+	d.Function.Arguments = " "
+	require.ErrorContains(t, stream.add([]toolCallDelta{d}), "data exceeds limit")
 }
