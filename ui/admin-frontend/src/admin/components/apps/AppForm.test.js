@@ -678,11 +678,11 @@ describe("AppForm for an agent", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/admin/agent-identities");
   });
 
-  it("disables and does not send the minimum assurance in the Community Edition", async () => {
+  it("does not show or send the minimum assurance in the Community Edition", async () => {
     useEdition.mockReturnValue({ isEnterprise: false });
     renderForm({ kind: "agent" });
     await fillNew();
-    expect(screen.getByTestId("agent-assurance")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByTestId("agent-assurance")).not.toBeInTheDocument();
     submit();
     await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
     const { attributes } = apiClient.post.mock.calls[0][1].data;

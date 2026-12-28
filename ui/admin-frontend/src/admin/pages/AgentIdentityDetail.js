@@ -9,6 +9,8 @@ import { ManagedBadge, ManagedLock, useManagedDetail } from "../components/commo
 import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
 import EditAgentDialog from "../components/agent-identities/EditAgentDialog";
 import { subjectAssertionText } from "../components/agent-identities/SubjectAssertionFields";
+import { showsMinAssurance } from "../components/agent-identities/AssuranceLevels";
+import LastSeenHeading from "../components/agent-identities/LastSeenHeading";
 import AgentApproval from "../components/agent-identities/AgentApproval";
 import { ManagedByProjectBanner, isMemberApp } from "../components/apps/AppProject";
 import AgentBindings from "../components/agent-identities/AgentBindings";
@@ -277,7 +279,9 @@ const AgentIdentityDetail = () => {
             </Field>
           )}
           <Field label="Agent type">{at.agent_type || "None"}</Field>
-          <Field label="Minimum assurance required">{at.min_assurance || "None"}</Field>
+          {showsMinAssurance(isEnterprise, at.min_assurance) && (
+            <Field label="Minimum assurance required">{at.min_assurance || "None"}</Field>
+          )}
           <Field label="Users it may name">{subjectAssertionText(at)}</Field>
           {isEnterprise && canAnalytics && (
             <Field label="Spend this period">
@@ -288,7 +292,7 @@ const AgentIdentityDetail = () => {
             </Field>
           )}
           {canAnalytics && canLogs && (
-            <Field label="Last seen">
+            <Field label={<LastSeenHeading />}>
               <span data-testid="agent-last-seen">
                 {lastSeenText(lastSeen, LAST_SEEN_DAYS)}
               </span>

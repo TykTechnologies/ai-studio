@@ -15,7 +15,9 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { AssuranceHeading, assuranceLevelsText } from "../../../admin/components/agent-identities/AssuranceLevels";
+import { AssuranceHeading, assuranceLevelsText, showsMinAssurance } from "../../../admin/components/agent-identities/AssuranceLevels";
+import LastSeenHeading from "../../../admin/components/agent-identities/LastSeenHeading";
+import { useIsEnterprise } from "../../../admin/context/EditionContext";
 import MyAgentAccess, { NotStopped, SuspendAtProviderNotice, switchedOff } from "./MyAgentAccess";
 import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
@@ -31,7 +33,8 @@ import {
 
 // One of my agents (znqr.69): owner, project, type, assurance, status, spend
 // this period against its allocation (Enterprise Edition), last seen, and the identities bound to
-// it (identifiers only; the API never sends a secret).
+// it (identifiers only; the API never sends a secret). Projects and assurance
+// are Enterprise, so the Community Edition shows neither (znqr.666).
 
 const Field = ({ label, children, testId }) => (
   <Grid item xs={12} sm={6} md={4}>
@@ -47,6 +50,7 @@ const Field = ({ label, children, testId }) => (
 const MyAgentDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const isEnterprise = useIsEnterprise();
   const [body, setBody] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
@@ -193,19 +197,21 @@ const MyAgentDetail = () => {
         </Field>
         {/* Another user's agent leaves out a project the caller is not in,
             so no project there is not "None". */}
-        {(agent.mine || agent.project_id) && (
+        {isEnterprise && (agent.mine || agent.project_id) && (
           <Field label="Project" testId="my-agent-project">
             {agent.project_id ? agent.project_name || `Project ${agent.project_id}` : "None"}
           </Field>
         )}
         <Field label="Agent type">{agent.agent_type || "None"}</Field>
-        <Field label="Minimum assurance required">{agent.min_assurance || "None"}</Field>
+        {showsMinAssurance(isEnterprise, agent.min_assurance) && (
+          <Field label="Minimum assurance required">{agent.min_assurance || "None"}</Field>
+        )}
         {body.spend_tracked && (
           <Field label="Spend this period" testId="my-agent-spend">
             {spendText(agent.usage)}
           </Field>
         )}
-        <Field label="Last seen" testId="my-agent-last-seen">
+        <Field label={<LastSeenHeading />} testId="my-agent-last-seen">
           {lastSeenText(agent)}
         </Field>
       </Grid>
@@ -229,9 +235,11 @@ const MyAgentDetail = () => {
               <TableCell>Kind</TableCell>
               <TableCell>Identifier</TableCell>
               <TableCell>Tenant</TableCell>
-              <TableCell>
-                <AssuranceHeading />
-              </TableCell>
+              {isEnterprise && (
+                <TableCell>
+                  <AssuranceHeading />
+                </TableCell>
+              )}
               <TableCell>Approval</TableCell>
             </TableRow>
           </TableHead>
@@ -244,7 +252,7 @@ const MyAgentDetail = () => {
                   {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
                 </TableCell>
                 <TableCell>{b.tenant_id || "—"}</TableCell>
-                <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
+                {isEnterprise && <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>}
                 <TableCell>{b.approval_status || "—"}</TableCell>
               </TableRow>
             ))}

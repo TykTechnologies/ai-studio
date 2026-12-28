@@ -1,6 +1,5 @@
 import React from "react";
-import { Box, Tooltip } from "@mui/material";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import HeadingWithHelp from "./HeadingWithHelp";
 
 // What each recorded assurance level says about a call. The value itself
 // stays visible: logs show it, and a minimum assurance is set to it.
@@ -22,23 +21,28 @@ const LEVEL_HELP = [
 export const assuranceLevelsText = (levels) =>
   levels?.length ? levels.map((l) => (LEVEL_NOTES[l] ? `${l} (${LEVEL_NOTES[l]})` : l)).join(", ") : "—";
 
+/**
+ * Whether to show an agent's minimum assurance. It is an Enterprise feature,
+ * but a level stored under an earlier Enterprise license makes the Community
+ * Edition's gateways refuse the agent's calls, so it stays visible there and
+ * can be cleared (znqr.666).
+ */
+export const showsMinAssurance = (isEnterprise, stored) => Boolean(isEnterprise || stored);
+
 /** The heading of an assurance column, with what each level proves. */
 export const AssuranceHeading = () => (
-  <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
-    Assurance
-    <Tooltip
-      title={
-        <>
-          What a call signed in this way proves, from weakest to strongest:
-          {LEVEL_HELP.map(([level, text]) => (
-            <div key={level}>
-              <strong>{level}</strong>: {text}
-            </div>
-          ))}
-        </>
-      }
-    >
-      <InfoOutlinedIcon fontSize="inherit" tabIndex={0} role="img" aria-label="About assurance levels" aria-hidden={false} />
-    </Tooltip>
-  </Box>
+  <HeadingWithHelp
+    label="Assurance"
+    iconLabel="About assurance levels"
+    help={
+      <>
+        What a call signed in this way proves, from weakest to strongest:
+        {LEVEL_HELP.map(([level, text]) => (
+          <div key={level}>
+            <strong>{level}</strong>: {text}
+          </div>
+        ))}
+      </>
+    }
+  />
 );

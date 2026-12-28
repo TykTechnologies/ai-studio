@@ -129,9 +129,11 @@ const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) =>
           <TableRow>
             <TableCell>Kind</TableCell>
             <TableCell>Identity</TableCell>
-            <TableCell>
-              <AssuranceHeading />
-            </TableCell>
+            {isEnterprise && (
+              <TableCell>
+                <AssuranceHeading />
+              </TableCell>
+            )}
             <TableCell>Status</TableCell>
             <TableCell />
           </TableRow>
@@ -139,7 +141,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) =>
         <TableBody>
           {bindings.length === 0 && (
             <TableRow>
-              <TableCell colSpan={5}>No identities are bound to this agent.</TableCell>
+              <TableCell colSpan={isEnterprise ? 5 : 4}>No identities are bound to this agent.</TableCell>
             </TableRow>
           )}
           {bindings.map((b) => (
@@ -151,7 +153,7 @@ const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) =>
                 {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
                 {!b.tenant_id && ISSUER_BINDING_KINDS.includes(b.kind) && " (no tenant ID: remove it and add it again)"}
               </TableCell>
-              <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>
+              {isEnterprise && <TableCell>{assuranceLevelsText(b.assurance_levels)}</TableCell>}
               <TableCell>{b.own_key ? "—" : b.approval_status}</TableCell>
               <TableCell align="right">
                 {canWrite && !b.own_key && b.kind !== "token_client" && (

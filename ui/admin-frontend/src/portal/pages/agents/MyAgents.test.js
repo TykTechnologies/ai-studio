@@ -12,6 +12,8 @@ jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn() },
 }));
+let mockEnterprise = true;
+jest.mock("../../../admin/context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
   ...jest.requireActual("react-router-dom"),
@@ -63,9 +65,26 @@ const choose = async (label, option) => {
 };
 
 describe("MyAgents", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockEnterprise = true;
+  });
+
+  it("shows nothing about projects in the Community Edition", async () => {
+    mockEnterprise = false;
+    routes([]);
+    renderPage();
+    expect(await screen.findByTestId("my-agents-empty")).toHaveTextContent("You have no agents yet. Agents you own show here.");
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/project/i);
+    expect(pubClient.get.mock.calls.some(([url]) => url === "/common/projects")).toBe(false);
+    await choose("Status", "Suspended");
+    await waitFor(() => expect(lastParams()).toEqual({ status: "suspended", page: 1, page_size: 25 }));
+  });
 
   it("shows no budget in the Community Edition, which enforces none", async () => {
+    mockEnterprise = false;
     routes([mine], { spend_tracked: false });
     renderPage();
     expect(await screen.findByTestId("my-agent-1")).toBeInTheDocument();

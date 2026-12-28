@@ -103,10 +103,12 @@ func GetAppSpending(db *gorm.DB, windows []AppSpendWindow, end time.Time) (map[u
 // GetAppsLastSeen returns, for each of the given apps, the time of its
 // newest recorded call at or after since: the agent's "last seen", as the
 // admin and portal Agents pages show it (TAS-118, znqr.69). Two sources:
-// proxy_logs, which the gateway writes for every call it handles, LLM, tool
-// and MCP routes and refused or failed calls included (a refused call is
-// still the agent being seen); and mcp_call_records, the MCP calls a Tyk
-// Gateway proxied for the App, which Studio never sees. Each is one grouped
+// proxy_logs, which the embedded gateway and the Microgateways write for LLM
+// calls, failed ones and logged refusals included (a refused call is still
+// the agent being seen); and mcp_call_records, the MCP calls a Tyk Gateway
+// proxied for the App, which Studio never sees. Calls to Studio's tools
+// (REST or MCP) and datasources write no proxy log on either gateway, so
+// they do not count (znqr.665). Each source is one grouped
 // query on its (app_id, time) index, bounded by since, for the whole page of
 // apps. Apps with no call since then are absent.
 func GetAppsLastSeen(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]time.Time, error) {
