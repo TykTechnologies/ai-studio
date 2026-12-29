@@ -1386,19 +1386,25 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 
 // @Summary OAuth Token Endpoint
 // @Description Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.
+// @Description Enterprise Edition (preview): the jwt-bearer grant with a Workload Authorization Grant (a JWT of type oauth-wag+jwt) as the assertion gives an approved agent an access token for LLM routes. It needs no client authentication and gives no refresh token.
 // @Tags oauth
 // @Accept x-www-form-urlencoded
 // @Produce json
-// @Param grant_type formData string true "'authorization_code' or 'refresh_token'"
+// @Param grant_type formData string true "'authorization_code', 'refresh_token' or, in the Enterprise Edition, 'urn:ietf:params:oauth:grant-type:jwt-bearer'"
 // @Param code formData string false "Authorization code (authorization_code)"
 // @Param redirect_uri formData string false "Redirect URI used in authorization request (authorization_code)"
 // @Param refresh_token formData string false "Refresh token (refresh_token)"
-// @Param client_id formData string true "Client ID"
+// @Param assertion formData string false "Signed JWT (jwt-bearer)"
+// @Param scope formData string false "Scope (jwt-bearer); a Workload Authorization Grant gives llm only"
+// @Param resource formData string false "URL the token is for, under PROXY_URL or AGENT_GATEWAY_URL (Workload Authorization Grant)"
+// @Param client_id formData string false "Client ID (required, except with a Workload Authorization Grant)"
 // @Param client_secret formData string false "Client Secret (for confidential clients using client_secret_post)"
 // @Param code_verifier formData string false "PKCE Code Verifier (authorization_code)"
 // @Success 200 {object} AccessTokenResponse
 // @Failure 400 {object} OAuthErrorResponse "e.g., invalid_request, invalid_grant"
 // @Failure 401 {object} OAuthErrorResponse "e.g., invalid_client"
+// @Failure 403 {object} OAuthErrorResponse "agent_suspended (jwt-bearer)"
+// @Failure 503 {object} OAuthErrorResponse "temporarily_unavailable (jwt-bearer)"
 // @Router /oauth/token [post]
 func (a *API) handleOAuthToken(c *gin.Context) {
 	// Apply CORS policy (wildcard unless CORS_ALLOWED_ORIGINS is configured)
@@ -1420,10 +1426,17 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	deviceCode := c.PostForm("device_code")
 	assertion := c.PostForm("assertion")
 
+	// A Workload Authorization Grant comes without a client login, so it is
+	// told apart before one is asked for (TAS-154).
+	if grantType == tokenauthpkg.JWTBearerGrantType && slices.ContainsFunc(c.PostFormArray("assertion"), tokenauthpkg.IsWAG) {
+		a.redeemWAG(c)
+		return
+	}
+
 	deviceGrant := grantType == services.DeviceCodeGrantType && deviceGrantAvailable()
 	idjagGrant := grantType == tokenauthpkg.JWTBearerGrantType && a.idjagValidator() != nil
 	if grantType != "authorization_code" && grantType != "refresh_token" && !deviceGrant && !idjagGrant {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
+		refuseGrantType(c)
 		return
 	}
 
@@ -1695,6 +1708,11 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App credentials are inactive."}
 	}
 	return 0, nil
+}
+
+// refuseGrantType answers a grant that the token endpoint does not offer.
+func refuseGrantType(c *gin.Context) {
+	c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 }
 
 // revokeReusedAuthCode revokes the token family of a code presented again
@@ -1969,6 +1987,10 @@ type OAuthServerMetadata struct {
 	// token and revocation endpoints (RFC 8414); set with private_key_jwt.
 	TokenEndpointAuthSigningAlgValuesSupported      []string `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
 	RevocationEndpointAuthSigningAlgValuesSupported []string `json:"revocation_endpoint_auth_signing_alg_values_supported,omitempty"`
+	// AuthorizationGrantProfilesSupported lists what the jwt-bearer grant
+	// accepts beside an ID-JAG: the WAG profile (tokenauthpkg.WAGProfile)
+	// while an enabled issuer accepts WAGs.
+	AuthorizationGrantProfilesSupported []string `json:"authorization_grant_profiles_supported,omitempty"`
 }
 
 // @Summary OAuth Authorization Server Metadata
@@ -2031,6 +2053,14 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 	}
 	if a.idjagValidator() != nil {
 		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, tokenauthpkg.JWTBearerGrantType)
+	}
+	if offered, err := a.wagOffered(); err != nil {
+		log.Printf("OAuth metadata: whether an issuer accepts workload authorization grants could not be read: %v", err)
+	} else if offered {
+		metadata.AuthorizationGrantProfilesSupported = []string{tokenauthpkg.WAGProfile}
+		if !slices.Contains(metadata.GrantTypesSupported, tokenauthpkg.JWTBearerGrantType) {
+			metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, tokenauthpkg.JWTBearerGrantType)
+		}
 	}
 	c.JSON(http.StatusOK, metadata)
 }

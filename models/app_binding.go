@@ -104,6 +104,10 @@ func NormalizeAppBinding(b *AppTokenBinding) error {
 		}
 		return issuer(false)
 	case AppBindingOAuthClient:
+		// Bound, every workload of the issuer would act as the App.
+		if strings.HasPrefix(b.ClientID, WAGClientIDPrefix) {
+			return fmt.Errorf("%w: %q is an internal client of Studio, which no App can be bound to", ErrInvalidBinding, b.ClientID)
+		}
 		return issuer(false)
 	case AppBindingCIMD:
 		u, err := url.Parse(b.ClientID)

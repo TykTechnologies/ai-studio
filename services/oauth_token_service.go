@@ -641,7 +641,9 @@ func (s *OAuthTokenService) RevokeClient(clientID string) ([]string, error) {
 
 // WAGClientID is the client id of the internal OAuth client that the tokens
 // issued for the WAGs of token issuer issuerID belong to.
-func WAGClientID(issuerID uint) string { return fmt.Sprintf("wag-issuer-%d", issuerID) }
+func WAGClientID(issuerID uint) string {
+	return fmt.Sprintf("%s%d", models.WAGClientIDPrefix, issuerID)
+}
 
 // RevokeUser revokes every token issued to userID, as RevokeFamily does
 // for one family: a disabled or deleted user's grants. Edges do not know a

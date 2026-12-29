@@ -26154,7 +26154,7 @@ const docTemplate = `{
         },
         "/oauth/token": {
             "post": {
-                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.",
+                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.\nEnterprise Edition (preview): the jwt-bearer grant with a Workload Authorization Grant (a JWT of type oauth-wag+jwt) as the assertion gives an approved agent an access token for LLM routes. It needs no client authentication and gives no refresh token.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -26168,7 +26168,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "'authorization_code' or 'refresh_token'",
+                        "description": "'authorization_code', 'refresh_token' or, in the Enterprise Edition, 'urn:ietf:params:oauth:grant-type:jwt-bearer'",
                         "name": "grant_type",
                         "in": "formData",
                         "required": true
@@ -26193,10 +26193,27 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Client ID",
+                        "description": "Signed JWT (jwt-bearer)",
+                        "name": "assertion",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Scope (jwt-bearer); a Workload Authorization Grant gives llm only",
+                        "name": "scope",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "URL the token is for, under PROXY_URL or AGENT_GATEWAY_URL (Workload Authorization Grant)",
+                        "name": "resource",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client ID (required, except with a Workload Authorization Grant)",
                         "name": "client_id",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -26226,6 +26243,18 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "e.g., invalid_client",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "agent_suspended (jwt-bearer)",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "temporarily_unavailable (jwt-bearer)",
                         "schema": {
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
@@ -44427,6 +44456,10 @@ const docTemplate = `{
                 "kind": {
                     "type": "string"
                 },
+                "origin": {
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
+                    "type": "string"
+                },
                 "provisioned_permissions": {
                     "description": "Provisioning record of an auto-provisioned App: the token's\npermissions and the template mappings it matched.",
                     "type": "array",
@@ -49697,6 +49730,13 @@ const docTemplate = `{
                 "authorization_endpoint": {
                     "type": "string"
                 },
+                "authorization_grant_profiles_supported": {
+                    "description": "AuthorizationGrantProfilesSupported lists what the jwt-bearer grant\naccepts beside an ID-JAG: the WAG profile (tokenauthpkg.WAGProfile)\nwhile an enabled issuer accepts WAGs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "client_id_metadata_document_supported": {
                     "description": "ClientIDMetadataDocumentSupported says an https client_id names a\nClient ID Metadata Document (MCP authorization 2026-07-28).",
                     "type": "boolean"
@@ -53489,6 +53529,10 @@ const docTemplate = `{
                     "description": "AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server\n(the jwt-bearer grant, contract rule R5): an ID-JAG it signed for\nStudio gets an access token for its subject's Studio user, acting\nthrough the requesting client's Agent. Off by default; Enterprise.",
                     "type": "boolean"
                 },
+                "accept_wag": {
+                    "description": "AcceptWAG trusts the issuer's Workload Authorization Grants at\nStudio's OAuth server (preview): an agent the issuer vouches for gets\nan access token for LLM routes, once an administrator has approved\nit. The client id claim must then be sub, and the tenant claim iss or\npinned in AdditionalClaims. Off by default; Enterprise.\n\nAn update replaces the whole issuer, as for AcceptIDJAG: one that\nleaves this out switches WAG off, the safe direction, on purpose.",
+                    "type": "boolean"
+                },
                 "adapter": {
                     "description": "Adapter is how the issuer's tokens map to the identity context\n(tokenauth.Adapters); SubjectMode whether a token without an act\nclaim names a human (tokenauth.SubjectModes, contract rule R4).",
                     "type": "string"
@@ -53590,6 +53634,10 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "wag_token_ttl_seconds": {
+                    "description": "WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,\n600 when 0.",
+                    "type": "integer"
                 }
             }
         },
@@ -57037,6 +57085,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "kind": {
+                    "type": "string"
+                },
+                "origin": {
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
                     "type": "string"
                 },
                 "provisioned_permissions": {

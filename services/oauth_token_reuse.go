@@ -95,6 +95,15 @@ func auditTime(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// auditUserAgent is a User-Agent header as its column takes it.
+func auditUserAgent(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	if len(s) > 512 { // the column's size
+		s = strings.ToValidUTF8(s[:512], "")
+	}
+	return s
+}
+
 // auditSignIn completes and stores rec, which is about the sign-in of token.
 func (s *Service) auditSignIn(ctx context.Context, rec *models.AuditRecord, token *models.RefreshToken, at TokenRequest, details map[string]any) {
 	a := s.Audit()
@@ -103,12 +112,8 @@ func (s *Service) auditSignIn(ctx context.Context, rec *models.AuditRecord, toke
 	}
 	// The record outlives the request, which the client may have left.
 	ctx = context.WithoutCancel(ctx)
-	userAgent := strings.ToValidUTF8(at.UserAgent, "")
-	if len(userAgent) > 512 { // the column's size
-		userAgent = strings.ToValidUTF8(userAgent[:512], "")
-	}
 	rec.Timestamp = time.Now().UTC()
-	rec.IP, rec.UserAgent, rec.URL, rec.Route = at.IP, userAgent, at.Path, at.Route
+	rec.IP, rec.UserAgent, rec.URL, rec.Route = at.IP, auditUserAgent(at.UserAgent), at.Path, at.Route
 	rec.Method = http.MethodPost
 	rec.UserID = token.UserID
 	rec.ResourceType, rec.ResourceID = "oauth_client", token.ClientID

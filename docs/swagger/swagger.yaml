@@ -1160,6 +1160,12 @@ definitions:
         type: integer
       kind:
         type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A wag binding is only ever approved by a person.
+        type: string
       provisioned_permissions:
         description: |-
           Provisioning record of an auto-provisioned App: the token's
@@ -5073,6 +5079,14 @@ definitions:
     properties:
       authorization_endpoint:
         type: string
+      authorization_grant_profiles_supported:
+        description: |-
+          AuthorizationGrantProfilesSupported lists what the jwt-bearer grant
+          accepts beside an ID-JAG: the WAG profile (tokenauthpkg.WAGProfile)
+          while an enabled issuer accepts WAGs.
+        items:
+          type: string
+        type: array
       client_id_metadata_document_supported:
         description: |-
           ClientIDMetadataDocumentSupported says an https client_id names a
@@ -7862,6 +7876,17 @@ definitions:
           Studio gets an access token for its subject's Studio user, acting
           through the requesting client's Agent. Off by default; Enterprise.
         type: boolean
+      accept_wag:
+        description: |-
+          AcceptWAG trusts the issuer's Workload Authorization Grants at
+          Studio's OAuth server (preview): an agent the issuer vouches for gets
+          an access token for LLM routes, once an administrator has approved
+          it. The client id claim must then be sub, and the tenant claim iss or
+          pinned in AdditionalClaims. Off by default; Enterprise.
+
+          An update replaces the whole issuer, as for AcceptIDJAG: one that
+          leaves this out switches WAG off, the safe direction, on purpose.
+        type: boolean
       adapter:
         description: |-
           Adapter is how the issuer's tokens map to the identity context
@@ -7966,6 +7991,11 @@ definitions:
         type: string
       updated_at:
         type: string
+      wag_token_ttl_seconds:
+        description: |-
+          WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,
+          600 when 0.
+        type: integer
     type: object
   api.ToolCatalogueInput:
     description: Tool Catalogue input model
@@ -10516,6 +10546,12 @@ definitions:
       issuer_id:
         type: integer
       kind:
+        type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A wag binding is only ever approved by a person.
         type: string
       provisioned_permissions:
         description: |-
@@ -33179,10 +33215,12 @@ paths:
     post:
       consumes:
       - application/x-www-form-urlencoded
-      description: Exchanges an authorization code, or a refresh token, for a short-lived
-        access token and a new refresh token.
+      description: |-
+        Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.
+        Enterprise Edition (preview): the jwt-bearer grant with a Workload Authorization Grant (a JWT of type oauth-wag+jwt) as the assertion gives an approved agent an access token for LLM routes. It needs no client authentication and gives no refresh token.
       parameters:
-      - description: '''authorization_code'' or ''refresh_token'''
+      - description: '''authorization_code'', ''refresh_token'' or, in the Enterprise
+          Edition, ''urn:ietf:params:oauth:grant-type:jwt-bearer'''
         in: formData
         name: grant_type
         required: true
@@ -33199,10 +33237,23 @@ paths:
         in: formData
         name: refresh_token
         type: string
-      - description: Client ID
+      - description: Signed JWT (jwt-bearer)
+        in: formData
+        name: assertion
+        type: string
+      - description: Scope (jwt-bearer); a Workload Authorization Grant gives llm
+          only
+        in: formData
+        name: scope
+        type: string
+      - description: URL the token is for, under PROXY_URL or AGENT_GATEWAY_URL (Workload
+          Authorization Grant)
+        in: formData
+        name: resource
+        type: string
+      - description: Client ID (required, except with a Workload Authorization Grant)
         in: formData
         name: client_id
-        required: true
         type: string
       - description: Client Secret (for confidential clients using client_secret_post)
         in: formData
@@ -33225,6 +33276,14 @@ paths:
             $ref: '#/definitions/api.OAuthErrorResponse'
         "401":
           description: e.g., invalid_client
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: agent_suspended (jwt-bearer)
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "503":
+          description: temporarily_unavailable (jwt-bearer)
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: OAuth Token Endpoint
