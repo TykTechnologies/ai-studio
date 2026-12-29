@@ -12,7 +12,16 @@
 // partition must be attached to the registered parent (and not being
 // detached), in the parent's schema, an ordinary table, and carry both the
 // name and the exact bounds the Maintainer gives that period. Any other
-// partition (a DEFAULT one, one attached by hand) is left alone.
+// partition (one attached by hand) is left alone.
+//
+// A table's partition size can change: partitions of both sizes are
+// maintained, and a calendar month (UTC) keeps the size it has. The new size
+// applies from the first month that has no partition yet, so ranges never
+// overlap.
+//
+// A table can have a DEFAULT partition for the rows no other one takes. It is
+// never dropped. Its rows for a period move to that period's partition when
+// that is created.
 //
 // Writers must not send rows older than the retention: once a partition is
 // dropped Postgres refuses rows for its period, and a row written to an
@@ -61,7 +70,9 @@ var ErrPostgresOnly = errors.New("partition: table partitions need PostgreSQL")
 // Table is a time-partitioned table to maintain.
 type Table struct {
 	// Name is the parent table, in the connection's current schema.
-	Name        string
+	Name string
+	// Granularity is the size of new partitions (see the package comment for
+	// changing it).
 	Granularity Granularity
 	// Ahead is how many periods after the current one have a partition; 0
 	// is the default, 7 days or 2 months.
@@ -321,19 +332,28 @@ func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, 
 		// Nothing is dropped, but new rows still need partitions.
 		fail(t, "retention", err)
 	}
-	for _, p := range t.wanted(now, days, ok) {
-		if have.covers(p) {
+	for _, w := range t.wanted(have, now, days, ok) {
+		if have.covers(w.period) {
 			continue
 		}
 		if !m.active(ctx) {
 			return false
 		}
-		if err := m.create(ctx, t, have.schema, p); err != nil {
+		moved, err := m.create(ctx, t, have, w)
+		if err != nil {
 			fail(t, "create", err)
+			if have.fallback != "" && isLockTimeout(err) {
+				// Writers queued behind the attempt, and their rows have the
+				// DEFAULT partition: the rest can wait for the next pass.
+				break
+			}
 			continue
 		}
 		metrics.RecordPartitionCreated(ctx, t.Name)
-		logger.Infof("Created partition %s", t.Granularity.partitionName(t.Name, p))
+		logger.Infof("Created partition %s", w.size.partitionName(t.Name, w.period))
+		if moved > 0 {
+			logger.Infof("Moved %d rows to it from the DEFAULT partition %s", moved, have.fallback)
+		}
 	}
 	return ok
 }
@@ -396,19 +416,42 @@ func (m *Maintainer) dropExpired(ctx context.Context, t Table, now time.Time, fa
 	}
 }
 
+// sizedPeriod is a period and the size of partition it is for.
+type sizedPeriod struct {
+	size   Granularity
+	period period
+}
+
+// periodAt is the period that needs a partition at at: of the size that at's
+// calendar month has partitions of already, or else of t's.
+func (t Table) periodAt(have layout, at time.Time) sizedPeriod {
+	size := t.Granularity
+	month := Month.periodAt(at)
+	for _, m := range have.managed {
+		if m.period.from.Before(month.to) && month.from.Before(m.period.to) {
+			size = m.size
+			break
+		}
+	}
+	return sizedPeriod{size, size.periodAt(at)}
+}
+
 // wanted are the periods that need a partition at now: the previous one
-// (rows still arriving from edges), the current one and t.Ahead more. The
-// previous one is left out when it is past the retention, or the retention
-// is not known.
-func (t Table) wanted(now time.Time, days int, daysKnown bool) []period {
-	p := t.Granularity.periodAt(now)
-	var out []period
-	if prev := t.Granularity.previous(p); daysKnown && !prev.expired(now, days) {
+// (rows still arriving from edges), the current one and those up to the end of
+// the t.Ahead-th period of t's size after it. The previous one is left out
+// when it is past the retention, or the retention is not known.
+func (t Table) wanted(have layout, now time.Time, days int, daysKnown bool) []sizedPeriod {
+	end := t.Granularity.periodAt(now)
+	for range t.Ahead {
+		end = t.Granularity.next(end)
+	}
+	var out []sizedPeriod
+	p := t.periodAt(have, now)
+	if prev := t.periodAt(have, p.period.from.Add(-time.Nanosecond)); daysKnown && !prev.period.expired(now, days) {
 		out = append(out, prev)
 	}
-	for i := 0; i <= t.Ahead; i++ {
+	for ; p.period.from.Before(end.to); p = t.periodAt(have, p.period.to) {
 		out = append(out, p)
-		p = t.Granularity.next(p)
 	}
 	return out
 }
