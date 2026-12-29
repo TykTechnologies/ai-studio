@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -356,35 +358,155 @@ func TestLogOnlyResponseFilter_NativeResults(t *testing.T) {
 	assert.ElementsMatch(t, []string{scripting.LogOnlyEvent, scripting.LogOnlyEvent, scripting.UnscreenedEvent}, types)
 }
 
-// The copies that are made only for log-only filters count while they grow, not
-// just once they are checked.
-func TestLogOnlyResponseFilter_GrowingCopiesCount(t *testing.T) {
+// What is kept only for log-only filters is counted while it grows, and dropped
+// together with its count.
+func TestLogOnlyResponseFilter_HeldMeansCounted(t *testing.T) {
 	old := maxLogOnlyHeld
-	maxLogOnlyHeld = 100
+	maxLogOnlyHeld = 1000
 	defer func() { maxLogOnlyHeld = old }()
-	forty := strings.Repeat("x", 40)
-
-	first, second := &resultLines{limit: 1000}, &resultLines{limit: 1000}
-	first.add([]byte(forty), nil)
-	first.add([]byte(forty), nil)
-	assert.EqualValues(t, 80, logOnlyHeld.Load())
-	second.add([]byte(forty), nil)
-	second.add([]byte("small"), nil)
-	assert.Empty(t, second.messages, "none after one there was no room for")
-	assert.EqualValues(t, 80, logOnlyHeld.Load())
-	first.release()
-
-	tee := &teedBody{ReadCloser: io.NopCloser(strings.NewReader(forty + forty + forty)), copied: newKeptStream(1000, "text/event-stream", streamDialect(models.OPENAI), false)}
-	buf := make([]byte, 40)
-	for _, held := range []int64{40, 80, 0} {
-		n, err := tee.Read(buf)
-		require.NoError(t, err)
-		assert.Equal(t, forty, string(buf[:n]))
-		assert.Equal(t, held, logOnlyHeld.Load())
+	hundred := []byte(strings.Repeat("x", 100))
+	counted := func(t *testing.T, want int) {
+		t.Helper()
+		assert.EqualValues(t, want, logOnlyHeld.Load())
 	}
-	assert.True(t, tee.noRoom)
-	tee.release()
-	assert.Zero(t, logOnlyHeld.Load())
+
+	t.Run("copy", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			limit            int
+			taken            int64 // by others
+			tooLarge, noRoom bool
+		}{
+			"whole":     {limit: 300},
+			"too large": {limit: 299, tooLarge: true},
+			"no room":   {limit: 300, taken: 650, noRoom: true},
+		} {
+			logOnlyHeld.Store(c.taken)
+			copied := &heldCopy{limit: c.limit}
+			for n := 1; n <= 3; n++ {
+				copied.add(hundred)
+				counted(t, int(c.taken)+cap(copied.data))
+			}
+			assert.Equal(t, c.tooLarge, copied.tooLarge, name)
+			assert.Equal(t, c.noRoom, copied.noRoom, name)
+			if c.tooLarge || c.noRoom {
+				assert.Nil(t, copied.data, name)
+			} else {
+				assert.Len(t, copied.data, 300, name)
+			}
+			assert.False(t, (c.tooLarge || c.noRoom) && copied.add(nil), "%s: no part of it is kept later", name)
+			copied.drop()
+			assert.Nil(t, copied.data, name)
+			counted(t, int(c.taken))
+		}
+		logOnlyHeld.Store(0)
+	})
+
+	t.Run("Bedrock stream", func(t *testing.T) {
+		tee := &teedBody{ReadCloser: io.NopCloser(bytes.NewReader(bytes.Repeat(hundred, 3))), copied: &heldCopy{limit: 250}}
+		buf := make([]byte, 100)
+		for n := 1; n <= 3; n++ {
+			got, err := tee.Read(buf)
+			require.NoError(t, err)
+			assert.Equal(t, hundred, buf[:got])
+			counted(t, cap(tee.copied.data))
+		}
+		assert.True(t, tee.copied.tooLarge)
+		assert.Nil(t, tee.copied.data, "dropped while the stream goes on")
+		counted(t, 0)
+	})
+
+	t.Run("results", func(t *testing.T) {
+		first, second := &resultLines{limit: 10_000}, &resultLines{limit: 10_000}
+		for range 5 {
+			first.add(hundred, nil)
+		}
+		counted(t, 5*(100+sliceSize))
+		for range 4 {
+			second.add(hundred, nil)
+		}
+		second.add([]byte("small"), nil)
+		assert.Len(t, second.messages, 3, "none after one there was no room for")
+		counted(t, 8*(100+sliceSize))
+		first.drop()
+		second.drop()
+		assert.Nil(t, first.messages)
+		counted(t, 0)
+	})
+
+	t.Run("decoded answer", func(t *testing.T) {
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		_, _ = w.Write(bytes.Repeat(hundred, 4))
+		require.NoError(t, w.Close())
+		for name, c := range map[string]struct {
+			data  []byte
+			limit int
+			room  int64
+			want  heldCopy
+			fails bool
+		}{
+			"whole":     {data: gz.Bytes(), limit: 400, room: 1000, want: heldCopy{data: bytes.Repeat(hundred, 4)}},
+			"too large": {data: gz.Bytes(), limit: 399, room: 1000, want: heldCopy{tooLarge: true}},
+			"no room":   {data: gz.Bytes(), limit: 400, room: 399, want: heldCopy{heldCount: heldCount{noRoom: true}}},
+			"cut short": {data: gz.Bytes()[:gz.Len()-9], limit: 400, room: 1000, fails: true},
+		} {
+			maxLogOnlyHeld = c.room
+			plain, err := decodeHeld(c.data, "gzip", c.limit)
+			assert.Equal(t, c.fails, err != nil, name)
+			assert.Equal(t, c.want.data, plain.data, name)
+			assert.Equal(t, c.want.tooLarge, plain.tooLarge, name)
+			assert.Equal(t, c.want.noRoom, plain.noRoom, name)
+			counted(t, cap(plain.data))
+			plain.drop()
+			counted(t, 0)
+		}
+		plain, err := decodeHeld([]byte("x"), "zstd-unknown", 10)
+		assert.Error(t, err)
+		assert.Nil(t, plain.data)
+	})
+
+	// A check that does not start and one that ends give up all they had: the
+	// request, the answer and what the caller counted.
+	t.Run("check", func(t *testing.T) {
+		p := &Proxy{}
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		maxLogOnlyHeld = 1000
+		for name, size := range map[string]int{"runs": 500, "no room": 901} {
+			made := &heldCopy{limit: 100}
+			made.add(hundred)
+			ran := false
+			p.goCheckLogOnly(&models.LLM{}, size, r, made.drop, func(*http.Request) (string, bool) {
+				ran = true
+				counted(t, 100+size)
+				assert.NotNil(t, made.data)
+				panic("a filter's bug")
+			})
+			p.waitForAnalyzers()
+			assert.Equal(t, name == "runs", ran, name)
+			assert.Nil(t, made.data, name)
+			counted(t, 0)
+			assert.Zero(t, logOnlyChecks.Load(), name)
+		}
+	})
+}
+
+// No copy is put together of a stream that no log-only filter reads.
+func TestLogOnlyResponseFilter_NoCopyWithoutNeed(t *testing.T) {
+	past := func() *keptStream {
+		kept := newKeptStream(100, "text/event-stream", streamDialect(models.OPENAI), false)
+		for range 5 {
+			kept.add([]byte("data: " + openAIChunk("some text", nil) + "\n\n"))
+		}
+		require.True(t, kept.past)
+		return kept
+	}
+	p := &Proxy{}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	for name, llm := range map[string]*models.LLM{"no log-only filter": nil, "too large to check": {}} {
+		kept := past()
+		p.checkLogOnlyKept(llm, kept, answerCopy{stream: true}, r)
+		assert.Nil(t, kept.joined, name)
+	}
 }
 
 // Without room for the copy, a results download and a Bedrock stream go out

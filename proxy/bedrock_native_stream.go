@@ -229,16 +229,12 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		defer p.checkLogOnly(logOnly, answerCopy{}, r) // records that it can't be
 	default:
 		contentType := "application/vnd.amazon.eventstream"
-		tee := &teedBody{ReadCloser: resp.Body, copied: newKeptStream(limit, contentType, dialect, false)}
+		tee := &teedBody{ReadCloser: resp.Body, copied: &heldCopy{limit: limit}}
 		resp.Body = tee
 		defer func() {
-			a := answerCopy{status: http.StatusOK, noRoom: tee.noRoom,
-				contentType: contentType, stream: true, dialect: dialect, request: body}
-			if a.tooLarge = !a.noRoom && tee.copied.past; !a.noRoom && !a.tooLarge {
-				a.body = tee.copied.bytes()
-			}
-			tee.release()
-			p.checkLogOnly(logOnly, a, r)
+			p.checkLogOnly(logOnly, answerCopy{status: http.StatusOK, body: tee.copied.data, made: tee.copied,
+				tooLarge: tee.copied.tooLarge, noRoom: tee.copied.noRoom,
+				contentType: contentType, stream: true, dialect: dialect, request: body}, r)
 		}()
 	}
 	args := 0 // the size of the tool call arguments a bridge collects

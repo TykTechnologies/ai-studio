@@ -2608,7 +2608,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	limit := p.config.maxResponseBytes()
 	kept := newKeptStream(limit, resp.Header.Get("Content-Type"), dialect, IsInternalHop(r))
 	defer func() {
-		p.checkLogOnly(logOnly, answerCopy{status: resp.StatusCode, body: kept.bytes(), tooLarge: kept.past,
+		p.checkLogOnlyKept(logOnly, kept, answerCopy{status: resp.StatusCode,
 			contentType: resp.Header.Get("Content-Type"), encoding: resp.Header.Get("Content-Encoding"),
 			stream: true, dialect: dialect, request: reqBody}, r)
 	}()
