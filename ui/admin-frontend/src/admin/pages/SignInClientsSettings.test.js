@@ -78,6 +78,20 @@ describe("SignInClientsSettings", () => {
     expect(within(screen.getByTestId("sign-in-client-claude-code")).queryByText(text)).not.toBeInTheDocument();
   });
 
+  test("says who uses the sign-in of an agent that has none of its own", async () => {
+    respond([
+      client(),
+      client({ agent_type: "copilot", slug: "copilot", client_id: "copilot", client_name: "GitHub Copilot" }),
+      client({ agent_type: "gemini_cli", slug: "gemini-cli", client_id: "gemini-cli", client_name: "Gemini CLI" }),
+    ]);
+    renderPage();
+
+    const text = (name) => new RegExp(`tyk-ai command to sign a user in for ${name}`);
+    expect(within(await screen.findByTestId("sign-in-client-copilot")).getByText(text("GitHub Copilot"))).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-gemini-cli")).getByText(text("Gemini CLI"))).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-claude-code")).queryByText(text(""))).not.toBeInTheDocument();
+  });
+
   test("edits a client", async () => {
     respond([client()]);
     apiClient.put.mockResolvedValue({});

@@ -58,15 +58,16 @@ func liveAgentSpan(t *testing.T, cv *CredentialValidator, key string, h http.Hea
 }
 
 // Every recorded harness request gets its session attributes on the live
-// span, and the ids agree with the agent trace of the same call, but for the
-// one known difference.
+// span, and the ids agree with the agent trace of the same call, but for two
+// known differences: OpenCode v2 sub-agents, and Copilot, which tracing does
+// not know.
 func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
 	files, err := filepath.Glob("../testdata/agent_tracing/harness/*/*.jsonl")
 	require.NoError(t, err)
 
 	agents := map[string]string{"claude-code": agentident.ClaudeCode, "codex-cli": agentident.Codex, "opencode": agentident.OpenCode, "goose": agentident.Goose,
-		"copilot-cli": ""} // not an agent type
+		"copilot-cli": agentident.Copilot}
 	seen := map[string]map[string]int{} // agent type: attribute: requests
 	opencodeV2Subagents := 0
 	for _, file := range files {
@@ -88,13 +89,6 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 			}
 			got, trace := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, hdr)
 			at := fmt.Sprintf("%s:%d", file, n)
-			if agent == "" {
-				assert.NotContains(t, got, identityspan.AttrAgentTypeID, at)
-				for _, name := range agentSpanNames {
-					assert.NotContains(t, got, name, at)
-				}
-				continue
-			}
 			assert.Equal(t, agent, got[identityspan.AttrAgentTypeID], at)
 			for name, want := range sentSessionValues(t, agent, hdr) {
 				assert.Equal(t, want, got[name], "%s: %s", at, name)
@@ -112,6 +106,10 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 			assert.NotEmpty(t, session, at)
 			if dir == "opencode-2.6.6" && got[agentspan.AttrParentSessionID] != "" {
 				opencodeV2Subagents++ // TestAgentSpan_KnownDifference_OpenCodeV2Subagent
+			} else if agent == agentident.Copilot {
+				// Tracing reads the header only if AGENT_TRACING_HARNESS_SESSION_HEADERS names it.
+				assert.Equal(t, hdr.Get("X-Client-Session-Id"), session, at)
+				assert.Empty(t, trace.SessionID, at)
 			} else {
 				assert.Equal(t, trace.SessionID, session, at)
 			}
@@ -136,6 +134,7 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 	assert.Equal(t, []string{agentspan.AttrTurnID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}, has(agentident.Codex))
 	assert.Equal(t, []string{agentspan.AttrParentSessionID, agentspan.AttrRequestClass}, has(agentident.OpenCode))
 	assert.Empty(t, has(agentident.Goose))
+	assert.Empty(t, has(agentident.Copilot))
 }
 
 // sentSessionValues are the ids the recorded headers hold for the session

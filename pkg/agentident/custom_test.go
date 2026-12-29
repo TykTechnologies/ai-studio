@@ -34,7 +34,7 @@ func TestParsePattern(t *testing.T) {
 	for _, in := range []string{
 		"", "*", "ac*", "acme*agent", "acme**", "acme/1", "acme agent", "^acme.+$", "acme(", strings.Repeat("a", 65),
 		"node", "Python-Requests", "python*", "moz*", // common clients
-		"claude-cli", "claude*", "codex_exec", "codex*", "OpenCode", "open*", // built-in agents
+		"claude-cli", "claude*", "codex_exec", "codex*", "OpenCode", "open*", "copilot-agent-runtime", "copilot-*", "GeminiCLI", "GeminiCLI-tui", "geminicli-x", "gemini*", // built-in agents
 	} {
 		_, err := ParsePattern(in)
 		assert.Error(t, err, in)
@@ -100,6 +100,17 @@ func TestNewMatcher_LeavesOutWhatItCannotUse(t *testing.T) {
 	m, err = NewMatcher(many)
 	require.Error(t, err)
 	assert.Len(t, m.prefixes, MaxCustomAgents)
+}
+
+// A type that had a pattern before the gateway recognised it itself keeps it:
+// an older edge needs it, and it can name another client too.
+func TestNewMatcher_TypeNowBuiltin(t *testing.T) {
+	m, err := NewMatcher([]CustomAgent{{Type: Copilot, Pattern: "copilot-agent-runtime"}, {Type: GeminiCLI, Pattern: "our-gemini"}})
+	require.NoError(t, err)
+	assert.Equal(t, Copilot, m.Detect(hdr("User-Agent", "copilot-agent-runtime/1.0.129")).Type)
+	assert.Equal(t, Agent{Type: GeminiCLI, Version: "1.2"}, m.Detect(hdr("User-Agent", "our-gemini/1.2")))
+	_, err = NewMatcher([]CustomAgent{{Type: "ours", Pattern: "copilot-agent-runtime"}})
+	assert.Error(t, err, "its calls are Copilot's now, which an admin should know")
 }
 
 func TestParseClient(t *testing.T) {

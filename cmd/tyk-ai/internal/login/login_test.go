@@ -661,7 +661,7 @@ func TestLogin_WithoutKeychain(t *testing.T) {
 
 func TestLoginBrowser(t *testing.T) {
 	f := signedIn(t)
-	for _, agent := range []string{"codex", "claude-code", "grok-build"} {
+	for _, agent := range []string{"codex", "claude-code", "grok-build", "copilot", "gemini-cli"} {
 		f.target.Agent = agent
 		var status []int
 		f.OpenBrowser = func(page string) error {

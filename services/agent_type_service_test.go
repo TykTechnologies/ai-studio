@@ -67,7 +67,7 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 			assert.Equal(t, pattern, stored.Detection.UserAgentPattern)
 			assert.Equal(t, models.AgentTypeStatusBuiltin, stored.Status)
 		}
-		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose} {
+		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose, models.AgentTypeCopilot, models.AgentTypeGeminiCLI} {
 			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr("other")}, 1)
 			assert.ErrorAs(t, err, &input, id)
 		}

@@ -42,7 +42,7 @@ func ParsePattern(p string) (string, error) {
 		}
 	}
 	for _, builtin := range builtinProducts() {
-		if builtin == name || prefix && strings.HasPrefix(builtin, name) {
+		if builtin == name || builtin == geminiProduct && strings.HasPrefix(name, builtin+"-") || prefix && strings.HasPrefix(builtin, name) {
 			return "", fmt.Errorf("matches %q, which a built-in agent type uses", builtin)
 		}
 	}
@@ -51,7 +51,7 @@ func ParsePattern(p string) (string, error) {
 
 // builtinProducts are the User-Agent products Detect recognises.
 func builtinProducts() []string {
-	out := []string{"claude-cli", "opencode"}
+	out := []string{"claude-cli", "opencode", copilotProduct, geminiProduct}
 	for p := range codexProducts {
 		out = append(out, p)
 	}
@@ -76,6 +76,9 @@ func NewMatcher(agents []CustomAgent) (*Matcher, error) {
 	}
 	for _, a := range agents {
 		p, err := ParsePattern(a.Pattern)
+		if err != nil && Detects(a.Type) {
+			continue // from before the gateway recognised the type itself
+		}
 		if err == nil && a.Type == "" {
 			err = errors.New("no agent type")
 		}

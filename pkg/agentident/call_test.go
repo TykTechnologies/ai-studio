@@ -76,8 +76,7 @@ func classes(calls []*Call) string {
 	return strings.Join(out, " ")
 }
 
-// No recorded header is reported as malformed, and unrecognised clients have
-// no call.
+// No recorded header is reported as malformed.
 func TestCall_RecordedTrafficIsValid(t *testing.T) {
 	files, err := filepath.Glob("../../testdata/agent_tracing/harness/*/*.jsonl")
 	require.NoError(t, err)
@@ -85,10 +84,6 @@ func TestCall_RecordedTrafficIsValid(t *testing.T) {
 	for _, file := range files {
 		for i, h := range recordedHeaders(t, file) {
 			c := Detect(h).Call(h)
-			if strings.Contains(file, "copilot") {
-				assert.Nil(t, c)
-				continue
-			}
 			require.NotNil(t, c, "%s:%d", file, i+1)
 			assert.Empty(t, c.Invalid, "%s:%d", file, i+1)
 		}
