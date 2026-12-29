@@ -21,7 +21,7 @@ You need to be a full administrator.
 
 1. **Add the platform as an issuer.** Under **Settings > Token authentication > Issuers**, add a [token issuer](./token-authentication.md#token-issuers) with the platform's issuer URL, or edit the one you have.
 2. **Turn on Accept Workload Authorization Grants (preview)** and set the fields below.
-3. **Map a permission to a template App.** Turn on **Provision Apps for unknown clients**, choose a **System user**, and add a **Template mapping** for a value in the grant's permissions claim. See [Auto-provisioning](./token-authentication.md#auto-provisioning-and-approval). The new agent gets the template's LLMs and budget. If the mapping names a project, the agent joins that project instead and gets the project's assets and allocation. An agent that matches no mapping is refused.
+3. **Map a permission to a template App.** Add a **Template mapping** for a value in the grant's permissions claim. Then turn on **Provision Apps for unknown clients** and choose a **System user**: AI Studio refuses this while there is no mapping. See [Auto-provisioning](./token-authentication.md#auto-provisioning-and-approval). The new agent gets the template's LLMs and budget. If the mapping names a project, the agent joins that project instead and gets the project's assets and allocation. An agent that matches no mapping is refused.
 
 ::: warning Auto-provisioning also applies to ordinary access tokens
 The switch and the mappings apply to every enabled issuer. A client that sends an ordinary access token with the mapped permission gets an App too, and by default that App is live at once, without approval. Set the mapping's **Approval** to **Required**, and use a permission value that only these agents have.
@@ -133,7 +133,7 @@ The answer has `error` and `error_description`:
 | 400 `invalid_grant` | Too many agents of this issuer await approval. | Approve or reject some of the 50 that wait. |
 | 400 `invalid_grant` | The assertion is not valid for this server. | See [the reason in the log](#find-out-why-a-grant-is-not-valid). |
 | 400 `invalid_grant` | The assertion was already used. | Get a new grant from the platform. |
-| 400 `invalid_grant` | The agent's App is not active. | Activate the App, or enable [its owner](#stop-an-agent). |
+| 400 `invalid_grant` | The agent's App is not active. | Check that the App, its key and [its owner](#stop-an-agent) are all on. |
 | 403 `agent_suspended` | The client's Agent is suspended or revoked. | Reactivate the agent. A revoked one stays refused. |
 | 400 `invalid_scope` | Only the llm scope is issued for this grant. | Ask for `llm` or leave `scope` out. If the grant has a `scope` claim, it must include `llm`. |
 | 400 `invalid_target` | The resource is not served by this server. | Correct `resource` or leave it out. |
@@ -163,7 +163,7 @@ AI Studio's log has the reason, never the grant:
 
 If two issuer entries that accept grants have the same issuer URL, and the keys of one can't be fetched, all grants for that URL get the 503 until they can.
 
-A grant is not an access token. Sent to a Microgateway as a bearer token, it gets 401 `invalid_token`, and the Microgateway logs the reason `wrong_type`.
+A grant is not an access token. Sent to a Microgateway as a bearer token, it gets a 401. On an endpoint with token authentication on, the code is `invalid_token` and the Microgateway logs the reason `wrong_type`.
 
 ## Stop an agent
 
@@ -172,7 +172,7 @@ Connected Microgateways refuse an agent's tokens within about a second when:
 - you suspend or revoke the agent;
 - you deactivate its App or its key;
 - you remove its client. It can then register again and waits for approval;
-- its App's **owner** is disabled or deleted, although the App stays active. The owner is the auto-provisioning system user, or the person who registered the agent or added it to a project;
+- its App's **owner** is disabled or deleted, although the App stays active. The owner is the auto-provisioning system user, or the person who registered the agent or added it to a project. Disabling the owner also switches off the key of an agent outside a project, and enabling the owner doesn't switch it on again: edit the App and turn on **Credentials active (approved)**;
 - you disable the issuer or switch off its grants. This stops all agents that use the issuer's grants.
 
 A Microgateway that is disconnected from AI Studio doesn't learn of this. Tokens it already holds work there until they expire. A short token lifetime limits that time.
