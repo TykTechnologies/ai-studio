@@ -50,7 +50,7 @@ func (a *API) getServiceTierUsage(c *gin.Context) {
 		tier = &v
 	}
 
-	usage, err := analytics.GetServiceTierUsage(a.service.DB, startDate, endDate, llmID, appID, tier)
+	usage, err := analytics.GetServiceTierUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, llmID, appID, tier)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
