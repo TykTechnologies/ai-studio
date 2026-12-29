@@ -60,6 +60,23 @@ describe("AgentTypes", () => {
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
   });
 
+  it("shows the pattern of a built-in type that was custom before", async () => {
+    const grok = { id: "grok_build", name: "Ours", status: "builtin", min_version: "", blocked_versions: null, detection: { user_agent_pattern: "ours" } };
+    apiClient.get.mockResolvedValue({ data: { data: [grok], meta: {} } });
+    renderPage();
+    await action("Ours", "Edit");
+    expect(screen.queryByLabelText(/^Name/)).not.toBeInTheDocument();
+    type("User-Agent product", "");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/agent-types/grok_build", {
+        min_version: "",
+        blocked_versions: [],
+        detection: { user_agent_pattern: "" },
+      }),
+    );
+  });
+
   it("creates a custom type and shows what the API refuses", async () => {
     apiClient.post.mockRejectedValueOnce({ response: { data: { errors: [{ detail: "id must be lowercase" }] } } });
     renderPage();

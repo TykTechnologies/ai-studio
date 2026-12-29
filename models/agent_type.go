@@ -35,7 +35,8 @@ const (
 )
 
 // AgentTypeDetection is how requests of a custom agent type are recognised.
-// Built-in types are recognised in code and leave it empty.
+// Built-in types are recognised in code and leave it empty, except one that
+// was a custom type before (EnsureAgentTypes).
 type AgentTypeDetection struct {
 	UserAgentPattern string `json:"user_agent_pattern,omitempty"`
 }
@@ -73,8 +74,9 @@ type CatalogAgentType struct {
 func (CatalogAgentType) TableName() string { return "agent_types" }
 
 // EnsureAgentTypes seeds the built-in agent types that are missing (runs on
-// every start, under the migration lock). It never changes an existing row:
-// an admin may have set its version floor.
+// every start, under the migration lock). An existing row keeps what an admin
+// set. If an admin or traffic made it before Studio had the type built in, only
+// its status changes.
 func EnsureAgentTypes(db *gorm.DB) error {
 	rows := make([]CatalogAgentType, 0, len(BuiltinAgentTypes))
 	for _, id := range BuiltinAgentTypes {
@@ -86,6 +88,10 @@ func EnsureAgentTypes(db *gorm.DB) error {
 	}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
 		return fmt.Errorf("seeding the built-in agent types: %w", err)
+	}
+	if err := db.Model(&CatalogAgentType{}).Where("id IN ? AND status <> ?", BuiltinAgentTypes, AgentTypeStatusBuiltin).
+		UpdateColumn("status", AgentTypeStatusBuiltin).Error; err != nil {
+		return fmt.Errorf("making existing agent types built-in: %w", err)
 	}
 	return nil
 }

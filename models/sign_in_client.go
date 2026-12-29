@@ -31,11 +31,14 @@ const (
 	AgentTypeClaudeCode = "claude_code"
 	AgentTypeCodex      = "codex"
 	AgentTypeOpenCode   = "opencode"
-	AgentTypeGeneric    = "generic"
+	// AgentTypeGrokBuild is Grok Build, its desktop app and its terminal
+	// command grok. The sign-in is tyk-ai's, not Grok Build's own.
+	AgentTypeGrokBuild = "grok_build"
+	AgentTypeGeneric   = "generic"
 )
 
 // SignInAgentTypes lists the agent types Studio seeds a sign-in client for.
-var SignInAgentTypes = []string{AgentTypeClaudeCode, AgentTypeCodex, AgentTypeOpenCode, AgentTypeGeneric}
+var SignInAgentTypes = []string{AgentTypeClaudeCode, AgentTypeCodex, AgentTypeOpenCode, AgentTypeGrokBuild, AgentTypeGeneric}
 
 // DefaultSignInTokenTTLSeconds is the access token lifetime of a sign-in
 // client that sets none. An agent refreshes it; Claude Code wants at least an
@@ -50,6 +53,7 @@ var signInRedirectPaths = map[string][]string{
 	AgentTypeClaudeCode: {"/callback"},
 	AgentTypeCodex:      {"/callback"},
 	AgentTypeOpenCode:   {"/callback", "/mcp/oauth/callback"},
+	AgentTypeGrokBuild:  {"/callback"},
 	AgentTypeGeneric:    {"/callback"},
 }
 
@@ -64,6 +68,7 @@ var signInClientNames = map[string]string{
 	AgentTypeClaudeCode: "Claude Code",
 	AgentTypeCodex:      "Codex",
 	AgentTypeOpenCode:   "OpenCode",
+	AgentTypeGrokBuild:  "Grok Build",
 	AgentTypeGeneric:    "Coding agent",
 }
 

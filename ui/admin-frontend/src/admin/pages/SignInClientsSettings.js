@@ -26,7 +26,8 @@ import { apiErrorText } from "../components/token-auth/tokenAuthApi";
 import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
 
 // Settings > Coding agent sign-in (znqr.32, TAS-122): the public OAuth
-// client of each coding agent type (Claude Code, Codex, OpenCode, generic),
+// client of each coding agent type (Claude Code, Codex, OpenCode, Grok Build,
+// generic),
 // its gateway URL, token lifetime and default project, and the policies in
 // force for it, which are assigned on the policy's page. Full administrators, in the
 // Enterprise Edition (api/nav.go, routes.js, AdminRoutes.js).
@@ -180,6 +181,12 @@ const SignInClientsSettings = () => {
               <Button onClick={() => setEditing(client)}>Edit</Button>
             }
           >
+            {client.agent_type === "grok_build" && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Used by the tyk-ai command to sign a user in for Grok Build. It does not send Grok Build&apos;s model
+                traffic through the gateway.
+              </Alert>
+            )}
             <Table size="small">
               <TableBody>
                 <TableRow>

@@ -377,15 +377,18 @@ func TestSignInIngress_Refusals(t *testing.T) {
 	h := ingressHarness(t, nil)
 	token, at := h.issueSignInToken()
 	codex, _ := h.issueOAuthToken(models.SignInClientID(models.AgentTypeCodex), oauthscope.LLM)
+	grok, _ := h.issueOAuthToken(models.SignInClientID(models.AgentTypeGrokBuild), oauthscope.LLM)
 
-	for name, bearer := range map[string]string{"another agent type": codex, "an App key": h.apiKey, "unknown": "nope"} {
+	for name, bearer := range map[string]string{"another agent type": codex, "Grok Build": grok, "an App key": h.apiKey, "unknown": "nope"} {
 		for _, req := range [][2]string{{"POST", claudeMessages}, {"GET", claudeModels}} {
 			resp, body := h.send(req[0], req[1], claudeBody("claude-opus-5-5"), signInBearer(bearer)...)
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s: %s", name, body)
 			assert.Contains(t, string(body), invalidBearerMessage, name)
 		}
 	}
-	resp, _ := h.send("POST", claudeMessages, claudeBody("claude-opus-5-5"))
+	resp, _ := h.send("POST", "/x/grok-build/v1/messages", claudeBody("claude-opus-5-5"), signInBearer(token)...)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "Claude Code's token on Grok Build's path")
+	resp, _ = h.send("POST", claudeMessages, claudeBody("claude-opus-5-5"))
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "no credential")
 	resp, _ = h.send("POST", claudeMessages, claudeBody("claude-opus-5-5"), "X-Api-Key", token)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "a sign-in token is a bearer")

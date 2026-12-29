@@ -108,7 +108,8 @@ func (s *AgentTypeService) Create(id string, in AgentTypeInput, userID uint) (*m
 }
 
 // Update changes an agent type. A built-in type has only version rules to
-// change. Setting anything on a discovered type makes it a custom one.
+// change, and its pattern if it was a custom type before and has one. Setting
+// anything on a discovered type makes it a custom one.
 func (s *AgentTypeService) Update(id string, in AgentTypeInput, userID uint) (*models.CatalogAgentType, error) {
 	if in == (AgentTypeInput{}) {
 		return nil, agentTypeInvalid("nothing to change: set name, detection, min_version or blocked_versions")
@@ -136,10 +137,10 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			return ErrAgentTypeExists
 		}
 		if t.Status == models.AgentTypeStatusBuiltin {
-			if in.Name != nil && *in.Name != t.Name || in.UserAgentPattern != nil && *in.UserAgentPattern != "" {
+			if in.Name != nil && *in.Name != t.Name || in.UserAgentPattern != nil && *in.UserAgentPattern != "" && t.Detection.UserAgentPattern == "" {
 				return agentTypeInvalid("a built-in agent type has a fixed name and detection; only min_version and blocked_versions can be set")
 			}
-			in.Name, in.UserAgentPattern = nil, nil
+			in.Name = nil
 		} else if t.Status != models.AgentTypeStatusCustom {
 			var n int64
 			if err := tx.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusCustom).Count(&n).Error; err != nil {
@@ -229,14 +230,14 @@ func (in *AgentTypeInput) normalize() error {
 	return nil
 }
 
-// agentTypePatternFree refuses a pattern another custom type has. Patterns
-// may overlap: the more specific one wins.
+// agentTypePatternFree refuses a pattern another type has. Patterns may
+// overlap: the more specific one wins.
 func agentTypePatternFree(tx *gorm.DB, id, pattern string) error {
 	if pattern == "" {
 		return nil
 	}
 	var others []models.CatalogAgentType
-	if err := tx.Where("status = ? AND id <> ?", models.AgentTypeStatusCustom, id).Find(&others).Error; err != nil {
+	if err := tx.Where("status <> ? AND id <> ?", models.AgentTypeStatusDiscovered, id).Find(&others).Error; err != nil {
 		return err
 	}
 	for _, o := range others {

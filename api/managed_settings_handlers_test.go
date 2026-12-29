@@ -297,6 +297,14 @@ func TestManagedSettings_OtherPaths(t *testing.T) {
 			}
 		}
 	}
+	// A token works only on the path of its own agent type.
+	for _, e := range settingsEndpoints {
+		for _, agentType := range models.SignInAgentTypes {
+			if agentType != e.agentType {
+				assert.Equal(t, http.StatusUnauthorized, f.get(e.path, f.signIn(t, agentType, nil, time.Hour), "").Code, "%s: %s", e.path, agentType)
+			}
+		}
+	}
 	withDeviceGrant(t, false)
 	for _, e := range settingsEndpoints {
 		assert.Equal(t, http.StatusPaymentRequired, f.get(e.path, "x", "").Code, "Community Edition")

@@ -8,12 +8,13 @@ const versions = (text) => text.split(/[\s,]+/).filter(Boolean);
 
 /**
  * Creates or edits an agent type. A built-in one has only version rules to
- * change; saving a discovered one makes it custom. Values are checked by the
- * API.
+ * change, and its pattern if it was a custom type before and has one. Saving a
+ * discovered one makes it custom. Values are checked by the API.
  */
 const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
   const isNew = !agentType.id;
   const builtin = agentType.status === "builtin";
+  const hasPattern = !builtin || Boolean(agentType.detection?.user_agent_pattern);
   const [form, setForm] = useState({
     id: agentType.id || "",
     name: agentType.name || "",
@@ -35,10 +36,8 @@ const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
     setSaving(true);
     setError("");
     const input = { min_version: form.min.trim(), blocked_versions: versions(form.blocked) };
-    if (!builtin) {
-      input.name = form.name.trim();
-      input.detection = { user_agent_pattern: form.pattern.trim() };
-    }
+    if (!builtin) input.name = form.name.trim();
+    if (hasPattern) input.detection = { user_agent_pattern: form.pattern.trim() };
     try {
       if (isNew) await agentTypeService.create({ id: form.id.trim(), ...input });
       else await agentTypeService.update(agentType.id, input);
@@ -66,15 +65,13 @@ const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
                 helperText="Lowercase letters, digits and _. It cannot be changed later. A client that declares acme-bot belongs to acme_bot."
               />
             )}
-            {!builtin && (
-              <>
-                <TextField {...field("name")} label="Name" required />
-                <TextField
-                  {...field("pattern")}
-                  label="User-Agent product"
-                  helperText="The product name at the start of the User-Agent, such as acme-bot, or its beginning followed by *. Used by hub-managed Microgateways."
-                />
-              </>
+            {!builtin && <TextField {...field("name")} label="Name" required />}
+            {hasPattern && (
+              <TextField
+                {...field("pattern")}
+                label="User-Agent product"
+                helperText="The product name at the start of the User-Agent, such as acme-bot, or its beginning followed by *. Used by hub-managed Microgateways."
+              />
             )}
             <TextField {...field("min")} label="Minimum version" helperText="Calls of an older version are flagged. Empty for any." />
             <TextField {...field("blocked")} label="Blocked versions" helperText="Exact versions, separated by commas. Their calls are flagged, not stopped." />
