@@ -1,0 +1,179 @@
+package models
+
+import (
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+)
+
+// UsageDimensionColumns are the columns of UsageDimensions, named the same in
+// llm_chat_records and usage_daily.
+var UsageDimensionColumns = []string{
+	"app_id", "llm_id", "user_id", "team_id", "project_id", "budget_code", "vendor", "name", "currency",
+	"interaction_type", "request_kind", "service_tier", "agent_id", "identity_user_id", "agent_type_id", "agent_type_source",
+}
+
+// UsageSum is a column of usage_daily that adds up over chat records.
+type UsageSum struct {
+	Column string
+	// Record is the SQL of what one chat record adds. It is empty for the
+	// parts of the cost, which also need prices (analytics.SummariseUsage).
+	Record string
+}
+
+// answeredSQL is whether a decision call was answered (analytics, decisions.go).
+const answeredSQL = "(llm_chat_records.choices + llm_chat_records.decision_refusals) > 0"
+
+// UsageSums are all of them.
+var UsageSums = []UsageSum{
+	{"requests", "1"},
+	{"prompt_tokens", "llm_chat_records.prompt_tokens"},
+	{"response_tokens", "llm_chat_records.response_tokens"},
+	{"total_tokens", "llm_chat_records.total_tokens"},
+	{"cache_write_prompt_tokens", "llm_chat_records.cache_write_prompt_tokens"},
+	{"cache_write_1h_prompt_tokens", "llm_chat_records.cache_write_1h_prompt_tokens"},
+	{"cache_read_prompt_tokens", "llm_chat_records.cache_read_prompt_tokens"},
+	{"cost", "llm_chat_records.cost"},
+	{"prompt_cost", ""},
+	{"response_cost", ""},
+	{"cache_write_cost", ""},
+	{"cache_read_cost", ""},
+	{"choices", "llm_chat_records.choices"},
+	{"decision_questions", "llm_chat_records.decision_questions"},
+	{"decision_refusals", "llm_chat_records.decision_refusals"},
+	{"answered_requests", "CASE WHEN " + answeredSQL + " THEN 1 ELSE 0 END"},
+	{"answered_questions", "CASE WHEN " + answeredSQL + " THEN llm_chat_records.decision_questions ELSE 0 END"},
+}
+
+// UTCDay is the start of t's UTC day.
+func UTCDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
+
+const (
+	// sqliteZoneSlack covers every UTC offset (-12h to +14h) with a margin.
+	sqliteZoneSlack = 15 * time.Hour
+	// sqliteUTCLayout is a time as strftime('%Y-%m-%d %H:%M:%f') renders it.
+	sqliteUTCLayout = "2006-01-02 15:04:05.000"
+)
+
+// TimeRange is the condition that column, a time such as
+// llm_chat_records.time_stamp, is in [from, to). A zero from or to leaves that
+// side open; with both zero the condition is empty (SQL "").
+//
+// SQLite stores a time as text in its writer's zone, and compares the text. So
+// there the times are compared in UTC, to the millisecond, which is also how
+// UTCDaySQL finds a row's day. A range on the text, widened by the largest zone
+// offset, keeps the column's index in use.
+func TimeRange(db *gorm.DB, column string, from, to time.Time) clause.Expr {
+	var conditions []string
+	var vars []any
+	add := func(sql string, v any) {
+		conditions = append(conditions, sql)
+		vars = append(vars, v)
+	}
+	bound := func(op string, t time.Time, slack time.Duration) {
+		if t.IsZero() {
+			return
+		}
+		if db.Dialector.Name() == "postgres" {
+			add(column+" "+op+" ?", t)
+			return
+		}
+		add(column+" "+op+" ?", t.UTC().Add(slack))
+		add("strftime('%Y-%m-%d %H:%M:%f', "+column+") "+op+" ?", t.UTC().Round(time.Millisecond).Format(sqliteUTCLayout))
+	}
+	bound(">=", from, -sqliteZoneSlack)
+	bound("<", to, sqliteZoneSlack)
+	return clause.Expr{SQL: strings.Join(conditions, " AND "), Vars: vars}
+}
+
+// SealedBefore returns the start of the first UTC day whose usage is read from
+// llm_chat_records. The days before it are read from usage_daily. It is zero
+// when no day is sealed.
+func SealedBefore(db *gorm.DB) (time.Time, error) {
+	var last []UsageDailyState
+	if err := db.Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
+		return time.Time{}, err
+	}
+	return UTCDay(last[0].Day).AddDate(0, 0, 1), nil
+}
+
+// UsageRows is where a report reads usage in a range of time from.
+type UsageRows struct {
+	// Query selects the rows of the range. They are called llm_chat_records
+	// either way, so conditions, joins and sums are written as for that table.
+	Query *gorm.DB
+	// Sealed says that the range reaches into sealed days, and Query reads a
+	// combination of two sources: a row of a sealed day is a summary of many
+	// records. A report then
+	//   - counts with Requests, not COUNT(*);
+	//   - sums answered_requests and answered_questions, as a summary's choices
+	//     and refusals don't tell which of its requests were answered;
+	//   - takes the parts of the cost from prompt_cost, response_cost,
+	//     cache_write_cost and cache_read_cost where they are not NULL (they are
+	//     for a record, which the report prices as ever);
+	//   - finds the first time in first_at. time_stamp is the last.
+	// The columns are those of usage_daily, plus id and requested_model (NULL
+	// for a summary), deleted_at, time_stamp and first_at.
+	Sealed bool
+}
+
+// Requests is the SQL that counts requests.
+func (r UsageRows) Requests() string {
+	if r.Sealed {
+		return "COALESCE(SUM(llm_chat_records.requests), 0)"
+	}
+	return "COUNT(*)"
+}
+
+// ReadUsage returns the usage in [from, to): the summaries of the days that are
+// sealed, and the chat records of the others. A zero from or to leaves that side
+// open. When the range has no sealed days, it is the plain table.
+//
+// A summary can't be split. A range that starts or ends within a sealed day has
+// all of that day's summary if it has the time of its last record, else nothing.
+//
+// A UsageRows is for one report: chat records can be deleted a minute after
+// their day is sealed (services/retention).
+func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
+	db = db.Session(&gorm.Session{NewDB: true})
+	sealedBefore, err := SealedBefore(db)
+	if err != nil {
+		return UsageRows{}, err
+	}
+	if sealedBefore.IsZero() || !from.Before(sealedBefore) {
+		q := inRange(db.Model(&LLMChatRecord{}), "time_stamp", from, to)
+		return UsageRows{Query: q.Session(&gorm.Session{})}, nil
+	}
+
+	records := []string{"id", "deleted_at", "requested_model", "time_stamp", "time_stamp AS first_at"}
+	summaries := []string{"NULL AS id", "NULL AS deleted_at", "NULL AS requested_model", "last_at AS time_stamp", "first_at"}
+	records = append(records, UsageDimensionColumns...)
+	summaries = append(summaries, UsageDimensionColumns...)
+	for _, sum := range UsageSums {
+		record := sum.Record
+		if record == "" {
+			record = "NULL"
+		}
+		records = append(records, record+" AS "+sum.Column)
+		summaries = append(summaries, sum.Column)
+	}
+	// Both sides are bound by the day read above: another one can be sealed
+	// before the report's query runs, and must not count twice.
+	raw := inRange(db.Unscoped().Model(&LLMChatRecord{}).Select(strings.Join(records, ", ")), "time_stamp", sealedBefore, to)
+	sealed := db.Model(&UsageDaily{}).Select(strings.Join(summaries, ", ")).Where("day < ?", sealedBefore)
+	if !from.IsZero() {
+		sealed = sealed.Where("day >= ?", UTCDay(from))
+	}
+	sealed = inRange(sealed, "last_at", from, to)
+	q := db.Model(&LLMChatRecord{}).Table("(? UNION ALL ?) AS llm_chat_records", raw, sealed)
+	return UsageRows{Query: q.Session(&gorm.Session{}), Sealed: true}, nil
+}
+
+func inRange(q *gorm.DB, column string, from, to time.Time) *gorm.DB {
+	if r := TimeRange(q, column, from, to); r.SQL != "" {
+		return q.Where(r)
+	}
+	return q
+}

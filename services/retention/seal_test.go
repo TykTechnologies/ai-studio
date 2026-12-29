@@ -1,0 +1,597 @@
+package retention
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/analytics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// sealDay is the day the tests seal.
+var sealDay = time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+
+func ptr[T any](v T) *T { return &v }
+
+// sealService is a Service that doesn't wait.
+func sealService(db *gorm.DB) *Service {
+	s := New(db, performance(35))
+	s.wait = func(context.Context, time.Duration) error { return nil }
+	return s
+}
+
+// seal settles, and seals the given days.
+func seal(t *testing.T, s *Service, days ...time.Time) {
+	t.Helper()
+	through, err := s.Settle(context.Background())
+	require.NoError(t, err)
+	for _, day := range days {
+		require.NoError(t, s.Seal(context.Background(), day, through))
+	}
+}
+
+// deleteSealed does what the purge does after Seal.
+func deleteSealed(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var states []models.UsageDailyState
+	require.NoError(t, db.Find(&states).Error)
+	for _, s := range states {
+		require.NoError(t, db.Unscoped().Where(models.TimeRange(db, "time_stamp", s.Day, s.Day.AddDate(0, 0, 1))).
+			Where("id <= ?", s.ThroughID).Delete(&models.LLMChatRecord{}).Error)
+	}
+}
+
+func record(at time.Time) models.LLMChatRecord {
+	return models.LLMChatRecord{
+		AppID: 7, LLMID: 3, UserID: 5, Vendor: "openai", Name: "gpt-4o", Currency: "USD", InteractionType: models.ProxyInteraction,
+		PromptTokens: 100, ResponseTokens: 50, TotalTokens: 150, Cost: 30, TimeStamp: at,
+	}
+}
+
+func store(t *testing.T, db *gorm.DB, records ...models.LLMChatRecord) {
+	t.Helper()
+	require.NoError(t, db.Create(&records).Error)
+}
+
+func count(t *testing.T, db *gorm.DB, model any) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Unscoped().Model(model).Count(&n).Error)
+	return n
+}
+
+// usage is a line of a report by UTC day, model and user.
+type usage struct {
+	Date             string
+	Name             *string
+	UserID           *uint
+	TeamID           *uint
+	Requests, Tokens int64
+	Cost             float64
+}
+
+// report reads the usage of all time as a report does.
+func report(t *testing.T, db *gorm.DB) map[string]usage {
+	t.Helper()
+	return reportOf(t, db, time.Time{}, time.Time{})
+}
+
+func reportOf(t *testing.T, db *gorm.DB, from, to time.Time) map[string]usage {
+	t.Helper()
+	src, err := models.ReadUsage(db, from, to)
+	require.NoError(t, err)
+	group := models.UTCDaySQL(db) + ", name, user_id, team_id"
+	var rows []usage
+	require.NoError(t, src.Query.Select(models.UTCDaySQL(db)+" AS date, name, user_id, team_id, "+src.Requests()+" AS requests, "+
+		"COALESCE(SUM(total_tokens), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost").Group(group).Find(&rows).Error)
+	text := func(v any) string {
+		switch p := v.(type) {
+		case *string:
+			if p != nil {
+				return *p
+			}
+		case *uint:
+			if p != nil {
+				return fmt.Sprint(*p)
+			}
+		}
+		return "NULL"
+	}
+	out := map[string]usage{}
+	for _, r := range rows {
+		out[r.Date[:10]+" "+text(r.Name)+" "+text(r.UserID)+" "+text(r.TeamID)] = usage{Requests: r.Requests, Tokens: r.Tokens, Cost: math.Round(r.Cost*1e6) / 1e6}
+	}
+	return out
+}
+
+func summaries(t *testing.T, db *gorm.DB) []models.UsageDaily {
+	t.Helper()
+	var rows []models.UsageDaily
+	require.NoError(t, db.Order("day, dimension_hash").Find(&rows).Error)
+	return rows
+}
+
+// fixture is two days with every kind of record: NULL and empty dimensions,
+// several currencies, a batch price, an alias, a judge call, decisions.
+func fixture(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.Create(&[]models.ModelPrice{
+		{ModelName: "gpt-4o", Vendor: "openai", CPT: 4e-5, CPIT: 1e-5, CacheReadPT: 5e-6, Currency: "USD"},
+		{ModelName: "gpt-5.5", Vendor: "openai", CPT: 8e-5, CPIT: 2e-5, Currency: "USD"},
+	}).Error)
+	noon := sealDay.Add(12 * time.Hour)
+	with := func(at time.Time, change func(*models.LLMChatRecord)) models.LLMChatRecord {
+		r := record(at)
+		change(&r)
+		return r
+	}
+	for _, day := range []time.Time{sealDay, sealDay.AddDate(0, 0, 1)} {
+		noon := noon.Add(day.Sub(sealDay))
+		store(t, db,
+			record(day), record(noon), record(day.Add(24*time.Hour-time.Millisecond)),
+			with(noon, func(r *models.LLMChatRecord) {
+				r.UserID, r.TeamID, r.ProjectID, r.BudgetCode = 6, ptr(uint(2)), ptr(uint(4)), "R&D"
+			}),
+			with(noon, func(r *models.LLMChatRecord) { r.Currency, r.Cost = "EUR", 0.1 }),
+			with(noon, func(r *models.LLMChatRecord) { r.ServiceTier, r.Cost, r.PriceMultiplier = "batch", 15, ptr(0.5) }),
+			with(noon, func(r *models.LLMChatRecord) { r.Name, r.RequestedModel, r.Cost = "gpt-5.5-2026-04-23", "gpt-5.5", 60 }),
+			with(noon, func(r *models.LLMChatRecord) { r.InteractionType = models.GuardrailJudgeInteraction; r.AppID = 0 }),
+			with(noon, func(r *models.LLMChatRecord) {
+				r.CacheWritePromptTokens, r.CacheWrite1hPromptTokens, r.CacheReadPromptTokens, r.Cost = 20, 5, 30, 33.5
+			}),
+			with(noon, func(r *models.LLMChatRecord) {
+				r.RequestKind, r.DecisionQuestions, r.Choices = models.DecisionRequest, 3, 2
+				r.DecisionRefusals = 1
+			}),
+			with(noon, func(r *models.LLMChatRecord) { r.RequestKind, r.DecisionQuestions = models.DecisionRequest, 4 }), // failed
+			with(noon, func(r *models.LLMChatRecord) { r.UserID, r.Name = 99, "" }),
+		)
+	}
+	// As older versions left them.
+	require.NoError(t, db.Exec(`UPDATE llm_chat_records SET name = NULL, budget_code = NULL, service_tier = NULL, currency = NULL, cost = NULL,
+		cache_read_prompt_tokens = NULL, cache_write_1h_prompt_tokens = NULL, choices = NULL, interaction_type = NULL
+		WHERE user_id = 99 AND time_stamp < ?`, sealDay.AddDate(0, 0, 1)).Error)
+}
+
+// Reports give the same totals from the records, from the summary, and once
+// the records are deleted.
+func TestSeal_SameTotals_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		fixture(t, db)
+		end := sealDay.AddDate(0, 0, 1)
+		before := report(t, db)
+		require.Len(t, before, 8)
+		breakdown, err := analytics.GetTotalCostPerVendorAndModel(db, sealDay, end, nil, nil)
+		require.NoError(t, err)
+		decisions, err := analytics.GetDecisionUsage(db, sealDay, end, nil, nil)
+		require.NoError(t, err)
+
+		seal(t, sealService(db), sealDay)
+		assert.Equal(t, before, report(t, db), "sealed")
+		deleteSealed(t, db)
+		assert.EqualValues(t, 12, count(t, db, &models.LLMChatRecord{}), "the records of the next day")
+		assert.Equal(t, before, report(t, db), "deleted")
+
+		// What only the summary has.
+		type parts struct{ prompt, response, write, read float64 }
+		want, got := map[string]parts{}, map[string]parts{}
+		for _, b := range breakdown {
+			want[b.Model] = parts{b.PromptCost, b.ResponseCost, b.CacheWriteCost, b.CacheReadCost}
+		}
+		var requests, answered, questions, choices, refusals int64
+		for _, s := range summaries(t, db) {
+			if s.Name != nil && *s.Name != "" {
+				p := got[*s.Name]
+				got[*s.Name] = parts{p.prompt + s.PromptCost/10000, p.response + s.ResponseCost/10000, p.write + s.CacheWriteCost/10000, p.read + s.CacheReadCost/10000}
+			}
+			if s.RequestKind != nil && *s.RequestKind == string(models.DecisionRequest) {
+				requests += s.Requests
+				answered += s.AnsweredRequests
+				questions += s.AnsweredQuestions
+				choices += s.Choices
+				refusals += s.DecisionRefusals
+			}
+			assert.False(t, s.FirstAt.Before(sealDay))
+			assert.False(t, s.LastAt.Before(s.FirstAt))
+			assert.True(t, s.LastAt.Before(end))
+		}
+		require.Len(t, want, 2)
+		for model, w := range want {
+			g := got[model]
+			assert.NotZero(t, w.prompt, model)
+			assert.InEpsilonSlice(t, []float64{w.prompt, w.response, 1 + w.write, 1 + w.read}, []float64{g.prompt, g.response, 1 + g.write, 1 + g.read}, 1e-9, model)
+		}
+		totals := decisions.Totals
+		assert.Equal(t, []int64{totals.Requests + totals.Failed, totals.Requests, totals.Questions, totals.Answered, totals.Refusals},
+			[]int64{requests, answered, questions, choices, refusals})
+	})
+}
+
+func TestSeal_Twice_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		fixture(t, db)
+		s := sealService(db)
+		seal(t, s, sealDay)
+		before, first := report(t, db), summaries(t, db)
+		require.NotEmpty(t, first)
+
+		seal(t, s, sealDay)
+		assert.Equal(t, first, summaries(t, db))
+		deleteSealed(t, db)
+		seal(t, s, sealDay)
+		assert.Equal(t, first, summaries(t, db), "with the records deleted")
+		assert.Equal(t, before, report(t, db))
+
+		// Two at the same time.
+		next := sealDay.AddDate(0, 0, 1)
+		through, err := s.Settle(context.Background())
+		require.NoError(t, err)
+		for _, err := range pgtest.Concurrently(4, func(int) error { return s.Seal(context.Background(), next, through) }) {
+			assert.NoError(t, err)
+		}
+		assert.Equal(t, before, report(t, db))
+	})
+}
+
+var errCrash = errors.New("crash")
+
+// crashAt makes the nth moment of a database's work fail: there is one before
+// and one after every statement. It returns how many there were since.
+func crashAt(t *testing.T, db *gorm.DB) (at func(n int), moments func() int) {
+	t.Helper()
+	crash, seen := 0, 0
+	moment := func(tx *gorm.DB) {
+		if seen++; seen == crash && tx.Error == nil {
+			_ = tx.AddError(errCrash)
+		}
+	}
+	c := db.Callback()
+	require.NoError(t, c.Create().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Create().After("*").Register("test:after", moment))
+	require.NoError(t, c.Query().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Query().After("*").Register("test:after", moment))
+	require.NoError(t, c.Delete().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Delete().After("*").Register("test:after", moment))
+	return func(n int) { crash, seen = n, 0 }, func() int { return seen }
+}
+
+// Wherever the work stops, nothing of the step remains, and doing it again
+// gives the same summary.
+func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		fixture(t, db)
+		ctx := context.Background()
+		s := sealService(db)
+		at, moments := crashAt(t, db)
+		before := report(t, db)
+
+		through, err := s.Settle(ctx)
+		require.NoError(t, err)
+		crashes := 0
+		for n := 1; ; n++ {
+			at(n)
+			err := s.Seal(ctx, sealDay, through)
+			done := moments() < n
+			at(0)
+			if done {
+				require.NoError(t, err)
+				break
+			}
+			crashes++
+			require.ErrorIs(t, err, errCrash, "moment %d", n)
+			require.Zero(t, count(t, db, &models.UsageDaily{}), "moment %d", n)
+			require.Zero(t, count(t, db, &models.UsageDailyState{}), "moment %d", n)
+		}
+		assert.Greater(t, crashes, 6)
+		assert.Equal(t, before, report(t, db))
+
+		// Stopped after the seal, or halfway through the deletion.
+		sealed := summaries(t, db)
+		require.NoError(t, db.Unscoped().Where("id <= 3").Delete(&models.LLMChatRecord{}).Error)
+		seal(t, s, sealDay)
+		assert.Equal(t, sealed, summaries(t, db))
+		deleteSealed(t, db)
+
+		late := record(sealDay.Add(time.Hour))
+		store(t, db, late, late)
+		records := count(t, db, &models.LLMChatRecord{})
+		crashes = 0
+		for n := 1; ; n++ {
+			at(n)
+			moved, err := s.AddLate(ctx)
+			done := moments() < n
+			at(0)
+			if done {
+				require.NoError(t, err)
+				assert.EqualValues(t, 2, moved)
+				break
+			}
+			crashes++
+			require.ErrorIs(t, err, errCrash, "moment %d", n)
+			require.Zero(t, moved)
+			require.Equal(t, sealed, summaries(t, db), "moment %d", n)
+			require.Equal(t, records, count(t, db, &models.LLMChatRecord{}), "moment %d", n)
+		}
+		assert.Greater(t, crashes, 6)
+		key := "2026-10-02 gpt-4o 5 NULL"
+		want := before[key]
+		want.Requests, want.Tokens, want.Cost = want.Requests+2, want.Tokens+300, want.Cost+60
+		before[key] = want
+		assert.Equal(t, before, report(t, db))
+	})
+}
+
+func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, moved, "nothing sealed")
+
+		// A day, one without records, and two more; the last stays unsealed.
+		at := func(day int) time.Time { return sealDay.AddDate(0, 0, day).Add(12 * time.Hour) }
+		store(t, db, record(at(0)), record(at(2)), record(at(3)))
+		seal(t, s, sealDay, sealDay.AddDate(0, 0, 2))
+		through := count(t, db, &models.LLMChatRecord{})
+
+		// More than a batch, in the summary's dimensions and in new ones, on
+		// both sealed days and the one between.
+		var late []models.LLMChatRecord
+		for i := range lateBatch + 200 {
+			r := record(at(i % 3).Add(time.Duration(i) * time.Second))
+			if i%2 == 1 {
+				r.TeamID = ptr(uint(8))
+			}
+			late = append(late, r)
+		}
+		require.NoError(t, db.CreateInBatches(&late, 200).Error)
+		store(t, db, record(at(3)))
+
+		// While the sealed records are still there, and by several at once.
+		moves := make([]int64, 4)
+		for _, err := range pgtest.Concurrently(len(moves), func(i int) (err error) {
+			moves[i], err = s.AddLate(ctx)
+			return err
+		}) {
+			require.NoError(t, err)
+		}
+		assert.EqualValues(t, len(late), moves[0]+moves[1]+moves[2]+moves[3])
+		assert.EqualValues(t, through+1, count(t, db, &models.LLMChatRecord{}), "the sealed records and the unsealed day stay")
+		want := map[string]usage{"2026-10-05 gpt-4o 5 NULL": {Requests: 2, Tokens: 300, Cost: 60}}
+		for day, sealed := range []int64{1, 0, 1} {
+			for _, team := range []string{"NULL", "8"} {
+				n := int64(200)
+				if team == "NULL" {
+					n += sealed
+				}
+				want[fmt.Sprintf("2026-10-0%d gpt-4o 5 %s", 2+day, team)] = usage{Requests: n, Tokens: 150 * n, Cost: 30 * float64(n)}
+			}
+		}
+		assert.Equal(t, want, report(t, db))
+		deleteSealed(t, db)
+		moved, err = s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, moved)
+		assert.Equal(t, want, report(t, db))
+
+		var day models.UsageDaily
+		require.NoError(t, db.Where("day = ? AND team_id IS NULL", sealDay).First(&day).Error)
+		assert.True(t, day.FirstAt.Equal(at(0)), day.FirstAt)
+		assert.True(t, day.LastAt.Equal(at(0).Add(1194*time.Second)), day.LastAt)
+	})
+}
+
+// A record that is stored between Settle and Seal is late: the summary leaves
+// it out, as its id is above the recorded one.
+func TestSeal_RecordAfterSettle_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		noon := sealDay.Add(12 * time.Hour)
+		store(t, db, record(noon), record(noon))
+		through, err := s.Settle(ctx)
+		require.NoError(t, err)
+		store(t, db, record(noon))
+		require.NoError(t, s.Seal(ctx, sealDay, through))
+		requests := func() int64 { return report(t, db)["2026-10-02 gpt-4o 5 NULL"].Requests }
+		assert.EqualValues(t, 2, requests())
+
+		deleteSealed(t, db)
+		assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}))
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, moved)
+		assert.EqualValues(t, 3, requests())
+		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
+	})
+}
+
+func TestSeal_PriceChangeLeavesSealedDays_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		fixture(t, db)
+		seal(t, sealService(db), sealDay)
+		sealed := summaries(t, db)
+		before := report(t, db)
+
+		// The sealed records are still there, and are repriced.
+		var price models.ModelPrice
+		require.NoError(t, db.Where("model_name = ?", "gpt-4o").First(&price).Error)
+		_, err := services.NewService(db).UpdateModelPriceAndRecalculate(price.ID, "gpt-4o", "openai", 8e-5, 2e-5, 0, 0, "USD")
+		require.NoError(t, err)
+		var cost float64
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Select("cost").Where("id = 1").Scan(&cost).Error)
+		require.InDelta(t, 60, cost, 1e-9)
+
+		assert.Equal(t, sealed, summaries(t, db))
+		after := report(t, db)
+		const key = " gpt-4o 5 NULL"
+		assert.Equal(t, before["2026-10-02"+key], after["2026-10-02"+key])
+		assert.NotEqual(t, before["2026-10-03"+key], after["2026-10-03"+key], "days that are not sealed follow the price")
+	})
+}
+
+func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 5)
+	ctx := context.Background()
+	s := sealService(db)
+	noon := sealDay.Add(12 * time.Hour)
+	insert := func(tx *gorm.DB) uint {
+		r := record(noon)
+		require.NoError(t, tx.Create(&r).Error)
+		return r.ID
+	}
+	open := func() *gorm.DB {
+		tx := db.Begin()
+		require.NoError(t, tx.Error)
+		t.Cleanup(func() { tx.Rollback() })
+		return tx
+	}
+
+	// Its record has a lower id than one that is there, and is committed
+	// during the wait.
+	tx := open()
+	low := insert(tx)
+	high := insert(db)
+	require.Less(t, low, high)
+
+	// One that is still open afterwards could commit such a record later.
+	_, err := s.Settle(ctx)
+	require.ErrorIs(t, err, ErrWriting)
+
+	var later *gorm.DB
+	s.wait = func(_ context.Context, d time.Duration) error {
+		assert.Equal(t, 2*time.Minute, d)
+		later = open()
+		insert(later) // began after the wait did: its id is higher
+		return tx.Commit().Error
+	}
+	through, err := s.Settle(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, high, through)
+	require.NoError(t, s.Seal(ctx, sealDay, through))
+	key := "2026-10-02 gpt-4o 5 NULL"
+	assert.EqualValues(t, 2, report(t, db)[key].Requests)
+
+	require.NoError(t, later.Commit().Error)
+	deleteSealed(t, db)
+	assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}))
+	moved, err := s.AddLate(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, moved)
+	assert.EqualValues(t, 3, report(t, db)[key].Requests)
+}
+
+// Rows written in other zones are sealed on their UTC day.
+func TestSeal_SQLiteZones(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	ctx := context.Background()
+	s := sealService(db)
+	east, west := time.FixedZone("", 13*3600), time.FixedZone("", -10*3600)
+	for _, h := range []int{-25, -23, -1, 1, 6, 23, 25} {
+		for user, zone := range []*time.Location{east, west} {
+			r := record(sealDay.Add(time.Duration(h) * time.Hour).In(zone))
+			r.UserID = uint(user)
+			store(t, db, r)
+		}
+	}
+	line := func(n int64) usage { return usage{Requests: n, Tokens: 150 * n, Cost: 30 * float64(n)} }
+	want := map[string]usage{}
+	for i, n := range []int64{1, 2, 3, 1} {
+		day := sealDay.AddDate(0, 0, i-2).Format(time.DateOnly)
+		want[day+" gpt-4o 0 NULL"], want[day+" gpt-4o 1 NULL"] = line(n), line(n)
+	}
+	require.Equal(t, want, report(t, db))
+
+	cutoff := sealDay.AddDate(0, 0, 1)
+	through, err := s.Settle(ctx)
+	require.NoError(t, err)
+	for i := range 3 {
+		day, ok, err := s.NextUnsealed(ctx, cutoff)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, sealDay.AddDate(0, 0, i-2), day)
+		require.NoError(t, s.Seal(ctx, day, through))
+	}
+	day, ok, err := s.NextUnsealed(ctx, cutoff)
+	require.NoError(t, err)
+	assert.False(t, ok, day)
+	assert.Equal(t, want, report(t, db))
+	deleteSealed(t, db)
+	assert.EqualValues(t, 2, count(t, db, &models.LLMChatRecord{}))
+	assert.Equal(t, want, report(t, db))
+
+	// Late ones too.
+	store(t, db, record(sealDay.Add(30*time.Minute).In(west)), record(sealDay.Add(-30*time.Minute).In(east)))
+	moved, err := s.AddLate(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, moved)
+	want["2026-10-02 gpt-4o 5 NULL"], want["2026-10-01 gpt-4o 5 NULL"] = line(1), line(1)
+	assert.Equal(t, want, report(t, db))
+}
+
+func TestSeal_OldestFirst_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		cutoff := sealDay.AddDate(0, 0, 1)
+		_, ok, err := s.NextUnsealed(ctx, cutoff)
+		require.NoError(t, err)
+		assert.False(t, ok, "no records")
+
+		// The last moment of the day before, no time at all, and NULL.
+		store(t, db, record(sealDay.Add(-time.Microsecond)), record(sealDay.Add(time.Hour)), record(time.Time{}), record(sealDay))
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET time_stamp = NULL WHERE id = 4").Error)
+		before := reportOf(t, db, time.Time{}, cutoff)
+		days := []time.Time{{}, sealDay.AddDate(0, 0, -1), sealDay}
+		require.Len(t, before, len(days))
+
+		through, err := s.Settle(ctx)
+		require.NoError(t, err)
+		require.ErrorIs(t, s.Seal(ctx, sealDay, through), ErrOutOfOrder)
+		assert.Zero(t, count(t, db, &models.UsageDailyState{}))
+
+		_, ok, err = s.NextUnsealed(ctx, time.Time{}.Add(23*time.Hour))
+		require.NoError(t, err)
+		assert.False(t, ok, "a day that has not ended by the cutoff")
+		var sealed []time.Time
+		for {
+			day, ok, err := s.NextUnsealed(ctx, cutoff)
+			require.NoError(t, err)
+			if !ok {
+				break
+			}
+			require.NoError(t, s.Seal(ctx, day, through))
+			sealed = append(sealed, day)
+			require.LessOrEqual(t, len(sealed), 3)
+		}
+		assert.Equal(t, days, sealed)
+		assert.Equal(t, before, reportOf(t, db, time.Time{}, cutoff))
+		deleteSealed(t, db)
+		assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}), "the one without a time")
+		assert.Equal(t, before, reportOf(t, db, time.Time{}, cutoff))
+		require.ErrorIs(t, s.Seal(ctx, sealDay.AddDate(0, 0, -3), through), ErrOutOfOrder)
+	})
+}
+
+// Settle stops when its context ends.
+func TestSettle_Cancelled(t *testing.T) {
+	s := New(pgtest.OpenSQLite(t), performance(35))
+	s.wait = func(ctx context.Context, d time.Duration) error {
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		return sleep(ctx, d)
+	}
+	_, err := s.Settle(context.Background())
+	require.ErrorIs(t, err, context.Canceled)
+}
