@@ -293,6 +293,7 @@ func withVCSHandoff(r *http.Request) *http.Request {
 	if v := r.Header.Get(hdrAuthHandoffVCS); v == "" || json.Unmarshal([]byte(v), &ref) != nil {
 		return r
 	}
+	ref, _ = vcsref.Clean(ref.Type, ref.Repository, ref.Revision) // it is clean already, unless a producer changes
 	return r.WithContext(vcsref.With(r.Context(), ref))
 }
 

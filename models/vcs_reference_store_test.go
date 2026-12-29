@@ -156,6 +156,22 @@ func TestSessionBatch_RepositoriesAreBounded_Postgres(t *testing.T) {
 		var n int64
 		require.NoError(t, db.Model(&models.WorkUnitRepository{}).Count(&n).Error)
 		assert.EqualValues(t, 100, n)
+
+		// The same ones stay each time batches are merged.
+		var newer, merged models.SessionBatch
+		for i := range uint(100) {
+			newer.Add(vcsCall(2, "m", i+1, "r", int(i)))
+		}
+		for i := range uint(50) {
+			merged.Add(vcsCall(2, "m", i+1000, "r", int(i)))
+		}
+		merged.Merge(&newer)
+		require.NoError(t, merged.Record(db))
+		var kept []uint
+		require.NoError(t, db.Model(&models.WorkUnitRepository{}).
+			Where("work_unit_id = (SELECT id FROM work_units WHERE external_key = 'm')").Order("repository_id").Pluck("repository_id", &kept).Error)
+		require.Len(t, kept, 100)
+		assert.Equal(t, []uint{1, 50, 1000, 1049}, []uint{kept[0], kept[49], kept[50], kept[99]})
 	})
 }
 

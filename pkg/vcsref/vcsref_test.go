@@ -31,6 +31,13 @@ func TestCleanURL(t *testing.T) {
 		"ssh://git@github.com:22/acme/shop":  repo,
 		"git+ssh://git@github.com/acme/shop": repo,
 
+		"https://github.com/acme/shop.git .git":                       repo,
+		"https://github.com/acme/shop/.git/.git":                      repo,
+		"https://github.com/acme/shop/a/...git":                       repo,
+		"https://github.com/acme/shop/a/b/..git.git":                  repo + "/a/b",
+		"https://github.com/acme/...git":                              "",
+		"https://github.com/acme/shop" + strings.Repeat("/.git", 700): repo,
+
 		// Credentials.
 		"https://s3cret@github.com/acme/shop":                              repo,
 		"https://alice:s3cret@github.com/acme/shop.git":                    repo,

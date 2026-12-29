@@ -149,8 +149,9 @@ func (b *SessionBatch) merge(key SessionKey, u *WorkUnit, parent string) {
 }
 
 func (b *SessionBatch) mergeRepositories(key SessionKey, from *SessionBatch) {
-	for _, r := range from.repositories[key] {
-		row := *r
+	of := from.repositories[key]
+	for _, id := range slices.Sorted(maps.Keys(of)) { // the same ones stay whenever there are too many
+		row := *of[id]
 		b.mergeRepository(key, &row)
 	}
 }

@@ -237,15 +237,22 @@ func cleanPath(raw string) (string, bool) {
 			return "", false
 		}
 	}
+	p = path.Clean("/" + p)
 	for {
-		p = path.Clean("/" + p)
 		base := strings.TrimRight(strings.TrimSuffix(p, ".git"), " ")
 		if base == p {
-			break
+			return p, p != "" && p != "/"
+		}
+		// Only its last part can need another path.Clean, which reads all of it.
+		dir, last := base[:strings.LastIndexByte(base, '/')], base[strings.LastIndexByte(base, '/')+1:]
+		switch last {
+		case "", ".":
+			base = dir
+		case "..":
+			base = dir[:max(strings.LastIndexByte(dir, '/'), 0)]
 		}
 		p = base
 	}
-	return p, p != "/"
 }
 
 type contextKey struct{}
