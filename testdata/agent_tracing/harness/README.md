@@ -98,7 +98,7 @@ Runs (`cc-` is Claude Code, `cx-` is Codex):
 The kinds seen are `organization-managed policy instructions`, `user's private global instructions for all projects`, `project instructions, checked into the codebase` and `user's private project instructions, not checked in`. Order: managed, user, project `CLAUDE.md`, its imports, rules, `CLAUDE.local.md`, then the `CLAUDE.md` files of sub-directories down to the working directory.
 
 - An imported file has its own header, after the file that imports it. The `@path` stays in the importing file. An `@path` in a code block is not imported.
-- A line in a file that looks like a header gets the prefix `[text of this file, not a heading from Claude Code] `, so a split at line starts is safe in this block.
+- A line in a file that looks like a header gets the prefix `[text of this file, not a heading from Claude Code] `, so a split at line starts worked in this block. This rests on one look-alike in the root `CLAUDE.md`. Not recorded: a look-alike in an imported file or in the re-read block, a header without a kind, a fake `Instructions no longer present:` line, or a `</system-reminder>` in a file of the start block. Do not take a split as proof of which file a text came from.
 - The content is not the file byte for byte: HTML comments, a rule's front matter and blank lines at the end are gone. Zero-width and bidi characters stay.
 - The set of files depends on the working directory. From `svc/api` the same checkout also had both `svc` files, and the imports of the root file were missing.
 
@@ -115,6 +115,8 @@ The kinds seen are `organization-managed policy instructions`, `user's private g
 **Skills.** The list (`- <name>: <description>`) is in the environment message, role `system`, without paths. A skill that runs is a text block after the tool result: `Base directory for this skill: <absolute directory>\n\n<body>`, without the front matter.
 
 **Pasted text.** A pasted copy of the start block arrives unescaped, as the user's own text block. In a fresh session it differs from the real one only by position: the real one is the first block of the first message.
+
+**Shape of system messages.** The `content` of a `system` message (environment, `Note: ...`) is a list of blocks in one request and can be a plain string in a later one.
 
 `AGENTS.md` files were in the checkout and were not loaded.
 
@@ -133,9 +135,9 @@ The kinds seen are `organization-managed policy instructions`, `user's private g
     </INSTRUCTIONS>
 
 - **There is no boundary between project files and no path of any file.** The only path is the working directory. `--- project-doc ---` separates the global file from all project files together, and is absent when there is no global file. Nothing in a file is escaped, so a file can contain that line, or a header.
-- The content is kept as it is, with blank lines at the end and hidden characters.
+- Project files are kept as they are, with blank lines at the end and hidden characters. The global file loses its last newline.
 - `AGENTS.override.md` replaces `AGENTS.md` of its directory, without a sign of it.
-- All project files together are cut at 32,768 bytes, in the middle of a line and without a notice. In `IH2` the `svc` file is missing completely.
+- All project files together are cut at 32,768 bytes, in the middle of a line and without a notice. In `IH2` the `svc` file is missing completely. That run had no global file, so it is not known whether the global file counts towards the limit.
 - Files below the working directory are not loaded, also not when a command reads there.
 
 **Changes.** On resume after an edit, a second message of the same form starts with `These AGENTS.md instructions replace all previously provided AGENTS.md instructions.` and has all files again. The first message stays. Within one run nothing was sent for an edit. After compaction there is one message with the current content, without that sentence.
@@ -144,7 +146,16 @@ The kinds seen are `organization-managed policy instructions`, `user's private g
 
 **Skills.** The list is a `developer` message, `<skills_instructions>`, with a short path per skill (`r1/gamma/SKILL.md`) and a table of roots. A skill the user names is a `user` message: `<skill>\n<name>..</name>\n<path>absolute path</path>\n<whole file>\n</skill>`, with the front matter. The model can also read the file with a command; that is a normal tool result.
 
-**Pasted text** has the same form and role as the real message; only the position differs (the real one comes before the first prompt).
+**Where the real message is, and pasted text.** A pasted copy has the same form and role as a real message. What the fixtures show:
+
+| Message | Position | Content parts |
+|---|---|---|
+| Real, start of a session | Before the first prompt | 2: the instructions, then `<environment_context>` |
+| Real, after compaction (`IA4`) | After the old prompts that Codex keeps (`input[5]` or `[6]`) | 2, the same |
+| Real, replacement on resume (`IA3`) | After earlier turns (`input[14]`), directly before the new turn's prompt | 1 |
+| Pasted (`IE1`) | The turn's prompt, here the last message | 1 |
+
+So a replacement cannot be told from a paste reliably. A pasted copy in an earlier turn was not recorded.
 
 ### Not captured
 
@@ -152,7 +163,7 @@ Interactive use of both clients (several turns in one process), Windows paths, C
 
 ### Re-capturing
 
-As below, with these steps instead of the harness runs. `box.sh` is replaced by `instructions-box.sh`, which mounts the checkout at `/work`:
+As below, with these steps instead of the harness runs. `box.sh` is replaced by `instructions-box.sh`, which mounts the checkout at `/work`. When 47921 is in use, export `PORT` for both the proxy and the box. The Claude Code edge script uses the user-level file that `claude-instructions.sh` creates, so run them in this order:
 
 ```bash
 ibox() { bash "$OUT/scripts/instructions-box.sh" bash "/scripts/$@"; }
