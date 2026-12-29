@@ -146,6 +146,12 @@ func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[stri
 
 // setAppGovernanceState is SetAppGovernanceState for Studio's own flags too.
 func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
+	return s.setAppGovernanceStateAs(appID, active, flags, reason, setBy, 0)
+}
+
+// setAppGovernanceStateAs is setAppGovernanceState with the user who activates
+// the App (0: nobody, as for a plugin), who has to be allowed to approve it.
+func (s *Service) setAppGovernanceStateAs(appID uint, active *bool, flags map[string]string, reason, setBy string, activatedBy uint) (*models.App, map[string]interface{}, error) {
 	flags = clearPortalAgentRegistered(flags)
 	diff := map[string]interface{}{}
 	write := func(tx *gorm.DB, app *models.App) error {
@@ -167,7 +173,7 @@ func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[stri
 		// One transaction: a refused activation writes no flag either.
 		written := false
 		err = s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
-			_, err := s.setAppActive(ctx, appID, true, 0, func(tx *gorm.DB, app *models.App) error {
+			_, err := s.setAppActive(ctx, appID, true, activatedBy, func(tx *gorm.DB, app *models.App) error {
 				written = true
 				return write(tx, app)
 			})

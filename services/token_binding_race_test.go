@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
@@ -101,6 +102,43 @@ func TestWAGApproval_BindingCommittedMeanwhile_Postgres(t *testing.T) {
 
 			require.NotZero(t, binding.ID, "the binding was committed during the approval")
 			assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
+		})
+	}
+}
+
+// An administrator moves a pending client to an issuer that accepts WAGs while
+// somebody who is no administrator approves it: the approval waits for the
+// move and checks what it left, so the client is not approved.
+func TestWAGApproval_ClientMovedMeanwhile_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	s := NewService(db)
+	user := &models.User{Email: "race@example.com", Name: "Race"}
+	require.NoError(t, db.Create(user).Error)
+	ordinary, accepts := wagIssuer(t, db, false), wagIssuer(t, db, true)
+	for name, approve := range map[string]func(appID uint) error{
+		"activate": func(appID uint) error { _, err := s.SetAppActive(appID, true, user.ID); return err },
+		"approve":  func(appID uint) error { _, err := s.ApproveTokenBinding(appID, user.ID); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := pendingAgentOf(t, s, "agent-"+name, ordinary)
+			move := db.Begin()
+			defer move.Rollback()
+			require.NoError(t, move.Model(&models.AppTokenBinding{}).Where("app_id = ?", app.ID).Update("issuer_id", accepts).Error)
+			approved := make(chan error, 1)
+			go func() { approved <- approve(app.ID) }()
+			require.Eventually(t, func() bool {
+				var n int64
+				err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n).Error
+				return err == nil && n > 0
+			}, 10*time.Second, 10*time.Millisecond, "the approval waits for the move")
+			require.NoError(t, move.Commit().Error)
+			select {
+			case err := <-approved:
+				assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin)
+			case <-time.After(20 * time.Second):
+				t.Fatal("the approval did not finish")
+			}
+			assertStillPending(t, s, app.ID)
 		})
 	}
 }

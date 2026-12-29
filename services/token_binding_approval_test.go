@@ -315,6 +315,85 @@ func testWAGApprovalNeedsAdmin(t *testing.T, open func(t *testing.T) (*Service, 
 	})
 }
 
+// interruptedApproval leaves app as an approval that stopped (a crash) after
+// its binding was approved and before the App was activated does.
+func interruptedApproval(t *testing.T, svc *Service, app *models.App) {
+	t.Helper()
+	require.NoError(t, svc.DB.Model(&models.AppTokenBinding{}).Where("app_id = ?", app.ID).
+		Update("approval_status", models.TokenBindingApproved).Error)
+}
+
+// Finishing an approval that stopped halfway takes an administrator as well,
+// also when the issuer has accepted WAGs only since; a refusal changes nothing.
+func TestWAGApproval_FinishingNeedsAdmin_SQLite_Postgres(t *testing.T) {
+	forEachWAGEngine(t, func(t *testing.T, open func(t *testing.T) (*Service, *gorm.DB)) {
+		active := true
+		for route, activate := range map[string]func(svc *Service, appID, by uint) error{
+			"approve":  func(svc *Service, appID, by uint) error { _, err := svc.ApproveTokenBinding(appID, by); return err },
+			"activate": func(svc *Service, appID, by uint) error { _, err := svc.SetAppActive(appID, true, by); return err },
+		} {
+			for made, origin := range map[string]string{"registered with a grant": models.TokenBindingOriginWAG, "the issuer accepts WAGs since": ""} {
+				t.Run(route+", "+made, func(t *testing.T) {
+					svc, db := open(t)
+					issuer := wagIssuer(t, db, false)
+					app := pendingAgentOf(t, svc, "agent", issuer)
+					require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("app_id = ?", app.ID).Update("origin", origin).Error)
+					interruptedApproval(t, svc, app)
+					if origin == "" {
+						require.NoError(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), 0), "not before it accepts them")
+						require.NoError(t, db.Model(&models.TokenIssuer{}).Where("id = ?", issuer).Update("accept_wag", true).Error)
+					}
+					unchanged := func(who string) {
+						got := storedApp(t, svc, app.ID)
+						assert.False(t, got.IsActive, who)
+						assert.False(t, got.Credential.Active, who)
+						assert.True(t, tokenClientFlagged(got), who)
+						assert.Equal(t, models.TokenBindingApproved, tokenBindingStatus(t, db, app.ID), who)
+					}
+					admin, others := wagApprovers(t, db)
+					for who, by := range others {
+						assert.ErrorIs(t, activate(svc, app.ID, by), ErrWAGApprovalNeedsAdmin, who)
+						assert.ErrorIs(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), by), ErrWAGApprovalNeedsAdmin, who)
+						unchanged(who)
+					}
+					_, _, err := svc.SetAppGovernanceState(app.ID, &active, nil, "", "plugin:1")
+					assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin)
+					unchanged("a plugin")
+
+					require.NoError(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), admin))
+					require.NoError(t, activate(svc, app.ID, admin))
+					got := storedApp(t, svc, app.ID)
+					assert.True(t, got.IsActive)
+					assert.False(t, tokenClientFlagged(got))
+				})
+			}
+		}
+	})
+}
+
+// An agent in service stays approved when its issuer starts accepting WAGs:
+// anybody who may switches it off and on. A rejected client of an agent that is
+// flagged decides nothing.
+func TestWAGApproval_InServiceIsUnchanged(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingAgentOf(t, svc, "agent", wagIssuer(t, db, false))
+	_, err := svc.ApproveTokenBinding(app.ID, 0)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&models.TokenIssuer{}).Where("1 = 1").Update("accept_wag", true).Error)
+	_, others := wagApprovers(t, db)
+	by := others["a user"]
+	_, err = svc.SetAppActive(app.ID, false, by)
+	require.NoError(t, err)
+	require.NoError(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), by))
+	_, err = svc.SetAppActive(app.ID, true, by)
+	require.NoError(t, err)
+	assertApproved(t, svc, app.ID)
+
+	rejected := pendingWAGAgent(t, svc, "rejected")
+	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("app_id = ?", rejected.ID).Update("approval_status", models.TokenBindingRejected).Error)
+	assert.NoError(t, svc.CheckAppActivation(storedApp(t, svc, rejected.ID), by))
+}
+
 // An agent of an issuer that accepts no WAGs, and an ordinary App of one that
 // does, are approved as before, by nobody in particular too.
 func TestWAGApproval_OthersAreUnchanged_SQLite_Postgres(t *testing.T) {
@@ -369,6 +448,11 @@ func TestWAGApproval_ProjectAgentNeedsAdmin(t *testing.T) {
 	for who, by := range others {
 		_, err := svc.ApproveTokenBinding(app.ID, by)
 		assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin, who)
+	}
+	interruptedApproval(t, svc, app)
+	for who, by := range others {
+		_, err := svc.ApproveTokenBinding(app.ID, by)
+		assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin, "finishing it: "+who)
 	}
 	assert.Zero(t, member.approved)
 	_, err := svc.ApproveTokenBinding(app.ID, admin)
