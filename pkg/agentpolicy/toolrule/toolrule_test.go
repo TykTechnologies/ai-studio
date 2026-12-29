@@ -594,6 +594,13 @@ func TestEvaluate_UNC(t *testing.T) {
 		{"deny read:src/**", `\\server\share\src\a`, gap},
 		{"deny read:**/.env", `\\server\share\.ENV`, deny},
 		{"deny read:~/.ssh/**", `\??\C:\Users\dev\.ssh\id`, deny},
+		// This is how a rule names a share.
+		{"deny read:**/server/secret/**", `\\Server\Secret\x`, deny},
+		{"deny read:**/secret/**", `//server/secret/a/x`, deny},
+		{"ask read:**/server/*/a", `\\?\UNC\server\secret\a`, Decision{Outcome: Ask, RuleID: "0"}},
+		{"deny read:**/server/secret/**", `\\server\other\x`, Decision{}},
+		{"deny read:**/server/secret/**", `\\server\other\..\secret\x`, Decision{}},
+		{"allow read:**/server/secret/**", `\\server\secret\x`, Decision{}},
 	} {
 		c := Call{Kind: permission.Read, Path: tc.path, Cwd: `C:\w`, Home: `C:\Users\dev`, OS: "windows"}
 		assert.Equal(t, tc.want, rules(t, tc.rule).Evaluate(c), "%s on %s", tc.rule, tc.path)

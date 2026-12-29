@@ -224,6 +224,11 @@ func (f file) restricted(r *rule) (match, known bool) {
 	}
 	for _, p := range paths {
 		m, k := r.path.match(p, segments)
+		if !m && r.path.base == anywhere && p.path.remote() && p.path.drive != unknownDevice {
+			// A rule can also name the server and the share.
+			share := split(strings.ToLower(p.path.drive[2:]))
+			m = matchSegments(segments, append(share, p.path.segments...))
+		}
 		if m {
 			return true, true
 		}
