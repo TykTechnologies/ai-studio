@@ -33,6 +33,7 @@ func TestNormalize_EmptyLists(t *testing.T) {
 		"permissions.allow":         missing,
 		"permissions.ask":           missing,
 		"permissions.deny":          missing,
+		"tool_rules.rules":          empty,
 		"hooks.commands":            empty,
 		"sandbox.network.allow":     empty,
 		"sandbox.network.deny":      missing,
@@ -45,6 +46,7 @@ func TestNormalize_EmptyLists(t *testing.T) {
 			"models":{"allow":["opus"],"deny":["haiku"]},
 			"mcp":{"allow":[{"command":["a"]}],"deny":[{"command":["b"]}],"required":[{"name":"c","command":["c"]}]},
 			"permissions":{"allow":["shell:ls"],"ask":["shell:git push *"],"deny":["read:x"]},
+			"tool_rules":{"rules":[{"id":"a","rule":"shell:ls","outcome":"deny"}]},
 			"hooks":{"commands":[{"event":"stop","command":"true"}]},
 			"sandbox":{"mode":"workspace_write","network":{"allow":["a.example.com"],"deny":["b.example.com"]}}}`))
 		require.NoError(t, err)

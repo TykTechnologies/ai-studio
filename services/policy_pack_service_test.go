@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -204,6 +206,84 @@ func TestPolicyPackRefusals(t *testing.T) {
 	n, err := s.Assignments("")
 	require.NoError(t, err)
 	assert.Empty(t, n)
+}
+
+// A replica that cannot read a policy answers its agents with an error, so a
+// version with a new section comes into force nowhere while one is live.
+func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
+	const rules = `{"schema_version":1,"tool_rules":{"rules":[{"id":"no-rm","rule":"shell:rm *","outcome":"deny"}]}}`
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, project := policyFixture(t, db)
+		join := func(id, version string) *cluster.Node {
+			t.Helper()
+			n, err := cluster.StartNode(db, id, version)
+			require.NoError(t, err)
+			t.Cleanup(func() { n.Stop(context.Background()) })
+			return n
+		}
+		for i, version := range []string{"dev", "", "extras-v1.0.0-544-gf09e9ffef", "v2.4.0-rc1", "2.4.0", "v2.10.0"} {
+			join(fmt.Sprintf("current-%d", i), version)
+		}
+		for _, id := range []string{"eng", "old"} {
+			_, err := s.Create(id, id, "")
+			require.NoError(t, err)
+		}
+		_, err := s.Publish("eng", []byte(rules), 1)
+		require.NoError(t, err)
+
+		older := join("older", "v2.3.3")
+		refused := func(err error) {
+			t.Helper()
+			var input *PolicyPackInputError
+			require.ErrorAs(t, err, &input)
+			assert.Contains(t, input.Msg, "tool_rules")
+			assert.Contains(t, input.Msg, "older (v2.3.3)")
+			assert.NotContains(t, input.Msg, "current-")
+		}
+		_, err = s.Assign("", &project.ID, "eng")
+		refused(err)
+		_, err = s.Publish("eng", []byte(rules), 1)
+		refused(err)
+		_, err = s.Publish("old", []byte(rules), 1)
+		refused(err)
+		pack, err := s.Get("old")
+		require.NoError(t, err)
+		assert.Empty(t, pack.CurrentVersion)
+
+		// Policies that it can read are not affected.
+		_, err = s.Publish("eng", []byte(policyHaiku), 1)
+		require.NoError(t, err)
+		_, err = s.Assign("", &project.ID, "eng")
+		require.NoError(t, err)
+		_, err = s.Rollback("eng", "1")
+		refused(err)
+		as, err := s.Assignments("eng")
+		require.NoError(t, err)
+		require.Len(t, as, 1)
+		assert.Equal(t, "2", as[0].PackVersion, "nothing was changed")
+
+		older.Stop(context.Background())
+		_, err = s.Rollback("eng", "1")
+		require.NoError(t, err)
+		_, err = s.Assign(models.AgentTypeClaudeCode, nil, "eng")
+		require.NoError(t, err)
+		_, err = s.Publish("eng", []byte(rules), 1)
+		require.NoError(t, err)
+	})
+}
+
+// The agents would enforce the lists of a policy that only wants them logged.
+func TestPolicyLogOnlyMCPIsRefused(t *testing.T) {
+	const logOnly = `{"schema_version":1,"mcp":{"allow":[],"mode":"log_only"}}`
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(logOnly), 1)
+	var input *PolicyPackInputError
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "mcp.mode")
+	_, err = s.Publish("eng", []byte(strings.Replace(logOnly, "log_only", "enforce", 1)), 1)
+	assert.NoError(t, err)
 }
 
 // Community refuses locks wherever a version could come into force, also
