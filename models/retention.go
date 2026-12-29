@@ -1,0 +1,177 @@
+package models
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"time"
+)
+
+// Retention of llm_chat_records, proxy_logs and compliance_events (TAS-108).
+// services/retention reads and saves the settings. Before chat records are
+// purged, each of their UTC days is summarised in usage_daily, so that totals
+// stay the same.
+
+// RetentionDataset is a table with a retention period of its own.
+type RetentionDataset string
+
+const (
+	RetentionChatRecords      RetentionDataset = "llm_chat_records"
+	RetentionProxyLogs        RetentionDataset = "proxy_logs"
+	RetentionComplianceEvents RetentionDataset = "compliance_events"
+)
+
+// RetentionDatasets are all data sets, in the order they are shown.
+var RetentionDatasets = []RetentionDataset{RetentionChatRecords, RetentionProxyLogs, RetentionComplianceEvents}
+
+// RetentionSetting is how long one data set is kept. Without a row, or with
+// RetentionDays NULL, everything is kept.
+type RetentionSetting struct {
+	Dataset       RetentionDataset `gorm:"primaryKey;type:varchar(32)"`
+	RetentionDays *int
+	// ConfirmedAt is when an administrator confirmed the period; compliance
+	// events have none without it. NULL when everything is kept.
+	ConfirmedAt *time.Time
+	UpdatedBy   *uint // User.ID
+	UpdatedAt   time.Time
+}
+
+// TableName pins the table name.
+func (RetentionSetting) TableName() string { return "retention_settings" }
+
+// RetentionRun records one purge of a data set. In Community Edition, which
+// has no audit trail, it is the only record of it.
+type RetentionRun struct {
+	ID      uint             `gorm:"primaryKey"`
+	Dataset RetentionDataset `gorm:"type:varchar(32);not null;index:idx_retention_runs_dataset_started,priority:1"`
+	// Cutoff is the time before which rows were removed.
+	Cutoff      time.Time `gorm:"not null"`
+	Method      string    `gorm:"type:varchar(16);not null"` // batch or partition
+	RowsRemoved int64     `gorm:"not null;default:0"`
+	StartedAt   time.Time `gorm:"not null;index:idx_retention_runs_dataset_started,priority:2"`
+	DurationMS  int64     `gorm:"column:duration_ms;not null;default:0"`
+	Outcome     string    `gorm:"type:varchar(16);not null"`
+	Error       string    `gorm:"type:text;not null;default:''"`
+}
+
+// TableName pins the table name.
+func (RetentionRun) TableName() string { return "retention_runs" }
+
+// UsageDaily sums the chat records of one UTC day that have the same
+// dimensions. Its columns have the names they have in llm_chat_records, so a
+// query can read either.
+type UsageDaily struct {
+	Day time.Time `gorm:"primaryKey;type:date;index:idx_usage_daily_app_day,priority:2;index:idx_usage_daily_project_day,priority:2"`
+	// DimensionHash is UsageDimensions.Hash: the dimensions can be NULL, which
+	// a primary key can't hold.
+	DimensionHash string `gorm:"primaryKey;type:varchar(64)"`
+	UsageDimensions
+
+	Requests                 int64 `gorm:"not null;default:0"`
+	PromptTokens             int64 `gorm:"not null;default:0"`
+	ResponseTokens           int64 `gorm:"not null;default:0"`
+	TotalTokens              int64 `gorm:"not null;default:0"`
+	CacheWritePromptTokens   int64 `gorm:"not null;default:0"`
+	CacheWrite1hPromptTokens int64 `gorm:"column:cache_write_1h_prompt_tokens;not null;default:0"` // part of CacheWritePromptTokens
+	CacheReadPromptTokens    int64 `gorm:"not null;default:0"`
+
+	// Cost is in the unit of LLMChatRecord.Cost. The four after it are its
+	// parts at the prices of the day the summary was made: later price changes
+	// don't alter them.
+	Cost           float64 `gorm:"not null;default:0"`
+	PromptCost     float64 `gorm:"not null;default:0"`
+	ResponseCost   float64 `gorm:"not null;default:0"`
+	CacheWriteCost float64 `gorm:"not null;default:0"`
+	CacheReadCost  float64 `gorm:"not null;default:0"`
+
+	Choices           int64 `gorm:"not null;default:0"`
+	DecisionQuestions int64 `gorm:"not null;default:0"`
+	DecisionRefusals  int64 `gorm:"not null;default:0"`
+	// AnsweredRequests are the requests with a choice or a refusal, and
+	// AnsweredQuestions the DecisionQuestions of those: reports count only
+	// them, and the sums above can't tell them apart.
+	AnsweredRequests  int64 `gorm:"not null;default:0"`
+	AnsweredQuestions int64 `gorm:"not null;default:0"`
+
+	FirstAt time.Time `gorm:"not null"`
+	LastAt  time.Time `gorm:"not null"`
+}
+
+// TableName pins the table name.
+func (UsageDaily) TableName() string { return "usage_daily" }
+
+// UsageDimensions are what UsageDaily keeps apart. As in llm_chat_records, NULL
+// and empty are different values.
+type UsageDimensions struct {
+	AppID           *uint `gorm:"index:idx_usage_daily_app_day,priority:1"`
+	LLMID           *uint
+	UserID          *uint
+	TeamID          *uint
+	ProjectID       *uint   `gorm:"index:idx_usage_daily_project_day,priority:1"`
+	BudgetCode      *string `gorm:"type:text"`
+	Vendor          *string `gorm:"type:text"`
+	Name            *string `gorm:"type:text"` // the model
+	Currency        *string `gorm:"type:text"`
+	InteractionType *string `gorm:"type:text"`
+	RequestKind     *string `gorm:"type:text"`
+	ServiceTier     *string `gorm:"type:text"`
+	AgentID         *uint
+	IdentityUserID  *uint
+	AgentTypeID     *string `gorm:"type:text"`
+	AgentTypeSource *string `gorm:"type:text"`
+}
+
+// Hash identifies the dimensions within a day. Stored rows are found by it, so
+// what it returns for given values must never change.
+func (d *UsageDimensions) Hash() string {
+	var b []byte
+	// "-" for NULL, else the length first: no two lists of values are written
+	// the same.
+	text := func(s *string) {
+		if s == nil {
+			b = append(b, '-')
+			return
+		}
+		b = strconv.AppendInt(b, int64(len(*s)), 10)
+		b = append(b, ':')
+		b = append(b, *s...)
+	}
+	id := func(n *uint) {
+		if n == nil {
+			text(nil)
+			return
+		}
+		s := strconv.FormatUint(uint64(*n), 10)
+		text(&s)
+	}
+	id(d.AppID)
+	id(d.LLMID)
+	id(d.UserID)
+	id(d.TeamID)
+	id(d.ProjectID)
+	text(d.BudgetCode)
+	text(d.Vendor)
+	text(d.Name)
+	text(d.Currency)
+	text(d.InteractionType)
+	text(d.RequestKind)
+	text(d.ServiceTier)
+	id(d.AgentID)
+	id(d.IdentityUserID)
+	text(d.AgentTypeID)
+	text(d.AgentTypeSource)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// UsageDailyState marks a UTC day as summarised in UsageDaily.
+type UsageDailyState struct {
+	Day time.Time `gorm:"primaryKey;type:date"`
+	// ThroughID is the highest id of the chat records the summary was made
+	// from. A record of the day with a higher one came later.
+	ThroughID uint      `gorm:"not null"`
+	SealedAt  time.Time `gorm:"not null"`
+}
+
+// TableName pins the table name.
+func (UsageDailyState) TableName() string { return "usage_daily_state" }

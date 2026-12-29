@@ -208,6 +208,12 @@ func InitModels(db *gorm.DB) error {
 		&PerformanceRollupHour{},
 		&PerformanceRouterHour{},
 		&PerformanceRollupState{},
+		// Retention of chat records, proxy logs and compliance events
+		// (TAS-108, retention.go)
+		&RetentionSetting{},
+		&RetentionRun{},
+		&UsageDaily{},
+		&UsageDailyState{},
 		// Projects (Enterprise; tables exist in CE, unused; project.go)
 		&Project{},
 		&ProjectAsset{},

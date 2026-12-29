@@ -474,7 +474,12 @@ const (
 	//     (midsommar-clean-d5wx.508, TAS-106): the part of the cache writes
 	//     that is kept for an hour. Additive: older code writes NULL there,
 	//     which is read as not known.
-	SchemaVersion          = 98
+	// 99: retention_settings, retention_runs, usage_daily and
+	//     usage_daily_state (new tables, additive; midsommar-clean-7hvz.1,
+	//     TAS-108): how long chat records, proxy logs and compliance events
+	//     are kept, and the daily summaries of purged chat records. Nothing
+	//     is purged without a retention_settings row that says so.
+	SchemaVersion          = 99
 	MinReaderSchemaVersion = 94
 )
 
