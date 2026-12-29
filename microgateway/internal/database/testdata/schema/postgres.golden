@@ -208,6 +208,12 @@ TABLE budget_blocks
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column reason character varying(varchar) nullable=YES len=255
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE budget_details
+  constraint budget_details_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX budget_details_pkey ON budget_details USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column data text(text) nullable=NO
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE budget_spends
   constraint budget_spends_pkey PRIMARY KEY (scope, spend_key, period_start, period_end)
   index CREATE UNIQUE INDEX budget_spends_pkey ON budget_spends USING btree (scope, spend_key, period_start, period_end)
@@ -373,6 +379,8 @@ TABLE identity_budgets
   column period_start timestamp with time zone(timestamptz) nullable=YES
   column period_end timestamp with time zone(timestamptz) nullable=YES
   column block character varying(varchar) nullable=YES len=255
+  column budget_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column mixed_currency boolean(bool) nullable=NO default=false
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE llm_budget_blocks
   constraint llm_budget_blocks_pkey PRIMARY KEY (llm_id)

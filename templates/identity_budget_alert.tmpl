@@ -1,0 +1,9 @@
+Subject: {{.Title}}
+
+The {{.Who}} {{.Name}} has {{if eq .Threshold 100}}used up{{else}}reached {{.Threshold}}% of{{end}} their {{.Period}} budget.
+{{if eq .Threshold 100}}
+Microgateways now refuse their requests until the next budget period, or until the budget is raised.
+{{end}}
+Current usage: {{printf "%.2f" .CurrentUsage}}
+Budget limit: {{printf "%.2f" .Budget}}
+Budget period: {{.StartDate | formatDate}} to {{.EndDate | formatDate}}

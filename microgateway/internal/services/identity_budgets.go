@@ -43,12 +43,16 @@ type identityBudgetKey struct{ scope, key string }
 // identityBudget is one budget and its spend, in dollars, in the period
 // [start, end].
 type identityBudget struct {
+	id         uint
 	limit      float64
 	period     budget.PeriodKind
 	anchor     *time.Time
 	start, end time.Time
 	// block is why it is refused until end whatever the spend says.
 	block string
+	// mixed says that the spend is in several currencies. A block is then
+	// about that, not a spent budget, unless the limit is 0.
+	mixed bool
 	spent float64
 }
 
@@ -56,7 +60,7 @@ type identityBudget struct {
 func (e *identityBudget) roll(now time.Time) {
 	if now.After(e.end) {
 		e.start, e.end = budget.SyncPeriod(e.period, e.anchor, now)
-		e.block, e.spent = "", 0
+		e.block, e.mixed, e.spent = "", false, 0
 	}
 }
 
@@ -94,7 +98,8 @@ func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityB
 
 // Check refuses a request of the verified user and agent type when either
 // has a budget that is spent, or 0. The error names the kind of budget, never
-// the user or the amounts.
+// the user or the amounts. It is a *budget.Refusal without the budget's
+// settings, unless the spend is in several currencies.
 func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 	if !b.any.Load() {
 		return nil
@@ -108,15 +113,25 @@ func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 	now := b.now()
 	for _, k := range keys {
 		e := b.current(k, now)
-		switch {
-		case e == nil:
-		case e.block != "":
-			return errors.New("budget exceeded: " + e.block)
-		case e.limit <= 0:
-			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded (budget is 0)")
-		case e.spent >= e.limit:
-			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded")
+		if e == nil {
+			continue
 		}
+		name, reason := budget.IdentityBudgetScopeText(k.scope, e.period), ""
+		switch {
+		case e.block != "":
+			reason = e.block
+		case e.limit <= 0:
+			reason = name + " exceeded (budget is 0)"
+		case e.spent >= e.limit:
+			reason = name + " exceeded"
+		default:
+			continue
+		}
+		err := errors.New("budget exceeded: " + reason)
+		if e.mixed && e.limit > 0 {
+			return err // no budget is used up
+		}
+		return &budget.Refusal{Budget: name, Scope: models.BudgetScopeIdentity, ScopeID: e.id, ResetsAt: e.end.Add(time.Second), Err: err}
 	}
 	return nil
 }
@@ -163,8 +178,8 @@ func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bo
 	at := recalculatedNow(recalculated)
 	for _, d := range list {
 		k := identityBudgetKey{d.Scope, d.Key}
-		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
-			block: d.Block, spent: d.Usage}
+		e := &identityBudget{id: d.ID, limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
+			block: d.Block, mixed: d.MixedCurrency, spent: d.Usage}
 		ended := now.After(e.end)
 		e.roll(now)
 		old := b.entries[k]
@@ -230,7 +245,7 @@ func (b *IdentityBudgets) notRead() bool {
 // sameConfig reports whether e and o differ in nothing but spend.
 func (e *identityBudget) sameConfig(o *identityBudget) bool {
 	sameAnchor := e.anchor == nil && o.anchor == nil || e.anchor != nil && o.anchor != nil && e.anchor.Equal(*o.anchor)
-	return sameAnchor && e.limit == o.limit && e.period == o.period && e.block == o.block &&
+	return sameAnchor && e.id == o.id && e.mixed == o.mixed && e.limit == o.limit && e.period == o.period && e.block == o.block &&
 		e.start.Equal(o.start) && e.end.Equal(o.end)
 }
 
@@ -249,8 +264,8 @@ func (h *BudgetSyncHandler) syncIdentityBudgets(list []budget.IdentityBudgetData
 }
 
 // identityBudgetBatch bounds one multi-row INSERT (SQLite allows 999
-// variables; a row binds 9).
-const identityBudgetBatch = 100
+// variables; a row binds 11).
+const identityBudgetBatch = 90
 
 // persistIdentityBudgets replaces the stored set.
 func persistIdentityBudgets(db *gorm.DB, list []budget.IdentityBudgetData) error {
@@ -258,7 +273,8 @@ func persistIdentityBudgets(db *gorm.DB, list []budget.IdentityBudgetData) error
 	rows := make([]database.IdentityBudget, len(list))
 	for i, d := range list {
 		rows[i] = database.IdentityBudget{Scope: d.Scope, IdentityKey: d.Key, LimitAmount: d.Limit, Period: string(d.Period),
-			StartDate: d.StartDate, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Block: d.Block, UpdatedAt: now}
+			StartDate: d.StartDate, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Block: d.Block,
+			BudgetID: d.ID, MixedCurrency: d.MixedCurrency, UpdatedAt: now}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&database.IdentityBudget{}).Error; err != nil {
@@ -279,7 +295,7 @@ func (h *BudgetSyncHandler) loadIdentityBudgets(db *gorm.DB) error {
 	list := make([]budget.IdentityBudgetData, len(rows))
 	for i, r := range rows {
 		list[i] = budget.IdentityBudgetData{Scope: r.Scope, Key: r.IdentityKey, Limit: r.LimitAmount, Period: budget.PeriodKind(r.Period),
-			StartDate: r.StartDate, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Block: r.Block}
+			StartDate: r.StartDate, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Block: r.Block, ID: r.BudgetID, MixedCurrency: r.MixedCurrency}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

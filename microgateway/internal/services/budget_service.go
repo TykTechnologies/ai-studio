@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
@@ -48,6 +49,9 @@ type DatabaseBudgetService struct {
 	// identity is the user and agent type budgets; nil means the shared
 	// edge set the budget sync fills.
 	identity *IdentityBudgets
+	// details are the budgets behind blocks and the settings of budgets; nil
+	// means the shared edge set the budget sync fills.
+	details *BudgetDetails
 	// now is the clock budget periods are computed at; nil is time.Now.
 	now func() time.Time
 }
@@ -127,10 +131,42 @@ func (s *DatabaseBudgetService) identityBudgets() *IdentityBudgets {
 	return edgeIdentityBudgets
 }
 
+func (s *DatabaseBudgetService) budgetDetails() *BudgetDetails {
+	if s.details != nil {
+		return s.details
+	}
+	return edgeBudgetDetails
+}
+
+// refusal is err, the refusal of a budget whose period ends with the second
+// end, with its details.
+func (s *DatabaseBudgetService) refusal(name string, scope models.BudgetScope, id uint, end time.Time, err error) error {
+	return s.budgetDetails().refusal(budget.BlockingBudget{Budget: name, Scope: scope, ScopeID: id, ResetsAt: end.Add(time.Second)}, err)
+}
+
+// appRefusal is refusal for an App's own budget, which for a project member's
+// App is the member's allocation. The id is 0 when no sync has named the member.
+func (s *DatabaseBudgetService) appRefusal(appID uint, app budgetApp, end time.Time, err error) error {
+	period := string(budget.PeriodKind(app.budgetPeriod).Effective())
+	name, scope, id := "app "+period+" budget", models.BudgetScopeApp, appID
+	if member, ok := s.budgetDetails().member(appID); ok || app.projectMember {
+		scope, id = models.BudgetScopeProjectMember, member
+	}
+	if app.projectMember {
+		name = period + " project allocation"
+	}
+	return s.refusal(name, scope, id, end, err)
+}
+
 // CheckIdentityBudget refuses a request of a verified user (0: none) and
 // agent type ("": none) when the budget of either is spent.
 func (s *DatabaseBudgetService) CheckIdentityBudget(userID uint, agentType string) error {
-	return s.identityBudgets().Check(userID, agentType)
+	err := s.identityBudgets().Check(userID, agentType)
+	var r *budget.Refusal
+	if errors.As(err, &r) {
+		return s.budgetDetails().refusal(budget.BlockingBudget{Budget: r.Budget, Scope: r.Scope, ScopeID: r.ScopeID, ResetsAt: r.ResetsAt}, r.Err)
+	}
+	return err
 }
 
 // RecordIdentityUsage adds a request's cost, in dollars, to the budgets of
@@ -168,7 +204,8 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 		return 0, 0, nil
 	}
 	if reason, blocked := s.llmBudgetBlocks().Reason(*llmID); blocked {
-		return 0, 0, fmt.Errorf("budget exceeded: %s", reason)
+		d := s.budgetDetails()
+		return 0, 0, d.blocked(d.load().LLMs, *llmID, fmt.Errorf("budget exceeded: %s", reason))
 	}
 	// The budget the last sync carried, which follows a change in Studio at
 	// once; the LLM config only after the next config push. The config also
@@ -194,8 +231,10 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	if spent+estimatedCost >= limit {
 		// The period the spend is counted over; monthly (and unset) keeps
 		// the text clients have always seen.
-		return spent, limit, fmt.Errorf("budget exceeded: LLM %s budget exceeded: current=%s, estimated=%s, limit=%s",
-			budget.PeriodKind(cfg.period.kind).Effective(), formatBudgetAmount(spent), formatBudgetAmount(estimatedCost), formatBudgetAmount(limit))
+		name := fmt.Sprintf("LLM %s budget", budget.PeriodKind(cfg.period.kind).Effective())
+		return spent, limit, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period),
+			fmt.Errorf("budget exceeded: %s exceeded: current=%s, estimated=%s, limit=%s",
+				name, formatBudgetAmount(spent), formatBudgetAmount(estimatedCost), formatBudgetAmount(limit)))
 	}
 	return spent, limit, nil
 }
@@ -265,7 +304,8 @@ func (s *DatabaseBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCo
 //
 // A failed lookup is wrapped in services.ErrBudgetCheckUnavailable, so the
 // gateway refuses the request as a 503 instead of reporting a spent budget.
-// An app that does not exist or is inactive is a real refusal.
+// An app that does not exist or is inactive is a real refusal. That of a
+// budget that is used up is a *budget.Refusal, as Studio's is.
 func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estimatedCost float64) (float64, float64, error) {
 	// The control plane's verdict comes first: an App whose Studio budget
 	// is 0, or whose team is over its hard-blocking budget, is refused
@@ -275,7 +315,8 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 		blocks = edgeBudgetBlocks
 	}
 	if reason, blocked := blocks.Reason(appID); blocked {
-		return 0, 0, fmt.Errorf("budget exceeded: %s", reason)
+		d := s.budgetDetails()
+		return 0, 0, d.blocked(d.load().Apps, appID, fmt.Errorf("budget exceeded: %s", reason))
 	}
 
 	// Get app's monthly budget and budget_start_date
@@ -327,8 +368,8 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 		if app.projectMember {
 			which = "project allocation exceeded: "
 		}
-		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
-			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
+		return currentCost, monthlyBudget, s.appRefusal(appID, app, periodEnd, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
+			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget)))
 	}
 	// Within the App's budget; the LLM's own budget still applies.
 	if spent, limit, err := s.checkLLMBudget(llmID, estimatedCost); err != nil {

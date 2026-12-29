@@ -980,6 +980,7 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	// hard-blocking budget) and edge spend raises budget alerts.
 	if src, ok := service.Budget.(grpc.EdgeBudgetSource); ok {
 		control.SetEdgeBudgetSource(src)
+		control.SetIdentityAlerts(service.RaiseIdentityBudgetAlerts)
 	}
 
 	// Pushes are recorded in the database; this replica delivers those for

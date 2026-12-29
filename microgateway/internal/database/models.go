@@ -698,8 +698,24 @@ type IdentityBudget struct {
 	PeriodStart time.Time
 	PeriodEnd   time.Time
 	Block       string `gorm:"size:255"`
-	UpdatedAt   time.Time
+	// BudgetID is the budget's id on the control plane, 0 from an older one.
+	BudgetID uint `gorm:"not null;default:0"`
+	// MixedCurrency: the spend is in several currencies.
+	MixedCurrency bool `gorm:"not null;default:false"`
+	UpdatedAt     time.Time
 }
+
+// BudgetDetails is what the last budget syncs said of the budgets behind
+// blocks and of the settings of budgets (Enterprise), as JSON in one row with
+// the ID 1. Written only when it changes.
+type BudgetDetails struct {
+	ID        uint   `gorm:"primaryKey;autoIncrement:false"`
+	Data      string `gorm:"type:text;not null"`
+	UpdatedAt time.Time
+}
+
+// TableName pins the table name.
+func (BudgetDetails) TableName() string { return "budget_details" }
 
 // BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
 // key its id) or of an IdentityBudget in one budget period, given in unix

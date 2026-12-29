@@ -79,6 +79,15 @@ type BudgetSyncPayload struct {
 	LLMBlocks   map[uint32]string        `json:"llm_blocks,omitempty"`
 	LLMIncluded bool                     `json:"llm_included,omitempty"`
 
+	// BlockBudgets and LLMBlockBudgets are the budgets behind Blocks and
+	// LLMBlocks (budget.BlockingBudget), and Settings the budgets' settings,
+	// nil when they could not be read: edges then keep theirs. With them a
+	// refusal on an edge has the details of one in Studio (budget.Refusal).
+	// Edges before these fields ignore them and refuse as before.
+	BlockBudgets    map[uint32]budget.BlockingBudget `json:"block_budgets,omitempty"`
+	LLMBlockBudgets map[uint32]budget.BlockingBudget `json:"llm_block_budgets,omitempty"`
+	Settings        *budget.EdgeSettings             `json:"budget_settings,omitempty"`
+
 	// IdentityBudgets is every budget per signed-in user and per agent type
 	// (Enterprise, TAS-121) with its spend. With IdentityIncluded it is the
 	// complete set: edges drop the budgets, and the blocks, it leaves out.
@@ -122,6 +131,10 @@ type BudgetSyncService struct {
 	llmUsage *budgetUsageTracker
 	// identity keeps the spend of users and agent types with a budget.
 	identity identitySpend
+	// identityAlerts raises the alerts of those budgets (SetIdentityAlerts);
+	// identityAlerting is set while it runs.
+	identityAlerts   atomic.Pointer[func([]budget.IdentityBudgetData)]
+	identityAlerting atomic.Bool
 	// lastUsage is each App's usage at the previous sync; Apps whose usage
 	// moved are analysed for alerts. Only the sync goroutine touches it.
 	lastUsage map[uint32]float64
@@ -361,15 +374,17 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	var blocks map[uint32]string
 	var llmBudgets map[uint32]AppBudgetData
 	var llmBlocks map[uint32]string
+	var blockBudgets, llmBlockBudgets map[uint32]budget.BlockingBudget
+	var settings *budget.EdgeSettings
 	var identityBudgets []budget.IdentityBudgetData
 	blocksIncluded, llmIncluded, identityIncluded := false, false, false
 	src, _ := s.budgetSource.Load().(EdgeBudgetSource)
 	if src != nil {
-		found, err := src.EdgeBlocks()
+		found, foundBudgets, err := edgeRefusals(src)
 		// LLM budgets are sent only when computed; a failure leaves the
 		// edges' LLM state alone and does not hold back the App blocks.
 		var llmErr error
-		if llmBudgets, llmBlocks, llmErr = s.llmBudgets(now); llmErr != nil {
+		if llmBudgets, llmBlocks, llmBlockBudgets, llmErr = s.llmBudgets(now); llmErr != nil {
 			logger.Log.Error().Err(llmErr).Msg("Failed to compute LLM budget usage; keeping edges' last LLM set")
 		} else {
 			llmIncluded = true
@@ -380,15 +395,17 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			logger.Log.Error().Err(identityErr).Msg("Failed to compute user and agent type budgets; keeping edges' last set")
 		} else {
 			identityIncluded = true
+			s.raiseIdentityAlerts(identityBudgets)
+		}
+		var settingsErr error
+		if settings, settingsErr = s.edgeSettings(); settingsErr != nil {
+			logger.Log.Error().Err(settingsErr).Msg("Failed to read the budget settings; keeping edges' last ones")
 		}
 		if err != nil {
 			logger.Log.Error().Err(err).Msg("Failed to compute budget blocks; keeping edges' last set")
 		} else {
 			blocksIncluded = true
-			blocks = make(map[uint32]string, len(found))
-			for id, reason := range found {
-				blocks[uint32(id)] = reason
-			}
+			blocks, blockBudgets = found, foundBudgets
 			// An App budget whose period mixes currencies cannot be
 			// enforced; edges refuse it, as Studio does.
 			for _, app := range apps {
@@ -397,6 +414,10 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 				// is: the member's allocation in the project.
 				if _, ok := blocks[uint32(app.ID)]; ok && app.Kind == models.AppKindProjectMember && app.MonthlyBudget != nil && *app.MonthlyBudget <= 0 {
 					blocks[uint32(app.ID)] = appBudgetScope(app) + " is 0"
+					if b, ok := blockBudgets[uint32(app.ID)]; ok {
+						b.Budget = appBudgetScope(app)
+						blockBudgets[uint32(app.ID)] = b
+					}
 				}
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
 					if _, ok := blocks[uint32(app.ID)]; !ok {
@@ -457,6 +478,9 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		LLMBudgets:        llmBudgets,
 		LLMBlocks:         llmBlocks,
 		LLMIncluded:       llmIncluded,
+		BlockBudgets:      blockBudgets,
+		LLMBlockBudgets:   llmBlockBudgets,
+		Settings:          settings,
 		IdentityBudgets:   identityBudgets,
 		IdentityIncluded:  identityIncluded,
 		AppUsages:         appUsages,           // Legacy field
@@ -484,20 +508,21 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 }
 
 // llmBudgets returns the spend of every LLM with a monthly budget in its
-// budget period, and the LLMs edges must refuse, as Studio's own budget
-// check does: a budget of 0 allows nothing, and a spent one refuses (ap6).
-func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData, map[uint32]string, error) {
+// budget period, and the LLMs edges must refuse (with the budgets that are
+// used up), as Studio's own budget check does: a budget of 0 allows nothing,
+// and a spent one refuses (ap6).
+func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData, map[uint32]string, map[uint32]budget.BlockingBudget, error) {
 	var llms []models.LLM
 	if err := s.db.Select("id", "monthly_budget", "budget_start_date", "budget_period").
 		Where("monthly_budget IS NOT NULL").Find(&llms).Error; err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	spend, err := s.llmUsage.llmUsage(s.db, llms, now)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	usages := make(map[uint32]AppBudgetData, len(llms))
-	blocks := map[uint32]string{}
+	blocks, blockBudgets := map[uint32]string{}, map[uint32]budget.BlockingBudget{}
 	for _, llm := range llms {
 		u := spend[llm.ID]
 		dollars := u.cost / 10000.0
@@ -516,8 +541,11 @@ func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData,
 		case dollars >= limit:
 			blocks[uint32(llm.ID)] = scope + " exceeded"
 		}
+		if _, blocked := blocks[uint32(llm.ID)]; blocked && (limit <= 0 || !budget.MixedCurrency(u.byCurrency)) {
+			blockBudgets[uint32(llm.ID)] = budget.BlockingBudget{Budget: scope, Scope: models.BudgetScopeLLM, ScopeID: llm.ID, ResetsAt: nextPeriod(u.end)}
+		}
 	}
-	return usages, blocks, nil
+	return usages, blocks, blockBudgets, nil
 }
 
 // budgetSyncSequenceName is the cluster counter budget.sync sequences are
