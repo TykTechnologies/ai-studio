@@ -99,12 +99,8 @@ func (p *Proxy) checkLogOnly(llm *models.LLM, a answerCopy, r *http.Request) {
 	p.goCheckLogOnly(llm, len(a.body)+len(a.request), r, func(r *http.Request) (why string) {
 		if a.encoding != "" {
 			// One that can't be decoded is given as it came, and is unreadable.
-			logOnlyDecoding.Lock()
-			body, rest, err := decodeUpTo(a.body, a.encoding, p.config.maxResponseBytes())
-			size := int64(len(body))
-			held := logOnlyHeld.Add(size)
-			logOnlyDecoding.Unlock()
-			defer logOnlyHeld.Add(-size)
+			body, held, rest, err := decodeHeld(a.body, a.encoding, p.config.maxResponseBytes())
+			defer logOnlyHeld.Add(-int64(len(body)))
 			switch {
 			case rest != nil:
 				return tooLargeToCheck
@@ -121,6 +117,15 @@ func (p *Proxy) checkLogOnly(llm *models.LLM, a answerCopy, r *http.Request) {
 			BufferedResponse{Body: a.body, Format: string(a.dialect), RequestBody: a.request}, a.status, r)
 		return ""
 	})
+}
+
+// decodeHeld is decodeUpTo that adds the decoded size to logOnlyHeld, and
+// returns the new total. The caller takes it off again.
+func decodeHeld(data []byte, encoding string, limit int) (body []byte, held int64, rest io.Reader, err error) {
+	logOnlyDecoding.Lock()
+	defer logOnlyDecoding.Unlock()
+	body, rest, err = decodeUpTo(data, encoding, limit)
+	return body, logOnlyHeld.Add(int64(len(body))), rest, err
 }
 
 // goCheckLogOnly runs check in the background, within the time the last check
