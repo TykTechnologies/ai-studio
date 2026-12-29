@@ -4,6 +4,7 @@
 # the vendor keys. The rented machine reaches it through the ssh connection, so no key is copied there.
 # PROBE_EXTRA (optional, linux only) is a local extra-cases file, copied to the machine as extra-cases.mjs and removed after the run.
 set -euo pipefail
+case ${1:-} in mac | windows | linux) ;; *) echo "unknown machine type: ${1:-}" >&2; exit 1 ;; esac
 os=$1 key=$2 to=$3 out=$4 filter=${5:-.} here=$(cd "$(dirname "$0")" && pwd)
 o=(-i "$key" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30) tunnel=(-R 47921:127.0.0.1:47921)
 base=http://127.0.0.1:47921/L/hooks
@@ -18,7 +19,8 @@ else
 fi
 # Also after a failed run: remove the extra cases, then copy back what there is.
 finish() {
-  [ "$os" != linux ] || ssh "${o[@]}" "$to" "rm -f $dir/extra-cases.mjs"
+  [ "$os" != linux ] || ssh "${o[@]}" "$to" "rm -f $dir/extra-cases.mjs" ||
+    echo "could not remove $dir/extra-cases.mjs from $to: it may still be there" >&2
   scp -r "${o[@]}" "$to:$dir" "$out/"
 }
 trap finish EXIT
@@ -35,5 +37,4 @@ windows)
   for git in "" -Git; do
     ssh "${o[@]}" "${tunnel[@]}" "$to" "powershell -ExecutionPolicy Bypass -File C:\\tyk-capture\\host-windows.ps1 -Base $base $git"
   done ;;
-*) echo "unknown machine type: $os"; exit 1 ;;
 esac

@@ -12,13 +12,17 @@ const lines = (f) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.
 const ids = new Map();
 // With --network host the shell prompt in a tty capture shows the real host name; strip it and any user@host prompt.
 const host = hostname();
+// The text is the inside of JSON: a rule must not start within an escape (\n, \u0041), or the line is no longer JSON.
+// That also holds for JSON in a string of JSON.
 const cleanText = (s) => s
   .replaceAll(host, "host")
   .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
-  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/gi, "user@example.com")
+  .replace(/(?<!\\(?=[bfnrtu])|\\u[0-9a-f]{0,3}(?=[0-9a-f]))[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/gi, "user@example.com")
   .replace(/(\/srv|\/home\/[^\/"\s]+|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")
   .replace(/-(srv|home-[a-z0-9_-]+?|Users-Shared|C-)-tyk-hooks-[a-z0-9-]+-work/g, "-probe-work")
   .replace(/%2F(?:srv|home%2F[^%"\s]+)%2Ftyk-hooks%2F[a-z0-9-]+%2F/g, "%2Fprobe%2F")
+  // Any other home folder, such as the one Node is installed in on a rented machine.
+  .replace(/(?<!\/probe)((?:\\{1,4}|\/|%2F)(?:home|Users)(?:\\{1,4}|\/|%2F))(?!Shared\b|\.)[^\\\/"'\s%:,;()[\]{}<>]+/gi, "$1user")
   .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => {
     if (!ids.has(id)) ids.set(id, `00000000-0000-4000-8000-${String(ids.size + 1).padStart(12, "0")}`);
     return ids.get(id);
@@ -26,9 +30,14 @@ const cleanText = (s) => s
 // grok returns some tool output as a JSON array of bytes, which is cleaned as the text that it is. An array of numbers
 // that is not valid UTF-8 text stays as it is.
 const clean = (s) => cleanText(s).replace(/\[\d{1,3}(?:,\d{1,3})+\]/g, (a) => {
-  const text = Buffer.from(JSON.parse(a)).toString("utf8");
+  const text = Buffer.from(a.slice(1, -1).split(",").map(Number)).toString("utf8");
   return JSON.stringify([...Buffer.from(text)]) === a ? JSON.stringify([...Buffer.from(cleanText(text))]) : a;
 });
+// Stops when a rule above broke a line.
+function jsonLines(file, out) {
+  out.forEach((l) => JSON.parse(l));
+  writeFileSync(file, out.join("\n") + "\n");
+}
 // What the client said about the call: the end of its own report, without usage and ids.
 function said(r) {
   const out = [];
@@ -60,12 +69,12 @@ for (const [client, name] of Object.entries(names)) {
     seen.add(key);
     payloads.push(clean(JSON.stringify({ case: c, event, payload: stripWebResults(c, payload), env: env.filter((e) => !/^(CODEX_HOME|GROK_XAI)/.test(e)), parents })));
   }
-  writeFileSync(join(target, "payloads.jsonl"), payloads.join("\n") + "\n");
+  jsonLines(join(target, "payloads.jsonl"), payloads);
   // A case may appear more than once when it was re-recorded; keep the last line for each, in first-seen order.
   const byCase = new Map();
   for (const r of lines(join(dir, "results.jsonl"))) byCase.set(r.case, r);
-  writeFileSync(join(target, "results.jsonl"), [...byCase.values()].map((r) => clean(JSON.stringify({
+  jsonLines(join(target, "results.jsonl"), [...byCase.values()].map((r) => clean(JSON.stringify({
     case: r.case, tool_ran: r.tool_ran, hooks: r.hooks, detached_finished: r.detached_finished,
-    marker_present: r.marker_present, exit: r.exit, seconds: r.seconds, said: said(r) }))).join("\n") + "\n");
+    marker_present: r.marker_present, exit: r.exit, seconds: r.seconds, said: said(r) }))));
   console.log(target, payloads.length, "payloads");
 }
