@@ -87,7 +87,8 @@ func (s *Service) SetDatasourceActive(id uint, active bool, userID uint) (*model
 
 // SetAppActive sets the is_active flag of an app. Apps have no object hooks.
 // Activating one that awaits approval approves its identity;
-// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID and userID (0 for a
+// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID, and
+// ErrWAGApprovalNeedsAdmin when it is a WAG's client, and userID (0 for a
 // plugin) is no administrator.
 func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, error) {
 	return s.SetAppActiveIn(context.Background(), id, active, userID)

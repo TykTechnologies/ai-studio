@@ -445,3 +445,67 @@ func TestPortalAgentApproval_PendingSPIFFERemoved(t *testing.T) {
 		}
 	}
 }
+
+// An agent that registered with a Workload Authorization Grant is approved by
+// an administrator on every route: publish on apps (the Editor) is refused
+// with the reason, and changes nothing (TAS-154).
+func TestWAGAgentApproval_NeedsAnAdministrator(t *testing.T) {
+	f := setupRBACFixture(t)
+	svc := f.api.service
+	refusal := services.ErrWAGApprovalNeedsAdmin.Error()
+	inactive := false
+	waiting := func(t *testing.T, client string) uint {
+		app, err := svc.CreateApp(client, "", f.owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+		require.NoError(t, err)
+		_, _, err = svc.SetAppGovernanceState(app.ID, &inactive,
+			map[string]string{services.TokenClientPendingApprovalFlag: services.TokenClientPendingApprovalValue}, "pending", "test")
+		require.NoError(t, err)
+		require.NoError(t, svc.DB.Create(&models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: client,
+			ApprovalStatus: models.TokenBindingPending, AutoProvisioned: true, Origin: models.TokenBindingOriginWAG}).Error)
+		return app.ID
+	}
+	stored := func(t *testing.T, appID uint) (*models.App, string) {
+		app, err := svc.GetAppByID(appID)
+		require.NoError(t, err)
+		b, err := models.GetAppTokenBinding(svc.DB, appID)
+		require.NoError(t, err)
+		return app, b.ApprovalStatus
+	}
+	for name, do := range map[string]func(appID uint, as *models.User) *httptest.ResponseRecorder{
+		"approve": func(appID uint, as *models.User) *httptest.ResponseRecorder {
+			return f.do("POST", fmt.Sprintf("/api/v1/apps/%d/token-binding/approve", appID), nil, as)
+		},
+		"activate": func(appID uint, as *models.User) *httptest.ResponseRecorder {
+			return f.do("POST", fmt.Sprintf("/api/v1/apps/%d/activate", appID), nil, as)
+		},
+		"update": func(appID uint, as *models.User) *httptest.ResponseRecorder {
+			return f.do("PATCH", fmt.Sprintf("/api/v1/apps/%d", appID), map[string]interface{}{"data": map[string]interface{}{
+				"type": "apps", "attributes": map[string]interface{}{"name": "Renamed", "is_active": true}}}, as)
+		},
+		"bulk activate": func(appID uint, as *models.User) *httptest.ResponseRecorder {
+			return f.do("POST", "/api/v1/apps/bulk", map[string]interface{}{"action": "activate", "ids": []uint{appID}}, as)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := "wag " + name
+			appID := waiting(t, client)
+			w := do(appID, f.editor)
+			assert.Contains(t, w.Body.String(), refusal)
+			if name != "bulk activate" { // 200 with the result per App
+				assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+			}
+			app, status := stored(t, appID)
+			assert.Equal(t, client, app.Name, "nothing is saved")
+			assert.False(t, app.IsActive)
+			assert.False(t, app.Credential.Active)
+			assert.Equal(t, models.TokenBindingPending, status)
+
+			w = do(appID, f.owner)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			app, status = stored(t, appID)
+			assert.True(t, app.IsActive)
+			assert.True(t, app.Credential.Active)
+			assert.Equal(t, models.TokenBindingApproved, status)
+		})
+	}
+}

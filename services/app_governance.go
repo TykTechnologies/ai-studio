@@ -133,8 +133,8 @@ func (s *Service) updateAppKeepingFlags(app *models.App) error {
 // trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag
 // only Studio writes (AgentAdminHoldFlag, PortalAgentRegisteredFlag) is
 // refused (ErrReservedGovernanceFlag), and nothing is written; so is
-// activating an App whose SPIFFE ID awaits approval
-// (ErrSPIFFEApprovalNeedsAdmin).
+// activating an App whose SPIFFE ID or WAG client awaits approval
+// (ErrSPIFFEApprovalNeedsAdmin, ErrWAGApprovalNeedsAdmin).
 func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
 	for _, reserved := range []string{AgentAdminHoldFlag, PortalAgentRegisteredFlag} {
 		if _, ok := flags[reserved]; ok {

@@ -32,7 +32,7 @@ func publishTargetID(c *gin.Context, what string) (uint, bool) {
 }
 
 func writePublishError(c *gin.Context, err error, what string) {
-	if writeProjectRefusal(c, err) || writeSPIFFEApprovalRefusal(c, err) {
+	if writeProjectRefusal(c, err) || writeAdminApprovalRefusal(c, err) {
 		return
 	}
 	if err == gorm.ErrRecordNotFound {
