@@ -327,7 +327,8 @@ type Config struct {
 
 	// SignInTokensOnLLMRoutes serves a coding agent's sign-in token (an
 	// OAuth token with scope llm and a sign-in binding, znqr.32) on LLM
-	// and bridge routes, for the App it was approved for. Only the
+	// and bridge routes, for the App it was approved for, and a token issued
+	// for a Workload Authorization Grant (TAS-154) for its agent. Only the
 	// Microgateway sets it (znqr.33); Studio's embedded gateway refuses
 	// every OAuth token there.
 	SignInTokensOnLLMRoutes bool

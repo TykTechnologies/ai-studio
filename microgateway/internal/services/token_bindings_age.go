@@ -119,6 +119,20 @@ func (s *TokenBindingStore) tooOld(now time.Time) error {
 	return nil
 }
 
+// ServedApp returns the App a client is bound to; ok is false when it is not
+// bound, or its App is switched off. An error (tooOld) means the table is too
+// old to say.
+func (s *TokenBindingStore) ServedApp(issuerID uint32, tenantID, clientID string) (appID uint32, ok bool, err error) {
+	if err := s.tooOld(time.Now()); err != nil {
+		return 0, false, err
+	}
+	b, ok := s.Lookup(issuerID, tenantID, clientID)
+	if !ok || b.Off {
+		return 0, false, nil
+	}
+	return b.AppID, true, nil
+}
+
 // bindingsReady is tooOld for the authenticator's store, logged now and then.
 func (a *TokenAuthenticator) bindingsReady() error {
 	if a.bindings == nil {

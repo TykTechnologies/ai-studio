@@ -1,8 +1,10 @@
 package api
 
 import (
+	"math"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
@@ -52,5 +54,22 @@ func newOAuthClientAgentHook(registry func() *agentregistry.Registry) func(clien
 			return 0, false
 		}
 		return a.AppID, true
+	}
+}
+
+// newTokenClientAppHook is the gateway's AuthHooks.TokenClientApp (TAS-154):
+// the App the token binding table has for a token issuer's client. It is nil,
+// so that WAG tokens are refused, on a gateway without the table (one that is
+// no edge).
+func newTokenClientAppHook(bindings *services.TokenBindingStore) func(issuerID uint, tenantID, clientID string) (uint, bool, error) {
+	if bindings == nil {
+		return nil
+	}
+	return func(issuerID uint, tenantID, clientID string) (uint, bool, error) {
+		if issuerID > math.MaxUint32 { // never another issuer's id, truncated
+			return 0, false, nil
+		}
+		appID, ok, err := bindings.ServedApp(uint32(issuerID), tenantID, clientID)
+		return uint(appID), ok, err
 	}
 }

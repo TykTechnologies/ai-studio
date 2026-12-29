@@ -357,3 +357,37 @@ func TestTokenBindingStore_ConfirmationSaveInterval(t *testing.T) {
 		assert.Equal(t, want, s.saveInterval(), "%s", limit)
 	}
 }
+
+// TAS-154: ServedApp, which the tokens issued for Workload Authorization
+// Grants are checked with, names a bound client's App unless it is switched
+// off, and past the limit (S5) cannot say, also for a client it does not hold.
+func TestTokenBindingStore_ServedApp(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		s, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		t.Cleanup(s.Close)
+		on, off := tokenbinding.Key{IssuerID: 4, TenantID: "acme", ClientID: "agent-1"}, tokenbinding.Key{IssuerID: 4, TenantID: "acme", ClientID: "agent-2"}
+		require.NoError(t, s.Apply(tokenbinding.Full(tokenbinding.Table{on: {AppID: 7}, off: {AppID: 8, Off: true}})))
+		ask := func(k tokenbinding.Key) (uint32, bool, error) { return s.ServedApp(k.IssuerID, k.TenantID, k.ClientID) }
+		check := func(k tokenbinding.Key, wantApp uint32, wantOK bool) {
+			t.Helper()
+			app, ok, err := ask(k)
+			require.NoError(t, err)
+			assert.Equal(t, wantApp, app)
+			assert.Equal(t, wantOK, ok)
+		}
+		check(on, 7, true)
+		check(off, 0, false)
+		check(tokenbinding.Key{IssuerID: 5, TenantID: "acme", ClientID: "agent-1"}, 0, false)
+
+		s.SetMaxAge(time.Hour)
+		s.confirmAt(time.Now().Add(-2 * time.Hour))
+		for _, k := range []tokenbinding.Key{on, off, {IssuerID: 9}} {
+			_, ok, err := ask(k)
+			assert.False(t, ok)
+			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+		}
+		s.Confirm()
+		check(on, 7, true)
+	})
+}

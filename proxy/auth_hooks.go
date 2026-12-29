@@ -10,8 +10,8 @@ import (
 
 // AuthHooks provides extension points in the authentication lifecycle.
 // These hooks are for LLM proxy requests, NOT for OAuth/MCP flows; the one
-// exception is a coding agent's sign-in token on a Microgateway's LLM
-// route (znqr.33), which runs PostAuth (see there).
+// exception is a coding agent's sign-in token (znqr.33) or a WAG's token
+// (TAS-154) on a Microgateway's LLM route, which runs PostAuth (see there).
 // All hooks are optional (nil checks are performed before calling).
 type AuthHooks struct {
 	// PreAuth runs BEFORE credential extraction and validation.
@@ -47,7 +47,8 @@ type AuthHooks struct {
 	// token (an OAuth token, znqr.33). For a sign-in token the request's
 	// context also carries "user", "oauthClient" and "scope", and its
 	// AuthIdentity is authidentity.MethodOAuth with the token's agent type and
-	// policy. Not called for tool (MCP) requests.
+	// policy. A WAG's token (TAS-154) is the same without "user", agent type
+	// and policy. Not called for tool (MCP) requests.
 	// The AuthIdentity has the request's Agent and agent type
 	// (ResolveAgent). The project of an App key, the assurance an Agent
 	// needs, its own grants and the user's entitlements are checked after it.
@@ -80,6 +81,14 @@ type AuthHooks struct {
 	// the Microgateway sets it, from its agent registry; where it is nil,
 	// ID-JAG tokens are refused.
 	OAuthClientAgent func(clientID string) (appID uint, ok bool)
+
+	// TokenClientApp returns the App a token issuer's client is bound to. ok
+	// is false when it has no binding or its App is switched off; an error
+	// means the gateway cannot tell now, which is a retryable 503. An access
+	// token issued for a Workload Authorization Grant (TAS-154) is valid only
+	// for that App. Only the Microgateway sets it, from its token binding
+	// table; where it is nil, those tokens are refused.
+	TokenClientApp func(issuerID uint, tenantID, clientID string) (appID uint, ok bool, err error)
 
 	// AgentApp reports whether the App is an agent's, for a gateway whose
 	// Apps carry no kind: a sign-in token is refused on an agent's App
