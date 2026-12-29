@@ -1,0 +1,282 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
+)
+
+const (
+	rulesBundlePath = "/x/codex/tool-rules/bundle"
+	decisionsPath   = "/x/codex/tool-rules/decisions"
+)
+
+func newToolRulesFixture(t *testing.T) *settingsFixture {
+	t.Helper()
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+	f := newSettingsFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&models.ComplianceEvent{})) // analytics.Migrate
+	return f
+}
+
+func (f *settingsFixture) publishRule(t *testing.T, pack, rule string) {
+	t.Helper()
+	if _, err := f.packs.Get(pack); err != nil {
+		_, err = f.packs.Create(pack, pack, "")
+		require.NoError(t, err)
+	}
+	_, err := f.packs.Publish(pack, []byte(`{"schema_version":1,"tool_rules":{"rules":[{"id":"r","rule":"`+rule+`","outcome":"deny"}]}}`), f.user.ID)
+	require.NoError(t, err)
+}
+
+func (f *settingsFixture) upload(token, body string) *httptest.ResponseRecorder {
+	return performOAuthRequest(f.router, "POST", decisionsPath, body, map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+}
+
+func (f *settingsFixture) bundle(t *testing.T, w *httptest.ResponseRecorder) *toolrule.Bundle {
+	t.Helper()
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	keys, err := toolrules.Keys(f.db)
+	require.NoError(t, err)
+	b, err := toolrule.Verify(w.Body.Bytes(), keys.Public, time.Now())
+	require.NoError(t, err)
+	return b
+}
+
+func decisionBody(id string) string {
+	return fmt.Sprintf(`{"id":%q,"decided_at":%q,"session_id":"s","tool_kind":"shell","outcome":"deny","mode":"enforce","pack_id":"p","pack_version":"1","rule_id":"r"}`,
+		id, time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+func TestToolRules_Token(t *testing.T) {
+	testManagedSettingsToken(t, models.AgentTypeCodex, rulesBundlePath, http.StatusOK)
+
+	f := newToolRulesFixture(t)
+	for _, token := range []string{"", "nope", f.signIn(t, models.AgentTypeClaudeCode, nil, time.Hour), f.signIn(t, models.AgentTypeCodex, nil, -time.Minute)} {
+		assert.Equal(t, http.StatusUnauthorized, f.upload(token, `{"decisions":[]}`).Code)
+	}
+	project, _ := f.joinProject(t, "alpha")
+	member := f.signIn(t, models.AgentTypeCodex, &project, time.Hour)
+	require.Equal(t, http.StatusOK, f.upload(member, `{"decisions":[]}`).Code)
+	require.NoError(t, f.db.Exec("DELETE FROM project_members WHERE project_id = ?", project).Error)
+	assert.Equal(t, http.StatusUnauthorized, f.upload(member, `{"decisions":[]}`).Code)
+	disabled := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Model(&models.User{}).Where("id = ?", f.user.ID).Update("disabled", true).Error)
+	assert.Equal(t, http.StatusUnauthorized, f.upload(disabled, `{"decisions":[]}`).Code)
+}
+
+func TestToolRulesBundle(t *testing.T) {
+	f := newToolRulesFixture(t)
+	project, _ := f.joinProject(t, "alpha")
+	outside, inside := f.signIn(t, models.AgentTypeCodex, nil, time.Hour), f.signIn(t, models.AgentTypeCodex, &project, time.Hour)
+	assert.Empty(t, f.bundle(t, f.get(rulesBundlePath, outside, "")).PackID, "none is assigned")
+
+	f.publishRule(t, "general", "shell:general *")
+	f.publishRule(t, "special", "shell:special *")
+	f.assignTo(t, models.AgentTypeCodex, nil, "general")
+	f.assignTo(t, models.AgentTypeCodex, &project, "special")
+	w := f.get(rulesBundlePath, outside, "")
+	assert.Equal(t, "shell:general *", f.bundle(t, w).Rules[0].Rule)
+	assert.Equal(t, "shell:special *", f.bundle(t, f.get(rulesBundlePath, inside, "")).Rules[0].Rule)
+	assert.Equal(t, "private, no-cache", w.Header().Get("Cache-Control"))
+
+	etag := w.Header().Get("ETag")
+	assert.Equal(t, http.StatusNotModified, f.get(rulesBundlePath, outside, etag).Code)
+	f.publishRule(t, "general", "shell:changed *")
+	assert.Equal(t, "shell:changed *", f.bundle(t, f.get(rulesBundlePath, outside, etag)).Rules[0].Rule)
+}
+
+// A user who joins a team gets the team's rules, also with the ETag of the
+// rules from before.
+func TestToolRulesBundle_Team(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.publishRule(t, "general", "shell:general *")
+	f.publishRule(t, "team", "shell:team *")
+	f.assignTo(t, models.AgentTypeCodex, nil, "general")
+	team := models.Group{Name: "a"}
+	require.NoError(t, f.db.Create(&team).Error)
+	_, err := f.packs.AssignTeam(services.TeamPolicyInput{AgentType: models.AgentTypeCodex, GroupID: team.ID, PackID: "team"})
+	require.NoError(t, err)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	w := f.get(rulesBundlePath, token, "")
+	assert.Equal(t, "shell:general *", f.bundle(t, w).Rules[0].Rule)
+	require.NoError(t, f.db.Exec("INSERT INTO user_groups (user_id, group_id) VALUES (?, ?)", f.user.ID, team.ID).Error)
+	assert.Equal(t, "shell:team *", f.bundle(t, f.get(rulesBundlePath, token, w.Header().Get("ETag"))).Rules[0].Rule)
+}
+
+// "No rules" and "the rules cannot be read" are never the same answer, and a
+// known agent type never gets a 404.
+func TestToolRulesBundle_FailsClosed(t *testing.T) {
+	for name, breakIt := range map[string]func(t *testing.T, f *settingsFixture){
+		"the version is not a policy": func(t *testing.T, f *settingsFixture) {
+			require.NoError(t, f.db.Exec("UPDATE policy_pack_versions SET content = '{}'").Error)
+		},
+		"the pack does not exist": func(t *testing.T, f *settingsFixture) {
+			require.NoError(t, f.db.Model(&models.AgentPolicyAssignment{}).Where("1 = 1").Update("pack_id", "gone").Error)
+		},
+		"no keys":        dropTable("policy_signing_keys"),
+		"no assignments": dropTable("agent_policy_assignments"),
+		"no users":       dropTable("users"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newToolRulesFixture(t)
+			token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+			f.publishRule(t, "p", "shell:x")
+			f.assignTo(t, models.AgentTypeCodex, nil, "p")
+			breakIt(t, f)
+			w := f.get(rulesBundlePath, token, "")
+			assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"error":`)
+		})
+	}
+	f := newToolRulesFixture(t)
+	for _, agentType := range models.SignInAgentTypes {
+		w := f.get(signInPath(agentType, "/tool-rules/bundle"), f.signIn(t, agentType, nil, time.Hour), "")
+		assert.Equal(t, agentType, f.bundle(t, w).AgentType)
+	}
+}
+
+func TestToolDecisions(t *testing.T) {
+	f := newToolRulesFixture(t)
+	project, _ := f.joinProject(t, "alpha")
+	token := f.signIn(t, models.AgentTypeCodex, &project, time.Hour)
+	one := decisionBody("0123456789abcdef")
+	// What the token says counts, and content has no place to go.
+	body := `{"user_id":999,"decisions":[` + strings.Replace(one, "{", `{"user_id":999,"project_id":999,"agent_type":"opencode","command":"cat secret","path":"/secret",`, 1) + `,null]}`
+	w := f.upload(token, body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"stored":1,"not_kept":0,"refused":1}`, w.Body.String())
+	w = f.upload(token, body)
+	assert.JSONEq(t, `{"stored":0,"not_kept":0,"refused":1}`, w.Body.String(), "sent twice")
+
+	var rows []models.ToolDecision
+	require.NoError(t, f.db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, f.user.ID, rows[0].UserID)
+	assert.Equal(t, project, *rows[0].ProjectID)
+	assert.Equal(t, f.appID, rows[0].AppID)
+	assert.Equal(t, models.AgentTypeCodex, rows[0].AgentType)
+	var events []models.ComplianceEvent
+	require.NoError(t, f.db.Find(&events).Error)
+	require.Len(t, events, 1)
+	stored, err := json.Marshal([]any{rows, events})
+	require.NoError(t, err)
+	assert.NotContains(t, string(stored), "secret")
+
+	for _, bad := range []string{"", "nope", "[]", `{"decisions":{}}`, `{}`} {
+		assert.Equal(t, http.StatusBadRequest, f.upload(token, bad).Code, bad)
+	}
+	many := strings.TrimSuffix(strings.Repeat("null,", toolrules.MaxBatch+1), ",")
+	assert.Equal(t, http.StatusRequestEntityTooLarge, f.upload(token, `{"decisions":[`+many+`]}`).Code)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, f.upload(token, `{"x":"`+strings.Repeat("a", maxDecisionsBody)+`"}`).Code)
+
+	require.NoError(t, f.db.Exec("DROP TABLE tool_decisions").Error)
+	assert.Equal(t, http.StatusServiceUnavailable, f.upload(token, `{"decisions":[`+one+`]}`).Code, "the client keeps them")
+}
+
+// The policy status shows which rules a client has, and when it last sent
+// decisions.
+func TestToolRules_PolicyStatus(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Model(&models.AccessToken{}).Where("1 = 1").Update("family_id", "family").Error)
+	client := func() (c models.PolicyClient) {
+		t.Helper()
+		require.NoError(t, f.db.Take(&c, "family_id = ?", "family").Error)
+		return c
+	}
+	now := time.Now()
+	require.NoError(t, models.SavePolicyClientToken(f.db, models.PolicyClient{FamilyID: "family", UserID: f.user.ID, AgentType: models.AgentTypeCodex, TokenIssuedAt: now, ExpiresAt: now.Add(time.Hour)}))
+	assert.Nil(t, client().BundleVersion)
+	f.publishRule(t, "p", "shell:x")
+	f.assignTo(t, models.AgentTypeCodex, nil, "p")
+	require.Equal(t, http.StatusOK, f.get(rulesBundlePath, token, "").Code)
+	require.NotNil(t, client().BundleVersion)
+	assert.Equal(t, "1", *client().BundleVersion)
+	assert.Nil(t, client().LastUploadAt)
+	require.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)
+	require.NotNil(t, client().LastUploadAt)
+	assert.WithinDuration(t, now, *client().LastUploadAt, time.Minute)
+}
+
+// A client whose sign-in has no app gets rid of its decisions too.
+func TestToolDecisions_NoApp(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Exec("UPDATE access_tokens SET app_id = NULL").Error)
+	w := f.upload(token, `{"decisions":[`+decisionBody("no-app-000000000000")+`]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var d models.ToolDecision
+	require.NoError(t, f.db.First(&d).Error)
+	assert.Equal(t, []uint{0, f.user.ID}, []uint{d.AppID, d.UserID})
+}
+
+func TestToolDecisions_TooOften(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.api.authThrottle = newAuthThrottle()
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	for range limitDecisionsPerUser.Max {
+		require.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)
+	}
+	w := f.upload(token, `{"decisions":[]}`)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	assert.Equal(t, http.StatusOK, f.get(rulesBundlePath, token, "").Code, "the rules have a limit of their own")
+}
+
+func TestToolRules_Routes(t *testing.T) {
+	withDeviceGrant(t, true)
+	a, db := setupTestAPI(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	assert.Equal(t, http.StatusUnauthorized, performRequest(a.router, "GET", rulesBundlePath, nil).Code)
+	assert.Equal(t, http.StatusUnauthorized, performRequest(a.router, "POST", decisionsPath, map[string]any{}).Code)
+
+	withDeviceGrant(t, false)
+	assert.Equal(t, http.StatusPaymentRequired, performRequest(a.router, "GET", rulesBundlePath, nil).Code, "Community Edition")
+	assert.Equal(t, http.StatusPaymentRequired, performRequest(a.router, "POST", decisionsPath, map[string]any{}).Code)
+}
+
+func TestPolicySigningKeysAPI(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+	withDeviceGrant(t, true)
+	f := setupLifecycleAPI(t)
+	do := func(method, path string, want int) string {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, method, "/api/v1/policy-signing-keys"+path, nil, f.admin.APIKey)
+		require.Equal(t, want, w.Code, w.Body.String())
+		assert.NotContains(t, strings.ToLower(w.Body.String()), "private")
+		assert.NotContains(t, w.Body.String(), "$ENC")
+		return w.Body.String()
+	}
+	do("GET", "", http.StatusOK)
+	var out struct{ Data PolicySigningKeyResponse }
+	require.NoError(t, json.Unmarshal([]byte(do("POST", "", http.StatusCreated)), &out))
+	assert.False(t, out.Data.Active)
+	do("POST", "", http.StatusConflict)
+	do("POST", "/nope/activate", http.StatusNotFound)
+	require.NoError(t, json.Unmarshal([]byte(do("POST", "/"+out.Data.ID+"/activate", http.StatusOK)), &out))
+	assert.True(t, out.Data.Active)
+	do("POST", "/"+out.Data.ID+"/activate", http.StatusConflict)
+
+	for _, call := range [][2]string{{"GET", ""}, {"POST", ""}, {"POST", "/" + out.Data.ID + "/activate"}} {
+		w := apitest.PerformAuthRequest(f.router, call[0], "/api/v1/policy-signing-keys"+call[1], nil, f.member.APIKey)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%v by a user who is no administrator", call)
+	}
+
+	withDeviceGrant(t, false)
+	do("GET", "", http.StatusPaymentRequired)
+	do("POST", "", http.StatusPaymentRequired)
+}

@@ -36,6 +36,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/gin-contrib/cors"
@@ -95,6 +96,9 @@ type API struct {
 	// managedSettings serves policies to Claude Code (managedSettingsService).
 	managedSettingsOnce sync.Once
 	managedSettings     *services.ManagedSettingsService
+	// toolRules serves the signed tool rules (toolRuleBundles).
+	toolRulesOnce sync.Once
+	toolRules     *toolrules.Bundles
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -545,6 +549,8 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
 		signIn.GET("/setup", a.authThrottle.perIP(limitSettingsPerIP), a.getSignedInAgentSetup)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
+		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
+		signIn.POST("/tool-rules/decisions", a.authThrottle.perIP(limitDecisionsPerIP), a.handleToolDecisions)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -1282,6 +1288,12 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.updateSignInClient)
 	v1.PUT("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.assignSignInPolicy)
 	v1.DELETE("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.removeSignInPolicy)
+
+	// The keys that sign the tool rules (TAS-109, Enterprise). A new one first
+	// has to reach the clients, so activating it is a step of its own.
+	v1.GET("/policy-signing-keys", authz.FullAdmin, sic, a.listPolicySigningKeys)
+	v1.POST("/policy-signing-keys", authz.FullAdmin, sic, a.createPolicySigningKey)
+	v1.POST("/policy-signing-keys/:id/activate", authz.FullAdmin, sic, a.activatePolicySigningKey)
 
 	// Policy packs of coding agents (TAS-100). Publishing and rolling back
 	// change what runs on developers' machines, so they need publish.

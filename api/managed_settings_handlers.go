@@ -222,14 +222,8 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, 
 		c.JSON(http.StatusForbidden, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: purpose + " Its sign-in URL ends in " + signInPath(agentType, "") + "."})
 		return nil, false
 	}
-	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
-	if errors.Is(err, errInvalidSignInToken) {
-		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
-		return nil, false
-	}
-	if err != nil {
-		failed(c, agentType, err)
+	token, ok := a.requireSignInToken(c, agentType, failed)
+	if !ok {
 		return nil, false
 	}
 	appConf := config.Get("")
@@ -244,6 +238,22 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, 
 		return nil, false
 	}
 	return &managedSettingsRequest{token, studio.String(), signIn.String()}, true
+}
+
+// requireSignInToken returns the token of a signed-in agent of agentType. If it
+// is not ok, it has answered, with failed if the check was not possible.
+func (a *API) requireSignInToken(c *gin.Context, agentType string, failed func(c *gin.Context, agentType string, err error)) (*models.AccessToken, bool) {
+	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
+	if errors.Is(err, errInvalidSignInToken) {
+		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
+		return nil, false
+	}
+	if err != nil {
+		failed(c, agentType, err)
+		return nil, false
+	}
+	return token, true
 }
 
 // managedSettingsFailed answers when a policy may be in force and cannot be

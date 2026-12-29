@@ -44,6 +44,11 @@ type Input struct {
 	AgentType string
 	Platform  Platform
 	Delivery  emit.Delivery
+	// StudioURL is this Studio, as the machines reach it.
+	StudioURL string
+	// Seed is the content of the file at toolrule.SeedPath, nil if the policy
+	// has no rules for the hook.
+	Seed []byte
 	// Files are those of emit.Result. The builder takes the ones that go on
 	// the machine.
 	Files []emit.File

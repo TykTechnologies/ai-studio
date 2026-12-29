@@ -108,6 +108,22 @@ func SavePolicyClientServed(db *gorm.DB, c PolicyClient) error {
 	return err
 }
 
+// SavePolicyClientBundle records that the client of sign-in familyID has the
+// tool rules of a policy version, "" for none. A sign-in without a row is left
+// out: it ended.
+func SavePolicyClientBundle(db *gorm.DB, familyID, version string) error {
+	return db.Model(&PolicyClient{}).Where("family_id = ? AND (bundle_version IS NULL OR bundle_version <> ?)", familyID, version).
+		Update("bundle_version", version).Error
+}
+
+// SavePolicyClientUpload records that the client of sign-in familyID sent
+// decisions at now, to policyConfirmInterval.
+func SavePolicyClientUpload(db *gorm.DB, familyID string, now time.Time) error {
+	now = now.UTC()
+	return db.Model(&PolicyClient{}).Where("family_id = ? AND (last_upload_at IS NULL OR last_upload_at < ?)", familyID, now.Add(-policyConfirmInterval)).
+		Update("last_upload_at", now).Error
+}
+
 // DeleteExpiredPolicyClients deletes the rows of the sign-ins that ended
 // before now.
 func DeleteExpiredPolicyClients(db *gorm.DB, now time.Time) error {
