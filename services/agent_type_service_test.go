@@ -176,11 +176,18 @@ func TestAgentTypeService_PatternLimit(t *testing.T) {
 	}
 	var input *AgentTypeInputError
 	_, err := s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
-	assert.ErrorAs(t, err, &input)
-	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("changed")}, 1)
-	assert.NoError(t, err)
-	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("")}, 1)
-	require.NoError(t, err)
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "Clear the pattern")
+
+	// One that had more before the limit can change and clear them.
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeGrokBuild}).Select("detection").
+		Updates(&models.CatalogAgentType{Detection: models.AgentTypeDetection{UserAgentPattern: "old"}}).Error)
+	for _, pattern := range []string{"changed", ""} {
+		for _, id := range []string{"t0", models.AgentTypeGrokBuild} {
+			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr(pattern + strings.Repeat("-"+id[:1], len(pattern)/7))}, 1)
+			require.NoError(t, err)
+		}
+	}
 	_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
 	assert.NoError(t, err)
 	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("agent-0")}, 1)
