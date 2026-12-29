@@ -3,6 +3,7 @@ package models
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/fips140"
 	"crypto/rand"
 	"crypto/sha256"
@@ -248,4 +249,36 @@ func TestReencryptStoredCredentials_PlainKeyIDs(t *testing.T) {
 	n, err = ReencryptStoredCredentials(db)
 	require.NoError(t, err)
 	assert.Zero(t, n)
+}
+
+// The keys of the coding-agent governance tables move with the others.
+func TestReencryptStoredCredentials_GovernanceKeys(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("writes v2 first, as a standard build")
+	}
+	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
+	db := setupTestDB(t)
+	_, private, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	key := &PolicySigningKey{ID: "k1"}
+	require.NoError(t, key.SetPrivateKey(private))
+	require.NoError(t, db.Create(key).Error)
+	conn := &VendorConnector{Vendor: "anthropic", Name: "a"}
+	require.NoError(t, conn.SetAPIKey("vendor-key"))
+	require.NoError(t, db.Create(conn).Error)
+
+	secrets.ForceFIPSModeForTest(t)
+	n, err := ReencryptStoredCredentials(db)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "policy_signing_keys", "private_key_encrypted", "k1")))
+	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "vendor_connectors", "api_key_encrypted", conn.ID)))
+	require.NoError(t, db.First(key, "id = ?", "k1").Error)
+	got, err := key.PrivateKey()
+	require.NoError(t, err)
+	assert.Equal(t, private, got)
+	require.NoError(t, db.First(conn, conn.ID).Error)
+	apiKey, err := conn.APIKey()
+	require.NoError(t, err)
+	assert.Equal(t, "vendor-key", apiKey)
 }

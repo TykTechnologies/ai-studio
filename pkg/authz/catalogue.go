@@ -531,6 +531,13 @@ func init() {
 		Description: "Managed policies of coding agents. Publish puts a version in force and rolls back: it changes what agents may do, and the hooks they run, on developers' machines. Only full administrators assign packs to agent types and projects."})
 	Register(Resource{Key: "agent-types", Label: "Agent types", Group: "Governance", Actions: crud,
 		Description: "The catalog of coding agents: custom types, how they are recognised, and which versions are flagged. It also covers the budgets of agent types: Microgateways refuse requests of a type whose budget is spent."})
+	Register(Resource{Key: "tool-decisions", Label: "Tool decisions", Group: "Governance", Actions: readOnly,
+		Description: "What tool rules decided about the tool calls of coding agents, per developer: the tool, rule and outcome, never a command or path."})
+	Register(Resource{Key: "agent-integrity", Label: "Agent integrity", Group: "Governance", ReadByDefault: true,
+		Actions:     []Action{ActionRead, ActionWrite},
+		Description: "Alerts for changed tool definitions and instruction files of coding agents. Write approves a version, which stops its alerts."})
+	Register(Resource{Key: "vendor-usage", Label: "Vendor usage", Group: "Governance", Actions: crudx, Sensitive: true, Privileged: true, ReadByDefault: true,
+		Description: "Usage and seat costs that coding-agent vendors report per user, and bypass findings. Write manages the connectors and their vendor keys, and acknowledges findings; execute tests and runs a connector."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

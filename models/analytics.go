@@ -168,6 +168,12 @@ type LLMChatRecord struct {
 	// (ingested from a Microgateway). NULL on older rows.
 	Source string `gorm:"size:16"`
 
+	// VCSRepositoryID and VCSRevision are the VCSRepository the caller said it
+	// worked on, and the revision, as opaque text (ChatRecordVCSIndex). When
+	// it did not say, the id is NULL and the revision empty (NULL on older rows).
+	VCSRepositoryID *uint  `gorm:"column:vcs_repository_id"`
+	VCSRevision     string `gorm:"column:vcs_revision;size:255"`
+
 	// Performance timings (TAS-135), in milliseconds. NULL means "not
 	// measured": older rows, rows from an older Microgateway, and the
 	// streaming-only values of a non-streaming request. A NULL is left out

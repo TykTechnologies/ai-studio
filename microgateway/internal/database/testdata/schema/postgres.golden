@@ -352,6 +352,7 @@ TABLE filters
   column order_index bigint(int8) nullable=YES precision=64 scale=0 default=0
   column kind text(text) nullable=YES default='script'::text
   column config text(text) nullable=YES
+  column mode character varying(varchar) nullable=NO len=16 default='enforce'::character varying
   column namespace text(text) nullable=YES default=''::text
 TABLE hub_lists
   constraint hub_lists_pkey PRIMARY KEY (kind)
@@ -627,6 +628,15 @@ TABLE semantic_routers
   column is_active boolean(bool) nullable=YES default=false
   column config_json text(text) nullable=YES
   column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE session_spends
+  constraint session_spends_pkey PRIMARY KEY (app_id, user_id, session_id)
+  index CREATE INDEX idx_session_spends_updated_at ON session_spends USING btree (updated_at)
+  index CREATE UNIQUE INDEX session_spends_pkey ON session_spends USING btree (app_id, user_id, session_id)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column spent numeric(numeric) nullable=NO
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE sync_states
   constraint sync_states_pkey PRIMARY KEY (id)

@@ -328,6 +328,7 @@ TABLE filters
   column `order_index` integer DEFAULT 0
   column `kind` text DEFAULT "script"
   column `config` text
+  column `mode` text NOT NULL DEFAULT "enforce"
   column `namespace` text DEFAULT ""
   index CREATE INDEX `idx_filter_namespace` ON `filters`(`namespace`)
   index CREATE INDEX `idx_filters_deleted_at` ON `filters`(`deleted_at`)
@@ -583,6 +584,15 @@ TABLE semantic_routers
   column `created_at` datetime
   column `updated_at` datetime
   index CREATE UNIQUE INDEX `idx_semantic_router_slug_namespace` ON `semantic_routers`(`slug`,`namespace`)
+TABLE session_spends
+  column `app_id` integer
+  column `user_id` integer
+  column `session_id` text
+  column `spent` real NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`app_id`,`user_id`,`session_id`)
+  autoindex origin=pk unique=1 (app_id, user_id, session_id)
+  index CREATE INDEX `idx_session_spends_updated_at` ON `session_spends`(`updated_at`)
 TABLE sync_states
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `topic` text NOT NULL

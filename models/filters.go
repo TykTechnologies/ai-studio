@@ -14,6 +14,13 @@ const (
 	FilterKindGuardrail = "guardrail"
 )
 
+// Filter modes. In log-only mode a filter records what it would have done and
+// changes nothing.
+const (
+	FilterModeEnforce = "enforce"
+	FilterModeLogOnly = "log_only"
+)
+
 type Filter struct {
 	gorm.Model
 	ID uint `json:"id" gorm:"primaryKey"`
@@ -32,6 +39,8 @@ type Filter struct {
 	ResponseFilter bool   `json:"response_filter" gorm:"default:false"` // true = response filter, false = request filter
 	// Kind is FilterKindScript (default) or FilterKindGuardrail.
 	Kind string `json:"kind" gorm:"default:'script';index:idx_filter_kind"`
+	// Mode is FilterModeEnforce (default) or FilterModeLogOnly.
+	Mode string `json:"mode" gorm:"size:16;not null;default:'enforce'"`
 	// Config is the guardrail configuration (guardrails.Config) when Kind is
 	// FilterKindGuardrail; unused for scripts.
 	Config JSONMap `json:"config" gorm:"type:json"`

@@ -1,0 +1,116 @@
+package models
+
+import "time"
+
+// Integrity of what coding agents are given: tool definitions and instruction
+// files (Enterprise, TAS-110 and TAS-111). Edges send hashes, names and flags,
+// never content or a directory. Hashes are keyed: two are comparable only when
+// HashVersion and KeyID (LedgerKey) agree.
+
+// IntegrityStatus is whether an administrator approved a version.
+type IntegrityStatus string
+
+const (
+	IntegrityPending  IntegrityStatus = "pending"
+	IntegrityApproved IntegrityStatus = "approved"
+)
+
+// IntegrityVersion is what the versions of tool definitions and instruction
+// files have in common.
+type IntegrityVersion struct {
+	Status IntegrityStatus `json:"status" gorm:"size:16;not null;default:'pending'"`
+	// Flags are what the edge found in it, such as hidden characters.
+	Flags       []string   `json:"flags" gorm:"type:text;serializer:json"`
+	FirstSeenAt time.Time  `json:"first_seen_at" gorm:"not null"`
+	LastSeenAt  time.Time  `json:"last_seen_at" gorm:"not null"`
+	ApprovedBy  uint       `json:"approved_by" gorm:"not null;default:0"` // User.ID
+	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
+	// LastAppID and LastSpanID are a call that had it (AgentTraceSpan), whose
+	// captured payload a diff can use while it is kept. 0 and NULL: none.
+	LastAppID  uint   `json:"last_app_id" gorm:"not null;default:0"`
+	LastSpanID []byte `json:"last_span_id,omitempty"`
+}
+
+// ToolDefinitionPin is one version of a tool's definition. The same tool looks
+// different in each agent and wire format, so each has its own.
+type ToolDefinitionPin struct {
+	ID             uint   `json:"id" gorm:"primaryKey"`
+	AgentType      string `json:"agent_type" gorm:"size:64;not null;uniqueIndex:idx_tool_definition_pins_version,priority:1"`
+	WireFormat     string `json:"wire_format" gorm:"size:32;not null;uniqueIndex:idx_tool_definition_pins_version,priority:2"`
+	Server         string `json:"server" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"` // "" for a tool of no MCP server
+	Tool           string `json:"tool" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:4"`
+	HashVersion    int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_tool_definition_pins_version,priority:5"`
+	KeyID          int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_tool_definition_pins_version,priority:6"`
+	DefinitionHash []byte `json:"definition_hash" gorm:"not null;uniqueIndex:idx_tool_definition_pins_version,priority:7"`
+	IntegrityVersion
+}
+
+// TableName pins the table name.
+func (ToolDefinitionPin) TableName() string { return "tool_definition_pins" }
+
+// InstructionFileVersion is one version of an instruction file, such as
+// CLAUDE.md, wherever it was seen: the same content in another checkout is the
+// same version.
+type InstructionFileVersion struct {
+	ID          uint   `json:"id" gorm:"primaryKey"`
+	Name        string `json:"name" gorm:"size:255;not null;uniqueIndex:idx_instruction_file_versions_version,priority:1"` // the base name only
+	HashVersion int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_instruction_file_versions_version,priority:2"`
+	KeyID       int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_instruction_file_versions_version,priority:3"`
+	ContentHash []byte `json:"content_hash" gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
+	IntegrityVersion
+}
+
+// TableName pins the table name.
+func (InstructionFileVersion) TableName() string { return "instruction_file_versions" }
+
+// IntegrityKind is what an IntegrityAlert is about.
+type IntegrityKind string
+
+const (
+	IntegrityToolDefinition  IntegrityKind = "tool_definition"  // ToolDefinitionPin
+	IntegrityInstructionFile IntegrityKind = "instruction_file" // InstructionFileVersion
+)
+
+// States of an IntegrityAlert.
+const (
+	IntegrityAlertOpen     = "open"
+	IntegrityAlertApproved = "approved"
+)
+
+// IntegrityAlert is a version that needs an administrator's look. A version
+// has one alert, however many sessions saw it (IntegrityAlertSession).
+type IntegrityAlert struct {
+	ID        uint          `json:"id" gorm:"primaryKey"`
+	Kind      IntegrityKind `json:"kind" gorm:"size:32;not null;uniqueIndex:idx_integrity_alerts_version,priority:1"`
+	VersionID uint          `json:"version_id" gorm:"not null;uniqueIndex:idx_integrity_alerts_version,priority:2"`
+	// PreviousVersionID is the approved version it differs from, NULL if none.
+	PreviousVersionID *uint      `json:"previous_version_id,omitempty"`
+	Status            string     `json:"status" gorm:"size:16;not null;default:'open';index:idx_integrity_alerts_status,priority:1"`
+	Flags             []string   `json:"flags" gorm:"type:text;serializer:json"`
+	OpenedAt          time.Time  `json:"opened_at" gorm:"not null"`
+	LastSeenAt        time.Time  `json:"last_seen_at" gorm:"not null;index:idx_integrity_alerts_status,priority:2"`
+	ClosedBy          uint       `json:"closed_by" gorm:"not null;default:0"` // User.ID
+	ClosedAt          *time.Time `json:"closed_at,omitempty"`
+}
+
+// TableName pins the table name.
+func (IntegrityAlert) TableName() string { return "integrity_alerts" }
+
+// IntegrityAlertSession is a session that saw an alert's version, keyed as
+// WorkUnit is, with the first call that had it.
+type IntegrityAlertSession struct {
+	AlertID   uint   `json:"alert_id" gorm:"primaryKey;autoIncrement:false"`
+	AppID     uint   `json:"app_id" gorm:"primaryKey;autoIncrement:false;index:idx_integrity_alert_sessions_session,priority:1"`
+	UserID    uint   `json:"user_id" gorm:"primaryKey;autoIncrement:false;index:idx_integrity_alert_sessions_session,priority:2"` // 0 = none
+	SessionID string `json:"session_id" gorm:"primaryKey;size:255;index:idx_integrity_alert_sessions_session,priority:3"`
+	AgentType string `json:"agent_type" gorm:"size:64;not null;default:''"`
+	SpanID    []byte `json:"span_id,omitempty"` // AgentTraceSpan of AppID
+	// PathHash is the keyed hash of an instruction file's path. Confidence is
+	// how sure the edge is that the text was the file, and not pasted.
+	PathHash   []byte    `json:"path_hash,omitempty"`
+	Confidence string    `json:"confidence" gorm:"size:16;not null;default:''"`
+	SeenAt     time.Time `json:"seen_at" gorm:"not null"`
+}
+
+// TableName pins the table name.
+func (IntegrityAlertSession) TableName() string { return "integrity_alert_sessions" }

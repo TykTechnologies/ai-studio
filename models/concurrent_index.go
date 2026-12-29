@@ -65,6 +65,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// leader looks for every few minutes. A query must use
 	// UnexpectedAgentTypeSQL, not a parameter (see the session index).
 	{Name: ChatRecordUnexpectedAgentTypeIndex, On: "ON llm_chat_records (project_id, time_stamp) WHERE " + UnexpectedAgentTypeSQL},
+	// The calls for a repository, or for one of its revisions; only rows that
+	// have one.
+	{Name: ChatRecordVCSIndex, On: "ON llm_chat_records (vcs_repository_id, vcs_revision) WHERE vcs_repository_id IS NOT NULL"},
 	// The audit trail by kind of actor and by subject (TAS-119). The subject
 	// is stored as sent and looked up ignoring case, so its index is on
 	// lower(on_behalf_of), and a query must compare that expression:
@@ -91,6 +94,7 @@ const (
 	ChatRecordSessionIndex             = "idx_llm_chat_records_session_time"
 	ChatRecordAgentTypeIndex           = "idx_llm_chat_records_agent_type_time"
 	ChatRecordUnexpectedAgentTypeIndex = "idx_llm_chat_records_unexpected_agent_type"
+	ChatRecordVCSIndex                 = "idx_llm_chat_records_vcs"
 )
 
 // UnexpectedAgentTypeSQL is the condition for chat records marked
