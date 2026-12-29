@@ -188,3 +188,42 @@ func TestRemember_Pasted(t *testing.T) {
 	assert.NotContains(t, got, known[7])
 	assert.Contains(t, got, known[0])
 }
+
+// The path that makes room is the one not seen for longest, not that of the
+// oldest version.
+func TestRemember_Oldest(t *testing.T) {
+	file := func(path, content int) knownFile {
+		return knownFile{contextledger.Hash{byte(path), byte(path >> 8)}, contextledger.Hash{byte(content)}, true}
+	}
+	known := []knownFile{file(0, 1)}
+	for i := range contextledger.MaxFiles - 2 {
+		known = append(known, file(i+1, 1))
+	}
+	known = append(known, file(0, 2))
+	got, ok := remember(slices.Clone(known), file(1000, 1))
+	assert.True(t, ok)
+	assert.Equal(t, append(slices.Delete(slices.Clone(known), 1, 2), file(1000, 1)), got)
+}
+
+// A notice of some changed lines is no version of the file: it takes no place
+// among those remembered, below the limit and at it.
+func TestFileSightings_ChangeNotice(t *testing.T) {
+	key := testKey(t, 1)
+	block := func(ordinal int, role contextledger.Role, body string) Block {
+		return Block{LedgerBlock: models.LedgerBlock{Part: contextledger.PartInput, Ordinal: ordinal},
+			Content: contextledger.Block{Kind: contextledger.KindText, Role: role, Body: body}}
+	}
+	notice := block(1, contextledger.RoleSystem, "Note: /w/0.md changed on disk since you last read it. Here are the relevant changes (shown with line numbers):\n1\ttwo")
+	for _, n := range []int{10, contextledger.MaxFiles} {
+		var files []string
+		for i := range n {
+			files = append(files, fmt.Sprintf("/w/%d.md", i), "one")
+		}
+		_, known := fileSightings(key, []Block{block(0, contextledger.RoleUser, instructions(files...))}, nil)
+		require.Len(t, known, n)
+		got, after := fileSightings(key, []Block{notice}, known)
+		require.Len(t, got, 1)
+		assert.Equal(t, []string{contextledger.FlagPartial, contextledger.FlagChanged}, got[0].Flags)
+		assert.Equal(t, known, after)
+	}
+}

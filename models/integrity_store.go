@@ -3,7 +3,7 @@ package models
 import (
 	"bytes"
 	"cmp"
-	"fmt"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +42,8 @@ type versionTable struct {
 	text  int      // how many of them, the first ones, are text
 	// spans are the rows that queries find, in the order rows are stored in.
 	spans func(queries []*gorm.DB) ([]versionSpan, error)
+	// seen says what becomes of the rows of versions that are there already.
+	seen func() clause.OnConflict
 	// reopens reports whether a sighting with flags opens an alert again that
 	// was closed. nil: none does.
 	reopens func(flags []string) bool
@@ -52,9 +54,16 @@ type versionTable struct {
 
 var toolVersions = versionTable{
 	kind: IntegrityToolDefinition, name: "tool_definition_pins", model: &ToolDefinitionPin{},
-	key:  []string{"namespace", "agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash"},
-	text: 5, spans: pinSpans,
+	key:  toolKeyColumns,
+	text: 5, spans: pinSpans, seen: pinSeen,
 }
+
+func pinSeen() clause.OnConflict {
+	return seenLater("tool_definition_pins", []string{"last_seen_at", "last_app_id", "last_span_id"}, toolKeyColumns...)
+}
+
+// toolKeyColumns are the columns of idx_tool_definition_pins_version.
+var toolKeyColumns = []string{"namespace", "agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash"}
 
 // versionTables are in the order their rows are locked in.
 func versionTables() []versionTable { return []versionTable{toolVersions, fileVersions} }
@@ -67,7 +76,7 @@ type versionSpan struct {
 
 // store writes rows, a slice of the table's model in the order of its key.
 func (t versionTable) store(tx *gorm.DB, rows any) error {
-	return tx.Clauses(seenLater(t.name, []string{"last_seen_at", "last_app_id", "last_span_id"}, t.key...)).CreateInBatches(rows, 100).Error
+	return tx.Clauses(t.seen()).CreateInBatches(rows, 100).Error
 }
 
 // prune deletes the versions nobody approved that have no alert and were not
@@ -129,6 +138,47 @@ func (t versionTable) order(db *gorm.DB) string {
 		}
 	}
 	return strings.Join(key, ", ")
+}
+
+// versionKey are the values of a versionTable's key: text, numbers and hashes.
+type versionKey []any
+
+func (k versionKey) compare(other versionKey) int {
+	for i, v := range k {
+		var c int
+		switch v := v.(type) {
+		case string:
+			c = cmp.Compare(v, other[i].(string))
+		case int64:
+			c = cmp.Compare(v, other[i].(int64))
+		case []byte:
+			c = bytes.Compare(v, other[i].([]byte))
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
+}
+
+// among narrows a query to the rows with keys, and more: those that have each
+// value of one of them. The reader compares the keys.
+func (t versionTable) among(tx *gorm.DB, keys []versionKey) *gorm.DB {
+	for i, column := range t.key {
+		var values []any
+		had := map[any]bool{}
+		for _, k := range keys {
+			v := k[i]
+			if b, ok := v.([]byte); ok {
+				v = string(b) // no map key
+			}
+			if !had[v] {
+				had[v], values = true, append(values, k[i])
+			}
+		}
+		tx = tx.Where(column+" IN ?", values)
+	}
+	return tx
 }
 
 // seenVersion is what a batch has of a version besides its row.
@@ -399,8 +449,10 @@ func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert,
 		for i := range batch {
 			versions[i], now[batch[i].VersionID] = batch[i].VersionID, &batch[i]
 		}
+		// The lock keeps the retention from deleting one of them now. Other
+		// replicas can have it too, and change the alert.
 		var rows []IntegrityAlert
-		if err := tx.Where("kind = ? AND version_id IN ?", t.kind, versions).Order("version_id").Find(&rows).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("kind = ? AND version_id IN ?", t.kind, versions).Order("version_id").Find(&rows).Error; err != nil {
 			return 0, err
 		}
 		var change []uint
@@ -440,29 +492,29 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 		return 0, nil
 	}
 	var rows []IntegrityAlert
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("version_id").Find(&rows).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id IN ?", ids).Order("version_id").Find(&rows).Error; err != nil {
 		return 0, err
 	}
 	later := make([]*IntegrityAlert, 0, len(rows))
 	// Most of a call's alerts change alike. They are locked, so any order will do.
 	type change struct {
-		row IntegrityAlert
-		ids []uint
+		flags    string    // as in the database
+		openedAt time.Time // zero: it is not opened again
 	}
-	changes := map[string]*change{}
+	changes := map[change][]uint{}
 	for _, a := range rows {
 		n := now[a.VersionID]
 		if t.adds(&a, n) {
-			row := a
-			if row.Flags = mergeFlags(a.Flags, n.Flags); t.opensAgain(&a, n) {
-				row.Status, row.OpenedAt, row.ClosedBy, row.ClosedAt = IntegrityAlertOpen, n.OpenedAt, 0, nil
+			flags, err := json.Marshal(mergeFlags(a.Flags, n.Flags))
+			if err != nil {
+				return 0, err
+			}
+			c := change{flags: string(flags)}
+			if t.opensAgain(&a, n) {
+				c.openedAt = n.OpenedAt
 				opened++
 			}
-			key := fmt.Sprintf("%q %s %d %d %v", row.Flags, row.Status, row.OpenedAt.UnixNano(), row.ClosedBy, row.ClosedAt)
-			if changes[key] == nil {
-				changes[key] = &change{row: row}
-			}
-			changes[key].ids = append(changes[key].ids, a.ID)
+			changes[c] = append(changes[c], a.ID)
 		}
 		if n.LastSeenAt.Sub(a.LastSeenAt) >= integritySeenEvery {
 			row := a
@@ -470,8 +522,12 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 			later = append(later, &row)
 		}
 	}
-	for _, c := range changes {
-		if err := tx.Model(&IntegrityAlert{}).Where("id IN ?", c.ids).Select("Flags", "Status", "OpenedAt", "ClosedBy", "ClosedAt").Updates(&c.row).Error; err != nil {
+	for c, ids := range changes {
+		set := map[string]any{"flags": c.flags}
+		if !c.openedAt.IsZero() {
+			set["status"], set["opened_at"], set["closed_by"], set["closed_at"] = IntegrityAlertOpen, c.openedAt, 0, nil
+		}
+		if err := tx.Table("integrity_alerts").Where("id IN ?", ids).Updates(set).Error; err != nil {
 			return 0, err
 		}
 	}

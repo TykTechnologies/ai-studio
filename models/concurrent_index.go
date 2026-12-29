@@ -77,6 +77,15 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// The agent trace calls of a declared end user, for an erasure; only rows
 	// that have one, so a query must repeat the condition (end_user <> '').
 	{Name: AgentTraceSpanEndUserIndex, On: "ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''"},
+	// The versions of tool definitions and instruction files (IntegrityVersion):
+	// for the retention those nobody approved, and those that name a call; for
+	// an erasure those that name one of its calls.
+	{Name: "idx_tool_definition_pins_status_seen", On: "ON tool_definition_pins (status, last_seen_at)"},
+	{Name: "idx_tool_definition_pins_call_seen", On: "ON tool_definition_pins (last_seen_at) WHERE last_span_id IS NOT NULL"},
+	{Name: "idx_tool_definition_pins_call", On: "ON tool_definition_pins (last_app_id, last_span_id)"},
+	{Name: "idx_instruction_file_versions_status_seen", On: "ON instruction_file_versions (status, last_seen_at)"},
+	{Name: "idx_instruction_file_versions_call_seen", On: "ON instruction_file_versions (last_seen_at) WHERE last_span_id IS NOT NULL"},
+	{Name: "idx_instruction_file_versions_call", On: "ON instruction_file_versions (last_app_id, last_span_id)"},
 }
 
 // AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and

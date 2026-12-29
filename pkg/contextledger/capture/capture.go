@@ -342,15 +342,22 @@ func remember(known []knownFile, v knownFile) ([]knownFile, bool) {
 	if i := slices.IndexFunc(known, func(k knownFile) bool { return k.path == v.path && (v.sure || !k.sure) }); i >= 0 {
 		return append(slices.Delete(known, i, i+1), v), true
 	}
-	sure := map[contextledger.Hash]bool{}
-	for _, k := range known {
-		sure[k.path] = sure[k.path] || k.sure
+	sure, last := map[contextledger.Hash]bool{}, map[contextledger.Hash]int{}
+	for i, k := range known {
+		sure[k.path], last[k.path] = sure[k.path] || k.sure, i
 	}
+	// The first version that is the last of its path is of the path not seen for longest.
 	i := slices.IndexFunc(known, func(k knownFile) bool { return !sure[k.path] })
 	if i < 0 && !v.sure {
 		return known, false
 	}
-	oldest := known[max(i, 0)].path
+	for j, k := range known {
+		if last[k.path] == j && (i < 0 || !sure[k.path]) {
+			i = j
+			break
+		}
+	}
+	oldest := known[i].path
 	return append(slices.DeleteFunc(known, func(k knownFile) bool { return k.path == oldest }), v), true
 }
 
@@ -359,9 +366,10 @@ func remember(known []knownFile, v knownFile) ([]knownFile, bool) {
 // by then. known are those before the call.
 //
 // A file changed in the session when the thread had another version of it, and
-// not this one. Agents that a session starts have threads of their own, so
-// files that only one of them has are no change. A text that may be pasted does
-// not make the real file a changed one.
+// not this one; a notice of some changed lines always says so. Agents that a
+// session starts have threads of their own, so files that only one of them has
+// are no change. A text that may be pasted does not make the real file a changed
+// one.
 func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([]models.FileSighting, []knownFile) {
 	var messages []contextledger.Block
 	first := 0
@@ -392,10 +400,13 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 				hadPath, had = true, had || k.content == v.content
 			}
 		}
-		if f.Partial() && (!hadPath || had) {
-			continue // of a file that is no instruction file, or sent again
-		}
-		if i := slices.Index(known, v); i >= 0 {
+		if f.Partial() {
+			if !hadPath {
+				continue // of a file that is no instruction file
+			}
+			// Some lines are no version to remember: they would take the place
+			// of one.
+		} else if i := slices.Index(known, v); i >= 0 {
 			known = append(slices.Delete(known, i, i+1), v) // seen last
 		} else if !had {
 			var ok bool

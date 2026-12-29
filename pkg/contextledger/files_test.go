@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -291,6 +292,16 @@ func TestFileName_NotUTF8(t *testing.T) {
 	assert.NotEmpty(t, name)
 	assert.LessOrEqual(t, len(name), MaxNameBytes)
 	assert.True(t, utf8.ValidString(name), "%q", name)
+	assert.Equal(t, "a<U+FFFD>.md", fileName("/w/a\xff.md"))
+	assert.True(t, utf8.ValidString(fileName("/w/"+strings.Repeat("a", 200)+"\xff"+strings.Repeat("b", 200))))
+}
+
+// One hidden character is no flag, but a name with it must not look like
+// another.
+func TestVisibleName_One(t *testing.T) {
+	assert.Nil(t, TextFlags("CLAUDE\u200b.md"))
+	assert.Equal(t, "CLAUDE<U+200B>.md", VisibleName("CLAUDE\u200b.md"))
+	assert.Equal(t, "Größe 日本.md", VisibleName("Größe 日本.md"))
 }
 
 // A long session without files costs next to nothing; one with 100 files of
@@ -314,4 +325,18 @@ func BenchmarkInstructionFiles(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Finding the files of a text takes memory by its size, however many it has.
+func TestInstructionFiles_ManyHeaders(t *testing.T) {
+	const files = 200_000
+	b := []Block{{Kind: KindText, Role: RoleUser, Body: reminderStart + claudeFiles + "\n" + strings.Repeat("Contents of a (b):\nc\n", files) + reminderEnd}}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, left := InstructionFiles(b, 0, MaxFiles)
+	runtime.ReadMemStats(&after)
+	assert.Len(t, got, MaxFiles)
+	assert.Equal(t, files-MaxFiles, left)
+	used := after.TotalAlloc - before.TotalAlloc
+	assert.Less(t, used, uint64(24<<20))
 }

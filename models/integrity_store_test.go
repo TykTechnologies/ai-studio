@@ -727,6 +727,7 @@ func TestIntegrityTables_From102_Postgres(t *testing.T) {
 		require.NoError(t, db.Order("alert_id").Find(&before).Error)
 		require.Len(t, before, 2)
 
+		versionIndexes(t, db)
 		indexes := map[any][]string{&models.ToolDefinitionPin{}: nil, &models.InstructionFileVersion{}: nil}
 		for model := range indexes {
 			table := "tool_definition_pins"
@@ -743,6 +744,7 @@ func TestIntegrityTables_From102_Postgres(t *testing.T) {
 		require.NoError(t, db.Exec("ALTER TABLE ledger_settings DROP COLUMN require_approved_files").Error)
 
 		require.NoError(t, models.InitModels(db))
+		versionIndexes(t, db)
 		// Another text than before: this connection has a plan for that one.
 		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
 		assert.Equal(t, before, after)
@@ -757,11 +759,21 @@ func TestIntegrityTables_From102_Postgres(t *testing.T) {
 	})
 }
 
+// versionIndexes makes the ConcurrentIndexes of the tables of versions.
+func versionIndexes(t *testing.T, db *gorm.DB) {
+	for _, index := range models.ConcurrentIndexes {
+		if strings.HasPrefix(index.On, "ON tool_definition_pins ") || strings.HasPrefix(index.On, "ON instruction_file_versions ") {
+			require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, index))
+		}
+	}
+}
+
 // The retention and an erasure use the indexes that are there for them, on
 // tables with many versions.
 func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 1)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	versionIndexes(t, db)
 	require.NoError(t, db.Exec(`INSERT INTO instruction_file_versions (name, content_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id)
 		SELECT 'f', sha256(n::text::bytea), CASE WHEN n % 5 = 0 THEN 'pending' ELSE 'approved' END, '[]', now(), now() - n * interval '5 minutes', n % 50,
 			CASE WHEN n < 20000 THEN substr(sha256(n::text::bytea), 1, 8) END FROM generate_series(1, 60000) n`).Error)
@@ -819,4 +831,48 @@ func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
 	_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call"), []byte("another.")})
 	require.NoError(t, err)
 	uses("call")
+}
+
+// Alerts that get the same flag are updated together, whenever they were opened
+// and closed.
+func TestIntegrityAlerts_OneUpdate_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.InitModels(db))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		const files = 40
+		var all []*models.LedgerCallRows
+		for n := range files {
+			c := fileCall("a", byte(n+1), now, contextledger.FlagTags)
+			assert.EqualValues(t, 1, i.files(now.Add(time.Duration(n)*time.Second), c))
+			all = append(all, c)
+		}
+		require.NoError(t, db.Exec("UPDATE integrity_alerts SET opened_at = ?", now.Add(-time.Hour)).Error)
+		var before []models.IntegrityAlert
+		require.NoError(t, db.Order("id").Find(&before).Error)
+		require.Len(t, before, files)
+		for n := range before { // each opened and closed at a time of its own
+			at := now.Add(time.Duration(n-files) * time.Minute)
+			require.NoError(t, db.Model(&before[n]).Updates(map[string]any{"opened_at": at, "closed_at": at, "closed_by": n, "status": models.IntegrityAlertApproved}).Error)
+		}
+		require.NoError(t, db.Order("id").Find(&before).Error)
+
+		updates := 0
+		require.NoError(t, db.Callback().Update().After("gorm:update").Register("count", func(tx *gorm.DB) {
+			if tx.Statement.Table == "integrity_alerts" {
+				updates++
+			}
+		}))
+		for _, c := range all {
+			c.Files[0].Flags = []string{contextledger.FlagTags, contextledger.FlagChanged}
+		}
+		assert.Zero(t, i.files(now, all...))
+		assert.Equal(t, 1, updates)
+		var after []models.IntegrityAlert
+		require.NoError(t, db.Order("id").Find(&after).Error)
+		for n := range before {
+			before[n].Flags = []string{contextledger.FlagChanged, contextledger.FlagTags}
+		}
+		assert.Equal(t, before, after, "nothing else changes")
+	})
 }

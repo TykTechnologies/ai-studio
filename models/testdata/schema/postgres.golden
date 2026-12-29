@@ -1261,6 +1261,7 @@ TABLE instruction_file_versions
   column hash_version smallint(int2) nullable=NO precision=16 scale=0 default=1
   column key_id integer(int4) nullable=NO precision=32 scale=0 default=0
   column content_hash bytea(bytea) nullable=NO
+  column confidence character varying(varchar) nullable=NO len=16 default='high'::character varying
   column status character varying(varchar) nullable=NO len=16 default='pending'::character varying
   column flags text(text) nullable=YES
   column first_seen_at timestamp with time zone(timestamptz) nullable=NO

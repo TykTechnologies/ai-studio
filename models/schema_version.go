@@ -499,11 +499,13 @@ const (
 	//     integrity_alert_sessions.trace_session, end_user and on_behalf_of
 	//     (defaulted), with indexes for an erasure and the retention.
 	//     Additive: no older code writes these tables.
-	// 103: ledger_settings.require_approved_files and
-	//     integrity_alert_sessions.hiding_path (defaulted false), and indexes
+	// 103: ledger_settings.require_approved_files,
+	//     integrity_alert_sessions.hiding_path (defaulted false) and
+	//     instruction_file_versions.confidence (defaulted 'high'), and indexes
 	//     for the retention and an erasure on tool_definition_pins and
-	//     instruction_file_versions (midsommar-clean-p9x9.13, TAS-111).
-	//     Additive.
+	//     instruction_file_versions (models.ConcurrentIndexes)
+	//     (midsommar-clean-p9x9.13, TAS-111). Additive: no older code writes
+	//     instruction_file_versions.
 	SchemaVersion          = 103
 	MinReaderSchemaVersion = 94
 )

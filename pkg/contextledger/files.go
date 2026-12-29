@@ -260,17 +260,18 @@ func InstructionFiles(messages []Block, first, limit int) (files []File, left in
 // claudeSplit finds the files in a block of several. reread: the block also says
 // which files are gone.
 func claudeSplit(text string, reread bool, file func(path, body string)) {
-	headers := claudeHeader.FindAllStringSubmatchIndex(text, -1)
-	for i, h := range headers {
-		end := len(text)
-		if i+1 < len(headers) {
-			end = headers[i+1][0]
+	// One header at a time: a text can have any number of them.
+	for h := claudeHeader.FindStringSubmatchIndex(text); h != nil; {
+		path, rest := text[h[2]:h[3]], text[h[1]:]
+		body := rest // h ends before a line break, so no header starts right there
+		if h = claudeHeader.FindStringSubmatchIndex(rest); h != nil {
+			body = rest[:h[0]]
 		}
-		body := text[h[1]:end]
 		if gone := strings.Index(body, "\n"+claudeGone); reread && gone >= 0 {
 			body = body[:gone]
 		}
-		file(unquoted(text[h[2]:h[3]]), claudeQuoted.Replace(body))
+		file(unquoted(path), claudeQuoted.Replace(body))
+		text = rest
 	}
 }
 
@@ -353,15 +354,16 @@ func fileName(path string) string {
 	return VisibleName(name)
 }
 
-// VisibleName is a name as administrators can read it: hidden characters, if it
-// has one of TextFlags, and control characters are written out (<U+202E>). One
-// longer than MaxNameBytes is cut, with a hash of the whole name (macOS and
+// VisibleName is a name as administrators can read it: hidden and control
+// characters are written out (<U+202E>), also a single one, for which TextFlags
+// has no flag. One longer than MaxNameBytes is cut, with a hash of the whole name (macOS and
 // Windows count characters, not bytes).
 func VisibleName(name string) string {
-	if hidden := TextFlags(name) != nil; hidden || strings.ContainsFunc(name, unicode.IsControl) {
+	unseen := func(r rune) bool { return unicode.IsControl(r) || templates.Invisible(r) } // also bytes that are not UTF-8
+	if strings.ContainsFunc(name, unseen) {
 		var b strings.Builder
 		for _, r := range name {
-			if unicode.IsControl(r) || hidden && templates.Invisible(r) {
+			if unseen(r) {
 				fmt.Fprintf(&b, "<U+%04X>", r)
 			} else {
 				b.WriteRune(r)

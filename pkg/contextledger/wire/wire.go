@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -123,7 +124,12 @@ func readFiles(c *Call, p *pb.LedgerCallProto) {
 	if r.bad != "" {
 		return
 	}
-	for _, f := range p.InstructionFiles[:min(len(p.InstructionFiles), contextledger.MaxBlocks)] {
+	files := p.InstructionFiles
+	if n := len(files); n > contextledger.MaxFiles { // no edge of ours sends so many
+		files = contextledger.LimitFiles(slices.Clone(files), contextledger.MaxFiles, (*pb.InstructionFileProto).GetFlags)
+		log.Warn().Int("left_out", n-len(files)).Msg("Context ledger: an edge sent a call with too many instruction files; those that hide something stay")
+	}
+	for _, f := range files {
 		r := reader{}
 		s := models.FileSighting{Name: r.text("name", f.GetName(), 255), HashVersion: int16(version), Hash: r.hash("hash", f.GetHash()),
 			PathHash: r.hash("path_hash", f.GetPathHash()), Flags: r.flags(f.GetFlags()), Confidence: f.GetConfidence()}
@@ -140,10 +146,6 @@ func readFiles(c *Call, p *pb.LedgerCallProto) {
 			s.Name = contextledger.VisibleName(s.Name) // an edge of ours sent it so
 			c.Files = append(c.Files, s)
 		}
-	}
-	if n := len(c.Files); n > contextledger.MaxFiles { // no edge of ours sends so many
-		c.Files = contextledger.LimitFiles(c.Files, contextledger.MaxFiles, func(f models.FileSighting) []string { return f.Flags })
-		log.Warn().Int("left_out", n-len(c.Files)).Msg("Context ledger: an edge sent a call with too many instruction files; those that hide something stay")
 	}
 }
 

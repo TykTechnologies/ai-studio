@@ -26,19 +26,19 @@ const (
 )
 
 // IntegrityVersion is what the versions of tool definitions and instruction
-// files have in common.
+// files have in common. The indexes on it are in ConcurrentIndexes.
 type IntegrityVersion struct {
-	Status IntegrityStatus `json:"status" gorm:"size:16;not null;default:'pending';index:,composite:status_seen,priority:1"`
+	Status IntegrityStatus `json:"status" gorm:"size:16;not null;default:'pending'"`
 	// Flags are what the edge found in it, such as hidden characters.
 	Flags       []string   `json:"flags" gorm:"type:text;serializer:json"`
 	FirstSeenAt time.Time  `json:"first_seen_at" gorm:"not null"`
-	LastSeenAt  time.Time  `json:"last_seen_at" gorm:"not null;index:,composite:status_seen,priority:2;index:,composite:call_seen,where:last_span_id IS NOT NULL"`
+	LastSeenAt  time.Time  `json:"last_seen_at" gorm:"not null"`
 	ApprovedBy  uint       `json:"approved_by" gorm:"not null;default:0"` // User.ID
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
 	// LastAppID and LastSpanID are a call that had it (AgentTraceSpan), whose
 	// captured payload a diff can use while it is kept. 0 and NULL: none.
-	LastAppID  uint   `json:"last_app_id" gorm:"not null;default:0;index:,composite:call,priority:1"`
-	LastSpanID []byte `json:"last_span_id,omitempty" gorm:"index:,composite:call,priority:2"`
+	LastAppID  uint   `json:"last_app_id" gorm:"not null;default:0"`
+	LastSpanID []byte `json:"last_span_id,omitempty"`
 }
 
 // ToolDefinitionPin is one version of a tool's definition. The same tool looks
@@ -72,6 +72,10 @@ type InstructionFileVersion struct {
 	HashVersion int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_instruction_file_versions_version,priority:3"`
 	KeyID       int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
 	ContentHash []byte `json:"content_hash" gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:5"`
+	// Confidence is the best of all sightings (contextledger.Confidence). A text
+	// that was only ever low, so possibly pasted, has an alert only for what it
+	// hides, and that ends with the retention.
+	Confidence string `json:"confidence" gorm:"size:16;not null;default:'high'"`
 	IntegrityVersion
 }
 

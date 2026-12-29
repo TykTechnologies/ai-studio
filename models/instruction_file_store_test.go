@@ -2,12 +2,14 @@ package models_test
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
@@ -471,4 +473,149 @@ func TestInstructionFiles_EraseSessions_Postgres(t *testing.T) {
 		assert.Empty(t, i.file(1).LastSpanID)
 		assert.Len(t, i.alerts(), 1)
 	})
+}
+
+// Texts that may be pasted, in any number, leave nothing behind after the
+// retention: only what hides something has an alert, and that goes too.
+func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		old := now.AddDate(0, 0, -100)
+		require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, RequireApprovedFiles: true}).Error)
+		tables := func() (out [3]int64) {
+			for n, table := range []string{"instruction_file_versions", "integrity_alerts", "integrity_alert_sessions"} {
+				require.NoError(t, db.Table(table).Count(&out[n]).Error)
+			}
+			return out
+		}
+		assert.EqualValues(t, 2, i.files(now, fileCall("a", 1, old), fileCall("a", 2, old, contextledger.FlagTags)))
+		before := tables()
+		assert.Equal(t, [3]int64{2, 2, 2}, before)
+
+		const pastes = 1100 // more than two batches
+		c := fileCall("b", 0, old)
+		c.Files = nil
+		for n := range pastes {
+			f := models.FileSighting{Name: "CLAUDE.md", HashVersion: 1, Hash: slices.Concat([]byte{byte(n >> 8), byte(n)}, hash(9)[2:]), PathHash: hash(200),
+				Flags: []string{contextledger.FlagChanged}, Confidence: "low"}
+			if n%2 == 0 {
+				f.Flags = []string{contextledger.FlagChanged, contextledger.FlagHidden}
+			}
+			c.Files = append(c.Files, f)
+		}
+		assert.EqualValues(t, pastes/2, i.files(now, c), "those that hide text")
+		assert.Equal(t, [3]int64{2 + pastes, 2 + pastes/2, 2 + pastes/2}, tables())
+		for _, a := range i.alerts()[2:] {
+			assert.Equal(t, []string{contextledger.FlagHidden}, a.Flags)
+		}
+		n, err := models.PruneInstructionFiles(db, now)
+		require.NoError(t, err)
+		assert.EqualValues(t, pastes, n)
+		assert.Equal(t, before, tables())
+		assert.EqualValues(t, 1, i.file(1).ID, "a file, with an open alert")
+	})
+}
+
+// A text that may be pasted and turns out to be a file is one from then on,
+// in whatever order that is stored.
+func TestInstructionFiles_SeenSurely_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		old := now.AddDate(0, 0, -100)
+		low := func(session string, at time.Time, flags ...string) *models.LedgerCallRows {
+			c := fileCall(session, 1, at, flags...)
+			c.Files[0].Confidence = "low"
+			return c
+		}
+		assert.Zero(t, i.files(now, low("a", old, contextledger.FlagChanged)))
+		assert.Equal(t, "low", i.file(1).Confidence)
+		assert.Zero(t, i.files(now, fileCall("b", 1, old.Add(-time.Minute)))) // earlier, and within the hour
+		f := i.file(1)
+		assert.Equal(t, "high", f.Confidence)
+		assert.Equal(t, old, f.LastSeenAt.UTC())
+		assert.Equal(t, []byte("a-------"), f.LastSpanID)
+		assert.Zero(t, i.files(now, low("c", old.Add(2*time.Hour))))
+		assert.Equal(t, "high", i.file(1).Confidence)
+		assert.Equal(t, old.Add(2*time.Hour), i.file(1).LastSeenAt.UTC())
+		assert.EqualValues(t, 1, i.files(now, fileCall("d", 1, old.Add(3*time.Hour), contextledger.FlagChanged)))
+		n, err := models.PruneInstructionFiles(db, now)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Len(t, i.alerts(), 1)
+	})
+}
+
+// A closed alert goes with its last session. What was approved stays so.
+func TestInstructionFiles_ClosedAlertsGo_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.files(now, fileCall("a", 1, now, contextledger.FlagTags), fileCall("a", 2, now, contextledger.FlagTags))
+		i.see(now, toolCall("a", 1, now, contextledger.FlagTags))
+		closed := i.file(1).ID
+		i.approveFile(1)
+		require.NoError(t, db.Model(&models.IntegrityAlert{}).Where("kind = ? AND version_id = ? OR kind = ?", models.IntegrityInstructionFile, closed, models.IntegrityToolDefinition).
+			Update("status", models.IntegrityAlertApproved).Error)
+		prune := func() {
+			_, err := models.PruneInstructionFiles(db, now)
+			require.NoError(t, err)
+		}
+		prune()
+		assert.Len(t, i.alerts(), 3, "it has a session")
+		require.NoError(t, db.Where("1 = 1").Delete(&models.IntegrityAlertSession{}).Error)
+		prune()
+		left := i.alerts()
+		require.Len(t, left, 2)
+		for _, a := range left {
+			assert.False(t, a.Kind == models.IntegrityInstructionFile && a.VersionID == closed)
+		}
+		assert.Equal(t, models.IntegrityApproved, i.file(1).Status)
+		assert.Zero(t, i.files(now, fileCall("b", 1, now, contextledger.FlagChanged)), "still approved")
+	})
+}
+
+// The retention and calls that store the same old texts at once get along: a
+// text that is seen again keeps its alert and all of its sessions.
+func TestInstructionFiles_PruneWhileStored_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	migrateFiles(t, db)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.AddDate(0, 0, -100)
+	const texts = 30
+	calls := func(session string, at time.Time) (out []*models.LedgerCallRows) {
+		for v := range texts {
+			c := fileCall(session, byte(v+1), at, contextledger.FlagTags)
+			c.Files[0].Confidence = "low"
+			out = append(out, c)
+		}
+		return out
+	}
+	for round := range 10 {
+		i.files(now, calls("a", old)...)
+		var g errgroup.Group
+		for _, session := range []string{"b", "c"} {
+			g.Go(func() error {
+				return db.Transaction(func(tx *gorm.DB) error {
+					_, err := models.StoreInstructionFiles(tx, calls(session, now), now)
+					return err
+				})
+			})
+		}
+		g.Go(func() error { _, err := models.PruneInstructionFiles(db, now); return err })
+		require.NoError(t, g.Wait())
+		alerts := i.alerts()
+		require.Len(t, alerts, texts, "%d", round)
+		for _, a := range alerts {
+			assert.Subset(t, i.sessions(a.ID), []string{"b", "c"})
+		}
+		for _, table := range []any{&models.IntegrityAlertSession{}, &models.IntegrityAlert{}, &models.InstructionFileVersion{}} {
+			require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+		}
+	}
 }
