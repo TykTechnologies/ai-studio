@@ -7,6 +7,7 @@ import { AGENT_APP_OFF_LABEL } from "../../utils/appStatus";
 import DataTable from "../components/common/DataTable";
 import Can from "../components/rbac/Can";
 import EmptyStateWidget from "../components/common/EmptyStateWidget";
+import TokenClientIdentity from "../components/token-auth/TokenClientIdentity";
 import useListQuery from "../hooks/useListQuery";
 import { useIsEnterprise } from "../context/EditionContext";
 import { TitleBox, ContentBox, PrimaryButton } from "../styles/sharedStyles";
@@ -157,7 +158,18 @@ const AgentIdentities = () => {
           },
         ]
       : []),
-    { field: "name", headerName: "Name", sortable: !groupBy, renderCell: (a) => a.attributes.name },
+    {
+      field: "name",
+      headerName: "Name",
+      sortable: !groupBy,
+      // As in the Apps list: a client that awaits approval is named in full.
+      renderCell: (a) => (
+        <>
+          {a.attributes.name}
+          {a.attributes.token_client?.approval_status === "pending" && <TokenClientIdentity client={a.attributes.token_client} />}
+        </>
+      ),
+    },
     { field: "agent_type", headerName: "Agent type", sortable: !groupBy, renderCell: (a) => a.attributes.agent_type || "-" },
     { field: "user_id", headerName: "Owner", sortable: !groupBy, renderCell: (a) => users[String(a.attributes.user_id)] || `User ${a.attributes.user_id}` },
     ...(isEnterprise

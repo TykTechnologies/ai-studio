@@ -13,11 +13,9 @@ import (
 // decision report returns currency units, like the others.
 const recordedCostScale = 10000
 
-// A decision call was answered when the model returned answers: choices or
-// refusals. The failed-call test is the one the decision-question metric
-// uses (recordChatRecordMetrics).
+// The summaries of sealed days count answered calls by the same rule.
 const (
-	answeredCall      = "(choices + decision_refusals) > 0"
+	answeredCall      = models.AnsweredDecisionSQL
 	answeredCount     = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN 1 ELSE 0 END), 0)"
 	failedCount       = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN 0 ELSE 1 END), 0)"
 	answeredQuestions = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN decision_questions ELSE 0 END), 0)"

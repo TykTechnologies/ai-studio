@@ -111,6 +111,15 @@ describe("AgentIdentities", () => {
     await waitFor(() => expect(lastParams()).toMatchObject({ agent_status: "awaiting_approval", page: 1 }));
   });
 
+  it("names the client that awaits approval in full, hidden characters shown, and no approved one", async () => {
+    const client = { approval_status: "pending", origin: "wag", issuer: { id: 1, name: "IdP", slug: "idp" }, tenant_id: "https://idp/", client_id: "agent\u202e-1" };
+    listAgentApps.mockReturnValue(page([agent(1, { token_client: client }), agent(2, { token_client: { ...client, approval_status: "approved" } })]));
+    renderList();
+    const row = within(await screen.findByTestId("agent-row-1"));
+    expect(row.getByTestId("token-client-identity")).toHaveTextContent("Agent (sub): agentbidi control RLO U+202E-1Issuer: IdP (idp)Tenant: https://idp/");
+    expect(within(screen.getByTestId("agent-row-2")).queryByTestId("token-client-identity")).not.toBeInTheDocument();
+  });
+
   it("shows no agent as active while its App is switched off", async () => {
     listAgentApps.mockReturnValue(
       page([

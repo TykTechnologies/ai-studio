@@ -3674,9 +3674,12 @@ type ContextLedgerConfig struct {
 	KnownFingerprints []*KnownFingerprintConfig `protobuf:"bytes,5,rep,name=known_fingerprints,json=knownFingerprints,proto3" json:"known_fingerprints,omitempty"`
 	// The decision model for blocks the rules and known_fingerprints leave open.
 	// Absent: none is asked. Edges released before it ignore it.
-	Classifier    *LedgerClassifierConfig `protobuf:"bytes,6,opt,name=classifier,proto3" json:"classifier,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Classifier *LedgerClassifierConfig `protobuf:"bytes,6,opt,name=classifier,proto3" json:"classifier,omitempty"`
+	// The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
+	// 0, or a version the edge does not have: it sends none.
+	ToolPinVersion uint32 `protobuf:"varint,7,opt,name=tool_pin_version,json=toolPinVersion,proto3" json:"tool_pin_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ContextLedgerConfig) Reset() {
@@ -3749,6 +3752,13 @@ func (x *ContextLedgerConfig) GetClassifier() *LedgerClassifierConfig {
 		return x.Classifier
 	}
 	return nil
+}
+
+func (x *ContextLedgerConfig) GetToolPinVersion() uint32 {
+	if x != nil {
+		return x.ToolPinVersion
+	}
+	return 0
 }
 
 // LedgerClassifierConfig is the decision model an edge asks for the category of
@@ -5818,7 +5828,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\rbundle_source\x18\x05 \x01(\tR\fbundleSource\x12#\n" +
 	"\rstatic_bundle\x18\x06 \x01(\tR\fstaticBundle\x12.\n" +
 	"\x13bundle_endpoint_url\x18\a \x01(\tR\x11bundleEndpointUrl\x12\x1b\n" +
-	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xbb\x02\n" +
+	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xe5\x02\n" +
 	"\x13ContextLedgerConfig\x12\x1d\n" +
 	"\n" +
 	"fp_version\x18\x01 \x01(\rR\tfpVersion\x12\x15\n" +
@@ -5828,7 +5838,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x12known_fingerprints\x18\x05 \x03(\v2$.microgateway.KnownFingerprintConfigR\x11knownFingerprints\x12D\n" +
 	"\n" +
 	"classifier\x18\x06 \x01(\v2$.microgateway.LedgerClassifierConfigR\n" +
-	"classifier\"\xcb\x01\n" +
+	"classifier\x12(\n" +
+	"\x10tool_pin_version\x18\a \x01(\rR\x0etoolPinVersion\"\xcb\x01\n" +
 	"\x16LedgerClassifierConfig\x12\x15\n" +
 	"\x06llm_id\x18\x01 \x01(\rR\x05llmId\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x16\n" +

@@ -255,8 +255,8 @@ const AgentIdentityDetail = () => {
               load();
             }}
             onRejectKey={() => setPending("reject")}
-            onRejected={() => {
-              if (!isMemberApp(at)) {
+            onRejected={(kept) => {
+              if (!kept) {
                 navigate("/admin/agent-identities", { state: { snackbar: { message: "Agent rejected and deleted", severity: "success" } } });
                 return;
               }

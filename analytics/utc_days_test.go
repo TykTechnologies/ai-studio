@@ -115,3 +115,31 @@ func dayLabel(db *gorm.DB, day string) string {
 	}
 	return day
 }
+
+// A day's range holds that UTC day's rows only, whatever zone SQLite keeps
+// their times in.
+func TestGetChatRecordsPerDay_OneUTCDay_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		midnight := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+		end := midnight.AddDate(0, 0, 1)
+		for _, offset := range []int{13, -10} {
+			require.NoError(t, db.Unscoped().Where("1 = 1").Delete(&models.LLMChatRecord{}).Error)
+			for _, h := range []int{-6, -1, 1, 6, 23, 25} {
+				at := midnight.Add(time.Duration(h) * time.Hour).In(time.FixedZone("", offset*3600))
+				require.NoError(t, db.Create(&models.LLMChatRecord{TimeStamp: at}).Error)
+			}
+			chart, err := GetChatRecordsPerDay(db, &midnight, &end)
+			require.NoError(t, err)
+			assert.Equal(t, []string{dayLabel(db, "2026-10-02")}, chart.Labels, "%+d", offset)
+			assert.Equal(t, []float64{3}, chart.Data, "%+d", offset)
+		}
+		for _, r := range [][2]time.Time{{}, {midnight, {}}, {end, midnight}} {
+			chart, err := GetChatRecordsPerDay(db, &r[0], &r[1])
+			require.NoError(t, err)
+			assert.Empty(t, chart.Data, "%s to %s", r[0], r[1])
+		}
+		empty, err := GetChatRecordsPerDay(db, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, &ChartData{Labels: []string{}, Data: []float64{}}, empty)
+	})
+}

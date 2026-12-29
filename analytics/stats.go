@@ -140,6 +140,10 @@ func (bs budgetStats) toBudgetUsage(entityType string) models.BudgetUsage {
 
 // GetChatRecordsPerDay returns the total number of chat records per day for a given time period
 func GetChatRecordsPerDay(db *gorm.DB, startDate, endDate *time.Time) (*ChartData, error) {
+	// TimeRange would take a zero date for an open side.
+	if startDate == nil || endDate == nil || !startDate.Before(*endDate) {
+		return &ChartData{Labels: []string{}, Data: []float64{}}, nil
+	}
 	var results []struct {
 		Date  string
 		Count int64
@@ -147,7 +151,7 @@ func GetChatRecordsPerDay(db *gorm.DB, startDate, endDate *time.Time) (*ChartDat
 
 	err := db.Model(&models.LLMChatRecord{}).
 		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as count").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
+		Where(models.TimeRange(db, "time_stamp", *startDate, *endDate)).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -950,17 +954,23 @@ var costBreakdownColumns = func() string {
 	}, ",\n\t\t\t")
 }()
 
-// GetTotalCostPerVendorAndModel returns the total cost per vendor and model with detailed breakdowns
-func GetTotalCostPerVendorAndModel(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType, llmID *uint) ([]VendorModelCost, error) {
-	var results []VendorModelCost
-
-	query := db.Table("llm_chat_records").
+// joinPrices joins the prices costBreakdownColumns reads to a query of
+// llm_chat_records. A record has at most one of each.
+func joinPrices(q *gorm.DB) *gorm.DB {
+	return q.
 		Joins("LEFT JOIN model_prices ON model_prices.model_name = llm_chat_records.name AND model_prices.vendor = llm_chat_records.vendor").
 		// The price of the model the caller asked for, which the row was
 		// billed at when the reported model has none (costBreakdownColumns).
 		// Only the breakdown reads it: the grouping, and so the rows
 		// returned, are unchanged.
-		Joins("LEFT JOIN model_prices AS requested_prices ON requested_prices.model_name = llm_chat_records.requested_model AND requested_prices.vendor = llm_chat_records.vendor AND llm_chat_records.requested_model <> '' AND llm_chat_records.requested_model <> llm_chat_records.name").
+		Joins("LEFT JOIN model_prices AS requested_prices ON requested_prices.model_name = llm_chat_records.requested_model AND requested_prices.vendor = llm_chat_records.vendor AND llm_chat_records.requested_model <> '' AND llm_chat_records.requested_model <> llm_chat_records.name")
+}
+
+// GetTotalCostPerVendorAndModel returns the total cost per vendor and model with detailed breakdowns
+func GetTotalCostPerVendorAndModel(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType, llmID *uint) ([]VendorModelCost, error) {
+	var results []VendorModelCost
+
+	query := joinPrices(db.Table("llm_chat_records")).
 		Select(`
 			COALESCE(NULLIF(llm_chat_records.name, ''), 'Unknown') as model,
 			model_prices.id as model_price_id,

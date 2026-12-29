@@ -115,6 +115,24 @@ it("says that a project's agent was approved or rejected, and stays on its page"
   expect(mockNavigate).not.toHaveBeenCalled();
 });
 
+it("stays on the page of a rejected agent that uses Workload Authorization Grants, which is kept", async () => {
+  const get = apiClient.get.getMockImplementation();
+  const agent = { ...app, attributes: { ...app.attributes, kind: "agent" } };
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/apps/7") return Promise.resolve({ data: { data: agent } });
+    if (url === "/apps/7/token-binding") return get(url).then((r) => ({ data: { data: { ...r.data.data, origin: "wag" } } }));
+    return get(url);
+  });
+  renderDetails();
+  const banner = await screen.findByTestId("token-client-pending");
+  const before = appLoads();
+  fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reject and revoke" }));
+  expect(await screen.findByText("Agent rejected")).toBeInTheDocument();
+  await waitFor(() => expect(appLoads()).toBeGreaterThan(before));
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
 it("returns to the Apps list once the App is rejected", async () => {
   renderDetails();
   fireEvent.click(within(await screen.findByTestId("token-client-pending")).getByRole("button", { name: "Reject" }));

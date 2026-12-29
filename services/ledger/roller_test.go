@@ -946,3 +946,26 @@ func TestStartRoller_Postgres(t *testing.T) {
 		assert.Equal(t, int64(6), s.Calls)
 	})
 }
+
+// The retention runs on the leader, with the ledger and tracing off.
+func TestStartIntegrityRetention(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.MigrateAnalytics(db))
+	now := time.Now().UTC()
+	require.NoError(t, db.Create([]*models.IntegrityAlertSession{
+		{AlertID: 1, AppID: 1, SessionID: "old", SeenAt: now.AddDate(0, 0, -3)}, {AlertID: 1, AppID: 1, SessionID: "new", SeenAt: now.AddDate(0, 0, -1)},
+	}).Error)
+	left := func() (out []string) {
+		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &out).Error)
+		return out
+	}
+	StartIntegrityRetention(db, &leader{}, 2)()
+	assert.Equal(t, []string{"new", "old"}, left(), "another replica leads")
+	if !config.IsEnterprise() {
+		return
+	}
+	stop := StartIntegrityRetention(db, leading(), 2)
+	defer stop()
+	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"new"}, left())
+}

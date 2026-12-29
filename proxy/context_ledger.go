@@ -11,6 +11,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
@@ -108,7 +110,45 @@ func queueLedgerCall(r *http.Request, format string, answer ledgerAnswer, reqBod
 		Request: reqBody, Received: ReceivedBody(r),
 		Response:      func() ([]contextledger.Block, error) { return readLedgerResponse(format, respBody) },
 		ResponseBytes: len(respBody),
+		AgentType:     ledgerAgentType(identity.AgentTypeID), SpanID: ledgerSpanID(r.Context()),
+		Caller: ledgerCaller(r.Context(), id.OnBehalfOf(), reqBody),
 	})
+}
+
+// ledgerAgentType is the agent type of a call's tool definitions, spelled as a
+// CatalogAgentType.ID: a client can declare claude-code for claude_code. It need
+// not be in the catalog. "" for one that is too long.
+func ledgerAgentType(id string) string {
+	if len(id) > 64 {
+		return ""
+	}
+	return models.DiscoveredAgentTypeID(id)
+}
+
+// ledgerSpanID is the call's trace span, nil with tracing off.
+func ledgerSpanID(ctx context.Context) []byte {
+	id := agenttrace.From(ctx).LogicalSpanID()
+	if id.IsZero() {
+		return nil
+	}
+	return id[:]
+}
+
+// ledgerCaller reads what agent tracing knows of a call: who it was for and, with
+// tracing on, the session and end user the client declared to it, also in the
+// body (applyDeclaredBody).
+func ledgerCaller(ctx context.Context, onBehalfOf string, body []byte) func() models.IntegrityCaller {
+	st, _ := ctx.Value(captureStateKey{}).(*captureState)
+	return func() models.IntegrityCaller {
+		c := models.IntegrityCaller{OnBehalfOf: models.BoundTraceIdentity(onBehalfOf)}
+		if st != nil {
+			res := st.declared
+			res.Invalid = nil // the capture appends to it at the same time
+			declared.Default().ApplyBody(&res, body)
+			c.TraceSession, c.EndUser = models.BoundTraceIdentity(res.Declared.SessionID), models.BoundTraceIdentity(res.Declared.EndUserID)
+		}
+		return c
+	}
 }
 
 // ledgerFormat is the wire format of a native call the ledger covers, by its

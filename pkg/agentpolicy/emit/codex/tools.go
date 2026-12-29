@@ -163,7 +163,7 @@ func identityOf(list []agentpolicy.MCPMatch, anyURL bool, set []agentpolicy.MCPS
 				left = append(left, a)
 			}
 		case a.URL != "":
-			urls = append(urls, emit.LowerHost(a.URL)) // as users write it
+			urls = append(urls, permission.LowerHost(a.URL)) // as users write it
 		}
 	}
 	if len(set) > 0 {

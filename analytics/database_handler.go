@@ -684,5 +684,5 @@ func (h *DatabaseHandler) SetAsGlobalHandler() {
 // does not migrate: it may write to a database whose schema another instance
 // owns, so whoever owns the schema calls Migrate before recording starts.
 func Migrate(db *gorm.DB) error {
-	return db.AutoMigrate(models.AnalyticsModels()...)
+	return models.MigrateAnalytics(db)
 }

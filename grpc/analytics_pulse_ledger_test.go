@@ -18,6 +18,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/wire"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
@@ -63,7 +64,7 @@ func wireCall(requestID string, at time.Time, blocks int) *pb.LedgerCallProto {
 		rows[i] = &models.LedgerBlock{Part: contextledger.PartInput, Ordinal: i, Kind: contextledger.KindText, Role: contextledger.RoleUser,
 			Fingerprint: h, ChainHash: h, Bytes: 4, Tokens: 1, CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceRule}
 	}
-	return wire.ToProto(c, rows)
+	return wire.ToProto(&wire.Call{Call: c, Blocks: rows})
 }
 
 func countLedger(t *testing.T, db *gorm.DB) (calls, blocks int64) {
@@ -299,4 +300,88 @@ func TestLedgerIngestThroughput_Postgres(t *testing.T) {
 	rate := float64(calls) / time.Since(start).Seconds()
 	t.Logf("%.0f calls/s, %.0f rows/s", rate, rate*7)
 	assert.Greater(t, rate, 800.0)
+}
+
+// Two edges report a changed definition of an approved tool to two replicas: one
+// alert, with both sessions, also when a pulse comes twice. Calls of an older
+// edge, without definitions, are stored as before.
+func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is Enterprise")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a, b := ledgerReplicas(t, e, db)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		send := func(s *ControlServer, seq uint64, session, version string) {
+			t.Helper()
+			c := wireCall("gw-"+session, now, 1)
+			c.SessionId = session
+			if version != "" {
+				c.AgentType, c.ToolPinVersion, c.SpanId = "claude_code", contextledger.PinVersion, []byte("spanspan")
+				if session != "three" { // whose edge does not send these yet
+					c.TraceSession, c.EndUser, c.OnBehalfOf = "trace-"+session, "jane\x00", strings.Repeat("s", 300)
+				}
+				c.ToolDefinitions = []*pb.ToolDefinitionProto{{Server: "docs", Tool: "search", Hash: []byte(strings.Repeat(version, 16))}, {Server: "bad"}}
+			}
+			_, err := s.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
+				SequenceNumber: seq, LedgerCalls: []*pb.LedgerCallProto{c}})
+			require.NoError(t, err)
+		}
+		agenttrace.SetEnabled(true)
+		t.Cleanup(func() { agenttrace.SetEnabled(false) })
+		send(a, 1, "one", "1")
+		send(a, 2, "older", "")
+		var pin models.ToolDefinitionPin
+		require.NoError(t, db.First(&pin).Error)
+		assert.Equal(t, models.IntegrityPending, pin.Status)
+		require.NoError(t, db.Model(&pin).Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
+		send(a, 3, "two", "2")
+		send(b, 3, "two", "2")
+		send(b, 4, "three", "2")
+		var alerts []models.IntegrityAlert
+		require.NoError(t, db.Find(&alerts).Error)
+		require.Len(t, alerts, 1)
+		assert.Equal(t, &pin.ID, alerts[0].PreviousVersionID)
+		var sessions []string
+		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &sessions).Error)
+		assert.Equal(t, []string{"three", "two"}, sessions)
+		var rows []models.IntegrityAlertSession
+		require.NoError(t, db.Order("session_id").Find(&rows).Error)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "three"}, rows[0].IntegrityCaller)
+		assert.Equal(t, []byte("spanspan"), rows[0].SpanID)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "trace-two", EndUser: "jane", OnBehalfOf: models.BoundTraceIdentity(strings.Repeat("s", 300))}, rows[1].IntegrityCaller)
+		calls, _ := countLedger(t, db)
+		assert.EqualValues(t, 4, calls)
+
+		// Without Studio's agent tracing nobody could erase a person.
+		agenttrace.SetEnabled(false)
+		send(a, 5, "untraced", "2")
+		var untraced models.IntegrityAlertSession
+		require.NoError(t, db.Where("session_id = ?", "untraced").First(&untraced).Error)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "trace-untraced"}, untraced.IntegrityCaller)
+	})
+}
+
+// A tool's versions belong to the namespace of the edge's credential, whatever
+// the pulse says. All spellings of the default namespace are one.
+func TestSendAnalyticsPulse_ToolDefinitionNamespaces_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is Enterprise")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a, _ := ledgerReplicas(t, e, db)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		for n, namespace := range []string{"", "global", "default", "team-a", "team-b", "team-a"} {
+			c := wireCall(fmt.Sprint("gw-", n), now, 1)
+			c.SessionId = fmt.Sprint("s", n)
+			c.AgentType, c.ToolPinVersion = "claude_code", contextledger.PinVersion
+			c.ToolDefinitions = []*pb.ToolDefinitionProto{{Server: "docs", Tool: "search", Hash: []byte(strings.Repeat("1", 16))}}
+			_, err := a.SendAnalyticsPulse(edgeCtx(namespace), &pb.AnalyticsPulse{EdgeId: fmt.Sprint("edge-", n), EdgeNamespace: namespace, BootId: "boot-1",
+				SequenceNumber: 1, LedgerCalls: []*pb.LedgerCallProto{c}})
+			require.NoError(t, err, namespace)
+		}
+		var namespaces []string
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Order("namespace").Pluck("namespace", &namespaces).Error)
+		assert.Equal(t, []string{models.DefaultNamespace, "team-a", "team-b"}, namespaces)
+	})
 }

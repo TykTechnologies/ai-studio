@@ -48,7 +48,8 @@ func (s *ControlServer) snapshotContextLedger(llms []models.LLM) (*pb.ContextLed
 	if err != nil {
 		return leaveOut(err)
 	}
-	out := &pb.ContextLedgerConfig{FpVersion: contextledger.FPVersion, KeyId: id, KeyEncrypted: sealed, TaxonomyVersionId: uint32(version)}
+	out := &pb.ContextLedgerConfig{FpVersion: contextledger.FPVersion, KeyId: id, KeyEncrypted: sealed, TaxonomyVersionId: uint32(version),
+		ToolPinVersion: contextledger.PinVersion}
 	out.Classifier, err = s.snapshotLedgerClassifier(&settings[0], version, llms)
 	return out, err
 }

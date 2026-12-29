@@ -307,6 +307,20 @@ func TestAgentGovernanceUniqueKeys_Postgres(t *testing.T) {
 			}
 			return p
 		},
+		"tool definition pin per namespace": func(o bool) any {
+			p := &models.ToolDefinitionPin{Namespace: "a", AgentType: "codex", WireFormat: "openai", Server: "s", Tool: "t", DefinitionHash: hash, IntegrityVersion: seen}
+			if o {
+				p.Namespace = "b"
+			}
+			return p
+		},
+		"instruction file version per namespace": func(o bool) any {
+			v := &models.InstructionFileVersion{Namespace: "a", Name: "CLAUDE.md", ContentHash: hash, IntegrityVersion: seen}
+			if o {
+				v.Namespace = "b"
+			}
+			return v
+		},
 		"instruction file version": func(o bool) any {
 			v := &models.InstructionFileVersion{Name: "CLAUDE.md", ContentHash: hash, IntegrityVersion: seen}
 			if o {
