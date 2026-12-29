@@ -2,16 +2,21 @@ package models_test
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -403,6 +408,57 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 			assert.Zero(t, integrity{t, db}.see(now, toolCall("s", namespace[0], now)))
 		}
 	})
+}
+
+// The migration of one schema leaves the indexes of the next one in the search
+// path alone, also when its own are not there.
+func TestIntegrityVersionsGetNamespaces_OtherSchema_Postgres(t *testing.T) {
+	setup := pgtest.OpenPostgres(t, 2)
+	var name string
+	require.NoError(t, setup.Raw("SELECT current_schema()").Scan(&name).Error)
+	first, later := name+"_First", name+"_later" // one that needs quotes
+	indexes := map[string]string{"tool_definition_pins": "idx_tool_definition_pins_version", "instruction_file_versions": "idx_instruction_file_versions_version"}
+	for _, schema := range []string{first, later} {
+		require.NoError(t, setup.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
+		t.Cleanup(func() { assert.NoError(t, setup.Exec(`DROP SCHEMA "`+schema+`" CASCADE`).Error) })
+	}
+	for table, index := range indexes { // as in schema 101, without the namespace
+		require.NoError(t, setup.Exec(`CREATE TABLE "`+later+`".`+table+` (id bigint, key_id bigint)`).Error)
+		require.NoError(t, setup.Exec(`CREATE UNIQUE INDEX `+index+` ON "`+later+`".`+table+` (key_id)`).Error)
+	}
+
+	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
+	require.NoError(t, err)
+	cfg.RuntimeParams["search_path"] = `"` + first + `", "` + later + `"`
+	pool := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { pool.Close() })
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{})
+	require.NoError(t, err)
+
+	namespaced := func(schema, index string) (is bool) {
+		t.Helper()
+		var def string
+		require.NoError(t, setup.Raw("SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND indexname = ?", schema, index).Scan(&def).Error)
+		require.NotEmpty(t, def, "%s of %s is gone", index, schema)
+		return strings.Contains(def, "(namespace, ")
+	}
+	check := func() {
+		t.Helper()
+		for _, index := range indexes {
+			assert.True(t, namespaced(first, index), index)
+			assert.False(t, namespaced(later, index), index)
+		}
+	}
+	require.NoError(t, models.InitModels(db)) // a new schema
+	check()
+
+	// The older index in the current schema is replaced, and only that.
+	for table, index := range indexes {
+		require.NoError(t, db.Exec(`DROP INDEX "`+first+`".`+index).Error)
+		require.NoError(t, db.Exec(`CREATE UNIQUE INDEX `+index+` ON "`+first+`".`+table+` (key_id)`).Error)
+	}
+	require.NoError(t, models.InitModels(db))
+	check()
 }
 
 func TestPruneToolDefinitionPins_Postgres(t *testing.T) {

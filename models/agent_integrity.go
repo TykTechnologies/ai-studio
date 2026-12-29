@@ -1,9 +1,12 @@
 package models
 
 import (
+	"database/sql"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -131,21 +134,30 @@ func (IntegrityAlertSession) TableName() string { return "integrity_alert_sessio
 // is there: the unique indexes of versions had no namespace in schema 101. It
 // looks at the index, not at the table's column: when a migration stopped
 // between the two, code of schema 101 that starts makes its index again.
+//
+// Every name has its schema: another one of the search path can be another
+// Studio's.
 func prepareIntegrityIndexes(db *gorm.DB) error {
 	// Not Migrator().GetIndexes: on Postgres it mixes the schemas of a database.
-	columns := "SELECT name FROM pragma_index_info(?)"
+	schema, columns := "main", "SELECT name FROM pragma_index_info(@index, @schema)"
 	if db.Dialector.Name() == "postgres" {
-		columns = "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(?)"
+		if err := db.Raw("SELECT COALESCE(current_schema(), '')").Scan(&schema).Error; err != nil {
+			return fmt.Errorf("reading the current schema: %w", err)
+		}
+		columns = `SELECT a.attname FROM pg_catalog.pg_attribute a
+			JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relname = @index AND n.nspname = @schema AND c.relkind = 'i'`
 	}
 	for _, index := range []string{"idx_tool_definition_pins_version", "idx_instruction_file_versions_version"} {
 		var names []string // none: no index
-		if err := db.Raw(columns, index).Scan(&names).Error; err != nil {
+		if err := db.Raw(columns, sql.Named("index", index), sql.Named("schema", schema)).Scan(&names).Error; err != nil {
 			return fmt.Errorf("reading the columns of %s: %w", index, err)
 		}
 		if len(names) == 0 || slices.Contains(names, "namespace") {
 			continue
 		}
-		if err := db.Exec("DROP INDEX IF EXISTS " + index).Error; err != nil {
+		if err := db.Exec("DROP INDEX IF EXISTS " + pgx.Identifier{schema, index}.Sanitize()).Error; err != nil {
 			return fmt.Errorf("dropping %s: %w", index, err)
 		}
 	}
