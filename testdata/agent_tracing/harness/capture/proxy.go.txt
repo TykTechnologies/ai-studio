@@ -4,20 +4,25 @@
 // line per request with redacted headers, a content-stripped body skeleton and
 // the usage the vendor reported.
 //
-// The proxy holds the vendor keys and replaces whatever credential the harness
-// sent, so harnesses run with a dummy key. The label in the path keeps parallel
-// runs apart; it is removed from the recorded path.
+// The proxy holds the vendor keys. At each start it writes a new random token to
+// -token-file, which the harness sends as its API key and the proxy replaces with
+// the vendor's. It refuses a request without the token, and every path that is not
+// in endpoints. The label in the path keeps parallel runs apart; it is removed
+// from the recorded path.
 package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -127,11 +132,68 @@ func redactHeaders(h http.Header) map[string]string {
 	return m
 }
 
+// vendorEnv are the variables each vendor needs.
+var vendorEnv = map[string][]string{
+	"anthropic": {"VT_ANTHROPIC_API_KEY"},
+	"openai":    {"VT_OPENAI_API_KEY"},
+	"xai":       {"GOV_XAI_API_KEY"},
+	"google":    {"VT_GOOGLEAI_API_KEY"},
+	"bedrock":   {"VT_BEDROCK_REGION", "VT_BEDROCK_ACCESS_KEY_ID", "VT_BEDROCK_SECRET_ACCESS_KEY"},
+}
+
+// endpoints are the only requests that get a vendor key.
+var endpoints = regexp.MustCompile(`^(` + strings.Join([]string{
+	`POST /anthropic/v1/messages(/count_tokens)?`,
+	`GET /(anthropic|openai|xai)/v1/models`,
+	`(GET|POST) /openai/v1/responses`, // GET: WebSocket
+	`POST /openai/v1/(chat/completions|alpha/search)`,
+	`POST /xai/v1/(responses|chat/completions)`,
+	`POST /bedrock/v1/responses`,
+	`POST /google/v1beta/(interactions|models/[\w.-]+:(streamG|g)enerateContent)`,
+}, "|") + `)$`)
+
+// hasToken reports whether r carries the token of this run as its API key.
+func hasToken(r *http.Request, token string) bool {
+	for _, got := range []string{strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+		r.Header.Get("X-Api-Key"), r.Header.Get("Api-Key"), r.Header.Get("X-Goog-Api-Key"), r.URL.Query().Get("key")} {
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
-	addr := flag.String("addr", "127.0.0.1:47911", "listen address")
+	addr := flag.String("addr", "127.0.0.1:47911", "listen address, or unix:<path> for a socket")
+	tokenFile := flag.String("token-file", "", "file for the token of this run (required)")
+	vendors := flag.String("vendors", "", "comma-separated: anthropic,openai,google,bedrock,xai (required)")
 	file := flag.String("out", "capture.jsonl", "output file")
 	rawFile := flag.String("raw", "", "optional file for full request bodies (synthetic prompts only; never commit it)")
 	flag.Parse()
+	if *tokenFile == "" || *vendors == "" {
+		log.Fatal("-token-file and -vendors are required")
+	}
+	enabled := map[string]bool{}
+	for _, v := range strings.Split(*vendors, ",") {
+		if vendorEnv[v] == nil {
+			log.Fatalf("unknown vendor %q", v)
+		}
+		for _, name := range vendorEnv[v] {
+			if os.Getenv(name) == "" {
+				log.Fatalf("%s is not set", name)
+			}
+		}
+		enabled["/"+v] = true
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		log.Fatal(err)
+	}
+	token := "probe-" + hex.EncodeToString(random)
+	_ = os.Remove(*tokenFile) // so that the new file has the mode below
+	if err := os.WriteFile(*tokenFile, []byte(token), 0o600); err != nil {
+		log.Fatal(err)
+	}
 	var err error
 	out, err = os.OpenFile(*file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -154,17 +216,22 @@ func main() {
 		cur := ""
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/L/"); ok {
 			cur, rest, _ = strings.Cut(rest, "/")
-			r.URL.Path, r.URL.RawPath = "/"+rest, ""
+			r.URL.Path = "/" + rest
 		}
+		r.URL.RawPath = "" // what is checked is what is sent
 		var prefix string
 		var target *url.URL
 		for p, u := range targets {
-			if strings.HasPrefix(r.URL.Path, p+"/") {
+			if enabled[p] && strings.HasPrefix(r.URL.Path, p+"/") {
 				prefix, target = p, u
 			}
 		}
-		if target == nil {
+		if target == nil || !endpoints.MatchString(r.Method+" "+r.URL.Path) {
 			http.Error(w, "unknown route", 404)
+			return
+		}
+		if !hasToken(r, token) {
+			http.Error(w, "wrong token", 401)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -240,8 +307,17 @@ func main() {
 		}
 		mu.Unlock()
 	})
+	network, address := "tcp", *addr
+	if path, ok := strings.CutPrefix(*addr, "unix:"); ok {
+		network, address = "unix", path
+		_ = os.Remove(path) // left by an earlier run
+	}
+	ln, err := net.Listen(network, address)
+	if err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("listening on %s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, nil))
+	log.Fatal(http.Serve(ln, nil))
 }
 
 // keyParam is a Google API key sent in the query.

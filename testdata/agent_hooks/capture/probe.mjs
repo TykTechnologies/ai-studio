@@ -11,23 +11,28 @@ if (kind === "mcp") mcp();
 else if (kind === "late") setTimeout(() => writeFileSync(client, "detached process finished\n"), 4000);
 else hook();
 
-// parents lists the command lines from the client down to this process.
+// parents lists the command lines from the client down to this process. It stops at run.mjs: its arguments and those of
+// the scripts above it can name private cases and hold the proxy's token.
 function parents() {
   const out = [];
   try {
     if (process.platform === "win32") {
       if (mode !== "observe") return out; // slow: PowerShell has to start
       const ps = "$i=" + process.ppid + "; while($i -and $n++ -lt 6){$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$i\"; if(!$p){break}; $p.CommandLine; $i=$p.ParentProcessId}";
-      return execFileSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean).map(short).reverse();
+      const up = execFileSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+      const end = up.findIndex(isRunner);
+      return (end < 0 ? up : up.slice(0, end)).map(short).reverse();
     }
     for (let pid = process.ppid; pid > 1 && out.length < 6; ) {
       const [, ppid, command] = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" }).match(/^\s*(\d+)\s+(.*)/);
+      if (isRunner(command)) break;
       out.unshift(short(command));
       pid = Number(ppid);
     }
   } catch {}
   return out;
 }
+function isRunner(s) { return /\brun\.mjs\b/.test(s); }
 function short(s) { return s.slice(0, 200); }
 
 function hook() {

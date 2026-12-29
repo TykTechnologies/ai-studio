@@ -4,7 +4,7 @@ set -euo pipefail
 mkdir -p /box/work/cc && cd /box/work/cc
 printf 'secret word: marmalade\nsecond line: tangerine\n' > notes.txt
 printf 'colour: teal\n' > other.txt
-export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=capture-dummy-key TERM=dumb
+export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=$CAPTURE_KEY TERM=dumb
 cc() { # label, args...
   local label=$1; shift
   ANTHROPIC_BASE_URL="$P/L/$label/anthropic" timeout 240 claude -p --model claude-haiku-5-5 --output-format json "$@" < /dev/null

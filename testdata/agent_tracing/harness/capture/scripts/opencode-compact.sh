@@ -8,7 +8,7 @@ printf 'secret word: marmalade\nsecond line: tangerine\n' > notes.txt
 printf 'colour: teal\n' > other.txt
 X="/box/home/oc-$V-$TAG"; mkdir -p "$X"/{config,data,cache,state}
 export XDG_CONFIG_HOME=$X/config XDG_DATA_HOME=$X/data XDG_CACHE_HOME=$X/cache XDG_STATE_HOME=$X/state
-export CAPTURE_KEY=capture-dummy-key OPENCODE_DISABLE_AUTOUPDATE=1 TERM=dumb
+export OPENCODE_DISABLE_AUTOUPDATE=1 TERM=dumb
 cfg() { cat > opencode.json <<EOF
 {"\$schema": "https://opencode.ai/config.json", "autoupdate": false, "share": "disabled",
  "provider": {
@@ -17,7 +17,7 @@ cfg() { cat > opencode.json <<EOF
 EOF
 }
 # Compaction through the local server API of the session captured earlier.
-export ANTHROPIC_API_KEY=capture-dummy-key OPENAI_API_KEY=capture-dummy-key
+export ANTHROPIC_API_KEY=$CAPTURE_KEY OPENAI_API_KEY=$CAPTURE_KEY
 cfg oc-$V-$TAG-E1-compact
 $BIN serve --port 4599 --hostname 127.0.0.1 > /tmp/serve.log 2>&1 & sleep 8
 S=$(python3 -I -c 'import re,sys; print(re.search(r"ses_\w+", open(sys.argv[1]).read()).group(0))' /box/work/oc-$V-$TAG-A1.jsonl)

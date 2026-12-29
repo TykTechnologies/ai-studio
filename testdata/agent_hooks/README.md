@@ -77,20 +77,20 @@ Several packs on one machine (`packs-*`): grok ran the hooks of `/etc/grok`, `~/
 
 ## Recording again
 
-The clients run in a throwaway container, because `run.mjs` replaces machine-wide files. It refuses to run without the marker file that the image and the `host-*` scripts create. The recording proxy of `../agent_tracing/harness/capture` runs on the host and holds the keys.
+The clients run in a throwaway container, because `run.mjs` replaces machine-wide files. It refuses to run without the marker file that the image and the `host-*` scripts create. The container has no network and reaches only the socket of the recording proxy (`../agent_tracing/harness/capture`). The proxy runs on the host and holds the vendor keys. It writes a new random token at each start; the clients send it as their API key, and the proxy refuses everything else. No vendor key gets into a client's environment.
 
 ```bash
-C=$PWD/testdata/agent_hooks/capture; OUT=/path/to/scratch/out   # update versions.env and Dockerfile first
+C=$PWD/testdata/agent_hooks/capture; export OUT=/path/to/scratch   # update versions.env and Dockerfile first
 docker build -t agent-hooks "$C"
-# start the proxy: see ../agent_tracing/harness/README.md (it needs VT_ANTHROPIC_API_KEY, VT_OPENAI_API_KEY, GOV_XAI_API_KEY)
-for client in claude codex grok; do   # an optional last argument selects cases by regular expression
-  docker run --rm --network host -v "$C:/capture:ro" -v "$OUT:/out" -e PROBE_DISPOSABLE=1 -e PROBE_OUT=/out -e PROBE_UID=1000 \
-    -e PROBE_BASE=http://127.0.0.1:47921/L/hooks agent-hooks node /capture/run.mjs $client
-done
-node "$C/fixtures.mjs" "$OUT" testdata/agent_hooks
+mkdir -p "$OUT/proxy" && cp "$C/../../agent_tracing/harness/capture/proxy.go.txt" "$OUT/proxy/main.go"
+(cd "$OUT/proxy" && go mod init capproxy && go mod tidy && go build -o "$OUT/capproxy" .)
+# needs VT_ANTHROPIC_API_KEY, VT_OPENAI_API_KEY and GOV_XAI_API_KEY in its environment
+"$OUT/capproxy" -addr "unix:$OUT/proxy.sock" -token-file "$OUT/token" -vendors anthropic,openai,xai -out "$OUT/capture.jsonl" &
+for client in claude codex grok; do bash "$C/box.sh" $client; done   # an optional last argument selects cases by regular expression
+node "$C/fixtures.mjs" "$OUT/out" testdata/agent_hooks
 ```
 
-`PROBE_EXTRA=/path/to/extra-cases.mjs` (optional) loads extra cases from a file outside this repo; `host-mac.sh` passes it through.
+`PROBE_EXTRA=/path/to/extra-cases.mjs` (optional) loads extra cases from a file outside this repo. Their results are marked as private, and `fixtures.mjs` leaves them out.
 
 macOS and Windows, on a rented machine only: `capture/remote.sh`. Not run yet.
 

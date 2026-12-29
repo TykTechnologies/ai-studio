@@ -1,5 +1,6 @@
 // Turns the raw results of run.mjs into the fixtures of this folder:
 //   node fixtures.mjs <PROBE_OUT folder> <testdata/agent_hooks>
+// Cases of a PROBE_EXTRA file are private and are left out.
 // payloads.jsonl keeps one payload per event, tool and mode of the tool-* cases; results.jsonl one line per case.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,15 +8,19 @@ import { hostname } from "node:os";
 
 const [from, to] = process.argv.slice(2);
 const names = { claude: "claude-code", codex: "codex-cli", grok: "grok-cli" };
-const lines = (f) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const lines = (f) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => {
+  if (typeof r.private !== "boolean") throw new Error(`${f}: a record does not say whether its case is private; record again`);
+  return !r.private;
+});
 // The run folder of a case becomes a developer's machine; ids are random and are numbered, so that equal ids stay equal.
 const ids = new Map();
-// With --network host the shell prompt in a tty capture shows the real host name; strip it and any user@host prompt.
+// The shell prompt in a tty capture can show the real host name; strip it and any user@host prompt.
 const host = hostname();
 // The text is the inside of JSON: a rule must not start within an escape (\n, \u0041), or the line is no longer JSON.
 // That also holds for JSON in a string of JSON.
 const cleanText = (s) => s
   .replaceAll(host || "\0", "host")
+  .replace(/probe-[0-9a-f]{32}/g, "probe-dummy-key") // the proxy's token, also in a byte array
   .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
   .replace(/(?<!\\(?=[bfnrtu])|\\u[0-9a-f]{0,3}(?=[0-9a-f]))[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/gi, "user@example.com")
   .replace(/(\/srv|\/home\/[^\/"\s]+|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")

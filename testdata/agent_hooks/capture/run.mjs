@@ -5,9 +5,8 @@
 //   PROBE_DISPOSABLE=1  required: says that this machine may be changed. The marker file /opt/tyk-probe/disposable
 //                       (C:\ProgramData\tyk-probe\disposable) is required too: the Dockerfile and host-* make it
 //   PROBE_OUT           result folder (default ./out)
-//   PROBE_BASE          recording proxy, e.g. http://127.0.0.1:47921/L/hooks. Without it the client calls its
-//                       vendor and needs its key: ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY.
-//                       The terminal cases write the end of the key to a file, so they run only with the proxy
+//   PROBE_BASE          required: the recording proxy, http://127.0.0.1:47921/L/hooks
+//   PROBE_TOKEN         required: the proxy's token, which the client sends as its API key. It never gets a vendor key
 //   PROBE_UID           run the client as this user id (Linux, macOS); this script needs root for the files
 import { spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,7 +34,10 @@ if (win) {
   if (readFileSync(program, "latin1").startsWith("#!")) [program, first] = [process.execPath, [program]];
 }
 const q = JSON.stringify; // also a valid TOML basic string
-const base = process.env.PROBE_BASE;
+const base = process.env.PROBE_BASE, token = process.env.PROBE_TOKEN;
+if (!base || !token) throw new Error("set PROBE_BASE and PROBE_TOKEN: the clients run only with the recording proxy");
+// The token stays out of the results. Claude Code shows and stores the last 20 characters of a key.
+const hide = (s) => s?.replaceAll(token, "probe-dummy-key").replaceAll(token.slice(-20), "probe-dummy-key");
 
 const PD = process.env.ProgramData ?? "C:\\ProgramData", PF = process.env.ProgramFiles ?? "C:\\Program Files";
 const system = {
@@ -184,11 +186,12 @@ function setup(c, home, work, rec) {
     if (c.reqRaw) r += c.reqRaw; // verbatim requirements.toml fragment (e.g. the Studio emitter's output)
     if (r) put(join(system.codex, "requirements.toml"), r);
     let u = `model = ${q(c.model ?? "gpt-5.6-luna")}\n`;
-    if (base) u += `openai_base_url = ${q(base + "/openai/v1")}\n`;
+    u += `openai_base_url = ${q(base + "/openai/v1")}\n`;
     if (c.off) u += "[features]\nhooks = false\n";
     u += `[mcp_servers.probe]\ncommand = ${q(process.execPath)}\nargs = ${q([probe, "mcp"])}\n[projects.${q(work)}]\ntrust_level = "trusted"\n`;
     if (c.cfgExtra) u += c.cfgExtra({ home, work }); // user's own config.toml the policy must survive
     put(join(home, ".codex", "config.toml"), u);
+    put(join(home, ".codex", "auth.json"), json({ auth_mode: "apikey", OPENAI_API_KEY: token })); // the WebSocket ignores the variable
     if (c.user) put(join(home, ".codex", "hooks.json"), json({ hooks: events(c.user, recs("user")) }));
     if (c.project) put(join(work, ".codex", "hooks.json"), json({ hooks: events(c.project, recs("project")) }));
   }
@@ -250,9 +253,9 @@ function run(c) {
     for (const k of ["APPDATA", "LOCALAPPDATA"]) mkdirSync(env[k], { recursive: true });
   }
   const key = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY", grok: "XAI_API_KEY" }[client];
-  env[key] = base ? "probe-dummy-key" : process.env[key];
-  if (base && client === "claude") env.ANTHROPIC_BASE_URL = `${base}/anthropic`;
-  if (base && client === "grok") env.GROK_XAI_API_BASE_URL = `${base}/xai/v1`;
+  env[key] = token;
+  if (client === "claude") env.ANTHROPIC_BASE_URL = `${base}/anthropic`;
+  if (client === "grok") env.GROK_XAI_API_BASE_URL = `${base}/xai/v1`;
   Object.assign(env, c.env);
   const go = (resume) => spawnSync(program, [...first, ...args(c, resume)], { cwd: work, env, uid, gid: uid, input: "", encoding: "utf8", timeout: 240000, maxBuffer: 1 << 28 });
   const started = Date.now();
@@ -267,16 +270,16 @@ function run(c) {
   }
   const show = (x) => `${x.event}:${x.payload.tool_name ?? x.payload.toolName ?? x.payload.source ?? ""}`;
   const res = {
-    client, os, arch: process.arch, case: c.name, seconds: secs, exit: r.status, signal: r.signal ?? undefined,
+    client, os, arch: process.arch, case: c.name, private: c.private, seconds: secs, exit: r.status, signal: r.signal ?? undefined,
     tool_ran: existsSync(join(work, c.outfile ?? "marker.txt")), detached_finished: c.hook?.mode === "detach" ? existsSync(join(rec, "managed", "late.txt")) : undefined,
     marker_present: c.marker ? existsSync(join(home, c.marker)) : undefined,
     hooks: Object.fromEntries(Object.entries(calls).map(([k, v]) => [k, v.map(show)])),
-    stdout: r.stdout?.slice(-1800), stderr: r.stderr?.slice(-1200),
+    stdout: hide(r.stdout)?.slice(-1800), stderr: hide(r.stderr)?.slice(-1200),
   };
   mkdirSync(out, { recursive: true });
   appendFileSync(join(out, "results.jsonl"), JSON.stringify(res) + "\n");
-  for (const v of Object.values(calls)) for (const x of v) appendFileSync(join(out, "payloads.jsonl"), JSON.stringify({ case: c.name, ...x }) + "\n");
-  writeFileSync(join(out, `${c.name}.log`), `${r.stdout}\n--- stderr\n${r.stderr}`);
+  for (const v of Object.values(calls)) for (const x of v) appendFileSync(join(out, "payloads.jsonl"), hide(JSON.stringify({ case: c.name, private: c.private, ...x })) + "\n");
+  writeFileSync(join(out, `${c.name}.log`), hide(`${r.stdout}\n--- stderr\n${r.stderr}`));
   console.log(`${c.name.padEnd(30)} ran=${res.tool_ran} exit=${res.exit} ${secs}s ${JSON.stringify(res.hooks)}${res.detached_finished === undefined ? "" : ` detached=${res.detached_finished}`}`);
 }
 
@@ -285,12 +288,11 @@ console.log(`${client} ${version} on ${os}/${process.arch}`);
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "version.txt"), `${version}\n${os} ${process.arch}\n`);
 // Optional extra cases from a file outside this repo (PROBE_EXTRA), so a deployment can keep private cases out of the tree.
+// Their results are marked as private, and fixtures.mjs leaves them out.
+const own = cases.length;
 if (process.env.PROBE_EXTRA) {
   const url = process.env.PROBE_EXTRA.startsWith("file:") ? process.env.PROBE_EXTRA : "file://" + resolve(process.env.PROBE_EXTRA);
   (await import(url)).default({ only, add, join, dirname, root, os });
 }
-for (const c of cases) {
-  if (!new RegExp(filter).test(c.name) || (client === "codex" && c.native)) continue;
-  if (c.key && !base) console.log(`${c.name} skipped: it needs PROBE_BASE`);
-  else run(c);
-}
+cases.forEach((c, i) => { c.private = i >= own; });
+for (const c of cases) if (new RegExp(filter).test(c.name) && !(client === "codex" && c.native)) run(c);
