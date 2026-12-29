@@ -501,7 +501,7 @@ export const AppTokenClientPanel = ({
           <ClientError error={client.saveError} />
           {saved && !changed && (
             <Alert severity="success" sx={{ mb: 1 }}>
-              Saved. Edges get it on their next binding push.
+              Saved. Connected edge gateways get it within seconds; no push is needed.
             </Alert>
           )}
           <Box sx={{ mt: 1 }}>

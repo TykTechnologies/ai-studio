@@ -86,7 +86,7 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 	pc, err := f.svc.GetPendingChanges("edge-1")
 	require.NoError(t, err)
 	keys := byKey(pc)
-	require.Len(t, keys, 8, "%v", keys)
+	require.Len(t, keys, 6, "OAuth clients and access tokens never wait for a push: %v", keys)
 
 	ws := func(key string) *uint { return keys[key].WorkspaceID }
 	require.NotNil(t, ws("llm:W1 LLM"))
@@ -98,7 +98,7 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 	assert.Equal(t, models.DefaultWorkspaceName, keys["app:Old replica app"].WorkspaceName)
 	assert.Equal(t, f.w2, *ws("tool:W2 gone"))
 	assert.Equal(t, services.PendingChangeDeleted, keys["tool:W2 gone"].Change)
-	for _, k := range []string{"plugin:Plug", "model_price:openai/gpt-x", "oauth_client:Client", "access_token:c1"} {
+	for _, k := range []string{"plugin:Plug", "model_price:openai/gpt-x"} {
 		assert.Nil(t, ws(k), "%s has no owning Workspace", k)
 	}
 
@@ -107,7 +107,7 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 		{WorkspaceID: f.w1, Name: "W1", Total: 1},
 		{WorkspaceID: f.w2, Name: "W2", Total: 2},
 	}, pc.ByWorkspace, "no 0 bucket")
-	assert.Equal(t, 4, pc.UnattributedTotal)
+	assert.Equal(t, 2, pc.UnattributedTotal)
 	assert.Nil(t, pc.Stained, "no stain summary unless asked")
 	assert.Nil(t, pc.OutsideTotal)
 
@@ -200,14 +200,11 @@ func TestPendingChangeIsForeign(t *testing.T) {
 	assert.True(t, services.PendingChangeIsForeign("llm", &w2, w1))
 	assert.True(t, services.PendingChangeIsForeign("plugin", nil, w1))
 	assert.True(t, services.PendingChangeIsForeign("model_price", nil, w1))
-	assert.False(t, services.PendingChangeIsForeign("oauth_client", nil, w1))
-	assert.False(t, services.PendingChangeIsForeign("access_token", nil, w1))
 	assert.True(t, services.PendingChangeIsForeign("a_source_added_later", nil, w1), "fail closed")
 }
 
 // A first push (no push, no edge ack): every live row is a change. The
-// totals count OAuth clients and access tokens with a plain COUNT(*) rather
-// than through the union, and still agree with the listing.
+// totals agree with the listing.
 func TestPendingChanges_FirstPushTotalsAgreeWithTheListing(t *testing.T) {
 	f := newWSFixture(t)
 	const ns = "edge-new"
@@ -244,15 +241,15 @@ func TestPendingChanges_FirstPushTotalsAgreeWithTheListing(t *testing.T) {
 			unattributed++
 		}
 	}
-	assert.Equal(t, map[string]int{"llm": 3, "plugin": 1, "oauth_client": 1, "access_token": 1}, listed)
+	assert.Equal(t, map[string]int{"llm": 3, "plugin": 1}, listed)
 	totals := map[uint]int{}
 	for _, w := range pc.ByWorkspace {
 		totals[w.WorkspaceID] = w.Total
 	}
 	assert.Equal(t, attributed, totals, "by_workspace matches the listing")
 	assert.Equal(t, map[uint]int{f.def: 1, f.w1: 1, f.w2: 1}, totals)
-	assert.Equal(t, unattributed, pc.UnattributedTotal, "plugin + OAuth client + live token")
-	assert.Equal(t, 3, pc.UnattributedTotal)
+	assert.Equal(t, unattributed, pc.UnattributedTotal, "the plugin")
+	assert.Equal(t, 1, pc.UnattributedTotal)
 	assert.Equal(t, 3, *pc.OutsideTotal, "Default llm, W2 llm and the plugin; OAuth never stains")
 	assert.True(t, *pc.Stained)
 	assert.Equal(t, len(pc.Changes), pc.Total)

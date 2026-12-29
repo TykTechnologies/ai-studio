@@ -55238,11 +55238,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, model_price, oauth_client, access_token",
+                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
-                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price, oauth_client, access_token).",
+                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price).",
                     "type": "integer"
                 },
                 "workspace_name": {
@@ -61726,11 +61726,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, model_price, oauth_client, access_token",
+                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
-                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price, oauth_client, access_token).",
+                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price).",
                     "type": "integer"
                 },
                 "workspace_name": {

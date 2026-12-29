@@ -71,7 +71,13 @@ describe("isConfigSave", () => {
     expect(isConfigSave("post", "/apps")).toBe(true);
     expect(isConfigSave("patch", "/apps/9")).toBe(true);
     expect(isConfigSave("delete", "/apps/9")).toBe(true);
-    expect(isConfigSave("put", "/apps/9/token-binding")).toBe(true);
+  });
+
+  it("does not count binding or unbinding an App's identity, which edges get without a push", () => {
+    [["put", "token-binding"], ["delete", "token-binding"], ["post", "bindings"], ["delete", "bindings/3"]].forEach(([method, path]) => {
+      expect(affectsGatewayConfig(method, `/apps/9/${path}`)).toBe(true);
+      expect(isConfigSave(method, `/apps/9/${path}`)).toBe(false);
+    });
   });
 });
 

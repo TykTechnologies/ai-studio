@@ -177,3 +177,42 @@ it("shows the App's budget in the Enterprise Edition only", async () => {
   await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/analytics/budget-usage-for-app", expect.anything()));
   expect(screen.queryByText(/^Budget.*:$/)).not.toBeInTheDocument();
 });
+
+describe("the button that switches the App's key on", () => {
+  const waiting = { governance_flags: { oauth2_pending_approval: "true" } };
+  const load = (metadata) => {
+    const get = apiClient.get.getMockImplementation();
+    const attributes = { ...app.attributes, is_active: false, credential_id: 9, metadata };
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/apps/7") return Promise.resolve({ data: { data: { ...app, attributes } } });
+      if (url === "/credentials/9") {
+        return Promise.resolve({ data: { data: { id: "9", attributes: { key_id: "k", secret: "s", active: false } } } });
+      }
+      return get(url);
+    });
+  };
+  const button = () => screen.queryByRole("button", { name: "Approve this App" });
+
+  it("is left out while the App waits in the token approvals: it would not approve it", async () => {
+    load(waiting);
+    renderDetails();
+    await screen.findByTestId("token-client-pending");
+    await screen.findByTestId("app-status");
+    expect(button()).not.toBeInTheDocument();
+  });
+
+  it("is offered to an App that waits for its key only", async () => {
+    load({});
+    renderDetails();
+    await screen.findByTestId("app-status");
+    expect(button()).toBeInTheDocument();
+  });
+
+  it("stays where there is no OAuth client section", async () => {
+    mockEnterprise = false;
+    load(waiting);
+    renderDetails();
+    await screen.findByTestId("app-status");
+    expect(button()).toBeInTheDocument();
+  });
+});

@@ -9084,13 +9084,13 @@ definitions:
         type: string
       type:
         description: llm, app, filter, tool, datasource, plugin, model_router, semantic_router,
-          model_price, oauth_client, access_token
+          embedder, model_price
         type: string
       workspace_id:
         description: |-
           WorkspaceID is the Workspace that owns the object (a stored 0 reads
           as the Default workspace); nil for types with no owning Workspace
-          (plugin, model_price, oauth_client, access_token).
+          (plugin, model_price).
         type: integer
       workspace_name:
         type: string
@@ -13872,13 +13872,13 @@ definitions:
         type: string
       type:
         description: llm, app, filter, tool, datasource, plugin, model_router, semantic_router,
-          model_price, oauth_client, access_token
+          embedder, model_price
         type: string
       workspace_id:
         description: |-
           WorkspaceID is the Workspace that owns the object (a stored 0 reads
           as the Default workspace); nil for types with no owning Workspace
-          (plugin, model_price, oauth_client, access_token).
+          (plugin, model_price).
         type: integer
       workspace_name:
         type: string

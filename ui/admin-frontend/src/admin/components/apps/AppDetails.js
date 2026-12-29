@@ -77,7 +77,7 @@ import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
-import { agentStatusOf, getAppStatus, isStoppedAgent, isWaitingProjectAgent, mayApproveKey } from "../../../utils/appStatus";
+import { agentStatusOf, awaitsTokenApproval, getAppStatus, isStoppedAgent, isWaitingProjectAgent, mayApproveKey } from "../../../utils/appStatus";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -1110,7 +1110,12 @@ const AppDetails = () => {
                     </Alert>
                   </Grid>
                 )}
-                {!agentStopped && !credential.attributes.active && mayApproveKey(app.attributes, canOnApp) && (
+                {/* An App in the token approvals is approved in the OAuth client
+                    section: switching its key on alone would leave it waiting. */}
+                {!agentStopped &&
+                  !credential.attributes.active &&
+                  !(isEnterprise && awaitsTokenApproval(app.attributes)) &&
+                  mayApproveKey(app.attributes, canOnApp) && (
                   <Grid item xs={12}>
                     <Box mt={2}>
                       <PrimaryOutlineButton
