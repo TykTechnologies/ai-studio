@@ -66,6 +66,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/ui"
 )
@@ -244,6 +245,8 @@ type Studio struct {
 	stopLedger, stopDictionary func()
 	// stopIntegrity stops the retention of integrity alerts' sessions.
 	stopIntegrity func()
+	// stopToolDecisions stops the retention of tool decisions.
+	stopToolDecisions func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
 	stopLedgerRoller func()
 	// stopWhatIf stops the what-if runs, on the leader as well.
@@ -1054,6 +1057,9 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
 	s.stopIntegrity = ledger.StartIntegrityRetention(s.db, studioLeader{lease: s.leadership}, s.conf.AgentTracing.MetadataRetentionDays)
+	if s.stopToolDecisions, err = toolrules.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
+		logger.Errorf("Tool decisions: retention not started: %v", err)
+	}
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
@@ -1202,6 +1208,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	if s.stopLedger != nil {
 		s.stopLedger()
+	}
+	if s.stopToolDecisions != nil {
+		s.stopToolDecisions()
 	}
 	if s.stopDictionary != nil {
 		s.stopDictionary()

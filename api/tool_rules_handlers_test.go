@@ -26,7 +26,9 @@ const (
 func newToolRulesFixture(t *testing.T) *settingsFixture {
 	t.Helper()
 	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
-	return newSettingsFixture(t)
+	f := newSettingsFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&models.ComplianceEvent{})) // analytics.Migrate
+	return f
 }
 
 func (f *settingsFixture) publishRule(t *testing.T, pack, rule string) {
@@ -166,8 +168,34 @@ func TestToolDecisions(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, f.upload(token, `{"decisions":[`+one+`]}`).Code, "the client keeps them")
 }
 
+// The policy status shows which rules a client has, and when it last sent
+// decisions.
+func TestToolRules_PolicyStatus(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Model(&models.AccessToken{}).Where("1 = 1").Update("family_id", "family").Error)
+	client := func() (c models.PolicyClient) {
+		t.Helper()
+		require.NoError(t, f.db.Take(&c, "family_id = ?", "family").Error)
+		return c
+	}
+	now := time.Now()
+	require.NoError(t, models.SavePolicyClientToken(f.db, models.PolicyClient{FamilyID: "family", UserID: f.user.ID, AgentType: models.AgentTypeCodex, TokenIssuedAt: now, ExpiresAt: now.Add(time.Hour)}))
+	assert.Nil(t, client().BundleVersion)
+	f.publishRule(t, "p", "shell:x")
+	f.assignTo(t, models.AgentTypeCodex, nil, "p")
+	require.Equal(t, http.StatusOK, f.get(rulesBundlePath, token, "").Code)
+	require.NotNil(t, client().BundleVersion)
+	assert.Equal(t, "1", *client().BundleVersion)
+	assert.Nil(t, client().LastUploadAt)
+	require.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)
+	require.NotNil(t, client().LastUploadAt)
+	assert.WithinDuration(t, now, *client().LastUploadAt, time.Minute)
+}
+
 func TestToolDecisions_TooOften(t *testing.T) {
 	f := newToolRulesFixture(t)
+	f.api.authThrottle = newAuthThrottle()
 	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
 	for range limitDecisionsPerUser.Max {
 		require.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)

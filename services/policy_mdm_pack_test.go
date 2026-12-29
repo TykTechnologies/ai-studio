@@ -1,8 +1,10 @@
 package services
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/mdmpack"
 )
@@ -26,6 +29,7 @@ func (b *packBuilder) Build(in mdmpack.Input) (*mdmpack.Pack, error) {
 }
 
 func TestPolicyMDMPack(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
 	db := pgtest.OpenSQLite(t)
 	s, project := policyFixture(t, db)
 	_, err := s.Create("eng", "Engineering", "")
@@ -65,6 +69,18 @@ func TestPolicyMDMPack(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, policyDelivery(models.AgentTypeClaudeCode), b.got[1].Delivery)
 
+	assert.Nil(t, b.got[1].Seed, "no rules for the hook")
+	_, err = s.Publish("eng", []byte(`{"schema_version":1,"tool_rules":{"rules":[{"id":"r","rule":"shell:rm *","outcome":"deny"}]}}`), 1)
+	require.NoError(t, err)
+	_, err = build(PolicyMDMPackInput{Version: "3", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS, Confirmed: []string{models.AgentTypeClaudeCode}})
+	require.NoError(t, err)
+	assert.Equal(t, exampleStudio, b.got[2].StudioURL)
+	var seed toolrule.Seed
+	require.NoError(t, json.Unmarshal(b.got[2].Seed, &seed))
+	rules, err := toolrule.Verify(seed.Bundle, seed.Keys, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"eng", "3", "shell:rm *"}, []string{rules.PackID, rules.Version, rules.Rules[0].Rule})
+
 	var input *PolicyPackInputError
 	b.err = mdmpack.ErrNothing
 	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
@@ -72,7 +88,7 @@ func TestPolicyMDMPack(t *testing.T) {
 	b.err = mdmpack.ErrSigning
 	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
 	require.ErrorIs(t, err, mdmpack.ErrSigning)
-	assert.Len(t, b.got, 4)
+	assert.Len(t, b.got, 5)
 	for _, bad := range []PolicyMDMPackInput{
 		{Version: "1", Platform: mdmpack.Linux},
 		{Version: "1", AgentType: models.AgentTypeCodex, Platform: "beos"},
@@ -85,7 +101,7 @@ func TestPolicyMDMPack(t *testing.T) {
 	_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux})
 	require.ErrorAs(t, err, &input)
 	assert.Contains(t, input.Msg, "not offered yet")
-	assert.Len(t, b.got, 4, "nothing was built")
+	assert.Len(t, b.got, 5, "nothing was built")
 }
 
 // A pack puts the policy in force, so it needs the same confirmation.

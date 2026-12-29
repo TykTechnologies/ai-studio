@@ -150,6 +150,8 @@ performance|.||_Postgres||./services/performance/
 ledger|.||_Postgres||./services/ledger/
 # Retention of chat records, proxy logs and compliance events (TAS-108).
 retention|.||_Postgres||./services/retention/
+# Tool rules of coding agents: decisions, their partitions and retention (TAS-109).
+toolrules|.||_Postgres||./services/toolrules/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget

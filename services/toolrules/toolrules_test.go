@@ -19,14 +19,14 @@ import (
 
 type leads struct{}
 
-func (leads) IsLeader() bool                    { return true }
+func (leads) IsLeader() bool                   { return true }
 func (leads) OnLeading(func()) (remove func()) { return func() {} }
 
 func openDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
 	db := pgtest.OpenSQLite(t)
-	require.NoError(t, models.InitModels(db))
+	tables(t, db)
 	return db
 }
 
@@ -173,8 +173,11 @@ func TestSeed(t *testing.T) {
 	assert.Nil(t, raw)
 }
 
-func partitions(t *testing.T, db *gorm.DB) {
+// tables adds what is not in models.InitModels: the table of the compliance
+// events, and today's partitions.
+func tables(t *testing.T, db *gorm.DB) {
 	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.ComplianceEvent{})) // analytics.Migrate
 	if db.Dialector.Name() != "postgres" {
 		return
 	}
@@ -189,7 +192,7 @@ func report(id string, at time.Time) *Decision {
 
 func TestSave_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		partitions(t, db)
+		tables(t, db)
 		now := time.Now().UTC()
 		from := Client{UserID: 7, AppID: 3, AgentType: models.AgentTypeCodex}
 		allow, would, gap, mcp := report("allow-000000000000", now), report("would-000000000000", now), report("gap-00000000000000", now), report("mcp-00000000000000", now)
@@ -268,7 +271,7 @@ func TestSave_Input(t *testing.T) {
 
 func TestRetention_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
-		partitions(t, db)
+		tables(t, db)
 		now := time.Now().UTC()
 		_, err := Save(db, Client{UserID: 1, AgentType: models.AgentTypeCodex}, []*Decision{report("today-000000000000", now), report("yesterday-00000000", now.Add(-24*time.Hour))}, now)
 		require.NoError(t, err)
