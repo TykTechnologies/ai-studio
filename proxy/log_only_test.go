@@ -252,6 +252,33 @@ func TestLogOnlyResponseFilter_NoRoomForTheDecodedCopy(t *testing.T) {
 	}
 }
 
+// The text the filters read from a whole answer counts besides the answer and
+// the request, and nothing stays counted after the check.
+func TestLogOnlyResponseFilter_TextOfAWholeAnswerCounts(t *testing.T) {
+	fakeScripts(t)
+	var held []int64 // while a filter runs
+	engine.Register(func([]byte, *engine.ScriptInput, services.ServiceInterface) (*engine.ScriptOutput, error) {
+		held = append(held, logOnlyHeld.Load())
+		return &engine.ScriptOutput{Block: true, Message: "blocked"}, nil
+	})
+	h := newFailoverHarness(t, serveOpenAIText(strings.Repeat("word ", 1000)), serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+	old := maxLogOnlyHeld
+	defer func() { h.complianceEvents(); maxLogOnlyHeld = old }()
+	check := func(match func(loggedEvent) bool) int64 {
+		h.setFilters(logOnly(responseScript("blocks")))
+		resp, body := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Len(t, h.logged(match), 1)
+		assert.Zero(t, logOnlyHeld.Load(), "after the check")
+		return int64(len(failoverChatBody) + 2*len(body))
+	}
+	want := check(wouldBe("block"))
+	assert.Equal(t, []int64{want}, held)
+	maxLogOnlyHeld = want - 1
+	check(notChecked)
+	assert.Len(t, held, 1, "no filter ran without room for the text")
+}
+
 // What a check keeps of a stream while it reads the copy counts too: the text,
 // and the events held for a filter that reads tool calls.
 func TestLogOnlyResponseFilter_NoRoomForTheStreamsText(t *testing.T) {
