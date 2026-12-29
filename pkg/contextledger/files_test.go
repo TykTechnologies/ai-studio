@@ -283,6 +283,11 @@ func TestInstructionFiles_NotKeptOut(t *testing.T) {
 
 // A long session without files costs next to nothing; one with 100 files of
 // 10 KB, their hashes.
+// A name that is no text at all is cut too.
+func TestFileName_NotUTF8(t *testing.T) {
+	assert.Len(t, fileName("/w/"+strings.Repeat("\x80", 300)), 17)
+}
+
 func BenchmarkInstructionFiles(b *testing.B) {
 	key, err := NewKey(1, make([]byte, KeySize))
 	require.NoError(b, err)

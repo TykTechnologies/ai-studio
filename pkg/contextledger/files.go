@@ -331,7 +331,7 @@ func fileName(path string) string {
 	sum := sha256.Sum256([]byte(name))
 	end := "~" + hex.EncodeToString(sum[:8])
 	n := MaxNameBytes - len(end)
-	for !utf8.RuneStart(name[n]) {
+	for n > 0 && !utf8.RuneStart(name[n]) {
 		n--
 	}
 	return name[:n] + end

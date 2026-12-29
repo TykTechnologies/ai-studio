@@ -82,7 +82,9 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 // StoreInstructionFiles keeps the versions of the calls' instruction files
 // inside tx, and raises an alert for each version nobody approved that hides
 // text or changed in a session; with LedgerSettings.RequireApprovedFiles, for each
-// version nobody approved. It is as StoreToolDefinitions in all else.
+// version nobody approved. A session with a version that has an alert already is
+// added to it, whatever that session's own call says. It is as
+// StoreToolDefinitions in all else.
 func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened int64, err error) {
 	seen := seenFiles(calls, now.UTC())
 	if len(seen) == 0 {
@@ -121,13 +123,17 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 	if err := tx.Model(&LedgerSettings{}).Where("id = ?", 1).Pluck("require_approved_files", &required).Error; err != nil {
 		return 0, err
 	}
+	alerted, err := alertedFiles(tx, pending)
+	if err != nil {
+		return 0, err
+	}
 	var alerts []*IntegrityAlert
 	sessions := map[uint][]IntegrityAlertSession{}
 	for _, f := range pending {
 		flags := mergeFlags(f.Flags, f.sightingFlags)
 		if slices.Contains(required, true) {
 			flags = mergeFlags(flags, []string{FlagNotApproved})
-		} else if !contextledger.Alarming(flags) {
+		} else if !contextledger.Alarming(flags) && !alerted[f.ID] {
 			continue
 		}
 		alerts = append(alerts, &IntegrityAlert{Kind: IntegrityInstructionFile, VersionID: f.ID, Status: IntegrityAlertOpen, Flags: flags,
@@ -150,6 +156,25 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 	}
 	alerts = slices.DeleteFunc(alerts, func(a *IntegrityAlert) bool { return approved[a.VersionID] })
 	return storeIntegrityAlerts(tx, IntegrityInstructionFile, alerts, sessions)
+}
+
+// alertedFiles are the versions that have an alert, by their ids.
+func alertedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	for batch := range slices.Chunk(files, integrityBatch) {
+		versions := make([]uint, len(batch))
+		for i, f := range batch {
+			versions[i] = f.ID
+		}
+		var ids []uint
+		if err := tx.Model(&IntegrityAlert{}).Where("kind = ? AND version_id IN ?", IntegrityInstructionFile, versions).Pluck("version_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 // loadFiles gives each version its row's id, status, flags and time, if it has

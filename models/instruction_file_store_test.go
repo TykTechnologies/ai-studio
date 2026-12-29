@@ -140,6 +140,31 @@ func TestStoreInstructionFiles_Postgres(t *testing.T) {
 	})
 }
 
+// A version that changed in one session has an alert. Every later session with
+// the version is added to it, though nothing changed in that one; a version
+// without an alert gets none.
+func TestStoreInstructionFiles_LaterSessionsJoinTheAlert_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		later := now.Add(24 * time.Hour)
+
+		assert.EqualValues(t, 1, i.files(now, fileCall("a", 1, now, contextledger.FlagChanged), fileCall("a", 2, now)))
+		assert.Zero(t, i.files(later, fileCall("b", 1, later), fileCall("b", 2, later)))
+		alerts := i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, []string{"a", "b"}, i.sessions(alerts[0].ID))
+		assert.Equal(t, []string{contextledger.FlagChanged}, alerts[0].Flags)
+		assert.True(t, alerts[0].LastSeenAt.Equal(later), "%s", alerts[0].LastSeenAt)
+
+		// Not once it is approved.
+		i.approveFile(1)
+		assert.Zero(t, i.files(later, fileCall("c", 1, later)))
+		assert.Equal(t, []string{"a", "b"}, i.sessions(alerts[0].ID))
+	})
+}
+
 // An approval in one namespace leaves the file waiting in another, and what one
 // sees raises nothing in another.
 func TestStoreInstructionFiles_Namespaces_Postgres(t *testing.T) {
