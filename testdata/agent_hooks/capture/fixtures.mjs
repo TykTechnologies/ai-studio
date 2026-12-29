@@ -12,7 +12,7 @@ const lines = (f) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.
 const ids = new Map();
 // With --network host the shell prompt in a tty capture shows the real host name; strip it and any user@host prompt.
 const host = hostname();
-const clean = (s) => s
+const cleanText = (s) => s
   .replaceAll(host, "host")
   .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
   .replace(/(\/srv|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")
@@ -22,6 +22,9 @@ const clean = (s) => s
     if (!ids.has(id)) ids.set(id, `00000000-0000-4000-8000-${String(ids.size + 1).padStart(12, "0")}`);
     return ids.get(id);
   });
+// grok returns some tool output as a JSON array of bytes, which is cleaned as the text that it is.
+const clean = (s) => cleanText(s).replace(/\[\d{1,3}(?:,\d{1,3}){7,}\]/g, (a) =>
+  JSON.stringify([...Buffer.from(cleanText(Buffer.from(JSON.parse(a)).toString("utf8")), "utf8")]));
 // What the client said about the call: the end of its own report, without usage and ids.
 function said(r) {
   const out = [];
