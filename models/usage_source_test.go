@@ -187,6 +187,10 @@ func TestReadUsage_Combined_Postgres(t *testing.T) {
 			assert.Equal(t, c.want, requests(read(c.from, c.to)), "%s to %s", c.from, c.to)
 		}
 
+		// The summaries are kept for good: a report on an old range must not
+		// read those of every day since.
+		assert.Regexp(t, `day <= ['"]`+day(1).Format(time.DateOnly), countSQL(t, read(day(0), day(1).Add(time.Hour)).Query))
+
 		src := read(day(0), day(4))
 		var got struct {
 			Answered, Unpriced, Models int64

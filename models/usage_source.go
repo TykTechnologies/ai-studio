@@ -194,6 +194,9 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 	if !from.IsZero() {
 		sealed = sealed.Where("day >= ?", UTCDay(from))
 	}
+	if !to.IsZero() { // last_at has no index
+		sealed = sealed.Where("day <= ?", UTCDay(to))
+	}
 	sealed = inRange(sealed, "last_at", from, to)
 	q := db.Model(&LLMChatRecord{}).Table("(? UNION ALL ?) AS llm_chat_records", raw, sealed)
 	return UsageRows{Query: q.Session(&gorm.Session{}), Sealed: true}, nil
