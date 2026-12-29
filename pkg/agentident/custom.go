@@ -28,6 +28,29 @@ type CustomAgent struct {
 // end, its beginning. Case doesn't matter. It is deliberately no regular
 // expression: it is matched on every request.
 func ParsePattern(p string) (string, error) {
+	p, err := parsePattern(p)
+	if err != nil {
+		return "", err
+	}
+	if err := builtinOverlap(p); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// builtinOverlap is the error when p can match a built-in agent.
+func builtinOverlap(p string) error {
+	name, prefix := strings.CutSuffix(p, "*")
+	for _, builtin := range builtinProducts() {
+		if builtin == name || builtin == geminiProduct && strings.HasPrefix(name, builtin+"-") || prefix && strings.HasPrefix(builtin, name) {
+			return fmt.Errorf("matches %q, which a built-in agent type uses", builtin)
+		}
+	}
+	return nil
+}
+
+// parsePattern is ParsePattern without the check against the built-in agents.
+func parsePattern(p string) (string, error) {
 	p = strings.ToLower(strings.TrimSpace(p))
 	name, prefix := strings.CutSuffix(p, "*")
 	switch {
@@ -39,11 +62,6 @@ func ParsePattern(p string) (string, error) {
 	for client := range commonClients {
 		if client == name || prefix && strings.HasPrefix(client, name) {
 			return "", fmt.Errorf("matches %q, a common client that says nothing about the agent", client)
-		}
-	}
-	for _, builtin := range builtinProducts() {
-		if builtin == name || builtin == geminiProduct && strings.HasPrefix(name, builtin+"-") || prefix && strings.HasPrefix(builtin, name) {
-			return "", fmt.Errorf("matches %q, which a built-in agent type uses", builtin)
 		}
 	}
 	return p, nil
@@ -67,6 +85,11 @@ type Matcher struct {
 
 // NewMatcher returns a Matcher for agents. What it cannot use is left out and
 // reported in the error, with the Matcher for the rest.
+//
+// A pattern can be older than a built-in agent it matches. One with a "*" is
+// kept for the other clients it names: Detect looks for the built-in agents
+// first. A whole name has no other client; that is an error unless its type is
+// the one detected now.
 func NewMatcher(agents []CustomAgent) (*Matcher, error) {
 	m := &Matcher{exact: map[string]string{}}
 	var errs []error
@@ -75,9 +98,11 @@ func NewMatcher(agents []CustomAgent) (*Matcher, error) {
 		agents = agents[:MaxCustomAgents]
 	}
 	for _, a := range agents {
-		p, err := ParsePattern(a.Pattern)
-		if err != nil && Detects(a.Type) {
-			continue // from before the gateway recognised the type itself
+		p, err := parsePattern(a.Pattern)
+		if err == nil && !strings.HasSuffix(p, "*") {
+			if err = builtinOverlap(p); err != nil && Detects(a.Type) {
+				continue
+			}
 		}
 		if err == nil && a.Type == "" {
 			err = errors.New("no agent type")

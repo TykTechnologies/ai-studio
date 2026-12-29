@@ -111,6 +111,18 @@ func TestNewMatcher_TypeNowBuiltin(t *testing.T) {
 	assert.Equal(t, Agent{Type: GeminiCLI, Version: "1.2"}, m.Detect(hdr("User-Agent", "our-gemini/1.2")))
 	_, err = NewMatcher([]CustomAgent{{Type: "ours", Pattern: "copilot-agent-runtime"}})
 	assert.Error(t, err, "its calls are Copilot's now, which an admin should know")
+
+	// A pattern with a "*" still names the other clients.
+	for _, types := range [][2]string{{Copilot, GeminiCLI}, {"ours", "theirs"}} {
+		m, err = NewMatcher([]CustomAgent{{Type: types[0], Pattern: "copilot*"}, {Type: types[1], Pattern: "gemini*"}, {Type: "grok_build", Pattern: "grok*"}})
+		require.NoError(t, err)
+		for ua, want := range map[string]string{
+			"copilot-other/1.2": types[0], "gemini-other/1.2": types[1], "grok-shell/1.2": "grok_build",
+			"copilot-agent-runtime/1.0.129": Copilot, "GeminiCLI/0.74.1/x (linux)": GeminiCLI, "GeminiCLI-tui/0.74.1/x (linux)": GeminiCLI,
+		} {
+			assert.Equal(t, want, m.Detect(hdr("User-Agent", ua)).Type, ua)
+		}
+	}
 }
 
 func TestParseClient(t *testing.T) {

@@ -99,6 +99,17 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-cli")}, 1)
 		require.ErrorAs(t, err, &input, "taken")
+		// A pattern from before an agent was built-in stays with an unrelated
+		// change, but cannot be set again.
+		old := models.AgentTypeDetection{UserAgentPattern: "copilot*"}
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: "old", Name: "Old", Kind: models.AgentTypeKindCodingAgent, Status: models.AgentTypeStatusCustom, Detection: old}).Error)
+		kept, err := s.Update("old", AgentTypeInput{UserAgentPattern: ptr("Copilot*"), MinVersion: ptr("1.0")}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []any{"copilot*", "1.0"}, []any{kept.Detection.UserAgentPattern, kept.MinVersion})
+		_, err = s.Update("old", AgentTypeInput{UserAgentPattern: ptr("copilot-*")}, 1)
+		assert.ErrorAs(t, err, &input)
+		require.NoError(t, s.Delete("old", 1))
+
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-*")}, 1)
 		require.NoError(t, err, "less specific")
 

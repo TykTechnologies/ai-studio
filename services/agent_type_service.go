@@ -159,6 +159,12 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			t.Name = *in.Name
 		}
 		if p := in.UserAgentPattern; p != nil && *p != t.Detection.UserAgentPattern {
+			// One that is stored may match an agent that is built in now.
+			if *p != "" {
+				if _, err := agentident.ParsePattern(*p); err != nil {
+					return agentTypeInvalid("user_agent_pattern %v", err)
+				}
+			}
 			if err := agentTypePatternFree(tx, t, *p); err != nil {
 				return err
 			}
@@ -198,14 +204,9 @@ func (in *AgentTypeInput) normalize() error {
 		}
 		in.Name = &name
 	}
-	if in.UserAgentPattern != nil && strings.TrimSpace(*in.UserAgentPattern) != "" {
-		p, err := agentident.ParsePattern(*in.UserAgentPattern)
-		if err != nil {
-			return agentTypeInvalid("user_agent_pattern %v", err)
-		}
-		in.UserAgentPattern = &p
-	} else if in.UserAgentPattern != nil {
-		in.UserAgentPattern = new(string)
+	if in.UserAgentPattern != nil {
+		p := strings.ToLower(strings.TrimSpace(*in.UserAgentPattern))
+		in.UserAgentPattern = &p // checked when it changes
 	}
 	if in.MinVersion != nil {
 		v := strings.TrimSpace(*in.MinVersion)

@@ -129,7 +129,7 @@ func agent(typ, version string, min [3]int) Agent {
 
 // SessionID is the agent's native session id in h, or empty.
 //
-// A Codex, Claude Code or Copilot sub-agent's requests carry the main session's id;
+// A Codex or Claude Code sub-agent's requests carry the main session's id;
 // an OpenCode or Goose sub-agent has a session of its own. A Goose id is a
 // daily counter of one install, so it is unique only together with the App
 // or user.
