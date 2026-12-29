@@ -173,12 +173,19 @@ func (b *SessionBatch) mergeRepository(key SessionKey, r *WorkUnitRepository) {
 		of[r.RepositoryID] = r
 		return
 	}
-	if r.FirstSeenAt.Before(have.FirstSeenAt) {
+	if outranks(r.FirstRevision, have.FirstRevision, r.FirstSeenAt.Before(have.FirstSeenAt)) {
 		have.FirstRevision, have.FirstSeenAt = r.FirstRevision, r.FirstSeenAt
 	}
-	if r.LastSeenAt.After(have.LastSeenAt) {
+	if outranks(r.LastRevision, have.LastRevision, r.LastSeenAt.After(have.LastSeenAt)) {
 		have.LastRevision, have.LastSeenAt = r.LastRevision, r.LastSeenAt
 	}
+}
+
+// outranks reports whether a call takes the place of the first or last one: a
+// call that names a revision goes before one that does not, and only between
+// two alike does the time decide.
+func outranks(revision, have string, byTime bool) bool {
+	return revision != "" && have == "" || (revision == "") == (have == "") && byTime
 }
 
 // Split returns b's sessions in batches of at most n, in the order they are
@@ -340,17 +347,26 @@ func recordSessionRepositories(tx *gorm.DB, keys []SessionKey, of map[SessionKey
 	return tx.Clauses(extendWorkUnitRepository).CreateInBatches(rows, 100).Error
 }
 
-// extendWorkUnitRepository adds newly seen calls to a stored row. Batches
-// arrive in any order, so a revision is replaced only by that of an earlier
-// first or a later last call.
+// extendWorkUnitRepository adds newly seen calls to a stored row, by the rule
+// of outranks. Batches arrive in any order.
 var extendWorkUnitRepository = clause.OnConflict{
 	Columns: []clause.Column{{Name: "work_unit_id"}, {Name: "repository_id"}},
 	DoUpdates: clause.Assignments(map[string]interface{}{
-		"first_revision": gorm.Expr("CASE WHEN excluded.first_seen_at < work_unit_repositories.first_seen_at THEN excluded.first_revision ELSE work_unit_repositories.first_revision END"),
-		"first_seen_at":  gorm.Expr("CASE WHEN excluded.first_seen_at < work_unit_repositories.first_seen_at THEN excluded.first_seen_at ELSE work_unit_repositories.first_seen_at END"),
-		"last_revision":  gorm.Expr("CASE WHEN excluded.last_seen_at > work_unit_repositories.last_seen_at THEN excluded.last_revision ELSE work_unit_repositories.last_revision END"),
-		"last_seen_at":   gorm.Expr("CASE WHEN excluded.last_seen_at > work_unit_repositories.last_seen_at THEN excluded.last_seen_at ELSE work_unit_repositories.last_seen_at END"),
+		"first_revision": outranksSQL("first", "<", "revision"),
+		"first_seen_at":  outranksSQL("first", "<", "seen_at"),
+		"last_revision":  outranksSQL("last", ">", "revision"),
+		"last_seen_at":   outranksSQL("last", ">", "seen_at"),
 	}),
+}
+
+// outranksSQL is the new value of the end's column (first or last), where op
+// compares the times.
+func outranksSQL(end, op, column string) clause.Expr {
+	return gorm.Expr(strings.NewReplacer("{end}", end, "{op}", op, "{column}", column).Replace(
+		"CASE WHEN excluded.{end}_revision <> '' AND work_unit_repositories.{end}_revision = ''" +
+			" OR (excluded.{end}_revision = '') = (work_unit_repositories.{end}_revision = '')" +
+			" AND excluded.{end}_seen_at {op} work_unit_repositories.{end}_seen_at" +
+			" THEN excluded.{end}_{column} ELSE work_unit_repositories.{end}_{column} END"))
 }
 
 // sessionChunk is how many sessions one lookup or update names.

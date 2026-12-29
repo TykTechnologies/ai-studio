@@ -3,9 +3,11 @@
 //
 // The client declares it and nothing verifies it: it is a claim, not proof that
 // the work was done in that repository, and never a policy input. It has no
-// credential, local path, diff, message or pull request: CleanURL refuses what
-// it cannot be sure about. The machine, the edge and the hub each clean it, so
-// cleaning a clean reference changes nothing.
+// credential, local path, diff, message or pull request: CleanURL refuses an
+// address when it cannot be sure where a credential in it ends. A token that is
+// an ordinary part of the path (https://host/token/repo) cannot be told from a
+// name. The machine, the edge and the hub each clean it, so cleaning a clean
+// reference changes nothing.
 //
 // The value a client sent can hold a credential. Never log it, nor put it in an
 // error: only what Clean returns.
@@ -107,14 +109,23 @@ func CleanRevision(v string) (clean string, ok bool) {
 // addresses differ in more than that has two.
 //
 // ok is false for anything else than an address on a server, such as a local
-// path, and for one that could still have a credential in it, such as a path
-// with an "@".
+// path, and for one that could still have a credential in it: one with more
+// than one "@", or with a character before it that can end the host part. That
+// also refuses an "@" in a path.
 func CleanURL(raw string) (clean string, ok bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxRawURL || strings.Contains(raw, `\`) {
 		return "", false
 	}
 	scheme, rest, hasScheme := strings.Cut(raw, "://")
+	if !hasScheme {
+		rest = raw
+	}
+	// Before anything is cut off: a password can have any character unescaped.
+	if user, _, hasUser := strings.Cut(rest, "@"); hasUser &&
+		(strings.Count(rest, "@") > 1 || strings.ContainsAny(user, "/?#") || strings.ContainsFunc(user, unicode.IsSpace)) {
+		return "", false
+	}
 	if !hasScheme {
 		if rest, ok = scpAddress(raw); !ok {
 			return "", false
@@ -152,10 +163,18 @@ func CleanURL(raw string) (clean string, ok bool) {
 		host += ":" + port
 	}
 	clean = (&url.URL{Scheme: scheme, Host: host, Path: p}).String()
-	if len(clean) > MaxURL {
+	if len(clean) > MaxURL || !isClean(clean, scheme, host, p) {
 		return "", false
 	}
 	return clean, true
+}
+
+// isClean checks a result once more, by itself: it is exactly scheme, host and
+// path.
+func isClean(clean, scheme, host, p string) bool {
+	u, err := url.Parse(clean)
+	return err == nil && !strings.ContainsAny(clean, "@?#") &&
+		*u == url.URL{Scheme: scheme, Host: host, Path: p, RawPath: u.RawPath}
 }
 
 // defaultPorts are the schemes a repository can have.
@@ -163,11 +182,13 @@ var defaultPorts = map[string]string{
 	"https": "443", "http": "80", "ssh": "22", "git": "9418", "svn": "3690", "svn+ssh": "22",
 }
 
-// scpAddress turns [user@]host:path into host/path. A drive letter is no host.
+// scpAddress turns [user@]host:path into host/path. A drive letter is no host,
+// and a:b can just as well be a user and a password.
 func scpAddress(v string) (string, bool) {
-	first, _, _ := strings.Cut(v, "/")
-	host, p, ok := strings.Cut(v[strings.LastIndexByte(first, '@')+1:], ":")
-	if !ok || len(host) < 2 || strings.Contains(host, "/") {
+	at := strings.IndexByte(v, '@')
+	host, p, ok := strings.Cut(v[at+1:], ":")
+	if !ok || len(host) < 2 || strings.Contains(host, "/") ||
+		at < 0 && !strings.Contains(host, ".") && !strings.Contains(p, "/") {
 		return "", false
 	}
 	return host + "/" + p, true

@@ -25,6 +25,7 @@ func TestCleanURL(t *testing.T) {
 		"https://github.com/acme/x/../shop":  repo,
 		"git@github.com:acme/shop.git":       repo,
 		"github.com:acme/shop":               repo,
+		"work:acme/shop":                     "https://work/acme/shop",
 		"git@github.com:/acme/shop":          repo,
 		"ssh://git@github.com/acme/shop.git": repo,
 		"ssh://git@github.com:22/acme/shop":  repo,
@@ -33,7 +34,7 @@ func TestCleanURL(t *testing.T) {
 		// Credentials.
 		"https://s3cret@github.com/acme/shop":                              repo,
 		"https://alice:s3cret@github.com/acme/shop.git":                    repo,
-		"https://alice:s3@cret@github.com/acme/shop":                       repo,
+		"https://alice:s3@cret@github.com/acme/shop":                       "",
 		"https://alice:s3%40cret@github.com/acme/shop":                     repo,
 		"https://github.com/acme/shop?access_token=s3cret":                 repo,
 		"https://github.com/acme/shop#s3cret":                              repo,
@@ -53,6 +54,15 @@ func TestCleanURL(t *testing.T) {
 		"https://github.com/acme/shop&token=s3cret":                        "",
 		"https://alice:s3cret@github.com:443:s3cret/acme/shop":             "",
 		"https://github.com/https://alice:s3cret@github.com/acme/shop.git": "",
+		"https://alice:12/s3cret#x@github.com/acme/shop":                   "",
+		"https://alice:12/s3cret?x@github.com/acme/shop":                   "",
+		"https://alice:p@ss/s3cret#x@github.com/acme/shop":                 "",
+		"alice:s3/cret#x@github.com:acme/shop":                             "",
+		"alice:s3 cret@github.com:acme/shop":                               "",
+		"alice:s3@cret@github.com:acme/shop":                               "",
+		"https://github.com/acme/shop?user=a@example.com":                  "",
+		"https://github.com/@acme/shop":                                    "",
+		"alice:s3cret":                                                     "",
 
 		// Other addresses.
 		"http://git.example.com:80/acme/shop":                          "https://git.example.com/acme/shop",
@@ -120,7 +130,7 @@ func FuzzCleanURL(f *testing.F) {
 		f.Add(seed, "https", "alice", "github.com", "acme/shop")
 	}
 	f.Fuzz(func(t *testing.T, raw, scheme, user, host, p string) {
-		for _, v := range []string{
+		addresses := []string{
 			raw,
 			scheme + "://" + user + ":" + secret + "@" + host + "/" + p,
 			scheme + "://" + secret + "@" + host + "/" + p,
@@ -128,7 +138,17 @@ func FuzzCleanURL(f *testing.F) {
 			secret + "@" + host + ":" + p,
 			scheme + "://" + host + "/" + p + "?" + user + "=" + secret,
 			scheme + "://" + host + "/" + p + "#" + secret,
-		} {
+		}
+		// A password with characters that can end the host part, unescaped,
+		// with the secret on both sides of them.
+		for _, sep := range []string{"/", "?", "#", "\\", "@", ":", " ", "\t", "%", "//", "/#", "@/", "/x?y#", user, host, p} {
+			for _, before := range []string{sep, "12" + sep, "/", "12/", "a@b/", "12?", "12#"} {
+				pw := before + secret + sep + secret
+				addresses = append(addresses, scheme+"://"+user+":"+pw+"@"+host+"/"+p, scheme+"://"+pw+"@"+host+"/"+p,
+					user+":"+pw+"@"+host+":"+p, pw+"@"+host+":"+p, "https://"+user+":"+pw+"@github.com/acme/shop", user+":"+pw+"@github.com:acme/shop")
+			}
+		}
+		for _, v := range addresses {
 			clean, ok := CleanURL(v)
 			if !ok {
 				if clean != "" {
@@ -136,8 +156,6 @@ func FuzzCleanURL(f *testing.F) {
 				}
 				continue
 			}
-			// Text before the credential can end the authority early; then the
-			// "@" must have it refused, which the check below sees too.
 			if v != raw && strings.Contains(strings.ToLower(clean), strings.ToLower(secret)) {
 				t.Fatalf("%q: the credential is in %q", v, clean)
 			}

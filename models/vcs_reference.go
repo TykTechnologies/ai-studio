@@ -18,7 +18,9 @@ type VCSRepository struct {
 func (VCSRepository) TableName() string { return "vcs_repositories" }
 
 // WorkUnitRepository is a repository a session (WorkUnit) had calls for, with
-// the revisions of its first and last one. A session can have several.
+// the revisions of its first and last one. A session can have several. Calls
+// that name no revision count only while none does: a revision stays known, and
+// its time is that of the call that named it.
 type WorkUnitRepository struct {
 	WorkUnitID    uint      `json:"work_unit_id" gorm:"primaryKey;autoIncrement:false"`
 	RepositoryID  uint      `json:"repository_id" gorm:"primaryKey;autoIncrement:false;index"`

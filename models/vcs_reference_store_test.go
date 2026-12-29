@@ -99,15 +99,18 @@ func TestRecordSessions_Repositories_Postgres(t *testing.T) {
 			return []*models.LLMChatRecord{
 				vcsCall(user, "s", 7, "a1", 0), vcsCall(user, "s", 8, "b1", 5), vcsCall(user, "s", 7, "a2", 10),
 				vcsCall(user, "s", 0, "", 15), vcsCall(user, "s", 8, "", 20), vcsCall(user, "s", 7, "a3", 30), vcsCall(user, "other", 7, "x", 40),
+				// Calls without a revision, at either end, do not hide the known ones.
+				vcsCall(user, "s", 8, "", 1), vcsCall(user, "s", 8, "b2", 12), vcsCall(user, "s", 9, "", 33), vcsCall(user, "s", 9, "", 3),
 			}
 		}
 		check := func(user uint, name string) {
 			var got []models.WorkUnitRepository
 			require.NoError(t, db.Order("repository_id").Find(&got, "work_unit_id = ?", sessionUnit(t, db, 1, user, "s").ID).Error)
-			require.Len(t, got, 2, name)
+			require.Len(t, got, 3, name)
 			for i, want := range []models.WorkUnitRepository{
 				{RepositoryID: 7, FirstRevision: "a1", LastRevision: "a3", FirstSeenAt: sessionT0, LastSeenAt: sessionT0.Add(30 * time.Second)},
-				{RepositoryID: 8, FirstRevision: "b1", LastRevision: "", FirstSeenAt: sessionT0.Add(5 * time.Second), LastSeenAt: sessionT0.Add(20 * time.Second)},
+				{RepositoryID: 8, FirstRevision: "b1", LastRevision: "b2", FirstSeenAt: sessionT0.Add(5 * time.Second), LastSeenAt: sessionT0.Add(12 * time.Second)},
+				{RepositoryID: 9, FirstSeenAt: sessionT0.Add(3 * time.Second), LastSeenAt: sessionT0.Add(33 * time.Second)},
 			} {
 				assert.Equal(t, want.RepositoryID, got[i].RepositoryID, name)
 				assert.Equal(t, want.FirstRevision, got[i].FirstRevision, name)
@@ -119,7 +122,7 @@ func TestRecordSessions_Repositories_Postgres(t *testing.T) {
 
 		require.NoError(t, recordSessions(db, calls(2)))
 		check(2, "one batch")
-		for user, order := range map[uint][]int{3: {0, 1, 2, 3, 4, 5, 6}, 4: {6, 5, 4, 3, 2, 1, 0}, 5: {2, 5, 0, 4, 6, 1, 3}} {
+		for user, order := range map[uint][]int{3: {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 4: {10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0}, 5: {4, 2, 7, 5, 0, 10, 8, 6, 1, 9, 3}} {
 			c := calls(user)
 			for _, i := range order {
 				require.NoError(t, recordSessions(db, c[i:i+1]))
