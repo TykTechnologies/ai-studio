@@ -177,10 +177,6 @@ func TestStoreInstructionFiles_HidingPath_Postgres(t *testing.T) {
 			c.Files[0].PathHash = hash(path)
 			return c
 		}
-		pathOf := func(session string) (out models.IntegrityAlertSession) {
-			require.NoError(t, db.Where("session_id = ?", session).Take(&out).Error)
-			return out
-		}
 		assert.Zero(t, i.files(now, in("clean", 1)))
 		i.approveFile(1)
 
@@ -210,21 +206,92 @@ func TestStoreInstructionFiles_HidingPath_Postgres(t *testing.T) {
 			[]any{again[0].ID, again[0].Status, again[0].ClosedBy, again[0].ClosedAt})
 		assert.True(t, again[0].OpenedAt.Equal(now), "%s", again[0].OpenedAt)
 		assert.Equal(t, []string{"a", "b", "c", "d", "e"}, i.sessions(alerts[0].ID))
-
-		// A version nobody approved: its session names the path that hides,
-		// also when it had the file under another one before.
-		hiding := in("x", 5, contextledger.FlagPath)
-		hiding.Files[0].Hash, hiding.Files[0].Confidence = hash(2), "low"
-		clean := in("x", 4, contextledger.FlagTags)
-		clean.Files[0].Hash = hash(2)
-		assert.EqualValues(t, 1, i.files(now, clean))
-		assert.Equal(t, hash(4), pathOf("x").PathHash)
-		assert.Zero(t, i.files(now, hiding))
-		assert.Equal(t, []any{hash(5), "low"}, []any{pathOf("x").PathHash, pathOf("x").Confidence})
-		hiding.Call.SessionID, clean.Call.SessionID = "y", "y"
-		assert.Zero(t, i.files(now, clean, hiding))
-		assert.Equal(t, hash(5), pathOf("y").PathHash)
 	})
+}
+
+// A session's row keeps the path that hides something and the best confidence,
+// in whichever order they come, in one batch or several.
+func TestStoreInstructionFiles_SessionKeepsHidingPath_Postgres(t *testing.T) {
+	type sighting struct {
+		path       byte
+		confidence string
+		hiding     bool
+	}
+	hiding, hidingSure := sighting{5, "low", true}, sighting{6, "high", true}
+	clean, pasted := sighting{4, "high", false}, sighting{3, "low", false}
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		for n, c := range []struct {
+			seen  []sighting
+			paths []byte // any of them
+		}{
+			{[]sighting{hiding, clean}, []byte{5}}, {[]sighting{clean, hiding}, []byte{5}},
+			{[]sighting{pasted, hiding, clean, pasted}, []byte{5}}, {[]sighting{clean, pasted, hiding}, []byte{5}},
+			{[]sighting{hiding, hidingSure, clean}, []byte{5, 6}}, {[]sighting{hidingSure, clean, hiding}, []byte{5, 6}},
+			{[]sighting{pasted, clean}, []byte{4}}, {[]sighting{clean, pasted}, []byte{4}},
+		} {
+			for _, together := range []bool{true, false} {
+				session := fmt.Sprint(n, "-", together)
+				var calls []*models.LedgerCallRows
+				hides := false
+				for k, s := range c.seen {
+					flags := []string{contextledger.FlagTags}
+					if s.hiding {
+						flags, hides = append(flags, contextledger.FlagPath), true
+					}
+					call := fileCall(session, 1, now.Add(time.Duration(k-10)*time.Second), flags...)
+					call.SpanID = []byte{s.path, 0, 0, 0, 0, 0, 0, 1}
+					call.Files[0].PathHash, call.Files[0].Confidence = hash(s.path), s.confidence
+					calls = append(calls, call)
+				}
+				if together {
+					i.files(now, calls...)
+				} else {
+					for _, call := range calls {
+						i.files(now, call)
+					}
+				}
+				var row models.IntegrityAlertSession
+				require.NoError(t, db.Where("session_id = ?", session).Take(&row).Error)
+				assert.Equal(t, []any{"high", hides}, []any{row.Confidence, row.HidingPath}, session)
+				assert.Contains(t, c.paths, row.PathHash[0], session)
+				assert.Equal(t, row.PathHash[0], row.SpanID[0], "%s: the call of that path", session)
+			}
+		}
+		assert.Len(t, i.alerts(), 1)
+	})
+}
+
+// Also when two replicas store them at once.
+func TestStoreInstructionFiles_HidingPathReplicas_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	i.files(now, fileCall("first", 1, now, contextledger.FlagTags))
+	for n := range 30 {
+		session := fmt.Sprint("s", n)
+		hiding, clean := fileCall(session, 1, now, contextledger.FlagPath), fileCall(session, 1, now)
+		hiding.Files[0].PathHash, hiding.Files[0].Confidence = hash(5), "low"
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for k, call := range []*models.LedgerCallRows{hiding, clean} {
+			wg.Go(func() {
+				errs[k] = db.Transaction(func(tx *gorm.DB) error {
+					_, err := models.StoreInstructionFiles(tx, []*models.LedgerCallRows{call}, now)
+					return err
+				})
+			})
+		}
+		wg.Wait()
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		var row models.IntegrityAlertSession
+		require.NoError(t, db.Where("session_id = ?", session).Take(&row).Error)
+		require.Equal(t, []any{hash(5), true, "high"}, []any{row.PathHash, row.HidingPath, row.Confidence}, session)
+	}
 }
 
 // An approval in one namespace leaves the file waiting in another, and what one

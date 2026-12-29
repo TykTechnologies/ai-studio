@@ -137,7 +137,7 @@ func TestInstructionFiles_Memory(t *testing.T) {
 		return out
 	}
 	repository := []string{"CLAUDE.md", "style.md", "plain.md", "memory (user's auto-memory, persists across conversations).md",
-		"a (user's auto-memory, persists across conversations):\n\nb.md", "CLAUDE.local.md"}
+		"a (user's auto-memory, persists across conversations):<U+000A><U+000A>b.md", "CLAUDE.local.md"}
 	for run, version := range map[string]string{"cc-MEM1-fresh": "one", "cc-MEM2-edited-resume": "two"} {
 		messages := recorded(t, claudeClient, "memory.jsonl", run)[0]
 		files, _ := InstructionFiles(messages, 0, 1000)

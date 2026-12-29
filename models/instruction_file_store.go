@@ -27,29 +27,28 @@ const FlagNotApproved = "not_approved"
 var fileVersions = versionTable{
 	kind: IntegrityInstructionFile, name: "instruction_file_versions", model: &InstructionFileVersion{},
 	key:     []string{"namespace", "name", "hash_version", "key_id", "content_hash"},
+	text:    2,
 	spans:   fileSpans,
 	reopens: func(flags []string) bool { return slices.Contains(flags, contextledger.FlagPath) },
 	session: betterFileSession,
 }
 
-// betterFileSession replaces the row of a session when the file may have been
-// pasted at first and turns out to be the file, and when its path hides
-// something.
-func betterFileSession(add []IntegrityAlertSession) clause.OnConflict {
-	c := clause.OnConflict{Columns: []clause.Column{{Name: "alert_id"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"confidence", "path_hash", "span_id", "seen_at"})}
-	better, args := "integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?", []any{contextledger.ConfidenceHigh, contextledger.ConfidenceHigh}
-	var paths [][]byte
-	for _, s := range add {
-		if s.hidingPath {
-			paths = append(paths, s.PathHash)
-		}
+// betterFileSession updates the row of a session that has one already: when the
+// file may have been pasted at first and turns out to be the file, and when its
+// path hides something. A path that hides something stays in the row, with its
+// call.
+func betterFileSession() clause.OnConflict {
+	of := func(column string) clause.Assignment {
+		return clause.Assignment{Column: clause.Column{Name: column},
+			Value: gorm.Expr("CASE WHEN integrity_alert_sessions.hiding_path THEN integrity_alert_sessions." + column + " ELSE excluded." + column + " END")}
 	}
-	if len(paths) > 0 {
-		better, args = "("+better+") OR (excluded.path_hash IN ? AND integrity_alert_sessions.path_hash <> excluded.path_hash)", append(args, paths)
-	}
-	c.Where.Exprs = []clause.Expression{gorm.Expr(better, args...)}
-	return c
+	const sure = string(contextledger.ConfidenceHigh)
+	return clause.OnConflict{Columns: []clause.Column{{Name: "alert_id"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
+		DoUpdates: clause.Set{of("path_hash"), of("span_id"), of("seen_at"),
+			{Column: clause.Column{Name: "hiding_path"}, Value: gorm.Expr("integrity_alert_sessions.hiding_path OR excluded.hiding_path")},
+			{Column: clause.Column{Name: "confidence"}, Value: gorm.Expr("CASE WHEN integrity_alert_sessions.confidence = ? THEN integrity_alert_sessions.confidence ELSE excluded.confidence END", sure)}},
+		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("(excluded.hiding_path AND NOT integrity_alert_sessions.hiding_path) OR "+
+			"(integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?)", sure, sure)}}}
 }
 
 // seenFile is a version of an instruction file that a batch had.
@@ -62,7 +61,7 @@ type seenFile struct {
 // hidingPaths are the sessions that had it under a path that hides something.
 func (f *seenFile) hidingPaths() (out []IntegrityAlertSession) {
 	for _, s := range f.sessions {
-		if s.hidingPath {
+		if s.HidingPath {
 			out = append(out, s)
 		}
 	}
@@ -88,7 +87,7 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 			// hides of the path, not of the version.
 			own := slices.DeleteFunc(slices.Clone(s.Flags), func(f string) bool { return f == contextledger.FlagChanged || f == contextledger.FlagPath })
 			session := sessionOf(c, at)
-			session.PathHash, session.Confidence, session.hidingPath = s.PathHash, s.Confidence, slices.Contains(s.Flags, contextledger.FlagPath)
+			session.PathHash, session.Confidence, session.HidingPath = s.PathHash, s.Confidence, slices.Contains(s.Flags, contextledger.FlagPath)
 			all = append(all, &seenFile{
 				InstructionFileVersion: InstructionFileVersion{Namespace: *c.Call.EdgeNamespace, Name: s.Name, HashVersion: s.HashVersion,
 					KeyID: c.Call.KeyID, ContentHash: s.Hash, IntegrityVersion: versionOf(c, own, at)},

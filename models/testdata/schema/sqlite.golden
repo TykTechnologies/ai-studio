@@ -1186,6 +1186,9 @@ TABLE instruction_file_versions
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
+  index CREATE INDEX `idx_instruction_file_versions_call_seen` ON `instruction_file_versions`(`last_seen_at`) WHERE last_span_id IS NOT NULL
+  index CREATE INDEX `idx_instruction_file_versions_call` ON `instruction_file_versions`(`last_app_id`,`last_span_id`)
+  index CREATE INDEX `idx_instruction_file_versions_status_seen` ON `instruction_file_versions`(`status`,`last_seen_at`)
   index CREATE UNIQUE INDEX `idx_instruction_file_versions_version` ON `instruction_file_versions`(`namespace`,`name`,`hash_version`,`key_id`,`content_hash`)
 TABLE integrity_alert_sessions
   column `alert_id` integer
@@ -1198,6 +1201,7 @@ TABLE integrity_alert_sessions
   column `end_user` text NOT NULL DEFAULT ""
   column `on_behalf_of` text NOT NULL DEFAULT ""
   column `path_hash` blob
+  column `hiding_path` numeric NOT NULL DEFAULT false
   column `confidence` text NOT NULL DEFAULT ""
   column `seen_at` datetime NOT NULL
   constraint PRIMARY KEY (`alert_id`,`app_id`,`user_id`,`session_id`)
@@ -3346,6 +3350,9 @@ TABLE tool_definition_pins
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
+  index CREATE INDEX `idx_tool_definition_pins_call_seen` ON `tool_definition_pins`(`last_seen_at`) WHERE last_span_id IS NOT NULL
+  index CREATE INDEX `idx_tool_definition_pins_call` ON `tool_definition_pins`(`last_app_id`,`last_span_id`)
+  index CREATE INDEX `idx_tool_definition_pins_status_seen` ON `tool_definition_pins`(`status`,`last_seen_at`)
   index CREATE UNIQUE INDEX `idx_tool_definition_pins_version` ON `tool_definition_pins`(`namespace`,`agent_type`,`wire_format`,`server`,`tool`,`hash_version`,`key_id`,`definition_hash`)
 TABLE tool_dependencies
   column `tool_id` integer

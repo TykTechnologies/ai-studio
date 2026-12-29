@@ -171,6 +171,17 @@ func TestFromProto_InstructionFiles(t *testing.T) {
 	}
 }
 
+// Administrators read the names, whatever an edge sent.
+func TestFromProto_InstructionFileNames(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles[0].Name, p.InstructionFiles[1].Name = "CLAUDE\u202e.md", "a\n\x1b[2K.md"
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	require.Len(t, got.Files, 2)
+	assert.Equal(t, "CLAUDE<U+202E>.md", got.Files[0].Name)
+	assert.Equal(t, "a<U+000A><U+001B>[2K.md", got.Files[1].Name)
+}
+
 // The hub has the limit of an edge too: of more files it takes those that hide
 // something first, and the rest of the call.
 func TestFromProto_TooManyInstructionFiles(t *testing.T) {

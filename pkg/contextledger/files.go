@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
@@ -322,7 +323,7 @@ func codexSplit(text string, file func(f File, body string, whole bool)) {
 		file(File{Name: name}, global, whole)
 	}
 	f := File{Name: name, Path: dir, Flags: []string{FlagCombined}}
-	if len(rest) >= codexLimit {
+	if len(project) >= codexLimit {
 		f.Flags = append(f.Flags, FlagCut)
 	}
 	file(f, project, whole)
@@ -343,15 +344,24 @@ func codexSkillFile(text string) (path, body string, ok bool) {
 }
 
 // fileName is the last part of a path of any system. A file always has one that
-// the hub takes, or its name could keep it out: one that is too long is cut, with
-// a hash of the whole name (macOS and Windows count characters, not bytes). What
-// a name hides is written out (<U+202E>), as administrators read it.
+// the hub takes, or its name could keep it out.
 func fileName(path string) string {
 	name := strings.ReplaceAll(path[strings.LastIndexAny(path, `/\`)+1:], "\x00", "")
-	if TextFlags(name) != nil {
+	if name == "" { // a directory, whose name stays on the edge
+		return "(no name)"
+	}
+	return VisibleName(name)
+}
+
+// VisibleName is a name as administrators can read it: hidden characters, if it
+// has one of TextFlags, and control characters are written out (<U+202E>). One
+// longer than MaxNameBytes is cut, with a hash of the whole name (macOS and
+// Windows count characters, not bytes).
+func VisibleName(name string) string {
+	if hidden := TextFlags(name) != nil; hidden || strings.ContainsFunc(name, unicode.IsControl) {
 		var b strings.Builder
 		for _, r := range name {
-			if templates.Invisible(r) {
+			if unicode.IsControl(r) || hidden && templates.Invisible(r) {
 				fmt.Fprintf(&b, "<U+%04X>", r)
 			} else {
 				b.WriteRune(r)
@@ -359,10 +369,7 @@ func fileName(path string) string {
 		}
 		name = b.String()
 	}
-	switch {
-	case name == "": // a directory, whose name stays on the edge
-		return "(no name)"
-	case len(name) <= MaxNameBytes:
+	if len(name) <= MaxNameBytes {
 		return name
 	}
 	sum := sha256.Sum256([]byte(name))

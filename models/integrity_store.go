@@ -3,7 +3,9 @@ package models
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
@@ -37,6 +39,7 @@ type versionTable struct {
 	name  string
 	model any
 	key   []string // the columns of its unique index
+	text  int      // how many of them, the first ones, are text
 	// spans are the rows that queries find, in the order rows are stored in.
 	spans func(queries []*gorm.DB) ([]versionSpan, error)
 	// reopens reports whether a sighting with flags opens an alert again that
@@ -44,13 +47,13 @@ type versionTable struct {
 	reopens func(flags []string) bool
 	// session says what becomes of the rows of alert sessions that are there
 	// already. nil: they stay as they are.
-	session func(add []IntegrityAlertSession) clause.OnConflict
+	session func() clause.OnConflict
 }
 
 var toolVersions = versionTable{
 	kind: IntegrityToolDefinition, name: "tool_definition_pins", model: &ToolDefinitionPin{},
-	key:   []string{"namespace", "agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash"},
-	spans: pinSpans,
+	key:  []string{"namespace", "agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash"},
+	text: 5, spans: pinSpans,
 }
 
 // versionTables are in the order their rows are locked in.
@@ -58,8 +61,8 @@ func versionTables() []versionTable { return []versionTable{toolVersions, fileVe
 
 // versionSpan is a row of a versionTable with the call it names.
 type versionSpan struct {
-	id, appID uint
-	spanID    []byte
+	ID, LastAppID uint
+	LastSpanID    []byte
 }
 
 // store writes rows, a slice of the table's model in the order of its key.
@@ -78,17 +81,54 @@ func (t versionTable) prune(db *gorm.DB, now time.Time) (int64, error) {
 
 // forget takes the calls off the rows that queries find and that still have them.
 func (t versionTable) forget(db *gorm.DB, queries ...*gorm.DB) error {
+	for i, q := range queries {
+		queries[i] = q.Select(append([]string{"id", "last_app_id", "last_span_id"}, t.key...))
+	}
 	spans, err := t.spans(queries)
 	if err != nil {
 		return err
 	}
-	for _, s := range spans {
-		if err := db.Model(t.model).Where("id = ? AND last_app_id = ? AND last_span_id = ?", s.id, s.appID, s.spanID).
-			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
+	for batch := range slices.Chunk(spans, integrityBatch) {
+		if err := db.Transaction(func(tx *gorm.DB) error { return t.forgetBatch(tx, batch) }); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// forgetBatch locks the rows, in the order rows are stored in, before it changes
+// them: one that has another call by now keeps it.
+func (t versionTable) forgetBatch(tx *gorm.DB, spans []versionSpan) error {
+	ids, still := make([]uint, len(spans)), map[uint]versionSpan{}
+	for i, s := range spans {
+		ids[i], still[s.ID] = s.ID, s
+	}
+	var rows []versionSpan
+	if err := tx.Table(t.name).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "last_app_id", "last_span_id").
+		Where("id IN ?", ids).Order(t.order(tx)).Find(&rows).Error; err != nil {
+		return err
+	}
+	ids = ids[:0]
+	for _, r := range rows {
+		if s := still[r.ID]; r.LastAppID == s.LastAppID && bytes.Equal(r.LastSpanID, s.LastSpanID) {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.Model(t.model).Where("id IN ?", ids).Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error
+}
+
+// order sorts by the key as Go does: Postgres would sort text by its collation.
+func (t versionTable) order(db *gorm.DB) string {
+	key := slices.Clone(t.key)
+	if db.Dialector.Name() == "postgres" {
+		for i := range key[:t.text] {
+			key[i] += ` COLLATE "C"`
+		}
+	}
+	return strings.Join(key, ", ")
 }
 
 // seenVersion is what a batch has of a version besides its row.
@@ -404,6 +444,12 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 		return 0, err
 	}
 	later := make([]*IntegrityAlert, 0, len(rows))
+	// Most of a call's alerts change alike. They are locked, so any order will do.
+	type change struct {
+		row IntegrityAlert
+		ids []uint
+	}
+	changes := map[string]*change{}
 	for _, a := range rows {
 		n := now[a.VersionID]
 		if t.adds(&a, n) {
@@ -412,14 +458,21 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 				row.Status, row.OpenedAt, row.ClosedBy, row.ClosedAt = IntegrityAlertOpen, n.OpenedAt, 0, nil
 				opened++
 			}
-			if err := tx.Model(&IntegrityAlert{ID: a.ID}).Select("Flags", "Status", "OpenedAt", "ClosedBy", "ClosedAt").Updates(&row).Error; err != nil {
-				return 0, err
+			key := fmt.Sprintf("%q %s %d %d %v", row.Flags, row.Status, row.OpenedAt.UnixNano(), row.ClosedBy, row.ClosedAt)
+			if changes[key] == nil {
+				changes[key] = &change{row: row}
 			}
+			changes[key].ids = append(changes[key].ids, a.ID)
 		}
 		if n.LastSeenAt.Sub(a.LastSeenAt) >= integritySeenEvery {
 			row := a
 			row.ID, row.LastSeenAt = 0, n.LastSeenAt
 			later = append(later, &row)
+		}
+	}
+	for _, c := range changes {
+		if err := tx.Model(&IntegrityAlert{}).Where("id IN ?", c.ids).Select("Flags", "Status", "OpenedAt", "ClosedBy", "ClosedAt").Updates(&c.row).Error; err != nil {
+			return 0, err
 		}
 	}
 	if len(later) == 0 {
@@ -438,21 +491,28 @@ func (t versionTable) storeSessions(tx *gorm.DB, add []IntegrityAlertSession) er
 	slices.SortStableFunc(add, func(a, b IntegrityAlertSession) int {
 		return cmp.Or(key(a, b), hiding(b)-hiding(a), cmp.Compare(sureness(b.Confidence), sureness(a.Confidence)), a.SeenAt.Compare(b.SeenAt))
 	})
-	add = slices.CompactFunc(add, func(a, b IntegrityAlertSession) bool { return key(a, b) == 0 })
-	for batch := range slices.Chunk(add, 100) {
-		known := clause.OnConflict{DoNothing: true}
-		if t.session != nil {
-			known = t.session(batch)
+	rows := add[:0]
+	for _, s := range add {
+		if n := len(rows); n > 0 && key(rows[n-1], s) == 0 {
+			if sureness(s.Confidence) > sureness(rows[n-1].Confidence) {
+				rows[n-1].Confidence = s.Confidence
+			}
+			continue
 		}
-		if err := tx.Clauses(known).Create(&batch).Error; err != nil {
-			return err
-		}
+		rows = append(rows, s)
 	}
-	return nil
+	if len(rows) == 0 {
+		return nil
+	}
+	known := clause.OnConflict{DoNothing: true}
+	if t.session != nil {
+		known = t.session()
+	}
+	return tx.Clauses(known).CreateInBatches(rows, 100).Error
 }
 
 func hiding(s IntegrityAlertSession) int {
-	if s.hidingPath {
+	if s.HidingPath {
 		return 1
 	}
 	return 0

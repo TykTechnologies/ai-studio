@@ -714,3 +714,109 @@ func TestPurgeAgentTraceContent_WhileABatchIsStored_Postgres(t *testing.T) {
 	require.NoError(t, db.First(&row).Error)
 	assert.Equal(t, "s", row.TraceSession)
 }
+
+// Rows of schema 102 get the column and indexes of 103, and stay as they are.
+func TestIntegrityTables_From102_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.InitModels(db))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.see(now, toolCall("a", 1, now, contextledger.FlagTags))
+		i.files(now, fileCall("a", 1, now, contextledger.FlagTags))
+		var before, after []models.IntegrityAlertSession
+		require.NoError(t, db.Order("alert_id").Find(&before).Error)
+		require.Len(t, before, 2)
+
+		indexes := map[any][]string{&models.ToolDefinitionPin{}: nil, &models.InstructionFileVersion{}: nil}
+		for model := range indexes {
+			table := "tool_definition_pins"
+			if _, ok := model.(*models.InstructionFileVersion); ok {
+				table = "instruction_file_versions"
+			}
+			for _, name := range []string{"status_seen", "call_seen", "call"} {
+				index := "idx_" + table + "_" + name
+				indexes[model] = append(indexes[model], index)
+				require.NoError(t, db.Migrator().DropIndex(model, index))
+			}
+		}
+		require.NoError(t, db.Exec("ALTER TABLE integrity_alert_sessions DROP COLUMN hiding_path").Error)
+		require.NoError(t, db.Exec("ALTER TABLE ledger_settings DROP COLUMN require_approved_files").Error)
+
+		require.NoError(t, models.InitModels(db))
+		// Another text than before: this connection has a plan for that one.
+		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
+		assert.Equal(t, before, after)
+		for model, names := range indexes {
+			for _, name := range names {
+				assert.True(t, db.Migrator().HasIndex(model, name), name)
+			}
+		}
+		assert.Zero(t, i.files(now, fileCall("a", 1, now, contextledger.FlagPath)))
+		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
+		assert.True(t, after[1].HidingPath)
+	})
+}
+
+// The retention and an erasure use the indexes that are there for them, on
+// tables with many versions.
+func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 1)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	require.NoError(t, db.Exec(`INSERT INTO instruction_file_versions (name, content_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id)
+		SELECT 'f', sha256(n::text::bytea), CASE WHEN n % 5 = 0 THEN 'pending' ELSE 'approved' END, '[]', now(), now() - n * interval '5 minutes', n % 50,
+			CASE WHEN n < 20000 THEN substr(sha256(n::text::bytea), 1, 8) END FROM generate_series(1, 60000) n`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO tool_definition_pins (agent_type, wire_format, server, tool, definition_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id)
+		SELECT 'a', 'w', 's', 't', content_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id FROM instruction_file_versions`).Error)
+	require.NoError(t, db.Exec("ANALYZE").Error)
+	now := time.Now().UTC()
+	var statements []string
+	plans := map[string]string{}
+	record := func(tx *gorm.DB) {
+		sql := tx.Statement.SQL.String()
+		if tx.Statement.Table != "instruction_file_versions" && tx.Statement.Table != "tool_definition_pins" || strings.HasPrefix(sql, "EXPLAIN") {
+			return
+		}
+		var lines []string
+		rows, err := tx.Statement.ConnPool.QueryContext(t.Context(), "EXPLAIN "+sql, tx.Statement.Vars...)
+		require.NoError(t, err)
+		for rows.Next() {
+			var line string
+			require.NoError(t, rows.Scan(&line))
+			lines = append(lines, line)
+		}
+		require.NoError(t, rows.Close())
+		statements = append(statements, sql)
+		plans[sql] = strings.Join(lines, "\n")
+	}
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan", record))
+	require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("plan", record))
+	uses := func(index string) {
+		t.Helper()
+		for _, table := range []string{"tool_definition_pins", "instruction_file_versions"} {
+			at := slices.IndexFunc(statements, func(sql string) bool { return strings.Contains(plans[sql], "idx_"+table+"_"+index+" ") })
+			if assert.GreaterOrEqual(t, at, 0, "%s %s\n%v", table, index, plans) {
+				t.Log(plans[statements[at]])
+			}
+		}
+		clear(plans)
+		statements = nil
+	}
+	_, err := models.PruneToolDefinitionPins(db, now)
+	require.NoError(t, err)
+	_, err = models.PruneInstructionFiles(db, now)
+	require.NoError(t, err)
+	uses("status_seen")
+	_, err = models.PruneIntegritySessions(db, now.Add(-19000*5*time.Minute))
+	require.NoError(t, err)
+	uses("call_seen")
+	var left, forgotten int64
+	require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("last_span_id IS NOT NULL").Count(&left).Error)
+	require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("last_span_id IS NULL AND last_app_id = 0").Count(&forgotten).Error)
+	assert.InDelta(t, 19000, left, 1)
+	assert.Greater(t, forgotten, int64(500), "several batches")
+	clear(plans)
+	statements = nil
+	_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call"), []byte("another.")})
+	require.NoError(t, err)
+	uses("call")
+}

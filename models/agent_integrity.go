@@ -28,17 +28,17 @@ const (
 // IntegrityVersion is what the versions of tool definitions and instruction
 // files have in common.
 type IntegrityVersion struct {
-	Status IntegrityStatus `json:"status" gorm:"size:16;not null;default:'pending'"`
+	Status IntegrityStatus `json:"status" gorm:"size:16;not null;default:'pending';index:,composite:status_seen,priority:1"`
 	// Flags are what the edge found in it, such as hidden characters.
 	Flags       []string   `json:"flags" gorm:"type:text;serializer:json"`
 	FirstSeenAt time.Time  `json:"first_seen_at" gorm:"not null"`
-	LastSeenAt  time.Time  `json:"last_seen_at" gorm:"not null"`
+	LastSeenAt  time.Time  `json:"last_seen_at" gorm:"not null;index:,composite:status_seen,priority:2;index:,composite:call_seen,where:last_span_id IS NOT NULL"`
 	ApprovedBy  uint       `json:"approved_by" gorm:"not null;default:0"` // User.ID
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
 	// LastAppID and LastSpanID are a call that had it (AgentTraceSpan), whose
 	// captured payload a diff can use while it is kept. 0 and NULL: none.
-	LastAppID  uint   `json:"last_app_id" gorm:"not null;default:0"`
-	LastSpanID []byte `json:"last_span_id,omitempty"`
+	LastAppID  uint   `json:"last_app_id" gorm:"not null;default:0;index:,composite:call,priority:1"`
+	LastSpanID []byte `json:"last_span_id,omitempty" gorm:"index:,composite:call,priority:2"`
 }
 
 // ToolDefinitionPin is one version of a tool's definition. The same tool looks
@@ -127,14 +127,14 @@ type IntegrityAlertSession struct {
 	AgentType string `json:"agent_type" gorm:"size:64;not null;default:''"`
 	SpanID    []byte `json:"span_id,omitempty" gorm:"index:idx_integrity_alert_sessions_span,priority:2"` // AgentTraceSpan of AppID
 	IntegrityCaller
-	// PathHash is the keyed hash of an instruction file's path, if the session
-	// had the file under several, of one that hides something. Confidence is how
-	// sure the edge is that the text was the file, and not pasted.
+	// PathHash is the keyed hash of an instruction file's path. HidingPath: that
+	// path hides something, and stays here also when the session has the file
+	// under another one. Confidence is how sure the edge is, at best, that the
+	// text was the file, and not pasted.
 	PathHash   []byte    `json:"path_hash,omitempty"`
+	HidingPath bool      `json:"hiding_path" gorm:"not null;default:false"`
 	Confidence string    `json:"confidence" gorm:"size:16;not null;default:''"`
 	SeenAt     time.Time `json:"seen_at" gorm:"not null;index:idx_integrity_alert_sessions_seen"`
-
-	hidingPath bool // of a sighting: PathHash is of a path that hides something
 }
 
 // IntegrityCaller is what an erasure finds the IntegrityAlertSession of a call

@@ -1250,6 +1250,9 @@ TABLE installed_plugin_versions
   column install_source character varying(varchar) nullable=YES len=100
 TABLE instruction_file_versions
   constraint instruction_file_versions_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_instruction_file_versions_call ON instruction_file_versions USING btree (last_app_id, last_span_id)
+  index CREATE INDEX idx_instruction_file_versions_call_seen ON instruction_file_versions USING btree (last_seen_at) WHERE (last_span_id IS NOT NULL)
+  index CREATE INDEX idx_instruction_file_versions_status_seen ON instruction_file_versions USING btree (status, last_seen_at)
   index CREATE UNIQUE INDEX idx_instruction_file_versions_version ON instruction_file_versions USING btree (namespace, name, hash_version, key_id, content_hash)
   index CREATE UNIQUE INDEX instruction_file_versions_pkey ON instruction_file_versions USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('instruction_file_versions_id_seq'::regclass)
@@ -1284,6 +1287,7 @@ TABLE integrity_alert_sessions
   column end_user character varying(varchar) nullable=NO len=255 default=''::character varying
   column on_behalf_of character varying(varchar) nullable=NO len=255 default=''::character varying
   column path_hash bytea(bytea) nullable=YES
+  column hiding_path boolean(bool) nullable=NO default=false
   column confidence character varying(varchar) nullable=NO len=16 default=''::character varying
   column seen_at timestamp with time zone(timestamptz) nullable=NO
 TABLE integrity_alerts
@@ -3585,6 +3589,9 @@ TABLE tool_decisions
   column gap character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE tool_definition_pins
   constraint tool_definition_pins_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_tool_definition_pins_call ON tool_definition_pins USING btree (last_app_id, last_span_id)
+  index CREATE INDEX idx_tool_definition_pins_call_seen ON tool_definition_pins USING btree (last_seen_at) WHERE (last_span_id IS NOT NULL)
+  index CREATE INDEX idx_tool_definition_pins_status_seen ON tool_definition_pins USING btree (status, last_seen_at)
   index CREATE UNIQUE INDEX idx_tool_definition_pins_version ON tool_definition_pins USING btree (namespace, agent_type, wire_format, server, tool, hash_version, key_id, definition_hash)
   index CREATE UNIQUE INDEX tool_definition_pins_pkey ON tool_definition_pins USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_definition_pins_id_seq'::regclass)

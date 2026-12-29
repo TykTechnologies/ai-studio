@@ -137,6 +137,7 @@ func readFiles(c *Call, p *pb.LedgerCallProto) {
 			r.fail("confidence")
 		}
 		if r.bad == "" {
+			s.Name = contextledger.VisibleName(s.Name) // an edge of ours sent it so
 			c.Files = append(c.Files, s)
 		}
 	}
