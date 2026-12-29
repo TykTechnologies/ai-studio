@@ -92,6 +92,19 @@ func TestSign_Refuses(t *testing.T) {
 	b.ExpiresAt = time.Time{}
 	_, err = Sign(b, "k", priv)
 	assert.Error(t, err, "no expiry")
+
+	for value, ok := range map[Outcome]bool{"": true, Allow: true, Deny: true, Ask: false, "block": false} {
+		b = testBundle()
+		b.Rules[0].OnUnavailable = value
+		_, err = Sign(b, "k", priv)
+		assert.Equal(t, ok, err == nil, "on_unavailable %q: %v", value, err)
+	}
+	for mode, ok := range map[Mode]bool{"": true, Enforce: true, LogOnly: true, "default": false} {
+		b = testBundle()
+		b.MCP = &MCPRules{Mode: mode}
+		_, err = Sign(b, "k", priv)
+		assert.Equal(t, ok, err == nil, "MCP mode %q: %v", mode, err)
+	}
 }
 
 func TestSeed(t *testing.T) {
@@ -195,6 +208,8 @@ func TestMCPRules_AsEmit(t *testing.T) {
 			assert.Equal(t, [2]bool{want, want}, [2]bool{denied, allowed}, "%+v on %+v", e, s)
 		}
 	}
+	// A policy without the section says nothing.
+	assert.Empty(t, (*MCPRules)(nil).Server("wiki"))
 	// Two servers with one spelling: which one it is cannot be told.
 	two := MCPRules{Deny: []MCPMatch{{URL: "https://b"}}, Required: []MCPServer{{Name: "a.b", URL: "https://a"}, {Name: "a_b", URL: "https://b"}}}
 	assert.Equal(t, MCPNotEvaluable, two.Server("a_b"))

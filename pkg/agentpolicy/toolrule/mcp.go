@@ -1,8 +1,9 @@
 package toolrule
 
 import (
-	"slices"
 	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
 
 // mcpCall is a call of an MCP tool.
@@ -70,8 +71,11 @@ const (
 )
 
 // Server says whether the agent may use the server with this name. The name is
-// all that a hook sees.
+// all that a hook sees. The result is "" if the policy has no such lists (nil).
 func (m *MCPRules) Server(name string) MCPResult {
+	if m == nil {
+		return ""
+	}
 	var server *MCPServer
 	for i := range m.Required {
 		if agentName(m.Required[i].Name) != agentName(name) {
@@ -92,8 +96,7 @@ func (m *MCPRules) Server(name string) MCPResult {
 				return true, false
 			case server == nil:
 				unknown = true
-			case e.URL != "" && server.URL != "" && newGlob(lowerHost(e.URL)).match(lowerHost(server.URL)),
-				e.Command != nil && slices.Equal(e.Command, server.Command):
+			case permission.ServerAddress(e.URL, e.Command)(server.URL, server.Command):
 				return true, false
 			}
 		}
@@ -108,16 +111,4 @@ func (m *MCPRules) Server(name string) MCPResult {
 		return MCPNotEvaluable
 	}
 	return MCPAllowed
-}
-
-// lowerHost writes the scheme and host of a URL or URL pattern in lower case,
-// as emit.LowerHost does.
-func lowerHost(url string) string {
-	end := len(url)
-	if scheme := strings.Index(url, "://"); scheme >= 0 {
-		if slash := strings.Index(url[scheme+3:], "/"); slash >= 0 {
-			end = scheme + 3 + slash
-		}
-	}
-	return strings.ToLower(url[:end]) + url[end:]
 }

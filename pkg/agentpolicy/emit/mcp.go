@@ -1,11 +1,11 @@
 package emit
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
 
 // DeniedServer is the warning for a server that mcp.required sets up and
@@ -19,41 +19,30 @@ const DeniedServer = "The server %s is left out, because the policy also denies 
 // compiled once.
 func MatchServers(list []agentpolicy.MCPMatch) func(agentpolicy.MCPServer) bool {
 	names := map[string]bool{}
-	type url struct {
-		name string // "" for any
-		re   *regexp.Regexp
+	type address struct {
+		name    string // "" for any
+		matches func(url string, command []string) bool
 	}
-	var urls []url
-	var commands []agentpolicy.MCPMatch
+	var addresses []address
 	for _, m := range list {
-		switch {
-		case m.URL != "":
-			urls = append(urls, url{m.Name, regexp.MustCompile(urlExpression(LowerHost(m.URL)))})
-		case m.Command != nil:
-			commands = append(commands, m)
-		case m.Name != "":
+		if m.URL != "" || m.Command != nil {
+			addresses = append(addresses, address{m.Name, permission.ServerAddress(m.URL, m.Command)})
+		} else if m.Name != "" {
 			names[m.Name] = true
 		}
 	}
 	return func(s agentpolicy.MCPServer) bool {
-		named := func(name string) bool { return name == "" || name == s.Name }
-		address := LowerHost(s.URL)
-		return names[s.Name] ||
-			address != "" && slices.ContainsFunc(urls, func(u url) bool { return named(u.name) && u.re.MatchString(address) }) ||
-			slices.ContainsFunc(commands, func(m agentpolicy.MCPMatch) bool { return named(m.Name) && slices.Equal(m.Command, s.Command) })
+		return names[s.Name] || slices.ContainsFunc(addresses, func(a address) bool {
+			return (a.name == "" || a.name == s.Name) && a.matches(s.URL, s.Command)
+		})
 	}
-}
-
-// urlExpression is a URL pattern of the policy as a regular expression.
-func urlExpression(pattern string) string {
-	return "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*") + "$"
 }
 
 // URLsOverlap reports whether two URL patterns can match the same URL. It only
 // compares what they start with, so it can say yes for two that cannot.
 func URLsOverlap(a, b string) bool {
-	a, _, starA := strings.Cut(LowerHost(a), "*")
-	b, _, starB := strings.Cut(LowerHost(b), "*")
+	a, _, starA := strings.Cut(permission.LowerHost(a), "*")
+	b, _, starB := strings.Cut(permission.LowerHost(b), "*")
 	switch {
 	case !starA && !starB:
 		return a == b
@@ -63,15 +52,4 @@ func URLsOverlap(a, b string) bool {
 		return strings.HasPrefix(b, a)
 	}
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
-}
-
-// LowerHost writes the scheme and host of a URL or URL pattern in lower case.
-func LowerHost(url string) string {
-	end := len(url)
-	if scheme := strings.Index(url, "://"); scheme >= 0 {
-		if slash := strings.Index(url[scheme+3:], "/"); slash >= 0 {
-			end = scheme + 3 + slash
-		}
-	}
-	return strings.ToLower(url[:end]) + url[end:]
 }

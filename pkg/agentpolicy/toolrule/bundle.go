@@ -60,6 +60,14 @@ func Sign(b Bundle, keyID string, k ed25519.PrivateKey) ([]byte, error) {
 	if _, err := NewSet(b.Rules); err != nil {
 		return nil, err
 	}
+	for _, r := range b.Rules {
+		if r.OnUnavailable != "" && r.OnUnavailable != Allow && r.OnUnavailable != Deny {
+			return nil, fmt.Errorf("rule %q: unknown on_unavailable %q", r.ID, r.OnUnavailable)
+		}
+	}
+	if b.MCP != nil && b.MCP.Mode != "" && b.MCP.Mode != Enforce && b.MCP.Mode != LogOnly {
+		return nil, fmt.Errorf("unknown MCP mode %q", b.MCP.Mode)
+	}
 	if !b.ExpiresAt.After(b.IssuedAt) {
 		return nil, errors.New("the tool rules expire before they are issued")
 	}

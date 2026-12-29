@@ -469,6 +469,19 @@ func TestEvaluate_AskWithGap(t *testing.T) {
 	assert.Empty(t, d.Gap, "every deny was decided")
 }
 
+// Log-only rules that cannot be decided say so next to an enforced outcome.
+func TestEvaluate_LogOnlyGap(t *testing.T) {
+	log := Rule{ID: "log", Rule: "read:/x/**", Outcome: Deny, Mode: LogOnly}
+	for _, outcome := range []Outcome{Allow, Ask, Deny} {
+		set, err := NewSet([]Rule{{ID: "a", Rule: "read:**/a", Outcome: outcome}, log})
+		require.NoError(t, err)
+		read := func(path string) Decision { return set.Evaluate(Call{Kind: permission.Read, Path: path}) }
+		assert.Equal(t, Decision{Outcome: outcome, RuleID: "a", WouldBe: &Decision{Gap: NotEvaluable}}, read("a"))
+		assert.Equal(t, Decision{Outcome: outcome, RuleID: "a"}, read("/a"))
+		assert.Equal(t, Decision{Gap: NotEvaluable}, read("b"))
+	}
+}
+
 func TestEvaluate_Paths(t *testing.T) {
 	const (
 		env    = "deny read:**/.env"
