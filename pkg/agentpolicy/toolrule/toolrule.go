@@ -158,16 +158,22 @@ func (s *Set) Evaluate(c Call) Decision {
 	return d
 }
 
-// maxWork is how much work comparing one call with all rules may take. An
-// ordinary call with 500 rules needs less than a hundredth of it.
-const maxWork = 5_000_000
+// maxWork is how much work comparing one call with all rules may take, in
+// comparisons that fail at once. A script of 90 KB and 500 rules need about a
+// third of it.
+const maxWork = 40_000_000
 
 // work is how much of it is left.
 type work int
 
-// on takes the work of comparing a pattern with s, and reports whether there
-// was enough. Without, the comparison is not made and its result is not known.
-func (w *work) on(s string) bool { return w.take(1 + len(s)/8) }
+// match compares s with a pattern. ok is false if there is not enough work
+// left: then the comparison is not made and its result is not known.
+func (w *work) match(g glob, s string) (match, ok bool) {
+	if !strings.HasPrefix(s, g[0]) {
+		return false, w.take(1) // as most do
+	}
+	return w.take(2+len(s)/8) && g.match(s), *w >= 0
+}
 
 func (w *work) take(n int) bool {
 	*w = max(*w-work(n), -1)

@@ -97,7 +97,10 @@ func (l line) restricted(r *rule) (match, known bool) {
 	if match = r.text.match(l.raw); match || !l.left.take(0) {
 		return match, match
 	}
-	matches := func(s string) bool { return l.left.on(s) && r.text.match(s) }
+	matches := func(s string) bool {
+		match, _ := l.left.match(r.text, s)
+		return match
+	}
 	match = slices.ContainsFunc(l.commands, func(c simple) bool {
 		return slices.ContainsFunc(c.forms, matches)
 	}) || slices.ContainsFunc(l.fragments, matches)
@@ -125,7 +128,11 @@ func (l line) allowed(part int, r *rule) bool {
 		return false
 	}
 	c := l.commands[part]
-	return !c.writes && !c.assigns && l.left.on(c.raw) && r.text.match(c.raw)
+	if c.writes || c.assigns {
+		return false
+	}
+	match, _ := l.left.match(r.text, c.raw)
+	return match
 }
 
 // parse adds the commands of src and reports whether it understood all of it.

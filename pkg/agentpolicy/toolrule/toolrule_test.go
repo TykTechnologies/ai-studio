@@ -477,7 +477,7 @@ func TestEvaluate_Work(t *testing.T) {
 		call          Call
 	}{
 		{"read", "**/" + strings.Repeat("a/", 500) + "b", Call{Path: path}},
-		{"read", "**/" + strings.Repeat("a*", 500) + "b", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}},
+		{"read", "**/" + strings.Repeat("a*", 500) + "b", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}}, // decided
 		{"read", "b", Call{Path: path + "/b", ResolvedPath: path + "/c", Cwd: path}},
 		{"read", "**/*a*b", Call{Path: `\\s\h` + path, OS: "windows"}},
 		{"shell", "*x*", Call{Command: strings.Repeat("a;", maxLength/2-10) + ")"}},
@@ -485,7 +485,11 @@ func TestEvaluate_Work(t *testing.T) {
 	} {
 		tc.call.Kind = permission.Kind(tc.kind)
 		set, start := full(tc.kind, tc.pattern), time.Now()
-		assert.Equal(t, Decision{Gap: NotEvaluable}, set.Evaluate(tc.call), "%.20s", tc.pattern)
+		want := Decision{Gap: NotEvaluable}
+		if strings.Contains(tc.pattern, "a*a*") {
+			want = Decision{Outcome: Allow, RuleID: "allow"}
+		}
+		assert.Equal(t, want, set.Evaluate(tc.call), "%.20s", tc.pattern)
 		assert.Less(t, time.Since(start), 10*time.Second, "%.20s", tc.pattern)
 	}
 	// A rule that comes first, or for the whole line, still counts.
@@ -497,6 +501,32 @@ func TestEvaluate_Work(t *testing.T) {
 	set, err := NewSet(list)
 	require.NoError(t, err)
 	assert.Equal(t, "whole", set.Evaluate(shell(strings.Repeat("a;", maxLength/2-10)+")")).RuleID)
+}
+
+// An ordinary call does not get there, even if it is large.
+func TestEvaluate_LargeScript(t *testing.T) {
+	var list []Rule
+	for i := range 500 {
+		n := strconv.Itoa(i)
+		list = append(list, Rule{ID: n, Rule: "shell:" + []string{"git sub" + n + " *", "cp *--flag" + n + "*", "*secret" + n + "*"}[i%3], Outcome: Deny})
+	}
+	set, err := NewSet(append(list, Rule{ID: "last", Rule: "shell:git push *", Outcome: Deny}))
+	require.NoError(t, err)
+	var script strings.Builder
+	for i := 0; script.Len() < 90_000; i++ {
+		n := strconv.Itoa(i)
+		script.WriteString("mkdir -p out/" + n + " && cp src/" + n + ".txt \"out/" + n + "/\"\necho 'step " + n + " done'\n")
+	}
+	for _, os := range []string{"linux", "windows"} {
+		for _, format := range []string{"%s%s", "bash <<'EOF'\n%s%sEOF", "cat > a.sh <<'EOF'\n%sEOF\n%s"} {
+			c := Call{Kind: permission.Shell, Command: fmt.Sprintf(format, script.String(), ""), OS: os}
+			if os == "linux" { // elsewhere, single quotes are a gap
+				assert.Equal(t, Decision{}, set.Evaluate(c), format)
+			}
+			c.Command = fmt.Sprintf(format, script.String(), "git push x\n")
+			assert.Equal(t, "last", set.Evaluate(c).RuleID, "%s: the last command and rule", format)
+		}
+	}
 }
 
 // Of a line over the limit, only the text as a whole counts.

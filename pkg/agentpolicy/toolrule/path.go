@@ -311,14 +311,17 @@ func matchSegments(pattern []glob, segments []string, left *work) (match, ok boo
 	star, retry := -1, 0
 	p, s := 0, 0
 	for s < len(segments) {
-		if !left.on(segments[s]) {
-			return false, false
+		one := false
+		if p < len(pattern) && pattern[p] != nil {
+			if one, ok = left.match(pattern[p], segments[s]); !ok {
+				return false, false
+			}
 		}
 		switch {
 		case p < len(pattern) && pattern[p] == nil:
 			star, retry = p, s
 			p++
-		case p < len(pattern) && pattern[p].match(segments[s]):
+		case one:
 			p++
 			s++
 		case star >= 0:
