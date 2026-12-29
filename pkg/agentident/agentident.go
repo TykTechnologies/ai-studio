@@ -26,6 +26,10 @@ const (
 	Codex      = "codex"
 	OpenCode   = "opencode"
 	Goose      = "goose"
+	// Copilot is GitHub Copilot, in the terminal and in VS Code. Only what the
+	// terminal client sends is known, so VS Code's requests are not recognised.
+	Copilot   = "copilot"
+	GeminiCLI = "gemini_cli"
 )
 
 const (
@@ -39,6 +43,8 @@ var (
 	minClaudeCode = [3]int{2, 1, 0}   // verified 2.1.304, 2.1.355
 	minCodex      = [3]int{0, 160, 0} // verified 0.160.1, 0.179.0
 	minOpenCode   = [3]int{1, 18, 0}  // verified 1.18.23, 1.19.6, 2.6.6
+	minCopilot    = [3]int{1, 0, 129} // verified 1.0.129
+	minGeminiCLI  = [3]int{0, 74, 1}  // verified 0.74.1; it sends no session
 )
 
 // Agent is a recognised coding agent.
@@ -57,7 +63,7 @@ type Agent struct {
 // Detects reports whether Detect recognises agents of this type.
 func Detects(agentType string) bool {
 	switch agentType {
-	case ClaudeCode, Codex, OpenCode, Goose:
+	case ClaudeCode, Codex, OpenCode, Goose, Copilot, GeminiCLI:
 		return true
 	}
 	return false
@@ -73,6 +79,11 @@ func Detect(h http.Header) Agent {
 		return agent(Codex, uaVersion(ua), minCodex)
 	case strings.HasPrefix(ua, "opencode/"):
 		return agent(OpenCode, uaVersion(ua), minOpenCode)
+	case ua == copilotProduct || strings.HasPrefix(ua, copilotProduct+"/"):
+		return agent(Copilot, uaVersion(ua), minCopilot)
+	case strings.HasPrefix(ua, "GeminiCLI/") || strings.HasPrefix(ua, "GeminiCLI-"):
+		// GeminiCLI-tui/0.74.1/{model} (linux; x64; terminal)
+		return agent(GeminiCLI, uaVersion(ua), minGeminiCLI)
 	case isCodex(h.Get("Originator")):
 		// The User-Agent is another product's (node/22.0.0), and so is its
 		// version: Codex's is unknown.
@@ -83,6 +94,11 @@ func Detect(h http.Header) Agent {
 	}
 	return Agent{}
 }
+
+const (
+	copilotProduct = "copilot-agent-runtime"
+	geminiProduct  = "geminicli" // in lower case; a client's name can follow a dash
+)
 
 // codexProducts are the names Codex's own clients give themselves, in the
 // User-Agent's product and in Originator (openai/codex: login's default
@@ -150,6 +166,8 @@ func (a Agent) Sessions(h http.Header, invalid func(header, reason string)) (own
 		return firstOf(own, group), firstOf(group, own)
 	case Goose:
 		own = sessionHeader(h, "Agent-Session-Id", gooseSession, invalid)
+	case Copilot:
+		own = sessionHeader(h, "X-Client-Session-Id", uuid, invalid)
 	}
 	return own, own
 }

@@ -196,6 +196,12 @@ const SignInClientsSettings = () => {
                 traffic through the gateway.
               </Alert>
             )}
+            {["copilot", "gemini_cli"].includes(client.agent_type) && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Used by the tyk-ai command to sign a user in for {client.client_name}, which has no sign-in of its own for
+                AI Studio.
+              </Alert>
+            )}
             <Table size="small">
               <TableBody>
                 <TableRow>

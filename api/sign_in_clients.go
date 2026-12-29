@@ -18,7 +18,7 @@ import (
 
 // Sign-in clients (znqr.32, TAS-122): each coding agent type signs in under
 // its own path, /x/{agent-type}/ (claude-code, codex, opencode, grok-build,
-// generic).
+// copilot, gemini-cli, generic).
 // Claude Code's gateway login sends no client_id (forceLoginGatewayUrl is
 // that path), so the path names the client: under /x/ the client_id is
 // taken from the path when the request has none, and a request naming
@@ -104,7 +104,7 @@ func bindSignInClientID(c *gin.Context, v url.Values, clientID string) bool {
 // @Description RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.
 // @Tags oauth
 // @Produce json
-// @Param agentType path string true "Agent type: claude-code, codex, opencode, grok-build or generic"
+// @Param agentType path string true "Agent type: claude-code, codex, opencode, grok-build, copilot, gemini-cli or generic"
 // @Success 200 {object} OAuthServerMetadata
 // @Failure 402 {object} OAuthErrorResponse
 // @Failure 403 {object} OAuthErrorResponse

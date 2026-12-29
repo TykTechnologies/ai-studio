@@ -141,7 +141,7 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			if in.Name != nil && *in.Name != t.Name {
 				return agentTypeInvalid("a built-in agent type has a fixed name")
 			}
-			if in.UserAgentPattern != nil && *in.UserAgentPattern != "" && agentident.Detects(t.ID) {
+			if p := in.UserAgentPattern; p != nil && *p != "" && *p != t.Detection.UserAgentPattern && agentident.Detects(t.ID) {
 				return agentTypeInvalid("the gateway recognises this agent type itself; detection.user_agent_pattern cannot be set")
 			}
 			in.Name = nil
@@ -159,6 +159,12 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			t.Name = *in.Name
 		}
 		if p := in.UserAgentPattern; p != nil && *p != t.Detection.UserAgentPattern {
+			// One that is stored may match an agent that is built in now.
+			if *p != "" {
+				if _, err := agentident.ParsePattern(*p); err != nil {
+					return agentTypeInvalid("user_agent_pattern %v", err)
+				}
+			}
 			if err := agentTypePatternFree(tx, t, *p); err != nil {
 				return err
 			}
@@ -189,7 +195,8 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 	return out, nil
 }
 
-// normalize checks the fields and brings them into their stored form.
+// normalize checks the fields and brings them into their stored form. write
+// checks a pattern, if it is not the stored one.
 func (in *AgentTypeInput) normalize() error {
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
@@ -198,14 +205,9 @@ func (in *AgentTypeInput) normalize() error {
 		}
 		in.Name = &name
 	}
-	if in.UserAgentPattern != nil && strings.TrimSpace(*in.UserAgentPattern) != "" {
-		p, err := agentident.ParsePattern(*in.UserAgentPattern)
-		if err != nil {
-			return agentTypeInvalid("user_agent_pattern %v", err)
-		}
+	if in.UserAgentPattern != nil {
+		p := strings.ToLower(strings.TrimSpace(*in.UserAgentPattern))
 		in.UserAgentPattern = &p
-	} else if in.UserAgentPattern != nil {
-		in.UserAgentPattern = new(string)
 	}
 	if in.MinVersion != nil {
 		v := strings.TrimSpace(*in.MinVersion)

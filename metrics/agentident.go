@@ -61,11 +61,11 @@ func RecordAgentSessionsNotRecorded(ctx context.Context, sessions int) {
 	agentSessionsNotRecordedTotal.Add(ctx, int64(sessions))
 }
 
-// builtinAgentTypes are models.BuiltinAgentTypes, which this package cannot
-// import; TestAgentTokenMetric (analytics) fails when one is missing.
-// agentident has no constants for the types that it does not detect.
-var builtinAgentTypes = map[string]bool{
-	agentident.ClaudeCode: true, agentident.Codex: true, agentident.OpenCode: true, agentident.Goose: true, "grok_build": true, "generic": true,
+// builtinAgentType reports whether t is one of models.BuiltinAgentTypes, which
+// this package cannot import; TestAgentTokenMetric (analytics) fails when one
+// is missing. agentident does not detect the last two.
+func builtinAgentType(t string) bool {
+	return agentident.Detects(t) || t == "grok_build" || t == "generic"
 }
 
 // RecordAgentTokens counts tokens of a call with a known agent type, of any
@@ -75,14 +75,14 @@ var builtinAgentTypes = map[string]bool{
 //
 // The two labels are on this counter alone, and it has neither App nor model.
 // The SDK keeps 2,000 series of a metric and folds the rest into one. Agent
-// types, classes and token types make up to 140 series per vendor, which
-// leaves room for 14 vendors. On an existing metric they would cost Apps and
+// types, classes and token types make up to 180 series per vendor, which
+// leaves room for 11 vendors. On an existing metric they would cost Apps and
 // models the series they have. RecordTokens has the tokens per model.
 func RecordAgentTokens(ctx context.Context, agentType, requestClass, vendor, tokenType string, count int) {
 	if !initialized.Load() || agentType == "" || count == 0 {
 		return
 	}
-	if !builtinAgentTypes[agentType] {
+	if !builtinAgentType(agentType) {
 		agentType = "other"
 	}
 	if !agentident.KnownClass(requestClass) {

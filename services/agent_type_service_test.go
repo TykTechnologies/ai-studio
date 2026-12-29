@@ -67,7 +67,7 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 			assert.Equal(t, pattern, stored.Detection.UserAgentPattern)
 			assert.Equal(t, models.AgentTypeStatusBuiltin, stored.Status)
 		}
-		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose} {
+		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose, models.AgentTypeCopilot, models.AgentTypeGeminiCLI} {
 			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr("other")}, 1)
 			assert.ErrorAs(t, err, &input, id)
 		}
@@ -99,6 +99,26 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-cli")}, 1)
 		require.ErrorAs(t, err, &input, "taken")
+		// A pattern from before an agent was built-in stays with an unrelated
+		// change, but cannot be set again.
+		old := models.AgentTypeDetection{UserAgentPattern: "copilot*"}
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: "old", Name: "Old", Kind: models.AgentTypeKindCodingAgent, Status: models.AgentTypeStatusCustom, Detection: old}).Error)
+		kept, err := s.Update("old", AgentTypeInput{UserAgentPattern: ptr("Copilot*"), MinVersion: ptr("1.0")}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []any{"copilot*", "1.0"}, []any{kept.Detection.UserAgentPattern, kept.MinVersion})
+		_, err = s.Update("old", AgentTypeInput{UserAgentPattern: ptr("copilot-*")}, 1)
+		assert.ErrorAs(t, err, &input)
+		assert.ErrorContains(t, err, "built-in")
+		require.NoError(t, s.Delete("old", 1))
+
+		// The same for a type that is built-in now; its pattern can be cleared.
+		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCopilot}).Select("detection").Updates(&models.CatalogAgentType{Detection: old}).Error)
+		for _, pattern := range []string{"copilot*", ""} {
+			kept, err = s.Update(models.AgentTypeCopilot, AgentTypeInput{UserAgentPattern: ptr(pattern), MinVersion: ptr("1.0")}, 1)
+			require.NoError(t, err)
+			assert.Equal(t, pattern, kept.Detection.UserAgentPattern)
+		}
+
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-*")}, 1)
 		require.NoError(t, err, "less specific")
 

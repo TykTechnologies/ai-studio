@@ -22,6 +22,8 @@ func TestDetectedAgentTypesAreInTheCatalog(t *testing.T) {
 	assert.Equal(t, models.AgentTypeCodex, agentident.Codex)
 	assert.Equal(t, models.AgentTypeOpenCode, agentident.OpenCode)
 	assert.Equal(t, models.AgentTypeGoose, agentident.Goose)
+	assert.Equal(t, models.AgentTypeCopilot, agentident.Copilot)
+	assert.Equal(t, models.AgentTypeGeminiCLI, agentident.GeminiCLI)
 }
 
 // A coding agent that declares nothing is detected with agent tracing off,

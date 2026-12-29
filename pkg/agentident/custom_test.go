@@ -34,7 +34,7 @@ func TestParsePattern(t *testing.T) {
 	for _, in := range []string{
 		"", "*", "ac*", "acme*agent", "acme**", "acme/1", "acme agent", "^acme.+$", "acme(", strings.Repeat("a", 65),
 		"node", "Python-Requests", "python*", "moz*", // common clients
-		"claude-cli", "claude*", "codex_exec", "codex*", "OpenCode", "open*", // built-in agents
+		"claude-cli", "claude*", "codex_exec", "codex*", "OpenCode", "open*", "copilot-agent-runtime", "copilot-*", "GeminiCLI", "GeminiCLI-tui", "geminicli-x", "gemini*", // built-in agents
 	} {
 		_, err := ParsePattern(in)
 		assert.Error(t, err, in)
@@ -100,6 +100,31 @@ func TestNewMatcher_LeavesOutWhatItCannotUse(t *testing.T) {
 	m, err = NewMatcher(many)
 	require.Error(t, err)
 	assert.Len(t, m.prefixes, MaxCustomAgents)
+}
+
+// A type that had a pattern before the gateway recognised it itself keeps it:
+// an older edge needs it, and it can name another client too.
+func TestNewMatcher_TypeNowBuiltin(t *testing.T) {
+	m, err := NewMatcher([]CustomAgent{{Type: Copilot, Pattern: "copilot-agent-runtime"}, {Type: GeminiCLI, Pattern: "our-gemini"}})
+	require.NoError(t, err)
+	assert.Equal(t, Copilot, m.Detect(hdr("User-Agent", "copilot-agent-runtime/1.0.129")).Type)
+	assert.Equal(t, Agent{Type: GeminiCLI, Version: "1.2"}, m.Detect(hdr("User-Agent", "our-gemini/1.2")))
+	_, err = NewMatcher([]CustomAgent{{Type: "ours", Pattern: "copilot-agent-runtime"}})
+	assert.Error(t, err, "its calls are Copilot's now, which an admin should know")
+	_, err = NewMatcher([]CustomAgent{{Type: GeminiCLI, Pattern: "copilot-agent-runtime"}})
+	assert.Error(t, err, "another built-in type's")
+
+	// A pattern with a "*" still names the other clients.
+	for _, types := range [][2]string{{Copilot, GeminiCLI}, {"ours", "theirs"}} {
+		m, err = NewMatcher([]CustomAgent{{Type: types[0], Pattern: "copilot*"}, {Type: types[1], Pattern: "gemini*"}, {Type: "grok_build", Pattern: "grok*"}})
+		require.NoError(t, err)
+		for ua, want := range map[string]string{
+			"copilot-other/1.2": types[0], "gemini-other/1.2": types[1], "grok-shell/1.2": "grok_build",
+			"copilot-agent-runtime/1.0.129": Copilot, "GeminiCLI/0.74.1/x (linux)": GeminiCLI, "GeminiCLI-tui/0.74.1/x (linux)": GeminiCLI,
+		} {
+			assert.Equal(t, want, m.Detect(hdr("User-Agent", ua)).Type, ua)
+		}
+	}
 }
 
 func TestParseClient(t *testing.T) {
