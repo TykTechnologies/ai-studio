@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -63,12 +64,16 @@ var policyPackIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-
 
 // ValidatePolicy checks a policy document for this edition and returns its
 // canonical form and checksum. A document that is not valid gives an
-// *agentpolicy.ValidationError, and one this edition may not use a
-// *PolicyLockError.
+// *agentpolicy.ValidationError, one this edition may not use a
+// *PolicyLockError, and one that no agent can follow a *PolicyPackInputError.
 func ValidatePolicy(doc []byte) (content, checksum string, err error) {
 	p, raw, checksum, err := agentpolicy.ParseCanonical(doc)
 	if err != nil {
 		return "", "", err
+	}
+	// Every agent would still enforce the lists.
+	if p.MCP != nil && p.MCP.Mode == agentpolicy.ModeLogOnly {
+		return "", "", policyPackInvalid("mcp.mode: log_only is not supported yet")
 	}
 	if locked := p.Locked(); len(locked) > 0 && !config.IsEnterprise() {
 		return "", "", &PolicyLockError{Sections: locked}
@@ -286,6 +291,9 @@ func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) e
 	if err := tx.Where("pack_id = ?", v.PackID).Order("project_id IS NOT NULL, project_id").Find(&assignments).Error; err != nil {
 		return err
 	}
+	if err := checkReplicas(tx, v); err != nil {
+		return err
+	}
 	if err := checkServable(v, assignments); err != nil {
 		return err
 	}
@@ -297,6 +305,35 @@ func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) e
 	}
 	return tx.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", v.PackID).
 		Updates(map[string]any{"pack_version": v.Version, "checksum": v.Checksum}).Error
+}
+
+// checkReplicas refuses a version that a live replica is too old to read: that
+// replica would answer its agents with an error, and they would not start.
+func checkReplicas(tx *gorm.DB, v *models.PolicyPackVersion) error {
+	policy, err := agentpolicy.Parse([]byte(v.Content))
+	if err != nil {
+		return err
+	}
+	needed, settings := policy.RequiredFormat()
+	if needed == 0 {
+		return nil
+	}
+	nodes, err := cluster.LiveNodes(tx)
+	if err != nil {
+		return err
+	}
+	var older []string
+	for _, n := range nodes {
+		// Not by its version: that is the host's where Studio is embedded.
+		if n.PolicyFormat == nil || *n.PolicyFormat < needed {
+			older = append(older, fmt.Sprintf("%s (version %q)", n.NodeID, n.Version))
+		}
+	}
+	if len(older) == 0 {
+		return nil
+	}
+	return policyPackInvalid("Nothing was changed, because this policy has settings (%s) that these replicas are too old to read: %s. Upgrade AI Studio there first.",
+		strings.Join(settings, ", "), strings.Join(older, ", "))
 }
 
 // Assignments lists the assignments of packID (every pack when empty), by
@@ -385,6 +422,9 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		// Where a version with locks is in force it stays so after a downgrade
 		// to Community, but it cannot be put in force anywhere else.
 		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+			return err
+		}
+		if err := checkReplicas(tx, v); err != nil {
 			return err
 		}
 		target := []models.AgentPolicyAssignment{{AgentType: agentType, ProjectID: projectID}}

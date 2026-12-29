@@ -89,6 +89,7 @@ var restrictions = map[Field]restriction{
 	// Without an entry of it, the agent blocks more.
 	"mcp.allow":    forbids,
 	"mcp.deny":     mustEnforce,
+	"mcp.mode":     unrestricted,
 	"mcp.required": unrestricted,
 	// Without its entries, any model may be allowed.
 	"models.allow":      mustEnforce,
@@ -107,6 +108,7 @@ var restrictions = map[Field]restriction{
 	"telemetry.enabled":     unrestricted,
 	"telemetry.endpoint":    unrestricted,
 	"telemetry.log_prompts": unrestricted,
+	"tool_rules.rules":      forbids,
 }
 
 // normalize checks p, which a caller may have built by hand, and returns it

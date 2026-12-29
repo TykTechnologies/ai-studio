@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -55,6 +56,21 @@ func TestSQLiteRunsOneNodeAndNoLog(t *testing.T) {
 	require.NoError(t, db.Model(&models.ClusterEvent{}).Count(&count).Error)
 	assert.Zero(t, count)
 	l.Stop()
+}
+
+// Also where a host gives a replica its ID and an older build left the row.
+func TestNodeRecordsItsPolicyFormat(t *testing.T) {
+	db := sqliteDB(t)
+	require.NoError(t, db.Create(&models.ClusterNode{NodeID: "upgraded", LastSeen: time.Now().UTC()}).Error)
+	for _, id := range []string{"fresh", "upgraded"} {
+		n, err := StartNode(db, id, "1.2.0")
+		require.NoError(t, err)
+		defer n.Stop(context.Background())
+		var row models.ClusterNode
+		require.NoError(t, db.Take(&row, "node_id = ?", id).Error)
+		require.NotNil(t, row.PolicyFormat, id)
+		assert.Equal(t, agentpolicy.Format, *row.PolicyFormat, id)
+	}
 }
 
 func TestNewNodeIDIsUniquePerCall(t *testing.T) {

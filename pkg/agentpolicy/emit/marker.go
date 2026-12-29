@@ -59,5 +59,12 @@ func (d Delivery) OnMachine(s Support) Capability {
 	return c
 }
 
+// NoToolRules and NoMCPMode are the notes of the fields that no emitter
+// writes yet.
+const (
+	NoToolRules = "Tool rules are not in the settings yet."
+	NoMCPMode   = "The lists of MCP servers are enforced, not only logged."
+)
+
 // No is the capability of a field the agent has no setting for.
 func No(note string) Capability { return Capability{Support: Unsupported, Note: note} }

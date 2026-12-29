@@ -1,4 +1,4 @@
-import { NEW_POLICY, SECTIONS, fits, lookup, parse, sectionFits, setIn, toLines, unknownKeys } from "./policyDocument";
+import { NEW_POLICY, SECTIONS, fits, format, lookup, parse, sectionFits, setIn, toLines, unknownKeys } from "./policyDocument";
 import schema from "../../../../../../pkg/agentpolicy/policy_v1.schema.json";
 
 const field = (section, path) => SECTIONS.find((s) => s.key === section).fields.find((f) => f.path.join(".") === path);
@@ -61,17 +61,36 @@ describe("policyDocument", () => {
     expect(toLines(" a \n\n b c\n")).toEqual(["a", "b c"]);
   });
 
-  it("has a field for everything in the schema", () => {
+  it("keeps the tool rules and the MCP mode through an edit in the form", () => {
+    const tool_rules = {
+      enforcement: "lock",
+      rules: [{ id: "no-force-push", rule: "shell:git push *--force*", outcome: "deny", mode: "enforce", on_unavailable: "deny" }],
+    };
+    const text = JSON.stringify({ schema_version: 1, tool_rules, mcp: { mode: "log_only", deny: [{ name: "a" }] } });
+    const { doc } = parse(text);
+    expect(unknownKeys(doc, [["schema_version"], ...SECTIONS.map((s) => [s.key])])).toEqual(["tool_rules"]);
+    let next = setIn(doc, ["models"], { default: "m", enforcement: "default" });
+    next = setIn(next, ["mcp"], setIn(next.mcp, ["deny"], [{ name: "b" }]));
+    next = setIn(next, ["models"], undefined);
+    expect(parse(format(next)).doc).toEqual({ schema_version: 1, tool_rules, mcp: { mode: "log_only", deny: [{ name: "b" }] } });
+  });
+
+  it("has a field for everything in the schema, except what is only in the JSON view", () => {
     expect(parse(NEW_POLICY).doc).toEqual({ schema_version: 1 });
-    const { schema_version: _, ...sections } = schema.properties;
+    const { schema_version: _, tool_rules: __, ...sections } = schema.properties;
+    const jsonOnly = ["mcp.mode"];
     expect(SECTIONS.map((s) => s.key)).toEqual(Object.keys(sections));
     SECTIONS.forEach((s) => {
       const paths = (props) =>
         Object.entries(props).flatMap(([key, p]) =>
           p.type === "object" ? paths(p.properties).map((rest) => `${key}.${rest}`) : [key],
         );
-      const { enforcement: __, ...props } = sections[s.key].properties;
-      expect(s.fields.map((f) => f.path.join(".")).sort()).toEqual(paths(props).sort());
+      const { enforcement: ___, ...props } = sections[s.key].properties;
+      expect(s.fields.map((f) => f.path.join(".")).sort()).toEqual(
+        paths(props)
+          .filter((path) => !jsonOnly.includes(`${s.key}.${path}`))
+          .sort(),
+      );
       s.fields
         .filter((f) => f.kind === "select")
         .forEach((f) => expect(f.options.map(([id]) => id)).toEqual(props[f.path[0]].enum));
