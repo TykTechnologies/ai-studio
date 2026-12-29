@@ -35,6 +35,9 @@ def number_safeguard_ids(body):
 
 # Label prefix -> fixture. Update the versions before a new capture.
 groups = {
+    # Before 'cc-': the first match wins.
+    'cc-I': 'claude-code-2.1.358/instructions.jsonl',
+    'cx-I': 'codex-cli-0.180.0/instructions.jsonl',
     'cc-': 'claude-code-2.1.355/anthropic-messages.jsonl',
     'cx-oai-': 'codex-cli-0.179.0/openai-responses.jsonl',
     'cx-bedrock-': 'codex-cli-0.179.0/bedrock-responses.jsonl',
