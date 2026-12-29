@@ -37,12 +37,12 @@ type Call struct {
 	// Response reads the blocks of the response, which is ResponseBytes long.
 	Response      func() ([]contextledger.Block, error)
 	ResponseBytes int
-	// AgentType and SpanID go with the call's tool definitions
-	// (models.LedgerCallRows).
+	// AgentType and SpanID go with the call's tool definitions and instruction
+	// files (models.LedgerCallRows).
 	AgentType string
 	SpanID    []byte
 	// Caller reads who the call was for, nil when that is not known. It is
-	// called for a call with tool definitions only.
+	// called for a call with tool definitions or instruction files only.
 	Caller func() models.IntegrityCaller
 }
 
@@ -55,7 +55,10 @@ type Entry struct {
 	Blocks []Block
 	// Tools are the tool definitions in the request's Blocks, nil while the hub
 	// does not ask for them (SetToolPins).
-	Tools     []models.ToolSighting
+	Tools []models.ToolSighting
+	// Files are the instruction files in the request's Blocks, in their order,
+	// under the same condition (SetInstructionFiles).
+	Files     []models.FileSighting
 	AgentType string
 	SpanID    []byte
 	models.IntegrityCaller
@@ -92,6 +95,7 @@ type Recorder struct {
 	sink   Sink
 	config atomic.Pointer[config]
 	pins   atomic.Bool
+	files  atomic.Bool
 	seed   maphash.Seed
 	queued atomic.Int64 // bytes
 	shards []*shard
@@ -112,7 +116,8 @@ type shard struct {
 	queue chan *Call
 	state *state
 	keyID uint32
-	pins  bool // the calls in state had their tool definitions sent
+	// The calls in state had their tool definitions and instruction files sent.
+	pins, files bool
 }
 
 // New starts a Recorder. It records nothing until it has a key.
@@ -159,6 +164,10 @@ func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint) {
 // SetToolPins sets whether entries have their tool definitions, by the rules of
 // contextledger.PinVersion.
 func (r *Recorder) SetToolPins(on bool) { r.pins.Store(on) }
+
+// SetInstructionFiles sets whether entries have their instruction files, by the
+// rules of contextledger.FilesVersion.
+func (r *Recorder) SetInstructionFiles(on bool) { r.files.Store(on) }
 
 // On reports whether calls are recorded.
 func (r *Recorder) On() bool { return r != nil && r.config.Load() != nil }
@@ -253,17 +262,26 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		s.state.clear() // hashes of another key never match
 		s.keyID = cfg.key.ID()
 	}
-	pins := r.pins.Load()
-	if pins && !s.pins {
-		s.state.clear() // threads that are running send their definitions too
+	pins, files := r.pins.Load(), r.files.Load()
+	if pins && !s.pins || files && !s.files {
+		s.state.clear() // threads that are running send theirs too
 	}
-	s.pins = pins
+	s.pins, s.files = pins, files
 	thread := threadOf(c)
 	entry, next, err := build(cfg, c, s.state.get(thread))
-	if err == nil && pins && len(entry.Blocks) <= contextledger.MaxBlocks {
-		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
-		if len(entry.Tools) > 0 && c.Caller != nil {
-			entry.IntegrityCaller = c.Caller()
+	var known []knownFile
+	if err == nil && len(entry.Blocks) <= contextledger.MaxBlocks {
+		if pins {
+			entry.Tools = toolSightings(cfg.key, entry.Blocks)
+		}
+		if files {
+			entry.Files, known = fileSightings(cfg.key, entry.Blocks, s.state.files(thread))
+		}
+		if len(entry.Tools)+len(entry.Files) > 0 {
+			entry.AgentType, entry.SpanID = c.AgentType, c.SpanID
+			if c.Caller != nil {
+				entry.IntegrityCaller = c.Caller()
+			}
 		}
 	}
 	switch {
@@ -277,6 +295,9 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		metrics.RecordLedgerCall("sink_full")
 	default:
 		s.state.add(thread, next)
+		if len(entry.Files) > 0 {
+			s.state.setFiles(thread, known)
+		}
 		metrics.RecordLedgerCall("recorded")
 	}
 }
@@ -301,6 +322,66 @@ func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting
 		out[i] = models.ToolSighting{Server: d.Server, Tool: d.Tool, HashVersion: contextledger.PinVersion, Hash: raw(key.Pin(d)), Flags: d.Flags}
 	}
 	return out
+}
+
+// maxFiles is how many instruction files count of one call, and how many
+// versions are remembered of a thread.
+const maxFiles = 512
+
+// knownFile is a version of an instruction file that a thread had.
+type knownFile struct {
+	path, content contextledger.Hash
+	sure          bool // it was the file, not possibly a pasted text
+}
+
+// fileSightings are the instruction files among the blocks an entry has rows
+// for, which come as its tool definitions do, and the versions the thread had
+// by then. known are those before the call.
+//
+// A file changed in the session when the thread had another version of it, and
+// not this one. Agents that a session starts have threads of their own, so
+// files that only one of them has are no change. A text that may be pasted does
+// not make the real file a changed one.
+func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([]models.FileSighting, []knownFile) {
+	var messages []contextledger.Block
+	first := 0
+	for _, b := range blocks {
+		if b.Part != contextledger.PartInput {
+			continue
+		}
+		if messages == nil {
+			first = b.Ordinal
+		}
+		messages = append(messages, b.Content)
+	}
+	files := contextledger.InstructionFiles(messages, first, maxFiles)
+	if len(files) == 0 {
+		return nil, known
+	}
+	known = slices.Clone(known) // the call may still be dropped
+	var out []models.FileSighting
+	for i := range files {
+		f := &files[i]
+		v := knownFile{key.FilePath(f), key.File(f), f.Confidence == contextledger.ConfidenceHigh}
+		had, hadPath := false, false
+		for _, k := range known {
+			if k.path == v.path && (k.sure || !v.sure) {
+				hadPath, had = true, had || k.content == v.content
+			}
+		}
+		if f.Partial() && (!hadPath || had) {
+			continue // of a file that is no instruction file, or sent again
+		}
+		if !had && len(known) < maxFiles {
+			known = append(known, v)
+		}
+		if hadPath && !had {
+			f.Flags = append(f.Flags, contextledger.FlagChanged)
+		}
+		out = append(out, models.FileSighting{Name: f.Name, HashVersion: contextledger.FilesVersion, Hash: raw(v.content), PathHash: raw(v.path),
+			Flags: f.Flags, Confidence: string(f.Confidence)})
+	}
+	return out, known
 }
 
 // threadOf is the thread a call belongs to. The client declares the session id,

@@ -29,6 +29,42 @@ import (
 // edgeNamespace is the one of the edge that sent a batch.
 var edgeNamespace = models.DefaultNamespace
 
+// An instruction file the database refuses costs neither the others of its batch,
+// nor the ledger's rows or the tool definitions.
+func TestRecordEdgeBatch_RefusedInstructionFiles_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		if e == pgtest.Postgres {
+			for _, name := range []string{"ledger_calls", "ledger_blocks"} {
+				require.NoError(t, db.Exec("CREATE TABLE "+name+"_all PARTITION OF "+name+" DEFAULT").Error)
+			}
+			require.NoError(t, db.Exec(`ALTER TABLE instruction_file_versions ADD CONSTRAINT refuse CHECK (name <> 'refused')`).Error)
+		} else {
+			require.NoError(t, db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON instruction_file_versions WHEN NEW.name = 'refused' BEGIN SELECT RAISE(ABORT, 'refused'); END`).Error)
+		}
+		id, err := uuid.NewV7()
+		require.NoError(t, err)
+		hash := bytes.Repeat([]byte{1}, 16)
+		b := testEdgeBatch("k1")
+		b.LedgerCalls = []*models.LedgerCallRows{{
+			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+				KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+			Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash}},
+			Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"},
+				{Name: "refused", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"},
+				{Name: "b.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"}},
+		}}
+		stored, err := h.RecordEdgeBatch(t.Context(), b)
+		require.NoError(t, err)
+		assert.True(t, stored)
+		var calls, tools, files int64
+		require.NoError(t, db.Model(&models.LedgerCall{}).Count(&calls).Error)
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Count(&tools).Error)
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Count(&files).Error)
+		assert.Equal(t, []int64{1, 1, 2}, []int64{calls, tools, files})
+	})
+}
+
 // A tool definition the database refuses costs neither the other definitions of
 // its batch, with their alerts, nor the ledger's rows or the usage. The edge does
 // not send the batch again.

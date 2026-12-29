@@ -499,7 +499,9 @@ const (
 	//     integrity_alert_sessions.trace_session, end_user and on_behalf_of
 	//     (defaulted), with indexes for an erasure and the retention.
 	//     Additive: no older code writes these tables.
-	SchemaVersion          = 102
+	// 103: ledger_settings.require_approved_files (defaulted false, additive;
+	//     midsommar-clean-p9x9.13, TAS-111).
+	SchemaVersion          = 103
 	MinReaderSchemaVersion = 94
 )
 

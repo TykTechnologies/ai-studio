@@ -1471,6 +1471,7 @@ TABLE ledger_settings
   column `classifier_sample` real NOT NULL
   column `session_days_from` date
   column `archive` text NOT NULL DEFAULT ""
+  column `require_approved_files` numeric NOT NULL DEFAULT false
   column `created_at` datetime
   column `updated_at` datetime
   constraint PRIMARY KEY (`id`)

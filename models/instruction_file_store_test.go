@@ -1,0 +1,204 @@
+package models_test
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+func migrateFiles(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	migrateIntegrity(t, db)
+	require.NoError(t, db.AutoMigrate(&models.InstructionFileVersion{}, &models.LedgerSettings{}))
+}
+
+// fileCall is a call of a session that had version v of CLAUDE.md.
+func fileCall(session string, v byte, at time.Time, flags ...string) *models.LedgerCallRows {
+	c := toolCall(session, 0, at)
+	c.Tools = nil
+	c.Files = []models.FileSighting{{Name: "CLAUDE.md", HashVersion: 1, Hash: hash(v), PathHash: hash(200), Flags: flags, Confidence: "high"}}
+	return c
+}
+
+func (i integrity) files(now time.Time, calls ...*models.LedgerCallRows) (opened int64) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Transaction(func(tx *gorm.DB) (err error) {
+		opened, err = models.StoreInstructionFiles(tx, calls, now)
+		return err
+	}))
+	return opened
+}
+
+func (i integrity) file(v byte) (f models.InstructionFileVersion) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Where("content_hash = ?", hash(v)).Order("id").First(&f).Error)
+	return f
+}
+
+func (i integrity) approveFile(v byte) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Model(&models.InstructionFileVersion{}).Where("id = ?", i.file(v).ID).Update("status", models.IntegrityApproved).Error)
+}
+
+func TestStoreInstructionFiles_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// Nothing is wrong with a new file, or with what Codex combines.
+		assert.Zero(t, i.files(now, fileCall("a", 1, now.Add(-time.Minute)), fileCall("b", 1, now.Add(time.Hour)),
+			fileCall("b", 2, now, contextledger.FlagCombined, contextledger.FlagCut)))
+		first := i.file(1)
+		assert.Equal(t, []any{"CLAUDE.md", int16(1), int32(1), models.IntegrityPending, uint(1), []byte("b-------")},
+			[]any{first.Name, first.HashVersion, first.KeyID, first.Status, first.LastAppID, first.LastSpanID})
+		assert.True(t, first.FirstSeenAt.Equal(now.Add(-time.Minute)))
+		assert.True(t, first.LastSeenAt.Equal(now))
+		assert.Equal(t, []string{contextledger.FlagCombined, contextledger.FlagCut}, i.file(2).Flags)
+		assert.Empty(t, i.alerts())
+
+		// A change in a session is the session's: the version has no flag. A
+		// session has one row, the surest.
+		unsure := fileCall("c", 3, now.Add(-time.Second), contextledger.FlagChanged)
+		unsure.Files[0].Confidence = "low"
+		assert.EqualValues(t, 1, i.files(now, unsure, fileCall("c", 3, now, contextledger.FlagChanged)))
+		alerts := i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, []any{models.IntegrityInstructionFile, i.file(3).ID, models.IntegrityAlertOpen, []string{contextledger.FlagChanged}},
+			[]any{alerts[0].Kind, alerts[0].VersionID, alerts[0].Status, alerts[0].Flags})
+		assert.Nil(t, alerts[0].PreviousVersionID)
+		assert.Empty(t, i.file(3).Flags)
+		var s models.IntegrityAlertSession
+		require.NoError(t, db.First(&s).Error)
+		assert.Equal(t, []any{"c", "claude_code", []byte("c-------"), hash(200), "high"}, []any{s.SessionID, s.AgentType, s.SpanID, s.PathHash, s.Confidence})
+		confidence := func(session string) (out string) {
+			require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Where("session_id = ?", session).Pluck("confidence", &out).Error)
+			return out
+		}
+		for _, step := range [][2]string{{"low", "low"}, {"high", "high"}, {"low", "high"}} { // also when it comes later
+			c := fileCall("later", 3, now)
+			c.Files[0].Confidence = step[0]
+			c.Files[0].Flags = []string{contextledger.FlagChanged}
+			i.files(now, c)
+			assert.Equal(t, step[1], confidence("later"))
+		}
+
+		// Hidden text, also in a version that is known.
+		assert.EqualValues(t, 1, i.files(now, fileCall("d", 4, now, contextledger.FlagTags)))
+		assert.Zero(t, i.files(now, fileCall("e", 4, now, contextledger.FlagTags)))
+		alerts = i.alerts()
+		require.Len(t, alerts, 2)
+		assert.Equal(t, []string{"d", "e"}, i.sessions(alerts[1].ID))
+
+		// An approval makes no other version an alert.
+		i.approveFile(1)
+		assert.Zero(t, i.files(now, fileCall("f", 1, now, contextledger.FlagChanged), fileCall("f", 2, now), fileCall("f", 5, now)))
+
+		// Only the setting does, from the next sighting on. What an alert says
+		// grows; an approved version has none.
+		require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, RetentionDays: 7}).Error)
+		assert.Zero(t, i.files(now, fileCall("f", 5, now)))
+		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Update("require_approved_files", true).Error)
+		require.Len(t, i.alerts(), 2)
+		assert.EqualValues(t, 1, i.files(now, fileCall("g", 1, now), fileCall("g", 4, now, contextledger.FlagTags), fileCall("g", 5, now)))
+		alerts = i.alerts()
+		require.Len(t, alerts, 3)
+		assert.Equal(t, []string{models.FlagNotApproved, contextledger.FlagTags}, alerts[1].Flags)
+		assert.Equal(t, []string{models.FlagNotApproved}, alerts[2].Flags)
+		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Update("require_approved_files", false).Error)
+		assert.Zero(t, i.files(now, fileCall("h", 6, now)))
+
+		// The same content under another name, key or rules is another version.
+		for n, change := range []func(*models.LedgerCallRows){
+			func(c *models.LedgerCallRows) { c.Files[0].Name = "AGENTS.md" },
+			func(c *models.LedgerCallRows) { c.Call.KeyID = 2 },
+			func(c *models.LedgerCallRows) { c.Files[0].HashVersion = 2 },
+		} {
+			c := fileCall("i", 1, now)
+			change(c)
+			i.files(now, c)
+			var count int64
+			require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("content_hash = ?", hash(1)).Count(&count).Error)
+			assert.EqualValues(t, n+2, count)
+		}
+	})
+}
+
+// Replicas that store the same files at once, in batches of another order, each
+// with something else to say of them, neither fail nor lose a flag.
+func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const files = 200
+	flags := []string{contextledger.FlagBidi, contextledger.FlagTags, contextledger.FlagHidden, contextledger.FlagChanged}
+	batch := func(session, flag string, reverse bool) *models.LedgerCallRows {
+		c := fileCall(session, 1, now)
+		c.Files = nil
+		for n := range files {
+			if reverse {
+				n = files - 1 - n
+			}
+			c.Files = append(c.Files, models.FileSighting{Name: fmt.Sprint(n, ".md"), HashVersion: 1, Hash: hash(1), PathHash: hash(2), Flags: []string{flag}, Confidence: "high"})
+		}
+		return c
+	}
+	i.files(now, batch("first", contextledger.FlagBidi, false))
+	var wg sync.WaitGroup
+	errs := make([]error, len(flags))
+	for r, flag := range flags {
+		wg.Go(func() {
+			errs[r] = db.Transaction(func(tx *gorm.DB) error {
+				_, err := models.StoreInstructionFiles(tx, []*models.LedgerCallRows{batch(fmt.Sprint("s", r), flag, r%2 == 0)}, now)
+				return err
+			})
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	alerts := i.alerts()
+	require.Len(t, alerts, files)
+	for _, a := range alerts {
+		// The version keeps the first flags; changed is known only from its session.
+		assert.ElementsMatch(t, flags, a.Flags)
+	}
+	var sessions int64
+	require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Count(&sessions).Error)
+	assert.EqualValues(t, files*(len(flags)+1), sessions)
+}
+
+func TestInstructionFiles_PruneAndErase_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...)) // where the traces are
+		require.NoError(t, db.AutoMigrate(&models.LedgerSettings{}))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		old := now.AddDate(0, 0, -100)
+		i.files(now, fileCall("a", 1, old), fileCall("b", 2, old), fileCall("c", 3, old, contextledger.FlagTags), fileCall("d", 4, now))
+		i.approveFile(1)
+		n, err := models.PruneInstructionFiles(db, now)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		var left int64
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("content_hash <> ?", hash(2)).Count(&left).Error)
+		assert.EqualValues(t, 3, left)
+
+		_, err = models.PurgeAgentTraceContent(db, 1, [][]byte{[]byte("c-------")})
+		require.NoError(t, err)
+		assert.Empty(t, i.file(3).LastSpanID)
+		assert.Zero(t, i.file(3).LastAppID)
+		assert.Equal(t, []byte("d-------"), i.file(4).LastSpanID)
+	})
+}

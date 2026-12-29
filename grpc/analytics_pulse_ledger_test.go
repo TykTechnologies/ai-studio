@@ -385,3 +385,30 @@ func TestSendAnalyticsPulse_ToolDefinitionNamespaces_Postgres(t *testing.T) {
 		assert.Equal(t, []string{models.DefaultNamespace, "team-a", "team-b"}, namespaces)
 	})
 }
+
+// Instruction files come with a call's rows, and an alert for one that changed.
+func TestSendAnalyticsPulse_InstructionFiles_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is Enterprise")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a, b := ledgerReplicas(t, e, db)
+		c := wireCall("gw", time.Now().UTC().Truncate(time.Microsecond), 1)
+		c.AgentType, c.InstructionFileVersion = "claude_code", contextledger.FilesVersion
+		hash := []byte(strings.Repeat("h", 16))
+		c.InstructionFiles = []*pb.InstructionFileProto{{Name: "CLAUDE.md", Hash: hash, PathHash: hash, Confidence: "high", Flags: []string{contextledger.FlagChanged}},
+			{Name: "/work/CLAUDE.md", Hash: hash, PathHash: hash, Confidence: "high"}}
+		for _, s := range []*ControlServer{a, b} { // the second time is a repeat
+			_, err := s.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
+				SequenceNumber: 1, LedgerCalls: []*pb.LedgerCallProto{c}})
+			require.NoError(t, err)
+		}
+		var names []string
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Pluck("name", &names).Error)
+		assert.Equal(t, []string{"CLAUDE.md"}, names)
+		var alerts, sessions int64
+		require.NoError(t, db.Model(&models.IntegrityAlert{}).Count(&alerts).Error)
+		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Count(&sessions).Error)
+		assert.Equal(t, []int64{1, 1}, []int64{alerts, sessions})
+	})
+}

@@ -652,6 +652,8 @@ message ContextLedgerConfig {
   // The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
   // 0, or a version the edge does not have: it sends none.
   uint32 tool_pin_version = 7;
+  // The same for LedgerCallProto.instruction_files (contextledger.FilesVersion).
+  uint32 instruction_file_version = 8;
 }
 
 // LedgerClassifierConfig is the decision model an edge asks for the category of

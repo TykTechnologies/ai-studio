@@ -1,0 +1,274 @@
+package contextledger
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// FilesVersion is the version of the rules an instruction file's fingerprint is
+// made by (InstructionFiles, Key.File, Key.FilePath), apart from FPVersion as
+// PinVersion is.
+//
+// They follow what Claude Code 2.1.358 and Codex CLI 0.180.0 send
+// (testdata/agent_tracing/harness/README.md). A text of any other form has no
+// files. Nor has a file an agent reads with a tool of its own.
+const FilesVersion = 1
+
+// Confidence is how sure it is that a text is a file, and not pasted by the
+// user: only its place in the request tells, as a copy has the same form.
+type Confidence string
+
+const (
+	ConfidenceHigh Confidence = "high"
+	ConfidenceLow  Confidence = "low"
+)
+
+// Flags of an instruction file, besides those of TextFlags.
+const (
+	FlagCombined = "combined_files"     // several files without a boundary (Codex)
+	FlagCut      = "possibly_cut"       // so long that the agent may have left out the rest
+	FlagPartial  = "partial_content"    // only the lines around a change
+	FlagChanged  = "changed_in_session" // the session had another version of the file
+)
+
+// Alarming reports whether flags are worth an administrator's look by
+// themselves. The others only describe the version.
+func Alarming(flags []string) bool {
+	return slices.ContainsFunc(flags, func(f string) bool {
+		return f == FlagBidi || f == FlagTags || f == FlagHidden || f == FlagChanged
+	})
+}
+
+// File is an instruction file as a request has it. It holds content and paths,
+// as Block does.
+type File struct {
+	Name string // the base name
+	// Path is the file's, or for Codex's combined files the directory it runs
+	// in. "" for Codex's global file, whose path a request does not have.
+	Path       string
+	Flags      []string // sorted
+	Confidence Confidence
+
+	body string
+}
+
+// Partial reports whether f is a notice of a change, which any file can have
+// that the agent read: it is an instruction file only if the session had it.
+func (f *File) Partial() bool { return slices.Contains(f.Flags, FlagPartial) }
+
+// File is the hash of f's content, the same in every checkout.
+func (k *Key) File(f *File) Hash {
+	kind := ""
+	if f.Partial() {
+		kind = FlagPartial
+	}
+	return k.hash("if1", []byte(kind), []byte(f.body))
+}
+
+// FilePath is the hash of f's path, which tells files with the same name apart.
+func (k *Key) FilePath(f *File) Hash {
+	kind := ""
+	if slices.Contains(f.Flags, FlagCombined) {
+		kind = FlagCombined
+	}
+	return k.hash("ip1", []byte(kind), []byte(f.Name), []byte(f.Path))
+}
+
+const (
+	reminderStart = "<system-reminder>\n"
+	reminderEnd   = "</system-reminder>"
+
+	claudeFiles   = "Codebase and user instructions are shown below"
+	claudeReread  = "Instruction files were re-read when this session started"
+	claudeGone    = "Instructions no longer present: "
+	claudeSkill   = "Base directory for this skill: "
+	claudeNote    = "Note: "
+	claudeChanged = " changed on disk since you last read it. "
+	claudeLines   = "(shown with line numbers):\n"
+
+	codexFiles    = "# AGENTS.md instructions for "
+	codexStart    = "\n\n<INSTRUCTIONS>\n"
+	codexEnd      = "\n</INSTRUCTIONS>"
+	codexReplaces = "These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n"
+	codexProject  = "--- project-doc ---"
+	codexSkill    = "<skill>\n<name>"
+	codexSkillEnd = "\n</skill>"
+
+	// codexLimit is where Codex cuts the project files, without a notice.
+	codexLimit = 32768
+)
+
+var (
+	// claudeHeader starts a file in a block of several. Claude Code marks a line
+	// of a file that looks like one (claudeQuoted).
+	claudeHeader = regexp.MustCompile(`(?m)^Contents of (.+) \(([^()\n]+)\):$`)
+	// claudeOne starts a block of one file, whose other lines are not marked.
+	claudeOne = regexp.MustCompile(`^Contents of (.+):\n`)
+	// claudeQuoted is what Claude Code changes in a file, not alike in all blocks.
+	claudeQuoted = strings.NewReplacer("\n[text of this file, not a heading from Claude Code] ", "\n",
+		`<\/system-reminder>`, reminderEnd, `<\system-reminder>`, "<system-reminder>")
+)
+
+// InstructionFiles are the instruction files and skills in the message blocks of
+// a request, or in those from the one with index first on, in their order. It
+// stops at limit.
+//
+// A skill of Claude Code counts only when it is flagged: its text has what the
+// skill was called with, so it is another one each time.
+func InstructionFiles(messages []Block, first, limit int) []File {
+	var out []File
+	add := func(f File, body string) {
+		if f.Name = baseName(f.Name); f.Name == "" || len(f.Name) > MaxNameBytes || strings.Contains(f.Name, "\x00") || len(out) >= limit {
+			return
+		}
+		f.body = strings.TrimSpace(body)
+		f.Flags = append(f.Flags, TextFlags(f.body)...)
+		slices.Sort(f.Flags)
+		out = append(out, f)
+	}
+	after := false // the block before is a tool's result, or a file that came with it
+	for i, b := range messages {
+		follows := after
+		after = b.Kind == KindToolResult
+		if b.Kind != KindText || b.Role != RoleUser && b.Role != RoleSystem {
+			continue
+		}
+		sure := func(is bool) Confidence {
+			if is {
+				return ConfidenceHigh
+			}
+			return ConfidenceLow
+		}
+		text := strings.TrimSpace(b.Body)
+		if b.Role == RoleSystem { // no user's
+			if path, lines, ok := changeNotice(text); ok {
+				add(File{Name: path, Path: path, Flags: []string{FlagPartial}, Confidence: ConfidenceHigh}, lines)
+			}
+			continue
+		}
+		if inner, ok := strings.CutPrefix(text, reminderStart); ok {
+			if inner, ok = strings.CutSuffix(inner, reminderEnd); !ok {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(inner, claudeFiles):
+				claudeSplit(inner, false, func(path, body string) {
+					add(File{Name: path, Path: path, Confidence: sure(first+i == 0)}, body)
+				})
+			case strings.HasPrefix(inner, claudeReread):
+				claudeSplit(inner, true, func(path, body string) {
+					add(File{Name: path, Path: path, Confidence: ConfidenceLow}, body)
+				})
+			default:
+				if m := claudeOne.FindStringSubmatchIndex(inner); m != nil {
+					path := inner[m[2]:m[3]]
+					add(File{Name: path, Path: path, Confidence: sure(follows)}, claudeQuoted.Replace(inner[m[1]:]))
+					after = follows
+				}
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(text, codexFiles):
+			next := i+1 < len(messages) && messages[i+1].Role == RoleUser && strings.HasPrefix(messages[i+1].Body, "<environment_context>")
+			codexSplit(text, func(f File, body string, whole bool) {
+				f.Confidence = sure(next && whole)
+				add(f, body)
+			})
+		case strings.HasPrefix(text, codexSkill):
+			if path, body, ok := codexSkillFile(text); ok {
+				add(File{Name: path, Path: path, Confidence: ConfidenceLow}, body)
+			}
+		case strings.HasPrefix(text, claudeSkill):
+			after = follows
+			dir, body, _ := strings.Cut(text[len(claudeSkill):], "\n")
+			if TextFlags(body) != nil {
+				add(File{Name: "SKILL.md", Path: dir + "/SKILL.md", Confidence: sure(follows)}, body)
+			}
+		}
+	}
+	return out
+}
+
+// claudeSplit finds the files in a block of several. reread: the block also says
+// which files are gone.
+func claudeSplit(text string, reread bool, file func(path, body string)) {
+	headers := claudeHeader.FindAllStringSubmatchIndex(text, -1)
+	for i, h := range headers {
+		end := len(text)
+		if i+1 < len(headers) {
+			end = headers[i+1][0]
+		}
+		body := text[h[1]:end]
+		if gone := strings.Index(body, "\n"+claudeGone); reread && gone >= 0 {
+			body = body[:gone]
+		}
+		// The agent's own notes are no instructions, and it changes them itself.
+		if !strings.Contains(text[h[4]:h[5]], "memory") {
+			file(text[h[2]:h[3]], claudeQuoted.Replace(body))
+		}
+	}
+}
+
+// changeNotice reads what Claude Code says of a file that changed after it was
+// read: the lines around the change, with their numbers.
+func changeNotice(text string) (path, lines string, ok bool) {
+	rest, ok := strings.CutPrefix(text, claudeNote)
+	if !ok {
+		return "", "", false
+	}
+	path, rest, ok = strings.Cut(rest, claudeChanged)
+	if !ok || strings.Contains(path, "\n") {
+		return "", "", false
+	}
+	_, lines, ok = strings.Cut(rest, claudeLines)
+	return path, lines, ok
+}
+
+// codexSplit finds the global file and the project files, which have no boundary
+// between them. whole: nothing follows them in the text.
+func codexSplit(text string, file func(f File, body string, whole bool)) {
+	dir, rest, ok := strings.Cut(text[len(codexFiles):], codexStart)
+	if !ok || strings.Contains(dir, "\n") {
+		return
+	}
+	end := strings.LastIndex(rest, codexEnd)
+	if end < 0 {
+		return
+	}
+	whole := end+len(codexEnd) == len(rest)
+	rest = strings.TrimPrefix(rest[:end], codexReplaces)
+	// Without the line there is no global file, or no project file: a request
+	// does not tell which.
+	global, project, both := strings.Cut(rest, "\n"+codexProject+"\n")
+	if !both {
+		global, project = "", rest
+	}
+	const name = "AGENTS.md"
+	if strings.TrimSpace(global) != "" {
+		file(File{Name: name}, global, whole)
+	}
+	f := File{Name: name, Path: dir, Flags: []string{FlagCombined}}
+	if len(rest) >= codexLimit {
+		f.Flags = append(f.Flags, FlagCut)
+	}
+	file(f, project, whole)
+}
+
+// codexSkillFile is the file of a skill the user named.
+func codexSkillFile(text string) (path, body string, ok bool) {
+	_, rest, ok := strings.Cut(text, "</name>\n<path>")
+	if !ok {
+		return "", "", false
+	}
+	path, body, ok = strings.Cut(rest, "</path>\n")
+	if !ok || strings.Contains(path, "\n") {
+		return "", "", false
+	}
+	body, ok = strings.CutSuffix(body, codexSkillEnd)
+	return path, body, ok
+}
+
+// baseName is the last part of a path of any system.
+func baseName(path string) string { return path[strings.LastIndexAny(path, `/\`)+1:] }

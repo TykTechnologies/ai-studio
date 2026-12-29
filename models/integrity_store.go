@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -260,9 +261,9 @@ func storeIntegrityAlerts(tx *gorm.DB, kind IntegrityKind, alerts []*IntegrityAl
 	}
 	var add []IntegrityAlertSession
 	for batch := range slices.Chunk(seen, integrityBatch) {
-		versions, lastSeen := make([]uint, len(batch)), map[uint]time.Time{}
+		versions, lastSeen, flags := make([]uint, len(batch)), map[uint]time.Time{}, map[uint][]string{}
 		for i, a := range batch {
-			versions[i], lastSeen[a.VersionID] = a.VersionID, a.LastSeenAt
+			versions[i], lastSeen[a.VersionID], flags[a.VersionID] = a.VersionID, a.LastSeenAt, a.Flags
 		}
 		var rows []IntegrityAlert
 		if err := tx.Where("kind = ? AND version_id IN ?", kind, versions).Order("version_id").Find(&rows).Error; err != nil {
@@ -270,6 +271,11 @@ func storeIntegrityAlerts(tx *gorm.DB, kind IntegrityKind, alerts []*IntegrityAl
 		}
 		var again []*IntegrityAlert
 		for _, a := range rows {
+			if len(mergeFlags(a.Flags, flags[a.VersionID])) > len(a.Flags) {
+				if err := addAlertFlags(tx, a.ID, flags[a.VersionID]); err != nil {
+					return 0, err
+				}
+			}
 			if at := lastSeen[a.VersionID]; at.Sub(a.LastSeenAt) >= integritySeenEvery {
 				row := a
 				row.ID, row.LastSeenAt = 0, at
@@ -286,14 +292,45 @@ func storeIntegrityAlerts(tx *gorm.DB, kind IntegrityKind, alerts []*IntegrityAl
 			}
 		}
 	}
-	slices.SortStableFunc(add, func(a, b IntegrityAlertSession) int {
+	key := func(a, b IntegrityAlertSession) int {
 		return cmp.Or(cmp.Compare(a.AlertID, b.AlertID), cmp.Compare(a.AppID, b.AppID), cmp.Compare(a.UserID, b.UserID),
-			cmp.Compare(a.SessionID, b.SessionID), a.SeenAt.Compare(b.SeenAt))
+			cmp.Compare(a.SessionID, b.SessionID))
+	}
+	slices.SortStableFunc(add, func(a, b IntegrityAlertSession) int {
+		return cmp.Or(key(a, b), cmp.Compare(sureness(b.Confidence), sureness(a.Confidence)), a.SeenAt.Compare(b.SeenAt))
 	})
+	add = slices.CompactFunc(add, func(a, b IntegrityAlertSession) bool { return key(a, b) == 0 })
 	if len(add) == 0 {
 		return res.RowsAffected, nil
 	}
-	return res.RowsAffected, tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(add, 100).Error
+	known := clause.OnConflict{DoNothing: true}
+	if kind == IntegrityInstructionFile { // what may have been pasted at first can turn out to be the file
+		known = clause.OnConflict{Columns: []clause.Column{{Name: "alert_id"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"confidence", "path_hash"}),
+			Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?",
+				contextledger.ConfidenceHigh, contextledger.ConfidenceHigh)}}}
+	}
+	return res.RowsAffected, tx.Clauses(known).CreateInBatches(add, 100).Error
+}
+
+func sureness(confidence string) int {
+	if confidence == string(contextledger.ConfidenceHigh) {
+		return 1
+	}
+	return 0
+}
+
+// mergeFlags are the flags of both, sorted; nil for none.
+func mergeFlags(a, b []string) []string { return distinct(slices.Concat(a, b)) }
+
+// addAlertFlags adds what a later session says of an alert's version. Another
+// replica may add to it at once.
+func addAlertFlags(tx *gorm.DB, id uint, flags []string) error {
+	var a IntegrityAlert
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&a, id).Error; err != nil {
+		return err
+	}
+	return tx.Model(&a).Select("Flags").Updates(&IntegrityAlert{Flags: mergeFlags(a.Flags, flags)}).Error
 }
 
 // PruneToolDefinitionPins deletes the versions nobody approved that have no
@@ -306,9 +343,9 @@ func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// forgetIntegritySpans takes an App's spans off the tool definitions that name
-// them as a call to look at, in StoreToolDefinitions' order. The sessions of
-// alerts stay (linkIntegritySpans).
+// forgetIntegritySpans takes an App's spans off the tool definitions and
+// instruction files that name them as a call to look at. The rows are locked in
+// the order they are stored in. The sessions of alerts stay (linkIntegritySpans).
 func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 	var pins []ToolDefinitionPin
 	for ids := range slices.Chunk(spanIDs, purgeChunk) {
@@ -318,7 +355,10 @@ func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 		}
 		pins = append(pins, rows...)
 	}
-	return forgetPinSpans(db, pins)
+	if err := forgetPinSpans(db, pins); err != nil {
+		return err
+	}
+	return forgetFileSpans(db, appID, spanIDs)
 }
 
 // forgetPinSpans takes the spans off pins that still have them.

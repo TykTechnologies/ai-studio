@@ -1563,6 +1563,7 @@ TABLE ledger_settings
   column classifier_sample numeric(numeric) nullable=NO
   column session_days_from date(date) nullable=YES
   column archive text(text) nullable=NO default=''::text
+  column require_approved_files boolean(bool) nullable=NO default=false
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE ledger_turn_rollups
