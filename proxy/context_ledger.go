@@ -113,13 +113,14 @@ func queueLedgerCall(r *http.Request, format string, answer ledgerAnswer, reqBod
 	})
 }
 
-// ledgerAgentType is the agent type of a call's tool definitions, "" for one that
-// is no CatalogAgentType.ID: a client can declare any text.
+// ledgerAgentType is the agent type of a call's tool definitions, spelled as a
+// CatalogAgentType.ID: a client can declare claude-code for claude_code. It need
+// not be in the catalog. "" for one that is too long.
 func ledgerAgentType(id string) string {
 	if len(id) > 64 {
 		return ""
 	}
-	return id
+	return models.DiscoveredAgentTypeID(id)
 }
 
 // ledgerSpanID is the call's trace span, nil with tracing off.

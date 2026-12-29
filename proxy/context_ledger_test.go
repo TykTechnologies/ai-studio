@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -142,6 +143,18 @@ func TestLedger_ToolDefinitions(t *testing.T) {
 	assert.Equal(t, "claude_code", e.AgentType)
 	assert.Contains(t, []int{0, 8}, len(e.SpanID))
 	assert.Empty(t, ledgerAgentType(strings.Repeat("x", 65)))
+}
+
+// A declared agent type has the tool definitions of the type it names.
+func TestLedger_ToolDefinitionsOfADeclaredAgent(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+ledgerBody[1:],
+		append(slices.Clone(claudeCodeHeaders), authidentity.HeaderAgentType, "claude-code")...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	assert.Equal(t, models.AgentTypeClaudeCode, entries[0].AgentType)
 }
 
 // A client that signed in can't have its tool definitions kept under another
