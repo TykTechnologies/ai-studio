@@ -1,0 +1,240 @@
+// Package toolrule decides what a policy's tool_rules say about one tool call
+// of a coding agent. The hook on the developer's machine and the replay in AI
+// Studio both use it, so that they agree. Rules reach the machine in a Bundle
+// that AI Studio signs.
+//
+// It reads commands and paths as text: a rule is about what the agent's call
+// says, and about what that runs through the usual wrappers (see wrappers). An
+// allow rule counts only for a command line that consists of a short list of
+// plain parts (see plainPart), and a deny or ask rule that cannot be decided is
+// reported as a Gap. A read or write rule is about the agent's file tools.
+//
+// It only depends on the standard library and package permission, and does no
+// I/O, so that a command line client can embed it.
+package toolrule
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+)
+
+// Outcome is what a rule does with a call that it matches.
+type Outcome string
+
+const (
+	Allow Outcome = "allow"
+	Deny  Outcome = "deny"
+	Ask   Outcome = "ask"
+)
+
+// Mode says whether rules are applied.
+type Mode string
+
+const (
+	Enforce Mode = "enforce"
+	// LogOnly rules only say what they would have done.
+	LogOnly Mode = "log_only"
+)
+
+// Rule is a rule of the policy (agentpolicy.ToolRule), in the same JSON.
+type Rule struct {
+	ID string `json:"id"`
+	// Rule is in the grammar of package permission.
+	Rule    string  `json:"rule"`
+	Outcome Outcome `json:"outcome"`
+	Reason  string  `json:"reason,omitempty"`
+	// Mode empty is Enforce.
+	Mode Mode `json:"mode,omitempty"`
+	// OnUnavailable is Deny or Allow, for when the machine has no valid
+	// bundle. Evaluate does not look at it.
+	OnUnavailable Outcome `json:"on_unavailable,omitempty"`
+}
+
+// Call is one tool call. Kind says which of the other fields it has.
+type Call struct {
+	Kind permission.Kind
+	// Command is the shell's command line.
+	Command string
+	// Path is the file as the agent names it, and ResolvedPath the same
+	// without symbolic links, if the caller can look.
+	Path, ResolvedPath string
+	// Server and Tool are the names of an MCP server and its tool.
+	Server, Tool string
+	// Cwd and Home are absolute directories, "" if not known.
+	Cwd, Home string
+	// OS is a GOOS.
+	OS string
+}
+
+// NotEvaluable is the Gap of a call that lacks what a rule needs to decide,
+// such as the working directory for a relative path.
+const NotEvaluable = "not_evaluable"
+
+// Decision is what the rules say about a call. Without an Outcome they say
+// nothing, and the agent's own permissions decide.
+type Decision struct {
+	Outcome Outcome
+	// RuleID and Reason are those of the rule that decided.
+	RuleID, Reason string
+	// WouldBe is what the log-only rules alone say, nil for nothing.
+	WouldBe *Decision
+	// Gap is why the decision may be incomplete, "" for no reason.
+	Gap string
+}
+
+// Set is a list of rules, ready to evaluate. It can be used concurrently.
+type Set struct{ enforced, logged []rule }
+
+type rule struct {
+	Rule
+	kind permission.Kind
+	// text is the pattern of a shell rule, and server and tool of an MCP one.
+	text         glob
+	server, tool string
+	path         pathPattern
+}
+
+// NewSet prepares rules. It fails if one of them is not valid.
+func NewSet(rules []Rule) (*Set, error) {
+	s := &Set{}
+	for _, r := range rules {
+		p, err := permission.Parse(r.Rule)
+		if err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+		}
+		out := rule{Rule: r, kind: p.Kind}
+		switch p.Kind {
+		case permission.Shell:
+			out.text = newGlob(p.Pattern)
+		case permission.MCP:
+			out.server, out.tool = p.Server, p.Tool
+		default:
+			out.path = newPathPattern(p.Pattern)
+		}
+		switch r.Outcome {
+		case Allow, Deny, Ask:
+		default:
+			return nil, fmt.Errorf("rule %q: unknown outcome %q", r.ID, r.Outcome)
+		}
+		switch r.Mode {
+		case "", Enforce:
+			s.enforced = append(s.enforced, out)
+		case LogOnly:
+			s.logged = append(s.logged, out)
+		default:
+			return nil, fmt.Errorf("rule %q: unknown mode %q", r.ID, r.Mode)
+		}
+	}
+	return s, nil
+}
+
+// Evaluate decides about one call. Deny beats ask, and ask beats allow; of
+// several such rules, the first one counts.
+//
+// A deny or ask rule counts if it matches any part of the call: one command of
+// a line, or the path with or without its links. An allow rule skips the
+// agent's own question, so every part needs one, and the line has to be
+// understood in full.
+func (s *Set) Evaluate(c Call) Decision {
+	var v subject
+	switch c.Kind {
+	case permission.Shell:
+		v = newLine(c.Command, c.OS)
+	case permission.Read, permission.Write:
+		v = newFile(c)
+	case permission.MCP:
+		v = mcpCall{c.Server, c.Tool}
+	default:
+		return Decision{}
+	}
+	d := decide(s.enforced, c.Kind, v)
+	if would := decide(s.logged, c.Kind, v); would != (Decision{}) {
+		if would.Outcome != "" {
+			d.WouldBe = &Decision{Outcome: would.Outcome, RuleID: would.RuleID, Reason: would.Reason}
+		} else if d.Outcome == "" {
+			d.Gap = would.Gap
+		}
+	}
+	return d
+}
+
+// subject is a call as rules of its kind see it.
+type subject interface {
+	// restricted reports whether a deny or ask rule matches. known is false if
+	// that cannot be told.
+	restricted(r *rule) (match, known bool)
+	// parts is how many parts need an allow rule, 0 if none can allow it.
+	parts() int
+	allowed(part int, r *rule) bool
+}
+
+func decide(rules []rule, kind permission.Kind, v subject) Decision {
+	unknown := false
+	for _, outcome := range []Outcome{Deny, Ask} {
+		for i := range rules {
+			r := &rules[i]
+			if r.kind != kind || r.Outcome != outcome {
+				continue
+			}
+			match, known := v.restricted(r)
+			if match {
+				return Decision{Outcome: outcome, RuleID: r.ID, Reason: r.Reason}
+			}
+			unknown = unknown || !known
+		}
+	}
+	if unknown {
+		return Decision{Gap: NotEvaluable}
+	}
+	var first *rule
+	for part := range v.parts() {
+		by := (*rule)(nil)
+		for i := range rules {
+			if r := &rules[i]; r.kind == kind && r.Outcome == Allow && v.allowed(part, r) {
+				by = r
+				break
+			}
+		}
+		if by == nil {
+			return Decision{}
+		}
+		if first == nil {
+			first = by
+		}
+	}
+	if first == nil {
+		return Decision{}
+	}
+	return Decision{Outcome: Allow, RuleID: first.ID, Reason: first.Reason}
+}
+
+// glob is a pattern split at its wildcards.
+type glob []string
+
+func newGlob(pattern string) glob { return strings.Split(pattern, "*") }
+
+// canStart reports whether the pattern could match a text that starts with s.
+func (g glob) canStart(s string) bool {
+	return strings.HasPrefix(s, g[0]) || strings.HasPrefix(g[0], s)
+}
+
+func (g glob) match(s string) bool {
+	if len(g) == 1 {
+		return s == g[0]
+	}
+	first, last := g[0], g[len(g)-1]
+	if len(s) < len(first)+len(last) || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
+		return false
+	}
+	s = s[len(first) : len(s)-len(last)]
+	for _, part := range g[1 : len(g)-1] {
+		i := strings.Index(s, part)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(part):]
+	}
+	return true
+}

@@ -1,0 +1,287 @@
+package toolrule
+
+import (
+	"path"
+	"strings"
+)
+
+// base is what a path pattern starts from.
+type base int
+
+const (
+	anywhere base = iota // it starts with **
+	fromRoot
+	fromHome
+	fromCwd
+)
+
+// pathPattern is a path pattern in segments, without its base.
+type pathPattern struct {
+	base  base
+	drive string // of a Windows path, such as "C:"
+	// segments has nil for **. lower is the same in lower case.
+	segments, lower []glob
+}
+
+func newPathPattern(pattern string) pathPattern {
+	var p pathPattern
+	switch {
+	case strings.HasPrefix(pattern, "/"):
+		p.base, pattern = fromRoot, pattern[1:]
+	case hasDrive(pattern):
+		p.base, p.drive, pattern = fromRoot, strings.ToUpper(pattern[:2]), strings.TrimPrefix(pattern[2:], "/")
+	case pattern == "~" || strings.HasPrefix(pattern, "~/"):
+		p.base, pattern = fromHome, strings.TrimPrefix(pattern[1:], "/")
+	case pattern != "**" && !strings.HasPrefix(pattern, "**/"):
+		p.base = fromCwd
+	}
+	for _, s := range split(pattern) {
+		if s == "**" {
+			p.segments, p.lower = append(p.segments, nil), append(p.lower, nil)
+			continue
+		}
+		p.segments, p.lower = append(p.segments, newGlob(s)), append(p.lower, newGlob(strings.ToLower(s)))
+	}
+	return p
+}
+
+func hasDrive(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && (p[0]|0x20) >= 'a' && (p[0]|0x20) <= 'z' && (len(p) == 2 || p[2] == '/')
+}
+
+func split(p string) []string {
+	if p == "" {
+		return nil
+	}
+	return strings.Split(p, "/")
+}
+
+// location is a clean path in segments.
+type location struct {
+	// abs is false for a path whose directory is not known.
+	abs bool
+	// drive of a Windows path is "C:", or the server and share, or "//?" for
+	// a device.
+	drive    string
+	segments []string
+}
+
+// unknownDevice is the drive of a path such as \\?\GLOBALROOT\x or \\.\pipe\x.
+// What it leads to is not known, so nothing allows it.
+const unknownDevice = "//?"
+
+// remote is a path on a share, or on a device that has no drive's name. It can
+// be a file that also has a path on a drive.
+func (l location) remote() bool { return strings.HasPrefix(l.drive, "//") }
+
+func (l location) lower() location {
+	out := l
+	out.segments = make([]string, len(l.segments))
+	for i, s := range l.segments {
+		out.segments[i] = strings.ToLower(s)
+	}
+	return out
+}
+
+// file is a call of a file tool.
+type file struct {
+	// paths are the file with and without symbolic links, as far as known.
+	paths []places
+	// lower are the same in lower case where the system usually ignores case.
+	// A rule that restricts then does so too.
+	lower []places
+}
+
+// places are a path and the directories that patterns start from.
+type places struct{ path, cwd, home location }
+
+func (p places) lower() places { return places{p.path.lower(), p.cwd.lower(), p.home.lower()} }
+
+func newFile(c Call) subject {
+	windows := c.OS == "windows"
+	var f file
+	home := locate(c.Home, location{}, location{}, windows)
+	cwd := locate(c.Cwd, location{}, home, windows)
+	for _, p := range []string{c.Path, c.ResolvedPath} {
+		if p == "" {
+			continue
+		}
+		at := places{locate(p, cwd, home, windows), cwd, home}
+		f.paths = append(f.paths, at)
+		if windows || c.OS == "darwin" {
+			f.lower = append(f.lower, at.lower())
+		}
+	}
+	return f
+}
+
+// cutDevice cuts what starts a path of a Windows device.
+func cutDevice(p string) (string, bool) {
+	for _, start := range []string{"//?/", "//./", "/??/"} {
+		if rest, ok := strings.CutPrefix(p, start); ok {
+			return rest, true
+		}
+	}
+	return p, false
+}
+
+// locate makes p absolute and clean.
+func locate(p string, cwd, home location, windows bool) location {
+	var out location
+	if windows {
+		p = strings.ReplaceAll(p, `\`, "/")
+		if device, ok := cutDevice(p); ok {
+			p = device
+			switch {
+			case len(p) >= 2 && hasDrive(p[:2]):
+			case len(p) >= 4 && strings.EqualFold(p[:4], "UNC/"):
+				p = "//" + p[4:]
+			default:
+				out.drive, p = unknownDevice, "/"+p
+			}
+		}
+		if out.drive != "" {
+			// It has its root.
+		} else if strings.HasPrefix(p, "//") {
+			server, rest, _ := strings.Cut(strings.TrimLeft(p, "/"), "/")
+			share, rest, _ := strings.Cut(rest, "/")
+			out.drive, p = "//"+strings.ToUpper(server+"/"+share), "/"+rest
+		} else if len(p) >= 2 && p[1] == ':' && hasDrive(p[:2]) {
+			out.drive, p = strings.ToUpper(p[:2]), p[2:]
+			if !strings.HasPrefix(p, "/") && out.drive != cwd.drive {
+				p = "/" + p
+			}
+		}
+	}
+	var from location
+	switch {
+	case p == "" && out.drive == "":
+		return out
+	case strings.HasPrefix(p, "/"):
+		from.abs, from.drive = true, out.drive
+		if out.drive == "" {
+			from.drive = cwd.drive
+		}
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		if !home.abs {
+			return out
+		}
+		from, p = home, p[1:]
+	default:
+		from = cwd
+	}
+	segments := split(p)
+	if windows {
+		// Windows ignores dots and spaces at the end of a name, and what
+		// follows a colon is a stream of the same file.
+		for i, s := range segments {
+			s, _, _ = strings.Cut(s, ":")
+			if s != "." && s != ".." {
+				s = strings.TrimRight(s, " .")
+			}
+			segments[i] = s
+		}
+	}
+	out.abs, out.drive = from.abs, from.drive
+	joined := strings.Join(append(append([]string{}, from.segments...), segments...), "/")
+	if out.abs {
+		joined = "/" + joined
+	}
+	if clean := path.Clean(joined); clean != "." {
+		out.segments = split(strings.TrimPrefix(clean, "/"))
+	}
+	return out
+}
+
+func (f file) restricted(r *rule) (match, known bool) {
+	known = len(f.paths) > 0
+	paths, segments := f.paths, r.path.segments
+	if f.lower != nil {
+		paths, segments = f.lower, r.path.lower
+	}
+	for _, p := range paths {
+		m, k := r.path.match(p, segments)
+		if m {
+			return true, true
+		}
+		known = known && k
+	}
+	return false, known
+}
+
+func (f file) parts() int { return len(f.paths) }
+
+func (f file) allowed(part int, r *rule) bool {
+	match, known := r.path.match(f.paths[part], r.path.segments)
+	return match && known && f.paths[part].path.drive != unknownDevice
+}
+
+// match compares a path with the pattern, whose segments are given in the
+// path's case. known is false if a directory that it takes is not.
+func (p pathPattern) match(at places, segments []glob) (match, known bool) {
+	rest := at.path.segments
+	switch p.base {
+	case anywhere:
+		// What comes before an unknown directory could still match.
+		match = matchSegments(segments, rest)
+		return match, match || at.path.abs && at.path.drive != unknownDevice
+	case fromRoot:
+		if !at.path.abs {
+			return false, false
+		}
+		if at.path.remote() {
+			return false, false
+		}
+		if p.drive != "" && p.drive != at.path.drive {
+			return false, true
+		}
+	default:
+		dir := at.cwd
+		if p.base == fromHome {
+			dir = at.home
+		} else if !at.path.abs && !dir.abs {
+			break // both start in the same directory
+		}
+		if !at.path.abs || !dir.abs {
+			return false, false
+		}
+		if dir.drive != at.path.drive && (dir.remote() || at.path.remote()) {
+			return false, false
+		}
+		if dir.drive != at.path.drive || len(rest) < len(dir.segments) {
+			return false, true
+		}
+		for i, s := range dir.segments {
+			if rest[i] != s {
+				return false, true
+			}
+		}
+		rest = rest[len(dir.segments):]
+	}
+	return matchSegments(segments, rest), true
+}
+
+func matchSegments(pattern []glob, segments []string) bool {
+	// After the last **, which matched up to retry.
+	star, retry := -1, 0
+	p, s := 0, 0
+	for s < len(segments) {
+		switch {
+		case p < len(pattern) && pattern[p] == nil:
+			star, retry = p, s
+			p++
+		case p < len(pattern) && pattern[p].match(segments[s]):
+			p++
+			s++
+		case star >= 0:
+			retry++
+			p, s = star+1, retry
+		default:
+			return false
+		}
+	}
+	for p < len(pattern) && pattern[p] == nil {
+		p++
+	}
+	return p == len(pattern)
+}

@@ -1,0 +1,148 @@
+package toolrule
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var issued = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+func newKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	return pub, priv
+}
+
+func testBundle() Bundle {
+	return Bundle{PackID: "eng", Version: "3", Checksum: "c", AgentType: "claude_code", IssuedAt: issued, ExpiresAt: issued.Add(Lifetime),
+		Rules: []Rule{{ID: "a", Rule: "shell:rm *", Outcome: Deny, Mode: Enforce, OnUnavailable: Deny}},
+		MCP:   &MCPRules{Mode: LogOnly, Allow: []MCPMatch{}}}
+}
+
+func TestBundle(t *testing.T) {
+	pub, priv := newKey(t)
+	otherPub, otherPriv := newKey(t)
+	raw, err := Sign(testBundle(), "k1", priv)
+	require.NoError(t, err)
+	trusted := map[string]ed25519.PublicKey{"k0": otherPub, "k1": pub}
+
+	got, err := Verify(raw, trusted, issued)
+	require.NoError(t, err)
+	assert.Equal(t, testBundle(), *got, "an empty allowlist stays one")
+
+	for name, tc := range map[string]struct {
+		at   time.Time
+		want error
+	}{
+		"at the end":            {issued.Add(Lifetime), nil},
+		"late, clock tolerance": {issued.Add(Lifetime + ClockTolerance), nil},
+		"expired":               {issued.Add(Lifetime + ClockTolerance + time.Second), ErrExpired},
+		"early, tolerance":      {issued.Add(-ClockTolerance), nil},
+		"not valid yet":         {issued.Add(-ClockTolerance - time.Second), ErrNotYetValid},
+	} {
+		_, err := Verify(raw, trusted, tc.at)
+		assert.ErrorIs(t, err, tc.want, name)
+	}
+
+	_, err = Verify(raw, map[string]ed25519.PublicKey{"k0": otherPub}, issued)
+	assert.ErrorIs(t, err, ErrUnknownKey)
+	_, err = Verify(raw, map[string]ed25519.PublicKey{"k1": otherPub}, issued)
+	assert.ErrorIs(t, err, ErrSignature)
+	_, err = Verify(raw, map[string]ed25519.PublicKey{"k1": pub[:5]}, issued)
+	assert.ErrorIs(t, err, ErrSignature, "a key that is no key")
+	wrong, err := Sign(testBundle(), "k1", otherPriv)
+	require.NoError(t, err)
+	_, err = Verify(wrong, trusted, issued)
+	assert.ErrorIs(t, err, ErrSignature)
+
+	var env envelope
+	require.NoError(t, json.Unmarshal(raw, &env))
+	env.Payload = bytes.Replace(env.Payload, []byte("deny"), []byte("ask"), 1)
+	tampered, err := json.Marshal(env)
+	require.NoError(t, err)
+	_, err = Verify(tampered, trusted, issued)
+	assert.ErrorIs(t, err, ErrSignature)
+	for _, bad := range []string{"", "null", "{}", "[]", `{"key_id":"k1"}`, string(raw[:len(raw)/2])} {
+		_, err = Verify([]byte(bad), trusted, issued)
+		assert.Error(t, err, "%q", bad)
+	}
+}
+
+func TestSign_Refuses(t *testing.T) {
+	_, priv := newKey(t)
+	b := testBundle()
+	_, err := Sign(b, "", priv)
+	assert.Error(t, err, "no key id")
+	_, err = Sign(b, "k", priv[:3])
+	assert.Error(t, err, "no key")
+	b.Rules[0].Rule = "nope"
+	_, err = Sign(b, "k", priv)
+	assert.Error(t, err, "no client could read it")
+	b = testBundle()
+	b.ExpiresAt = time.Time{}
+	_, err = Sign(b, "k", priv)
+	assert.Error(t, err, "no expiry")
+}
+
+func TestSeed(t *testing.T) {
+	pub, priv := newKey(t)
+	raw, err := Sign(testBundle(), "k1", priv)
+	require.NoError(t, err)
+	file, err := json.Marshal(Seed{Studio: "https://studio.example.com", Keys: map[string]ed25519.PublicKey{"k1": pub}, Bundle: raw})
+	require.NoError(t, err)
+
+	// Expired for years as a download, and still in force as a seed.
+	seed, b, err := ParseSeed(append([]byte("\ufeff"), file...))
+	require.NoError(t, err)
+	assert.Equal(t, "https://studio.example.com", seed.Studio)
+	assert.Equal(t, testBundle(), *b)
+	_, err = Verify(seed.Bundle, seed.Keys, issued.AddDate(3, 0, 0))
+	assert.ErrorIs(t, err, ErrExpired)
+
+	_, _, err = ParseSeed(bytes.Replace(file, []byte(`"payload":"`), []byte(`"payload":"AAAA`), 1))
+	assert.Error(t, err)
+	_, _, err = ParseSeed([]byte(`{}`))
+	assert.Error(t, err)
+}
+
+func TestSeedPath(t *testing.T) {
+	assert.Equal(t, "/opt/tyk-ai/tyk-ai-rules-codex.json", SeedPath("linux", "codex"))
+	assert.Equal(t, "/opt/tyk-ai/tyk-ai-rules-claude_code.json", SeedPath("darwin", "claude_code"))
+	assert.Equal(t, `C:\Program Files\tyk-ai\tyk-ai-rules-codex.json`, SeedPath("windows", "codex"))
+}
+
+func TestMCPRules_Server(t *testing.T) {
+	required := []MCPServer{{Name: "wiki", URL: "https://MCP.example.com/wiki"}, {Name: "local", Command: []string{"npx", "tool"}}}
+	url := func(u string) []MCPMatch { return []MCPMatch{{URL: u}} }
+	for name, tc := range map[string]struct {
+		rules  MCPRules
+		server string
+		want   MCPResult
+	}{
+		"no lists":                   {MCPRules{}, "x", MCPAllowed},
+		"nothing allowed":            {MCPRules{Allow: []MCPMatch{}}, "x", MCPDenied},
+		"allowed by name":            {MCPRules{Allow: []MCPMatch{{Name: "x"}}}, "x", MCPAllowed},
+		"another name":               {MCPRules{Allow: []MCPMatch{{Name: "x"}}}, "y", MCPDenied},
+		"denied by name":             {MCPRules{Deny: []MCPMatch{{Name: "claude.ai Slack"}}}, "claude_ai_Slack", MCPDenied},
+		"denied by URL, unknown":     {MCPRules{Deny: url("https://mcp.example.com/*")}, "x", MCPNotEvaluable},
+		"denied by URL, mapped":      {MCPRules{Deny: url("https://mcp.example.com/*"), Required: required}, "wiki", MCPDenied},
+		"other URL, mapped":          {MCPRules{Deny: url("https://evil.example.com/*"), Required: required}, "wiki", MCPAllowed},
+		"denied by command, mapped":  {MCPRules{Deny: []MCPMatch{{Command: []string{"npx", "tool"}}}, Required: required}, "local", MCPDenied},
+		"denied by command, unknown": {MCPRules{Deny: []MCPMatch{{Command: []string{"npx"}}}}, "x", MCPNotEvaluable},
+		"allowed by URL, unknown":    {MCPRules{Allow: url("https://mcp.example.com/*")}, "x", MCPNotEvaluable},
+		"allowed by URL, mapped":     {MCPRules{Allow: url("https://mcp.example.com/*"), Required: required}, "wiki", MCPAllowed},
+		"pair, other name":           {MCPRules{Allow: []MCPMatch{{Name: "a", URL: "https://a"}}}, "x", MCPDenied},
+		"pair, URL unknown":          {MCPRules{Allow: []MCPMatch{{Name: "x", URL: "https://a"}}}, "x", MCPNotEvaluable},
+		"deny beats allow":           {MCPRules{Allow: []MCPMatch{{Name: "x"}}, Deny: []MCPMatch{{Name: "x"}}}, "x", MCPDenied},
+		"not allowed, URL denied":    {MCPRules{Allow: []MCPMatch{}, Deny: url("https://a")}, "x", MCPDenied},
+	} {
+		assert.Equal(t, tc.want, tc.rules.Server(tc.server), name)
+	}
+}
