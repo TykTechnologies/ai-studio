@@ -1,6 +1,7 @@
 package toolrule
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -120,6 +121,33 @@ func TestTables_UnknownIsAGap(t *testing.T) {
 		if groups[strings.Replace(name, "python -m", "python-m", 1)] {
 			assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(name+" own-subcommand")), name)
 		}
+	}
+}
+
+// A line of options has all of the line that it names, which is above it.
+func TestParseOptions_Shared(t *testing.T) {
+	all := "-a --long -b: -c:< -d:> -e:$ -f:! > = -- --- names rest bare loose any"
+	got, _ := parseOptions("@all: " + all + "\ntool: @all\nplain: " + all)
+	assert.Equal(t, got["plain"], got["tool"])
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[arguments]()) {
+		assert.False(t, reflect.ValueOf(got["tool"]).FieldByIndex(field.Index).IsZero(), field.Name)
+	}
+
+	used := map[string]bool{}
+	for _, line := range strings.Split(options, "\n") {
+		name, list, _ := strings.Cut(line, ":")
+		for _, o := range strings.Fields(list) {
+			if o[0] == '@' {
+				assert.Contains(t, used, o, line)
+				used[o] = true
+			}
+		}
+		if strings.HasPrefix(name, "@") {
+			used[name] = false
+		}
+	}
+	for name, is := range used {
+		assert.True(t, is, "%s is not used", name)
 	}
 }
 

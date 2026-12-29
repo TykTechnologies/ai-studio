@@ -79,8 +79,8 @@ type Decision struct {
 	Outcome Outcome
 	// RuleID and Reason are those of the rule that decided.
 	RuleID, Reason string
-	// WouldBe is what the log-only rules alone say, nil for nothing. It can
-	// have only a Gap, which is never in the Gap below.
+	// WouldBe is what the log-only rules alone say, nil for nothing. Its Gap
+	// is never in the Gap below, and it can be all that it has.
 	WouldBe *Decision
 	// Gap is why the decision may be incomplete, "" for no reason.
 	Gap string

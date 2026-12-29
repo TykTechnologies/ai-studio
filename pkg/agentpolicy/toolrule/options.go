@@ -95,7 +95,10 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 		list(&a.values, b.values)
 		list(&a.code, b.code)
 		list(&a.data, b.data)
-		a.ends, a.names, a.loose = a.ends || b.ends, a.names || b.names, a.loose || b.loose
+		list(&a.sets, b.sets)
+		list(&a.unsafe, b.unsafe)
+		a.assigns, a.ends, a.rest, a.bare = a.assigns || b.assigns, a.ends || b.ends, a.rest || b.rest, a.bare || b.bare
+		a.names, a.loose, a.any = a.names || b.names, a.loose || b.loose, a.any || b.any
 	case value:
 		list(&a.values, option)
 		switch kind {
@@ -282,7 +285,6 @@ more: >
 most: >
 
 go: names -C:
-@go: names -o:> -run: -skip: -list: -tags: -C: -p: -count: -timeout: -bench: -benchtime: -coverprofile:> -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile:> -cpuprofile:> -v -race -short -json -x -n -a -u -m -c -cover -failfast -benchmem -trimpath -buildvcs -d -t -e -deps -test -versions
 go build: names -o: -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
 go test: names -o: -run: -skip: -list: -tags: -C: -p: -count: -timeout: -bench: -benchtime: -coverprofile: -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile: -cpuprofile: -v -race -short -json -x -n -a -c -cover -failfast -benchmem -trimpath -buildvcs
 go vet: names -tags: -C: -p: -mod: -v -race -json -x -n -a -c -trimpath -buildvcs
@@ -307,7 +309,6 @@ go mod edit: names -json -fmt -print -go= -require= -droprequire= -replace= -dro
 go work use: names -r
 
 helm: -n: --namespace: --kube-context: --kubeconfig:< --debug --help -h
-@helm: -n: -f: -o: -s: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --output: --kubeconfig:< --revision: --max: --show-only: --destination: --selector: -Aqah --install --wait --atomic --create-namespace --dry-run --debug --devel --generate-name --all-namespaces --all --skip-crds --include-crds --force --reuse-values --reset-values --help --short
 helm template: -n: -f: -s: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --kubeconfig: --show-only: -ah --wait --atomic --create-namespace --dry-run --debug --devel --generate-name --skip-crds --include-crds --force --help
 helm install: -n: -f: -o: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --output: --kubeconfig: -h --wait --atomic --create-namespace --dry-run --debug --devel --generate-name --skip-crds --force --help
 helm upgrade: -n: -f: -o: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --output: --kubeconfig: -h --install --wait --atomic --create-namespace --dry-run --debug --devel --skip-crds --force --reuse-values --reset-values --help
@@ -329,7 +330,6 @@ helm test: -n: --namespace: --kube-context: --timeout: --kubeconfig: -h --debug 
 helm show values, helm show chart, helm show readme, helm show all: -n: --namespace: --version: --kube-context: --repo: --kubeconfig: -h --debug --devel --help
 
 cargo: --version -Vhqv --help --list --locked --offline --frozen --quiet --verbose --color: loose
-@cargo: -qvr -p: -j: -F: --package: --bin: --test: --example: --features: --target: --manifest-path: --profile: --exclude: --message-format: --jobs: --color: --path: --git: --branch: --tag: --root: --release --all --workspace --all-targets --all-features --no-default-features --lib --bins --tests --examples --benches --verbose --quiet --locked --offline --frozen --no-run --doc --no-deps --open --version --help --allow-dirty --force --dry-run --list --no-fail-fast -- loose
 cargo add: -qv -p: -F: --package: --features: --target: --manifest-path: --color: --path: --git: --branch: --tag: --no-default-features --verbose --quiet --locked --offline --frozen --help --dry-run --
 cargo b, cargo build, cargo c, cargo check: -qvr -p: -j: -F: --package: --bin: --test: --example: --features: --target: --manifest-path: --profile: --exclude: --message-format: --jobs: --color: --release --all --workspace --all-targets --all-features --no-default-features --lib --bins --tests --examples --benches --verbose --quiet --locked --offline --frozen --help --
 cargo bench: -qv -p: -j: -F: --package: --bin: --test: --example: --features: --target: --manifest-path: --profile: --exclude: --message-format: --jobs: --color: --all --workspace --all-targets --all-features --no-default-features --lib --bins --tests --examples --benches --verbose --quiet --locked --offline --frozen --no-run --help --no-fail-fast --

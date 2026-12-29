@@ -28,7 +28,14 @@ func sameName(name string) string {
 }
 
 // has reports whether a list has the word.
-func has(list, word string) bool { return slices.Contains(strings.Fields(list), word) }
+func has(list, word string) bool {
+	for w := range strings.FieldsSeq(list) {
+		if w == word {
+			return true
+		}
+	}
+	return false
+}
 
 // anyOption reports whether a word can turn into an option.
 func (w word) anyOption() bool {
