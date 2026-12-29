@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,9 @@ type versionTable struct {
 	// reopens reports whether a sighting with flags opens an alert again that
 	// was closed. nil: none does.
 	reopens func(flags []string) bool
+	// opens reports whether a sighting with flags opens an alert. Another one is
+	// only added to an alert that is there. nil: each does.
+	opens func(flags []string) bool
 	// session says what becomes of the rows of alert sessions that are there
 	// already. nil: they stay as they are.
 	session func() clause.OnConflict
@@ -426,35 +430,28 @@ func alertPins(tx *gorm.DB, pending []*seenPin) (opened int64, err error) {
 	return storeIntegrityAlerts(tx, toolVersions, alerts, sessions)
 }
 
-// storeIntegrityAlerts opens the alerts of a table's versions that are not open
-// yet, and adds sessions, by version, to all of them. It returns how many it
-// opened.
+// storeIntegrityAlerts opens the alerts of a table's versions that have none
+// (versionTable.opens), and adds sessions, by version, to all of them. It returns
+// how many it opened.
 func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert, sessions map[uint][]IntegrityAlertSession) (opened int64, err error) {
 	if len(alerts) == 0 {
 		return 0, nil
 	}
 	slices.SortFunc(alerts, func(a, b *IntegrityAlert) int { return cmp.Compare(a.VersionID, b.VersionID) })
-	seen := make([]IntegrityAlert, len(alerts)) // Create sets ids, wrong ones for those that are there
-	for i, a := range alerts {
-		seen[i] = *a
+	if opened, err = t.openAlerts(tx, alerts); err != nil {
+		return 0, err
 	}
-	res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(alerts, 100)
-	if res.Error != nil {
-		return 0, res.Error
-	}
-	opened = res.RowsAffected
 	var add []IntegrityAlertSession
-	for batch := range slices.Chunk(seen, integrityBatch) {
-		versions, now := make([]uint, len(batch)), map[uint]*IntegrityAlert{}
-		for i := range batch {
-			versions[i], now[batch[i].VersionID] = batch[i].VersionID, &batch[i]
+	for batch := range slices.Chunk(alerts, integrityBatch) {
+		now := map[uint]*IntegrityAlert{}
+		for _, a := range batch {
+			now[a.VersionID] = a
 		}
-		// The lock keeps the retention from deleting one of them now. Other
-		// replicas can have it too, and change the alert.
-		var rows []IntegrityAlert
-		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("kind = ? AND version_id IN ?", t.kind, versions).Order("version_id").Find(&rows).Error; err != nil {
+		rows, more, err := t.lockAlerts(tx, batch)
+		if err != nil {
 			return 0, err
 		}
+		opened += more
 		var change []uint
 		for _, a := range rows {
 			if t.adds(&a, now[a.VersionID]) || now[a.VersionID].LastSeenAt.Sub(a.LastSeenAt) >= integritySeenEvery {
@@ -472,6 +469,58 @@ func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert,
 		opened += again
 	}
 	return opened, t.storeSessions(tx, add)
+}
+
+// openAlerts inserts the alerts that are not there yet and that the table opens.
+func (t versionTable) openAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (opened int64, err error) {
+	var rows []*IntegrityAlert
+	for _, a := range alerts {
+		if t.opens == nil || t.opens(a.Flags) {
+			row := *a // Create sets ids, wrong ones for those that are there
+			rows = append(rows, &row)
+		}
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 100)
+	return res.RowsAffected, res.Error
+}
+
+// lockAlerts reads the rows of alerts after openAlerts, and locks them against
+// the retention; other replicas can have the lock too, and change them. The
+// retention may have deleted a closed one before the lock: that is opened again,
+// or what was seen now would get lost.
+func (t versionTable) lockAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (rows []IntegrityAlert, opened int64, err error) {
+	versions := make([]uint, len(alerts))
+	for i, a := range alerts {
+		versions[i] = a.VersionID
+	}
+	for range 10 {
+		rows = nil
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("kind = ? AND version_id IN ?", t.kind, versions).Order("version_id").Find(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+		there := map[uint]bool{}
+		for _, r := range rows {
+			there[r.VersionID] = true
+		}
+		var gone []*IntegrityAlert
+		for _, a := range alerts {
+			if !there[a.VersionID] && (t.opens == nil || t.opens(a.Flags)) {
+				gone = append(gone, a)
+			}
+		}
+		if len(gone) == 0 {
+			return rows, opened, nil
+		}
+		again, err := t.openAlerts(tx, gone)
+		if err != nil {
+			return nil, 0, err
+		}
+		opened += again
+	}
+	return nil, 0, errors.New("the alerts of integrity versions keep being deleted")
 }
 
 // adds reports whether a sighting says more than the alert has: a flag, or that

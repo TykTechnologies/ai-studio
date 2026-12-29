@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -617,5 +618,57 @@ func TestInstructionFiles_PruneWhileStored_Postgres(t *testing.T) {
 		for _, table := range []any{&models.IntegrityAlertSession{}, &models.IntegrityAlert{}, &models.InstructionFileVersion{}} {
 			require.NoError(t, db.Where("1 = 1").Delete(table).Error)
 		}
+	}
+}
+
+// The retention can delete a closed alert while a call is stored that has its
+// version. What the call has to say is not lost, and one with nothing to say
+// opens no alert.
+func TestInstructionFiles_AlertGoesWhileStored_Postgres(t *testing.T) {
+	for name, tc := range map[string]struct {
+		approved bool
+		flag     string
+		after    string // the first statement on integrity_alerts of this kind
+		alerts   int
+	}{
+		"hides something":      {true, contextledger.FlagPath, "create", 1},
+		"nothing worth a look": {false, contextledger.FlagCombined, "row", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := pgtest.OpenPostgres(t, 2)
+			migrateFiles(t, db)
+			i := integrity{t, db}
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			i.files(now, fileCall("a", 1, now, contextledger.FlagChanged))
+			if tc.approved {
+				i.approveFile(1)
+			}
+			require.NoError(t, db.Exec("DELETE FROM integrity_alert_sessions").Error)
+			require.NoError(t, db.Exec("UPDATE integrity_alerts SET status = ?", models.IntegrityAlertApproved).Error)
+
+			pruned := false
+			prune := func(kind string) func(*gorm.DB) {
+				return func(tx *gorm.DB) {
+					if pruned || kind != tc.after || tx.Statement.Table != "integrity_alerts" {
+						return
+					}
+					pruned = true
+					ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+					defer cancel()
+					_, err := models.PruneInstructionFiles(db.WithContext(ctx), now) // on a connection of its own
+					assert.NoError(t, err)
+				}
+			}
+			require.NoError(t, db.Callback().Create().After("gorm:create").Register("prune", prune("create")))
+			require.NoError(t, db.Callback().Row().After("gorm:row").Register("prune", prune("row")))
+			assert.EqualValues(t, tc.alerts, i.files(now, fileCall("b", 1, now, tc.flag)))
+			assert.True(t, pruned)
+			alerts := i.alerts()
+			require.Len(t, alerts, tc.alerts)
+			for _, a := range alerts {
+				assert.Equal(t, models.IntegrityAlertOpen, a.Status)
+				assert.Equal(t, []string{"b"}, i.sessions(a.ID))
+			}
+		})
 	}
 }

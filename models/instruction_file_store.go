@@ -30,6 +30,7 @@ var fileVersions = versionTable{
 	spans:   fileSpans,
 	seen:    fileSeen,
 	reopens: func(flags []string) bool { return slices.Contains(flags, contextledger.FlagPath) },
+	opens:   opensFileAlert,
 	session: betterFileSession,
 }
 
@@ -73,6 +74,10 @@ func betterFileSession() clause.OnConflict {
 			{Column: clause.Column{Name: "confidence"}, Value: gorm.Expr("CASE WHEN integrity_alert_sessions.confidence = ? THEN integrity_alert_sessions.confidence ELSE excluded.confidence END", sure)}},
 		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("(excluded.hiding_path AND NOT integrity_alert_sessions.hiding_path) OR "+
 			"(integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?)", sure, sure)}}}
+}
+
+func opensFileAlert(flags []string) bool {
+	return contextledger.Alarming(flags) || slices.Contains(flags, FlagNotApproved)
 }
 
 // seenFile is a version of an instruction file that a batch had.
@@ -222,7 +227,7 @@ func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
 		}
 		pending = slices.DeleteFunc(pending, func(f *seenFile) bool {
 			f.sightingFlags = f.alarming(slices.Contains(required, true))
-			return !contextledger.Alarming(f.sightingFlags) && !slices.Contains(f.sightingFlags, FlagNotApproved) && !alerted[f.ID]
+			return !opensFileAlert(f.sightingFlags) && !alerted[f.ID]
 		})
 		now, err := approvedFiles(tx, pending) // since they were loaded
 		if err != nil {
