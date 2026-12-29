@@ -139,7 +139,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 |---|---|---|---|
 | `key` | The App's own credential | `apps` write | Both |
 | `oauth_client` | A client of AI Studio's OAuth server | The client's owner, or an admin | Both |
-| `token_client` | A token issuer's client. Set it in the App's **OAuth client** section | `apps` write | Enterprise |
+| `token_client` | A token issuer's client. Set it in the App's **OAuth client** section | `apps` write, and an administrator if the issuer accepts [Workload Authorization Grants](./workload-authorization-grants.md) | Enterprise |
 | `token_subject` | A token issuer's subject (`sub`) | Admins | Enterprise |
 | `entra_agent` | A Microsoft Entra agent identity's object ID. The API application needs [four optional claims](./token-authentication.md#microsoft-entra-id) first | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
@@ -180,6 +180,8 @@ An administrator decides on the agent's page, which offers **Approve** and **Rej
 | Outside a project, only its key is off | `apps` publish and `apps` write | Revokes the agent for good | `apps` publish |
 | Outside a project, with an identity provider client or a SPIFFE ID that awaits approval | `apps` publish, and an administrator for a SPIFFE ID | Deletes the agent. Its identity is free again | `apps` delete |
 | In a project | `apps` publish, and an administrator for a SPIFFE ID | Revokes the agent for good | `apps` delete |
+
+**[Workload Authorization Grants](./workload-authorization-grants.md) (Enterprise, preview).** Only an administrator can approve an agent that registered with a grant, or one with a client of an issuer that accepts grants. An agent that registered with a grant is [revoked when you reject it](./workload-authorization-grants.md#reject-an-agent), not deleted, and stays refused.
 
 Removing or replacing the SPIFFE ID of an agent outside a project before its approval does not approve the agent. You still approve or reject it as in the second row, and approving it also switches on its key. This changes once someone switches its App on: then only its key awaits approval, and you approve or reject it like an agent with a generated key.
 
@@ -381,6 +383,7 @@ An agent that acts for nobody also has one value with its own key and another wi
 - [Token Authentication](./token-authentication.md)
 - [Audit Trail](./audit-trail.md)
 - [Workload Identity with SPIFFE](./workload-identity.md)
+- [Workload Authorization Grants](./workload-authorization-grants.md) (preview)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
 - [Plugin SDK: request identity](./plugins-sdk.md#request-identity)
