@@ -154,8 +154,10 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 // consented token (authorization code, refresh, device grant) is valid for
 // an App its user owns. An ID-JAG token is valid for the Agent App its
 // client is bound to, while the binding holds and the agent is active
-// (contract R5); its user is the subject, not the App's owner. A token of
-// a grant this hub does not know is refused.
+// (contract R5); its user is the subject, not the App's owner. A WAG's
+// token is valid for the Agent App the binding it was issued through leads
+// to (wagTokenAppRefusal). A token of a grant this hub does not know is
+// refused.
 func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.App) (string, error) {
 	switch token.Grant {
 	case "":
@@ -176,8 +178,44 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 			return "the access token's Agent is suspended or revoked", nil
 		}
 		return "", nil
+	case models.AccessTokenGrantWAG:
+		return wagTokenAppRefusal(db, token, app)
 	}
 	return "the access token's grant is not supported", nil
+}
+
+// wagTokenAppRefusal is accessTokenAppRefusal for a token issued for a
+// Workload Authorization Grant (TAS-154): it is valid while its binding is
+// approved and leads to app, a usable agent, and the binding's issuer is
+// enabled and still accepts WAGs.
+func wagTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.App) (string, error) {
+	key, err := token.WAGBinding()
+	if err != nil {
+		return "the access token's identity is not valid", nil
+	}
+	binding, err := models.FindAppBinding(db, models.AppBindingTokenClient, key.IssuerID, key.TenantID, key.ClientID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && binding.AppID != app.ID) {
+		return "the access token's client is no longer bound to its Agent", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if binding.ApprovalStatus != models.TokenBindingApproved {
+		return "the access token's client is not approved", nil
+	}
+	var issuer models.TokenIssuer
+	err = db.Select("id", "enabled", "accept_wag").First(&issuer, key.IssuerID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !(issuer.Enabled && issuer.AcceptWAG)) {
+		return "the access token's issuer no longer accepts workload authorization grants", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// AgentUsable is true for an App that is no agent.
+	if !app.IsAgent() || !app.AgentUsable() {
+		return "the access token's Agent is suspended or revoked", nil
+	}
+	return "", nil
 }
 
 // signInBindingPB is a sign-in token's binding as sent to edges (TAS-84

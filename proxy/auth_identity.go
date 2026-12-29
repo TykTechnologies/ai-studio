@@ -88,6 +88,11 @@ func SetAgentKeyActor(id *AuthIdentity) {
 // and its act claim gives the actor and prior actors (R2). A token whose
 // stored identity does not decode, or names no subject, is an error: it is
 // refused rather than recorded as someone else.
+//
+// A token issued for a Workload Authorization Grant (TAS-154) is the agent's
+// own: the actor is the WAG's (iss, sub), verified, and there is no subject
+// and no user; userID is only the App's owner. One without a verified actor
+// is an error.
 func oauthIdentity(app *models.App, userID uint, clientID string, token *models.AccessToken) (*AuthIdentity, error) {
 	id := &AuthIdentity{Method: AuthMethodOAuth}
 	id.AppID = app.ID
@@ -96,6 +101,9 @@ func oauthIdentity(app *models.App, userID uint, clientID string, token *models.
 	id.Subject = studioUserSubject(userID)
 	if clientID != "" {
 		id.Client = &authidentity.Client{ID: clientID}
+	}
+	if token != nil && token.Grant == models.AccessTokenGrantWAG {
+		return wagIdentity(id, token)
 	}
 	if token == nil || token.Grant != models.AccessTokenGrantIDJAG {
 		return id, nil
@@ -113,6 +121,20 @@ func oauthIdentity(app *models.App, userID uint, clientID string, token *models.
 	// The agent acts for the identity's user: its access is narrowed to
 	// the user's entitlements (contract section 5).
 	id.Delegated = true
+	return id, nil
+}
+
+// wagIdentity makes id, oauthIdentity's, that of a WAG's token.
+func wagIdentity(id *AuthIdentity, token *models.AccessToken) (*AuthIdentity, error) {
+	var stored models.AccessTokenIdentity
+	if err := json.Unmarshal([]byte(token.Identity), &stored); err != nil {
+		return nil, fmt.Errorf("the WAG token's identity does not decode: %w", err)
+	}
+	if !stored.Actor.Verified() {
+		return nil, errors.New("the WAG token's identity names no verified actor")
+	}
+	id.UserID, id.Subject = 0, nil
+	id.Actor = stored.Actor
 	return id, nil
 }
 

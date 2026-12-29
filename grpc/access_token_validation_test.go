@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -348,4 +349,82 @@ func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
 	require.NoError(t, db.Delete(binding).Error)
 	resp = validate(t, idjag)
 	requireRefused(t, resp, "no longer bound")
+}
+
+// TAS-154: a token issued for a Workload Authorization Grant is valid while
+// the binding it was issued through is approved and leads to its App, a
+// usable agent, and the binding's issuer is enabled and accepts WAGs.
+func TestControlServer_ValidateAccessToken_WAG(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	_, err := server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{EdgeId: "edge-d", EdgeNamespace: "default", Version: "1.0.0"})
+	require.NoError(t, err)
+
+	owner := models.User{Email: "wag-owner@example.com", Name: "System user"}
+	require.NoError(t, db.Create(&owner).Error)
+	issuer := models.TokenIssuer{Name: "Agents", Slug: "agents", IssuerURL: "https://idp.example", Audience: "https://gateway.example",
+		TenantClaim: "iss", ClientIDClaim: "sub", Enabled: true, AcceptWAG: true}
+	require.NoError(t, db.Create(&issuer).Error)
+	clientID := services.WAGClientID(issuer.ID)
+	require.NoError(t, db.Create(&models.OAuthClient{ClientID: clientID, ClientSecret: "hashed", ClientName: "WAG issuer"}).Error)
+	agent := &models.App{Name: "WAG agent", UserID: owner.ID, IsActive: true, Kind: models.AppKindAgent}
+	other := &models.App{Name: "Other agent", UserID: owner.ID, IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	require.NoError(t, db.Create(other).Error)
+	binding := &models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenClient, IssuerID: issuer.ID, TenantID: "https://idp.example",
+		ClientID: "agent-1", ApprovalStatus: models.TokenBindingApproved, Origin: models.TokenBindingOriginWAG}
+	require.NoError(t, db.Create(binding).Error)
+
+	identity := fmt.Sprintf(`{"actor":{"iss":"https://idp.example","id":"agent-1","verification":"verified"},"binding":{"issuer_id":%d,"tenant_id":"https://idp.example","client_id":"agent-1"}}`, issuer.ID)
+	appID := agent.ID
+	token := &models.AccessToken{Token: models.HashOAuthSecret("wag-token"), ClientID: clientID, UserID: owner.ID, Scope: "llm",
+		ExpiresAt: time.Now().Add(time.Hour), AppID: &appID, Grant: models.AccessTokenGrantWAG, Identity: identity}
+	require.NoError(t, db.Create(token).Error)
+
+	validate := func(t *testing.T) *pb.AccessTokenValidationResponse {
+		t.Helper()
+		resp, err := server.ValidateAccessToken(edgeCtx("default"), &pb.AccessTokenValidationRequest{TokenHash: edgeHash("wag-token"), EdgeId: "edge-d"})
+		require.NoError(t, err)
+		return resp
+	}
+	resp := validate(t)
+	require.True(t, resp.Valid, resp.ErrorMessage)
+	assert.Equal(t, models.AccessTokenGrantWAG, resp.Token.Grant)
+	assert.JSONEq(t, identity, resp.Token.Identity)
+	assert.Equal(t, clientID, resp.Client.ClientId)
+
+	// Each change is made with a raw update, which runs no hooks, and undone.
+	for name, tc := range map[string]struct {
+		table, column string
+		id            uint
+		value, before any
+		refusal       string
+	}{
+		"agent suspended":         {"apps", "agent_status", agent.ID, models.AgentStatusSuspended, models.AgentStatusActive, "suspended or revoked"},
+		"agent revoked":           {"apps", "agent_status", agent.ID, models.AgentStatusRevoked, models.AgentStatusActive, "suspended or revoked"},
+		"App is no agent":         {"apps", "kind", agent.ID, models.AppKindApp, models.AppKindAgent, "suspended or revoked"},
+		"binding pending":         {"app_token_bindings", "approval_status", binding.ID, models.TokenBindingPending, models.TokenBindingApproved, "not approved"},
+		"binding rejected":        {"app_token_bindings", "approval_status", binding.ID, models.TokenBindingRejected, models.TokenBindingApproved, "not approved"},
+		"bound to another App":    {"app_token_bindings", "app_id", binding.ID, other.ID, agent.ID, "no longer bound"},
+		"binding missing":         {"app_token_bindings", "client_id", binding.ID, "agent-2", "agent-1", "no longer bound"},
+		"another tenant's":        {"app_token_bindings", "tenant_id", binding.ID, "elsewhere", "https://idp.example", "no longer bound"},
+		"binding of another kind": {"app_token_bindings", "kind", binding.ID, models.AppBindingTokenSubject, models.AppBindingTokenClient, "no longer bound"},
+		"issuer disabled":         {"token_issuers", "enabled", issuer.ID, false, true, "no longer accepts"},
+		"WAG switched off":        {"token_issuers", "accept_wag", issuer.ID, false, true, "no longer accepts"},
+		"identity not valid":      {"access_tokens", "identity", token.ID, "{", identity, "identity is not valid"},
+		"identity has no binding": {"access_tokens", "identity", token.ID, `{"actor":{"id":"agent-1","verification":"verified"}}`, identity, "identity is not valid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := func(v any) {
+				require.NoError(t, db.Exec("UPDATE "+tc.table+" SET "+tc.column+" = ? WHERE id = ?", v, tc.id).Error)
+			}
+			set(tc.value)
+			resp := validate(t)
+			assert.False(t, resp.Valid)
+			assert.True(t, resp.TokenRefused)
+			assert.Contains(t, resp.ErrorMessage, tc.refusal)
+			set(tc.before)
+			resp = validate(t)
+			require.True(t, resp.Valid, resp.ErrorMessage)
+		})
+	}
 }

@@ -1,6 +1,9 @@
 package models
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -59,6 +62,20 @@ type AccessTokenIdentity struct {
 	Actor       *authidentity.Principal  `json:"actor,omitempty"`
 	PriorActors []authidentity.Principal `json:"prior_actors,omitempty"`
 	Binding     *AccessTokenBinding      `json:"binding,omitempty"`
+}
+
+// WAGBinding returns the binding a WAG's token (AccessTokenGrantWAG) was
+// issued through. A stored identity that does not decode, or names no
+// binding, is an error, and the token is refused.
+func (t *AccessToken) WAGBinding() (*AccessTokenBinding, error) {
+	var id AccessTokenIdentity
+	if err := json.Unmarshal([]byte(t.Identity), &id); err != nil {
+		return nil, fmt.Errorf("the WAG token's identity does not decode: %w", err)
+	}
+	if id.Binding == nil {
+		return nil, errors.New("the WAG token's identity names no binding")
+	}
+	return id.Binding, nil
 }
 
 // AccessTokenBinding is the key of the token_client binding
