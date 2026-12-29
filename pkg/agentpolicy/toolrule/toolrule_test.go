@@ -339,17 +339,22 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 		"echo x | sh -", "echo x | bash -s a", "echo x | bash -s -- a", "echo x | bash /dev/stdin", "bash --new x", "=ls x", "env =ls",
 		"echo x | sh $F", "bash $F -c 'ls x'", "echo x | bash -e $(true)", "sh $F x",
 		"source $F", ". $F a", ". ./a.s?", "source $F ./a", "mapfile $F ls a", "readarray $F a", "alias $F", "trap $F", "cmd $F /c ls", "pwsh $F -Command ls",
+		"source <(ls)", "<(ls)", "echo x | . /./dev/stdin", "echo x | . ../dev/fd/0", "echo x | pwsh -Command -", "pwsh -c", "fish -C 'cd x; ls' a", "bash --rcfile <(ls) -i", "bash --rcfile $F -c ls",
+		"find . $F", "find $F -name x", "echo x | xargs find .",
 		strings.Repeat("env ", 100) + "ls",
 	} {
 		assert.Equal(t, gap, s.Evaluate(shell(command)), "%q", command)
 	}
 	script := rules(t, "deny shell:deploy.sh *--force*")
+	windows := shell("echo a # & git push --force")
+	windows.OS = "windows"
+	assert.Equal(t, Deny, s.Evaluate(windows).Outcome, "a # is text in cmd.exe")
 	for _, command := range []string{"bash deploy.sh $F", ". deploy.sh $F", "echo --force | xargs sh ./deploy.sh"} {
 		assert.Equal(t, gap, script.Evaluate(shell(command)), "%q", command)
 	}
 	for _, command := range []string{
 		"echo $F", `npm test "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
-		"D=$(date)", "a[1]=2", "a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
+		"D=$(date)", "a[1]=2", "a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}
@@ -588,6 +593,16 @@ func TestEvaluate_NotEvaluable(t *testing.T) {
 		{[]string{"deny read:/etc/**"}, Call{Path: "/w/a"}, Decision{}},
 		{[]string{"deny read:~/**", "allow read:**"}, Call{Path: "/h/a"}, Decision{Gap: NotEvaluable}},
 		{[]string{"deny read:/etc/**"}, Call{}, Decision{Gap: NotEvaluable}},
+		{[]string{"allow read:**", "deny read:x"}, Call{Path: strings.Repeat("/a", maxLength)}, Decision{Gap: NotEvaluable}},
+		// The current directory of another drive is not known, nor is the drive
+		// of a path without one.
+		{[]string{"deny read:C:/a/**"}, Call{Path: `C:a\x`, Cwd: `D:\w`, OS: "windows"}, Decision{Gap: NotEvaluable}},
+		{[]string{"allow read:C:/a/**"}, Call{Path: `C:a\x`, Cwd: `D:\w`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:a/**"}, Call{Path: `C:a\x`, OS: "windows"}, Decision{}},
+		{[]string{"deny read:a/**"}, Call{Path: `C:a\x`, Cwd: `C:\w`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
+		{[]string{"deny read:C:/a/**"}, Call{Path: `\a\x`, OS: "windows"}, Decision{Gap: NotEvaluable}},
+		{[]string{"deny read:~/a/**"}, Call{Path: `\h\a\x`, Home: `C:\h`, OS: "windows"}, Decision{Gap: NotEvaluable}},
+		{[]string{"deny read:/a/**"}, Call{Path: `\a\x`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
 	} {
 		tc.call.Kind = permission.Read
 		assert.Equal(t, tc.want, rules(t, tc.rules...).Evaluate(tc.call), "%v on %+v", tc.rules, tc.call)

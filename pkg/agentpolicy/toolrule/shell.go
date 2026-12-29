@@ -1,6 +1,7 @@
 package toolrule
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,8 +74,8 @@ func newLine(command, os string) subject {
 		alone := strings.Contains(other, "\r")
 		l.understood = l.parse(strings.ReplaceAll(other, "\r", "\n"), 0) && l.understood && !alone
 	}
-	if os == "windows" && (strings.ContainsAny(command, "'%^") || splat.MatchString(command)) {
-		l.understood = false // the first three mean something else in cmd.exe
+	if os == "windows" && (strings.ContainsAny(command, "'%^#") || splat.MatchString(command)) {
+		l.understood = false // the first four mean something else in cmd.exe
 	}
 	if !l.understood {
 		l.fragments = fragments(command)
@@ -223,10 +224,12 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 		for i, w := range words {
 			switch strings.ToLower(w.text) {
 			case "/c", "/k", "-c", "-command":
-				return []string{join(words[i+1:])}, nil, said
+				if rest := join(words[i+1:]); rest != "" && rest != "-" {
+					return []string{rest}, nil, said
+				}
 			}
 		}
-		return nil, nil, false
+		return stdin, nil, false
 	case "sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "hush":
 	default:
 		return nil, nil, true
@@ -255,6 +258,7 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 			switch w {
 			case "--rcfile", "--init-file":
 				i++ // the file's name
+				exact = exact && (i >= len(words) || !words[i].expands && !device(words[i].text))
 			case "--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose", "--noediting":
 			default:
 				exact = false
@@ -267,16 +271,22 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 		if value := strings.IndexAny(options, "oO"); value >= 0 {
 			exact = exact && value == len(options)-1
 			i++ // the option's name
+			exact = exact && (i >= len(words) || !words[i].expands)
 		}
-		exact = exact && strings.Trim(options, "abcefhiklmnoprstuvxBCEHOPT") == ""
+		known := "abcefhiklmnoprstuvxBCEHOPT"
+		if name == "fish" {
+			known = "cil" // others have a value, which can be commands
+		}
+		exact = exact && strings.Trim(options, known) == ""
 	}
 	return stdin, nil, exact && !command && len(stdin) > 0
 }
 
 // device reports whether a file can be what the line itself writes.
-func device(file string) bool {
-	return strings.HasPrefix(file, "/dev/") || strings.HasPrefix(file, "/proc/")
-}
+func device(file string) bool { return devices.MatchString(path.Clean(file)) }
+
+// devices also has paths that lead there from another directory.
+var devices = regexp.MustCompile(`(?i)^/(dev|proc)/|(^|/)(dev/(stdin|fd|tty|pts|shm|tcp|udp)|proc/(self|thread-self|[0-9]+))(/|$)`)
 
 // splitter splits a line of a POSIX shell or bash into simple commands. It is
 // not strict: it finds what it can, and says in bad that there may be more.
@@ -476,9 +486,12 @@ func (p *splitter) blanks() {
 
 // redirect reads a redirection of c with its target.
 func (p *splitter) redirect(c *command) {
+	start := p.pos
 	switch {
 	case p.skip("<("), p.skip(">("):
 		p.list(')')
+		// The command gets the name of a file for it.
+		c.add(word{text: p.src[start:p.pos], start: start, expands: true})
 		return
 	case p.skip("<<<"):
 		p.blanks()

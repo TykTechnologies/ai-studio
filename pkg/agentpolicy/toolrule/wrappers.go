@@ -127,6 +127,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 	}
 
 	inner, ok := unwrap(name, r)
+	ok = ok && harmless(name, words)
 	if !ok {
 		out.open = append(out.open, "")
 	}
@@ -272,6 +273,7 @@ func found(r run) (inner []run, known bool) {
 		switch words[i].text {
 		case "-exec", "-execdir", "-ok", "-okdir":
 		default:
+			known = known && !words[i].expands // it can be one of these
 			continue
 		}
 		in := run{end: r.end}
@@ -287,5 +289,5 @@ func found(r run) (inner []run, known bool) {
 		known = known && i < len(words)
 		inner = append(inner, in)
 	}
-	return inner, known
+	return inner, known && !r.more
 }

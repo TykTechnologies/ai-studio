@@ -30,8 +30,11 @@ func agentName(s string) string {
 	}, s)
 }
 
-// MCPRules are the policy's lists of MCP servers (agentpolicy.MCP), in the
-// same JSON.
+// MCPRules are the lists of MCP servers of a policy. Their fields have the same
+// names and meaning in JSON as those of agentpolicy.MCP, which this package does
+// not import, since it also runs on developers' machines. The policy's
+// enforcement is left out on purpose: it says whether the user may change the
+// section in an agent's settings, and nobody can change the lists here.
 type MCPRules struct {
 	Mode Mode `json:"mode,omitempty"`
 	// Allow nil allows any server, and empty none.
@@ -71,10 +74,14 @@ const (
 func (m *MCPRules) Server(name string) MCPResult {
 	var server *MCPServer
 	for i := range m.Required {
-		if agentName(m.Required[i].Name) == agentName(name) {
-			server = &m.Required[i]
+		if agentName(m.Required[i].Name) != agentName(name) {
+			continue
+		}
+		if server != nil {
+			server = nil // it can be either
 			break
 		}
+		server = &m.Required[i]
 	}
 	in := func(list []MCPMatch) (match, unknown bool) {
 		for _, e := range list {

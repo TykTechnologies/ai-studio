@@ -70,6 +70,10 @@ type location struct {
 // What it leads to is not known, so nothing allows it.
 const unknownDevice = "//?"
 
+// unknownDrive is the drive of a Windows path that starts with a slash, if the
+// current directory is not known.
+const unknownDrive = "?"
+
 // remote is a path on a share, or on a device that has no drive's name. It can
 // be a file that also has a path on a drive.
 func (l location) remote() bool { return strings.HasPrefix(l.drive, "//") }
@@ -128,6 +132,9 @@ func cutDevice(p string) (string, bool) {
 // locate makes p absolute and clean.
 func locate(p string, cwd, home location, windows bool) location {
 	var out location
+	if len(p) > maxLength {
+		return location{drive: unknownDevice}
+	}
 	if windows {
 		p = strings.ReplaceAll(p, `\`, "/")
 		if device, ok := cutDevice(p); ok {
@@ -149,7 +156,8 @@ func locate(p string, cwd, home location, windows bool) location {
 		} else if len(p) >= 2 && p[1] == ':' && hasDrive(p[:2]) {
 			out.drive, p = strings.ToUpper(p[:2]), p[2:]
 			if !strings.HasPrefix(p, "/") && out.drive != cwd.drive {
-				p = "/" + p
+				// It starts in the current directory of that drive.
+				cwd = location{drive: unknownDevice}
 			}
 		}
 	}
@@ -161,6 +169,9 @@ func locate(p string, cwd, home location, windows bool) location {
 		from.abs, from.drive = true, out.drive
 		if out.drive == "" {
 			from.drive = cwd.drive
+			if windows && from.drive == "" {
+				from.drive = unknownDrive
+			}
 		}
 	case p == "~" || strings.HasPrefix(p, "~/"):
 		if !home.abs {
@@ -233,19 +244,19 @@ func (p pathPattern) match(at places, segments []glob) (match, known bool) {
 			return false, false
 		}
 		if p.drive != "" && p.drive != at.path.drive {
-			return false, true
+			return false, at.path.drive != unknownDrive
 		}
 	default:
 		dir := at.cwd
 		if p.base == fromHome {
 			dir = at.home
-		} else if !at.path.abs && !dir.abs {
+		} else if !at.path.abs && !dir.abs && !at.path.remote() {
 			break // both start in the same directory
 		}
 		if !at.path.abs || !dir.abs {
 			return false, false
 		}
-		if dir.drive != at.path.drive && (dir.remote() || at.path.remote()) {
+		if dir.drive != at.path.drive && (dir.remote() || at.path.remote() || dir.drive == unknownDrive || at.path.drive == unknownDrive) {
 			return false, false
 		}
 		if dir.drive != at.path.drive || len(rest) < len(dir.segments) {
