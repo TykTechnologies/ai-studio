@@ -1,7 +1,9 @@
 package contextledger
 
 import (
+	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,12 +37,9 @@ func TestReadRequest_Memory(t *testing.T) {
 	} {
 		n := (size - len(c.start) - len(c.end)) / (len(c.part) + 1)
 		body := []byte(c.start + strings.Repeat(c.part+",", n-1) + c.part + c.end)
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		req, err := ReadRequest(c.format, body)
-		runtime.ReadMemStats(&after)
-		used := after.TotalAlloc - before.TotalAlloc
+		var req *Request
+		var err error
+		used := allocated(func() { req, err = ReadRequest(c.format, body) })
 		assert.Less(t, used, uint64(most), "%d", i)
 		assert.ErrorIs(t, err, ErrTooLarge, "%d", i)
 		assert.ErrorIs(t, err, ErrNotCovered, "%d", i)
@@ -61,4 +60,76 @@ func TestReadRequest_MaxBlocks(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTooLarge)
 	_, err = ReadResponse(FormatAnthropic, []byte(`{"content":[`+strings.Repeat(`{},`, MaxBlocks)+`{}]}`))
 	assert.ErrorIs(t, err, ErrTooLarge)
+}
+
+// allocated is how much f allocates, all together.
+func allocated(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// So is that of a streamed answer, in however many events its parts come.
+func TestReadStream_Memory(t *testing.T) {
+	const size, most = 2 << 20, 160 << 20 // the size of one event; most is as for a request
+	filled := func(start, part, end string) string {
+		n := (size - len(start) - len(end)) / (len(part) + 1)
+		return start + strings.Repeat(part+",", n-1) + part + end
+	}
+	numbered := func(start, part, end string) string {
+		var b strings.Builder
+		b.WriteString(start)
+		for i := 0; b.Len() < size; i++ {
+			fmt.Fprintf(&b, part+",", i)
+		}
+		return strings.TrimSuffix(b.String(), ",") + end
+	}
+	for i, c := range []struct{ format, event string }{
+		{FormatGoogleAI, filled(`{"candidates":[{"content":{"parts":[`, `{}`, `]}}]}`)},
+		{FormatGoogleAI, numbered(`{"candidates":[`, `{"index":%d}`, `]}`)},
+		{FormatOpenAI, numbered(`{"choices":[`, `{"index":%d}`, `]}`)},
+		{FormatOpenAI, numbered(`{"choices":[{"delta":{"tool_calls":[`, `{"index":%d}`, `]}}]}`)},
+		{FormatOpenAI, filled(`{"choices":[{"delta":{"tool_calls":[`, `{"id":"a"}`, `]}}]}`)},
+		// Each event is under the limits, all of them are not.
+		{FormatAnthropic, filled(`{"type":"content_block_start","index":%d,"content_block":{"a":[`, `{}`, `]}}`)},
+		{FormatOpenAIResponses, filled(`{"type":"response.output_item.done","output_index":%d,"item":{"a":[`, `{}`, `]}}`)},
+	} {
+		var events [][]byte
+		for n := range 8 {
+			events = append(events, []byte(strings.Replace(c.event, `index":%d`, fmt.Sprintf(`index":%d`, n), 1)))
+		}
+		var err error
+		used := allocated(func() { _, err = ReadStream(c.format, slices.Values(events)) })
+		assert.Less(t, used, uint64(most), "%d", i)
+		assert.ErrorIs(t, err, ErrTooLarge, "%d", i)
+	}
+}
+
+func TestReadStream_MaxBlocks(t *testing.T) {
+	events := func(blocks int) (out [][]byte) {
+		for i := range blocks {
+			out = append(out, fmt.Appendf(nil, `{"type":"content_block_start","index":%d,"content_block":{"type":"text","text":"a"}}`, i))
+		}
+		return append(out, []byte(`{"type":"message_stop"}`))
+	}
+	blocks, err := ReadStream(FormatAnthropic, slices.Values(events(MaxBlocks)))
+	require.NoError(t, err)
+	assert.Len(t, blocks, MaxBlocks)
+	_, err = ReadStream(FormatAnthropic, slices.Values(events(MaxBlocks+1)))
+	assert.ErrorIs(t, err, ErrTooLarge)
+}
+
+// The limits are on what an answer has, not on how many events it comes in.
+func TestReadStream_ManyEvents(t *testing.T) {
+	events := [][]byte{[]byte(`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)}
+	for range maxValues / 4 {
+		events = append(events, []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"}}`))
+	}
+	blocks, err := ReadStream(FormatAnthropic, slices.Values(append(events, []byte(`{"type":"message_stop"}`))))
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	assert.Len(t, blocks[0].Body, maxValues/4)
 }

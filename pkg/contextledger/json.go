@@ -93,16 +93,22 @@ func (o *object) with(key string, v any) *object {
 
 // parseJSON parses a body. It fails with refuse.
 func parseJSON(body []byte) any {
+	v, _ := parseValues(body)
+	return v
+}
+
+// parseValues is parseJSON, and tells how many values the body has.
+func parseValues(body []byte) (v any, values int) {
 	if !utf8.Valid(body) {
 		refuse("not valid UTF-8")
 	}
 	p := &jsonParser{s: string(body)}
-	v := p.value(1)
+	v = p.value(1)
 	p.space()
 	if p.i != len(p.s) {
 		p.fail()
 	}
-	return v
+	return v, p.values
 }
 
 type jsonParser struct {

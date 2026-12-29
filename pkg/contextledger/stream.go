@@ -3,6 +3,7 @@ package contextledger
 import (
 	"bytes"
 	"cmp"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,14 +12,15 @@ import (
 // ReadStream reads the blocks of a streamed response, as ReadResponse does
 // those of one that is not streamed. events are the payloads of its events, in
 // order. A stream that failed, ended early or has a part this function does
-// not know how to put together is ErrNotCovered.
-func ReadStream(format string, events [][]byte) (blocks []Block, err error) {
+// not know how to put together is ErrNotCovered. It stops with ErrTooLarge, and
+// takes no further events, once the response is over a limit.
+func ReadStream(format string, events iter.Seq[[]byte]) (blocks []Block, err error) {
 	defer recoverRefusal(&err)
 	if _, ok := CacheSettings[format]; !ok {
 		refuse("not a covered wire format")
 	}
 	s := assembler{parts: map[string]*streamPart{}}
-	for _, data := range events {
+	for data := range events {
 		if len(data) == 0 {
 			continue
 		}
@@ -26,7 +28,7 @@ func ReadStream(format string, events [][]byte) (blocks []Block, err error) {
 			s.done = true
 			continue
 		}
-		e, ok := parseJSON(data).(*object)
+		e, ok := s.parse(data).(*object)
 		if !ok {
 			refuse("not a JSON object")
 		}
@@ -58,6 +60,24 @@ type assembler struct {
 	// (chat), items (Responses) or candidates (Google), by their index.
 	parts    map[string]*streamPart
 	complete *object // the last Responses event has the whole response
+	made     int     // parts of any kind, at most MaxBlocks
+	parsed   int     // JSON values of the last text parsed, until they are kept
+	kept     int     // JSON values of the texts parts are kept of, at most maxValues
+}
+
+// parse parses an event or a part of one.
+func (s *assembler) parse(data []byte) (v any) {
+	v, s.parsed = parseValues(data)
+	return v
+}
+
+// keep counts what was parsed last, because a part keeps some of it. The pieces
+// of a text are not counted: they take no more memory than in the stream.
+func (s *assembler) keep() {
+	if s.kept += s.parsed; s.kept > maxValues {
+		panic(tooLarge)
+	}
+	s.parsed = 0
 }
 
 // streamPart is an object whose long members arrive in pieces.
@@ -71,7 +91,10 @@ type streamPart struct {
 	pieces []any               // of a Google candidate
 }
 
-func newPart(index int) *streamPart {
+func (s *assembler) newPart(index int) *streamPart {
+	if s.made++; s.made > MaxBlocks {
+		panic(tooLarge)
+	}
 	return &streamPart{index: index, o: &object{}, text: map[string]*strings.Builder{}}
 }
 
@@ -87,7 +110,7 @@ func (s *assembler) part(e *object, index string) *streamPart {
 		if err != nil {
 			wrongType()
 		}
-		p = newPart(n)
+		p = s.newPart(n)
 		s.parts[key] = p
 	}
 	return p
@@ -128,6 +151,7 @@ func (s *assembler) anthropic(e *object) {
 	case "content_block_start":
 		if o := obj(e, "content_block"); o != nil {
 			s.part(e, "index").o = o
+			s.keep()
 		}
 	case "content_block_delta":
 		p, d := s.part(e, "index"), obj(e, "delta")
@@ -171,17 +195,17 @@ func (s *assembler) chat(e *object) {
 			p.add(member, str(d, member))
 		}
 		for _, call := range objects(list(d, "tool_calls")) {
-			p.call(call)
+			s.call(p, call)
 		}
 		if old := obj(d, "function_call"); old != nil {
-			p.call(&object{members: []member{{"function", old}}})
+			s.call(p, &object{members: []member{{"function", old}}})
 		}
 	}
 }
 
-// call adds a piece of a tool call. Some vendors leave the index out: then an
-// id starts a call.
-func (p *streamPart) call(c *object) {
+// call adds a piece of a tool call to a message. Some vendors leave the index
+// out: then an id starts a call.
+func (s *assembler) call(p *streamPart, c *object) {
 	id, index := str(c, "id"), len(p.calls)
 	if n := as[number](c.get("index")); n != "" {
 		var err error
@@ -193,7 +217,7 @@ func (p *streamPart) call(c *object) {
 	}
 	call := p.byCall[index]
 	if call == nil {
-		call = newPart(index)
+		call = s.newPart(index)
 		p.calls = append(p.calls, call)
 		if p.byCall == nil {
 			p.byCall = map[int]*streamPart{}
@@ -221,9 +245,11 @@ func (s *assembler) responses(e *object) {
 	case "response.output_item.done":
 		if item := obj(e, "item"); item != nil {
 			s.part(e, "output_index").o = item
+			s.keep()
 		}
 	case "response.completed", "response.incomplete":
 		s.done, s.complete = true, obj(e, "response")
+		s.keep()
 	case "response.failed", "error":
 		refuse("a stream that failed")
 	}
@@ -239,15 +265,15 @@ func (s *assembler) google(e *object) {
 		}
 		if m := obj(c, "content"); m != nil {
 			for _, piece := range loose(m.get("parts")) {
-				p.piece(piece)
+				s.piece(p, piece)
 			}
 		}
 	}
 }
 
-// piece adds a part of a Google candidate. A text that goes on in the next
+// piece adds a part to a Google candidate. A text that goes on in the next
 // event is one text.
-func (p *streamPart) piece(o *object) {
+func (s *assembler) piece(p *streamPart, o *object) {
 	if n := len(p.pieces); n > 0 && o.get("text") != nil {
 		last := p.pieces[n-1].(*streamPart)
 		if last.o.get("text") != nil && boolean(last.o, "thought") == boolean(o, "thought") {
@@ -255,8 +281,9 @@ func (p *streamPart) piece(o *object) {
 			return
 		}
 	}
-	next := newPart(0)
+	next := s.newPart(0)
 	next.o = o
+	s.keep()
 	p.pieces = append(p.pieces, next)
 }
 
@@ -270,7 +297,8 @@ func (s *assembler) body(format string) *object {
 		for _, p := range s.sorted() {
 			o := p.finish()
 			if p.input.Len() > 0 {
-				o.set("input", parseJSON([]byte(p.input.String())))
+				o.set("input", s.parse([]byte(p.input.String())))
+				s.keep()
 			}
 			out = append(out, o)
 		}

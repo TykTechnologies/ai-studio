@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -463,4 +464,60 @@ func BenchmarkKeepReceivedBody(b *testing.B) {
 	for b.Loop() {
 		KeepReceivedBody(r, before, after)
 	}
+}
+
+// Of a streamed answer's events only a few are held at a time, however many it
+// has, and all are read.
+func TestEventPayloads(t *testing.T) {
+	const size, most = 4 << 20, 16 << 20
+	heap := func() int64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	for i, c := range []struct{ start, event, end string }{
+		{"data: {}\n\n", "\n\n", ""}, {"", "data:\n\n", ""}, {"", "data: {}\n\n", "data: {}"}, {"[", "{},", "{}]"},
+	} {
+		n := size / len(c.event)
+		body := []byte(c.start + strings.Repeat(c.event, n) + c.end)
+		before, events := heap(), 0
+		for range eventPayloads(body) {
+			if events++; events == n/2 {
+				assert.Less(t, heap()-before, int64(most), "%d", i)
+			}
+		}
+		assert.GreaterOrEqual(t, events, n, "%d", i)
+		runtime.KeepAlive(body)
+	}
+	long := strings.Repeat("a", 100<<10) // longer than a chunk
+	assert.Equal(t, []string{"1", long, "2"}, func() (out []string) {
+		for data := range eventPayloads([]byte("data: 1\n\ndata: " + long + "\n\ndata: 2")) {
+			out = append(out, string(data))
+		}
+		return out
+	}())
+}
+
+// An answer over the ledger's limits reaches the client as the vendor sent it;
+// the ledger has no row for it.
+func TestLedger_AnswerOverTheLimit(t *testing.T) {
+	var sent strings.Builder
+	h := ledgerHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		sent.Reset()
+		out := io.MultiWriter(w, &sent)
+		const usage = `"usage":{"input_tokens":6,"output_tokens":5}`
+		_, _ = io.WriteString(out, `data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude-x","content":[],`+usage+"}}\n\n")
+		for i := range contextledger.MaxBlocks + 1 {
+			_, _ = fmt.Fprintf(out, "data: {\"type\":\"content_block_start\",\"index\":%d,\"content_block\":{\"type\":\"text\",\"text\":\"a\"}}\n\n", i)
+		}
+		_, _ = io.WriteString(out, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`+"\n\ndata: {\"type\":\"message_stop\"}\n\n")
+	})
+	rows := ledgerRows(t, h)
+	resp, body := h.post("/llm/stream/primary/v1/messages", ledgerStreamBody, claudeCodeHeaders...)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.True(t, sent.String() == string(body), "%d bytes sent, %d received", sent.Len(), len(body))
+	assert.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 10*time.Second, 5*time.Millisecond, "the call was analyzed")
+	assert.Empty(t, rows())
 }
