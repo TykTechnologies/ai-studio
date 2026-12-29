@@ -77,6 +77,11 @@ func newLine(command, os string) subject {
 	if os == "windows" && (strings.ContainsAny(command, "'%^#") || splat.MatchString(command)) {
 		l.understood = false // the first four mean something else in cmd.exe
 	}
+	if os == "windows" {
+		// In cmd.exe, a line also ends in double quotes.
+		lines := strings.Split(command, "\n")
+		l.understood = l.understood && !slices.ContainsFunc(lines[:len(lines)-1], func(s string) bool { return strings.Count(s, `"`)%2 != 0 })
+	}
 	if !l.understood {
 		l.fragments = fragments(command)
 	}

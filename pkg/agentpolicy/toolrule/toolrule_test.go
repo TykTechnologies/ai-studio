@@ -397,6 +397,20 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 }
 
 // Work on a hostile line stays bounded, and what is not read allows nothing.
+// cmd.exe ends a line in quotes too.
+func TestEvaluate_WindowsQuotedLines(t *testing.T) {
+	set := rules(t, "allow shell:npm test*", "deny shell:git push *")
+	for command, want := range map[string]Decision{
+		"npm test \"a\nb c\"":        {Gap: NotEvaluable},
+		"npm test \"a\ngit push x\"": {Outcome: Deny, RuleID: "1"},
+		"npm test \"a\"\nnpm test b": {Outcome: Allow, RuleID: "0"},
+	} {
+		c := shell(command)
+		c.OS = "windows"
+		assert.Equal(t, want, set.Evaluate(c), "%q", command)
+	}
+}
+
 func TestEvaluate_Nesting(t *testing.T) {
 	many := manyRules(t)
 	// fill is as many of part as fit in a line.
