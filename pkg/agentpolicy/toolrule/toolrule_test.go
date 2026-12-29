@@ -232,6 +232,7 @@ func TestEvaluate_Shell(t *testing.T) {
 		{rm, "time -p coproc rm x", Deny},
 		{rm, "coproc N { rm x; }", Deny},
 		{rm, "function f if rm x; then a; fi", Deny},
+		{"deny shell:function f*", "'function' f if", Deny},
 		{rm, "noglob rm x", Deny},
 		{rm, "- rm x", Deny},
 		{rm, "nocorrect noglob rm x", Deny},
@@ -329,7 +330,7 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 	for _, command := range []string{
 		"F=--force; git push $F", "git push ${F}", `git push "$F"`, "git push --f$F", "git push $(x)", "git push `x`", "git push {--fo,x}rce", "git push *", "git push --forc?", "git push --forc[e]",
 		"git $X", "/usr/bin/git push $F", "sudo git push $F", "F=$1 git push $F", "timeout $T git push",
-		"{rm,x}", "{rm,-rf} x", "r{m,} x", "/bin/r? x", "$x", "sudo $x",
+		"{rm,x}", "{rm,-rf} x", "r{m,} x", "r[m] x", "A=1 r[m] x", "a[1]b=2 x", "/bin/r? x", "$x", "sudo $x",
 		"echo --force | xargs git push", "xargs -I% git push %", `find . -exec git push {} \;`, "find . -exec git push",
 		`sh -c "ls $x"`, "eval \"ls $x\"", "bash <<E\nls $x\nE", `bash <<< "ls $x"`, `xargs -I% sh -c "ls %"`,
 		// Options that are not known, and what is run is not in the line.
@@ -348,7 +349,7 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 	}
 	for _, command := range []string{
 		"echo $F", `npm test "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
-		"D=$(date)", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
+		"D=$(date)", "a[1]=2", "a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}
@@ -419,7 +420,7 @@ func TestEvaluate_Nesting(t *testing.T) {
 		require.LessOrEqual(t, len(line), maxLength, name)
 		start := time.Now()
 		assert.Empty(t, many.Evaluate(shell(line)).Outcome, name)
-		// It takes up to 0.3 s, and much longer with the race detector. A shape
+		// It takes under a second, and much longer with the race detector. A shape
 		// whose time grows with the square of its length took 12 s and more.
 		assert.Less(t, time.Since(start), 10*time.Second, name)
 		assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome, name)

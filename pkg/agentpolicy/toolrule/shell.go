@@ -133,7 +133,7 @@ func (l *line) parse(src string, depth int) bool {
 			n-- // it has options, and is a program in other shells
 		}
 		words := c.words[n:]
-		if len(words) > 2 && (words[0].text == "function" && words[2].reserved()) {
+		if len(words) > 2 && !words[0].quoted && words[0].text == "function" && words[2].reserved() {
 			words = words[2:] // its body
 		} else if n > 0 && len(words) > 1 && c.words[n-1].text == "coproc" && words[1].reserved() {
 			words = words[1:] // after the name
@@ -598,6 +598,8 @@ func (p *splitter) word(assignable bool) word {
 			if first && assignable && !w.quoted && identifier.MatchString(strings.TrimSuffix(text.String(), "[")) {
 				p.quote(&text, ']', false)
 				text.WriteByte(']')
+				// Without a = it is a pattern for the names of files.
+				p.expanded = p.expanded || p.next("=") == 0 && p.next("+=") == 0
 			}
 		default:
 			text.WriteByte(c)
