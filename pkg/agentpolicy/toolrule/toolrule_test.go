@@ -241,6 +241,7 @@ func TestEvaluate_Shell(t *testing.T) {
 		{"deny shell:scripts/deploy.sh prod", "sudo sh scripts/deploy.sh prod", Deny},
 		{"ask shell:./deploy.sh*", ". ./deploy.sh", Ask},
 		{"deny shell:deploy.sh*", "source -- ./deploy.sh a", Deny},
+		{"deny shell:deploy.sh*", "source $F ./deploy.sh a", Deny},
 		{"deny shell:deploy.sh*", "bash other.sh deploy.sh", ""},
 		{"deny shell:deploy.sh*", "bash -c 'ls' deploy.sh", ""},
 		{"deny shell:deploy.sh*", "bash -s deploy.sh <<< ls", ""},
@@ -336,13 +337,18 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 		"echo x | xargs env", "echo x | xargs nice -n 5", "echo x | xargs timeout 5", "echo 5 x | xargs timeout", "echo x | xargs xargs", "echo x | xargs env -u",
 		"echo x | sh -", "echo x | bash -s a", "echo x | bash -s -- a", "echo x | bash /dev/stdin", "bash --new x", "=ls x", "env =ls",
 		"echo x | sh $F", "bash $F -c 'ls x'", "echo x | bash -e $(true)", "sh $F x",
+		"source $F", ". $F a", ". ./a.s?", "source $F ./a", "mapfile $F ls a", "readarray $F a", "alias $F", "trap $F", "cmd $F /c ls", "pwsh $F -Command ls",
 		strings.Repeat("env ", 100) + "ls",
 	} {
 		assert.Equal(t, gap, s.Evaluate(shell(command)), "%q", command)
 	}
+	script := rules(t, "deny shell:deploy.sh *--force*")
+	for _, command := range []string{"bash deploy.sh $F", ". deploy.sh $F", "echo --force | xargs sh ./deploy.sh"} {
+		assert.Equal(t, gap, script.Evaluate(shell(command)), "%q", command)
+	}
 	for _, command := range []string{
 		"echo $F", `npm test "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
-		"D=$(date)", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", "if [ -f x ]; then ls; fi",
+		"D=$(date)", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}
@@ -386,27 +392,75 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 
 // Work on a hostile line stays bounded, and what is not read allows nothing.
 func TestEvaluate_Nesting(t *testing.T) {
+	many := manyRules(t)
+	// fill is as many of part as fit in a line.
+	fill := func(part string) string { return strings.Repeat(part, (maxLength-1000)/len(part)) }
 	for name, line := range map[string]string{
-		"substitutions": strings.Repeat("echo $(", 100_000) + "x" + strings.Repeat(")", 100_000),
-		"parameters":    "echo " + strings.Repeat("${a:-", 100_000),
-		"backticks":     "echo " + strings.Repeat("`", 100_001),
-		"shells":        strings.Repeat(`echo "$(sh -c `, 200) + "x" + strings.Repeat(`)"`, 200),
-		"many scripts":  strings.Repeat("eval x;", 1000),
-		"parentheses":   strings.Repeat("(", 100_000),
-		"arithmetic":    "echo " + strings.Repeat("$((", 50_000),
-		"subshells":     strings.Repeat("((", 50_000) + "x" + strings.Repeat(") )", 50_000),
-		"documents":     strings.Repeat("echo <<a\n$(", 20_000),
-		"wrappers":      "echo; " + strings.Repeat("env ", 100_000) + "x",
-		"finds":         "echo; find $x " + strings.Repeat("-exec x ';' ", 50_000),
-		"assignments":   strings.Repeat("x=1 ", 50_000) + "x",
-		"reserved":      strings.Repeat("! ", 50_000) + "x",
-		"subscripts":    "echo; " + strings.Repeat("a[", 50_000),
+		"substitutions":   strings.Repeat("echo $(", 12_000) + "x" + strings.Repeat(")", 12_000),
+		"parameters":      "echo " + fill("${a:-"),
+		"subscripts in {": `echo x"` + fill("${a[}") + `"`,
+		"and one end":     `echo x"` + fill("${a[}") + `]"`,
+		"brackets":        "echo x;" + strings.Repeat("a", 50_000) + strings.Repeat("[x]", 16_000),
+		"backticks":       "echo " + fill("`") + "`",
+		"shells":          strings.Repeat(`echo "$(sh -c `, 200) + "x" + strings.Repeat(`)"`, 200),
+		"many scripts":    strings.Repeat("eval x;", 1000),
+		"evals":           strings.Repeat("echo $(eval ", 7) + fill("x;") + strings.Repeat(")", 7),
+		"parentheses":     fill("("),
+		"arithmetic":      "echo " + fill("$(("),
+		"subshells":       strings.Repeat("((", 18_000) + "x" + strings.Repeat(") )", 18_000),
+		"documents":       fill("echo <<a\n$("),
+		"wrappers":        "echo; " + fill("env ") + "x",
+		"finds":           "echo; find $x " + fill("-exec x ';' "),
+		"assignments":     fill("x=1 ") + "x",
+		"reserved":        fill("! ") + "x",
+		"redirections":    "echo x " + fill(">"),
+		"subscripts":      "echo; " + fill("a["),
 	} {
+		require.LessOrEqual(t, len(line), maxLength, name)
 		start := time.Now()
+		assert.Empty(t, many.Evaluate(shell(line)).Outcome, name)
+		// It takes up to 0.3 s, and much longer with the race detector. A shape
+		// whose time grows with the square of its length took 12 s and more.
+		assert.Less(t, time.Since(start), 10*time.Second, name)
 		assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome, name)
-		assert.Less(t, time.Since(start), 5*time.Second, name)
 		assert.Equal(t, Deny, rules(t, "deny shell:*x*", "deny shell:echo*", "deny shell:(*").Evaluate(shell(line)).Outcome, name)
 	}
+}
+
+// manyRules are 500 deny rules that match no line here, but could.
+func manyRules(t *testing.T) *Set {
+	t.Helper()
+	var out []Rule
+	for i := range 500 {
+		out = append(out, Rule{ID: fmt.Sprint(i), Rule: fmt.Sprintf("shell:*some*text*none%d*", i), Outcome: Deny})
+	}
+	s, err := NewSet(out)
+	require.NoError(t, err)
+	return s
+}
+
+// Of a line over the limit, only the text as a whole counts.
+func TestEvaluate_LongLine(t *testing.T) {
+	line := "cat <<E\n" + strings.Repeat("some text\n", 1<<17) + "E\ngit push --force"
+	assert.Equal(t, Decision{Gap: NotEvaluable}, rules(t, "allow shell:*", "deny shell:rm *").Evaluate(shell(line)))
+	assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome)
+	assert.Equal(t, Deny, rules(t, "allow shell:*", "deny shell:*git push*--force*").Evaluate(shell(line)).Outcome)
+	assert.Equal(t, Ask, rules(t, "allow shell:*", "ask shell:cat *").Evaluate(shell(line)).Outcome)
+
+	many := manyRules(t)
+	start := time.Now()
+	assert.Equal(t, Decision{Gap: NotEvaluable}, many.Evaluate(shell(line)))
+	assert.Less(t, time.Since(start), 10*time.Second)
+}
+
+// An ask does not hide that a deny could not be decided.
+func TestEvaluate_AskWithGap(t *testing.T) {
+	d := rules(t, "ask shell:git push*", "deny shell:git push *--force*").Evaluate(shell("git push $x"))
+	assert.Equal(t, Ask, d.Outcome)
+	assert.Equal(t, NotEvaluable, d.Gap)
+	d = rules(t, "ask shell:git push --force*", "ask shell:git push*").Evaluate(shell("git push $x"))
+	assert.Equal(t, Ask, d.Outcome)
+	assert.Empty(t, d.Gap, "every deny was decided")
 }
 
 func TestEvaluate_Paths(t *testing.T) {

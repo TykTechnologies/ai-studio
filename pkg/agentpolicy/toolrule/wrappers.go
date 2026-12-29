@@ -131,6 +131,14 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 		out.open = append(out.open, "")
 	}
 	if len(file) > 0 {
+		n := slices.IndexFunc(file, func(w word) bool { return w.expands })
+		if n < 0 && r.more {
+			n = len(file)
+		}
+		if n > 0 {
+			args := " " + join(file[1:n])
+			out.open = append(out.open, strings.TrimSpace(file[0].text+args), strings.TrimSpace(l.program(file[0].text)+args))
+		}
 		out.add(join(file))
 		out.add(strings.TrimSpace(l.program(file[0].text) + " " + join(file[1:])))
 	}

@@ -79,6 +79,7 @@ func (m *MCPRules) Server(name string) MCPResult {
 	in := func(list []MCPMatch) (match, unknown bool) {
 		for _, e := range list {
 			switch {
+			case e.Name == "" && e.URL == "" && e.Command == nil: // of no server
 			case e.Name != "" && agentName(e.Name) != agentName(name):
 			case e.URL == "" && e.Command == nil:
 				return true, false

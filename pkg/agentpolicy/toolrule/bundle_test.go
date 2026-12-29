@@ -132,6 +132,7 @@ func TestMCPRules_Server(t *testing.T) {
 		"no lists":                   {MCPRules{}, "x", MCPAllowed},
 		"nothing allowed":            {MCPRules{Allow: []MCPMatch{}}, "x", MCPDenied},
 		"allowed by name":            {MCPRules{Allow: []MCPMatch{{Name: "x"}}}, "x", MCPAllowed},
+		"an empty entry allows none": {MCPRules{Allow: []MCPMatch{{}}}, "x", MCPDenied},
 		"another name":               {MCPRules{Allow: []MCPMatch{{Name: "x"}}}, "y", MCPDenied},
 		"denied by name":             {MCPRules{Deny: []MCPMatch{{Name: "claude.ai Slack"}}}, "claude_ai_Slack", MCPDenied},
 		"denied by URL, unknown":     {MCPRules{Deny: url("https://mcp.example.com/*")}, "x", MCPNotEvaluable},

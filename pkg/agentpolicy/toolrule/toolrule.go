@@ -152,7 +152,7 @@ func (s *Set) Evaluate(c Call) Decision {
 	d := decide(s.enforced, c.Kind, v)
 	if would := decide(s.logged, c.Kind, v); would != (Decision{}) {
 		if would.Outcome != "" {
-			d.WouldBe = &Decision{Outcome: would.Outcome, RuleID: would.RuleID, Reason: would.Reason}
+			d.WouldBe = &would
 		} else if d.Outcome == "" {
 			d.Gap = would.Gap
 		}
@@ -173,6 +173,10 @@ type subject interface {
 func decide(rules []rule, kind permission.Kind, v subject) Decision {
 	unknown := false
 	for _, outcome := range []Outcome{Deny, Ask} {
+		gap := ""
+		if unknown {
+			gap = NotEvaluable // a deny may beat the ask
+		}
 		for i := range rules {
 			r := &rules[i]
 			if r.kind != kind || r.Outcome != outcome {
@@ -180,7 +184,7 @@ func decide(rules []rule, kind permission.Kind, v subject) Decision {
 			}
 			match, known := v.restricted(r)
 			if match {
-				return Decision{Outcome: outcome, RuleID: r.ID, Reason: r.Reason}
+				return Decision{Outcome: outcome, RuleID: r.ID, Reason: r.Reason, Gap: gap}
 			}
 			unknown = unknown || !known
 		}

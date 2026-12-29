@@ -23,7 +23,9 @@ type line struct {
 	understood bool
 	// plain: every part is on the short list that an allow rule needs.
 	plain   bool
+	long    bool
 	scripts int
+	read    int
 	// fragments are more texts that a deny or ask rule can match, when the line
 	// is not understood.
 	fragments []string
@@ -47,8 +49,22 @@ type simple struct {
 // splat is how PowerShell passes arguments that the line does not say.
 var splat = regexp.MustCompile(`[ \t]@[A-Za-z_][A-Za-z0-9_]*([ \t;|&)\n]|$)`)
 
+// maxLength is how long a line can be to be read, and maxRead how much of it
+// and of the texts in it is read in all, since a text can be in another one.
+// maxCommands is how many commands are looked at, each for every rule.
+const (
+	maxLength   = 100_000
+	maxRead     = 10 * maxLength
+	maxCommands = 10_000
+)
+
 func newLine(command, os string) subject {
 	l := line{raw: strings.TrimSpace(command), os: os, plain: true}
+	if len(command) > maxLength {
+		// Only the whole text counts, and nothing allows it.
+		l.long = true
+		return l
+	}
 	l.understood = l.parse(command, 0)
 	if os == "windows" && strings.ContainsAny(command, "\\\r") {
 		// The shell may be PowerShell, where a backslash escapes nothing and
@@ -79,6 +95,9 @@ func (l line) restricted(r *rule) (match, known bool) {
 }
 
 func (l line) parts() int {
+	if l.long {
+		return 0
+	}
 	if !l.understood || !l.plain {
 		// Without an allowed part, only a rule for exactly this line counts.
 		return min(1, len(l.raw))
@@ -99,7 +118,9 @@ func (l line) allowed(part int, r *rule) bool {
 
 // parse adds the commands of src and reports whether it understood all of it.
 func (l *line) parse(src string, depth int) bool {
-	if l.scripts++; l.scripts > maxScripts {
+	l.scripts++
+	l.read += len(src)
+	if l.scripts > maxScripts || l.read > maxRead {
 		return false
 	}
 	l.plain = l.plain && plain(src)
@@ -119,6 +140,9 @@ func (l *line) parse(src string, depth int) bool {
 		}
 		for len(words) > 0 && words[0].reserved() && words[0].text != "time" {
 			words = words[1:]
+		}
+		if len(l.commands) >= maxCommands {
+			return false
 		}
 		if len(words) == 0 {
 			// No command, and yet it can empty a file.
@@ -172,31 +196,34 @@ var (
 // read. known is false if it reads them from elsewhere. file is the words from
 // the name of a script on: what is in it is not looked at.
 func scripts(name string, words []word, stdin []string) (texts []string, file []word, known bool) {
+	// Words that the line does not say can be options, or nothing.
+	said := !slices.ContainsFunc(words[1:], func(w word) bool { return w.expands })
 	switch name {
 	case "eval":
-		return []string{join(words[1:])}, nil, len(words) == 1 || !strings.HasPrefix(words[1].text, "-")
+		return []string{join(words[1:])}, nil, said && (len(words) == 1 || !strings.HasPrefix(words[1].text, "-"))
 	case "trap":
 		if len(words) > 1 && words[1].text == "--" {
 			words = words[1:]
 		}
 		if len(words) > 2 {
-			return []string{words[1].text}, nil, true
+			return []string{words[1].text}, nil, said
 		}
-		return nil, nil, true
+		return nil, nil, said
 	case "alias":
-		return nil, nil, !slices.ContainsFunc(words, func(w word) bool { return strings.Contains(w.text, "=") })
+		return nil, nil, said && !slices.ContainsFunc(words, func(w word) bool { return strings.Contains(w.text, "=") })
 	case "mapfile", "readarray":
-		return nil, nil, !slices.ContainsFunc(words, func(w word) bool { return strings.HasPrefix(w.text, "-") && strings.Contains(w.text, "C") })
+		return nil, nil, said && !slices.ContainsFunc(words, func(w word) bool { return strings.HasPrefix(w.text, "-") && strings.Contains(w.text, "C") })
 	case "source", ".":
-		if n := slices.IndexFunc(words[1:], func(w word) bool { return !strings.HasPrefix(w.text, "-") }); n >= 0 {
-			file = words[1+n:]
+		n := slices.IndexFunc(words[1:], func(w word) bool { return w.expands || !strings.HasPrefix(w.text, "-") })
+		if n >= 0 {
+			file, said = words[1+n:], !words[1+n].expands
 		}
-		return stdin, file, len(stdin) > 0 || !slices.ContainsFunc(words, func(w word) bool { return device(w.text) })
+		return stdin, file, said && (len(stdin) > 0 || !slices.ContainsFunc(words, func(w word) bool { return device(w.text) }))
 	case "cmd", "powershell", "pwsh":
 		for i, w := range words {
 			switch strings.ToLower(w.text) {
 			case "/c", "/k", "-c", "-command":
-				return []string{join(words[i+1:])}, nil, true
+				return []string{join(words[i+1:])}, nil, said
 			}
 		}
 		return nil, nil, false
@@ -260,6 +287,8 @@ type splitter struct {
 	bad      bool
 	commands []*command
 	docs     []heredoc // whose text starts on the next line
+	// closed is the first ] from closedFrom on, or the end.
+	closedFrom, closed int
 	// expanded: an expansion was read.
 	expanded bool
 	// tries counts the texts that are read more than once, for the whole line.
@@ -464,12 +493,13 @@ func (p *splitter) redirect(c *command) {
 		p.docs = append(p.docs, heredoc{end: w.text, literal: w.quoted, tabs: tabs, command: c})
 		return
 	}
-	operator := ""
+	var operator strings.Builder
 	for more := true; more; {
 		more = false
 		for _, o := range []string{"<", ">", "&", "|"} {
 			if p.skip(o) {
-				operator, more = operator+o, true
+				operator.WriteString(o)
+				more = true
 			}
 		}
 	}
@@ -477,8 +507,8 @@ func (p *splitter) redirect(c *command) {
 	target := p.word(false)
 	// After >&, bash also expands <(...) in double quotes.
 	p.bad = p.bad || target.text == "" || strings.Contains(target.text, "(")
-	descriptor := strings.HasSuffix(operator, "&") && strings.Trim(target.text, "0123456789-") == ""
-	if strings.Contains(operator, ">") && !descriptor && target.text != "/dev/null" {
+	descriptor := strings.HasSuffix(operator.String(), "&") && strings.Trim(target.text, "0123456789-") == ""
+	if strings.Contains(operator.String(), ">") && !descriptor && target.text != "/dev/null" {
 		c.writes = true
 	}
 }
@@ -562,9 +592,10 @@ func (p *splitter) word(assignable bool) word {
 		case '`':
 			p.backticks(&text)
 		case '[':
+			first := !brackets
 			brackets = true
 			text.WriteByte(c)
-			if assignable && !w.quoted && identifier.MatchString(strings.TrimSuffix(text.String(), "[")) {
+			if first && assignable && !w.quoted && identifier.MatchString(strings.TrimSuffix(text.String(), "[")) {
 				p.quote(&text, ']', false)
 				text.WriteByte(']')
 			}
@@ -678,13 +709,33 @@ func (p *splitter) dollar(text *strings.Builder, double bool) (quoted bool) {
 // variable is what follows a $ that is not itself.
 var variable = regexp.MustCompile(`^(\\\n)*[A-Za-z0-9_@*#?!-]`)
 
-// parameterName is what starts the text of an expansion in braces.
-var parameterName = regexp.MustCompile(`^[!#]?([A-Za-z0-9_]+|[@*?$!#-])?(\[[^\]]*\])?`)
+// parameterName is what starts the text of an expansion in braces. A subscript
+// can follow.
+var parameterName = regexp.MustCompile(`^[!#]?([A-Za-z0-9_]+|[@*?$!#-])?`)
+
+// subscript is the length of the [...] at i, 0 for none. It looks for each end
+// once.
+func (p *splitter) subscript(i int) int {
+	if i >= len(p.src) || p.src[i] != '[' {
+		return 0
+	}
+	if i < p.closedFrom || i >= p.closed {
+		p.closedFrom, p.closed = i, len(p.src)
+		if n := strings.IndexByte(p.src[i:], ']'); n >= 0 {
+			p.closed = i + n
+		}
+	}
+	if p.closed == len(p.src) {
+		return 0
+	}
+	return p.closed + 1 - i
+}
 
 // parameter reads an expansion in braces, after the first one.
 func (p *splitter) parameter(double bool) {
 	start := p.pos
 	name := len(parameterName.FindString(p.src[p.pos:]))
+	name += p.subscript(p.pos + name)
 	pattern := p.pos+name < len(p.src) && strings.IndexByte("#%/^,@", p.src[p.pos+name]) >= 0
 	// A default value in double quotes has single quotes that are text.
 	p.quote(&strings.Builder{}, '}', double && !pattern)
