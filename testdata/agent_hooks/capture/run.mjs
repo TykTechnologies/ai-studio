@@ -2,10 +2,12 @@
 //   sudo node run.mjs <claude|codex|grok> [case-name regular expression]
 // Works on Linux, macOS and Windows. It WRITES THE MACHINE-WIDE FILES of the client
 // (/etc/claude-code and so on), so run it only in a container or on a rented machine.
-//   PROBE_DISPOSABLE=1  required: says that this machine may be changed
+//   PROBE_DISPOSABLE=1  required: says that this machine may be changed. The marker file /opt/tyk-probe/disposable
+//                       (C:\ProgramData\tyk-probe\disposable) is required too: the Dockerfile and host-* make it
 //   PROBE_OUT           result folder (default ./out)
 //   PROBE_BASE          recording proxy, e.g. http://127.0.0.1:47921/L/hooks. Without it the client calls its
-//                       vendor and needs its key: ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY
+//                       vendor and needs its key: ANTHROPIC_API_KEY, OPENAI_API_KEY or XAI_API_KEY.
+//                       The terminal cases write the end of the key to a file, so they run only with the proxy
 //   PROBE_UID           run the client as this user id (Linux, macOS); this script needs root for the files
 import { spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,11 +17,11 @@ import { platform } from "node:os";
 const [client, filter = "."] = process.argv.slice(2);
 if (process.env.PROBE_DISPOSABLE !== "1") throw new Error("set PROBE_DISPOSABLE=1 on a container or a rented machine");
 const os = platform(), win = os === "win32";
-const out = resolve(process.env.PROBE_OUT ?? "out", client);
-const uid = !win && process.env.PROBE_UID ? Number(process.env.PROBE_UID) : undefined;
 // The probe is copied to a folder every user can read.
 const probe = join(win ? "C:\\ProgramData\\tyk-probe" : "/opt/tyk-probe", "probe.mjs");
-mkdirSync(dirname(probe), { recursive: true });
+if (!existsSync(join(dirname(probe), "disposable"))) throw new Error("this machine is not marked as disposable: use the image of the Dockerfile, or remote.sh with a rented machine");
+const out = resolve(process.env.PROBE_OUT ?? "out", client);
+const uid = !win && process.env.PROBE_UID ? Number(process.env.PROBE_UID) : undefined;
 cpSync(join(import.meta.dirname, "probe.mjs"), probe);
 // Not a temporary folder: Grok Build loads no project hooks there. PROBE_ROOT overrides it (e.g. a home folder on a host with no sudo).
 const root = process.env.PROBE_ROOT ?? (win ? "C:\\tyk-hooks" : os === "darwin" ? "/Users/Shared/tyk-hooks" : "/srv/tyk-hooks");
@@ -287,4 +289,8 @@ if (process.env.PROBE_EXTRA) {
   const url = process.env.PROBE_EXTRA.startsWith("file:") ? process.env.PROBE_EXTRA : "file://" + resolve(process.env.PROBE_EXTRA);
   (await import(url)).default({ only, add, join, dirname, root, os });
 }
-for (const c of cases) if (new RegExp(filter).test(c.name) && !(client === "codex" && c.native)) run(c);
+for (const c of cases) {
+  if (!new RegExp(filter).test(c.name) || (client === "codex" && c.native)) continue;
+  if (c.key && !base) console.log(`${c.name} skipped: it needs PROBE_BASE`);
+  else run(c);
+}

@@ -15,7 +15,7 @@ const host = hostname();
 // The text is the inside of JSON: a rule must not start within an escape (\n, \u0041), or the line is no longer JSON.
 // That also holds for JSON in a string of JSON.
 const cleanText = (s) => s
-  .replaceAll(host, "host")
+  .replaceAll(host || "\0", "host")
   .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
   .replace(/(?<!\\(?=[bfnrtu])|\\u[0-9a-f]{0,3}(?=[0-9a-f]))[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/gi, "user@example.com")
   .replace(/(\/srv|\/home\/[^\/"\s]+|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")

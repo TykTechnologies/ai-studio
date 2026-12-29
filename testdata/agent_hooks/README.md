@@ -77,7 +77,7 @@ Several packs on one machine (`packs-*`): grok ran the hooks of `/etc/grok`, `~/
 
 ## Recording again
 
-The clients run in a throwaway container, because `run.mjs` writes machine-wide files. The recording proxy of `../agent_tracing/harness/capture` runs on the host and holds the keys.
+The clients run in a throwaway container, because `run.mjs` replaces machine-wide files. It refuses to run without the marker file that the image and the `host-*` scripts create. The recording proxy of `../agent_tracing/harness/capture` runs on the host and holds the keys.
 
 ```bash
 C=$PWD/testdata/agent_hooks/capture; OUT=/path/to/scratch/out   # update versions.env and Dockerfile first

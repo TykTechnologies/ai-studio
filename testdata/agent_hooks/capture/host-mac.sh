@@ -12,6 +12,7 @@ export PATH=/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin
 sudo env PATH="$PATH" npm i -g "@anthropic-ai/claude-code@$CLAUDE" "@openai/codex@$CODEX" "@xai-official/grok@$GROK"
 id tykprobe >/dev/null 2>&1 || sudo sysadminctl -addUser tykprobe -password "$(openssl rand -hex 16)" -home /Users/tykprobe
 uid=$(id -u tykprobe) out=$here/out
+sudo mkdir -p /opt/tyk-probe && sudo touch /opt/tyk-probe/disposable # run.mjs refuses to run without it
 # PROBE_EXTRA (optional) points run.mjs at an extra cases file kept outside this repo; passed through if set.
 for c in claude codex grok; do
   sudo env PATH="$PATH" PROBE_DISPOSABLE=1 PROBE_OUT="$out" PROBE_UID="$uid" PROBE_BASE="$base" ${PROBE_EXTRA:+PROBE_EXTRA="$PROBE_EXTRA"} node "$here/run.mjs" "$c" "${2:-.}" 2>&1 | tee -a "$here/run-$c.txt"

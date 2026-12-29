@@ -21,9 +21,12 @@ if ($Git) { $env:Path = "C:\Program Files\Git\cmd;$env:Path" }
 # npm writes notices to stderr, which Windows PowerShell would treat as errors.
 cmd /c "npm i -g @anthropic-ai/claude-code@$CLAUDE @openai/codex@$CODEX @xai-official/grok@$GROK 2>&1"
 if ($LASTEXITCODE) { throw 'npm install failed' }
+New-Item -ItemType Directory -Force C:\ProgramData\tyk-probe | Out-Null
+New-Item -ItemType File -Force C:\ProgramData\tyk-probe\disposable | Out-Null # run.mjs refuses to run without it
 $tag = if ($Git) { 'git-bash' } else { 'no-git' }
 $env:PROBE_DISPOSABLE = '1'; $env:PROBE_OUT = "$here\out-$tag"; $env:PROBE_BASE = $Base
 foreach ($c in 'claude', 'codex', 'grok') {
+  Remove-Item "$here\run-$tag-$c.txt" -ErrorAction SilentlyContinue
   # Which spelling of the command works decides how the other cases are written.
   cmd /c "node `"$here\run.mjs`" $c windows-command 2>&1" | Tee-Object -Append "$here\run-$tag-$c.txt"
   $style = 'quoted', 'slash', 'plain' | Where-Object { Select-String -Quiet "windows-command-$_ .*PreToolUse" "$here\run-$tag-$c.txt" } | Select-Object -First 1
