@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
+	"github.com/TykTechnologies/midsommar/v2/scripting/engine"
+	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
 func logOnly(f *models.Filter) *models.Filter {
@@ -172,6 +175,55 @@ func TestLogOnlyResponseFilter_NoRoomForTheCopy(t *testing.T) {
 	defer func() { maxLogOnlyHeld = old }()
 	check("no room")
 	assert.Zero(t, logOnlyHeld.Load())
+}
+
+// With as many checks running as may, the next answer goes out at once and is
+// recorded as not checked while the others still run.
+func TestLogOnlyResponseFilter_TooManyChecks(t *testing.T) {
+	fakeScripts(t)
+	started, finish := make(chan struct{}, 10), make(chan struct{})
+	engine.Register(func([]byte, *engine.ScriptInput, services.ServiceInterface) (*engine.ScriptOutput, error) {
+		started <- struct{}{}
+		<-finish
+		return &engine.ScriptOutput{Block: true, Message: "blocked"}, nil
+	})
+	h := newFailoverHarness(t, serveOpenAIText("hi"), serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+	h.setFilters(logOnly(responseScript("waits")))
+	old := maxLogOnlyChecks
+	maxLogOnlyChecks = 2
+	end := sync.OnceFunc(func() { close(finish) })
+	defer func() { end(); h.complianceEvents(); maxLogOnlyChecks = old }()
+	post := func() {
+		resp, body := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	}
+	checked := func() {
+		post()
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the check did not start")
+		}
+	}
+	checked()
+	checked()
+	for range 3 {
+		post()
+	}
+	require.Eventually(t, func() bool {
+		var n int64
+		return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", scripting.UnscreenedEvent).Count(&n).Error == nil && n == 3
+	}, 10*time.Second, 5*time.Millisecond, "while the first two still run")
+	assert.Empty(t, started, "none was queued")
+	end()
+	count := map[string]int{}
+	for _, ev := range h.logged(wouldBe("block")) {
+		count[ev.Type]++
+	}
+	assert.Equal(t, map[string]int{scripting.LogOnlyEvent: 2, scripting.UnscreenedEvent: 3}, count)
+	assert.Zero(t, logOnlyChecks.Load())
+	assert.Zero(t, logOnlyHeld.Load())
+	checked() // there is room again
 }
 
 // A compressed copy counts with its decoded size too.

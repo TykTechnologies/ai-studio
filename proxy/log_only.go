@@ -19,8 +19,8 @@ import (
 // Response filters in log-only mode (models.FilterModeLogOnly) never stand
 // between the vendor and the client: the answer goes out as if they were not
 // attached, and they then read a copy of it. A copy over the gateway's
-// response size limit, or one there is no room for, is recorded as not
-// checked. Request and tool filters in log-only mode run in the chain, where
+// response size limit, one there is no room for, or one that comes while too
+// many are being checked is recorded as not checked. Request and tool filters in log-only mode run in the chain, where
 // scripting.NewFilterRunner makes them change nothing.
 
 // maxLogOnlyHeld bounds the copies that wait for log-only filters, of all
@@ -28,6 +28,14 @@ import (
 var maxLogOnlyHeld int64 = 256 << 20
 
 var logOnlyHeld atomic.Int64
+
+// maxLogOnlyChecks is how many of these checks run at once in the process, so
+// a slow filter can't pile them up behind small answers. An answer over it is
+// recorded as not checked; none waits for its turn. A variable so tests can
+// lower it.
+var maxLogOnlyChecks int64 = 64
+
+var logOnlyChecks atomic.Int64
 
 // logOnlyDecoding lets one copy at a time be decoded, so that no more than one
 // is held before it is counted.
@@ -132,15 +140,20 @@ func decodeHeld(data []byte, encoding string, limit int) (body []byte, held int6
 // of a stream has, while size bytes are held for it. A why it returns says
 // that not all was checked.
 func (p *Proxy) goCheckLogOnly(llm *models.LLM, size int, r *http.Request, check func(r *http.Request) (why string)) {
-	if logOnlyHeld.Add(int64(size)) > maxLogOnlyHeld {
+	release := func() {
 		logOnlyHeld.Add(-int64(size))
+		logOnlyChecks.Add(-1)
+	}
+	held, checks := logOnlyHeld.Add(int64(size)), logOnlyChecks.Add(1)
+	if held > maxLogOnlyHeld || checks > maxLogOnlyChecks {
+		release()
 		recordUnscreened(r, llm, llm.Filters, "proxy_response", tooManyToCheck, false)
 		return
 	}
 	// The request's timing is complete without this.
 	r = r.WithContext(withStreamTiming(r.Context(), nil))
 	p.goAnalyzeFor(r, func() {
-		defer logOnlyHeld.Add(-int64(size))
+		defer release()
 		limited, cancel := withLastCheckLimit(r)
 		defer cancel()
 		why := ""
