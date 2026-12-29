@@ -465,7 +465,7 @@ func TestEvaluate_Work(t *testing.T) {
 	full := func(kind, pattern string) *Set { // as many rules as a policy can have
 		var list []Rule
 		for size := 0; size < 256<<10 && len(list) < 3000; size += len(pattern) + 45 {
-			list = append(list, Rule{ID: strconv.Itoa(len(list)), Rule: kind + ":" + pattern + strconv.Itoa(len(list)), Outcome: Deny})
+			list = append(list, Rule{ID: strconv.Itoa(len(list)), Rule: kind + ":" + strings.Replace(pattern, "#", strconv.Itoa(len(list)), 1), Outcome: Deny})
 		}
 		set, err := NewSet(append(list, Rule{ID: "allow", Rule: kind + ":" + "**", Outcome: Allow}))
 		require.NoError(t, err)
@@ -476,24 +476,22 @@ func TestEvaluate_Work(t *testing.T) {
 		kind, pattern string
 		call          Call
 	}{
-		{"read", "**/" + strings.Repeat("a/", 500) + "b", Call{Path: path}},
-		{"read", "**/" + strings.Repeat("a*", 500) + "b", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}}, // decided
-		{"read", "b", Call{Path: path + "/b", ResolvedPath: path + "/c", Cwd: path}},
-		{"read", "**/*a*b", Call{Path: `\\s\h` + path, OS: "windows"}},
-		{"shell", "*x*", Call{Command: strings.Repeat("a;", maxLength/2-10) + ")"}},
-		{"shell", "a*x", Call{Command: strings.Repeat("a b c d e;", maxLength/10-10)}},
+		{"read", "**/" + strings.Repeat("a/", 500) + "b#", Call{Path: path}},
+		{"read", "**/" + strings.Repeat("a*", 500) + "b#", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}},
+		{"read", "b#", Call{Path: path + "/b", ResolvedPath: path + "/c", Cwd: path}},
+		{"read", "**/*a*b#", Call{Path: `\\s\h` + path, OS: "windows"}},
+		{"shell", "*x*#", Call{Command: strings.Repeat("a;", maxLength/2-10) + ")"}},
+		{"shell", "a*x#", Call{Command: strings.Repeat("a b c d e;", maxLength/10-10)}},
+		{"shell", strings.Repeat("*", 1000) + "b#*x", Call{Command: strings.Repeat("env x;", maxLength/6-10)}},
+		{"shell", strings.Repeat("*e", 125) + "*b#*x", Call{Command: strings.Repeat("env "+strings.Repeat("e", 300)+"x;", maxLength/306-10)}},
 	} {
 		tc.call.Kind = permission.Kind(tc.kind)
 		set, start := full(tc.kind, tc.pattern), time.Now()
-		want := Decision{Gap: NotEvaluable}
-		if strings.Contains(tc.pattern, "a*a*") {
-			want = Decision{Outcome: Allow, RuleID: "allow"}
-		}
-		assert.Equal(t, want, set.Evaluate(tc.call), "%.20s", tc.pattern)
+		assert.Equal(t, Decision{Gap: NotEvaluable}, set.Evaluate(tc.call), "%.20s", tc.pattern)
 		assert.Less(t, time.Since(start), 10*time.Second, "%.20s", tc.pattern)
 	}
 	// A rule that comes first, or for the whole line, still counts.
-	set := full("shell", "*x*")
+	set := full("shell", "*x*#")
 	list := append([]Rule{}, Rule{ID: "whole", Rule: "shell:a;a;*", Outcome: Deny})
 	for _, r := range set.enforced {
 		list = append([]Rule{r.Rule}, list...)

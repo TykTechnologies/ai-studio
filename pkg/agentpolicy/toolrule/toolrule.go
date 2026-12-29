@@ -15,6 +15,7 @@ package toolrule
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
@@ -172,7 +173,7 @@ func (w *work) match(g glob, s string) (match, ok bool) {
 	if !strings.HasPrefix(s, g[0]) {
 		return false, w.take(1) // as most do
 	}
-	return w.take(2+len(s)/8) && g.match(s), *w >= 0
+	return w.take(2+len(s)/8+len(g)/4) && g.match(s), *w >= 0
 }
 
 func (w *work) take(n int) bool {
@@ -237,7 +238,10 @@ func decide(rules []rule, kind permission.Kind, v subject) Decision {
 // glob is a pattern split at its wildcards.
 type glob []string
 
-func newGlob(pattern string) glob { return strings.Split(pattern, "*") }
+// Several wildcards in a row are one.
+func newGlob(pattern string) glob { return strings.Split(stars.ReplaceAllString(pattern, "*"), "*") }
+
+var stars = regexp.MustCompile(`\*{2,}`)
 
 // canStart reports whether the pattern could match a text that starts with s.
 func (g glob) canStart(s string) bool {
