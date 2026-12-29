@@ -22,6 +22,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -192,7 +193,7 @@ func (n *Node) heartbeat() {
 func (n *Node) beat() error {
 	update := map[string]interface{}{
 		"last_seen": nowExpr(n.db), "hostname": n.proc.Hostname, "version": n.version,
-		"label": n.label, "leader_eligible": n.canLead,
+		"label": n.label, "leader_eligible": n.canLead, "policy_format": agentpolicy.Format,
 	}
 	create := map[string]interface{}{
 		"node_id":         n.id,
@@ -200,6 +201,7 @@ func (n *Node) beat() error {
 		"version":         n.version,
 		"label":           n.label,
 		"leader_eligible": n.canLead,
+		"policy_format":   agentpolicy.Format,
 		"started_at":      n.started,
 		"last_seen":       nowExpr(n.db),
 		"pid":             n.proc.PID,

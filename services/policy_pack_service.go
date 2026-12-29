@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
-
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -316,8 +314,8 @@ func checkReplicas(tx *gorm.DB, v *models.PolicyPackVersion) error {
 	if err != nil {
 		return err
 	}
-	needed, settings := policy.RequiresStudio()
-	if len(settings) == 0 {
+	needed, settings := policy.RequiredFormat()
+	if needed == 0 {
 		return nil
 	}
 	nodes, err := cluster.LiveNodes(tx)
@@ -326,26 +324,16 @@ func checkReplicas(tx *gorm.DB, v *models.PolicyPackVersion) error {
 	}
 	var older []string
 	for _, n := range nodes {
-		if olderStudio(n.Version, needed) {
-			older = append(older, fmt.Sprintf("%s (%s)", n.NodeID, n.Version))
+		// Not by its version: that is the host's where Studio is embedded.
+		if n.PolicyFormat == nil || *n.PolicyFormat < needed {
+			older = append(older, fmt.Sprintf("%s (version %q)", n.NodeID, n.Version))
 		}
 	}
 	if len(older) == 0 {
 		return nil
 	}
-	return policyPackInvalid("Nothing was changed, because this policy has settings (%s) that AI Studio before %s cannot read, and these replicas are older: %s. Upgrade them first.",
-		strings.Join(settings, ", "), needed, strings.Join(older, ", "))
-}
-
-// olderStudio reports whether version is from before release. A
-// prerelease counts as its release, and a development build, which has no
-// version that can be compared, as current.
-func olderStudio(version, release string) bool {
-	v, err := semver.NewVersion(version)
-	if err != nil {
-		return false
-	}
-	return semver.New(v.Major(), v.Minor(), v.Patch(), "", "").LessThan(semver.MustParse(release))
+	return policyPackInvalid("Nothing was changed, because this policy has settings (%s) that these replicas are too old to read: %s. Upgrade AI Studio there first.",
+		strings.Join(settings, ", "), strings.Join(older, ", "))
 }
 
 // Assignments lists the assignments of packID (every pack when empty), by

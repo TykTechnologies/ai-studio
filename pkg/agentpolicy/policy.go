@@ -29,6 +29,11 @@ import (
 // SchemaVersion is the schema_version of a Policy.
 const SchemaVersion = 1
 
+// Format is how much of schema version 1 this build reads. Every replica
+// records it (pkg/cluster), so that a policy that an older one refuses is not
+// published. Raise it with every new setting, and add that to RequiredFormat.
+const Format = 1
+
 // MaxSize is the largest policy document accepted, in bytes.
 const MaxSize = 256 << 10
 
@@ -354,19 +359,16 @@ func (p *Policy) setDefaults() {
 	}
 }
 
-// RequiresStudio returns what p sets that AI Studio before version refuses
-// to read, or nothing if every version with policy packs reads p.
-func (p *Policy) RequiresStudio() (version string, settings []string) {
+// RequiredFormat returns the Format from which a build reads p, and the
+// settings of p that need it: 0 and none if every build with policy packs does.
+func (p *Policy) RequiredFormat() (format int, settings []string) {
 	if p.ToolRules != nil {
-		settings = append(settings, "tool_rules")
+		format, settings = 1, append(settings, "tool_rules")
 	}
 	if p.MCP != nil && p.MCP.Mode != "" {
-		settings = append(settings, "mcp.mode")
+		format, settings = 1, append(settings, "mcp.mode")
 	}
-	if settings != nil {
-		version = "2.4.0" // the release that adds them
-	}
-	return version, settings
+	return format, settings
 }
 
 // wholeNumber is every number a policy can have.

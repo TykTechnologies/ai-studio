@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -214,15 +215,11 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 	const rules = `{"schema_version":1,"tool_rules":{"rules":[{"id":"no-rm","rule":"shell:rm *","outcome":"deny"}]}}`
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, project := policyFixture(t, db)
-		join := func(id, version string) *cluster.Node {
-			t.Helper()
-			n, err := cluster.StartNode(db, id, version)
+		// Hosts that embed AI Studio report their own version.
+		for i, version := range []string{"dev", "", "1.2.0"} {
+			n, err := cluster.StartNode(db, fmt.Sprintf("current-%d", i), version)
 			require.NoError(t, err)
 			t.Cleanup(func() { n.Stop(context.Background()) })
-			return n
-		}
-		for i, version := range []string{"dev", "", "extras-v1.0.0-544-gf09e9ffef", "v2.4.0-rc1", "2.4.0", "v2.10.0"} {
-			join(fmt.Sprintf("current-%d", i), version)
 		}
 		for _, id := range []string{"eng", "old"} {
 			_, err := s.Create(id, id, "")
@@ -231,13 +228,14 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 		_, err := s.Publish("eng", []byte(rules), 1)
 		require.NoError(t, err)
 
-		older := join("older", "v2.3.3")
+		older := &models.ClusterNode{NodeID: "older", Version: "5.8.0", LastSeen: time.Now().UTC().Add(time.Minute)}
+		require.NoError(t, db.Create(older).Error)
 		refused := func(err error) {
 			t.Helper()
 			var input *PolicyPackInputError
 			require.ErrorAs(t, err, &input)
 			assert.Contains(t, input.Msg, "tool_rules")
-			assert.Contains(t, input.Msg, "older (v2.3.3)")
+			assert.Contains(t, input.Msg, `older (version "5.8.0")`)
 			assert.NotContains(t, input.Msg, "current-")
 		}
 		_, err = s.Assign("", &project.ID, "eng")
@@ -262,7 +260,12 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 		require.Len(t, as, 1)
 		assert.Equal(t, "2", as[0].PackVersion, "nothing was changed")
 
-		older.Stop(context.Background())
+		older.PolicyFormat = new(int)
+		require.NoError(t, db.Save(older).Error)
+		_, err = s.Rollback("eng", "1")
+		refused(err) // a number that is too low
+
+		require.NoError(t, db.Delete(older).Error)
 		_, err = s.Rollback("eng", "1")
 		require.NoError(t, err)
 		_, err = s.Assign(models.AgentTypeClaudeCode, nil, "eng")
