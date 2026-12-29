@@ -3,12 +3,14 @@ package contextledger
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,7 +23,8 @@ var environmentLength = regexp.MustCompile(`^<str:3\d\d>$`)
 func recordedFiles(t *testing.T, client, run string) (out [][]File) {
 	t.Helper()
 	for _, messages := range recorded(t, client, "instructions.jsonl", run) {
-		out = append(out, InstructionFiles(messages, 0, 1000))
+		files, _ := InstructionFiles(messages, 0, 1000)
+		out = append(out, files)
 	}
 	return out
 }
@@ -135,7 +138,8 @@ func TestInstructionFiles_Memory(t *testing.T) {
 		"a (user's auto-memory, persists across conversations):\n\nb.md", "CLAUDE.local.md"}
 	for run, version := range map[string]string{"cc-MEM1-fresh": "one", "cc-MEM2-edited-resume": "two"} {
 		messages := recorded(t, claudeClient, "memory.jsonl", run)[0]
-		files := InstructionFiles(messages, 0, 1000)
+		files, _ := InstructionFiles(messages, 0, 1000)
+		files0 := files
 		files = files[len(files)-len(repository):]
 		assert.Equal(t, repository, names(files), run)
 		for i, text := range []string{"ROOT-", "STYLE-", "RULE-", "PAREN-RULE-", "NEWLINE-RULE-", "LOCAL-"} {
@@ -148,14 +152,14 @@ func TestInstructionFiles_Memory(t *testing.T) {
 		assert.Equal(t, "/work/repo/.claude/rules/a (user's auto-memory, persists across conversations):\n\nb.md", files[4].Path)
 
 		// Now the memory hides text, and so does the end of each file.
-		clean, hidden := InstructionFiles(messages, 0, 1000), slices.Clone(messages)
+		clean, hidden := len(files0), slices.Clone(messages)
 		for i := range hidden {
 			for _, s := range []string{"MEMORY-" + version, "AFTER-MEMORY-HEADER", "PAREN-RULE-" + version, "NEWLINE-RULE-" + version, "LOCAL-" + version} {
 				hidden[i].Body = strings.ReplaceAll(hidden[i].Body, s, s+"\u202e")
 			}
 		}
-		files = InstructionFiles(hidden, 0, 1000)
-		require.Len(t, files, len(clean)+1, run)
+		files, _ = InstructionFiles(hidden, 0, 1000)
+		require.Len(t, files, clean+1, run)
 		memory := files[len(files)-1]
 		assert.Equal(t, []any{"MEMORY.md", "/tmp/home/.claude/projects/-work-repo/memory/MEMORY.md", []string{FlagBidi}, "MEMORY-" + version + "\u202e\n\n- [topic](topic.md) a topic"},
 			[]any{memory.Name, memory.Path, memory.Flags, memory.body}, run)
@@ -201,21 +205,76 @@ func TestInstructionFiles_Forms(t *testing.T) {
 		messages []Block
 		want     []string
 	}{
-		"windows":          {text(start + "Contents of C:\\w\\CLAUDE.md (project instructions, checked into the codebase):\n\nx\n</system-reminder>"), []string{"CLAUDE.md high"}},
-		"not closed":       {text(start + "Contents of /w/CLAUDE.md (x):\n\nx"), nil},
-		"another reminder": {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
-		"a directory":      {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), nil},
-		"codex, no end":    {text("# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nx"), nil},
-		"assistant":        {[]Block{{Kind: KindText, Role: RoleAssistant, Body: start + "Contents of /w/CLAUDE.md (x):\n\nx\n</system-reminder>"}}, nil},
-		"skill":            {text("Base directory for this skill: /w/a\n\nx"), nil},
-		"skill that hides": {append([]Block{{Kind: KindToolResult}}, text("Base directory for this skill: /w/a\n\nx\u202ey")...), []string{"SKILL.md high bidi_characters"}},
-		"notice by a user": {text("Note: /w/CLAUDE.md changed on disk since you last read it. (shown with line numbers):\n1\tx"), nil},
+		"windows":                     {text(start + "Contents of C:\\w\\CLAUDE.md (project instructions, checked into the codebase):\n\nx\n</system-reminder>"), []string{"CLAUDE.md high"}},
+		"not closed":                  {text(start + "Contents of /w/CLAUDE.md (x):\n\nx"), nil},
+		"another reminder":            {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
+		"a directory":                 {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), []string{"w low"}},
+		"codex, no end":               {text("# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nx"), nil},
+		"assistant":                   {[]Block{{Kind: KindText, Role: RoleAssistant, Body: start + "Contents of /w/CLAUDE.md (x):\n\nx\n</system-reminder>"}}, nil},
+		"skill":                       {text("Base directory for this skill: /w/a\n\nx"), nil},
+		"skill that hides":            {append([]Block{{Kind: KindToolResult}}, text("Base directory for this skill: /w/a\n\nx\u202ey")...), []string{"SKILL.md high bidi_characters"}},
+		"skill in a hiding directory": {text("Base directory for this skill: /w/a\u202e\n\nx"), []string{"SKILL.md low bidi_characters"}},
+		"notice by a user":            {text("Note: /w/CLAUDE.md changed on disk since you last read it. (shown with line numbers):\n1\tx"), nil},
 	} {
-		assert.Equal(t, c.want, filesOf(InstructionFiles(c.messages, 0, 10)), name)
+		files, _ := InstructionFiles(c.messages, 0, 10)
+		assert.Equal(t, c.want, filesOf(files), name)
 	}
 	many := text(start + strings.Repeat("Contents of /w/CLAUDE.md (x):\n\nx\n\n", 20) + "</system-reminder>")
-	assert.Len(t, InstructionFiles(many, 0, 7), 7)
-	assert.Equal(t, ConfidenceLow, InstructionFiles(many, 3, 7)[0].Confidence, "not the first block")
+	files, left := InstructionFiles(many, 3, 7)
+	assert.Len(t, files, 7)
+	assert.Equal(t, 13, left)
+	assert.Equal(t, ConfidenceLow, files[0].Confidence, "not the first block")
+}
+
+// No name keeps a file out, and no number of other files one that hides text.
+func TestInstructionFiles_NotKeptOut(t *testing.T) {
+	block := func(paths []string, body func(i int) string) []Block {
+		var b strings.Builder
+		b.WriteString(reminderStart + claudeFiles + "\n\n")
+		for i, p := range paths {
+			b.WriteString("Contents of " + p + " (project instructions, checked into the codebase):\n\n" + body(i) + "\n\n")
+		}
+		return []Block{{Kind: KindText, Role: RoleUser, Body: b.String() + reminderEnd}}
+	}
+	long := strings.Repeat("規", 90)
+	paths := []string{"/a/" + long + "1.md", "/b/" + long + "1.md", "/a/" + long + "2.md", "/a/" + strings.Repeat("x", 255), `/a/evil\`, "/", "/a/b\u202ec.md", "/a\u202e/d.md"}
+	files, left := InstructionFiles(block(paths, func(int) string { return "x" }), 0, 100)
+	require.Len(t, files, len(paths))
+	assert.Zero(t, left)
+	assert.Regexp(t, `^規{79}~[0-9a-f]{16}$`, files[0].Name)
+	assert.Equal(t, files[0].Name, files[1].Name, "the same in another checkout")
+	assert.NotEqual(t, files[0].Name, files[2].Name)
+	assert.Equal(t, strings.Repeat("x", 255), files[3].Name)
+	assert.Equal(t, []string{"evil", "(no name)"}, []string{files[4].Name, files[5].Name})
+	assert.Equal(t, []string{FlagBidi}, files[6].Flags)
+	assert.Equal(t, []string{FlagBidi}, files[7].Flags, "the directory's name reaches the model too")
+	for _, f := range files {
+		assert.LessOrEqual(t, len(f.Name), MaxNameBytes)
+		assert.True(t, utf8.ValidString(f.Name))
+	}
+
+	const limit = 512
+	many := make([]string, 2*limit+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("/w/%d.md", i)
+	}
+	names := func(files []File) (out []string) {
+		for _, f := range files {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	// 512 others, and then the one that hides text.
+	files, left = InstructionFiles(block(many[:limit+1], func(i int) string { return "x" + strings.Repeat("\u202e", i/limit) }), 0, limit)
+	require.Len(t, files, limit)
+	assert.Equal(t, 1, left)
+	assert.Equal(t, append(many[:0:0], "510.md", "512.md"), names(files[limit-2:]))
+	assert.Equal(t, []string{FlagBidi}, files[limit-1].Flags)
+	// More of those than the limit.
+	files, left = InstructionFiles(block(many, func(i int) string { return "x\u202e" }), 0, limit)
+	assert.Len(t, files, limit)
+	assert.Equal(t, limit+1, left)
+	assert.True(t, hides(files[limit-1].Flags))
 }
 
 // A long session without files costs next to nothing; one with 100 files of
@@ -232,7 +291,8 @@ func BenchmarkInstructionFiles(b *testing.B) {
 	for name, messages := range map[string][]Block{"none": plain, "100 files": {{Kind: KindText, Role: RoleUser, Body: start}}} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				for _, f := range InstructionFiles(messages, 0, MaxBlocks) {
+				files, _ := InstructionFiles(messages, 0, MaxBlocks)
+				for _, f := range files {
 					key.File(&f)
 				}
 			}

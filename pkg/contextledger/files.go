@@ -1,10 +1,13 @@
 package contextledger
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // FilesVersion is the version of the rules an instruction file's fingerprint is
@@ -35,16 +38,17 @@ const (
 
 // Alarming reports whether flags are worth an administrator's look by
 // themselves. The others only describe the version.
-func Alarming(flags []string) bool {
-	return slices.ContainsFunc(flags, func(f string) bool {
-		return f == FlagBidi || f == FlagTags || f == FlagHidden || f == FlagChanged
-	})
+func Alarming(flags []string) bool { return hides(flags) || slices.Contains(flags, FlagChanged) }
+
+// hides reports whether flags has one of TextFlags.
+func hides(flags []string) bool {
+	return slices.ContainsFunc(flags, func(f string) bool { return f == FlagBidi || f == FlagTags || f == FlagHidden })
 }
 
 // File is an instruction file as a request has it. It holds content and paths,
 // as Block does.
 type File struct {
-	Name string // the base name
+	Name string // the base name (fileName)
 	// Path is the file's, or for Codex's combined files the directory it runs
 	// in. "" for Codex's global file, whose path a request does not have.
 	Path       string
@@ -116,24 +120,30 @@ var (
 )
 
 // InstructionFiles are the instruction files and skills in the message blocks of
-// a request, or in those from the one with index first on, in their order. It
-// stops at limit.
+// a request, or in those from the one with index first on, in their order. There
+// are at most limit; left is how many more the blocks have. Files that hide text
+// go before others, so that no number of files keeps one out.
 //
 // A skill of Claude Code and its own memory file count only when they are
 // flagged. A skill's text has what the skill was called with, and Claude Code
 // changes the memory itself, so both are another version each time. The memory
 // comes in a block of its own: neither a path nor a text in a repository makes a
 // file of the repository count as one.
-func InstructionFiles(messages []Block, first, limit int) []File {
-	var out []File
+func InstructionFiles(messages []Block, first, limit int) (files []File, left int) {
+	hiding := 0 // of files
 	add := func(f File, body string) {
-		if f.Name = baseName(f.Name); f.Name == "" || len(f.Name) > MaxNameBytes || strings.Contains(f.Name, "\x00") || len(out) >= limit {
+		f.body = strings.TrimSpace(body)
+		hidden := TextFlags(f.Path + "\n" + f.body) // the model gets both
+		if hidden != nil && hiding < limit {
+			hiding++
+		} else if len(files)-hiding >= limit || hidden != nil {
+			left++
 			return
 		}
-		f.body = strings.TrimSpace(body)
-		f.Flags = append(f.Flags, TextFlags(f.body)...)
+		f.Name = fileName(f.Name)
+		f.Flags = append(f.Flags, hidden...)
 		slices.Sort(f.Flags)
-		out = append(out, f)
+		files = append(files, f)
 	}
 	after := false // the block before is a tool's result, or a file that came with it
 	for i, b := range messages {
@@ -169,7 +179,8 @@ func InstructionFiles(messages []Block, first, limit int) []File {
 				if h == nil {
 					continue
 				}
-				if body := claudeAdded.ReplaceAllString(inner[h[1]:], ""); TextFlags(body) != nil {
+				if TextFlags(inner) != nil {
+					body := claudeAdded.ReplaceAllString(inner[h[1]:], "")
 					path := unquoted(inner[h[2]:h[3]])
 					own := first+i == 0 || first+i == 1 && i == 1 && strings.HasPrefix(messages[0].Body, reminderStart+claudeFiles)
 					add(File{Name: path, Path: path, Confidence: sure(own)}, body)
@@ -201,12 +212,23 @@ func InstructionFiles(messages []Block, first, limit int) []File {
 		case strings.HasPrefix(text, claudeSkill):
 			after = follows
 			dir, body, _ := strings.Cut(text[len(claudeSkill):], "\n")
-			if TextFlags(body) != nil {
+			if TextFlags(text) != nil {
 				add(File{Name: "SKILL.md", Path: dir + "/SKILL.md", Confidence: sure(follows)}, body)
 			}
 		}
 	}
-	return out
+	if over := len(files) - limit; over > 0 {
+		left += over
+		plain := limit - hiding
+		files = slices.DeleteFunc(files, func(f File) bool {
+			if hides(f.Flags) {
+				return false
+			}
+			plain--
+			return plain < 0
+		})
+	}
+	return files, left
 }
 
 // claudeSplit finds the files in a block of several. reread: the block also says
@@ -255,7 +277,7 @@ func changeNotice(text string) (path, lines string, ok bool) {
 // between them. whole: nothing follows them in the text.
 func codexSplit(text string, file func(f File, body string, whole bool)) {
 	dir, rest, ok := strings.Cut(text[len(codexFiles):], codexStart)
-	if !ok || strings.Contains(dir, "\n") {
+	if !ok {
 		return
 	}
 	end := strings.LastIndex(rest, codexEnd)
@@ -288,12 +310,30 @@ func codexSkillFile(text string) (path, body string, ok bool) {
 		return "", "", false
 	}
 	path, body, ok = strings.Cut(rest, "</path>\n")
-	if !ok || strings.Contains(path, "\n") {
+	if !ok {
 		return "", "", false
 	}
 	body, ok = strings.CutSuffix(body, codexSkillEnd)
 	return path, body, ok
 }
 
-// baseName is the last part of a path of any system.
-func baseName(path string) string { return path[strings.LastIndexAny(path, `/\`)+1:] }
+// fileName is the last part of a path of any system. A file always has one that
+// the hub takes, or its name could keep it out: one that is too long is cut, with
+// a hash of the whole name (macOS and Windows count characters, not bytes).
+func fileName(path string) string {
+	path = strings.TrimRight(path, `/\`)
+	name := strings.ReplaceAll(path[strings.LastIndexAny(path, `/\`)+1:], "\x00", "")
+	switch {
+	case name == "":
+		return "(no name)"
+	case len(name) <= MaxNameBytes:
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	end := "~" + hex.EncodeToString(sum[:8])
+	n := MaxNameBytes - len(end)
+	for !utf8.RuneStart(name[n]) {
+		n--
+	}
+	return name[:n] + end
+}

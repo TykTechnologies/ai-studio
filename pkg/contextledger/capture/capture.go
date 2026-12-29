@@ -324,7 +324,8 @@ func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting
 	return out
 }
 
-// maxFiles is how many instruction files count of one call, and how many
+// maxFiles is how many instruction files count of one call, those that hide text
+// first, and how many
 // versions are remembered of a thread.
 const maxFiles = 512
 
@@ -354,7 +355,10 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 		}
 		messages = append(messages, b.Content)
 	}
-	files := contextledger.InstructionFiles(messages, first, maxFiles)
+	files, left := contextledger.InstructionFiles(messages, first, maxFiles)
+	if left > 0 {
+		log.Warn().Int("left_out", left).Int("limit", maxFiles).Msg("Context ledger: a call has too many instruction files; those that hide text go first")
+	}
 	if len(files) == 0 {
 		return nil, known
 	}

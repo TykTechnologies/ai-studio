@@ -306,7 +306,7 @@ func storeIntegrityAlerts(tx *gorm.DB, kind IntegrityKind, alerts []*IntegrityAl
 	known := clause.OnConflict{DoNothing: true}
 	if kind == IntegrityInstructionFile { // what may have been pasted at first can turn out to be the file
 		known = clause.OnConflict{Columns: []clause.Column{{Name: "alert_id"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"confidence", "path_hash"}),
+			DoUpdates: clause.AssignmentColumns([]string{"confidence", "path_hash", "span_id", "seen_at"}),
 			Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?",
 				contextledger.ConfidenceHigh, contextledger.ConfidenceHigh)}}}
 	}

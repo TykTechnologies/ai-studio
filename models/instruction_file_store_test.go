@@ -87,9 +87,13 @@ func TestStoreInstructionFiles_Postgres(t *testing.T) {
 		for _, step := range [][2]string{{"low", "low"}, {"high", "high"}, {"low", "high"}} { // also when it comes later
 			c := fileCall("later", 3, now)
 			c.Files[0].Confidence = step[0]
+			c.SpanID = []byte("later" + step[0] + "---")[:8]
 			c.Files[0].Flags = []string{contextledger.FlagChanged}
 			i.files(now, c)
 			assert.Equal(t, step[1], confidence("later"))
+			var row models.IntegrityAlertSession
+			require.NoError(t, db.Where("session_id = ?", "later").First(&row).Error)
+			assert.Equal(t, []byte("later" + step[1] + "---")[:8], row.SpanID, "the call that had it for sure")
 		}
 
 		// Hidden text, also in a version that is known.
