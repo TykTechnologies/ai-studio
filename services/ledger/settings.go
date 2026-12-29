@@ -58,6 +58,8 @@ func Settings(db *gorm.DB) (models.LedgerSettings, error) {
 // ChatRecordDays is how many days of llm_chat_records the ledger needs: a
 // session is computed from them a last time when its raw rows expire, which can
 // take giveUpAfter longer, and one day because a cutoff is not on a day's start.
+// It leaves out expiryGrace: spend anomalies need more days than the longest
+// retention here gives.
 func ChatRecordDays(db *gorm.DB) (int, error) {
 	s, err := Settings(db)
 	return s.RetentionDays + int(giveUpAfter/(24*time.Hour)) + 1, err

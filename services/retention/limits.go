@@ -139,16 +139,18 @@ func (s *Service) needs(ctx context.Context, dataset models.RetentionDataset) ([
 	return nil, fmt.Errorf("%w: unknown data set %q", ErrInvalid, dataset)
 }
 
+// The windows of WhatIf and AgentLastSeen start at a UTC midnight, so they reach
+// into one day more than they have.
 var warnings = map[models.RetentionDataset][]Warning{
 	models.RetentionChatRecords: {
 		{ProjectExport, 0, "Record-level project exports leave out removed records."},
 		{CodingSessions, 0, "Coding sessions lose the detail of removed calls."},
-		{WhatIf, ledger.MaxWhatIfDays, fmt.Sprintf("What-if runs cover up to %d days, but only the days that are kept.", ledger.MaxWhatIfDays)},
+		{WhatIf, ledger.MaxWhatIfDays + 1, fmt.Sprintf("What-if runs cover up to %d days, but only the days that are kept.", ledger.MaxWhatIfDays)},
 		{ComplianceOverview, 0, "The Compliance overview leaves the spend of removed days out of its figures."},
 	},
 	models.RetentionProxyLogs: {
 		{LogExport, 0, "Log exports leave out removed logs."},
-		{AgentLastSeen, lastSeenDays, fmt.Sprintf("When an agent was last seen covers %d days, but only the days that are kept.", lastSeenDays)},
+		{AgentLastSeen, lastSeenDays + 1, fmt.Sprintf("When an agent was last seen covers %d days, but only the days that are kept.", lastSeenDays)},
 		{ComplianceOverview, 0, "The Compliance overview shows nothing for removed days."},
 	},
 	models.RetentionComplianceEvents: {
