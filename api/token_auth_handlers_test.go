@@ -245,17 +245,22 @@ func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
 	require.NoError(t, db.Create(user).Error)
 	iss := &models.TokenIssuer{Name: "Entra", Slug: "entra", IssuerURL: "https://login.example.com/t1"}
 	require.NoError(t, db.Create(iss).Error)
-	app := func(name, client, status string, auto bool) {
+	app := func(name, client, status, origin string, auto bool) {
 		a := &models.App{Name: name, UserID: user.ID}
 		require.NoError(t, db.Create(a).Error)
 		if client != "" {
-			require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: iss.ID, ClientID: client,
-				ApprovalStatus: status, AutoProvisioned: auto}).Error)
+			require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: iss.ID, TenantID: "https://idp/", ClientID: client,
+				ApprovalStatus: status, AutoProvisioned: auto, Origin: origin}).Error)
 		}
 	}
-	app("Pending", "c1", models.TokenBindingPending, true)
-	app("Live", "c2", models.TokenBindingApproved, false)
-	app("Plain", "", "", false)
+	// The client and tenant are listed as stored, hidden characters too.
+	hidden := "agent\u202e-1\u200b"
+	app("Pending", hidden, models.TokenBindingPending, models.TokenBindingOriginWAG, true)
+	app("Live", "c2", models.TokenBindingApproved, "", false)
+	app("Plain", "", "", "", false)
+	issuer := map[string]any{"id": float64(iss.ID), "name": "Entra", "slug": "entra", "enabled": false}
+	pending := map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true,
+		"origin": "wag", "issuer": issuer, "tenant_id": "https://idp/", "client_id": hidden}
 	// A pending binding of another kind is not a token client awaiting
 	// approval (and carries no token_client summary).
 	subject := &models.App{Name: "Subject", UserID: user.ID}
@@ -280,13 +285,14 @@ func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
 	}
 
 	assert.Equal(t, map[string]any{
-		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
-		"Live":    map[string]any{"approval_status": models.TokenBindingApproved, "auto_provisioned": false},
+		"Pending": pending,
+		"Live": map[string]any{"approval_status": models.TokenBindingApproved, "auto_provisioned": false,
+			"origin": "", "issuer": issuer, "tenant_id": "https://idp/", "client_id": "c2"},
 		"Plain":   nil,
 		"Subject": nil,
 	}, list(""))
 	assert.Equal(t, map[string]any{
-		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
+		"Pending": pending,
 	}, list("&token_approval=pending"))
 
 	w := performRequest(api.router, "GET", "/api/v1/apps?token_approval=approved", nil)
@@ -304,7 +310,7 @@ func TestAddTokenClientSummaries(t *testing.T) {
 	out := make([]AppResponse, 2)
 	require.NoError(t, api.addTokenClientSummaries(out, apps))
 	assert.Nil(t, out[0].Attributes.TokenClient)
-	assert.Equal(t, &AppTokenClientSummary{ApprovalStatus: models.TokenBindingApproved}, out[1].Attributes.TokenClient)
+	assert.Equal(t, &AppTokenClientSummary{ApprovalStatus: models.TokenBindingApproved, ClientID: "c"}, out[1].Attributes.TokenClient)
 	require.NoError(t, api.addTokenClientSummaries(nil, nil))
 }
 

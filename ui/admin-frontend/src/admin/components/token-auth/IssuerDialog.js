@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -53,6 +53,12 @@ let lastRowKey = 0;
 const row = (name = "", value = "") => ({ key: `row-${++lastRowKey}`, name, value });
 const pairs = (map) => Object.entries(map || {}).map(([name, value]) => row(name, value));
 
+// Workload Authorization Grants (TAS-154): how long the tokens issued for
+// them may last, in seconds, and the client ID claim they need, as the API
+// checks them.
+const WAG_TTL = { min: 60, max: 3600, default: 600 };
+const WAG_CLIENT_ID_CLAIM = "sub";
+
 /** The dialog's draft for an issuer (null for a new one). */
 export const issuerDraft = (issuer) => ({
   name: issuer?.name || "",
@@ -73,6 +79,10 @@ export const issuerDraft = (issuer) => ({
   enabled: issuer ? Boolean(issuer.enabled) : true,
   // ID-JAGs at AI Studio's OAuth server (contract R5): off unless set.
   accept_id_jag: Boolean(issuer?.accept_id_jag),
+  // Workload Authorization Grants there: off unless set. A save that left
+  // them out would switch them off and end the tokens issued for them.
+  accept_wag: Boolean(issuer?.accept_wag),
+  wag_token_ttl_seconds: String(issuer?.wag_token_ttl_seconds || WAG_TTL.default),
   // User resolution (contract R12): who a verified subject is in Studio.
   jit_provisioning: Boolean(issuer?.jit_provisioning),
   email_claim: issuer?.email_claim || "",
@@ -82,6 +92,8 @@ export const issuerDraft = (issuer) => ({
   default_group_id: issuer?.default_group_id ? String(issuer.default_group_id) : "",
 });
 
+const validTTL = (v) => /^\d+$/.test(v.trim()) && Number(v) >= WAG_TTL.min && Number(v) <= WAG_TTL.max;
+
 /** Field errors found before the draft is sent; {} when there are none. */
 export const validateIssuer = (d) => {
   const errors = {};
@@ -90,6 +102,8 @@ export const validateIssuer = (d) => {
   if (!d.issuer_url.trim()) errors.issuer_url = "The issuer URL is required";
   if (!d.audience.trim() && !d.allow_any_audience)
     errors.audience = "An audience is required, unless you accept tokens for any audience";
+  if (d.accept_wag && !validTTL(d.wag_token_ttl_seconds))
+    errors.wag_token_ttl_seconds = `A whole number of seconds from ${WAG_TTL.min} to ${WAG_TTL.max}`;
   const headerNames = new Set();
   d.request_headers.forEach((h, i) => {
     const key = h.name.trim().toLowerCase();
@@ -128,6 +142,8 @@ export const issuerBody = (d) => ({
   jwks_uri: d.jwks_uri.trim(),
   additional_claims: toMap(d.additional_claims),
   request_headers: toMap(d.request_headers),
+  // With grants off the lifetime is not shown, so a wrong one is not sent.
+  wag_token_ttl_seconds: validTTL(d.wag_token_ttl_seconds) ? Number(d.wag_token_ttl_seconds) : WAG_TTL.default,
   groups_claim: d.groups_claim.trim(),
   group_mapping: Object.fromEntries(d.group_mapping.map((g) => [g.name.trim(), Number(g.value)])),
   default_group_id: d.default_group_id ? Number(d.default_group_id) : null,
@@ -152,11 +168,24 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
       .then((res) => setTeams(res.data?.data || []))
       .catch(() => setTeams([]));
   }, []);
+  // The error is at the top of a long dialog, the Save button below it.
+  const errorRef = useRef(null);
+  useEffect(() => {
+    if (apiError) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [apiError]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChangesGuard(dirty);
   const [requestClose, closePrompt] = useGuardedClose(dirty, onClose);
 
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
+  // Grants need the client ID claim sub. Switching them off again brings back
+  // the claim the switch replaced, so trying it changes nothing.
+  const replacedClaim = useRef(null);
+  const setAcceptWAG = (on) => {
+    if (on) replacedClaim.current = draft.client_id_claim;
+    const claim = on ? WAG_CLIENT_ID_CLAIM : replacedClaim.current ?? draft.client_id_claim;
+    setDraft((d) => ({ ...d, accept_wag: on, client_id_claim: claim }));
+  };
   const setRow = (field, i, key, value) =>
     setDraft((d) => ({ ...d, [field]: d[field].map((r, j) => (j === i ? { ...r, [key]: value } : r)) }));
   const addRow = (field) => setDraft((d) => ({ ...d, [field]: [...d[field], row()] }));
@@ -196,7 +225,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
       <DialogTitle id="issuer-dialog-title">{issuer ? `Edit issuer: ${issuer.name}` : "Add issuer"}</DialogTitle>
       <DialogContent>
         {apiError && (
-          <Alert severity="error" sx={{ mb: 2 }}>
+          <Alert ref={errorRef} severity="error" sx={{ mb: 2 }}>
             {apiError}
           </Alert>
         )}
@@ -238,7 +267,12 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
                 value={draft[field]}
                 placeholder={def}
                 onChange={(e) => set(field, e.target.value)}
-                helperText={`Default ${def}; dot paths allowed.`}
+                disabled={field === "client_id_claim" && draft.accept_wag}
+                helperText={
+                  field === "client_id_claim" && draft.accept_wag
+                    ? `Must be ${WAG_CLIENT_ID_CLAIM} while Workload Authorization Grants are accepted.`
+                    : `Default ${def}; dot paths allowed.`
+                }
               />
             ))}
           </Box>
@@ -443,6 +477,35 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               An MCP client bound to an Agent App can trade this provider's Identity Assertion JWT Authorization Grant for an
               AI Studio access token for that Agent, acting for the person it names (the jwt-bearer grant).
             </Typography>
+          </Box>
+
+          <Box data-testid="issuer-wag">
+            <FormControlLabel
+              control={<Switch checked={draft.accept_wag} onChange={(e) => setAcceptWAG(e.target.checked)} />}
+              label="Accept Workload Authorization Grants (preview)"
+            />
+            <Typography variant="body2" color="text.secondary">
+              An agent this provider vouches for can trade its grant for a short-lived AI Studio access token for LLM
+              endpoints. Each new agent waits until an administrator approves it.
+            </Typography>
+            {draft.accept_wag && (
+              <Stack spacing={2} sx={{ mt: 2 }}>
+                <Alert severity="warning">
+                  Agents already approved for this issuer can use grants at once. Review its client bindings before you
+                  save.
+                </Alert>
+                <Alert severity="info">
+                  AI Studio must know that an agent belongs to your organisation. If the provider also serves others, add
+                  the tenant claim ({draft.tenant_claim.trim() || "tid"}) with your tenant&apos;s value to the additional
+                  claims. If it serves only your organisation, set the tenant claim to iss. The client ID claim is set to{" "}
+                  {WAG_CLIENT_ID_CLAIM}, which names the agent.
+                </Alert>
+                {text("wag_token_ttl_seconds", "Token lifetime (seconds)", {
+                  inputProps: { inputMode: "numeric" },
+                  helperText: `How long an access token issued for a grant lasts: ${WAG_TTL.min} to ${WAG_TTL.max}, default ${WAG_TTL.default}.`,
+                })}
+              </Stack>
+            )}
           </Box>
 
           {text("ca_bundle", "CA bundle (PEM)", {

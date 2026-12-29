@@ -644,6 +644,14 @@ type AppTokenClientSummary struct {
 	// ApprovalStatus is approved or pending (awaiting an approver).
 	ApprovalStatus  string `json:"approval_status"`
 	AutoProvisioned bool   `json:"auto_provisioned"`
+	// Origin is wag for a client that registered with a Workload
+	// Authorization Grant, else "". Issuer, TenantID and ClientID are who
+	// the client is, exactly as stored: they come from its token, so show
+	// characters that cannot be seen. Issuer is absent when it was deleted.
+	Origin   string             `json:"origin"`
+	Issuer   *TokenIssuerOption `json:"issuer,omitempty"`
+	TenantID string             `json:"tenant_id"`
+	ClientID string             `json:"client_id"`
 }
 
 // AppResponse represents the response for app-related operations

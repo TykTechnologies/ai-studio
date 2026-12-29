@@ -44622,6 +44622,19 @@
                 },
                 "auto_provisioned": {
                     "type": "boolean"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "issuer": {
+                    "$ref": "#/definitions/api.TokenIssuerOption"
+                },
+                "origin": {
+                    "description": "Origin is wag for a client that registered with a Workload\nAuthorization Grant, else \"\". Issuer, TenantID and ClientID are who\nthe client is, exactly as stored: they come from its token, so show\ncharacters that cannot be seen. Issuer is absent when it was deleted.",
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
                 }
             }
         },

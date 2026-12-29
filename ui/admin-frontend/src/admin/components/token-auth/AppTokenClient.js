@@ -6,6 +6,7 @@ import Section from "../common/Section";
 import ConfirmationDialog from "../common/ConfirmationDialog";
 import { useIssuerOptions } from "./EndpointTokenAuthSection";
 import { apiErrorText } from "./tokenAuthApi";
+import TokenClientIdentity, { VisibleValue, isWAGClient } from "./TokenClientIdentity";
 import { usePermissions } from "../../context/PermissionsContext";
 import { listBindings } from "../../services/agentIdentityService";
 
@@ -234,8 +235,10 @@ const pendingText = (binding, { ids, known }, projectAgent) => {
     return `This agent was registered in the portal with ${identity} and awaits approval: its calls are refused until it is approved. Review its identity and what it was granted before approving.`;
   }
   if (!binding.auto_provisioned)
-    return `This agent was registered in the portal for client ${binding.client_id} and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
-  return `This App was created for client ${binding.client_id} from template mappings and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
+    return `This agent was registered in the portal for the client below and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
+  if (isWAGClient(binding))
+    return "This agent registered itself with a Workload Authorization Grant and awaits approval: its grants are refused until it is approved. The App's description may hold a name the agent gave itself, which nobody verified: decide by the identity below, and review what it was granted before approving.";
+  return `This App was created for the client below from template mappings and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
 };
 
 /**
@@ -286,8 +289,9 @@ const useAppNames = (ids) => {
 /**
  * The approval banner of an App awaiting approval: for its client (binding),
  * or an agent registered in the portal with a SPIFFE ID or a generated key
- * (no binding). A project's agent is revoked when rejected, any other App
- * deleted. `agent` says that the App is an agent, for the texts.
+ * (no binding). A project's agent, and one that registered with a Workload
+ * Authorization Grant, is kept and revoked when rejected, any other App
+ * deleted; onRejected gets whether it was kept. `agent` says that the App is an agent, for the texts.
  * `onAgentPage` leaves out the link to the agent's page.
  */
 const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, canApprove, canReject, onApproved, onRejected, onAgentPage = false }) => {
@@ -296,8 +300,13 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
   const { isAdmin } = usePermissions();
   const pendingSpiffe = usePendingSpiffeIds(appId, !binding?.auto_provisioned);
   const spiffeIds = pendingSpiffe.ids;
-  // Approving a SPIFFE ID takes an administrator, as adding one does.
-  const needsAdmin = !isAdmin && spiffeIds?.length > 0;
+  const wag = isWAGClient(binding);
+  // Approving a SPIFFE ID takes an administrator, as adding one does; so does
+  // an agent that registered with a Workload Authorization Grant. The server
+  // also refuses anyone else an agent whose issuer accepts grants, however it
+  // was registered; that is not known here, so its answer is shown.
+  const needsAdmin = !isAdmin && (wag || spiffeIds?.length > 0);
+  const keptRevoked = projectAgent || wag;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -309,7 +318,7 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
     try {
       await apiClient.post(`/apps/${appId}/token-binding/${action}`);
       if (action === "approve") onApproved();
-      else onRejected();
+      else onRejected(keptRevoked);
     } catch (err) {
       setError(apiErrorText(err, `The ${what} could not be ${action === "approve" ? "approved" : "rejected"}.`));
     } finally {
@@ -322,6 +331,7 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
       <Typography variant="body2" sx={{ mb: 1 }}>
         {pendingText(binding, pendingSpiffe, projectAgent)}
       </Typography>
+      {binding && <TokenClientIdentity client={binding} />}
       {binding?.auto_provisioned ? (
         <>
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
@@ -351,7 +361,7 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
       {error && <Typography color="error" variant="body2">{error}</Typography>}
       {canApprove && needsAdmin && (
         <Typography variant="body2" sx={{ mb: 1 }}>
-          An administrator must approve a SPIFFE ID.
+          {wag ? "An administrator must approve an agent that uses Workload Authorization Grants." : "An administrator must approve a SPIFFE ID."}
         </Typography>
       )}
       {(canApprove || canReject) && (
@@ -374,9 +384,11 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
         message={
           projectAgent
             ? "Rejecting revokes the agent permanently; its history stays with the project. Its key or client stays refused."
+            : wag
+            ? "Rejecting revokes the agent permanently. Its client stays refused until the client or the App is removed; the agent can then register again."
             : `Rejecting deletes the ${what}. Its key or client stays refused.`
         }
-        buttonLabel={projectAgent ? "Reject and revoke" : "Reject and delete"}
+        buttonLabel={keptRevoked ? "Reject and revoke" : "Reject and delete"}
         onConfirm={() => {
           setConfirming(false);
           act("reject");
@@ -412,8 +424,8 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
  * own data; parents render it only in the Enterprise Edition. Approving needs
  * `canApprove` (apps:publish, as activating an App) and rejecting `canReject`
  * (apps:delete, as the App is deleted). `onApproved` reloads the App (it is
- * now active); `onRejected` leaves the page (the App is gone), or reloads a
- * project's agent (`projectAgent`: revoked, not deleted).
+ * now active); `onRejected(kept)` leaves the page (the App is gone), or
+ * reloads an agent that was kept (revoked, not deleted).
  * `agent` says that the App is an agent, for the texts.
  * `awaitingPortalApproval` shows the banner for an agent registered in the
  * portal whose SPIFFE ID or generated key awaits approval.
@@ -460,9 +472,9 @@ export const AppTokenClientPanel = ({
             client.reload();
             onApproved();
           }}
-          onRejected={() => {
-            if (projectAgent) client.reload();
-            onRejected();
+          onRejected={(kept) => {
+            if (kept) client.reload();
+            onRejected(kept);
           }}
         />
       )}
@@ -472,7 +484,12 @@ export const AppTokenClientPanel = ({
         (binding ? (
           <Typography variant="body2">
             {binding.issuer ? issuerLabel(binding.issuer) : `Issuer ${binding.issuer_id}`}
-            {binding.tenant_id ? `, tenant ${binding.tenant_id}` : ""}, client {binding.client_id}
+            {binding.tenant_id && (
+              <>
+                , tenant <VisibleValue value={binding.tenant_id} />
+              </>
+            )}
+            , client <VisibleValue value={binding.client_id} />
           </Typography>
         ) : (
           <Typography variant="body2" color="text.secondary">

@@ -17,6 +17,7 @@ import {
 import DeleteIcon from "@mui/icons-material/Delete";
 import apiClient from "../../utils/apiClient";
 import ConfirmationDialog from "../common/ConfirmationDialog";
+import { VisibleValue } from "../token-auth/TokenClientIdentity";
 import { AssuranceHeading, assuranceLevelsText } from "./AssuranceLevels";
 import { PrimaryButton } from "../../styles/sharedStyles";
 import {
@@ -148,8 +149,13 @@ const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) =>
             <TableRow key={b.own_key ? "own-key" : b.id} data-testid={`binding-${b.own_key ? "own-key" : b.id}`}>
               <TableCell>{BINDING_KIND_LABELS[b.kind] || b.kind}</TableCell>
               <TableCell>
-                {b.own_key ? "The agent's own key" : b.value}
-                {b.tenant_id ? ` (tenant ${b.tenant_id})` : ""}
+                {b.own_key ? "The agent's own key" : <VisibleValue value={b.value} />}
+                {b.tenant_id && (
+                  <>
+                    {" "}
+                    (tenant <VisibleValue value={b.tenant_id} />)
+                  </>
+                )}
                 {b.switched_off && <Chip size="small" label="Switched off" sx={{ ml: 1 }} />}
                 {!b.tenant_id && ISSUER_BINDING_KINDS.includes(b.kind) && " (no tenant ID: remove it and add it again)"}
               </TableCell>
@@ -220,7 +226,13 @@ const AgentBindings = ({ app, isEnterprise, canWrite, onChanged = () => {} }) =>
       <ConfirmationDialog
         open={Boolean(removing)}
         title="Remove identity binding"
-        message={removing ? `Calls made as ${removing.value} will no longer resolve to this agent.` : ""}
+        message={
+          removing && (
+            <>
+              Calls made as <VisibleValue value={removing.value} /> will no longer resolve to this agent.
+            </>
+          )
+        }
         buttonLabel="Remove"
         onConfirm={remove}
         onCancel={() => setRemoving(null)}

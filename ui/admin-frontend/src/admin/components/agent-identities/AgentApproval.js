@@ -54,7 +54,8 @@ const KeyApproval = ({ appId, canApprove, canReject, onApproved, onReject }) => 
  * Approve and reject on the page of an agent that awaits approval, by the
  * actions the App's page has. An agent in the token approvals (registered for
  * a client or a SPIFFE ID, or in a project) is decided there: rejecting
- * deletes it, or revokes a project's. One with only its generated key is
+ * deletes it, or revokes a project's or one that uses Workload Authorization
+ * Grants (onRejected(kept)). One with only its generated key is
  * approved by switching the key on, which takes the write and the publish
  * permission, and rejected by revoking it (onRejectKey, which confirms first).
  */

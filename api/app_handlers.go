@@ -1271,7 +1271,8 @@ func (a *API) savedAppResponse(app *models.App, out AppResponse) AppResponse {
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a
-// token client binding, with one query for the page.
+// token client binding, with two queries for the page: the bindings and
+// their issuers' names.
 func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) error {
 	if len(apps) == 0 {
 		return nil
@@ -1284,9 +1285,25 @@ func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) erro
 	if err := a.service.DB.Where("app_id IN ? AND kind = ?", ids, models.AppBindingTokenClient).Find(&bindings).Error; err != nil {
 		return err
 	}
+	if len(bindings) == 0 {
+		return nil
+	}
+	issuerIDs := make([]uint, len(bindings))
+	for i, b := range bindings {
+		issuerIDs[i] = b.IssuerID
+	}
+	var issuers []models.TokenIssuer
+	if err := a.service.DB.Select("id", "name", "slug", "enabled").Where("id IN ?", issuerIDs).Find(&issuers).Error; err != nil {
+		return err
+	}
+	options := make(map[uint]*TokenIssuerOption, len(issuers))
+	for _, iss := range issuers {
+		options[iss.ID] = &TokenIssuerOption{ID: iss.ID, Name: iss.Name, Slug: iss.Slug, Enabled: iss.Enabled}
+	}
 	byApp := make(map[uint]*AppTokenClientSummary, len(bindings))
 	for _, b := range bindings {
-		byApp[b.AppID] = &AppTokenClientSummary{ApprovalStatus: b.ApprovalStatus, AutoProvisioned: b.AutoProvisioned}
+		byApp[b.AppID] = &AppTokenClientSummary{ApprovalStatus: b.ApprovalStatus, AutoProvisioned: b.AutoProvisioned,
+			Origin: b.Origin, Issuer: options[b.IssuerID], TenantID: b.TenantID, ClientID: b.ClientID}
 	}
 	for i := range apps {
 		out[i].Attributes.TokenClient = byApp[apps[i].ID]
