@@ -56,6 +56,10 @@ const (
 	// creates partitions.
 	preDropTimeout   = time.Hour
 	retentionTimeout = 30 * time.Second
+	// createBudget is how long a pass goes on creating partitions of a table
+	// that has a DEFAULT one: each holds up the table's writers for a scan of
+	// it, and a size change can need dozens. The rest wait for the next pass.
+	createBudget = 2 * time.Second
 
 	defaultAheadDays   = 7
 	defaultAheadMonths = 2
@@ -159,6 +163,8 @@ type Maintainer struct {
 	now func(ctx context.Context) (time.Time, error)
 	// hookTimeout is preDropTimeout, except in tests.
 	hookTimeout time.Duration
+	// createBudget is the constant, except in tests.
+	createBudget time.Duration
 
 	mu     sync.Mutex
 	tables []Table
@@ -186,7 +192,7 @@ func New(db *gorm.DB, leader Leader) (*Maintainer, error) {
 	}
 	// Unheld: during an outage a pass fails and is tried again; waiting it
 	// out could outlast the lease.
-	m := &Maintainer{db: dbhold.Unheld(db), leader: leader, hookTimeout: preDropTimeout, warned: map[string]bool{}}
+	m := &Maintainer{db: dbhold.Unheld(db), leader: leader, hookTimeout: preDropTimeout, createBudget: createBudget, warned: map[string]bool{}}
 	m.now = m.earlierClock
 	return m, nil
 }
@@ -335,6 +341,7 @@ func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, 
 		// Nothing is dropped, but new rows still need partitions.
 		fail(t, "retention", err)
 	}
+	var spent time.Duration
 	for _, w := range t.wanted(have, now, days, ok) {
 		if have.covers(w.period) {
 			continue
@@ -342,7 +349,13 @@ func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, 
 		if !m.active(ctx) {
 			return false
 		}
+		if have.fallback != "" && spent >= m.createBudget {
+			logger.Infof("Table %s needs more partitions; they are created at the next pass, as its DEFAULT partition %s makes creating them slow", t.Name, have.fallback)
+			break
+		}
+		started := time.Now()
 		moved, err := m.create(ctx, t, have, w)
+		spent += time.Since(started)
 		if err != nil {
 			fail(t, "create", err)
 			if have.fallback != "" && isLockTimeout(err) {

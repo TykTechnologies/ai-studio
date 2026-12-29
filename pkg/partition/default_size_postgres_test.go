@@ -107,6 +107,23 @@ func TestCreateGivesUpOnABusyDefault_Postgres(t *testing.T) {
 	assert.EqualValues(t, 1, f.count("calls_p20270110"))
 }
 
+// Creating partitions beside a DEFAULT one holds up the writers each time, so
+// a pass stops when that has taken too long, and later passes go on.
+func TestCreateBudgetWithDefault_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	f.m.createBudget = time.Nanosecond
+	f.register(Table{Ahead: 1})
+	f.createParent("events")
+	f.register(Table{Name: "events", Ahead: 1})
+	f.exec("CREATE TABLE calls_default PARTITION OF calls DEFAULT")
+	for n := 2; n <= 4; n++ {
+		require.NoError(t, f.pass())
+		assert.Len(t, f.partitions("calls"), n, "one more a pass")
+	}
+	assert.Equal(t, []string{"calls_default", "calls_p20270109", "calls_p20270110", "calls_p20270111"}, f.partitions("calls"))
+	assert.Len(t, f.partitions("events"), 3, "no limit without a DEFAULT partition")
+}
+
 // resize replaces the maintainer, as a restart with another
 // ANALYTICS_PARTITION_SIZE does.
 func (f *fixture) resize(g Granularity) {
