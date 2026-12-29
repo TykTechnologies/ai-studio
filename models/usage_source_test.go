@@ -136,8 +136,8 @@ func TestTimeRange_DayOfTheRow(t *testing.T) {
 	}
 }
 
-// A report over sealed and other days. It reads the last sealed day before the
-// rows, so another day can be sealed in between.
+// A filter set too early must not be lost: the report would show other people's
+// usage.
 func TestReadUsage_HandleWithConditions_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		ctx := t.Context()
@@ -181,6 +181,8 @@ func TestReadUsage_HandleWithConditions_Postgres(t *testing.T) {
 	})
 }
 
+// A report over sealed and other days. It reads the last sealed day before the
+// rows, so another day can be sealed in between.
 func TestReadUsage_Combined_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		app, hash := uint(7), 0

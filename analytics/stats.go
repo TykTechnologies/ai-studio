@@ -150,7 +150,7 @@ func GetChatRecordsPerDay(db *gorm.DB, startDate, endDate *time.Time) (*ChartDat
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db) + " as date, COUNT(*) as count").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as count").
 		Where(models.TimeRange(db, "time_stamp", *startDate, *endDate)).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
@@ -256,7 +256,7 @@ func GetCostAnalysis(db *gorm.DB, startDate, endDate time.Time, interactionType 
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group(models.UTCDaySQL(db) + ", currency").
+	err := query.Group(models.UTCDaySQL(db)+", currency").
 		Order("date, currency").
 		Find(&results).Error
 
@@ -361,7 +361,7 @@ func GetToolOperationsUsageOverTime(db *gorm.DB, toolID uint, startDate, endDate
 	err := db.Model(&models.ToolCallRecord{}).
 		Select(models.UTCDaySQL(db)+" as date, name, COUNT(*) as count").
 		Where("tool_id = ? AND time_stamp >= ? AND time_stamp < ?", toolID, startDate, endDate).
-		Group(models.UTCDaySQL(db) + ", name").
+		Group(models.UTCDaySQL(db)+", name").
 		Order("date ASC, name ASC").
 		Find(&results).Error
 
