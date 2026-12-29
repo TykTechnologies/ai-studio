@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -81,7 +82,7 @@ func ToProto(call *Call) *pb.LedgerCallProto {
 
 const (
 	maxAgentType = 64 // ToolDefinitionPin.AgentType
-	maxFlags     = 8  // of a definition or file; PinVersion 1 has three, FilesVersion 1 seven
+	maxFlags     = 8  // of a definition or file; PinVersion 1 has three, FilesVersion 1 eight
 	maxFlag      = 32
 )
 
@@ -138,6 +139,10 @@ func readFiles(c *Call, p *pb.LedgerCallProto) {
 		if r.bad == "" {
 			c.Files = append(c.Files, s)
 		}
+	}
+	if n := len(c.Files); n > contextledger.MaxFiles { // no edge of ours sends so many
+		c.Files = contextledger.LimitFiles(c.Files, contextledger.MaxFiles, func(f models.FileSighting) []string { return f.Flags })
+		log.Warn().Int("left_out", n-len(c.Files)).Msg("Context ledger: an edge sent a call with too many instruction files; those that hide something stay")
 	}
 }
 

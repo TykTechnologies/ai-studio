@@ -324,15 +324,34 @@ func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting
 	return out
 }
 
-// maxFiles is how many instruction files count of one call, those that hide text
-// first, and how many
-// versions are remembered of a thread.
-const maxFiles = 512
-
 // knownFile is a version of an instruction file that a thread had.
 type knownFile struct {
 	path, content contextledger.Hash
 	sure          bool // it was the file, not possibly a pasted text
+}
+
+// remember adds v, which known does not have, as the version seen last, and
+// reports whether it could. When known is full, v takes the place of the oldest
+// version of its path. For a path of its own, that of the path not seen for
+// longest is forgotten as a whole: with some of its versions left, one it had
+// would look like a change. A text that may be pasted takes no place of a file.
+func remember(known []knownFile, v knownFile) ([]knownFile, bool) {
+	if len(known) < contextledger.MaxFiles {
+		return append(known, v), true
+	}
+	if i := slices.IndexFunc(known, func(k knownFile) bool { return k.path == v.path && (v.sure || !k.sure) }); i >= 0 {
+		return append(slices.Delete(known, i, i+1), v), true
+	}
+	sure := map[contextledger.Hash]bool{}
+	for _, k := range known {
+		sure[k.path] = sure[k.path] || k.sure
+	}
+	i := slices.IndexFunc(known, func(k knownFile) bool { return !sure[k.path] })
+	if i < 0 && !v.sure {
+		return known, false
+	}
+	oldest := known[max(i, 0)].path
+	return append(slices.DeleteFunc(known, func(k knownFile) bool { return k.path == oldest }), v), true
 }
 
 // fileSightings are the instruction files among the blocks an entry has rows
@@ -355,9 +374,9 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 		}
 		messages = append(messages, b.Content)
 	}
-	files, left := contextledger.InstructionFiles(messages, first, maxFiles)
+	files, left := contextledger.InstructionFiles(messages, first, contextledger.MaxFiles)
 	if left > 0 {
-		log.Warn().Int("left_out", left).Int("limit", maxFiles).Msg("Context ledger: a call has too many instruction files; those that hide text go first")
+		log.Warn().Int("left_out", left).Int("limit", contextledger.MaxFiles).Msg("Context ledger: a call has too many instruction files; those that hide text go first")
 	}
 	if len(files) == 0 {
 		return nil, known
@@ -376,8 +395,13 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 		if f.Partial() && (!hadPath || had) {
 			continue // of a file that is no instruction file, or sent again
 		}
-		if !had && len(known) < maxFiles {
-			known = append(known, v)
+		if i := slices.Index(known, v); i >= 0 {
+			known = append(slices.Delete(known, i, i+1), v) // seen last
+		} else if !had {
+			var ok bool
+			if known, ok = remember(known, v); !ok {
+				had = true // else it would be a change in every call
+			}
 		}
 		if hadPath && !had {
 			f.Flags = append(f.Flags, contextledger.FlagChanged)

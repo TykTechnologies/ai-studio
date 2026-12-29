@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // FileSighting is a version of an instruction file that a call had.
@@ -23,12 +24,49 @@ type FileSighting struct {
 // LedgerSettings.RequireApprovedFiles is on.
 const FlagNotApproved = "not_approved"
 
-// seenFile is a version with the sessions of a batch that had it.
+var fileVersions = versionTable{
+	kind: IntegrityInstructionFile, name: "instruction_file_versions", model: &InstructionFileVersion{},
+	key:     []string{"namespace", "name", "hash_version", "key_id", "content_hash"},
+	spans:   fileSpans,
+	reopens: func(flags []string) bool { return slices.Contains(flags, contextledger.FlagPath) },
+	session: betterFileSession,
+}
+
+// betterFileSession replaces the row of a session when the file may have been
+// pasted at first and turns out to be the file, and when its path hides
+// something.
+func betterFileSession(add []IntegrityAlertSession) clause.OnConflict {
+	c := clause.OnConflict{Columns: []clause.Column{{Name: "alert_id"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"confidence", "path_hash", "span_id", "seen_at"})}
+	better, args := "integrity_alert_sessions.confidence <> ? AND excluded.confidence = ?", []any{contextledger.ConfidenceHigh, contextledger.ConfidenceHigh}
+	var paths [][]byte
+	for _, s := range add {
+		if s.hidingPath {
+			paths = append(paths, s.PathHash)
+		}
+	}
+	if len(paths) > 0 {
+		better, args = "("+better+") OR (excluded.path_hash IN ? AND integrity_alert_sessions.path_hash <> excluded.path_hash)", append(args, paths)
+	}
+	c.Where.Exprs = []clause.Expression{gorm.Expr(better, args...)}
+	return c
+}
+
+// seenFile is a version of an instruction file that a batch had.
 type seenFile struct {
 	InstructionFileVersion
+	seenVersion
 	sightingFlags []string // of all its sightings
-	sessions      []IntegrityAlertSession
-	storedAt      time.Time // LastSeenAt of its row
+}
+
+// hidingPaths are the sessions that had it under a path that hides something.
+func (f *seenFile) hidingPaths() (out []IntegrityAlertSession) {
+	for _, s := range f.sessions {
+		if s.hidingPath {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func compareFiles(a, b *InstructionFileVersion) int {
@@ -44,21 +82,18 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 		if c.Call.EdgeNamespace == nil {
 			continue
 		}
-		at := c.Call.CalledAt.UTC()
-		if at.After(now) { // an edge whose clock is ahead
-			at = now
-		}
+		at := seenAt(c, now)
 		for _, s := range c.Files {
-			// That it changed says something of the session, not of the version.
-			own := slices.DeleteFunc(slices.Clone(s.Flags), func(f string) bool { return f == contextledger.FlagChanged })
+			// That it changed says something of the session, and what its path
+			// hides of the path, not of the version.
+			own := slices.DeleteFunc(slices.Clone(s.Flags), func(f string) bool { return f == contextledger.FlagChanged || f == contextledger.FlagPath })
+			session := sessionOf(c, at)
+			session.PathHash, session.Confidence, session.hidingPath = s.PathHash, s.Confidence, slices.Contains(s.Flags, contextledger.FlagPath)
 			all = append(all, &seenFile{
 				InstructionFileVersion: InstructionFileVersion{Namespace: *c.Call.EdgeNamespace, Name: s.Name, HashVersion: s.HashVersion,
-					KeyID: c.Call.KeyID, ContentHash: s.Hash,
-					IntegrityVersion: IntegrityVersion{Status: IntegrityPending, Flags: own, FirstSeenAt: at, LastSeenAt: at,
-						LastAppID: c.Call.AppID, LastSpanID: c.SpanID}},
+					KeyID: c.Call.KeyID, ContentHash: s.Hash, IntegrityVersion: versionOf(c, own, at)},
+				seenVersion:   seenVersion{sessions: []IntegrityAlertSession{session}},
 				sightingFlags: s.Flags,
-				sessions: []IntegrityAlertSession{{AppID: c.Call.AppID, UserID: c.Call.UserID, SessionID: c.Call.SessionID,
-					AgentType: c.AgentType, SpanID: c.SpanID, IntegrityCaller: callerOf(c), PathHash: s.PathHash, Confidence: s.Confidence, SeenAt: at}},
 			})
 		}
 	}
@@ -69,7 +104,7 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 	for _, f := range all {
 		if n := len(out); n > 0 && compareFiles(&out[n-1].InstructionFileVersion, &f.InstructionFileVersion) == 0 {
 			first := out[n-1]
-			first.LastSeenAt, first.LastAppID, first.LastSpanID = f.LastSeenAt, f.LastAppID, f.LastSpanID
+			first.seenAgain(&f.IntegrityVersion)
 			first.sightingFlags = mergeFlags(first.sightingFlags, f.sightingFlags)
 			first.sessions = append(first.sessions, f.sessions...)
 			continue
@@ -83,8 +118,9 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 // inside tx, and raises an alert for each version nobody approved that hides
 // text or changed in a session; with LedgerSettings.RequireApprovedFiles, for each
 // version nobody approved. A session with a version that has an alert already is
-// added to it, whatever that session's own call says. It is as
-// StoreToolDefinitions in all else.
+// added to it, whatever that session's own call says. An approved version has an
+// alert only for the sessions that had it under a path that hides something. It
+// is as StoreToolDefinitions in all else.
 func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened int64, err error) {
 	seen := seenFiles(calls, now.UTC())
 	if len(seen) == 0 {
@@ -95,7 +131,7 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 	}
 	var write []*seenFile // new, or LastSeenAt is out of date
 	for _, f := range seen {
-		if f.ID == 0 || f.LastSeenAt.Sub(f.storedAt) >= integritySeenEvery {
+		if f.ID == 0 || f.outdated(f.storedAt) {
 			write = append(write, f)
 		}
 	}
@@ -106,8 +142,7 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 			row.ID = 0 // the version tells which row it is
 			rows[i] = &row
 		}
-		if err := tx.Clauses(seenLater("instruction_file_versions", []string{"last_seen_at", "last_app_id", "last_span_id"},
-			"namespace", "name", "hash_version", "key_id", "content_hash")).CreateInBatches(rows, 100).Error; err != nil {
+		if err := fileVersions.store(tx, rows); err != nil {
 			return 0, err
 		}
 		// Another replica may have stored some of them, or approved one.
@@ -115,51 +150,79 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 			return 0, err
 		}
 	}
-	pending := slices.DeleteFunc(seen, func(f *seenFile) bool { return f.ID == 0 || f.Status != IntegrityPending })
-	if len(pending) == 0 {
-		return 0, nil
-	}
-	var required []bool // no row: off
-	if err := tx.Model(&LedgerSettings{}).Where("id = ?", 1).Pluck("require_approved_files", &required).Error; err != nil {
-		return 0, err
-	}
-	alerted, err := alertedFiles(tx, pending)
-	if err != nil {
-		return 0, err
+	return alertFiles(tx, slices.DeleteFunc(seen, func(f *seenFile) bool { return f.ID == 0 }))
+}
+
+// alertFiles raises the alerts of versions.
+func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
+	var pending, approved []*seenFile
+	for _, f := range seen {
+		if f.Status == IntegrityPending {
+			pending = append(pending, f)
+		} else {
+			approved = append(approved, f)
+		}
 	}
 	var alerts []*IntegrityAlert
 	sessions := map[uint][]IntegrityAlertSession{}
-	for _, f := range pending {
-		flags := mergeFlags(f.Flags, f.sightingFlags)
-		if slices.Contains(required, true) {
-			flags = mergeFlags(flags, []string{FlagNotApproved})
-		} else if !contextledger.Alarming(flags) && !alerted[f.ID] {
-			continue
-		}
+	add := func(f *seenFile, flags []string, of []IntegrityAlertSession) {
 		alerts = append(alerts, &IntegrityAlert{Kind: IntegrityInstructionFile, VersionID: f.ID, Status: IntegrityAlertOpen, Flags: flags,
 			OpenedAt: f.LastSeenAt, LastSeenAt: f.LastSeenAt})
-		sessions[f.ID] = f.sessions
+		sessions[f.ID] = of
 	}
-	approved := map[uint]bool{} // since they were loaded
-	for batch := range slices.Chunk(alerts, integrityBatch) {
-		versions := make([]uint, len(batch))
-		for i, a := range batch {
-			versions[i] = a.VersionID
-		}
-		var ids []uint
-		if err := tx.Model(&InstructionFileVersion{}).Where("id IN ? AND status = ?", versions, IntegrityApproved).Pluck("id", &ids).Error; err != nil {
+	if len(pending) > 0 {
+		var required []bool // no row: off
+		if err := tx.Model(&LedgerSettings{}).Where("id = ?", 1).Pluck("require_approved_files", &required).Error; err != nil {
 			return 0, err
 		}
-		for _, id := range ids {
-			approved[id] = true
+		alerted, err := alertedFiles(tx, pending)
+		if err != nil {
+			return 0, err
+		}
+		pending = slices.DeleteFunc(pending, func(f *seenFile) bool {
+			f.sightingFlags = mergeFlags(f.Flags, f.sightingFlags)
+			if slices.Contains(required, true) {
+				f.sightingFlags = mergeFlags(f.sightingFlags, []string{FlagNotApproved})
+				return false
+			}
+			return !contextledger.Alarming(f.sightingFlags) && !alerted[f.ID]
+		})
+		now, err := approvedFiles(tx, pending) // since they were loaded
+		if err != nil {
+			return 0, err
+		}
+		for _, f := range pending {
+			if now[f.ID] {
+				approved = append(approved, f)
+			} else {
+				add(f, f.sightingFlags, f.sessions)
+			}
 		}
 	}
-	alerts = slices.DeleteFunc(alerts, func(a *IntegrityAlert) bool { return approved[a.VersionID] })
-	return storeIntegrityAlerts(tx, IntegrityInstructionFile, alerts, sessions)
+	for _, f := range approved {
+		if of := f.hidingPaths(); len(of) > 0 {
+			add(f, []string{contextledger.FlagPath}, of)
+		}
+	}
+	return storeIntegrityAlerts(tx, fileVersions, alerts, sessions)
+}
+
+// approvedFiles are the versions that are approved by now, by their ids.
+func approvedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
+	return fileIDs(files, func(versions []uint) *gorm.DB {
+		return tx.Model(&InstructionFileVersion{}).Select("id").Where("id IN ? AND status = ?", versions, IntegrityApproved)
+	})
 }
 
 // alertedFiles are the versions that have an alert, by their ids.
 func alertedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
+	return fileIDs(files, func(versions []uint) *gorm.DB {
+		return tx.Model(&IntegrityAlert{}).Select("version_id").Where("kind = ? AND version_id IN ?", IntegrityInstructionFile, versions)
+	})
+}
+
+// fileIDs are the ids that a query finds of files.
+func fileIDs(files []*seenFile, query func(versions []uint) *gorm.DB) (map[uint]bool, error) {
 	out := map[uint]bool{}
 	for batch := range slices.Chunk(files, integrityBatch) {
 		versions := make([]uint, len(batch))
@@ -167,7 +230,7 @@ func alertedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
 			versions[i] = f.ID
 		}
 		var ids []uint
-		if err := tx.Model(&IntegrityAlert{}).Where("kind = ? AND version_id IN ?", IntegrityInstructionFile, versions).Pluck("version_id", &ids).Error; err != nil {
+		if err := query(versions).Scan(&ids).Error; err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
@@ -182,11 +245,13 @@ func alertedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
 func loadFiles(tx *gorm.DB, seen []*seenFile) error {
 	for batch := range slices.Chunk(seen, integrityBatch) {
 		namespaces, names, hashes := make([]string, len(batch)), make([]string, len(batch)), make([][]byte, len(batch))
+		versions, keys := make([]int16, len(batch)), make([]int32, len(batch))
 		for i, f := range batch {
-			namespaces[i], names[i], hashes[i] = f.Namespace, f.Name, f.ContentHash
+			namespaces[i], names[i], hashes[i], versions[i], keys[i] = f.Namespace, f.Name, f.ContentHash, f.HashVersion, f.KeyID
 		}
 		var rows []InstructionFileVersion
-		if err := tx.Where("namespace IN ? AND name IN ? AND content_hash IN ?", distinct(namespaces), distinct(names), hashes).Find(&rows).Error; err != nil {
+		if err := tx.Where("namespace IN ? AND name IN ? AND hash_version IN ? AND key_id IN ? AND content_hash IN ?",
+			distinct(namespaces), distinct(names), distinct(versions), distinct(keys), hashes).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {
@@ -202,33 +267,22 @@ func loadFiles(tx *gorm.DB, seen []*seenFile) error {
 
 // PruneInstructionFiles deletes versions as PruneToolDefinitionPins does.
 func PruneInstructionFiles(db *gorm.DB, now time.Time) (int64, error) {
-	res := db.Where("status = ? AND last_seen_at < ?", IntegrityPending, now.UTC().Add(-pendingPinRetention)).
-		Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = instruction_file_versions.id)", IntegrityInstructionFile).
-		Delete(&InstructionFileVersion{})
-	return res.RowsAffected, res.Error
+	return fileVersions.prune(db, now)
 }
 
-// forgetFileSpans is forgetIntegritySpans for the instruction files.
-func forgetFileSpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
+func fileSpans(queries []*gorm.DB) ([]versionSpan, error) {
 	var files []InstructionFileVersion
-	for ids := range slices.Chunk(spanIDs, purgeChunk) {
+	for _, q := range queries {
 		var rows []InstructionFileVersion
-		if err := db.Where("last_app_id = ? AND last_span_id IN ?", appID, ids).Find(&rows).Error; err != nil {
-			return err
+		if err := q.Find(&rows).Error; err != nil {
+			return nil, err
 		}
 		files = append(files, rows...)
 	}
-	return forgetVersionSpans(db, files)
-}
-
-// forgetVersionSpans is forgetPinSpans for the instruction files.
-func forgetVersionSpans(db *gorm.DB, files []InstructionFileVersion) error {
 	slices.SortFunc(files, func(a, b InstructionFileVersion) int { return compareFiles(&a, &b) })
-	for _, f := range files {
-		if err := db.Model(&InstructionFileVersion{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", f.ID, f.LastAppID, f.LastSpanID).
-			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
-			return err
-		}
+	spans := make([]versionSpan, len(files))
+	for i, f := range files {
+		spans[i] = versionSpan{f.ID, f.LastAppID, f.LastSpanID}
 	}
-	return nil
+	return spans, nil
 }

@@ -2,6 +2,7 @@ package capture
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,22 +100,91 @@ func TestRecord_ManyFiles(t *testing.T) {
 	e := newEdge(t, Options{Workers: 1})
 	e.r.SetInstructionFiles(true)
 	files := func(v string) (out []string) {
-		for i := range maxFiles + 100 {
+		for i := range contextledger.MaxFiles + 100 {
 			out = append(out, fmt.Sprintf("/w/%d.md", i), v)
 		}
 		return out
 	}
-	assert.Len(t, e.say(instructions(files("one")...)).Files, maxFiles)
-	require.Len(t, e.say(instructions(files("two")...)).Files, maxFiles)
+	assert.Len(t, e.say(instructions(files("one")...)).Files, contextledger.MaxFiles)
+	require.Len(t, e.say(instructions(files("two")...)).Files, contextledger.MaxFiles)
 	require.NoError(t, e.r.Close(t.Context()))
 	s := e.r.shards[0].state
 	th := threadOf(callOf(nil))
-	assert.Len(t, s.files(th), maxFiles)
+	assert.Len(t, s.files(th), contextledger.MaxFiles)
 	assert.Equal(t, s.threads[th].Value.(*remembered).size(), s.bytes)
-	assert.Greater(t, s.bytes, int64(maxFiles*33))
+	assert.Greater(t, s.bytes, int64(contextledger.MaxFiles*33))
 	s.max = 1000
 	s.setFiles(th, s.files(th))
 	assert.Zero(t, s.bytes)
 	s.setFiles(th, nil)
 	assert.Empty(t, s.threads)
+}
+
+// A thread with more versions than are remembered has neither a change in every
+// call nor one that is none.
+func TestRecord_FilesBeyondTheLimit(t *testing.T) {
+	newThread := func(t *testing.T) (send func(files ...string) []string) {
+		e := newEdge(t, Options{})
+		e.r.SetInstructionFiles(true)
+		return func(files ...string) (changed []string) {
+			for _, f := range e.say(instructions(files...)).Files {
+				if slices.Contains(f.Flags, contextledger.FlagChanged) {
+					changed = append(changed, f.Name)
+				}
+			}
+			return changed
+		}
+	}
+	many := func(n int, prefix, v string) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("/w/%s%d.md", prefix, i), v)
+		}
+		return out
+	}
+	t.Run("a known file changes", func(t *testing.T) {
+		send := newThread(t)
+		all := many(contextledger.MaxFiles, "", "one")
+		assert.Empty(t, send(all...))
+		all[1] = "two"
+		assert.Equal(t, []string{"0.md"}, send(all...))
+		assert.Empty(t, send(slices.Concat(all[:200], []string{"/w/x.md", "x"})...), "a new file, and no change again")
+		assert.Empty(t, send(all[:20]...))
+		all[1] = "one"
+		assert.Equal(t, []string{"0.md"}, send(all[:20]...), "back again")
+		assert.Empty(t, send(all[:10]...))
+	})
+	t.Run("new files", func(t *testing.T) {
+		send := newThread(t)
+		assert.Empty(t, send("/w/CLAUDE.md", "one", "/w/old.md", "one"))
+		assert.Equal(t, []string{"old.md"}, send("/w/CLAUDE.md", "one", "/w/old.md", "two"))
+		for i := range 4 {
+			assert.Empty(t, send(append(many(200, fmt.Sprint("d", i, "-"), "one"), "/w/CLAUDE.md", "one")...))
+		}
+		assert.Empty(t, send("/w/old.md", "one", "/w/CLAUDE.md", "one"), "forgotten")
+		assert.Equal(t, []string{"CLAUDE.md"}, send("/w/CLAUDE.md", "two"), "seen all the time")
+	})
+}
+
+// What may be pasted never takes the place of a file.
+func TestRemember_Pasted(t *testing.T) {
+	file := func(path, content int, sure bool) knownFile {
+		return knownFile{contextledger.Hash{byte(path), byte(path >> 8)}, contextledger.Hash{byte(content)}, sure}
+	}
+	var known []knownFile
+	for i := range contextledger.MaxFiles {
+		known = append(known, file(i, 1, true))
+	}
+	for _, path := range []int{3, 1000} { // of a known file, and another
+		got, ok := remember(slices.Clone(known), file(path, 2, false))
+		assert.False(t, ok)
+		assert.Equal(t, known, got)
+	}
+	known[7] = file(700, 1, false)
+	got, ok := remember(slices.Clone(known), file(3, 2, false))
+	assert.True(t, ok)
+	assert.Equal(t, append(slices.Delete(slices.Clone(known), 7, 8), file(3, 2, false)), got)
+	got, ok = remember(slices.Clone(known), file(1000, 1, true))
+	assert.True(t, ok)
+	assert.NotContains(t, got, known[7])
+	assert.Contains(t, got, known[0])
 }

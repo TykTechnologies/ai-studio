@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -168,6 +169,25 @@ func TestFromProto_InstructionFiles(t *testing.T) {
 		assert.Len(t, got.Blocks, 1, name)
 		assert.Equal(t, "claude_code", got.AgentType, name)
 	}
+}
+
+// The hub has the limit of an edge too: of more files it takes those that hide
+// something first, and the rest of the call.
+func TestFromProto_TooManyInstructionFiles(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles = p.InstructionFiles[:0]
+	hash := make([]byte, len(contextledger.Hash{}))
+	for i := range contextledger.MaxFiles + 10 {
+		p.InstructionFiles = append(p.InstructionFiles, &pb.InstructionFileProto{Name: fmt.Sprint(i, ".md"), Hash: hash, PathHash: hash, Confidence: "low"})
+	}
+	p.InstructionFiles[contextledger.MaxFiles+3].Flags = []string{contextledger.FlagTags}
+	p.InstructionFiles[contextledger.MaxFiles+9].Flags = []string{contextledger.FlagPath}
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	assert.Len(t, got.Blocks, 1)
+	require.Len(t, got.Files, contextledger.MaxFiles)
+	assert.Equal(t, []string{"0.md", "509.md", "515.md", "521.md"},
+		[]string{got.Files[0].Name, got.Files[509].Name, got.Files[510].Name, got.Files[511].Name})
 }
 
 func TestFromProto_Refuses(t *testing.T) {

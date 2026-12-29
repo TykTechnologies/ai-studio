@@ -165,6 +165,68 @@ func TestStoreInstructionFiles_LaterSessionsJoinTheAlert_Postgres(t *testing.T) 
 	})
 }
 
+// An approval is of the content. A path that hides something raises an alert
+// for an approved file too, and again after the alert was closed.
+func TestStoreInstructionFiles_HidingPath_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		in := func(session string, path byte, flags ...string) *models.LedgerCallRows {
+			c := fileCall(session, 1, now, flags...)
+			c.Files[0].PathHash = hash(path)
+			return c
+		}
+		pathOf := func(session string) (out models.IntegrityAlertSession) {
+			require.NoError(t, db.Where("session_id = ?", session).Take(&out).Error)
+			return out
+		}
+		assert.Zero(t, i.files(now, in("clean", 1)))
+		i.approveFile(1)
+
+		assert.EqualValues(t, 1, i.files(now, in("clean", 1), in("a", 2, contextledger.FlagPath, contextledger.FlagTags)))
+		alerts := i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, []any{i.file(1).ID, models.IntegrityAlertOpen, []string{contextledger.FlagPath}},
+			[]any{alerts[0].VersionID, alerts[0].Status, alerts[0].Flags}, "the content is approved")
+		assert.Equal(t, models.IntegrityApproved, i.file(1).Status)
+		assert.Empty(t, i.file(1).Flags, "it says nothing of the content")
+		assert.Zero(t, i.files(now, in("b", 2, contextledger.FlagPath), in("clean", 1)))
+		assert.Zero(t, i.files(now, in("a", 2, contextledger.FlagPath)))
+		require.Len(t, i.alerts(), 1)
+		assert.Equal(t, []string{"a", "b"}, i.sessions(alerts[0].ID), "not those with a clean path")
+
+		// Whoever closes the alert has not approved the path.
+		closed := now.Add(time.Minute)
+		require.NoError(t, db.Model(&alerts[0]).Updates(map[string]any{"status": models.IntegrityAlertApproved, "closed_by": 7, "closed_at": closed}).Error)
+		now = now.Add(2 * time.Minute)
+		assert.Zero(t, i.files(now, in("c", 1)))
+		assert.Equal(t, models.IntegrityAlertApproved, i.alerts()[0].Status)
+		assert.EqualValues(t, 1, i.files(now, in("c", 2, contextledger.FlagPath), in("d", 3, contextledger.FlagPath)))
+		assert.Zero(t, i.files(now, in("e", 2, contextledger.FlagPath)))
+		again := i.alerts()
+		require.Len(t, again, 1)
+		assert.Equal(t, []any{alerts[0].ID, models.IntegrityAlertOpen, uint(0), (*time.Time)(nil)},
+			[]any{again[0].ID, again[0].Status, again[0].ClosedBy, again[0].ClosedAt})
+		assert.True(t, again[0].OpenedAt.Equal(now), "%s", again[0].OpenedAt)
+		assert.Equal(t, []string{"a", "b", "c", "d", "e"}, i.sessions(alerts[0].ID))
+
+		// A version nobody approved: its session names the path that hides,
+		// also when it had the file under another one before.
+		hiding := in("x", 5, contextledger.FlagPath)
+		hiding.Files[0].Hash, hiding.Files[0].Confidence = hash(2), "low"
+		clean := in("x", 4, contextledger.FlagTags)
+		clean.Files[0].Hash = hash(2)
+		assert.EqualValues(t, 1, i.files(now, clean))
+		assert.Equal(t, hash(4), pathOf("x").PathHash)
+		assert.Zero(t, i.files(now, hiding))
+		assert.Equal(t, []any{hash(5), "low"}, []any{pathOf("x").PathHash, pathOf("x").Confidence})
+		hiding.Call.SessionID, clean.Call.SessionID = "y", "y"
+		assert.Zero(t, i.files(now, clean, hiding))
+		assert.Equal(t, hash(5), pathOf("y").PathHash)
+	})
+}
+
 // An approval in one namespace leaves the file waiting in another, and what one
 // sees raises nothing in another.
 func TestStoreInstructionFiles_Namespaces_Postgres(t *testing.T) {
@@ -263,6 +325,25 @@ func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
 	var sessions int64
 	require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Count(&sessions).Error)
 	assert.EqualValues(t, files*(len(flags)+1), sessions)
+
+	// Closed alerts open again once, whichever replica sees the hiding path first.
+	require.NoError(t, db.Model(&models.IntegrityAlert{}).Where("1 = 1").Update("status", models.IntegrityAlertApproved).Error)
+	opened := make([]int64, len(flags))
+	for r := range flags {
+		wg.Go(func() {
+			errs[r] = db.Transaction(func(tx *gorm.DB) (err error) {
+				opened[r], err = models.StoreInstructionFiles(tx, []*models.LedgerCallRows{batch(fmt.Sprint("p", r), contextledger.FlagPath, r%2 == 0)}, now)
+				return err
+			})
+		})
+	}
+	wg.Wait()
+	var total int64
+	for r, err := range errs {
+		require.NoError(t, err)
+		total += opened[r]
+	}
+	assert.EqualValues(t, files, total)
 }
 
 func TestInstructionFiles_PruneAndErase_Postgres(t *testing.T) {

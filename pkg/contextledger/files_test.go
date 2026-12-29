@@ -102,6 +102,7 @@ func TestInstructionFiles_ClaudeCode(t *testing.T) {
 	// After compaction the same content is the same version.
 	compacted := last("cc-IA5-after-compact")
 	j := slices.IndexFunc(compacted, func(f File) bool { return f.Path == "/work/repo/CLAUDE.md" })
+	require.NotEqual(t, -1, j, filesOf(compacted))
 	assert.Equal(t, key.File(&resumed[i]), key.File(&compacted[j]))
 
 	// In another checkout, from a sub-directory, in the first block or later.
@@ -110,6 +111,7 @@ func TestInstructionFiles_ClaudeCode(t *testing.T) {
 	assert.NotEqual(t, key.FilePath(&fresh[2]), key.FilePath(&other[2]))
 	subdir := last("cc-IF1-subdir")
 	k := slices.IndexFunc(subdir, func(f File) bool { return f.Path == "/work/repo/svc/CLAUDE.md" })
+	require.NotEqual(t, -1, k, filesOf(subdir))
 	assert.Equal(t, key.File(&nested[8]), key.File(&subdir[k]))
 
 	// A changed file of which only some lines are there, and one with a header
@@ -216,7 +218,7 @@ func TestInstructionFiles_Forms(t *testing.T) {
 		"assistant":                   {[]Block{{Kind: KindText, Role: RoleAssistant, Body: start + "Contents of /w/CLAUDE.md (x):\n\nx\n</system-reminder>"}}, nil},
 		"skill":                       {text("Base directory for this skill: /w/a\n\nx"), nil},
 		"skill that hides":            {append([]Block{{Kind: KindToolResult}}, text("Base directory for this skill: /w/a\n\nx\u202ey")...), []string{"SKILL.md high bidi_characters"}},
-		"skill in a hiding directory": {text("Base directory for this skill: /w/a\u202e\n\nx"), []string{"SKILL.md low bidi_characters"}},
+		"skill in a hiding directory": {text("Base directory for this skill: /w/a\u202e\n\nx"), []string{"SKILL.md low hidden_in_path"}},
 		"notice by a user":            {text("Note: /w/CLAUDE.md changed on disk since you last read it. (shown with line numbers):\n1\tx"), nil},
 	} {
 		files, _ := InstructionFiles(c.messages, 0, 10)
@@ -250,8 +252,10 @@ func TestInstructionFiles_NotKeptOut(t *testing.T) {
 	assert.Equal(t, strings.Repeat("x", 255), files[3].Name)
 	assert.Equal(t, []string{"(no name)", "(no name)"}, []string{files[4].Name, files[5].Name})
 	assert.NotEqual(t, files[4].Path, files[5].Path)
-	assert.Equal(t, []string{FlagBidi}, files[6].Flags)
-	assert.Equal(t, []string{FlagBidi}, files[7].Flags, "the directory's name reaches the model too")
+	assert.Equal(t, []string{FlagPath}, files[6].Flags)
+	assert.Equal(t, "b<U+202E>c.md", files[6].Name)
+	assert.Equal(t, "d.md", files[7].Name)
+	assert.Equal(t, []string{FlagPath}, files[7].Flags, "the directory's name reaches the model too")
 	for _, f := range files {
 		assert.LessOrEqual(t, len(f.Name), MaxNameBytes)
 		assert.True(t, utf8.ValidString(f.Name))
@@ -281,13 +285,16 @@ func TestInstructionFiles_NotKeptOut(t *testing.T) {
 	assert.True(t, hides(files[limit-1].Flags))
 }
 
-// A long session without files costs next to nothing; one with 100 files of
-// 10 KB, their hashes.
 // A name that is no text at all is cut too.
 func TestFileName_NotUTF8(t *testing.T) {
-	assert.Len(t, fileName("/w/"+strings.Repeat("\x80", 300)), 17)
+	name := fileName("/w/" + strings.Repeat("\x80", 300))
+	assert.NotEmpty(t, name)
+	assert.LessOrEqual(t, len(name), MaxNameBytes)
+	assert.True(t, utf8.ValidString(name), "%q", name)
 }
 
+// A long session without files costs next to nothing; one with 100 files of
+// 10 KB, their hashes.
 func BenchmarkInstructionFiles(b *testing.B) {
 	key, err := NewKey(1, make([]byte, KeySize))
 	require.NoError(b, err)

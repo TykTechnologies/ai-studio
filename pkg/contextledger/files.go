@@ -4,10 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 )
 
 // FilesVersion is the version of the rules an instruction file's fingerprint is
@@ -18,6 +21,10 @@ import (
 // (testdata/agent_tracing/harness/README.md). A text of any other form has no
 // files. Nor has a file an agent reads with a tool of its own.
 const FilesVersion = 1
+
+// MaxFiles is how many instruction files of a call an edge reports and the hub
+// takes, and how many versions an edge remembers of a thread.
+const MaxFiles = 512
 
 // Confidence is how sure it is that a text is a file, and not pasted by the
 // user: only its place in the request tells, as a copy has the same form.
@@ -34,15 +41,37 @@ const (
 	FlagCut      = "possibly_cut"       // so long that the agent may have left out the rest
 	FlagPartial  = "partial_content"    // only the lines around a change
 	FlagChanged  = "changed_in_session" // the session had another version of the file
+	FlagPath     = "hidden_in_path"     // its path has one of TextFlags, which the model gets too
 )
 
 // Alarming reports whether flags are worth an administrator's look by
 // themselves. The others only describe the version.
 func Alarming(flags []string) bool { return hides(flags) || slices.Contains(flags, FlagChanged) }
 
-// hides reports whether flags has one of TextFlags.
+// hides reports whether flags has one of TextFlags, or FlagPath.
 func hides(flags []string) bool {
-	return slices.ContainsFunc(flags, func(f string) bool { return f == FlagBidi || f == FlagTags || f == FlagHidden })
+	return slices.ContainsFunc(flags, func(f string) bool { return f == FlagBidi || f == FlagTags || f == FlagHidden || f == FlagPath })
+}
+
+// LimitFiles cuts files, in their order, to at most limit. Those that hide
+// something stay before others.
+func LimitFiles[T any](files []T, limit int, flags func(T) []string) []T {
+	hiding := 0
+	for _, f := range files {
+		if hides(flags(f)) {
+			hiding++
+		}
+	}
+	hiding = min(hiding, limit)
+	plain := limit - hiding
+	return slices.DeleteFunc(files, func(f T) bool {
+		left := &plain
+		if hides(flags(f)) {
+			left = &hiding
+		}
+		*left--
+		return *left < 0
+	})
 }
 
 // File is an instruction file as a request has it. It holds content and paths,
@@ -133,7 +162,10 @@ func InstructionFiles(messages []Block, first, limit int) (files []File, left in
 	hiding := 0 // of files
 	add := func(f File, body string) {
 		f.body = strings.TrimSpace(body)
-		hidden := TextFlags(f.Path + "\n" + f.body) // the model gets both
+		hidden := TextFlags(f.body)
+		if TextFlags(f.Path) != nil { // the model gets it too
+			hidden = append(hidden, FlagPath)
+		}
 		if hidden != nil && hiding < limit {
 			hiding++
 		} else if len(files)-hiding >= limit || hidden != nil {
@@ -219,14 +251,7 @@ func InstructionFiles(messages []Block, first, limit int) (files []File, left in
 	}
 	if over := len(files) - limit; over > 0 {
 		left += over
-		plain := limit - hiding
-		files = slices.DeleteFunc(files, func(f File) bool {
-			if hides(f.Flags) {
-				return false
-			}
-			plain--
-			return plain < 0
-		})
+		files = LimitFiles(files, limit, func(f File) []string { return f.Flags })
 	}
 	return files, left
 }
@@ -319,9 +344,21 @@ func codexSkillFile(text string) (path, body string, ok bool) {
 
 // fileName is the last part of a path of any system. A file always has one that
 // the hub takes, or its name could keep it out: one that is too long is cut, with
-// a hash of the whole name (macOS and Windows count characters, not bytes).
+// a hash of the whole name (macOS and Windows count characters, not bytes). What
+// a name hides is written out (<U+202E>), as administrators read it.
 func fileName(path string) string {
 	name := strings.ReplaceAll(path[strings.LastIndexAny(path, `/\`)+1:], "\x00", "")
+	if TextFlags(name) != nil {
+		var b strings.Builder
+		for _, r := range name {
+			if templates.Invisible(r) {
+				fmt.Fprintf(&b, "<U+%04X>", r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		name = b.String()
+	}
 	switch {
 	case name == "": // a directory, whose name stays on the edge
 		return "(no name)"

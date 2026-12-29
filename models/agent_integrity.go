@@ -64,7 +64,7 @@ func (ToolDefinitionPin) TableName() string { return "tool_definition_pins" }
 
 // InstructionFileVersion is one version of an instruction file, such as
 // CLAUDE.md, wherever in its namespace it was seen: the same content in another
-// checkout is the same version.
+// checkout is the same version. Its flags are the content's, not a path's.
 type InstructionFileVersion struct {
 	ID          uint   `json:"id" gorm:"primaryKey"`
 	Namespace   string `json:"namespace" gorm:"size:255;not null;default:'default';uniqueIndex:idx_instruction_file_versions_version,priority:1"` // LedgerCall.EdgeNamespace
@@ -93,12 +93,17 @@ const (
 )
 
 // IntegrityAlert is a version that needs an administrator's look. A version
-// has one alert, however many sessions saw it (IntegrityAlertSession).
+// has one alert, however many sessions saw it (IntegrityAlertSession). An
+// approval is of an instruction file's content, never of a path that hides
+// something (contextledger.FlagPath): that opens the alert again, or one for a
+// version that is approved.
 type IntegrityAlert struct {
 	ID        uint          `json:"id" gorm:"primaryKey"`
 	Kind      IntegrityKind `json:"kind" gorm:"size:32;not null;uniqueIndex:idx_integrity_alerts_version,priority:1"`
 	VersionID uint          `json:"version_id" gorm:"not null;uniqueIndex:idx_integrity_alerts_version,priority:2"`
 	// PreviousVersionID is the approved version it differs from, NULL if none.
+	// An instruction file never has one: files of other directories and
+	// repositories have the same name.
 	PreviousVersionID *uint      `json:"previous_version_id,omitempty"`
 	Status            string     `json:"status" gorm:"size:16;not null;default:'open';index:idx_integrity_alerts_status,priority:1"`
 	Flags             []string   `json:"flags" gorm:"type:text;serializer:json"`
@@ -122,11 +127,14 @@ type IntegrityAlertSession struct {
 	AgentType string `json:"agent_type" gorm:"size:64;not null;default:''"`
 	SpanID    []byte `json:"span_id,omitempty" gorm:"index:idx_integrity_alert_sessions_span,priority:2"` // AgentTraceSpan of AppID
 	IntegrityCaller
-	// PathHash is the keyed hash of an instruction file's path. Confidence is
-	// how sure the edge is that the text was the file, and not pasted.
+	// PathHash is the keyed hash of an instruction file's path, if the session
+	// had the file under several, of one that hides something. Confidence is how
+	// sure the edge is that the text was the file, and not pasted.
 	PathHash   []byte    `json:"path_hash,omitempty"`
 	Confidence string    `json:"confidence" gorm:"size:16;not null;default:''"`
 	SeenAt     time.Time `json:"seen_at" gorm:"not null;index:idx_integrity_alert_sessions_seen"`
+
+	hidingPath bool // of a sighting: PathHash is of a path that hides something
 }
 
 // IntegrityCaller is what an erasure finds the IntegrityAlertSession of a call

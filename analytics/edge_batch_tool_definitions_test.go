@@ -50,18 +50,24 @@ func TestRecordEdgeBatch_RefusedInstructionFiles_Postgres(t *testing.T) {
 			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 				KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 			Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash}},
-			Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"},
-				{Name: "refused", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"},
-				{Name: "b.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"}},
+			Files: []models.FileSighting{ // flagged: each has an alert when it is stored
+				{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"},
+				{Name: "refused", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"},
+				{Name: "b.md", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"}},
 		}}
-		stored, err := h.RecordEdgeBatch(t.Context(), b)
-		require.NoError(t, err)
-		assert.True(t, stored)
-		var calls, tools, files int64
-		require.NoError(t, db.Model(&models.LedgerCall{}).Count(&calls).Error)
-		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Count(&tools).Error)
-		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Count(&files).Error)
-		assert.Equal(t, []int64{1, 1, 2}, []int64{calls, tools, files})
+		for _, first := range []bool{true, false} { // a repeat changes nothing
+			stored, err := h.RecordEdgeBatch(t.Context(), b)
+			require.NoError(t, err)
+			assert.Equal(t, first, stored)
+			var counts []int64
+			for _, model := range []any{&models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.InstructionFileVersion{},
+				&models.IntegrityAlert{}, &models.IntegrityAlertSession{}} {
+				var n int64
+				require.NoError(t, db.Model(model).Count(&n).Error)
+				counts = append(counts, n)
+			}
+			assert.Equal(t, []int64{1, 1, 2, 2, 2}, counts)
+		}
 	})
 }
 
