@@ -13,7 +13,7 @@ Each file is one request and its answer:
 | Folder | Checked against the real service |
 |---|---|
 | `anthropic` | Yes, except 429 |
-| `openai-platform` | Paging, empty day, users and errors. A day with usage and a day with costs are published examples: the organisation had none in the last month. |
+| `openai-platform` | Paging, empty day, users and errors. A day with usage and a day with costs are published examples: neither was seen in the recorded answers. |
 | `github-copilot` | Yes, except 429, seat paging and AI credit rows |
 | `grok-build` | No: no team key |
 | `chatgpt-codex` | No: no workspace admin key |
@@ -28,6 +28,7 @@ Two APIs report Claude Code use. Use the newer one.
 - **Keys:** an organisation-scoped personal key (`sk-ant-usr`) works, and a workspace model key gets 401 (both seen). Admin keys (`sk-ant-admin`) work according to the docs; not tried. Claude Enterprise needs its own key with `read:analytics` (docs).
 - **Claude Code:** filter with `products[]=claude_code`. The product is set per request, not per key: one key had rows for several products (seen). How Anthropic decides is not documented.
 - **User:** `actor` is a `user_actor` (`user_id`, `email_address`, `name`) for a key linked to a person, or an `api_actor` with only `api_key_id` (both seen). It can also be a service account, or null (docs).
+- **Grouping:** a field in `group` is filled only if the request asks for it with `group_by[]`; otherwise it is null (seen).
 - **Cost:** a decimal string in **cents**, with `currency`.
 - **Paging:** `limit` 1 to 1000, `has_more`, and `next_page` sent back as `page` with the same parameters. Changed parameters give 400 (seen); an expired cursor gives 410 (docs).
 - **Range:** at most 31 days per request, nothing before 2026-01-01 (both seen).

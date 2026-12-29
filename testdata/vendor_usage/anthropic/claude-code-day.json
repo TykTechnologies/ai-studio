@@ -3,7 +3,7 @@
   "verified": true,
   "recorded": "2026-12-29",
   "docs": "https://platform.claude.com/docs/en/manage-claude/claude-code-analytics-api",
-  "note": "The older endpoint; it leaves out most use through API keys (see README). amount is a whole number of cents. All values are made up.",
+  "note": "The older endpoint; it was missing most of the days on which the newer API showed use (see README). amount is a whole number of cents. All values are made up.",
   "request": {
     "method": "GET",
     "path": "/v1/organizations/usage_report/claude_code?starting_at=2026-12-01",

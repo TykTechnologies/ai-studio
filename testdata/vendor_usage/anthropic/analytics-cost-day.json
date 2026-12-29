@@ -3,7 +3,7 @@
   "verified": true,
   "recorded": "2026-12-29",
   "docs": "https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api",
-  "note": "Fields and types as recorded. Rows for both actor types were seen, but in separate answers. All values are made up. amount is a decimal string in cents.",
+  "note": "Fields and types as recorded. Both actor types were seen in one answer with this grouping. All values are made up. amount is a decimal string in cents.",
   "request": {
     "method": "GET",
     "path": "/v1/organizations/analytics/cost?starting_at=2026-12-01T00:00:00Z&ending_at=2026-12-02T00:00:00Z&time_bucket_width=1d&products[]=claude_code&group_by[]=actor&group_by[]=model",
