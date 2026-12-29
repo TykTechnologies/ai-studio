@@ -334,8 +334,9 @@ func forgetPinSpans(db *gorm.DB, pins []ToolDefinitionPin) error {
 }
 
 // linkIntegritySpans gives the alert sessions of an App's spans the trace
-// session the spans are in. It runs before spans are deleted, so that a session
-// is found by its span or by TraceSession, whichever way the span goes.
+// session the spans are in. It runs before spans are deleted, so that a row that
+// was stored while its span was there is found by the span or by TraceSession,
+// whichever way the span goes.
 func linkIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 	for ids := range slices.Chunk(spanIDs, purgeChunk) {
 		if err := linkIntegritySessions(db.Where("app_id = ? AND span_id IN ?", appID, ids), time.Time{}); err != nil {

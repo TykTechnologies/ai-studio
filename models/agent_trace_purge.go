@@ -133,10 +133,12 @@ func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, e
 			return total, err
 		}
 	}
-	if err := linkIntegritySpans(db, appID, spanIDs); err != nil {
+	// Definitions first, as StoreToolDefinitions locks them: the caller may be in a
+	// transaction, and the other order can be a deadlock with a batch that is stored.
+	if err := forgetIntegritySpans(db, appID, spanIDs); err != nil {
 		return total, err
 	}
-	return total, forgetIntegritySpans(db, appID, spanIDs)
+	return total, linkIntegritySpans(db, appID, spanIDs)
 }
 
 // AgentTraceSpansWithContent returns which of an App's spans have captured

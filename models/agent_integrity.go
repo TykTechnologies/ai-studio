@@ -136,7 +136,8 @@ type IntegrityCaller struct {
 	// client declared to it, which can differ from SessionID, or the
 	// AgentTraceSession.ID once the span is deleted (linkIntegritySpans).
 	TraceSession string `json:"trace_session" gorm:"size:255;not null;default:'';index:idx_integrity_alert_sessions_trace_session,priority:2"`
-	// EndUser and OnBehalfOf are who the call was for, as on AgentTraceSpan.
+	// EndUser and OnBehalfOf are who the call was for, as on AgentTraceSpan, and
+	// empty while Studio's agent tracing is off, as no erasure is possible then.
 	// They are personal data: only for an erasure, never in an answer, an event
 	// or a log.
 	EndUser    string `json:"-" gorm:"size:255;not null;default:''"`

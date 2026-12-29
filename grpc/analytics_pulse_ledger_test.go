@@ -18,6 +18,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/wire"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
@@ -326,6 +327,8 @@ func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
 				SequenceNumber: seq, LedgerCalls: []*pb.LedgerCallProto{c}})
 			require.NoError(t, err)
 		}
+		agenttrace.SetEnabled(true)
+		t.Cleanup(func() { agenttrace.SetEnabled(false) })
 		send(a, 1, "one", "1")
 		send(a, 2, "older", "")
 		var pin models.ToolDefinitionPin
@@ -349,6 +352,13 @@ func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
 		assert.Equal(t, models.IntegrityCaller{TraceSession: "trace-two", EndUser: "jane", OnBehalfOf: models.BoundTraceIdentity(strings.Repeat("s", 300))}, rows[1].IntegrityCaller)
 		calls, _ := countLedger(t, db)
 		assert.EqualValues(t, 4, calls)
+
+		// Without Studio's agent tracing nobody could erase a person.
+		agenttrace.SetEnabled(false)
+		send(a, 5, "untraced", "2")
+		var untraced models.IntegrityAlertSession
+		require.NoError(t, db.Where("session_id = ?", "untraced").First(&untraced).Error)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "trace-untraced"}, untraced.IntegrityCaller)
 	})
 }
 

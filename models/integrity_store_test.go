@@ -671,3 +671,44 @@ func TestPruneIntegritySessions_Postgres(t *testing.T) {
 		assert.Equal(t, []string{"new"}, all())
 	})
 }
+
+// An erasure in a transaction locks what a batch stored at the same time does, in
+// the same order: both succeed.
+func TestPurgeAgentTraceContent_WhileABatchIsStored_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	i.see(now, toolCall("a", 1, now.Add(-2*time.Hour), contextledger.FlagTags))
+	require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte("a-------"), TraceID: []byte("0123456789abcdef"), SessionID: "s",
+		Kind: "llm.inference", Status: "ok", StartTime: now.Add(-2 * time.Hour)}).Error)
+
+	stored := make(chan error, 1)
+	var once sync.Once
+	var updated []string
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("store", func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if table != "tool_definition_pins" && table != "integrity_alert_sessions" {
+			return
+		}
+		updated = append(updated, table)
+		once.Do(func() {
+			go func() {
+				stored <- db.Transaction(func(tx *gorm.DB) error {
+					_, err := models.StoreToolDefinitions(tx, []*models.LedgerCallRows{toolCall("a", 1, now, contextledger.FlagTags)}, now)
+					return err
+				})
+			}()
+			time.Sleep(time.Second) // the batch has its first lock, or waits for it
+		})
+	}))
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		_, err := models.PurgeAgentTraceContent(tx, 1, [][]byte{[]byte("a-------")})
+		return err
+	}))
+	require.NoError(t, <-stored)
+	assert.Equal(t, []string{"tool_definition_pins", "integrity_alert_sessions"}, updated)
+	var row models.IntegrityAlertSession
+	require.NoError(t, db.First(&row).Error)
+	assert.Equal(t, "s", row.TraceSession)
+}
