@@ -69,38 +69,35 @@ func (s *ControlServer) recheckWithheldFilters() {
 	}
 }
 
-// withoutLogOnlyFiltersFor is the snapshot as the edge edgeID may have it. The
-// namespace's snapshot does not count an edge the hub holds as disconnected,
-// or does not know; one that asks for its configuration all the same gets it
-// without the log-only filters unless it reported that it can run them. Its
-// checksum then differs from the namespace's, so the edge shows as pending.
-func (s *ControlServer) withoutLogOnlyFiltersFor(edgeID string, snapshot *pb.ConfigurationSnapshot) (own *pb.ConfigurationSnapshot, changed bool, err error) {
-	if !hasLogOnlyFilters(snapshot) {
-		return snapshot, false, nil
+// snapshotForEdge is the namespace's snapshot as the edge edgeID may have it.
+// The namespace's own does not count an edge the hub holds as disconnected, or
+// does not know; one that asks for its configuration all the same gets it
+// without the log-only filters (own) unless it reported that it can run them.
+// Its checksum is then the one the namespace has once that edge counts.
+func (s *ControlServer) snapshotForEdge(edgeID, namespace string) (snapshot *pb.ConfigurationSnapshot, own bool, err error) {
+	snapshot, err = s.getConfigurationSnapshot(namespace)
+	if err != nil || !hasLogOnlyFilters(snapshot) {
+		return snapshot, false, err
 	}
 	var edge models.EdgeInstance
 	if err := edge.GetByEdgeID(s.db, edgeID); err == nil && edge.HasCapability(models.EdgeCapabilityLogOnlyFilters) {
 		return snapshot, false, nil
 	}
-	removeLogOnlyFilters(snapshot)
-	snapshot.Checksum, err = ComputeSnapshotChecksum(snapshot)
-	return snapshot, true, err
+	// Built again and not cut down: the checksum step has used up the digests
+	// that make the checksum of a snapshot with secrets stable.
+	snapshot, err = s.buildSnapshot(namespace, true)
+	if err != nil {
+		return nil, false, err
+	}
+	s.addKnownFingerprints(models.CanonicalNamespace(namespace), snapshot.ContextLedger)
+	return snapshot, true, nil
 }
 
 // namespaceHasEdgeWithout reports whether an edge of the namespace, other than
 // a disconnected one, did not report capability.
 func (s *ControlServer) namespaceHasEdgeWithout(namespace, capability string) (bool, error) {
-	var edges []models.EdgeInstance
-	if err := s.db.Where("status <> ? AND namespace IN ?", models.EdgeStatusDisconnected, models.NamespaceAliases(namespace)).
-		Find(&edges).Error; err != nil {
-		return false, err
-	}
-	for i := range edges {
-		if !edges[i].HasCapability(capability) {
-			return true, nil
-		}
-	}
-	return false, nil
+	edges, err := models.EdgesWithoutCapability(s.db, capability, models.NamespaceAliases(namespace)...)
+	return len(edges) > 0, err
 }
 
 func hasLogOnlyFilters(snapshot *pb.ConfigurationSnapshot) bool {

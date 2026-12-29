@@ -288,6 +288,13 @@ func TestFilterMode(t *testing.T) {
 	assert.Equal(t, models.FilterModeLogOnly, put(models.FilterModeLogOnly, http.StatusOK))
 	put("off", http.StatusBadRequest)
 	assert.Equal(t, models.FilterModeEnforce, put("", http.StatusOK), "a PUT replaces the whole filter")
+	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "older", Status: models.EdgeStatusConnected}).Error)
+	for method, body := range map[string]interface{}{"GET": nil, "PUT": attrs(map[string]interface{}{"name": "Applied"})} {
+		got := send(method, "/by-external-id/trial", body, http.StatusOK).Attributes
+		if assert.NotNil(t, got.SomeEdgesWithoutLogOnlyFilters, method) {
+			assert.True(t, *got.SomeEdgesWithoutLogOnlyFilters, method)
+		}
+	}
 
 	w := performRequest(api.router, "GET", "/api/v1/filters", nil)
 	assert.NotContains(t, w.Body.String(), "without_log_only_filters")

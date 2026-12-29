@@ -755,12 +755,7 @@ func (s *ControlServer) GetFullConfiguration(ctx context.Context, req *pb.Config
 		return nil, status.Error(codes.FailedPrecondition, unlicensedNamespaceMessage(namespace))
 	}
 
-	snapshot, err := s.getConfigurationSnapshot(namespace)
-	if err != nil {
-		return nil, status.Error(codes.Internal, fmt.Sprintf("failed to get configuration: %v", err))
-	}
-
-	snapshot, own, err := s.withoutLogOnlyFiltersFor(req.EdgeId, snapshot)
+	snapshot, own, err := s.snapshotForEdge(req.EdgeId, namespace)
 	if err != nil {
 		return nil, status.Error(codes.Internal, fmt.Sprintf("failed to get configuration: %v", err))
 	}
@@ -1140,11 +1135,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 				if edgeConnection != nil && !s.namespaceLicensed(edgeConnection.Namespace) {
 					logger.Log.Warn().Str("edge_id", edgeID).Str("namespace", edgeConnection.Namespace).Msg("Configuration request from an edge in an unlicensed namespace; not answered")
 				} else if edgeConnection != nil {
-					snapshot, err := s.getConfigurationSnapshot(edgeConnection.Namespace)
-					own := false
-					if err == nil {
-						snapshot, own, err = s.withoutLogOnlyFiltersFor(edgeID, snapshot)
-					}
+					snapshot, own, err := s.snapshotForEdge(edgeID, edgeConnection.Namespace)
 					if err != nil {
 						logger.Log.Error().Err(err).Str("edge_id", edgeID).Msg("Failed to get configuration snapshot")
 					} else {
@@ -2078,6 +2069,13 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 // known fingerprints, which the checksum leaves out: enough for a caller that
 // sends it to no edge.
 func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.ConfigurationSnapshot, error) {
+	return s.buildSnapshot(namespace, false)
+}
+
+// buildSnapshot is checksummedSnapshot or, with forOlderEdge, the snapshot for
+// one edge that cannot run log-only filters: without them, and without making
+// its checksum the one the namespace's edges are held to.
+func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.ConfigurationSnapshot, error) {
 	// "", "global" and "default" are one namespace: same object set (global
 	// objects plus those filed under "default"), same checksum, same sync row.
 	namespace = models.CanonicalNamespace(namespace)
@@ -3284,7 +3282,9 @@ func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.Configuration
 		Int("access_token_count", len(snapshot.AccessTokens)).
 		Msg("Generated configuration snapshot for edge")
 
-	if err := s.withholdLogOnlyFilters(namespace, snapshot); err != nil {
+	if forOlderEdge {
+		removeLogOnlyFilters(snapshot)
+	} else if err := s.withholdLogOnlyFilters(namespace, snapshot); err != nil {
 		return nil, err
 	}
 
@@ -3318,6 +3318,9 @@ func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.Configuration
 			Str("version", snapshot.Version).
 			Msg("Computed snapshot checksum")
 
+		if forOlderEdge {
+			return snapshot, nil
+		}
 		// Update namespace sync status in database
 		if err := s.updateNamespaceSyncStatus(namespace, checksum, snapshot.Version); err != nil {
 			logger.Log.Error().Err(err).Str("namespace", namespace).Msg("Failed to update namespace sync status")

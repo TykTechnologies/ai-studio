@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -133,6 +134,21 @@ func (e *EdgeInstance) HasCapability(capability string) bool {
 		}
 	}
 	return false
+}
+
+// EdgesWithoutCapability returns the edges, other than disconnected ones, that
+// did not report capability: those stored under one of namespaces (see
+// NamespaceAliases), or all when none is given.
+func EdgesWithoutCapability(db *gorm.DB, capability string, namespaces ...string) ([]EdgeInstance, error) {
+	q := db.Where("status <> ?", EdgeStatusDisconnected)
+	if len(namespaces) > 0 {
+		q = q.Where("namespace IN ?", namespaces)
+	}
+	var edges []EdgeInstance
+	if err := q.Find(&edges).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(edges, func(e EdgeInstance) bool { return e.HasCapability(capability) }), nil
 }
 
 // Edge sync status constants

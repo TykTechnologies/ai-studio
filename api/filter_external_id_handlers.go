@@ -46,7 +46,9 @@ func (a *API) filterExternalIDRoutes() externalIDRoutes[models.Filter] {
 		remove: func(c *gin.Context, f *models.Filter) error {
 			return a.service.DeleteFilterWithoutEvent(f.ID)
 		},
-		serialize: func(f *models.Filter) interface{} { return a.filterResponseIn(f) },
+		serializeCtx: func(c *gin.Context, f *models.Filter) interface{} {
+			return a.filterResponseWithEdges(c, f)
+		},
 		idOf:      func(f *models.Filter) uint { return f.ID },
 		updatedAt: func(f *models.Filter) time.Time { return f.UpdatedAt },
 	}

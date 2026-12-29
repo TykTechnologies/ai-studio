@@ -45,19 +45,17 @@ func (s *EdgeService) EdgesWithoutLogOnlyFilters(ctx context.Context, namespace 
 // edgesWithoutCapability lists the edges, other than disconnected ones, that
 // would receive a resource of namespace and did not report capability.
 func (s *EdgeService) edgesWithoutCapability(ctx context.Context, namespace, capability string) ([]OlderProjectEdge, error) {
-	q := s.db.WithContext(ctx).Where("status <> ?", models.EdgeStatusDisconnected)
+	var namespaces []string // all: a global resource goes to every edge
 	if strings.TrimSpace(namespace) != "" {
-		q = q.Where("namespace IN ?", models.NamespaceAliases(namespace))
+		namespaces = models.NamespaceAliases(namespace)
 	}
-	var found []models.EdgeInstance
-	if err := q.Find(&found).Error; err != nil {
+	found, err := models.EdgesWithoutCapability(s.db.WithContext(ctx), capability, namespaces...)
+	if err != nil {
 		return nil, err
 	}
 	out := []OlderProjectEdge{}
 	for _, e := range found {
-		if !e.HasCapability(capability) {
-			out = append(out, OlderProjectEdge{EdgeID: e.EdgeID, Namespace: e.Namespace, Version: e.Version, Status: e.Status})
-		}
+		out = append(out, OlderProjectEdge{EdgeID: e.EdgeID, Namespace: e.Namespace, Version: e.Version, Status: e.Status})
 	}
 	sortProjectEdges(out)
 	return out, nil

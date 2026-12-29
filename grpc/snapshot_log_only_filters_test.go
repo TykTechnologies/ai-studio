@@ -152,6 +152,36 @@ func TestSnapshotLogOnlyFilters_NeverHandedToAnOlderEdge(t *testing.T) {
 	assertLogOnlySent(t, resp.InitialConfig, enforce, logOnly, false)
 }
 
+// The snapshot made for an older edge has a stable checksum, though its secrets
+// are encrypted anew each time: the one the namespace has once that edge
+// counts, so the edge is then in sync with what it holds.
+func TestSnapshotLogOnlyFilters_OlderEdgesChecksumIsStable(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	enforce, logOnly := logOnlySnapshotObjects(t, db)
+	old := addEdge(t, db, "old", "default", models.EdgeStatusDisconnected, models.EdgeCapabilityProjects)
+	fetch := func() *pb.ConfigurationSnapshot {
+		snap, err := server.GetFullConfiguration(edgeCtx("default"), &pb.ConfigurationRequest{EdgeId: "old"})
+		require.NoError(t, err)
+		assertLogOnlySent(t, snap, enforce, logOnly, false)
+		require.NotEmpty(t, snap.Llms[0].ApiKeyEncrypted)
+		return snap
+	}
+	expected := func() string {
+		var sync models.NamespaceSyncStatus
+		require.NoError(t, sync.GetByNamespace(db, "default"))
+		return sync.ExpectedChecksum
+	}
+	first, second := fetch(), fetch()
+	assert.NotEqual(t, first.Llms[0].ApiKeyEncrypted, second.Llms[0].ApiKeyEncrypted)
+	assert.Equal(t, first.Checksum, second.Checksum)
+	assert.NotEqual(t, first.Checksum, expected(), "the other edges keep the log-only filter")
+
+	require.NoError(t, db.Model(old).Update("status", models.EdgeStatusConnected).Error)
+	_, err := server.checksummedSnapshot("default")
+	require.NoError(t, err)
+	assert.Equal(t, first.Checksum, expected())
+}
+
 // An upgrade marks no edge pending: a configuration without log-only filters
 // has the checksum it had before the mode existed.
 func TestSnapshotLogOnlyFilters_EnforcingFilterCarriesNoMode(t *testing.T) {
