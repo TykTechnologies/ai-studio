@@ -110,7 +110,9 @@ func TestTokenAuthWAG_Endpoint_Postgres(t *testing.T) {
 				authConfig.TestMode = false // the administrator signs in
 				authService := apitest.SetupTestAuthService(db, service)
 				authService.Config.TestMode = false
-				studio := NewAPI(service, true, authService, authConfig, nil, emptyFile, nil).Handler()
+				api := NewAPI(service, true, authService, authConfig, nil, emptyFile, nil)
+				t.Cleanup(api.StopAuditTrail) // it runs because TestMode is off
+				studio := api.Handler()
 
 				do := func(method, path string, body any, want int) []byte {
 					t.Helper()

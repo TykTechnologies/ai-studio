@@ -47,7 +47,6 @@ const (
 // request costs $0.10.
 type wagStudio struct {
 	*studio
-	t      *testing.T
 	auth   tas.Service
 	idp    *jwtIssuer
 	admin  *models.User
@@ -66,7 +65,7 @@ func newWAGStudio(t *testing.T) *wagStudio {
 	config.Set(&conf)
 	t.Cleanup(func() { config.Set(old) })
 
-	s := &wagStudio{studio: startStudio(t, studioDB(t)), t: t, idp: newJWTIssuer(t)}
+	s := &wagStudio{studio: startStudio(t, studioDB(t)), idp: newJWTIssuer(t)}
 	require.True(t, tas.IsEnterpriseAvailable())
 	s.auth = tas.NewService(tas.DepsFor(s.svc))
 	up := newUpstream(t)
@@ -94,36 +93,36 @@ func newWAGStudio(t *testing.T) *wagStudio {
 		require.NoError(t, err)
 		require.NoError(t, s.auth.CreateMapping(&models.TokenAuthTemplateMapping{PermissionTag: tag, TemplateAppID: template.ID}, s.admin.ID))
 	}
-	s.provisionAs(s.system)
+	s.provisionAs(t, s.system)
 	return s
 }
 
 // provisionAs makes owner the owner of the Apps of agents registered from now on.
-func (s *wagStudio) provisionAs(owner *models.User) {
-	s.t.Helper()
+func (s *wagStudio) provisionAs(t *testing.T, owner *models.User) {
+	t.Helper()
 	st := models.DefaultTokenAuthSettings()
 	st.AutoProvisionEnabled, st.SystemUserID = true, &owner.ID
-	require.NoError(s.t, s.auth.SaveSettings(&st, s.admin.ID))
+	require.NoError(t, s.auth.SaveSettings(&st, s.admin.ID))
 }
 
 // issuer saves a token issuer that accepts the platform's grants.
-func (s *wagStudio) issuer(slug string) *models.TokenIssuer {
-	s.t.Helper()
+func (s *wagStudio) issuer(t *testing.T, slug string) *models.TokenIssuer {
+	t.Helper()
 	i := &models.TokenIssuer{Name: "Platform " + slug, Slug: slug, IssuerURL: "https://" + slug + ".example.test", JWKSURI: s.idp.URL + "/keys",
 		CABundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.idp.Certificate().Raw})), Audience: agentAudience, Enabled: true,
 		TenantClaim: "org", AdditionalClaims: map[string]string{"org": "acme"}, ClientIDClaim: "sub", PermissionsClaim: "permissions",
 		AcceptWAG: true, WAGTokenTTLSeconds: 900}
-	require.NoError(s.t, s.auth.CreateIssuer(i, s.admin.ID))
+	require.NoError(t, s.auth.CreateIssuer(i, s.admin.ID))
 	return i
 }
 
 // save changes a stored issuer, as an administrator does.
-func (s *wagStudio) save(id uint, change func(*models.TokenIssuer)) {
-	s.t.Helper()
+func (s *wagStudio) save(t *testing.T, id uint, change func(*models.TokenIssuer)) {
+	t.Helper()
 	i, err := s.auth.GetIssuer(id)
-	require.NoError(s.t, err)
+	require.NoError(t, err)
 	change(i)
-	require.NoError(s.t, s.auth.UpdateIssuer(i, s.admin.ID))
+	require.NoError(t, s.auth.UpdateIssuer(i, s.admin.ID))
 }
 
 // redeem signs a new grant of agent and presents it. It returns the token, or
@@ -132,28 +131,28 @@ func (s *wagStudio) save(id uint, change func(*models.TokenIssuer)) {
 // It makes the calls of the token endpoint (api.redeemWAG), whose own test
 // with the Enterprise service is TestTokenAuthWAG_Endpoint_Postgres in ./api:
 // the API's dependencies are not in the Microgateway's module.
-func (s *wagStudio) redeem(i *models.TokenIssuer, agent, permission string) (token string, status int, description string) {
-	s.t.Helper()
+func (s *wagStudio) redeem(t *testing.T, i *models.TokenIssuer, agent, permission string) (token string, status int, description string) {
+	t.Helper()
 	ctx := context.Background()
 	s.grants++
 	now := time.Now()
-	grant, err := tas.WAGValidatorOf(s.auth).ValidateWAG(ctx, s.idp.sign(s.t, ta.WAGType, map[string]any{
+	grant, err := tas.WAGValidatorOf(s.auth).ValidateWAG(ctx, s.idp.sign(t, ta.WAGType, map[string]any{
 		"iss": i.IssuerURL, "aud": wagStudioURL, "sub": agent, "org": "acme", "permissions": []string{permission},
 		"jti": fmt.Sprintf("grant-%d", s.grants), "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
 	}), []string{wagStudioURL, wagStudioURL + "/oauth/token"})
 	if err != nil {
-		require.False(s.t, ta.ReasonOf(err) == "", "%v", err)
+		require.False(t, ta.ReasonOf(err) == "", "%v", err)
 		return "", http.StatusBadRequest, wagNotValid
 	}
 	res, err := s.auth.ProvisionClient(ctx, tas.ProvisionRequest{IssuerID: grant.IssuerID, TenantID: grant.TenantID, ClientID: grant.Subject,
 		Permissions: grant.Permissions, Origin: models.TokenBindingOriginWAG})
-	require.NoError(s.t, err)
+	require.NoError(t, err)
 	var refusal *coresvc.WAGRefusal
 	switch {
 	case res.Status == tas.ProvisionReady:
 		var issued *coresvc.IssuedTokens
 		issued, refusal, err = s.svc.IssueWAGToken(ctx, coresvc.WAGTokenRequest{Grant: grant, AppID: res.AppID})
-		require.NoError(s.t, err)
+		require.NoError(t, err)
 		if refusal == nil {
 			return issued.AccessToken, http.StatusOK, ""
 		}
@@ -161,7 +160,7 @@ func (s *wagStudio) redeem(i *models.TokenIssuer, agent, permission string) (tok
 		return "", http.StatusBadRequest, wagAwaits
 	case res.Code == tas.ProvisionCodeAppInactive:
 		_, refusal, err = coresvc.WAGAppRefusal(s.db, res.AppID)
-		require.NoError(s.t, err)
+		require.NoError(t, err)
 		if refusal == nil { // its key is off
 			return "", http.StatusBadRequest, wagInactive
 		}
@@ -171,11 +170,11 @@ func (s *wagStudio) redeem(i *models.TokenIssuer, agent, permission string) (tok
 	return "", refusal.Status, refusal.Description
 }
 
-func (s *wagStudio) refused(i *models.TokenIssuer, agent string, status int, description string) {
-	s.t.Helper()
-	_, code, got := s.redeem(i, agent, "llm")
-	assert.Equal(s.t, status, code, agent)
-	assert.Equal(s.t, description, got, agent)
+func (s *wagStudio) refused(t *testing.T, i *models.TokenIssuer, agent string, status int, description string) {
+	t.Helper()
+	_, code, got := s.redeem(t, i, agent, "llm")
+	assert.Equal(t, status, code, agent)
+	assert.Equal(t, description, got, agent)
 }
 
 // wagAgent is an approved agent and a token issued to it.
@@ -187,37 +186,37 @@ type wagAgent struct {
 }
 
 // issue gives an agent a new token.
-func (s *wagStudio) issue(i *models.TokenIssuer, agent, permission string) string {
-	s.t.Helper()
-	token, status, description := s.redeem(i, agent, permission)
-	require.Equal(s.t, http.StatusOK, status, "%s: %s", agent, description)
+func (s *wagStudio) issue(t *testing.T, i *models.TokenIssuer, agent, permission string) string {
+	t.Helper()
+	token, status, description := s.redeem(t, i, agent, permission)
+	require.Equal(t, http.StatusOK, status, "%s: %s", agent, description)
 	return token
 }
 
 // register presents the first grant of an agent, which waits.
-func (s *wagStudio) register(i *models.TokenIssuer, agent, permission string) (app uint) {
-	s.t.Helper()
-	_, status, description := s.redeem(i, agent, permission)
-	require.Equal(s.t, http.StatusBadRequest, status, agent)
-	require.Equal(s.t, wagAwaits, description, agent)
+func (s *wagStudio) register(t *testing.T, i *models.TokenIssuer, agent, permission string) (app uint) {
+	t.Helper()
+	_, status, description := s.redeem(t, i, agent, permission)
+	require.Equal(t, http.StatusBadRequest, status, agent)
+	require.Equal(t, wagAwaits, description, agent)
 	b, err := models.FindAppBinding(s.db, models.AppBindingTokenClient, i.ID, "acme", agent)
-	require.NoError(s.t, err)
+	require.NoError(t, err)
 	return b.AppID
 }
 
 // approved registers an agent, approves it and issues its first token.
-func (s *wagStudio) approved(i *models.TokenIssuer, agent, permission string) *wagAgent {
-	s.t.Helper()
-	a := &wagAgent{name: agent, issuer: i, app: s.register(i, agent, permission)}
+func (s *wagStudio) approved(t *testing.T, i *models.TokenIssuer, agent, permission string) *wagAgent {
+	t.Helper()
+	a := &wagAgent{name: agent, issuer: i, app: s.register(t, i, agent, permission)}
 	_, err := s.svc.ApproveTokenBinding(a.app, s.admin.ID)
-	require.NoError(s.t, err)
-	a.token = s.issue(i, agent, permission)
+	require.NoError(t, err)
+	a.token = s.issue(t, i, agent, permission)
 	return a
 }
 
-func (s *wagStudio) apps() (n int64) {
-	s.t.Helper()
-	require.NoError(s.t, s.db.Unscoped().Model(&models.App{}).Count(&n).Error)
+func (s *wagStudio) apps(t *testing.T) (n int64) {
+	t.Helper()
+	require.NoError(t, s.db.Unscoped().Model(&models.App{}).Count(&n).Error)
 	return n
 }
 
@@ -228,8 +227,8 @@ func (s *wagStudio) apps() (n int64) {
 func TestE2E_WorkloadAuthorizationGrant(t *testing.T) {
 	s := newWAGStudio(t)
 	require.NoError(t, analytics.Migrate(s.db))
-	platform := s.issuer("platform")
-	first, second := s.approved(platform, "agent-1", "small"), s.approved(platform, "agent-2", "small")
+	platform := s.issuer(t, "platform")
+	first, second := s.approved(t, platform, "agent-1", "small"), s.approved(t, platform, "agent-2", "small")
 	require.NotEqual(t, first.app, second.app)
 
 	e := startHubEdge(t, "edge-wag", s.addr)
@@ -257,7 +256,7 @@ func TestE2E_WorkloadAuthorizationGrant(t *testing.T) {
 		}
 		return n
 	}
-	for name, token := range map[string]string{"in the snapshot": first.token, "looked up in Studio": s.issue(platform, "agent-1", "small")} {
+	for name, token := range map[string]string{"in the snapshot": first.token, "looked up in Studio": s.issue(t, platform, "agent-1", "small")} {
 		code, body := e.post(t, token, rest, chat())
 		require.Equal(t, http.StatusOK, code, "%s: %s", name, body)
 		served++ // $0.10
@@ -305,16 +304,17 @@ func TestE2E_WorkloadAuthorizationGrant(t *testing.T) {
 // is refused with the documented answer. Another agent is served throughout.
 func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	s := newWAGStudio(t)
-	main, disabled, off := s.issuer("main"), s.issuer("disabled"), s.issuer("off")
-	control := s.approved(main, "agent-control", "llm")
+	main, disabled, off := s.issuer(t, "main"), s.issuer(t, "disabled"), s.issuer(t, "off")
+	control := s.approved(t, main, "agent-control", "llm")
+	ofDisabled := s.approved(t, disabled, "agent-disabled", "llm")
 
 	// A project's App stays in service without the user who created it, so
 	// only the revocation event ends its agent's tokens.
 	creator := &models.User{Email: "creator@example.test", Name: "Creator", EmailVerified: true}
 	require.NoError(t, s.db.Create(creator).Error)
-	s.provisionAs(creator)
-	ofProject := s.approved(main, "agent-of-project", "llm")
-	s.provisionAs(s.system)
+	s.provisionAs(t, creator)
+	ofProject := s.approved(t, main, "agent-of-project", "llm")
+	s.provisionAs(t, s.system)
 	project := &models.Project{Name: "Apollo", BudgetCode: "APL"}
 	require.NoError(t, s.db.Create(project).Error)
 	require.NoError(t, s.db.Model(&models.App{}).Where("id = ?", ofProject.app).
@@ -323,34 +323,34 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	cases := []struct {
 		name   string
 		agent  *wagAgent
-		revoke func(a *wagAgent) error
+		revoke func(t *testing.T, a *wagAgent) error
 		// what the token endpoint answers from then on
 		status      int
 		description string
 	}{
-		{"agent suspended", s.approved(main, "agent-suspended", "llm"), func(a *wagAgent) error {
+		{"agent suspended", s.approved(t, main, "agent-suspended", "llm"), func(_ *testing.T, a *wagAgent) error {
 			_, err := s.svc.SetAgentStatus(a.app, models.AgentStatusSuspended, s.admin.ID)
 			return err
 		}, http.StatusForbidden, wagSuspended},
-		{"App deactivated", s.approved(main, "agent-inactive", "llm"), func(a *wagAgent) error {
+		{"App deactivated", s.approved(t, main, "agent-inactive", "llm"), func(_ *testing.T, a *wagAgent) error {
 			_, err := s.svc.SetAppActiveIn(context.Background(), a.app, false, s.admin.ID)
 			return err
 		}, http.StatusBadRequest, wagInactive},
-		{"key deactivated, App on", s.approved(main, "agent-key-off", "llm"), func(a *wagAgent) error {
+		{"key deactivated, App on", s.approved(t, main, "agent-key-off", "llm"), func(_ *testing.T, a *wagAgent) error {
 			return s.svc.DeactivateAppCredential(a.app)
 		}, http.StatusBadRequest, wagInactive},
-		{"binding removed", s.approved(main, "agent-unbound", "llm"), func(a *wagAgent) error {
+		{"binding removed", s.approved(t, main, "agent-unbound", "llm"), func(_ *testing.T, a *wagAgent) error {
 			return s.auth.DeleteBinding(a.app, s.admin.ID)
 		}, http.StatusBadRequest, wagAwaits},
-		{"issuer disabled", s.approved(disabled, "agent-disabled", "llm"), func(a *wagAgent) error {
-			s.save(a.issuer.ID, func(i *models.TokenIssuer) { i.Enabled = false })
+		{"issuer disabled", ofDisabled, func(t *testing.T, a *wagAgent) error {
+			s.save(t, a.issuer.ID, func(i *models.TokenIssuer) { i.Enabled = false })
 			return nil
 		}, http.StatusBadRequest, wagNotValid},
-		{"WAG switched off", s.approved(off, "agent-off", "llm"), func(a *wagAgent) error {
-			s.save(a.issuer.ID, func(i *models.TokenIssuer) { i.AcceptWAG = false })
+		{"WAG switched off", s.approved(t, off, "agent-off", "llm"), func(t *testing.T, a *wagAgent) error {
+			s.save(t, a.issuer.ID, func(i *models.TokenIssuer) { i.AcceptWAG = false })
 			return nil
 		}, http.StatusBadRequest, wagNotValid},
-		{"owner of a project's App disabled", ofProject, func(*wagAgent) error {
+		{"owner of a project's App disabled", ofProject, func(*testing.T, *wagAgent) error {
 			_, err := s.svc.SetUserDisabled(s.admin.ID, creator.ID, true)
 			return err
 		}, http.StatusBadRequest, wagInactive},
@@ -361,7 +361,7 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	slug := models.LLMRouteSlug(s.llm.Name)
 	rest, stream := "/llm/rest/"+slug+"/v1/chat/completions", "/llm/stream/"+slug+"/v1/chat/completions"
 	streamed := strings.Replace(chat(), "{", `{"stream":true,`, 1)
-	call := func(token string) int { code, _ := e.post(t, token, rest, chat()); return code }
+	call := func(t *testing.T, token string) int { code, _ := e.post(t, token, rest, chat()); return code }
 
 	code, body := e.post(t, control.token, stream, streamed)
 	require.Equal(t, http.StatusOK, code, "streamed: %s", body)
@@ -376,44 +376,43 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 		}
 		t.Run(tc.name, func(t *testing.T) {
 			a := tc.agent
-			lookedUp := s.issue(a.issuer, a.name, "llm")
+			lookedUp := s.issue(t, a.issuer, a.name, "llm")
 			tokens := map[string]string{"in the snapshot": a.token, "looked up in Studio": lookedUp}
 			for name, token := range tokens {
 				code, body := e.post(t, token, rest, chat())
 				require.Equal(t, http.StatusOK, code, "%s, before: %s", name, body)
 			}
-			unused := s.issue(a.issuer, a.name, "llm") // the edge has not seen it
-			require.NoError(t, tc.revoke(a))
+			unused := s.issue(t, a.issuer, a.name, "llm") // the edge has not seen it
+			require.NoError(t, tc.revoke(t, a))
 			tokens["not used before"] = unused
 			for name, token := range tokens {
-				assert.Eventually(t, func() bool { return call(token) == http.StatusUnauthorized }, 10*time.Second, 50*time.Millisecond,
+				assert.Eventually(t, func() bool { return call(t, token) == http.StatusUnauthorized }, 10*time.Second, 50*time.Millisecond,
 					"a token %s is refused", name)
 			}
 			code, body := e.post(t, a.token, stream, streamed)
 			assert.Equal(t, http.StatusUnauthorized, code, "streamed: %s", body)
-			s.refused(a.issuer, a.name, tc.status, tc.description)
-			assert.Equal(t, http.StatusOK, call(control.token), "another agent is still served")
+			s.refused(t, a.issuer, a.name, tc.status, tc.description)
+			assert.Equal(t, http.StatusOK, call(t, control.token), "another agent is still served")
 		})
 	}
 
 	t.Run("issuer enabled again", func(t *testing.T) {
-		a := cases[4].agent
-		s.save(disabled.ID, func(i *models.TokenIssuer) { i.Enabled = true })
+		s.save(t, disabled.ID, func(i *models.TokenIssuer) { i.Enabled = true })
 		// A new token works, so the edge has the issuer's clients again; the
 		// old one has not expired and stays refused.
-		renewed := s.issue(disabled, a.name, "llm")
-		require.Eventually(t, func() bool { return call(renewed) == http.StatusOK }, 10*time.Second, 50*time.Millisecond, "a new token is served")
-		assert.Equal(t, http.StatusUnauthorized, call(a.token))
+		renewed := s.issue(t, disabled, ofDisabled.name, "llm")
+		require.Eventually(t, func() bool { return call(t, renewed) == http.StatusOK }, 10*time.Second, 50*time.Millisecond, "a new token is served")
+		assert.Equal(t, http.StatusUnauthorized, call(t, ofDisabled.token))
 	})
 
 	t.Run("agent rejected", func(t *testing.T) {
-		app := s.register(main, "agent-rejected", "llm")
-		apps := s.apps()
+		app := s.register(t, main, "agent-rejected", "llm")
+		apps := s.apps(t)
 		require.NoError(t, s.svc.RejectTokenBinding(app, s.admin.ID))
 		for range 2 {
-			s.refused(main, "agent-rejected", http.StatusBadRequest, wagNotRegistered)
+			s.refused(t, main, "agent-rejected", http.StatusBadRequest, wagNotRegistered)
 		}
-		assert.Equal(t, apps, s.apps(), "no App is created")
+		assert.Equal(t, apps, s.apps(t), "no App is created")
 	})
 
 	t.Run("MCP and tool routes", func(t *testing.T) {
@@ -439,7 +438,7 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 			code, body = mcp(control.token, p)
 			assert.Equal(t, http.StatusUnauthorized, code, "%s: %s", p, body)
 		}
-		assert.Equal(t, http.StatusOK, call(control.token), "the token itself is good")
+		assert.Equal(t, http.StatusOK, call(t, control.token), "the token itself is good")
 	})
 
 	// Last: Studio goes away. The edge keeps its last binding table, so the
