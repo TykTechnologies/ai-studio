@@ -256,6 +256,28 @@ func TestBudgetBehaviour_OneFirstLoad(t *testing.T) {
 	}
 }
 
+// Having no settings is known too, and does not outlast the first ones: they
+// apply at once where they are set, and within budgetBehaviourTTL on a replica
+// that is not told (pkg/studio tests one that is).
+func TestBudgetBehaviour_FirstSettingsAfterNone_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		here, other := NewService(db), NewService(db)
+		thresholds := func(s *Service) []int {
+			b, err := s.BudgetBehaviour(models.BudgetScopeApp, 1)
+			require.NoError(t, err)
+			return b.Thresholds
+		}
+		assert.Empty(t, thresholds(here))
+		assert.Empty(t, thresholds(other))
+		_, err := here.UpdateBudgetBehaviour(context.Background(), models.BudgetScopeApp, 1, func(b *models.BudgetBehaviour) { b.Thresholds = []int{50} })
+		require.NoError(t, err)
+		assert.Equal(t, []int{50}, thresholds(here))
+		assert.Empty(t, thresholds(other), "cached")
+		other.behaviours.loadedAt = other.behaviours.loadedAt.Add(-budgetBehaviourTTL)
+		assert.Equal(t, []int{50}, thresholds(other))
+	})
+}
+
 // budgetWithBehaviour is a budget service that applies settings.
 type budgetWithBehaviour struct {
 	budget.Service
