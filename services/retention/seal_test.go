@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,6 +164,53 @@ func fixture(t *testing.T, db *gorm.DB) {
 		WHERE user_id = 99 AND time_stamp < ?`, sealDay.AddDate(0, 0, 1)).Error)
 }
 
+// addUp sums the chat records in [from, to) by hand, for every column of
+// models.UsageSums but the parts of the cost.
+func addUp(t *testing.T, db *gorm.DB, from, to time.Time) map[string]float64 {
+	t.Helper()
+	var records []models.LLMChatRecord
+	require.NoError(t, db.Find(&records).Error)
+	sums := map[string]float64{}
+	for _, r := range records {
+		if r.TimeStamp.Before(from) || !r.TimeStamp.Before(to) {
+			continue
+		}
+		sums["requests"]++
+		sums["prompt_tokens"] += float64(r.PromptTokens)
+		sums["response_tokens"] += float64(r.ResponseTokens)
+		sums["total_tokens"] += float64(r.TotalTokens)
+		sums["cache_write_prompt_tokens"] += float64(r.CacheWritePromptTokens)
+		sums["cache_write_1h_prompt_tokens"] += float64(r.CacheWrite1hPromptTokens)
+		sums["cache_read_prompt_tokens"] += float64(r.CacheReadPromptTokens)
+		sums["cost"] += r.Cost
+		sums["choices"] += float64(r.Choices)
+		sums["decision_questions"] += float64(r.DecisionQuestions)
+		sums["decision_refusals"] += float64(r.DecisionRefusals)
+		if r.Choices+r.DecisionRefusals > 0 {
+			sums["answered_requests"]++
+			sums["answered_questions"] += float64(r.DecisionQuestions)
+		}
+	}
+	return sums
+}
+
+// assertSums compares what q's rows add up to with addUp's.
+func assertSums(t *testing.T, want map[string]float64, q *gorm.DB, what string) {
+	t.Helper()
+	columns := 0
+	for _, sum := range models.UsageSums {
+		if sum.Record == "" {
+			continue
+		}
+		columns++
+		require.NotZero(t, want[sum.Column], "the fixture has no %s", sum.Column)
+		var got float64
+		require.NoError(t, q.Session(&gorm.Session{}).Select("SUM("+sum.Column+")").Scan(&got).Error)
+		assert.InEpsilon(t, want[sum.Column], got, 1e-9, "%s: %s", what, sum.Column)
+	}
+	assert.Len(t, want, columns)
+}
+
 // Reports give the same totals from the records, from the summary, and once
 // the records are deleted.
 func TestSeal_SameTotals_Postgres(t *testing.T) {
@@ -175,10 +223,21 @@ func TestSeal_SameTotals_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		decisions, err := analytics.GetDecisionUsage(db, sealDay, end, nil, nil)
 		require.NoError(t, err)
+		dayOne, bothDays := addUp(t, db, sealDay, end), addUp(t, db, sealDay, end.AddDate(0, 0, 1))
+		checkSums := func(what string) {
+			t.Helper()
+			assertSums(t, dayOne, db.Model(&models.UsageDaily{}), what)
+			src, err := models.ReadUsage(db, sealDay, end.AddDate(0, 0, 1))
+			require.NoError(t, err)
+			require.True(t, src.Sealed)
+			assertSums(t, bothDays, src.Query, what+", with the day after")
+		}
 
 		seal(t, sealService(db), sealDay)
 		assert.Equal(t, before, report(t, db), "sealed")
+		checkSums("sealed")
 		deleteSealed(t, db)
+		checkSums("deleted")
 		assert.EqualValues(t, 12, count(t, db, &models.LLMChatRecord{}), "the records of the next day")
 		assert.Equal(t, before, report(t, db), "deleted")
 
@@ -390,6 +449,63 @@ func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
 		assert.True(t, day.FirstAt.Equal(at(0)), day.FirstAt)
 		assert.True(t, day.LastAt.Equal(at(0).Add(1194*time.Second)), day.LastAt)
 	})
+}
+
+// A day that is sealed while AddLate runs gives a second AddLate another state
+// row to lock, so it doesn't wait there. It must not add the records again.
+func TestSeal_LateRowCountedOnceWithSealBetween_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	ctx := context.Background()
+	s := sealService(db)
+	noon, next := sealDay.Add(12*time.Hour), sealDay.AddDate(0, 0, 1)
+	store(t, db, record(noon), record(noon.AddDate(0, 0, 1)))
+	seal(t, s, sealDay)
+	deleteSealed(t, db)
+	store(t, db, record(noon)) // late
+	through, err := s.Settle(ctx)
+	require.NoError(t, err)
+
+	// The first one stops just before it deletes.
+	reached, release := make(chan struct{}), make(chan struct{})
+	var hold, let sync.Once
+	letGo := func() { let.Do(func() { close(release) }) }
+	t.Cleanup(letGo)
+	require.NoError(t, db.Callback().Delete().Before("*").Register("test:hold", func(*gorm.DB) {
+		hold.Do(func() {
+			close(reached)
+			<-release
+		})
+	}))
+	type result struct {
+		moved int64
+		err   error
+	}
+	addLate := func() chan result {
+		done := make(chan result, 1)
+		go func() {
+			moved, err := s.AddLate(ctx)
+			done <- result{moved, err}
+		}()
+		return done
+	}
+	first := addLate()
+	<-reached
+	require.NoError(t, s.Seal(ctx, next, through))
+	second := addLate()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()
+			AND query LIKE 'INSERT INTO "usage_daily"%'`).Scan(&waiting).Error
+		return err == nil && waiting > 0
+	}, 30*time.Second, 10*time.Millisecond, "the second one has read the record and waits to add it")
+	letGo()
+
+	assert.Equal(t, result{moved: 1}, <-first)
+	got := <-second
+	assert.ErrorContains(t, got.err, "deleted 0 of 1")
+	assert.Zero(t, got.moved)
+	assert.EqualValues(t, 2, report(t, db)["2026-10-02 gpt-4o 5 NULL"].Requests)
+	assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}), "the sealed record of the day after")
 }
 
 // A record that is stored between Settle and Seal is late: the summary leaves
