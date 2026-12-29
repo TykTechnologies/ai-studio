@@ -321,10 +321,9 @@ func codexSkillFile(text string) (path, body string, ok bool) {
 // the hub takes, or its name could keep it out: one that is too long is cut, with
 // a hash of the whole name (macOS and Windows count characters, not bytes).
 func fileName(path string) string {
-	path = strings.TrimRight(path, `/\`)
 	name := strings.ReplaceAll(path[strings.LastIndexAny(path, `/\`)+1:], "\x00", "")
 	switch {
-	case name == "":
+	case name == "": // a directory, whose name stays on the edge
 		return "(no name)"
 	case len(name) <= MaxNameBytes:
 		return name

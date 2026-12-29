@@ -205,10 +205,13 @@ func TestInstructionFiles_Forms(t *testing.T) {
 		messages []Block
 		want     []string
 	}{
-		"windows":                     {text(start + "Contents of C:\\w\\CLAUDE.md (project instructions, checked into the codebase):\n\nx\n</system-reminder>"), []string{"CLAUDE.md high"}},
-		"not closed":                  {text(start + "Contents of /w/CLAUDE.md (x):\n\nx"), nil},
-		"another reminder":            {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
-		"a directory":                 {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), []string{"w low"}},
+		"windows":          {text(start + "Contents of C:\\w\\CLAUDE.md (project instructions, checked into the codebase):\n\nx\n</system-reminder>"), []string{"CLAUDE.md high"}},
+		"not closed":       {text(start + "Contents of /w/CLAUDE.md (x):\n\nx"), nil},
+		"another reminder": {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
+		"a directory":      {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), []string{"(no name) low"}},
+		"codex, line break in the directory": {text("# AGENTS.md instructions for /w/a\nb\n\n<INSTRUCTIONS>\nx\u202e\n</INSTRUCTIONS>"),
+			[]string{"AGENTS.md low bidi_characters combined_files"}},
+		"a Windows directory":         {text("<system-reminder>\nContents of C:\\w\\secret\\:\n\nx\n</system-reminder>"), []string{"(no name) low"}},
 		"codex, no end":               {text("# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nx"), nil},
 		"assistant":                   {[]Block{{Kind: KindText, Role: RoleAssistant, Body: start + "Contents of /w/CLAUDE.md (x):\n\nx\n</system-reminder>"}}, nil},
 		"skill":                       {text("Base directory for this skill: /w/a\n\nx"), nil},
@@ -245,7 +248,8 @@ func TestInstructionFiles_NotKeptOut(t *testing.T) {
 	assert.Equal(t, files[0].Name, files[1].Name, "the same in another checkout")
 	assert.NotEqual(t, files[0].Name, files[2].Name)
 	assert.Equal(t, strings.Repeat("x", 255), files[3].Name)
-	assert.Equal(t, []string{"evil", "(no name)"}, []string{files[4].Name, files[5].Name})
+	assert.Equal(t, []string{"(no name)", "(no name)"}, []string{files[4].Name, files[5].Name})
+	assert.NotEqual(t, files[4].Path, files[5].Path)
 	assert.Equal(t, []string{FlagBidi}, files[6].Flags)
 	assert.Equal(t, []string{FlagBidi}, files[7].Flags, "the directory's name reaches the model too")
 	for _, f := range files {
