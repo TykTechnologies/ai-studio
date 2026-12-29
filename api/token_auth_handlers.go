@@ -891,7 +891,7 @@ func (a *API) getAppTokenBinding(c *gin.Context) {
 }
 
 // @Summary Bind an App to an issuer's client
-// @Description Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state.
+// @Description Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state. An issuer that accepts Workload Authorization Grants needs an administrator (403 otherwise).
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -899,6 +899,7 @@ func (a *API) getAppTokenBinding(c *gin.Context) {
 // @Param binding body AppTokenBindingInput true "Binding"
 // @Success 200 {object} models.AppTokenBinding
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /apps/{id}/token-binding [put]
@@ -911,6 +912,12 @@ func (a *API) setAppTokenBinding(c *gin.Context) {
 	var in AppTokenBindingInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if err := a.service.CheckTokenBinder(in.IssuerID, currentUserID(c)); err != nil {
+		if !writeAdminApprovalRefusal(c, err) {
+			respondTokenAuthError(c, err)
+		}
 		return
 	}
 	b, err := a.tokenAuth.SetBinding(id, tokenauth.Binding{IssuerID: in.IssuerID, TenantID: in.TenantID, ClientID: in.ClientID}, currentUserID(c))
@@ -954,9 +961,9 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 }
 
 // writeAdminApprovalRefusal answers 403 when an approval, or an activation
-// that is one, was refused because a SPIFFE ID or an agent registered with a
-// Workload Authorization Grant needs an administrator, and reports whether it
-// did.
+// that is one, or a binding by hand was refused because a SPIFFE ID or a
+// client that may use Workload Authorization Grants needs an administrator,
+// and reports whether it did.
 func writeAdminApprovalRefusal(c *gin.Context, err error) bool {
 	for _, refusal := range []error{services.ErrSPIFFEApprovalNeedsAdmin, services.ErrWAGApprovalNeedsAdmin} {
 		if errors.Is(err, refusal) {
@@ -992,7 +999,7 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 }
 
 // @Summary Approve an App awaiting approval for its token client
-// @Description Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID or an agent registered with a Workload Authorization Grant (403 otherwise). Enterprise.
+// @Description Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID or an agent that may use Workload Authorization Grants (403 otherwise). Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -1039,7 +1046,7 @@ func (a *API) approvedSPIFFEBinding(appID uint) (*models.AppTokenBinding, error)
 }
 
 // @Summary Reject an App awaiting approval for its token client
-// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or, for a project's agent and one registered with a Workload Authorization Grant, revoked and its client kept refused until the App is deleted. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or, for a project's agent and one registered with a Workload Authorization Grant, revoked and its client kept refused until its binding or the App is removed. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 204

@@ -23,8 +23,10 @@ import (
 // An agent provisioned from a Workload Authorization Grant (a binding with
 // Origin models.TokenBindingOriginWAG, TAS-154) is approved by an
 // administrator only (ErrWAGApprovalNeedsAdmin), whichever route activates
-// it. A rejected one is kept, revoked, with its binding rejected, else it
-// would register again with its next grant; deleting its App lets it.
+// it; so is any agent with a client of an issuer that accepts WAGs, as its
+// grants are accepted once it is approved (RequireWAGApprover). A rejected one
+// is kept, revoked, with its binding rejected, else it would register again
+// with its next grant; removing the binding, or its App, lets it.
 //
 // An auto-provisioned agent member awaiting approval (a mapping that names
 // a project, znqr.15) is held by its project instead: its App stays active
@@ -55,24 +57,80 @@ var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 // ErrAgentInUse: the agent serves already, so it is not deleted by a rejection.
 var ErrAgentInUse = errors.New("this agent is in use already, so it cannot be rejected: switch its key off, then reject it")
 
-// ErrWAGApprovalNeedsAdmin refuses the approval of an agent provisioned from a
-// Workload Authorization Grant by anyone but an enabled administrator.
-var ErrWAGApprovalNeedsAdmin = errors.New("an administrator must approve an agent that registered with a Workload Authorization Grant")
+// ErrWAGApprovalNeedsAdmin refuses the approval of a client whose Workload
+// Authorization Grants would then be accepted (RequireWAGApprover,
+// CheckTokenBinder) by anyone but an enabled administrator.
+var ErrWAGApprovalNeedsAdmin = errors.New("an administrator must bind or approve a client that may use Workload Authorization Grants")
 
-// pendingWAG narrows a query of bindings to those of an agent provisioned
-// from a Workload Authorization Grant that await approval.
-func pendingWAG(db *gorm.DB) *gorm.DB {
-	return db.Where("origin = ? AND approval_status = ?", models.TokenBindingOriginWAG, models.TokenBindingPending)
+// RequireWAGApprover answers ErrWAGApprovalNeedsAdmin when approving bindings,
+// token clients of app, lets a client use Workload Authorization Grants and
+// approverID (0: nobody) is no enabled administrator: one that registered with
+// a grant, or, app being an agent, one whose issuer accepts them, however it
+// was bound. bindings need their Origin and IssuerID, app its Kind. An approval
+// passes the bindings it is about to approve, read in its transaction tx, and
+// approves only those by id: provisioning adds a binding without holding the
+// App's row, so one read earlier may not be all there is. The Enterprise
+// projects service uses it too, for an agent member.
+func RequireWAGApprover(tx *gorm.DB, app *models.App, bindings []models.AppTokenBinding, approverID uint) error {
+	var issuers []uint
+	for _, b := range bindings {
+		if b.Origin == models.TokenBindingOriginWAG {
+			return requireAdminApprover(tx, approverID, ErrWAGApprovalNeedsAdmin)
+		}
+		issuers = append(issuers, b.IssuerID)
+	}
+	if !app.IsAgent() {
+		return nil
+	}
+	return requireAdminForWAGIssuer(tx, issuers, approverID)
 }
 
-// requireWAGApprover answers ErrWAGApprovalNeedsAdmin when approving the App
-// would approve a pending WAG binding and userID is no administrator.
-func requireWAGApprover(db *gorm.DB, app *models.App, userID uint) error {
+// requireAdminForWAGIssuer answers ErrWAGApprovalNeedsAdmin when one of the
+// issuers accepts Workload Authorization Grants and userID is no enabled
+// administrator.
+func requireAdminForWAGIssuer(db *gorm.DB, issuers []uint, userID uint) error {
+	if len(issuers) == 0 {
+		return nil
+	}
 	var n int64
-	if err := approvalBindings(db, app).Scopes(pendingWAG).Count(&n).Error; err != nil || n == 0 {
+	if err := db.Model(&models.TokenIssuer{}).Where("id IN ? AND accept_wag = ?", issuers, true).Count(&n).Error; err != nil || n == 0 {
 		return err
 	}
 	return requireAdminApprover(db, userID, ErrWAGApprovalNeedsAdmin)
+}
+
+// CheckTokenBinder answers ErrWAGApprovalNeedsAdmin when userID may not bind
+// an App to a client of the issuer by hand (tokenauth.Service.SetBinding),
+// which approves the client: when the issuer accepts Workload Authorization
+// Grants it takes an enabled administrator.
+func (s *Service) CheckTokenBinder(issuerID, userID uint) error {
+	return requireAdminForWAGIssuer(s.DB, []uint{issuerID}, userID)
+}
+
+// pendingApprovals are the App's pending bindings that its approval decides
+// about: its token clients and its SPIFFE IDs.
+func pendingApprovals(db *gorm.DB, app *models.App) (clients, spiffe []models.AppTokenBinding, err error) {
+	var pending []models.AppTokenBinding
+	if err := approvalBindings(db, app).Where("approval_status = ?", models.TokenBindingPending).
+		Select("id", "kind", "origin", "issuer_id").Find(&pending).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, b := range pending {
+		if b.Kind == models.AppBindingSPIFFE {
+			spiffe = append(spiffe, b)
+		} else {
+			clients = append(clients, b)
+		}
+	}
+	return clients, spiffe, nil
+}
+
+func bindingIDs(bindings []models.AppTokenBinding) []uint {
+	var ids []uint
+	for _, b := range bindings {
+		ids = append(ids, b.ID)
+	}
+	return ids
 }
 
 // approvalBindings are the App's bindings its approval decides about: its
@@ -91,25 +149,18 @@ func approvalBindings(db *gorm.DB, app *models.App) *gorm.DB {
 // (approvalBindings) for userID and returns their ids, for a failed approval
 // to put back; none when nothing was pending, or another approval took them.
 // A SPIFFE ID (ApproveSPIFFEBindings) and a WAG's client
-// (requireWAGApprover) need an administrator. tx is a
+// (RequireWAGApprover) need an administrator. tx is a
 // transaction that holds the App's row; the caller rolls it back on an error,
 // so either all are approved or none.
 func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, error) {
-	if err := requireWAGApprover(tx, app, userID); err != nil {
+	pendingClients, pendingSPIFFE, err := pendingApprovals(tx, app)
+	if err != nil {
 		return nil, err
 	}
-	var pending []models.AppTokenBinding
-	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Select("id", "kind").Find(&pending).Error; err != nil {
+	if err := RequireWAGApprover(tx, app, pendingClients, userID); err != nil {
 		return nil, err
 	}
-	var clients, spiffe []uint
-	for _, b := range pending {
-		if b.Kind == models.AppBindingSPIFFE {
-			spiffe = append(spiffe, b.ID)
-		} else {
-			clients = append(clients, b.ID)
-		}
-	}
+	clients, spiffe := bindingIDs(pendingClients), bindingIDs(pendingSPIFFE)
 	if len(clients) > 0 {
 		res := tx.Model(&models.AppTokenBinding{}).Where("id IN ? AND approval_status = ?", clients, models.TokenBindingPending).
 			Update("approval_status", models.TokenBindingApproved)
@@ -146,21 +197,17 @@ func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
 
 // CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin or
 // ErrWAGApprovalNeedsAdmin when activating the App would approve a pending
-// SPIFFE ID or WAG client and userID is no administrator, for a caller that
+// SPIFFE ID or a client that may use WAGs and userID is no administrator, for a caller that
 // writes something else before SetAppActive, which refuses it too.
 func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 	if app.IsActive {
 		return nil
 	}
-	if err := requireWAGApprover(s.DB, app, userID); err != nil {
+	clients, spiffe, err := pendingApprovals(s.DB, app)
+	if err != nil {
 		return err
 	}
-	if !IsPortalAgentRegistered(app) {
-		return nil
-	}
-	var n int64
-	if err := approvalBindings(s.DB, app).Where("kind = ? AND approval_status = ?", models.AppBindingSPIFFE, models.TokenBindingPending).
-		Count(&n).Error; err != nil || n == 0 {
+	if err := RequireWAGApprover(s.DB, app, clients, userID); err != nil || len(spiffe) == 0 {
 		return err
 	}
 	return requireAdminApprover(s.DB, userID, ErrSPIFFEApprovalNeedsAdmin)
@@ -173,7 +220,7 @@ func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 // pending. It is all or nothing: if any step fails, the binding is pending
 // again and the App inactive and flagged, so it stays in the approvals list.
 // A SPIFFE ID needs userID to be an administrator
-// (ErrSPIFFEApprovalNeedsAdmin), and so does a WAG's client
+// (ErrSPIFFEApprovalNeedsAdmin), and so does a client that may use WAGs
 // (ErrWAGApprovalNeedsAdmin); without one nothing changes. An agent whose
 // pending binding is gone is approved too (awaitsWithoutPendingBinding).
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
@@ -310,7 +357,8 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 			return err
 		}
 		var wag int64
-		if err := approvalBindings(tx, app).Scopes(pendingWAG).Count(&wag).Error; err != nil {
+		if err := approvalBindings(tx, app).Where("origin = ? AND approval_status = ?", models.TokenBindingOriginWAG, models.TokenBindingPending).
+			Count(&wag).Error; err != nil {
 			return err
 		}
 		if wag > 0 {
@@ -335,7 +383,7 @@ var errKeepRejected = errors.New("the rejected agent is kept")
 // a Workload Authorization Grant: in one transaction its binding is rejected,
 // the agent revoked, its key switched off and the awaiting-approval flag
 // cleared. The binding stays, so the client is refused and not provisioned
-// again, until the App is deleted.
+// again, until the binding, or the App, is removed.
 func (s *Service) rejectWAGAgent(app *models.App, userID uint) error {
 	appID, previous := app.ID, ""
 	if err := s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (_ *appKeyState, err error) {
@@ -434,14 +482,20 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // claim has lapsed. If clearing the awaiting-approval flag fails, that is
 // reported and approving again clears it (finishProjectAgentApproval).
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app *models.App, userID uint) (*models.App, error) {
-	if err := requireWAGApprover(s.DB, app, userID); err != nil {
+	// Before anything is claimed. The projects service checks again, on the
+	// binding it approves.
+	clients, _, err := pendingApprovals(s.DB, app)
+	if err != nil {
+		return nil, err
+	}
+	if err := RequireWAGApprover(s.DB, app, clients, userID); err != nil {
 		return nil, err
 	}
 	appID := app.ID
 	if err := pm.ApprovePendingAgentMember(projects.WithApprover(audit.WithActingUser(context.Background(), userID), userID), appID); err != nil {
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
-	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)
+	_, _, err = s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)
 	s.emitTokenBindingChanged(appID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("App %d was approved, but its awaiting-approval flag could not be cleared (approving it again clears it): %w", appID, err)

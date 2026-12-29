@@ -652,7 +652,8 @@ type AppTokenBinding struct {
 	AutoProvisioned        bool     `json:"auto_provisioned" gorm:"not null"`
 	// Origin is how the client first asked: "" for a bearer token at an
 	// edge or a binding set by hand, wag for a Workload Authorization Grant.
-	// A pending wag binding is only ever approved by an administrator.
+	// A pending wag binding is only ever approved by an administrator
+	// (services.RequireWAGApprover).
 	Origin string `json:"origin" gorm:"size:16;not null;default:''"`
 }
 

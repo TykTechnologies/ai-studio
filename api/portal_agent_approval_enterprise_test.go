@@ -509,3 +509,91 @@ func TestWAGAgentApproval_NeedsAnAdministrator(t *testing.T) {
 		})
 	}
 }
+
+// wagTestIssuer is an issuer of the fixture that does or does not accept WAGs.
+func (f *rbacFixture) wagTestIssuer(t *testing.T, accept bool) uint {
+	t.Helper()
+	slug := fmt.Sprintf("idp-%t", accept)
+	iss := &models.TokenIssuer{Name: slug, Slug: slug, IssuerURL: "https://" + slug + ".example.com", Enabled: true, AcceptWAG: accept}
+	require.NoError(t, f.api.service.DB.Create(iss).Error)
+	return iss.ID
+}
+
+// Binding a client by hand approves it, so for an issuer that accepts WAGs it
+// takes an administrator, for a new binding and a changed one: write on apps
+// (the Editor) is refused and changes nothing. Other issuers are as before.
+func TestSetAppTokenBinding_WAGIssuerNeedsAnAdministrator(t *testing.T) {
+	f := setupRBACFixture(t)
+	wag, plain := f.wagTestIssuer(t, true), f.wagTestIssuer(t, false)
+	app, err := f.api.service.CreateApp("Agent", "", f.owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	put := func(as *models.User, issuer uint, client string) *httptest.ResponseRecorder {
+		return f.do("PUT", fmt.Sprintf("/api/v1/apps/%d/token-binding", app.ID),
+			map[string]interface{}{"issuer_id": issuer, "tenant_id": "t", "client_id": client}, as)
+	}
+	bound := func() (out []string) {
+		var rows []models.AppTokenBinding
+		require.NoError(t, f.api.service.DB.Where("app_id = ?", app.ID).Find(&rows).Error)
+		for _, b := range rows {
+			out = append(out, fmt.Sprintf("%d %s %s", b.IssuerID, b.ClientID, b.ApprovalStatus))
+		}
+		return out
+	}
+
+	w := put(f.editor, wag, "sub")
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), services.ErrWAGApprovalNeedsAdmin.Error())
+	assert.Empty(t, bound())
+
+	w = put(f.editor, plain, "sub")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	want := []string{fmt.Sprintf("%d sub approved", plain)}
+	assert.Equal(t, want, bound())
+	w = put(f.editor, wag, "sub")
+	assert.Equal(t, http.StatusForbidden, w.Code, "changing it to the issuer: %s", w.Body.String())
+	assert.Equal(t, want, bound())
+
+	w = put(f.owner, wag, "sub")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{fmt.Sprintf("%d sub approved", wag)}, bound())
+}
+
+// An agent registered in the portal, on its own or into a project, with a
+// client of an issuer that accepts WAGs would have its grants accepted once
+// approved: that takes an administrator. With another issuer, publish on apps
+// is enough, as before.
+func TestPortalAgentApproval_WAGIssuerNeedsAnAdministrator(t *testing.T) {
+	f := setupRBACFixture(t)
+	projectID := f.leadProject(t, "Bots", "BOT-1", f.viewer)
+	issuers := map[bool]uint{true: f.wagTestIssuer(t, true), false: f.wagTestIssuer(t, false)}
+	for _, member := range []bool{false, true} {
+		for accepts, issuer := range issuers {
+			t.Run(fmt.Sprintf("member %t, accepts WAGs %t", member, accepts), func(t *testing.T) {
+				var project *uint
+				if member {
+					project = &projectID
+				}
+				w := f.do("POST", "/common/agent-identities", idpAgent(fmt.Sprintf("Agent %t %t", member, accepts), issuer, fmt.Sprintf("sub-%t", member), project), f.viewer)
+				require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+				var reg PortalAgentRegisteredBody
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reg))
+				approve := func(as *models.User) *httptest.ResponseRecorder {
+					return f.do("POST", fmt.Sprintf("/api/v1/apps/%d/token-binding/approve", reg.Data.ID), nil, as)
+				}
+				status := func() string {
+					b, err := models.GetAppTokenBinding(f.api.service.DB, reg.Data.ID)
+					require.NoError(t, err)
+					return b.ApprovalStatus
+				}
+				w = approve(f.editor)
+				if accepts {
+					assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+					assert.Equal(t, models.TokenBindingPending, status())
+					w = approve(f.owner)
+				}
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				assert.Equal(t, models.TokenBindingApproved, status())
+			})
+		}
+	}
+}
