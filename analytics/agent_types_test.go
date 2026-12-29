@@ -30,7 +30,7 @@ func agentTypesHandler(t *testing.T) (*DatabaseHandler, *gorm.DB) {
 	agentTypesFlush = time.Hour // tests flush themselves
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
 	return edgeBatchHandler(t, db, WithAgentTypeCatalog()), db
 }
@@ -175,7 +175,7 @@ func TestAgentTypes_FlushFailureKeepsTheCounts(t *testing.T) {
 // does not wait for them long, and what was seen is written later.
 func TestAgentTypes_FlushDoesNotWaitLong_Postgres(t *testing.T) {
 	db := postgresSchemaDB(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
 	was := agentTypesFlush
 	agentTypesFlush = time.Hour
@@ -263,7 +263,7 @@ func TestAgentTypes_FlushesByItself(t *testing.T) {
 	agentTypesFlush = 20 * time.Millisecond
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
 	h.RecordChatRecord(context.Background(), clientRecord("acme/1.0"))
 	require.Eventually(t, func() bool {
@@ -452,7 +452,7 @@ func TestAgentTypes_BlockedTableDelaysNoRecord(t *testing.T) {
 		})
 		t.Run(fmt.Sprintf("postgres, rules loaded %t", loaded), func(t *testing.T) {
 			db := postgresSchemaDB(t)
-			require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+			require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 			require.NoError(t, models.EnsureAgentTypes(db))
 			recordWhileBlocked(t, edgeBatchHandler(t, db, WithAgentTypeCatalog()), db, loaded, func() {
 				other := db.Begin()
@@ -579,7 +579,7 @@ func TestAgentTypes_StartsWithoutRules(t *testing.T) {
 	agentTypesRetry = 20 * time.Millisecond
 	t.Cleanup(func() { agentTypesRetry = was })
 	db := edgeBatchSQLite(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
 	release := blockAgentTypes(t, db)
 	start := time.Now()
@@ -687,7 +687,7 @@ func TestAgentTypes_StartStopWhileRecording(t *testing.T) {
 	agentTypesFlush = time.Millisecond
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
 	for i := range 5 {
 		h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
@@ -715,7 +715,7 @@ func TestAgentTypes_PurgesByItself(t *testing.T) {
 	agentTypesFlush = 10 * time.Millisecond
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
-	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}, &models.WorkUnit{}))
 	old := time.Now().UTC().Add(-models.DiscoveredAgentTypeRetention - time.Hour)
 	require.NoError(t, db.Create(&models.CatalogAgentType{ID: "gone", Kind: models.AgentTypeKindCodingAgent, Name: "gone",
 		Status: models.AgentTypeStatusDiscovered, LastSeenAt: &old}).Error)

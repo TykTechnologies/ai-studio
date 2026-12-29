@@ -246,6 +246,30 @@ func TestAssignTeamPolicy_DeletedTeam_Postgres(t *testing.T) {
 	})
 }
 
+// Two deletes of a team at the same time: the second finds nothing left to do.
+func TestDeleteTeam_Twice_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		studio := &Service{DB: db}
+		studio.Authz() // sets its default, which isn't safe from two goroutines
+		for range 10 {
+			team := policyTeam(t, db, "a", 1)
+			var errs [2]error
+			var wg sync.WaitGroup
+			for i := range errs {
+				wg.Add(1)
+				go func() { defer wg.Done(); errs[i] = studio.DeleteGroupNoEvent(team) }()
+			}
+			wg.Wait()
+			for _, err := range errs {
+				if err != nil { // it was gone before the second one looked
+					require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+				}
+			}
+			require.False(t, errs[0] != nil && errs[1] != nil, "%v", errs)
+		}
+	})
+}
+
 // For one user the token, the served settings, the setup and the policy status
 // name the same pack and version, whichever assignment applies.
 func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {

@@ -173,7 +173,8 @@ func (s *Service) DeleteGroupNoEvent(id uint) error {
 	// Without its policy the members would get a looser one, or none, so an
 	// admin removes that first. The lock is for an assignment at the same time
 	// (AssignTeam); it lets members be added, which refers to the row too.
-	if err := lockRowsFor(tx, "NO KEY UPDATE").Select("id").Take(&models.Group{}, group.ID).Error; err != nil {
+	// Another delete that was first leaves nothing to do, which is no error.
+	if err := lockRowsFor(tx, "NO KEY UPDATE").Select("id").Limit(1).Find(&models.Group{}, group.ID).Error; err != nil {
 		tx.Rollback()
 		return err
 	}

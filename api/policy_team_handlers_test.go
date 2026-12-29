@@ -66,6 +66,7 @@ func TestTeamPolicyAPI(t *testing.T) {
 	}
 
 	call(admin, "GET", "/policy-team-assignments", nil, http.StatusOK, &rows)
+	require.Len(t, rows, 1)
 	path := fmt.Sprintf("/policy-team-assignments/%d", rows[0].ID)
 	call(admin, "DELETE", "/policy-team-assignments/x", nil, http.StatusNotFound, nil)
 	call(admin, "DELETE", path, nil, http.StatusNoContent, nil)

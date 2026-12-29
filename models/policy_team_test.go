@@ -63,7 +63,7 @@ func TestResolveAgentPolicy_Teams_Postgres(t *testing.T) {
 				}
 				return ""
 			}
-			status, err := models.AgentPolicies(tx)
+			status, err := models.AgentPolicies(tx, []uint{both.ID, one.ID, none.ID, both.ID})
 			require.NoError(t, err)
 			for _, c := range []struct {
 				who     string
@@ -134,7 +134,7 @@ func TestResolveAgentPolicy_TeamPackUnreadable(t *testing.T) {
 
 	_, err := models.ResolveAgentPolicy(db, models.AgentTypeCodex, nil, u.ID)
 	assert.ErrorIs(t, err, models.ErrAgentPolicyNotPublished)
-	status, err := models.AgentPolicies(db)
+	status, err := models.AgentPolicies(db, []uint{u.ID})
 	require.NoError(t, err)
 	assert.True(t, status(models.AgentTypeCodex, nil, u.ID).Invalid)
 
@@ -159,4 +159,30 @@ func TestPurgeDiscoveredAgentTypes_KeepsTeamPolicies(t *testing.T) {
 	var left []string
 	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id IN ?", []string{"assigned", "unused"}).Pluck("id", &left).Error)
 	assert.Equal(t, []string{"assigned"}, left)
+}
+
+// Teams are read only where they can count: not for a project with a policy of
+// its own, and for the status only those of the users asked for.
+func TestAgentPolicy_ReadsTeamsWhereTheyCount(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	users := []models.User{{Email: "a@example.com", Name: "a"}, {Email: "b@example.com", Name: "b"}}
+	require.NoError(t, db.Create(&users).Error)
+	g := models.Group{Name: "g", Users: users}
+	require.NoError(t, db.Create(&g).Error)
+	project := uint(1)
+	teamPack(t, db, "team")
+	teamPack(t, db, "project")
+	require.NoError(t, db.Create(&models.AgentPolicyGroupAssignment{GroupID: g.ID, AgentType: models.AgentTypeCodex, PackID: "team", Priority: 1}).Error)
+	require.NoError(t, db.Create(&models.AgentPolicyAssignment{ProjectID: &project, PackID: "project", PackVersion: "1"}).Error)
+
+	status, err := models.AgentPolicies(db, []uint{users[0].ID})
+	require.NoError(t, err)
+	assert.Equal(t, "team", status(models.AgentTypeCodex, nil, users[0].ID).PackID)
+	assert.Nil(t, status(models.AgentTypeCodex, nil, users[1].ID), "not asked for")
+
+	require.NoError(t, db.Migrator().DropTable("user_groups"))
+	a, err := models.ResolveAgentPolicy(db, models.AgentTypeCodex, &project, users[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "project", a.PackID)
 }

@@ -181,8 +181,8 @@ func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
 // userID for agentType in projectID, the most specific first: the agent type's
 // in the project, the project's for every agent type, the agent type's for one
 // of the user's teams (the lowest priority), the agent type's Studio-wide.
-// userID 0 is nobody, who is in no team. An empty agentType is not a sign-in token and never has one,
-// not even its project's.
+// userID 0 is nobody, who is in no team. An empty agentType is not a sign-in
+// token and never has one, not even its project's.
 //
 // PackVersion and Checksum of the result are read from the pack, so they
 // are its current version. When the assignment names no published pack the
@@ -200,19 +200,22 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint, userID u
 	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	teams := map[uint]bool{}
-	if userID != 0 {
-		ofUser, err := TeamPolicyAssignments(db.Where("agent_type = ? AND group_id IN (?)", agentType,
-			db.Table("user_groups").Select("group_id").Where("user_id = ?", userID)))
+	a := applicablePolicy(rows, agentType, projectID, nil)
+	// A project's assignment applies before a team's. The key of user_groups
+	// starts with group_id: the lookup goes from the few teams with a policy to
+	// the user.
+	if userID != 0 && (a == nil || a.ProjectID == nil) {
+		ofUser, err := TeamPolicyAssignments(db.Where("agent_type = ?", agentType).Where(
+			"EXISTS (SELECT 1 FROM user_groups WHERE user_groups.group_id = agent_policy_group_assignments.group_id AND user_groups.user_id = ?)", userID))
 		if err != nil {
 			return nil, err
 		}
+		teams := map[uint]bool{}
 		for _, r := range ofUser {
 			teams[*r.GroupID] = true
 		}
-		rows = append(rows, ofUser...)
+		a = applicablePolicy(append(rows, ofUser...), agentType, projectID, teams)
 	}
-	a := applicablePolicy(rows, agentType, projectID, teams)
 	if a == nil {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
