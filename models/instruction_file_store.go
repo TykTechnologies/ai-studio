@@ -32,14 +32,18 @@ type seenFile struct {
 }
 
 func compareFiles(a, b *InstructionFileVersion) int {
-	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.HashVersion, b.HashVersion), cmp.Compare(a.KeyID, b.KeyID),
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name), cmp.Compare(a.HashVersion, b.HashVersion), cmp.Compare(a.KeyID, b.KeyID),
 		bytes.Compare(a.ContentHash, b.ContentHash))
 }
 
-// seenFiles are the versions the calls had, in the order of compareFiles.
+// seenFiles are the versions the calls had, in the order of compareFiles. A
+// call whose namespace is not known has none.
 func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 	var all []*seenFile
 	for _, c := range calls {
+		if c.Call.EdgeNamespace == nil {
+			continue
+		}
 		at := c.Call.CalledAt.UTC()
 		if at.After(now) { // an edge whose clock is ahead
 			at = now
@@ -48,7 +52,8 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 			// That it changed says something of the session, not of the version.
 			own := slices.DeleteFunc(slices.Clone(s.Flags), func(f string) bool { return f == contextledger.FlagChanged })
 			all = append(all, &seenFile{
-				InstructionFileVersion: InstructionFileVersion{Name: s.Name, HashVersion: s.HashVersion, KeyID: c.Call.KeyID, ContentHash: s.Hash,
+				InstructionFileVersion: InstructionFileVersion{Namespace: *c.Call.EdgeNamespace, Name: s.Name, HashVersion: s.HashVersion,
+					KeyID: c.Call.KeyID, ContentHash: s.Hash,
 					IntegrityVersion: IntegrityVersion{Status: IntegrityPending, Flags: own, FirstSeenAt: at, LastSeenAt: at,
 						LastAppID: c.Call.AppID, LastSpanID: c.SpanID}},
 				sightingFlags: s.Flags,
@@ -100,7 +105,7 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 			rows[i] = &row
 		}
 		if err := tx.Clauses(seenLater("instruction_file_versions", []string{"last_seen_at", "last_app_id", "last_span_id"},
-			"name", "hash_version", "key_id", "content_hash")).CreateInBatches(rows, 100).Error; err != nil {
+			"namespace", "name", "hash_version", "key_id", "content_hash")).CreateInBatches(rows, 100).Error; err != nil {
 			return 0, err
 		}
 		// Another replica may have stored some of them, or approved one.
@@ -129,6 +134,21 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 			OpenedAt: f.LastSeenAt, LastSeenAt: f.LastSeenAt})
 		sessions[f.ID] = f.sessions
 	}
+	approved := map[uint]bool{} // since they were loaded
+	for batch := range slices.Chunk(alerts, integrityBatch) {
+		versions := make([]uint, len(batch))
+		for i, a := range batch {
+			versions[i] = a.VersionID
+		}
+		var ids []uint
+		if err := tx.Model(&InstructionFileVersion{}).Where("id IN ? AND status = ?", versions, IntegrityApproved).Pluck("id", &ids).Error; err != nil {
+			return 0, err
+		}
+		for _, id := range ids {
+			approved[id] = true
+		}
+	}
+	alerts = slices.DeleteFunc(alerts, func(a *IntegrityAlert) bool { return approved[a.VersionID] })
 	return storeIntegrityAlerts(tx, IntegrityInstructionFile, alerts, sessions)
 }
 
@@ -136,12 +156,12 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 // a row.
 func loadFiles(tx *gorm.DB, seen []*seenFile) error {
 	for batch := range slices.Chunk(seen, integrityBatch) {
-		names, hashes := make([]string, len(batch)), make([][]byte, len(batch))
+		namespaces, names, hashes := make([]string, len(batch)), make([]string, len(batch)), make([][]byte, len(batch))
 		for i, f := range batch {
-			names[i], hashes[i] = f.Name, f.ContentHash
+			namespaces[i], names[i], hashes[i] = f.Namespace, f.Name, f.ContentHash
 		}
 		var rows []InstructionFileVersion
-		if err := tx.Where("name IN ? AND content_hash IN ?", distinct(names), hashes).Find(&rows).Error; err != nil {
+		if err := tx.Where("namespace IN ? AND name IN ? AND content_hash IN ?", distinct(namespaces), distinct(names), hashes).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {

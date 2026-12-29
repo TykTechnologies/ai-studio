@@ -121,11 +121,14 @@ func TestStoreInstructionFiles_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Update("require_approved_files", false).Error)
 		assert.Zero(t, i.files(now, fileCall("h", 6, now)))
 
-		// The same content under another name, key or rules is another version.
+		// The same content under another name, key or rules, or in another
+		// namespace, is another version.
+		other := "team-a"
 		for n, change := range []func(*models.LedgerCallRows){
 			func(c *models.LedgerCallRows) { c.Files[0].Name = "AGENTS.md" },
 			func(c *models.LedgerCallRows) { c.Call.KeyID = 2 },
 			func(c *models.LedgerCallRows) { c.Files[0].HashVersion = 2 },
+			func(c *models.LedgerCallRows) { c.Call.EdgeNamespace = &other },
 		} {
 			c := fileCall("i", 1, now)
 			change(c)
@@ -135,6 +138,60 @@ func TestStoreInstructionFiles_Postgres(t *testing.T) {
 			assert.EqualValues(t, n+2, count)
 		}
 	})
+}
+
+// An approval in one namespace leaves the file waiting in another, and what one
+// sees raises nothing in another.
+func TestStoreInstructionFiles_Namespaces_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, RetentionDays: 7, RequireApprovedFiles: true}).Error)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		in := func(namespace, session string, flags ...string) *models.LedgerCallRows {
+			c := fileCall(session, 1, now, flags...)
+			c.Call.EdgeNamespace = &namespace
+			return c
+		}
+		assert.EqualValues(t, 2, i.files(now, in("a", "a1"), in("b", "b1")))
+		var a, b models.InstructionFileVersion
+		require.NoError(t, db.Where("namespace = ?", "a").Take(&a).Error)
+		require.NoError(t, db.Where("namespace = ?", "b").Take(&b).Error)
+		require.NoError(t, db.Model(&a).Update("status", models.IntegrityApproved).Error)
+		assert.Zero(t, i.files(now, in("a", "a2", contextledger.FlagTags), in("b", "b2")))
+		alerts := i.alerts()
+		require.Len(t, alerts, 2)
+		sessions := map[uint][]string{}
+		for _, alert := range alerts {
+			sessions[alert.VersionID] = i.sessions(alert.ID)
+			assert.Equal(t, []string{models.FlagNotApproved}, alert.Flags)
+		}
+		assert.Equal(t, map[uint][]string{a.ID: {"a1"}, b.ID: {"b1", "b2"}}, sessions)
+
+		unknown := in("", "c", contextledger.FlagTags)
+		unknown.Call.EdgeNamespace = nil
+		assert.Zero(t, i.files(now, unknown), "no namespace is known")
+		assert.Len(t, i.alerts(), 2)
+	})
+}
+
+// A file that is approved while a batch with it is stored has no alert.
+func TestStoreInstructionFiles_ApprovedMeanwhile(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	i.files(now, fileCall("a", 1, now))
+	id, approved := i.file(1).ID, false
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("approve", func(tx *gorm.DB) {
+		if tx.Statement.Table == "ledger_settings" && !approved { // the versions are loaded
+			approved = true
+			assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE instruction_file_versions SET status = 'approved' WHERE id = ?", id).Error)
+		}
+	}))
+	assert.Zero(t, i.files(now, fileCall("b", 1, now, contextledger.FlagTags)))
+	require.NoError(t, db.Callback().Query().Remove("approve"))
+	assert.True(t, approved)
+	assert.Empty(t, i.alerts())
 }
 
 // Replicas that store the same files at once, in batches of another order, each

@@ -47,7 +47,7 @@ func TestRecordEdgeBatch_RefusedInstructionFiles_Postgres(t *testing.T) {
 		hash := bytes.Repeat([]byte{1}, 16)
 		b := testEdgeBatch("k1")
 		b.LedgerCalls = []*models.LedgerCallRows{{
-			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 				KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 			Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash}},
 			Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"},
