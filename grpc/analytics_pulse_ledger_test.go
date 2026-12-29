@@ -343,3 +343,27 @@ func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
 		assert.EqualValues(t, 4, calls)
 	})
 }
+
+// A tool's versions belong to the namespace of the edge's credential, whatever
+// the pulse says. All spellings of the default namespace are one.
+func TestSendAnalyticsPulse_ToolDefinitionNamespaces_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is Enterprise")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a, _ := ledgerReplicas(t, e, db)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		for n, namespace := range []string{"", "global", "default", "team-a", "team-b", "team-a"} {
+			c := wireCall(fmt.Sprint("gw-", n), now, 1)
+			c.SessionId = fmt.Sprint("s", n)
+			c.AgentType, c.ToolPinVersion = "claude_code", contextledger.PinVersion
+			c.ToolDefinitions = []*pb.ToolDefinitionProto{{Server: "docs", Tool: "search", Hash: []byte(strings.Repeat("1", 16))}}
+			_, err := a.SendAnalyticsPulse(edgeCtx(namespace), &pb.AnalyticsPulse{EdgeId: fmt.Sprint("edge-", n), EdgeNamespace: namespace, BootId: "boot-1",
+				SequenceNumber: 1, LedgerCalls: []*pb.LedgerCallProto{c}})
+			require.NoError(t, err, namespace)
+		}
+		var namespaces []string
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Order("namespace").Pluck("namespace", &namespaces).Error)
+		assert.Equal(t, []string{models.DefaultNamespace, "team-a", "team-b"}, namespaces)
+	})
+}

@@ -1173,6 +1173,7 @@ TABLE installed_plugin_versions
   index CREATE UNIQUE INDEX `idx_installed_plugin_versions_plugin_id` ON `installed_plugin_versions`(`plugin_id`)
 TABLE instruction_file_versions
   column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `namespace` text NOT NULL DEFAULT "default"
   column `name` text NOT NULL
   column `hash_version` integer NOT NULL DEFAULT 1
   column `key_id` integer NOT NULL DEFAULT 0
@@ -1185,7 +1186,7 @@ TABLE instruction_file_versions
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
-  index CREATE UNIQUE INDEX `idx_instruction_file_versions_version` ON `instruction_file_versions`(`name`,`hash_version`,`key_id`,`content_hash`)
+  index CREATE UNIQUE INDEX `idx_instruction_file_versions_version` ON `instruction_file_versions`(`namespace`,`name`,`hash_version`,`key_id`,`content_hash`)
 TABLE integrity_alert_sessions
   column `alert_id` integer
   column `app_id` integer
@@ -3321,6 +3322,7 @@ TABLE tool_decisions
   index CREATE INDEX `idx_tool_decisions_user` ON `tool_decisions`(`user_id`,`decided_at`)
 TABLE tool_definition_pins
   column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `namespace` text NOT NULL DEFAULT "default"
   column `agent_type` text NOT NULL
   column `wire_format` text NOT NULL
   column `server` text NOT NULL
@@ -3336,7 +3338,7 @@ TABLE tool_definition_pins
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
-  index CREATE UNIQUE INDEX `idx_tool_definition_pins_version` ON `tool_definition_pins`(`agent_type`,`wire_format`,`server`,`tool`,`hash_version`,`key_id`,`definition_hash`)
+  index CREATE UNIQUE INDEX `idx_tool_definition_pins_version` ON `tool_definition_pins`(`namespace`,`agent_type`,`wire_format`,`server`,`tool`,`hash_version`,`key_id`,`definition_hash`)
 TABLE tool_dependencies
   column `tool_id` integer
   column `dependency_id` integer

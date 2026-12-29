@@ -22,8 +22,10 @@ func migrateIntegrity(t *testing.T, db *gorm.DB) {
 
 // toolCall is a call of a session that had version v of the tool search.
 func toolCall(session string, v byte, at time.Time, flags ...string) *models.LedgerCallRows {
+	namespace := models.DefaultNamespace
 	return &models.LedgerCallRows{
-		Call:      &models.LedgerCall{CalledAt: at, AppID: 1, UserID: 2, SessionID: session, WireFormat: contextledger.FormatAnthropic, KeyID: 1},
+		Call: &models.LedgerCall{CalledAt: at, AppID: 1, UserID: 2, SessionID: session, WireFormat: contextledger.FormatAnthropic, KeyID: 1,
+			EdgeNamespace: &namespace},
 		AgentType: "claude_code", SpanID: []byte(session + "-------")[:8],
 		Tools: []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: hash(v), Flags: flags}},
 	}
@@ -253,6 +255,147 @@ func TestPurgeAgentTraceSession_Integrity_Postgres(t *testing.T) {
 		_, err = models.PurgeAgentTraceSession(db, 1, "s3")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a"}, i.sessions(alerts[0].ID), "of another App")
+	})
+}
+
+// Each namespace has its own versions, approvals and alerts, also of the same
+// tool in one batch. What one sees or approves says nothing to another.
+func TestStoreToolDefinitions_Namespaces_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateIntegrity(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		in := func(namespace string, app uint, session string, v byte, flags ...string) *models.LedgerCallRows {
+			c := toolCall(session, v, now, flags...)
+			c.Call.EdgeNamespace, c.Call.AppID = &namespace, app
+			return c
+		}
+		pin := func(namespace string, v byte) (p models.ToolDefinitionPin) {
+			t.Helper()
+			require.NoError(t, db.Where("namespace = ? AND definition_hash = ?", namespace, hash(v)).Take(&p).Error)
+			return p
+		}
+
+		assert.Zero(t, i.see(now, in("a", 1, "a1", 1), in("b", 2, "b1", 1)))
+		a, b := pin("a", 1), pin("b", 1)
+		assert.NotEqual(t, a.ID, b.ID)
+		assert.Equal(t, []any{uint(1), []byte("a1------"), uint(2), []byte("b1------")}, []any{a.LastAppID, a.LastSpanID, b.LastAppID, b.LastSpanID})
+
+		// Approved in a, it still waits in b, and a change is one only in a.
+		require.NoError(t, db.Model(&a).Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
+		assert.EqualValues(t, 1, i.see(now, in("a", 1, "a2", 2), in("b", 2, "b2", 2), in("b", 2, "b2", 1)))
+		assert.Equal(t, models.IntegrityPending, pin("b", 1).Status)
+		alerts := i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, pin("a", 2).ID, alerts[0].VersionID)
+		assert.Equal(t, &a.ID, alerts[0].PreviousVersionID)
+		assert.Equal(t, []string{"a2"}, i.sessions(alerts[0].ID))
+
+		// A version approved in b does not hide it in a, and the other way round.
+		b2 := pin("b", 2)
+		require.NoError(t, db.Model(&b2).Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
+		assert.EqualValues(t, 1, i.see(now, in("a", 1, "a3", 2), in("b", 2, "b3", 1), in("b", 2, "b3", 2)))
+		alerts = i.alerts()
+		require.Len(t, alerts, 2)
+		assert.Equal(t, []string{"a2", "a3"}, i.sessions(alerts[0].ID))
+		assert.Equal(t, b.ID, alerts[1].VersionID)
+		assert.Equal(t, &b2.ID, alerts[1].PreviousVersionID)
+		assert.Equal(t, []string{"b3"}, i.sessions(alerts[1].ID))
+
+		// Hidden text has an alert in each.
+		assert.EqualValues(t, 2, i.see(now, in("a", 1, "a4", 3, contextledger.FlagTags), in("b", 2, "b4", 3, contextledger.FlagTags)))
+
+		unknown := in("", 1, "c", 9, contextledger.FlagTags)
+		unknown.Call.EdgeNamespace = nil
+		assert.Zero(t, i.see(now, unknown), "no namespace is known")
+		var pins int64
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Count(&pins).Error)
+		assert.EqualValues(t, 6, pins)
+	})
+}
+
+// A database of schema 101 gets the namespace in both unique indexes and keeps
+// its rows, also when the migration stopped halfway. Older code that starts on
+// it again leaves the indexes as they are.
+func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
+	type tool struct {
+		ID             uint   `gorm:"primaryKey"`
+		AgentType      string `gorm:"size:64;not null;uniqueIndex:idx_tool_definition_pins_version,priority:1"`
+		WireFormat     string `gorm:"size:32;not null;uniqueIndex:idx_tool_definition_pins_version,priority:2"`
+		Server         string `gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"`
+		Tool           string `gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:4"`
+		HashVersion    int16  `gorm:"not null;default:1;uniqueIndex:idx_tool_definition_pins_version,priority:5"`
+		KeyID          int32  `gorm:"not null;default:0;uniqueIndex:idx_tool_definition_pins_version,priority:6"`
+		DefinitionHash []byte `gorm:"not null;uniqueIndex:idx_tool_definition_pins_version,priority:7"`
+		models.IntegrityVersion
+	}
+	type file struct {
+		ID          uint   `gorm:"primaryKey"`
+		Name        string `gorm:"size:255;not null;uniqueIndex:idx_instruction_file_versions_version,priority:1"`
+		HashVersion int16  `gorm:"not null;default:1;uniqueIndex:idx_instruction_file_versions_version,priority:2"`
+		KeyID       int32  `gorm:"not null;default:0;uniqueIndex:idx_instruction_file_versions_version,priority:3"`
+		ContentHash []byte `gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
+		models.IntegrityVersion
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		seen := models.IntegrityVersion{FirstSeenAt: now, LastSeenAt: now}
+		older := func() {
+			t.Helper()
+			require.NoError(t, db.Table("tool_definition_pins").AutoMigrate(&tool{}))
+			require.NoError(t, db.Table("instruction_file_versions").AutoMigrate(&file{}))
+		}
+		require.NoError(t, db.Migrator().DropTable(&models.ToolDefinitionPin{}, &models.InstructionFileVersion{}))
+		older()
+		require.NoError(t, db.Table("tool_definition_pins").Create(&tool{AgentType: "codex", WireFormat: "openai", Server: "s", Tool: "t", DefinitionHash: hash(1), IntegrityVersion: seen}).Error)
+		require.NoError(t, db.Table("instruction_file_versions").Create(&file{Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}).Error)
+
+		check := func(namespace string) {
+			t.Helper()
+			for _, c := range []struct {
+				model  any
+				row    func(namespace string) any
+				unique string
+			}{
+				{&models.ToolDefinitionPin{}, func(ns string) any {
+					return &models.ToolDefinitionPin{Namespace: ns, AgentType: "codex", WireFormat: "openai", Server: "s", Tool: "t", DefinitionHash: hash(1), IntegrityVersion: seen}
+				}, "idx_tool_definition_pins_version"},
+				{&models.InstructionFileVersion{}, func(ns string) any {
+					return &models.InstructionFileVersion{Namespace: ns, Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}
+				}, "idx_instruction_file_versions_version"},
+			} {
+				var kept int64
+				require.NoError(t, db.Model(c.model).Where("id = 1 AND namespace = ?", models.DefaultNamespace).Count(&kept).Error)
+				assert.EqualValues(t, 1, kept, "the row from before")
+				assert.Error(t, db.Create(c.row(models.DefaultNamespace)).Error, "once per namespace")
+				assert.NoError(t, db.Create(c.row(namespace)).Error, "and in another")
+				indexes, err := db.Migrator().GetIndexes(c.model)
+				require.NoError(t, err)
+				var unique []string
+				for _, i := range indexes {
+					if primary, _ := i.PrimaryKey(); primary {
+						continue
+					}
+					if u, _ := i.Unique(); u {
+						unique = append(unique, i.Name())
+						assert.Contains(t, i.Columns(), "namespace")
+					}
+				}
+				assert.Equal(t, []string{c.unique}, unique)
+			}
+		}
+		require.NoError(t, models.InitModels(db))
+		check("a")
+		older()
+		check("b")
+		require.NoError(t, models.InitModels(db))
+		check("c")
+
+		// Stopped after the column, before the index.
+		require.NoError(t, db.Exec("DROP INDEX idx_tool_definition_pins_version").Error)
+		require.NoError(t, db.Exec("DROP INDEX idx_instruction_file_versions_version").Error)
+		require.NoError(t, models.InitModels(db))
+		check("d")
 	})
 }
 

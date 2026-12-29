@@ -36,15 +36,16 @@ type seenPin struct {
 	storedAt time.Time // LastSeenAt of its row
 }
 
-// toolKey is a tool whose versions can be compared: by the same rules and key.
+// toolKey is a tool whose versions can be compared: in one namespace, by the
+// same rules and key.
 type toolKey struct {
-	agentType, wireFormat, server, tool string
-	hashVersion                         int16
-	keyID                               int32
+	namespace, agentType, wireFormat, server, tool string
+	hashVersion                                    int16
+	keyID                                          int32
 }
 
 func toolKeyOf(p *ToolDefinitionPin) toolKey {
-	return toolKey{p.AgentType, p.WireFormat, p.Server, p.Tool, p.HashVersion, p.KeyID}
+	return toolKey{p.Namespace, p.AgentType, p.WireFormat, p.Server, p.Tool, p.HashVersion, p.KeyID}
 }
 
 // pinKey is a version: idx_tool_definition_pins_version.
@@ -56,15 +57,19 @@ type pinKey struct {
 func pinKeyOf(p *ToolDefinitionPin) pinKey { return pinKey{toolKeyOf(p), string(p.DefinitionHash)} }
 
 func comparePins(a, b *ToolDefinitionPin) int {
-	return cmp.Or(cmp.Compare(a.AgentType, b.AgentType), cmp.Compare(a.WireFormat, b.WireFormat), cmp.Compare(a.Server, b.Server),
-		cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.HashVersion, b.HashVersion), cmp.Compare(a.KeyID, b.KeyID),
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.AgentType, b.AgentType), cmp.Compare(a.WireFormat, b.WireFormat),
+		cmp.Compare(a.Server, b.Server), cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.HashVersion, b.HashVersion), cmp.Compare(a.KeyID, b.KeyID),
 		bytes.Compare(a.DefinitionHash, b.DefinitionHash))
 }
 
-// seenPins are the versions the calls had, in the order of comparePins.
+// seenPins are the versions the calls had, in the order of comparePins. A call
+// whose namespace is not known has none, as in the ledger's dictionary.
 func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 	var all []*seenPin
 	for _, c := range calls {
+		if c.Call.EdgeNamespace == nil {
+			continue
+		}
 		at := c.Call.CalledAt.UTC()
 		if at.After(now) { // an edge whose clock is ahead
 			at = now
@@ -72,7 +77,7 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 		for _, s := range c.Tools {
 			all = append(all, &seenPin{
 				ToolDefinitionPin: ToolDefinitionPin{
-					AgentType: c.AgentType, WireFormat: c.Call.WireFormat, Server: s.Server, Tool: s.Tool,
+					Namespace: *c.Call.EdgeNamespace, AgentType: c.AgentType, WireFormat: c.Call.WireFormat, Server: s.Server, Tool: s.Tool,
 					HashVersion: s.HashVersion, KeyID: c.Call.KeyID, DefinitionHash: s.Hash,
 					IntegrityVersion: IntegrityVersion{Status: IntegrityPending, Flags: s.Flags, FirstSeenAt: at, LastSeenAt: at,
 						LastAppID: c.Call.AppID, LastSpanID: c.SpanID},
@@ -99,9 +104,10 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 }
 
 // StoreToolDefinitions pins the tool definitions of calls inside tx, and raises
-// an alert for each version nobody approved when the tool has an approved one,
-// or when the version is flagged. A version has one alert; every further
-// session that has it is added to that. It returns how many alerts it opened.
+// an alert for each version nobody approved when the tool has an approved one in
+// its namespace, or when the version is flagged. A version has one alert; every
+// further session that has it is added to that. It returns how many alerts it
+// opened.
 //
 // Several replicas store batches with the same versions at once. All of them
 // lock rows in one order: versions, alerts, sessions, each sorted.
@@ -127,7 +133,7 @@ func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (
 			rows[i] = &row
 		}
 		if err := tx.Clauses(seenLater("tool_definition_pins", []string{"last_seen_at", "last_app_id", "last_span_id"},
-			"agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash")).CreateInBatches(rows, 100).Error; err != nil {
+			"namespace", "agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash")).CreateInBatches(rows, 100).Error; err != nil {
 			return 0, err
 		}
 		// Another replica may have stored some of them, or approved one.
@@ -175,19 +181,20 @@ func loadPins(tx *gorm.DB, seen []*seenPin) error {
 // pinTools narrows a query to the rows of some tools, and more: the reader
 // compares the keys.
 type pinTools struct {
-	agentTypes, wireFormats, servers, tools []string
-	hashVersions                            []int16
-	keyIDs                                  []int32
+	namespaces, agentTypes, wireFormats, servers, tools []string
+	hashVersions                                        []int16
+	keyIDs                                              []int32
 }
 
 func toolsOf(pins []*seenPin) (q pinTools) {
 	for _, p := range pins {
+		q.namespaces = append(q.namespaces, p.Namespace)
 		q.agentTypes, q.wireFormats = append(q.agentTypes, p.AgentType), append(q.wireFormats, p.WireFormat)
 		q.servers, q.tools = append(q.servers, p.Server), append(q.tools, p.Tool)
 		q.hashVersions, q.keyIDs = append(q.hashVersions, p.HashVersion), append(q.keyIDs, p.KeyID)
 	}
 	q.agentTypes, q.wireFormats, q.servers, q.tools = distinct(q.agentTypes), distinct(q.wireFormats), distinct(q.servers), distinct(q.tools)
-	q.hashVersions, q.keyIDs = distinct(q.hashVersions), distinct(q.keyIDs)
+	q.namespaces, q.hashVersions, q.keyIDs = distinct(q.namespaces), distinct(q.hashVersions), distinct(q.keyIDs)
 	return q
 }
 
@@ -197,8 +204,8 @@ func distinct[T cmp.Ordered](v []T) []T {
 }
 
 func (q pinTools) of(tx *gorm.DB) *gorm.DB {
-	return tx.Where("agent_type IN ? AND wire_format IN ? AND server IN ? AND tool IN ? AND hash_version IN ? AND key_id IN ?",
-		q.agentTypes, q.wireFormats, q.servers, q.tools, q.hashVersions, q.keyIDs)
+	return tx.Where("namespace IN ? AND agent_type IN ? AND wire_format IN ? AND server IN ? AND tool IN ? AND hash_version IN ? AND key_id IN ?",
+		q.namespaces, q.agentTypes, q.wireFormats, q.servers, q.tools, q.hashVersions, q.keyIDs)
 }
 
 // alertPins raises the alerts of versions that wait for approval.

@@ -25,6 +25,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// edgeNamespace is the one of the edge that sent a batch.
+var edgeNamespace = models.DefaultNamespace
+
 // Tool definitions the database refuses cost neither the ledger's rows nor the
 // usage of their batch, and the edge does not send it again.
 func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
@@ -48,7 +51,7 @@ func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 			hash := bytes.Repeat([]byte{1}, 16)
 			b := testEdgeBatch(key)
 			b.LedgerCalls = []*models.LedgerCallRows{{
-				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 				AgentType: "claude_code",
 				Tools: []models.ToolSighting{ // flagged: each has an alert when it is stored
@@ -145,7 +148,7 @@ func TestRecordEdgeBatch_LostConnection_Postgres(t *testing.T) {
 			require.NoError(t, err)
 			b := testEdgeBatch(table)
 			b.LedgerCalls = []*models.LedgerCallRows{{
-				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 				Tools: []models.ToolSighting{{Tool: table, HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
 			}}
@@ -182,7 +185,7 @@ func TestRecordEdgeBatch_RolledBackByDatabase(t *testing.T) {
 				hash := bytes.Repeat([]byte{1}, 16)
 				b := testEdgeBatch("k")
 				b.LedgerCalls = []*models.LedgerCallRows{{
-					Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+					Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 						KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 					Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
 				}}
@@ -235,7 +238,7 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 			hash := bytes.Repeat([]byte{byte(i), 1}, 8)
 			b := testEdgeBatch(fmt.Sprint("k", i))
 			b.LedgerCalls = []*models.LedgerCallRows{{
-				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 				Tools: []models.ToolSighting{{Tool: fmt.Sprint(strings.Repeat("t", 200), i), HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
 			}}

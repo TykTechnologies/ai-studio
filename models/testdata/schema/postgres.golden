@@ -1250,9 +1250,10 @@ TABLE installed_plugin_versions
   column install_source character varying(varchar) nullable=YES len=100
 TABLE instruction_file_versions
   constraint instruction_file_versions_pkey PRIMARY KEY (id)
-  index CREATE UNIQUE INDEX idx_instruction_file_versions_version ON instruction_file_versions USING btree (name, hash_version, key_id, content_hash)
+  index CREATE UNIQUE INDEX idx_instruction_file_versions_version ON instruction_file_versions USING btree (namespace, name, hash_version, key_id, content_hash)
   index CREATE UNIQUE INDEX instruction_file_versions_pkey ON instruction_file_versions USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('instruction_file_versions_id_seq'::regclass)
+  column namespace character varying(varchar) nullable=NO len=255 default='default'::character varying
   column name character varying(varchar) nullable=NO len=255
   column hash_version smallint(int2) nullable=NO precision=16 scale=0 default=1
   column key_id integer(int4) nullable=NO precision=32 scale=0 default=0
@@ -3576,9 +3577,10 @@ TABLE tool_decisions
   column gap character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE tool_definition_pins
   constraint tool_definition_pins_pkey PRIMARY KEY (id)
-  index CREATE UNIQUE INDEX idx_tool_definition_pins_version ON tool_definition_pins USING btree (agent_type, wire_format, server, tool, hash_version, key_id, definition_hash)
+  index CREATE UNIQUE INDEX idx_tool_definition_pins_version ON tool_definition_pins USING btree (namespace, agent_type, wire_format, server, tool, hash_version, key_id, definition_hash)
   index CREATE UNIQUE INDEX tool_definition_pins_pkey ON tool_definition_pins USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_definition_pins_id_seq'::regclass)
+  column namespace character varying(varchar) nullable=NO len=255 default='default'::character varying
   column agent_type character varying(varchar) nullable=NO len=64
   column wire_format character varying(varchar) nullable=NO len=32
   column server character varying(varchar) nullable=NO len=255

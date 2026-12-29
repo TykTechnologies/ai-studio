@@ -493,7 +493,11 @@ const (
 	//     vcs_repository_id and vcs_revision (nullable) with
 	//     idx_llm_chat_records_vcs (models.ConcurrentIndexes). Additive: older
 	//     code ignores them.
-	SchemaVersion          = 101
+	// 102: tool_definition_pins.namespace and instruction_file_versions.namespace
+	//     (defaulted), first in their unique indexes (midsommar-clean-p9x9.12,
+	//     TAS-110): each namespace has its own versions and approvals.
+	//     Additive: no older code writes these tables.
+	SchemaVersion          = 102
 	MinReaderSchemaVersion = 94
 )
 

@@ -1,11 +1,17 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
 
 // Integrity of what coding agents are given: tool definitions and instruction
 // files (Enterprise, TAS-110 and TAS-111). Edges send hashes, names and flags,
 // never content or a directory. Hashes are keyed: two are comparable only when
-// HashVersion and KeyID (LedgerKey) agree.
+// HashVersion and KeyID (LedgerKey) agree. Each namespace has its own versions
+// and approvals: an edge of one says nothing about another's.
 
 // IntegrityStatus is whether an administrator approved a version.
 type IntegrityStatus string
@@ -38,13 +44,14 @@ type IntegrityVersion struct {
 // about the server as a whole (contextledger.Definition).
 type ToolDefinitionPin struct {
 	ID             uint   `json:"id" gorm:"primaryKey"`
-	AgentType      string `json:"agent_type" gorm:"size:64;not null;uniqueIndex:idx_tool_definition_pins_version,priority:1"`
-	WireFormat     string `json:"wire_format" gorm:"size:32;not null;uniqueIndex:idx_tool_definition_pins_version,priority:2"`
-	Server         string `json:"server" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"`
-	Tool           string `json:"tool" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:4"`
-	HashVersion    int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_tool_definition_pins_version,priority:5"`
-	KeyID          int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_tool_definition_pins_version,priority:6"`
-	DefinitionHash []byte `json:"definition_hash" gorm:"not null;uniqueIndex:idx_tool_definition_pins_version,priority:7"`
+	Namespace      string `json:"namespace" gorm:"size:255;not null;default:'default';uniqueIndex:idx_tool_definition_pins_version,priority:1"` // LedgerCall.EdgeNamespace
+	AgentType      string `json:"agent_type" gorm:"size:64;not null;uniqueIndex:idx_tool_definition_pins_version,priority:2"`
+	WireFormat     string `json:"wire_format" gorm:"size:32;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"`
+	Server         string `json:"server" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:4"`
+	Tool           string `json:"tool" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:5"`
+	HashVersion    int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_tool_definition_pins_version,priority:6"`
+	KeyID          int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_tool_definition_pins_version,priority:7"`
+	DefinitionHash []byte `json:"definition_hash" gorm:"not null;uniqueIndex:idx_tool_definition_pins_version,priority:8"`
 	IntegrityVersion
 }
 
@@ -52,14 +59,15 @@ type ToolDefinitionPin struct {
 func (ToolDefinitionPin) TableName() string { return "tool_definition_pins" }
 
 // InstructionFileVersion is one version of an instruction file, such as
-// CLAUDE.md, wherever it was seen: the same content in another checkout is the
-// same version.
+// CLAUDE.md, wherever in its namespace it was seen: the same content in another
+// checkout is the same version.
 type InstructionFileVersion struct {
 	ID          uint   `json:"id" gorm:"primaryKey"`
-	Name        string `json:"name" gorm:"size:255;not null;uniqueIndex:idx_instruction_file_versions_version,priority:1"` // the base name only
-	HashVersion int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_instruction_file_versions_version,priority:2"`
-	KeyID       int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_instruction_file_versions_version,priority:3"`
-	ContentHash []byte `json:"content_hash" gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
+	Namespace   string `json:"namespace" gorm:"size:255;not null;default:'default';uniqueIndex:idx_instruction_file_versions_version,priority:1"` // LedgerCall.EdgeNamespace
+	Name        string `json:"name" gorm:"size:255;not null;uniqueIndex:idx_instruction_file_versions_version,priority:2"`                        // the base name only
+	HashVersion int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_instruction_file_versions_version,priority:3"`
+	KeyID       int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
+	ContentHash []byte `json:"content_hash" gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:5"`
 	IntegrityVersion
 }
 
@@ -117,3 +125,24 @@ type IntegrityAlertSession struct {
 
 // TableName pins the table name.
 func (IntegrityAlertSession) TableName() string { return "integrity_alert_sessions" }
+
+// prepareIntegrityIndexes runs before AutoMigrate, which changes no index that
+// is there: the unique indexes of versions had no namespace in schema 101.
+func prepareIntegrityIndexes(db *gorm.DB) error {
+	m := db.Migrator()
+	for _, t := range []struct {
+		model any
+		index string
+	}{
+		{&ToolDefinitionPin{}, "idx_tool_definition_pins_version"},
+		{&InstructionFileVersion{}, "idx_instruction_file_versions_version"},
+	} {
+		if !m.HasTable(t.model) || m.HasColumn(t.model, "namespace") {
+			continue
+		}
+		if err := db.Exec("DROP INDEX IF EXISTS " + t.index).Error; err != nil {
+			return fmt.Errorf("dropping %s: %w", t.index, err)
+		}
+	}
+	return nil
+}
