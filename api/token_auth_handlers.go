@@ -996,6 +996,8 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending), errors.Is(err, services.ErrAgentInUse):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, services.ErrIdentityAddedMeanwhile):
+		jsonError(c, http.StatusConflict, "Conflict", services.ErrIdentityAddedMeanwhile.Error())
 	case errors.Is(err, services.ErrAgentSuspended):
 		// Suspended while it awaited approval: it still awaits it.
 		jsonError(c, http.StatusConflict, "Conflict", "This agent is suspended. Resume it, then approve it.")

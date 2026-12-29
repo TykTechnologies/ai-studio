@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -373,4 +374,14 @@ func TestSetAppTokenBinding_TakenClientConflict(t *testing.T) {
 	hidden := run(4)
 	assert.NotContains(t, hidden, "Billing")
 	assert.NotContains(t, hidden, "app_id")
+}
+
+// An approval that found an identity its approver has not seen is a conflict
+// that says what to do.
+func TestRespondTokenBindingApprovalError_IdentityAddedMeanwhile(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	respondTokenBindingApprovalError(c, fmt.Errorf("activating App 1: %w", services.ErrIdentityAddedMeanwhile))
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "check the App's identities, then approve it again")
 }
