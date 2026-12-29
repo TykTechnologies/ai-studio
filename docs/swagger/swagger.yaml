@@ -39460,9 +39460,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: 'Replaces every field: one left out is reset to its default, so
-        leaving out accept_wag or accept_id_jag switches it off. A request header
-        sent as "[redacted]" keeps its stored value. Full administrators.'
+      description: 'Replaces every field: an optional one left out is reset to its
+        default, so leaving out accept_wag or accept_id_jag switches it off. A request
+        header sent as "[redacted]" keeps its stored value. Full administrators.'
       parameters:
       - description: Issuer ID
         in: path

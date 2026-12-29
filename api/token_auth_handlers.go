@@ -366,7 +366,7 @@ func (a *API) createTokenIssuer(c *gin.Context) {
 }
 
 // @Summary Replace a token issuer
-// @Description Replaces every field: one left out is reset to its default, so leaving out accept_wag or accept_id_jag switches it off. A request header sent as "[redacted]" keeps its stored value. Full administrators.
+// @Description Replaces every field: an optional one left out is reset to its default, so leaving out accept_wag or accept_id_jag switches it off. A request header sent as "[redacted]" keeps its stored value. Full administrators.
 // @Tags token-auth
 // @Accept json
 // @Produce json

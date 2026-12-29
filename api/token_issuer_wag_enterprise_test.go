@@ -93,6 +93,13 @@ func TestTokenAuthAPI_IssuerWAG_Postgres(t *testing.T) {
 			check(t, got, false, 600)
 		})
 
+		row := func(t *testing.T, id uint) models.TokenIssuer {
+			t.Helper()
+			var i models.TokenIssuer
+			require.NoError(t, db.First(&i, id).Error)
+			return i
+		}
+
 		// Each is refused on create and on update; says is what the message
 		// tells the administrator to change.
 		stored := writeTokenIssuer(t, api, "POST", tokenIssuersPath, wagIssuer("refused", nil), http.StatusCreated)
@@ -112,6 +119,7 @@ func TestTokenAuthAPI_IssuerWAG_Postgres(t *testing.T) {
 			"B5 lifetime not positive": {map[string]any{"wag_token_ttl_seconds": -1}, []string{"wag_token_ttl_seconds", "60 and 3600"}},
 		} {
 			t.Run(name, func(t *testing.T) {
+				before := row(t, stored.ID)
 				for _, write := range []struct{ method, path, slug string }{{"POST", tokenIssuersPath, "new"}, {"PUT", path(stored.ID), "refused"}} {
 					w := performRequest(api.router, write.method, write.path, wagIssuer(write.slug, tc.changes))
 					require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", write.method, w.Body.String())
@@ -122,7 +130,7 @@ func TestTokenAuthAPI_IssuerWAG_Postgres(t *testing.T) {
 						assert.Contains(t, out.Errors[0].Detail, s, write.method)
 					}
 				}
-				check(t, stored, true, 900)
+				assert.Equal(t, before, row(t, stored.ID), "nothing is changed")
 				var n int64
 				require.NoError(t, db.Model(&models.TokenIssuer{}).Where("slug = ?", "new").Count(&n).Error)
 				assert.Zero(t, n, "nothing is created")
@@ -137,9 +145,11 @@ func TestTokenAuthAPI_IssuerWAG_Postgres(t *testing.T) {
 			require.NoError(t, app.Create(db))
 			require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingTokenClient, IssuerID: got.ID,
 				TenantID: "https://bound.example.com", ClientID: "agent-1", ApprovalStatus: models.TokenBindingApproved}).Error)
+			before := row(t, got.ID)
 			w := performRequest(api.router, "PUT", path(got.ID), wagIssuer("bound", map[string]any{"issuer_url": "https://other.example.com"}))
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 			assert.Contains(t, w.Body.String(), "remove their App bindings first")
+			assert.Equal(t, before, row(t, got.ID), "nothing is changed")
 		})
 	})
 }
