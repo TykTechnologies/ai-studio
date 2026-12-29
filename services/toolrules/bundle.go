@@ -18,6 +18,8 @@ import (
 // maxCached bounds the cache of Bundles, which starts over when it is full.
 const maxCached = 256
 
+var errChanged = errors.New("another version was put in force meanwhile")
+
 // Signed is a signed bundle for a client.
 type Signed struct {
 	Raw  []byte
@@ -39,7 +41,7 @@ type Bundles struct {
 type bundleKey struct {
 	packID, version, checksum, agentType, activeKey string
 	keys                                            int // they are only added
-	day                                             time.Time
+	issued                                          time.Time
 }
 
 func NewBundles(db *gorm.DB) *Bundles {
@@ -50,11 +52,19 @@ func NewBundles(db *gorm.DB) *Bundles {
 // nil outside any project: without rules if none is assigned. An error means
 // that there may be rules, and must never look like a bundle without any.
 func (s *Bundles) For(agentType string, projectID *uint) (*Signed, error) {
+	out, err := s.bundle(agentType, projectID)
+	if errors.Is(err, errChanged) {
+		out, err = s.bundle(agentType, projectID)
+	}
+	return out, err
+}
+
+func (s *Bundles) bundle(agentType string, projectID *uint) (*Signed, error) {
 	keys, err := Keys(s.db)
 	if err != nil {
 		return nil, err
 	}
-	key := bundleKey{agentType: agentType, activeKey: keys.Active.ID, keys: len(keys.All), day: issued(s.now())}
+	key := bundleKey{agentType: agentType, activeKey: keys.Active.ID, keys: len(keys.All)}
 	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID)
 	assigned := !errors.Is(err, models.ErrAgentPolicyAssignmentNotFound)
 	if err != nil && assigned {
@@ -62,6 +72,14 @@ func (s *Bundles) For(agentType string, projectID *uint) (*Signed, error) {
 	}
 	if assigned {
 		key.packID, key.version, key.checksum = a.PackID, a.PackVersion, a.Checksum
+	}
+	current := ""
+	if key.issued, current, err = issued(s.db, key.packID, s.now()); err != nil {
+		return nil, err
+	}
+	if current != key.version {
+		// It must not say that it is from after the change.
+		return nil, fmt.Errorf("policy pack %q version %s: %w", key.packID, key.version, errChanged)
 	}
 	s.mu.Lock()
 	out := s.cached[key]
@@ -94,14 +112,38 @@ func (s *Bundles) For(agentType string, projectID *uint) (*Signed, error) {
 	return out, nil
 }
 
-// issued is the start of now's day, in UTC, which a bundle says it is from.
-// So replicas serve the same bytes, and a client that keeps asking gets a new
-// bundle every day, long before the one it has expires.
-func issued(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
+// issued is the time that a bundle or seed of a pack says it is from: the start
+// of now's day in UTC, or the last change of the pack or its assignments if
+// that was later. Publishing and rolling back change the pack.
+//
+// So replicas serve the same bytes, a client that keeps asking gets a new
+// bundle every day, long before the one it has expires, and a seed is newer
+// than any bundle from before the change. current is the version that the pack
+// had at that time.
+func issued(db *gorm.DB, packID string, now time.Time) (at time.Time, current string, err error) {
+	at = now.UTC().Truncate(24 * time.Hour)
+	if packID == "" {
+		return at, "", nil
+	}
+	var changes []time.Time
+	if err := db.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", packID).Pluck("updated_at", &changes).Error; err != nil {
+		return at, "", err
+	}
+	var pack models.PolicyPack
+	if err := db.Select("current_version", "updated_at").Limit(1).Find(&pack, "id = ?", packID).Error; err != nil {
+		return at, "", err
+	}
+	for _, t := range append(changes, pack.UpdatedAt) {
+		if t.After(at) {
+			at = t.UTC()
+		}
+	}
+	return at, pack.CurrentVersion, nil
+}
 
 func sign(keys *KeySet, key bundleKey, policy *agentpolicy.Policy) ([]byte, error) {
 	b := toolrule.Bundle{PackID: key.packID, Version: key.version, Checksum: key.checksum, AgentType: key.agentType,
-		IssuedAt: key.day, ExpiresAt: key.day.Add(toolrule.Lifetime), Keys: keys.Public, Rules: []toolrule.Rule{}}
+		IssuedAt: key.issued, ExpiresAt: key.issued.Add(toolrule.Lifetime), Keys: keys.Public, Rules: []toolrule.Rule{}}
 	if policy.ToolRules != nil {
 		if err := convert(policy.ToolRules.Rules, &b.Rules); err != nil {
 			return nil, err
@@ -143,7 +185,11 @@ func Seed(db *gorm.DB, studioURL, agentType string, v *models.PolicyPackVersion)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := sign(keys, bundleKey{packID: v.PackID, version: v.Version, checksum: v.Checksum, agentType: agentType, day: issued(time.Now())}, policy)
+	at, _, err := issued(db, v.PackID, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	raw, err := sign(keys, bundleKey{packID: v.PackID, version: v.Version, checksum: v.Checksum, agentType: agentType, issued: at}, policy)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
@@ -119,13 +120,13 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 	}
 	now = now.UTC().Truncate(time.Microsecond)
 	var saved models.ToolDecisionResult
+	var events []*models.ComplianceEvent
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
 		if saved, err = models.SaveToolDecisions(tx, rows, now); err != nil || saved.Stored == 0 {
 			return err
 		}
-		events, err := newEvents(tx, rows, now)
-		if err != nil || len(events) == 0 {
+		if events, err = newEvents(tx, rows, now); err != nil || len(events) == 0 {
 			return err
 		}
 		return tx.CreateInBatches(events, 100).Error
@@ -133,8 +134,11 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
+	for _, e := range events {
+		metrics.RecordComplianceEvent(db.Statement.Context, e.EventType, e.Severity, e.FilterName)
+	}
 	if saved.Unpartitioned > 0 {
-		slog.Warn("tool rules: decisions of days on which Studio was not running were not kept", "count", saved.Unpartitioned, "user_id", from.UserID)
+		slog.Warn("tool rules: decisions of days without a partition were not kept", "count", saved.Unpartitioned, "user_id", from.UserID)
 	}
 	out.Stored, out.NotKept, out.Refused = saved.Stored, saved.Expired+saved.Unpartitioned, out.Refused+saved.Refused
 	return out, nil

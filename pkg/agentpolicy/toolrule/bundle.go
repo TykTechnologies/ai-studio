@@ -28,8 +28,9 @@ type Bundle struct {
 	IssuedAt  time.Time `json:"issued_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 	// Keys are the public keys that may sign bundles from now on, by id. Whoever
-	// has verified this bundle can trust them, so a new key needs no new
-	// machine pack.
+	// has verified this bundle can trust them. A client that starts from its
+	// seed needs this bundle for that, so it has to keep the one that named a
+	// key as long as it uses bundles that the key signed.
 	Keys  map[string]ed25519.PublicKey `json:"keys,omitempty"`
 	Rules []Rule                       `json:"rules"`
 	MCP   *MCPRules                    `json:"mcp,omitempty"`

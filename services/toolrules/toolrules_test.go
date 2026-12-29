@@ -1,8 +1,10 @@
 package toolrules
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +73,41 @@ func TestSigningKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, next.ID, after.Active.ID)
 	assert.Len(t, after.Public, 2, "old bundles still count")
+}
+
+// Replicas that act at the same time agree.
+func TestSigningKeys_AtOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+		count := func(errs []error, others error) (done int) {
+			t.Helper()
+			for _, err := range errs {
+				if err == nil {
+					done++
+				} else {
+					assert.ErrorIs(t, err, others)
+				}
+			}
+			return done
+		}
+		first := make([]string, 8)
+		for _, err := range pgtest.Concurrently(len(first), func(i int) error {
+			keys, err := Keys(db)
+			if err == nil {
+				first[i] = keys.Active.ID
+			}
+			return err
+		}) {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, slices.Repeat([]string{"1"}, len(first)), first)
+		assert.Equal(t, 1, count(pgtest.Concurrently(8, func(int) error { _, err := CreateNextKey(db); return err }), ErrNextKeyExists))
+		assert.Equal(t, 1, count(pgtest.Concurrently(8, func(int) error { _, err := ActivateKey(db, "2"); return err }), ErrKeyActivated))
+		keys, err := Keys(db)
+		require.NoError(t, err)
+		assert.Len(t, keys.All, 2)
+		assert.Equal(t, "2", keys.Active.ID)
+	})
 }
 
 // A key that this Studio cannot read must not become the one that signs.
@@ -151,6 +188,77 @@ func TestBundles(t *testing.T) {
 	require.NoError(t, db.Exec("UPDATE policy_pack_versions SET content = '{}'").Error)
 	_, err = NewBundles(db).For(models.AgentTypeCodex, nil)
 	assert.Error(t, err, "never an empty bundle")
+}
+
+// A machine pack takes the place of rules that a client fetched before what is
+// in it was published, rolled back to or assigned, also on the same day.
+func TestIssuedAt(t *testing.T) {
+	db := openDB(t)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	b := NewBundles(db)
+	b.now = func() time.Time { return day.Add(23 * time.Hour) }
+	at := func(hour int) time.Time { return day.Add(time.Duration(hour) * time.Hour) }
+	version := func(v string) (out *models.PolicyPackVersion) {
+		require.NoError(t, db.Take(&out, "pack_id = 'eng' AND version = ?", v).Error)
+		return out
+	}
+	set := func(table string, column, where string, to time.Time) {
+		t.Helper()
+		require.NoError(t, db.Exec("UPDATE "+table+" SET "+column+" = ? WHERE "+where, to).Error)
+	}
+	issuedAt := func(v string, want time.Time) {
+		t.Helper()
+		signed, err := b.For(models.AgentTypeCodex, nil)
+		require.NoError(t, err)
+		keys, err := Keys(db)
+		require.NoError(t, err)
+		bundle, err := toolrule.Verify(signed.Raw, keys.Public, at(23))
+		require.NoError(t, err)
+		assert.Equal(t, v, bundle.Version)
+		assert.True(t, want.Equal(bundle.IssuedAt), "bundle: %s", bundle.IssuedAt)
+		raw, err := Seed(db, "https://studio.example.com", models.AgentTypeCodex, version(v))
+		require.NoError(t, err)
+		_, seeded, err := toolrule.ParseSeed(raw)
+		require.NoError(t, err)
+		assert.True(t, want.Equal(seeded.IssuedAt), "seed: %s", seeded.IssuedAt)
+	}
+	stamp := func(v string, published, pack, assigned time.Time) {
+		t.Helper()
+		set("policy_pack_versions", "published_at", "version = '"+v+"'", published)
+		set("policy_packs", "updated_at", "1 = 1", pack)
+		set("agent_policy_assignments", "updated_at", "1 = 1", assigned)
+	}
+	assign(t, db, "1", rulesPolicy)
+	stamp("1", at(-30), at(-30), at(-30))
+	issuedAt("1", day)
+	assign(t, db, "2", rulesPolicy)
+	stamp("2", at(2), at(2), at(-30))
+	issuedAt("2", at(2))
+	// Back to 1.
+	require.NoError(t, db.Model(&models.PolicyPack{}).Where("id = 'eng'").Update("current_version", "1").Error)
+	stamp("1", at(-30), at(3), at(-30))
+	issuedAt("1", at(3))
+	// Another assignment.
+	stamp("1", at(-30), at(3), at(4))
+	issuedAt("1", at(4))
+}
+
+// A version that is published while a bundle is made does not lend its time to
+// the bundle of the one before.
+func TestIssuedAt_PublishedMeanwhile(t *testing.T) {
+	db := openDB(t)
+	assign(t, db, "1", rulesPolicy)
+	b := NewBundles(db)
+	b.now = func() time.Time { // called between reading the version and its time
+		require.NoError(t, db.Model(&models.PolicyPack{}).Where("id = 'eng'").Update("current_version", "2").Error)
+		return time.Now()
+	}
+	_, content, checksum, err := agentpolicy.ParseCanonical([]byte(rulesPolicy))
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&models.PolicyPackVersion{PackID: "eng", Version: "2", Content: string(content), Checksum: checksum}).Error)
+	signed, err := b.For(models.AgentTypeCodex, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "2", signed.Version)
 }
 
 func TestSeed(t *testing.T) {
@@ -295,4 +403,28 @@ func TestRetention_Postgres(t *testing.T) {
 		require.NoError(t, sweep(context.Background(), db, now.Add(2*time.Hour)))
 		assert.EqualValues(t, 1, count())
 	})
+}
+
+// Studio puts the sections of a policy in a bundle as they are.
+func TestPolicySectionsFit(t *testing.T) {
+	p, err := agentpolicy.Parse([]byte(`{"schema_version":1,
+		"tool_rules":{"rules":[{"id":"a","rule":"shell:rm *","outcome":"deny","reason":"No.","mode":"enforce","on_unavailable":"deny"},{"id":"b","rule":"read:x","outcome":"ask","mode":"log_only"}]},
+		"mcp":{"mode":"log_only","allow":[{"name":"a","url":"https://a"}],"deny":[{"command":["b"]}],"required":[{"name":"c","url":"https://c"},{"name":"d","command":["d"]}]}}`))
+	require.NoError(t, err)
+	for section, into := range map[any]any{p.ToolRules: &struct {
+		Enforcement string          `json:"enforcement"`
+		Rules       []toolrule.Rule `json:"rules"`
+	}{}, p.MCP: &struct {
+		Enforcement string `json:"enforcement"`
+		toolrule.MCPRules
+	}{}} {
+		want, err := json.Marshal(section)
+		require.NoError(t, err)
+		dec := json.NewDecoder(bytes.NewReader(want))
+		dec.DisallowUnknownFields()
+		require.NoError(t, dec.Decode(into))
+		got, err := json.Marshal(into)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(want), string(got))
+	}
 }
