@@ -94,10 +94,16 @@ func newWAGStudio(t *testing.T) *wagStudio {
 		require.NoError(t, err)
 		require.NoError(t, s.auth.CreateMapping(&models.TokenAuthTemplateMapping{PermissionTag: tag, TemplateAppID: template.ID}, s.admin.ID))
 	}
-	st := models.DefaultTokenAuthSettings()
-	st.AutoProvisionEnabled, st.SystemUserID = true, &s.system.ID
-	require.NoError(t, s.auth.SaveSettings(&st, s.admin.ID))
+	s.provisionAs(s.system)
 	return s
+}
+
+// provisionAs makes owner the owner of the Apps of agents registered from now on.
+func (s *wagStudio) provisionAs(owner *models.User) {
+	s.t.Helper()
+	st := models.DefaultTokenAuthSettings()
+	st.AutoProvisionEnabled, st.SystemUserID = true, &owner.ID
+	require.NoError(s.t, s.auth.SaveSettings(&st, s.admin.ID))
 }
 
 // issuer saves a token issuer that accepts the platform's grants.
@@ -302,6 +308,18 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	main, disabled, off := s.issuer("main"), s.issuer("disabled"), s.issuer("off")
 	control := s.approved(main, "agent-control", "llm")
 
+	// A project's App stays in service without the user who created it, so
+	// only the revocation event ends its agent's tokens.
+	creator := &models.User{Email: "creator@example.test", Name: "Creator", EmailVerified: true}
+	require.NoError(t, s.db.Create(creator).Error)
+	s.provisionAs(creator)
+	ofProject := s.approved(main, "agent-of-project", "llm")
+	s.provisionAs(s.system)
+	project := &models.Project{Name: "Apollo", BudgetCode: "APL"}
+	require.NoError(t, s.db.Create(project).Error)
+	require.NoError(t, s.db.Model(&models.App{}).Where("id = ?", ofProject.app).
+		UpdateColumns(map[string]any{"project_id": project.ID, "owner_type": models.AppOwnerProject}).Error)
+
 	cases := []struct {
 		name   string
 		agent  *wagAgent
@@ -332,6 +350,10 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 			s.save(a.issuer.ID, func(i *models.TokenIssuer) { i.AcceptWAG = false })
 			return nil
 		}, http.StatusBadRequest, wagNotValid},
+		{"owner of a project's App disabled", ofProject, func(*wagAgent) error {
+			_, err := s.svc.SetUserDisabled(s.admin.ID, creator.ID, true)
+			return err
+		}, http.StatusBadRequest, wagInactive},
 	}
 
 	e := startHubEdge(t, "edge-wag-revoke", s.addr)
@@ -347,8 +369,8 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	for _, tc := range cases {
 		if tc.agent.issuer == disabled {
 			// Until here the edge has missed every oauth.tokens.revoked event:
-			// its binding table alone ends an agent's tokens. Switching WAG
-			// off, and an issuer enabled again, need the events, which
+			// its binding table alone ends an agent's tokens. The other
+			// cases, and an issuer enabled again, need the events, which
 			// cmd/microgateway subscribes to and startHubEdge does not.
 			e.client.GetEventBus().Subscribe(eventbridge.OAuthTokensRevokedTopic, services.OAuthTokensRevokedHandler(e.db))
 		}
