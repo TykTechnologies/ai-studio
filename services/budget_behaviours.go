@@ -25,6 +25,10 @@ const budgetBehaviourTTL = time.Minute
 
 const budgetBehaviourLoadTimeout = 5 * time.Second
 
+// budgetBehaviourRetry is how long a failed load stands while there are no
+// settings to go on with.
+const budgetBehaviourRetry = 2 * time.Second
+
 type budgetBehaviourKey struct {
 	scope models.BudgetScope
 	id    uint
@@ -37,7 +41,9 @@ type budgetBehaviourCache struct {
 	mu       sync.Mutex
 	rows     map[budgetBehaviourKey]models.BudgetBehaviour
 	loadedAt time.Time
-	loading  bool
+	loading  chan struct{} // closed when the load that runs has ended; nil without one
+	failedAt time.Time     // of the last load, when it failed
+	err      error
 	clears   uint64 // counts them, so a load that began before one is not kept
 }
 
@@ -51,21 +57,30 @@ func (s *Service) ClearBudgetBehaviours() {
 
 // BudgetBehaviour implements budget.BehaviourSource. While the settings are
 // loaded again, or the database cannot be read, those read last stay in use.
+// Until they are first read, callers wait for the one load that runs, and get
+// its error for budgetBehaviourRetry.
 func (s *Service) BudgetBehaviour(scope models.BudgetScope, scopeID uint) (models.BudgetBehaviour, error) {
 	c := &s.behaviours
 	c.mu.Lock()
-	rows := c.rows
-	load := time.Since(c.loadedAt) >= budgetBehaviourTTL && (rows == nil || !c.loading)
+	for c.rows == nil && c.loading != nil {
+		loading := c.loading
+		c.mu.Unlock()
+		<-loading
+		c.mu.Lock()
+	}
+	rows, err := c.rows, c.err
+	failed := rows == nil && time.Since(c.failedAt) < budgetBehaviourRetry
+	load := time.Since(c.loadedAt) >= budgetBehaviourTTL && c.loading == nil && !failed
 	if load {
-		c.loading = true
+		c.loading = make(chan struct{})
 	}
 	clears := c.clears
 	c.mu.Unlock()
 	if load {
-		var err error
-		if rows, err = s.loadBudgetBehaviours(clears); err != nil {
-			return models.BudgetBehaviour{}, err
-		}
+		rows, err = s.loadBudgetBehaviours(clears)
+	}
+	if rows == nil {
+		return models.BudgetBehaviour{}, err
 	}
 	b := rows[budgetBehaviourKey{scope, scopeID}]
 	b.Thresholds = slices.Clone(b.Thresholds)
@@ -80,7 +95,8 @@ func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]mo
 	defer func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.loading = false
+		close(c.loading)
+		c.loading = nil
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), budgetBehaviourLoadTimeout)
 	defer cancel()
@@ -94,6 +110,7 @@ func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]mo
 	defer c.mu.Unlock()
 	switch {
 	case err != nil && c.rows == nil:
+		c.failedAt, c.err = time.Now(), err
 		return nil, err
 	case err != nil:
 		logger.Errorf("budget settings cannot be read, the earlier ones stay in use: %v", err)
