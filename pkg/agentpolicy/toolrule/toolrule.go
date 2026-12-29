@@ -79,7 +79,7 @@ type Decision struct {
 	// RuleID and Reason are those of the rule that decided.
 	RuleID, Reason string
 	// WouldBe is what the log-only rules alone say, nil for nothing. It can
-	// have only a Gap.
+	// have only a Gap, which is never in the Gap below.
 	WouldBe *Decision
 	// Gap is why the decision may be incomplete, "" for no reason.
 	Gap string
@@ -152,11 +152,7 @@ func (s *Set) Evaluate(c Call) Decision {
 	}
 	d := decide(s.enforced, c.Kind, v)
 	if would := decide(s.logged, c.Kind, v); would != (Decision{}) {
-		if would.Outcome != "" || d.Outcome != "" {
-			d.WouldBe = &would
-		} else {
-			d.Gap = would.Gap
-		}
+		d.WouldBe = &would
 	}
 	return d
 }

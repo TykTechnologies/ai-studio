@@ -396,7 +396,6 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 	assert.Equal(t, Deny, rules(t, `deny shell:C:\tools\git.exe push`).Evaluate(c).Outcome)
 }
 
-// Work on a hostile line stays bounded, and what is not read allows nothing.
 // cmd.exe ends a line in quotes too.
 func TestEvaluate_WindowsQuotedLines(t *testing.T) {
 	set := rules(t, "allow shell:npm test*", "deny shell:git push *")
@@ -411,6 +410,7 @@ func TestEvaluate_WindowsQuotedLines(t *testing.T) {
 	}
 }
 
+// Work on a hostile line stays bounded, and what is not read allows nothing.
 func TestEvaluate_Nesting(t *testing.T) {
 	many := manyRules(t)
 	// fill is as many of part as fit in a line.
@@ -483,16 +483,27 @@ func TestEvaluate_AskWithGap(t *testing.T) {
 	assert.Empty(t, d.Gap, "every deny was decided")
 }
 
-// Log-only rules that cannot be decided say so next to an enforced outcome.
+// A gap of log-only rules alone must not look like one of the enforced rules.
 func TestEvaluate_LogOnlyGap(t *testing.T) {
-	log := Rule{ID: "log", Rule: "read:/x/**", Outcome: Deny, Mode: LogOnly}
-	for _, outcome := range []Outcome{Allow, Ask, Deny} {
-		set, err := NewSet([]Rule{{ID: "a", Rule: "read:**/a", Outcome: outcome}, log})
+	gap, logged := Decision{Gap: NotEvaluable}, Decision{Outcome: Deny, RuleID: "log"}
+	for _, tc := range []struct {
+		enforced, log string
+		want          Decision
+	}{
+		{"read:**/a", "read:**/a", Decision{Outcome: Deny, RuleID: "rule", WouldBe: &logged}},
+		{"read:**/a", "read:/x/**", Decision{Outcome: Deny, RuleID: "rule", WouldBe: &gap}},
+		{"read:/x/**", "read:**/a", Decision{Gap: NotEvaluable, WouldBe: &logged}},
+		{"read:/x/**", "read:/x/**", Decision{Gap: NotEvaluable, WouldBe: &gap}},
+		{"", "read:/x/**", Decision{WouldBe: &gap}},
+		{"", "read:b", Decision{}},
+	} {
+		list := []Rule{{ID: "log", Rule: tc.log, Outcome: Deny, Mode: LogOnly}}
+		if tc.enforced != "" {
+			list = append(list, Rule{ID: "rule", Rule: tc.enforced, Outcome: Deny})
+		}
+		set, err := NewSet(list)
 		require.NoError(t, err)
-		read := func(path string) Decision { return set.Evaluate(Call{Kind: permission.Read, Path: path}) }
-		assert.Equal(t, Decision{Outcome: outcome, RuleID: "a", WouldBe: &Decision{Gap: NotEvaluable}}, read("a"))
-		assert.Equal(t, Decision{Outcome: outcome, RuleID: "a"}, read("/a"))
-		assert.Equal(t, Decision{Gap: NotEvaluable}, read("b"))
+		assert.Equal(t, tc.want, set.Evaluate(Call{Kind: permission.Read, Path: "a"}), "%+v", tc)
 	}
 }
 
