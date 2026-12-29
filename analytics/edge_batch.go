@@ -281,10 +281,10 @@ func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
 // The batch is tried whole first, in a savepoint; if that fails the rows are
 // written one by one, each in a savepoint, so only the refused rows are lost.
 //
-// An error of the database that is not about a row (models.DatabaseFault) is
-// err: tx must be rolled back, as the rows can be stored later. Any other is of
-// a row, which would fail each time, or of the connection. Then every later
-// statement fails as well, the commit included.
+// An error that is not about a row (models.DatabaseFault) is err: tx must be
+// rolled back, as the rows can be stored later. Any other is of a row, which
+// would fail each time, or of a connection that was lost in another way. Then
+// every later statement fails as well, the commit included.
 func createRows[T any](tx *gorm.DB, rows []*T, resetID func(*T)) (refused int, err error) {
 	if len(rows) == 0 {
 		return 0, nil

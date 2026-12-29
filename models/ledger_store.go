@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"reflect"
 	"slices"
@@ -86,13 +89,13 @@ func noPartition(err error) bool {
 
 // RefusesData reports whether err is about the rows, so that the same rows fail
 // each time: of Postgres the classes 22 (data exception), 23 (integrity
-// constraint violation) and 54 (a limit, such as a value too long for an index),
-// and of SQLite TOOBIG, CONSTRAINT and MISMATCH. Any other error (a lock, the
-// disk, the connection, a canceled context) is not.
+// constraint violation) and the code 54000 (a value too long for an index), and of
+// SQLite TOOBIG, CONSTRAINT and MISMATCH. Any other error (a lock, the disk, the
+// connection, a canceled context) is not.
 func RefusesData(err error) bool {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
-		return slices.Contains([]string{"22", "23", "54"}, pg.Code[:min(len(pg.Code), 2)])
+		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23") || pg.Code == "54000"
 	}
 	for _, translated := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, gorm.ErrCheckConstraintViolated} {
 		if errors.Is(err, translated) { // gorm.Config.TranslateError
@@ -102,10 +105,16 @@ func RefusesData(err error) bool {
 	return slices.Contains([]int{18, 19, 20}, sqliteCode(err))
 }
 
-// DatabaseFault reports whether err is the database's own and not about the rows:
-// a lock, the disk, a missing table. They may be stored later. It is false for an
-// error of the client's side, such as a value that the driver does not take.
+// DatabaseFault reports whether err is of the database or the connection and not
+// about the rows: a lock, the disk, a missing table, a canceled context. The rows
+// may be stored later. It is false for a value that the driver does not take,
+// and for an error that is not known.
 func DatabaseFault(err error) bool {
+	for _, gone := range []error{driver.ErrBadConn, sql.ErrTxDone, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, gone) {
+			return true
+		}
+	}
 	var pg *pgconn.PgError
 	return (errors.As(err, &pg) || sqliteCode(err) != 0) && !RefusesData(err)
 }

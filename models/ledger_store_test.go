@@ -184,7 +184,7 @@ func TestRefusesData_SQLite(t *testing.T) {
 		t.Helper()
 		require.ErrorContains(t, err, contains, name)
 		assert.False(t, models.RefusesData(err), "%s: %v", name, err)
-		assert.Equal(t, name != "canceled" && name != "connection", models.DatabaseFault(err), "%s: %v", name, err)
+		assert.True(t, models.DatabaseFault(err), "%s: %v", name, err)
 	}
 	require.NoError(t, other.Exec("BEGIN IMMEDIATE").Error)
 	refuses("busy", "database is locked", db.Exec("INSERT INTO a VALUES (3, 1)").Error)
