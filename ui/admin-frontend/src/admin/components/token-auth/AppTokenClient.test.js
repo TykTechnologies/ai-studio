@@ -134,7 +134,7 @@ it("names the App holding the client, with a link to it", async () => {
 
 it("shows a reader the client read-only, with the issuer's name", async () => {
   renderPanel({ canWrite: false });
-  expect(await within(panel()).findByText("Entra, tenant t1, client c1")).toBeInTheDocument();
+  await waitFor(() => expect(panel()).toHaveTextContent("Entra, tenant t1, client c1"));
   expect(within(panel()).queryByRole("button", { name: "Save client" })).not.toBeInTheDocument();
   expect(apiClient.get).not.toHaveBeenCalledWith("/token-auth/issuer-options");
 });
@@ -269,7 +269,8 @@ it("does not call a client registered in the portal auto-provisioned", async () 
   binding = { ...stored, approval_status: "pending" };
   renderPanel();
   const banner = await screen.findByTestId("token-client-pending");
-  expect(banner).toHaveTextContent(/registered in the portal for client/);
+  expect(banner).toHaveTextContent(/registered in the portal for the client below/);
+  expect(within(banner).getByTestId("token-client-identity")).toHaveTextContent("Client ID: c1Issuer: Entra (entra)Tenant: t1");
   expect(within(banner).queryByText("Permissions:")).not.toBeInTheDocument();
 });
 
@@ -278,4 +279,39 @@ it("shows no banner for an App that awaits nothing", async () => {
   renderPanel();
   await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/apps/7/token-binding"));
   expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+});
+
+describe("an agent that registered with a Workload Authorization Grant", () => {
+  const admin = { isAdmin: true, can: () => true, canIn: () => true, canAnywhere: () => true };
+  beforeEach(() => {
+    binding = { ...pending, origin: "wag", tenant_id: "https://idp/", client_id: "spiffe://example.org/bill\u202eing\u200b" };
+  });
+
+  it("is named in the banner with its hidden characters shown", async () => {
+    usePermissions.mockReturnValue(admin);
+    renderPanel({ agent: true });
+    const banner = await screen.findByTestId("token-client-pending");
+    const sub = within(banner).getByTestId("identity-client");
+    expect(sub).toHaveTextContent("spiffe://example.org/billbidi control RLO U+202Eingzero-width ZWSP U+200B");
+    expect(banner.textContent).not.toMatch(/[\u202e\u200b]/);
+    expect(within(banner).getByTestId("identity-tenant").textContent).toBe("https://idp/");
+    expect(banner).toHaveTextContent("Issuer: Entra (entra)");
+    expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("is approved by an administrator only", async () => {
+    renderPanel({ agent: true });
+    const banner = await screen.findByTestId("token-client-pending");
+    expect(within(banner).getByText("An administrator must approve an agent that uses Workload Authorization Grants.")).toBeInTheDocument();
+    expect(within(banner).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(banner).getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("is kept and revoked when it is rejected", async () => {
+    const { onRejected } = renderPanel({ agent: true });
+    fireEvent.click(within(await screen.findByTestId("token-client-pending")).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText(/revokes the agent permanently\. Its client stays refused until/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reject and revoke" }));
+    await waitFor(() => expect(onRejected).toHaveBeenCalledWith(true));
+  });
 });

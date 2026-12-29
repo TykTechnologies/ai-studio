@@ -766,6 +766,16 @@ describe("AgentIdentityDetail", () => {
       expect(screen.getByTestId("binding-7")).toHaveTextContent("agent-b (tenant t1)");
     });
 
+    it("shows characters of an identity that cannot be seen", async () => {
+      svc.listBindings.mockResolvedValue([
+        { id: 6, kind: "token_client", value: "agent\u202e-1", tenant_id: "t\u200b1", approval_status: "pending" },
+      ]);
+      renderDetail();
+      const row = await screen.findByTestId("binding-6");
+      expect(row).toHaveTextContent("agentbidi control RLO U+202E-1 (tenant tzero-width ZWSP U+200B1)");
+      expect(row.textContent).not.toMatch(/[\u202e\u200b]/);
+    });
+
     it("reads the identities again after a status change, which switches the key", async () => {
       const own = { kind: "key", own_key: true, assurance_levels: ["key"] };
       svc.listBindings.mockResolvedValueOnce([own]).mockResolvedValue([{ ...own, switched_off: true }]);

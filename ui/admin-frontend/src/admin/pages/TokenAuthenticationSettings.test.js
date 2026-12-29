@@ -107,6 +107,23 @@ describe("issuer helpers", () => {
     expect(issuerBody(issuerDraft({ ...storedIssuer, accept_id_jag: true })).accept_id_jag).toBe(true);
   });
 
+  it("keeps the Workload Authorization Grant settings, off unless set", () => {
+    expect(issuerBody(issuerDraft(null))).toMatchObject({ accept_wag: false, wag_token_ttl_seconds: 600 });
+    expect(issuerBody(issuerDraft(storedIssuer))).toMatchObject({ accept_wag: false, wag_token_ttl_seconds: 600, client_id_claim: "azp" });
+    expect(issuerBody(issuerDraft({ ...storedIssuer, accept_wag: true, wag_token_ttl_seconds: 900 }))).toMatchObject({ accept_wag: true, wag_token_ttl_seconds: 900 });
+  });
+
+  it("validates the lifetime of grants' tokens while they are accepted", () => {
+    const d = { ...issuerDraft(storedIssuer), accept_wag: true };
+    ["60", "3600", " 900 "].forEach((v) => expect(validateIssuer({ ...d, wag_token_ttl_seconds: v })).toEqual({}));
+    ["", "59", "3601", "1.5", "1e3", "ten"].forEach((v) =>
+      expect(validateIssuer({ ...d, wag_token_ttl_seconds: v })).toEqual({ wag_token_ttl_seconds: "A whole number of seconds from 60 to 3600" }),
+    );
+    const off = { ...d, accept_wag: false, wag_token_ttl_seconds: "ten" };
+    expect(validateIssuer(off)).toEqual({});
+    expect(issuerBody(off).wag_token_ttl_seconds).toBe(600);
+  });
+
   it("validates the slug, header names and unchosen secrets", () => {
     const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", audience: "api://gw", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
     expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);
@@ -282,6 +299,73 @@ describe("Issuers", () => {
       "/token-auth/issuers/4",
       expect.objectContaining({ audience: "api://reports", request_headers: { "X-Api-Key": "[redacted]" } }),
     );
+  });
+
+  describe("Workload Authorization Grants", () => {
+    const WAG_SWITCH = "Accept Workload Authorization Grants (preview)";
+    const openEdit = async (issuer) => {
+      state.issuers = [issuer];
+      renderPage();
+      fireEvent.click(within(await issuersSection()).getByRole("button", { name: /Edit/ }));
+      return screen.findByRole("dialog");
+    };
+
+    it("switching them on shows the lifetime and the notes, and sets the client ID claim to sub", async () => {
+      const dialog = await openEdit(storedIssuer);
+      expect(within(dialog).queryByLabelText("Token lifetime (seconds)")).not.toBeInTheDocument();
+      fireEvent.click(within(dialog).getByLabelText(WAG_SWITCH));
+      expect(within(dialog).getByLabelText("Token lifetime (seconds)")).toHaveValue("600");
+      expect(within(dialog).getByLabelText("Client ID claim")).toHaveValue("sub");
+      expect(within(dialog).getByLabelText("Client ID claim")).toBeDisabled();
+      expect(within(dialog).getByText(/Agents already approved for this issuer can use grants at once/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/set the tenant claim to iss/)).toHaveTextContent("add the tenant claim (tid) with your tenant's value");
+
+      fireEvent.change(within(dialog).getByLabelText("Token lifetime (seconds)"), { target: { value: "900" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(apiClient.put).toHaveBeenCalledWith(
+          "/token-auth/issuers/4",
+          expect.objectContaining({ accept_wag: true, wag_token_ttl_seconds: 900, client_id_claim: "sub" }),
+        ),
+      );
+    });
+
+    it("switching them off again brings the client ID claim back", async () => {
+      const dialog = await openEdit(storedIssuer);
+      fireEvent.click(within(dialog).getByLabelText(WAG_SWITCH));
+      fireEvent.click(within(dialog).getByLabelText(WAG_SWITCH));
+      expect(within(dialog).getByLabelText("Client ID claim")).toHaveValue("azp");
+      expect(within(dialog).getByLabelText("Client ID claim")).toBeEnabled();
+      expect(within(dialog).queryByLabelText("Token lifetime (seconds)")).not.toBeInTheDocument();
+    });
+
+    it("editing only the name keeps them", async () => {
+      const dialog = await openEdit({ ...storedIssuer, client_id_claim: "sub", tenant_claim: "iss", accept_wag: true, wag_token_ttl_seconds: 1200 });
+      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Entra ID" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(apiClient.put).toHaveBeenCalledWith(
+          "/token-auth/issuers/4",
+          expect.objectContaining({ name: "Entra ID", accept_wag: true, wag_token_ttl_seconds: 1200, client_id_claim: "sub", tenant_claim: "iss" }),
+        ),
+      );
+    });
+
+    it("shows the server's refusal to change the claims while clients are bound", async () => {
+      const refusal = "the issuer URL, tenant claim and client id claim of an issuer that accepts Workload Authorization Grants cannot change while clients are bound to it (2): remove their App bindings first";
+      apiClient.put.mockImplementation(() => fail(400, refusal));
+      const scroll = jest.fn();
+      window.HTMLElement.prototype.scrollIntoView = scroll;
+      try {
+        const dialog = await openEdit(storedIssuer);
+        fireEvent.click(within(dialog).getByLabelText(WAG_SWITCH));
+        fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+        expect(await within(dialog).findByText(refusal)).toBeInTheDocument();
+        expect(scroll).toHaveBeenCalled();
+      } finally {
+        delete window.HTMLElement.prototype.scrollIntoView;
+      }
+    });
   });
 
   it("shows the API's error inline in the dialog", async () => {

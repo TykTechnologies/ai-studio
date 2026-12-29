@@ -1026,8 +1026,8 @@ const AppDetails = () => {
               });
               fetchAppDetails();
             }}
-            onRejected={() => {
-              if (!isMemberApp(app.attributes)) {
+            onRejected={(kept) => {
+              if (!kept) {
                 navigate("/admin/apps", { state: { snackbar: { message: `${app.attributes.kind === "agent" ? "Agent" : "App"} rejected and deleted`, severity: "success" } } });
                 return;
               }
