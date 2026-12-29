@@ -68,7 +68,7 @@ func insertLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) error {
 }
 
 // noPartition reports Postgres' refusal of a row its table has no partition
-// for. The ledger's tables have no check constraint, which has the same code.
+// for. The partitioned tables have no check constraint, which has the same code.
 func noPartition(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23514"

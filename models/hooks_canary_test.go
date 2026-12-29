@@ -46,6 +46,8 @@ var (
 	_ callbacks.BeforeSaveInterface = (*WebhookTarget)(nil)
 	_ callbacks.AfterSaveInterface  = (*WebhookTarget)(nil)
 	_ callbacks.AfterFindInterface  = (*WebhookTarget)(nil)
+
+	_ callbacks.BeforeSaveInterface = (*BudgetBehaviour)(nil)
 )
 
 // A live check that hooks fire: a Dashboard access token is stored encrypted

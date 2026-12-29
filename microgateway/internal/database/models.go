@@ -371,6 +371,8 @@ type Filter struct {
 	// configuration JSON as the hub rendered it for the edge.
 	Kind   string `gorm:"default:'script'" json:"kind"`
 	Config string `gorm:"type:text" json:"config"`
+	// Mode is "enforce" or "log_only", as models.Filter.Mode on the hub.
+	Mode string `gorm:"size:16;not null;default:'enforce'" json:"mode"`
 
 	// Hub-and-Spoke Configuration
 	Namespace      string    `gorm:"default:'';index:idx_filter_namespace" json:"namespace"` // Empty = global, specific = filtered to edge
@@ -713,6 +715,17 @@ type BudgetSpend struct {
 	Spent       float64 `gorm:"not null"`
 	// UpdatedAt is when the spend was taken from memory.
 	UpdatedAt time.Time
+}
+
+// SessionSpend is what a coding session has spent, in the unit of its caps
+// (Enterprise, models.SessionCap). The client names the session, so it counts only
+// within its App and resolved user. A row idle for long enough is removed.
+type SessionSpend struct {
+	AppID     uint      `gorm:"primaryKey;autoIncrement:false"`
+	UserID    uint      `gorm:"primaryKey;autoIncrement:false"`
+	SessionID string    `gorm:"primaryKey;size:255"`
+	Spent     float64   `gorm:"not null"`
+	UpdatedAt time.Time `gorm:"index"`
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

@@ -27,6 +27,8 @@ var encryptedColumns = []struct {
 	{"datasources", []string{"db_conn_api_key", "db_conn_string"}},
 	{"embedders", []string{"api_key"}},
 	{"ledger_keys", []string{"secret_encrypted"}},
+	{"policy_signing_keys", []string{"private_key_encrypted"}},
+	{"vendor_connectors", []string{"api_key_encrypted"}},
 }
 
 // jsonColumns are the encryptedColumns that hold a JSON object whose

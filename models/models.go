@@ -221,7 +221,33 @@ func InitModels(db *gorm.DB) error {
 		&ProjectInvite{},
 		&ProjectRole{},
 		&ProjectSettings{},
+		// Coding-agent governance controls (TAS-98; Enterprise except the
+		// repositories, tables exist in CE)
+		&ToolDecisionSettings{},
+		&PolicySigningKey{},
+		&AgentPolicyGroupAssignment{},
+		&PolicyRollout{},
+		&ToolDefinitionPin{},
+		&InstructionFileVersion{},
+		&IntegrityAlert{},
+		&IntegrityAlertSession{},
+		&VendorConnector{},
+		&VendorUsageDay{},
+		&VendorIdentity{},
+		&VendorSeatPrice{},
+		&BypassFinding{},
+		&VCSRepository{},
+		&WorkUnitRepository{},
+		&VCSReport{},
+		&RepositoryUsageDaily{},
+		&BudgetBehaviour{},
+		&SessionCap{},
+		&BudgetLogOnlyHit{},
+		&GovernanceOutbox{},
 	); err != nil {
+		return err
+	}
+	if err := migrateToolDecisions(db); err != nil {
 		return err
 	}
 

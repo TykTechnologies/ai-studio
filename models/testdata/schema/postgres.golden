@@ -70,6 +70,19 @@ TABLE agent_policy_assignments
   column checksum character varying(varchar) nullable=NO len=128 default=''::character varying
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE agent_policy_group_assignments
+  constraint agent_policy_group_assignments_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX agent_policy_group_assignments_pkey ON agent_policy_group_assignments USING btree (id)
+  index CREATE INDEX idx_agent_policy_group_assignments_pack_id ON agent_policy_group_assignments USING btree (pack_id)
+  index CREATE UNIQUE INDEX idx_agent_policy_group_priority ON agent_policy_group_assignments USING btree (agent_type, priority)
+  index CREATE UNIQUE INDEX idx_agent_policy_group_team ON agent_policy_group_assignments USING btree (group_id, agent_type)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('agent_policy_group_assignments_id_seq'::regclass)
+  column group_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column priority bigint(int8) nullable=NO precision=64 scale=0
+  column pack_id character varying(varchar) nullable=NO len=255
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE agent_trace_agents
   constraint agent_trace_agents_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX agent_trace_agents_pkey ON agent_trace_agents USING btree (id)
@@ -570,6 +583,47 @@ TABLE branding_settings
   column secondary_color text(text) nullable=YES
   column background_color text(text) nullable=YES
   column custom_css text(text) nullable=YES
+TABLE budget_behaviours
+  constraint budget_behaviours_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX budget_behaviours_pkey ON budget_behaviours USING btree (id)
+  index CREATE UNIQUE INDEX idx_budget_behaviours_scope ON budget_behaviours USING btree (scope, scope_id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('budget_behaviours_id_seq'::regclass)
+  column scope character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column thresholds text(text) nullable=YES
+  column mode character varying(varchar) nullable=NO len=16 default=''::character varying
+  column action character varying(varchar) nullable=NO len=16 default='block'::character varying
+  column model character varying(varchar) nullable=NO len=255 default=''::character varying
+  column hard_limit numeric(numeric) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE budget_log_only_hits
+  constraint budget_log_only_hits_pkey PRIMARY KEY (scope, scope_id, period_start)
+  index CREATE UNIQUE INDEX budget_log_only_hits_pkey ON budget_log_only_hits USING btree (scope, scope_id, period_start)
+  column scope character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column period_start timestamp with time zone(timestamptz) nullable=NO
+  column count bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+TABLE bypass_findings
+  constraint bypass_findings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX bypass_findings_pkey ON bypass_findings USING btree (id)
+  index CREATE UNIQUE INDEX idx_bypass_findings_key ON bypass_findings USING btree (type, vendor, actor, agent_type, user_id)
+  index CREATE INDEX idx_bypass_findings_status ON bypass_findings USING btree (status, last_seen_at)
+  index CREATE INDEX idx_bypass_findings_user_id ON bypass_findings USING btree (user_id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('bypass_findings_id_seq'::regclass)
+  column type character varying(varchar) nullable=NO len=32
+  column vendor character varying(varchar) nullable=NO len=32 default=''::character varying
+  column actor character varying(varchar) nullable=NO len=255 default=''::character varying
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column user_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column detail character varying(varchar) nullable=NO len=255 default=''::character varying
+  column status character varying(varchar) nullable=NO len=16 default='open'::character varying
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column acknowledged_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column acknowledged_at timestamp with time zone(timestamptz) nullable=YES
 TABLE c_messages
   constraint c_messages_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX c_messages_pkey ON c_messages USING btree (id)
@@ -725,6 +779,7 @@ TABLE cluster_nodes
   column secret_key_fp character varying(varchar) nullable=YES len=32
   column microgateway_key_fp character varying(varchar) nullable=YES len=32
   column grpc_auth_token_fp character varying(varchar) nullable=YES len=32
+  column policy_format bigint(int8) nullable=YES precision=64 scale=0
 TABLE compliance_events
   constraint compliance_events_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX compliance_events_pkey ON compliance_events USING btree (id)
@@ -1063,8 +1118,24 @@ TABLE filters
   column script bytea(bytea) nullable=YES
   column response_filter boolean(bool) nullable=YES default=false
   column kind text(text) nullable=YES default='script'::text
+  column mode character varying(varchar) nullable=NO len=16 default='enforce'::character varying
   column config json(json) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+TABLE governance_outbox
+  constraint governance_outbox_pkey PRIMARY KEY (event_id)
+  index CREATE UNIQUE INDEX governance_outbox_pkey ON governance_outbox USING btree (event_id)
+  index CREATE INDEX idx_governance_outbox_pending ON governance_outbox USING btree (published_at, created_at)
+  index CREATE INDEX idx_governance_outbox_subject ON governance_outbox USING btree (topic, subject_id)
+  column event_id character varying(varchar) nullable=NO len=36
+  column topic character varying(varchar) nullable=NO len=64
+  column subject_id bigint(int8) nullable=NO precision=64 scale=0
+  column payload text(text) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column claimed_by character varying(varchar) nullable=NO len=255 default=''::character varying
+  column claimed_until timestamp with time zone(timestamptz) nullable=YES
+  column published_at timestamp with time zone(timestamptz) nullable=YES
+  column attempts bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column last_error text(text) nullable=YES
 TABLE group_catalogues
   constraint fk_group_catalogues_catalogue FOREIGN KEY (catalogue_id) REFERENCES catalogues(id)
   constraint fk_group_catalogues_group FOREIGN KEY (group_id) REFERENCES groups(id)
@@ -1176,6 +1247,51 @@ TABLE installed_plugin_versions
   column auto_update boolean(bool) nullable=YES default=false
   column last_checked timestamp with time zone(timestamptz) nullable=YES
   column install_source character varying(varchar) nullable=YES len=100
+TABLE instruction_file_versions
+  constraint instruction_file_versions_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_instruction_file_versions_version ON instruction_file_versions USING btree (name, hash_version, key_id, content_hash)
+  index CREATE UNIQUE INDEX instruction_file_versions_pkey ON instruction_file_versions USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('instruction_file_versions_id_seq'::regclass)
+  column name character varying(varchar) nullable=NO len=255
+  column hash_version smallint(int2) nullable=NO precision=16 scale=0 default=1
+  column key_id integer(int4) nullable=NO precision=32 scale=0 default=0
+  column content_hash bytea(bytea) nullable=NO
+  column status character varying(varchar) nullable=NO len=16 default='pending'::character varying
+  column flags text(text) nullable=YES
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column approved_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column approved_at timestamp with time zone(timestamptz) nullable=YES
+  column last_app_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column last_span_id bytea(bytea) nullable=YES
+TABLE integrity_alert_sessions
+  constraint integrity_alert_sessions_pkey PRIMARY KEY (alert_id, app_id, user_id, session_id)
+  index CREATE INDEX idx_integrity_alert_sessions_session ON integrity_alert_sessions USING btree (app_id, user_id, session_id)
+  index CREATE UNIQUE INDEX integrity_alert_sessions_pkey ON integrity_alert_sessions USING btree (alert_id, app_id, user_id, session_id)
+  column alert_id bigint(int8) nullable=NO precision=64 scale=0
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column span_id bytea(bytea) nullable=YES
+  column path_hash bytea(bytea) nullable=YES
+  column confidence character varying(varchar) nullable=NO len=16 default=''::character varying
+  column seen_at timestamp with time zone(timestamptz) nullable=NO
+TABLE integrity_alerts
+  constraint integrity_alerts_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_integrity_alerts_status ON integrity_alerts USING btree (status, last_seen_at)
+  index CREATE UNIQUE INDEX idx_integrity_alerts_version ON integrity_alerts USING btree (kind, version_id)
+  index CREATE UNIQUE INDEX integrity_alerts_pkey ON integrity_alerts USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('integrity_alerts_id_seq'::regclass)
+  column kind character varying(varchar) nullable=NO len=32
+  column version_id bigint(int8) nullable=NO precision=64 scale=0
+  column previous_version_id bigint(int8) nullable=YES precision=64 scale=0
+  column status character varying(varchar) nullable=NO len=16 default='open'::character varying
+  column flags text(text) nullable=YES
+  column opened_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column closed_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column closed_at timestamp with time zone(timestamptz) nullable=YES
 TABLE kv_pairs
   constraint kv_pairs_pkey PRIMARY KEY (store_key)
   index CREATE INDEX idx_kv_pairs_org_id ON kv_pairs USING btree (org_id)
@@ -1511,6 +1627,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
   index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records USING btree (project_id, time_stamp) WHERE ((agent_type_mismatch)::text = 'unexpected'::text)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
+  index CREATE INDEX idx_llm_chat_records_vcs ON llm_chat_records USING btree (vcs_repository_id, vcs_revision) WHERE (vcs_repository_id IS NOT NULL)
   index CREATE UNIQUE INDEX llm_chat_records_pkey ON llm_chat_records USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('llm_chat_records_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
@@ -1567,6 +1684,8 @@ TABLE llm_chat_records
   column price_multiplier numeric(numeric) nullable=YES
   column request_id character varying(varchar) nullable=YES len=64
   column source character varying(varchar) nullable=YES len=16
+  column vcs_repository_id bigint(int8) nullable=YES precision=64 scale=0
+  column vcs_revision character varying(varchar) nullable=YES len=255
   column streaming boolean(bool) nullable=YES
   column ttft_ms bigint(int8) nullable=YES precision=64 scale=0
   column first_answer_ms bigint(int8) nullable=YES precision=64 scale=0
@@ -2449,6 +2568,8 @@ TABLE policy_clients
   column served_via character varying(varchar) nullable=NO len=32 default=''::character varying
   column served_at timestamp with time zone(timestamptz) nullable=YES
   column reported_etag character varying(varchar) nullable=NO len=128 default=''::character varying
+  column bundle_version character varying(varchar) nullable=YES len=64
+  column last_upload_at timestamp with time zone(timestamptz) nullable=YES
   column expires_at timestamp with time zone(timestamptz) nullable=NO
 TABLE policy_pack_versions
   constraint policy_pack_versions_pkey PRIMARY KEY (id)
@@ -2470,6 +2591,29 @@ TABLE policy_packs
   column current_version character varying(varchar) nullable=NO len=64 default=''::character varying
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE policy_rollouts
+  constraint policy_rollouts_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_policy_rollouts_active ON policy_rollouts USING btree (pack_id) WHERE ((state)::text = 'active'::text)
+  index CREATE INDEX idx_policy_rollouts_pack_id ON policy_rollouts USING btree (pack_id)
+  index CREATE UNIQUE INDEX policy_rollouts_pkey ON policy_rollouts USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('policy_rollouts_id_seq'::regclass)
+  column pack_id character varying(varchar) nullable=NO len=255
+  column version character varying(varchar) nullable=NO len=64
+  column group_ids text(text) nullable=NO
+  column state character varying(varchar) nullable=NO len=16
+  column created_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column ended_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column ended_at timestamp with time zone(timestamptz) nullable=YES
+TABLE policy_signing_keys
+  constraint chk_policy_signing_keys_encrypted CHECK ((private_key_encrypted ~~ '$ENC/%'::text))
+  constraint policy_signing_keys_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX policy_signing_keys_pkey ON policy_signing_keys USING btree (id)
+  column id character varying(varchar) nullable=NO len=64
+  column public_key text(text) nullable=NO
+  column private_key_encrypted text(text) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=NO
+  column activated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE pool_vendors
   constraint fk_model_pools_vendors FOREIGN KEY (pool_id) REFERENCES model_pools(id) ON DELETE CASCADE
   constraint fk_pool_vendors_llm FOREIGN KEY (llm_id) REFERENCES llms(id)
@@ -2796,6 +2940,21 @@ TABLE registered_plugins
   column loaded_at timestamp with time zone(timestamptz) nullable=YES
   column load_error text(text) nullable=YES
   column asset_paths text(text) nullable=YES
+TABLE repository_usage_daily
+  constraint repository_usage_daily_pkey PRIMARY KEY (day, repository_id, currency)
+  index CREATE INDEX idx_repository_usage_daily_repository_day ON repository_usage_daily USING btree (repository_id, day)
+  index CREATE UNIQUE INDEX repository_usage_daily_pkey ON repository_usage_daily USING btree (day, repository_id, currency)
+  column day date(date) nullable=NO
+  column repository_id bigint(int8) nullable=NO precision=64 scale=0
+  column currency character varying(varchar) nullable=NO len=8
+  column requests bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column response_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column total_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost numeric(numeric) nullable=NO default=0
 TABLE retention_runs
   constraint retention_runs_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_retention_runs_dataset_started ON retention_runs USING btree (dataset, started_at)
@@ -2922,6 +3081,20 @@ TABLE semantic_routers
   column settings text(text) nullable=YES
   column routes text(text) nullable=YES
   column embedder_id bigint(int8) nullable=YES precision=64 scale=0
+TABLE session_caps
+  constraint session_caps_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_session_caps_scope ON session_caps USING btree (scope, scope_id, autonomy_class)
+  index CREATE UNIQUE INDEX session_caps_pkey ON session_caps USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('session_caps_id_seq'::regclass)
+  column scope character varying(varchar) nullable=NO len=16
+  column scope_id character varying(varchar) nullable=NO len=64
+  column autonomy_class character varying(varchar) nullable=NO len=16 default=''::character varying
+  column amount numeric(numeric) nullable=NO
+  column action character varying(varchar) nullable=NO len=16 default='block'::character varying
+  column model character varying(varchar) nullable=NO len=255 default=''::character varying
+  column hard_limit numeric(numeric) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE spend_anomalies
   constraint spend_anomalies_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_spend_anomalies_open ON spend_anomalies USING btree (scope_type, scope_id, currency) WHERE (((status)::text = 'open'::text) OR ((status)::text = 'acknowledged'::text))
@@ -3369,6 +3542,57 @@ TABLE tool_catalogues
   column short_description text(text) nullable=YES
   column long_description text(text) nullable=YES
   column icon text(text) nullable=YES
+TABLE tool_decision_settings
+  constraint tool_decision_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX tool_decision_settings_pkey ON tool_decision_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column retention_days bigint(int8) nullable=NO precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE tool_decisions
+  partition by RANGE (decided_at)
+  constraint tool_decisions_pkey PRIMARY KEY (decision_id, decided_at)
+  index CREATE INDEX idx_tool_decisions_decided ON ONLY tool_decisions USING btree (decided_at)
+  index CREATE INDEX idx_tool_decisions_outcome ON ONLY tool_decisions USING btree (outcome, decided_at)
+  index CREATE INDEX idx_tool_decisions_session ON ONLY tool_decisions USING btree (session_id, decided_at)
+  index CREATE INDEX idx_tool_decisions_user ON ONLY tool_decisions USING btree (user_id, decided_at)
+  index CREATE UNIQUE INDEX tool_decisions_pkey ON ONLY tool_decisions USING btree (decision_id, decided_at)
+  column decision_id character varying(varchar) nullable=NO len=64
+  column decided_at timestamp with time zone(timestamptz) nullable=NO
+  column received_at timestamp with time zone(timestamptz) nullable=NO
+  column app_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column session_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column tool_kind character varying(varchar) nullable=NO len=16
+  column mcp_server character varying(varchar) nullable=NO len=255 default=''::character varying
+  column tool character varying(varchar) nullable=NO len=255 default=''::character varying
+  column pack_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column pack_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column rule_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column outcome character varying(varchar) nullable=NO len=16 default=''::character varying
+  column mode character varying(varchar) nullable=NO len=16 default=''::character varying
+  column gap character varying(varchar) nullable=NO len=64 default=''::character varying
+TABLE tool_definition_pins
+  constraint tool_definition_pins_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_tool_definition_pins_version ON tool_definition_pins USING btree (agent_type, wire_format, server, tool, hash_version, key_id, definition_hash)
+  index CREATE UNIQUE INDEX tool_definition_pins_pkey ON tool_definition_pins USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_definition_pins_id_seq'::regclass)
+  column agent_type character varying(varchar) nullable=NO len=64
+  column wire_format character varying(varchar) nullable=NO len=32
+  column server character varying(varchar) nullable=NO len=255
+  column tool character varying(varchar) nullable=NO len=255
+  column hash_version smallint(int2) nullable=NO precision=16 scale=0 default=1
+  column key_id integer(int4) nullable=NO precision=32 scale=0 default=0
+  column definition_hash bytea(bytea) nullable=NO
+  column status character varying(varchar) nullable=NO len=16 default='pending'::character varying
+  column flags text(text) nullable=YES
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column approved_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column approved_at timestamp with time zone(timestamptz) nullable=YES
+  column last_app_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column last_span_id bytea(bytea) nullable=YES
 TABLE tool_dependencies
   constraint fk_tool_dependencies_dependencies FOREIGN KEY (dependency_id) REFERENCES tools(id)
   constraint fk_tool_dependencies_tool FOREIGN KEY (tool_id) REFERENCES tools(id)
@@ -3716,6 +3940,87 @@ TABLE users
   column session_expires_at timestamp with time zone(timestamptz) nullable=YES
   column metadata json(json) nullable=YES
   column account_type character varying(varchar) nullable=NO len=16 default=''::character varying
+TABLE vcs_reports
+  constraint vcs_reports_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_vcs_reports_expires_at ON vcs_reports USING btree (expires_at)
+  index CREATE UNIQUE INDEX idx_vcs_reports_session ON vcs_reports USING btree (app_id, user_id, session_id)
+  index CREATE UNIQUE INDEX vcs_reports_pkey ON vcs_reports USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vcs_reports_id_seq'::regclass)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column type character varying(varchar) nullable=NO len=16
+  column repository character varying(varchar) nullable=NO len=512 default=''::character varying
+  column revision character varying(varchar) nullable=NO len=255 default=''::character varying
+  column received_at timestamp with time zone(timestamptz) nullable=NO
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
+TABLE vcs_repositories
+  constraint vcs_repositories_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_vcs_repositories_url ON vcs_repositories USING btree (url)
+  index CREATE UNIQUE INDEX vcs_repositories_pkey ON vcs_repositories USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vcs_repositories_id_seq'::regclass)
+  column type character varying(varchar) nullable=NO len=16
+  column url character varying(varchar) nullable=NO len=512
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE vendor_connectors
+  constraint chk_vendor_connectors_encrypted CHECK ((api_key_encrypted ~~ '$ENC/%'::text))
+  constraint vendor_connectors_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX vendor_connectors_pkey ON vendor_connectors USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vendor_connectors_id_seq'::regclass)
+  column vendor character varying(varchar) nullable=NO len=32
+  column name character varying(varchar) nullable=NO len=255
+  column api_key_encrypted text(text) nullable=NO
+  column config json(json) nullable=YES
+  column paused boolean(bool) nullable=NO default=false
+  column imported_through date(date) nullable=YES
+  column last_run_at timestamp with time zone(timestamptz) nullable=YES
+  column last_error text(text) nullable=NO default=''::text
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE vendor_identities
+  constraint vendor_identities_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_vendor_identities_actor ON vendor_identities USING btree (vendor, actor)
+  index CREATE INDEX idx_vendor_identities_user_id ON vendor_identities USING btree (user_id)
+  index CREATE UNIQUE INDEX vendor_identities_pkey ON vendor_identities USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vendor_identities_id_seq'::regclass)
+  column vendor character varying(varchar) nullable=NO len=32
+  column actor character varying(varchar) nullable=NO len=255
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE vendor_seat_prices
+  constraint vendor_seat_prices_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_vendor_seat_prices_from ON vendor_seat_prices USING btree (vendor, valid_from)
+  index CREATE UNIQUE INDEX vendor_seat_prices_pkey ON vendor_seat_prices USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vendor_seat_prices_id_seq'::regclass)
+  column vendor character varying(varchar) nullable=NO len=32
+  column valid_from date(date) nullable=NO
+  column price_nanos bigint(int8) nullable=NO precision=64 scale=0
+  column currency character varying(varchar) nullable=NO len=8
+  column seats bigint(int8) nullable=NO precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE vendor_usage_days
+  constraint vendor_usage_days_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_vendor_usage_days_actor ON vendor_usage_days USING btree (vendor, actor, day)
+  index CREATE INDEX idx_vendor_usage_days_day ON vendor_usage_days USING btree (day)
+  index CREATE UNIQUE INDEX idx_vendor_usage_days_key ON vendor_usage_days USING btree (connector_id, day, product, actor_type, actor, currency)
+  index CREATE UNIQUE INDEX vendor_usage_days_pkey ON vendor_usage_days USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('vendor_usage_days_id_seq'::regclass)
+  column connector_id bigint(int8) nullable=NO precision=64 scale=0
+  column vendor character varying(varchar) nullable=NO len=32
+  column product character varying(varchar) nullable=NO len=64
+  column day date(date) nullable=NO
+  column actor_type character varying(varchar) nullable=NO len=16
+  column actor character varying(varchar) nullable=NO len=255
+  column currency character varying(varchar) nullable=NO len=8 default=''::character varying
+  column requests bigint(int8) nullable=YES precision=64 scale=0
+  column input_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column output_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column cache_read_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column cache_write_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column cost_nanos bigint(int8) nullable=YES precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE webhook_deliveries
   constraint webhook_deliveries_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_webhook_deliveries_created ON webhook_deliveries USING btree (created_at)
@@ -3839,6 +4144,16 @@ TABLE whatif_results
   column currency character varying(varchar) nullable=NO len=8 default=''::character varying
   column prices text(text) nullable=NO
   column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE work_unit_repositories
+  constraint work_unit_repositories_pkey PRIMARY KEY (work_unit_id, repository_id)
+  index CREATE INDEX idx_work_unit_repositories_repository_id ON work_unit_repositories USING btree (repository_id)
+  index CREATE UNIQUE INDEX work_unit_repositories_pkey ON work_unit_repositories USING btree (work_unit_id, repository_id)
+  column work_unit_id bigint(int8) nullable=NO precision=64 scale=0
+  column repository_id bigint(int8) nullable=NO precision=64 scale=0
+  column first_revision character varying(varchar) nullable=NO len=255 default=''::character varying
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_revision character varying(varchar) nullable=NO len=255 default=''::character varying
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
 TABLE work_units
   constraint work_units_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_work_units_agent_type_started ON work_units USING btree (agent_type, started_at)

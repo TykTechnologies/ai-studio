@@ -485,7 +485,15 @@ const (
 	//     but older code ignores origin and could approve a waiting agent
 	//     automatically, so WAG is turned on only once every replica is
 	//     upgraded.
-	SchemaVersion          = 100
+	// 101: coding-agent governance controls (midsommar-clean-p9x9.6, TAS-98):
+	//     22 new tables (tool_decisions, partitioned by day on Postgres, to
+	//     governance_outbox), filters.mode (defaulted), policy_clients
+	//     bundle_version and last_upload_at, cluster_nodes.policy_format
+	//     (nullable, NULL on older replicas), and llm_chat_records
+	//     vcs_repository_id and vcs_revision (nullable) with
+	//     idx_llm_chat_records_vcs (models.ConcurrentIndexes). Additive: older
+	//     code ignores them.
+	SchemaVersion          = 101
 	MinReaderSchemaVersion = 94
 )
 

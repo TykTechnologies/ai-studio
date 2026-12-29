@@ -21,8 +21,8 @@ const RelayTopic = "bus.event"
 // events for edges (DirDown), which each replica forwards to the edges whose
 // streams it holds, object change events (system.*), which keep every
 // replica's caches and plugins current, and spend anomaly events
-// (cost.anomaly.*), published by the leader's outbox, so plugins on every
-// replica receive them. Nothing an edge sent (FromEdge) is
+// (cost.anomaly.*) and agent governance events (agent.governance.*),
+// published by the leader's outbox, so plugins on every replica receive them. Nothing an edge sent (FromEdge) is
 // relayed by default: object changes come from Studio, and an edge's
 // system.* event must not make other replicas reload plugins or caches.
 func RelayedByDefault(ev eventbridge.Event) bool {
@@ -30,7 +30,7 @@ func RelayedByDefault(ev eventbridge.Event) bool {
 		return false
 	}
 	return ev.Dir == eventbridge.DirDown || strings.HasPrefix(ev.Topic, "system.") ||
-		eventbridge.IsCostAnomalyTopic(ev.Topic)
+		eventbridge.IsCostAnomalyTopic(ev.Topic) || eventbridge.IsAgentGovernanceTopic(ev.Topic)
 }
 
 // RelayOptions tune a Relay. The zero value gives the defaults.

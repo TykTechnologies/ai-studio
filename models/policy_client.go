@@ -41,6 +41,11 @@ type PolicyClient struct {
 	// client says it, so it is only shown.
 	ReportedETag string `gorm:"column:reported_etag;type:varchar(128);not null;default:''"`
 
+	// BundleVersion is the policy version of the tool rules the client last
+	// fetched, and LastUploadAt when it last sent decisions. NULL if never.
+	BundleVersion *string `gorm:"type:varchar(64)"`
+	LastUploadAt  *time.Time
+
 	// ExpiresAt is when the sign-in ends unless it is renewed.
 	ExpiresAt time.Time `gorm:"not null;index"`
 }

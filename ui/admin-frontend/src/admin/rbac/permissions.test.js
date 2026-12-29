@@ -40,4 +40,10 @@ describe('permissions vocabulary', () => {
     expect(hasPluginGrant(new Set(['plugin:com.example.assets:read']))).toBe(true);
     expect(hasPluginGrant(new Set(['*']))).toBe(true);
   });
+
+  it('has the coding-agent governance permissions', () => {
+    expect(P.TOOL_DECISIONS_READ).toBe('tool-decisions:read');
+    expect(P.AGENT_INTEGRITY_WRITE).toBe('agent-integrity:write');
+    expect(P.VENDOR_USAGE_EXECUTE).toBe('vendor-usage:execute');
+  });
 });
