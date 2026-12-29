@@ -237,7 +237,7 @@ const pendingText = (binding, { ids, known }, projectAgent) => {
   if (!binding.auto_provisioned)
     return `This agent was registered in the portal for the client below and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
   if (isWAGClient(binding))
-    return "This agent registered itself with a Workload Authorization Grant and awaits approval: its grants are refused until it is approved. Its description may hold a name the agent gave itself, which nobody verified: decide by the identity below, and review what it was granted before approving.";
+    return "This agent registered itself with a Workload Authorization Grant and awaits approval: its grants are refused until it is approved. The App's description may hold a name the agent gave itself, which nobody verified: decide by the identity below, and review what it was granted before approving.";
   return `This App was created for the client below from template mappings and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
 };
 
@@ -302,7 +302,9 @@ const PendingBanner = ({ appId, binding, projectAgent, agent = projectAgent, can
   const spiffeIds = pendingSpiffe.ids;
   const wag = isWAGClient(binding);
   // Approving a SPIFFE ID takes an administrator, as adding one does; so does
-  // an agent that uses Workload Authorization Grants.
+  // an agent that registered with a Workload Authorization Grant. The server
+  // also refuses anyone else an agent whose issuer accepts grants, however it
+  // was registered; that is not known here, so its answer is shown.
   const needsAdmin = !isAdmin && (wag || spiffeIds?.length > 0);
   const keptRevoked = projectAgent || wag;
   const [busy, setBusy] = useState(false);
