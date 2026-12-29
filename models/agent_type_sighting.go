@@ -244,7 +244,8 @@ func PurgeDiscoveredAgentTypes(db *gorm.DB, now time.Time) (n int, err error) {
 func dropStaleAgentTypes(tx *gorm.DB, n int, cutoff time.Time) (int, error) {
 	stale := func() *gorm.DB {
 		return tx.Where("status = ? AND last_seen_at < ?", AgentTypeStatusDiscovered, cutoff).
-			Where("id NOT IN (?)", tx.Model(&AgentPolicyAssignment{}).Select("agent_type"))
+			Where("id NOT IN (SELECT agent_type FROM agent_policy_assignments)").
+			Where("id NOT IN (SELECT agent_type FROM agent_policy_group_assignments)")
 	}
 	// The rows are locked before the DELETE looks at the assignments again: one
 	// made in the meantime (PolicyPackService.Assign locks the type) then

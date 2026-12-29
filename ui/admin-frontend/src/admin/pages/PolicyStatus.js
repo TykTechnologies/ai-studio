@@ -4,7 +4,8 @@ import { Alert, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mu
 import DataTable from "../components/common/DataTable";
 import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge";
 import RequirePermission from "../components/rbac/RequirePermission";
-import { useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
+import { teamText } from "../components/agent-policies/assignmentText";
+import { useAssignedProjects, useAssignedTeams, useLoaded } from "../components/agent-policies/useAgentPolicies";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
 import { useEdition } from "../context/EditionContext";
@@ -42,6 +43,14 @@ const policyVersion = (ref) =>
     "None"
   );
 
+/** Which assignment applies to the user of a sign-in. */
+const assignedTo = (target, teams) => {
+  if (!target) return "";
+  if (target.group_id) return `Through team ${teamText(target.group_id, teams)}`;
+  if (!target.project_id) return "Studio-wide";
+  return target.agent_type ? "For the agent type in the project" : "For the whole project";
+};
+
 const Title = () => (
   <TitleBox top="64px">
     <Typography variant="headingXLarge" component="h1">
@@ -76,6 +85,7 @@ const PolicyStatusList = () => {
   const { data, error, reload } = useLoaded(fetchPage);
   const clients = data?.clients || NONE;
   const projects = useAssignedProjects(clients);
+  const teams = useAssignedTeams(useMemo(() => clients.map((c) => c.assigned_to || {}), [clients]));
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
   const columns = [
@@ -95,7 +105,16 @@ const PolicyStatusList = () => {
       headerName: "Project",
       renderCell: (c) => (c.project_id ? projectNames.get(c.project_id) || `Project ${c.project_id}` : "–"),
     },
-    { field: "assigned", headerName: "Assigned", renderCell: (c) => policyVersion(c.assigned) },
+    {
+      field: "assigned",
+      headerName: "Assigned",
+      renderCell: (c) => (
+        <>
+          {policyVersion(c.assigned)}
+          <Details>{assignedTo(c.assigned_to, teams)}</Details>
+        </>
+      ),
+    },
     {
       field: "served",
       headerName: "Last served",

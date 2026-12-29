@@ -62,7 +62,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForClaudeCode(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForClaudeCode(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		a.recordPolicyServed(c, r, nil, models.PolicyViaManagedSettings)
 		c.Status(http.StatusNoContent)
@@ -109,7 +109,7 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForCodex(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForCodex(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		empty, err := codex.Bundle("", "", nil)
 		if err != nil {
@@ -166,7 +166,7 @@ func (a *API) handlePolicyHelper(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	switch {
 	case errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
 		a.recordPolicyServed(c, r, nil, models.PolicyViaPolicyHelper)

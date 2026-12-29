@@ -565,6 +565,7 @@ func (a *API) rollbackPolicyPack(c *gin.Context) {
 }
 
 // @Summary List policy pack assignments
+// @Description Those of teams are at /policy-team-assignments.
 // @Tags policy-packs
 // @Produce json
 // @Param pack_id query string false "Only this pack's"
@@ -581,7 +582,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack
-// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
+// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type for one of the user's teams (PUT /policy-team-assignments), then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -615,12 +616,22 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange, confirmed []string) {
 	out := audit.Change{Confirmed: confirmed}
 	if change.Old != nil {
-		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
+		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), policyAssignmentRow(change.Old)
 	}
 	if change.New != nil {
-		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), change.New
+		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), policyAssignmentRow(change.New)
 	}
 	audit.ReportChange(c, out)
+}
+
+// policyAssignmentRow is a's database row, which for a team's is one of
+// another table.
+func policyAssignmentRow(a *models.AgentPolicyAssignment) any {
+	if a.GroupID == nil {
+		return a
+	}
+	return &models.AgentPolicyGroupAssignment{ID: a.ID, GroupID: *a.GroupID, AgentType: a.AgentType, Priority: a.Priority,
+		PackID: a.PackID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
 }
 
 // @Summary Remove a policy pack assignment

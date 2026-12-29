@@ -154,7 +154,7 @@ func (a *API) projectAgentSetups(ctx context.Context, user *models.User, project
 		return nil, errSetupInactive
 	}
 	in := services.AgentSetupInput{
-		ProjectID: mp.Project.ID, ProjectCode: mp.Project.BudgetCode, ProviderID: provider,
+		ProjectID: mp.Project.ID, ProjectCode: mp.Project.BudgetCode, UserID: user.ID, ProviderID: provider,
 		GatewayURL: config.Get("").ProxyURL,
 	}
 	for _, asset := range mp.Assets {

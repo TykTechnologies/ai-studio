@@ -37,7 +37,7 @@ func (a *API) getMyAppAgentSetup(c *gin.Context) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", errSetupProviderID)
 		return
 	}
-	in := services.AgentSetupInput{ProviderID: provider, GatewayURL: config.Get("").ProxyURL, NoSignIn: true}
+	in := services.AgentSetupInput{UserID: app.UserID, ProviderID: provider, GatewayURL: config.Get("").ProxyURL, NoSignIn: true}
 	for _, llm := range app.LLMs {
 		in.ProviderIDs = append(in.ProviderIDs, llm.ID)
 	}

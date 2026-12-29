@@ -259,11 +259,11 @@ func (s *AgentTypeService) Delete(id string, userID uint) error {
 		if t.Status == models.AgentTypeStatusBuiltin {
 			return ErrAgentTypeBuiltin
 		}
-		var n int64
-		if err := tx.Model(&models.AgentPolicyAssignment{}).Where("agent_type = ?", id).Count(&n).Error; err != nil {
+		assigned, err := policyAssigned(tx, "agent_type = ?", id)
+		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if assigned {
 			return ErrAgentTypeAssigned
 		}
 		edges = t.Status == models.AgentTypeStatusCustom && t.Detection.UserAgentPattern != ""

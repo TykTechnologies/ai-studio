@@ -121,18 +121,37 @@ func DeleteUserPolicyClients(db *gorm.DB, userID uint) error {
 // AgentPolicies returns ResolveAgentPolicy for many targets, with the
 // assignments read once. An assignment without a published pack is returned
 // with Invalid set, and none is nil.
-func AgentPolicies(db *gorm.DB) (func(agentType string, projectID *uint) *AgentPolicyAssignment, error) {
+func AgentPolicies(db *gorm.DB) (func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment, error) {
 	var rows []AgentPolicyAssignment
 	if err := db.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	ofTeams, err := TeamPolicyAssignments(db)
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, ofTeams...)
 	if err := SetCurrentPolicyVersions(db, rows); err != nil {
 		return nil, err
 	}
-	return func(agentType string, projectID *uint) *AgentPolicyAssignment {
+	var members []struct{ UserID, GroupID uint }
+	if len(ofTeams) > 0 {
+		if err := db.Table("user_groups").Select("user_id, group_id").
+			Where("group_id IN (?)", db.Model(&AgentPolicyGroupAssignment{}).Select("group_id")).Find(&members).Error; err != nil {
+			return nil, err
+		}
+	}
+	teams := map[uint]map[uint]bool{}
+	for _, m := range members {
+		if teams[m.UserID] == nil {
+			teams[m.UserID] = map[uint]bool{}
+		}
+		teams[m.UserID][m.GroupID] = true
+	}
+	return func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment {
 		if agentType == "" {
 			return nil
 		}
-		return applicablePolicy(rows, agentType, projectID)
+		return applicablePolicy(rows, agentType, projectID, teams[userID])
 	}, nil
 }

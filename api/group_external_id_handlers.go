@@ -130,7 +130,12 @@ func (a *API) groupExternalIDRoutes() externalIDRoutes[models.Group] {
 			if !a.mayLeaveGroup(c, g.ID, members) {
 				return errGroupResponseWritten
 			}
-			return a.service.DeleteGroupNoEvent(g.ID)
+			err = a.service.DeleteGroupNoEvent(g.ID)
+			if errors.Is(err, services.ErrGroupHasPolicy) {
+				jsonError(c, http.StatusConflict, "Conflict", err.Error())
+				return errGroupResponseWritten
+			}
+			return err
 		},
 		// The catalogues the caller cannot see were dropped where the group
 		// was read (load, the apply adapter), where the request is known.

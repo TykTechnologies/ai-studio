@@ -840,7 +840,7 @@ func signInBinding(tx *gorm.DB, grant tokenGrant) (models.SignInBinding, *models
 		return models.SignInBinding{}, nil, nil
 	}
 	b := models.SignInBinding{AgentType: client.AgentType, ProjectID: grant.projectID}
-	policy, err := models.ResolveAgentPolicy(tx, client.AgentType, grant.projectID)
+	policy, err := models.ResolveAgentPolicy(tx, client.AgentType, grant.projectID, grant.userID)
 	switch {
 	case err == nil:
 		b.PolicyID, b.PolicyVersion = policy.PackID, policy.PackVersion

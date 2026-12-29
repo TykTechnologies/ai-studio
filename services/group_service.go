@@ -154,6 +154,9 @@ func (s *Service) DeleteGroup(id uint) error {
 	return nil
 }
 
+// ErrGroupHasPolicy refuses to delete a team that a policy pack is assigned to.
+var ErrGroupHasPolicy = errors.New("a policy pack is assigned to the team; remove the assignment first")
+
 // DeleteGroupNoEvent is DeleteGroup without the deleted event: DELETE by
 // external_id emits it, with the external_id.
 func (s *Service) DeleteGroupNoEvent(id uint) error {
@@ -165,6 +168,22 @@ func (s *Service) DeleteGroupNoEvent(id uint) error {
 	tx := s.DB.Begin()
 	if tx.Error != nil {
 		return tx.Error
+	}
+
+	// Without its policy the members would get a looser one, or none, so an
+	// admin removes that first. The lock is for an assignment at the same time.
+	if err := lockRows(tx).Select("id").Take(&models.Group{}, group.ID).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	var policies int64
+	if err := tx.Model(&models.AgentPolicyGroupAssignment{}).Where("group_id = ?", group.ID).Count(&policies).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if policies > 0 {
+		tx.Rollback()
+		return ErrGroupHasPolicy
 	}
 
 	// Members lose any roles the team carried; capture them before the

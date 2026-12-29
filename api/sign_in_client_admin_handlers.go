@@ -32,11 +32,13 @@ type SignInClientResponse struct {
 	TokenTTLSeconds  int      `json:"token_ttl_seconds"`
 	DefaultProjectID *uint    `json:"default_project_id"`
 	// Policies are the pack assignments of the agent type: the
-	// Studio-wide one (no project_id) and the per-project overrides.
+	// Studio-wide one (no project_id) and the per-project overrides. Those
+	// of teams are only in EffectivePolicies.
 	Policies []models.AgentPolicyAssignment `json:"policies"`
 	// EffectivePolicies is what sign-in uses: the assignment in force for
 	// projects in general (no project_id) and in each project with one of
-	// its own. It includes packs assigned to a project for every agent type
+	// its own. Before the general one come those of teams, by priority, which
+	// apply to their members (assignment.group_id). It includes packs assigned to a project for every agent type
 	// (assignment.agent_type ""), which are not in Policies.
 	EffectivePolicies []models.EffectiveAgentPolicy `json:"effective_policies"`
 }
@@ -76,7 +78,7 @@ func (a *API) serializeSignInClient(c models.OAuthClient, policies []models.Agen
 		EffectivePolicies: models.EffectiveAgentPolicies(policies, c.AgentType),
 	}
 	for _, p := range policies {
-		if p.AgentType == c.AgentType {
+		if p.AgentType == c.AgentType && p.GroupID == nil {
 			out.Policies = append(out.Policies, p)
 		}
 	}
@@ -206,7 +208,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
+// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the one of the user's team (PUT /policy-team-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json

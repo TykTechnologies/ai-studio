@@ -148,7 +148,7 @@ func (s *SignInClientService) requireProject(id uint) error {
 
 // Policies lists the policy pack assignments that concern agentType (every
 // agent type when empty): its own, and those of a project for every agent
-// type (AgentType "").
+// type (AgentType ""). Those of teams have a GroupID.
 func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAssignment, error) {
 	q := s.db.Order("agent_type, project_id IS NOT NULL, project_id")
 	if agentType != "" {
@@ -158,6 +158,15 @@ func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAs
 	if err := q.Find(&out).Error; err != nil {
 		return nil, err
 	}
+	q = s.db
+	if agentType != "" {
+		q = q.Where("agent_type = ?", agentType)
+	}
+	ofTeams, err := models.TeamPolicyAssignments(q)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, ofTeams...)
 	return out, models.SetCurrentPolicyVersions(s.db, out)
 }
 

@@ -317,6 +317,11 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	if err != nil {
 		return nil, err
 	}
+	ofTeams, err := s.TeamAssignments(id)
+	if err != nil {
+		return nil, err
+	}
+	assignments = append(assignments, ofTeams...)
 	assigned, whole := assignedAgentTypes(assignments), wholeProject(assignments)
 	if whole {
 		out.Note = WholeProjectNote

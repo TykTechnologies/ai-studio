@@ -118,6 +118,15 @@ func lockRows(tx *gorm.DB) *gorm.DB {
 	return tx
 }
 
+// keepRows makes a query of tx keep the rows it finds from being deleted
+// until tx ends.
+func keepRows(tx *gorm.DB) *gorm.DB {
+	if tx.Dialector.Name() == "postgres" {
+		return tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
+	}
+	return tx
+}
+
 func checkPolicyPackText(name, description string) (string, string, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 	if name == "" || len(name) > 255 {
@@ -185,15 +194,27 @@ func (s *PolicyPackService) Delete(id string) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
 		}
-		var n int64
-		if err := tx.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", id).Count(&n).Error; err != nil {
+		assigned, err := policyAssigned(tx, "pack_id = ?", id)
+		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if assigned {
 			return ErrPolicyPackAssigned
 		}
 		return tx.Where("id = ?", id).Delete(&models.PolicyPack{}).Error
 	})
+}
+
+// policyAssigned says whether an assignment, a team's too, matches the
+// condition.
+func policyAssigned(tx *gorm.DB, query string, arg any) (bool, error) {
+	for _, table := range []any{&models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}} {
+		var n int64
+		if err := tx.Model(table).Where(query, arg).Count(&n).Error; err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	return false, nil
 }
 
 // Versions lists a pack's versions, newest first, without their content.
@@ -294,6 +315,11 @@ func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) e
 	if err := checkReplicas(tx, v); err != nil {
 		return err
 	}
+	ofTeams, err := models.TeamPolicyAssignments(tx.Where("pack_id = ?", v.PackID))
+	if err != nil {
+		return err
+	}
+	assignments = append(assignments, ofTeams...)
 	if err := checkServable(v, assignments); err != nil {
 		return err
 	}
@@ -337,7 +363,8 @@ func checkReplicas(tx *gorm.DB, v *models.PolicyPackVersion) error {
 }
 
 // Assignments lists the assignments of packID (every pack when empty), by
-// target: per agent type, the Studio-wide one first.
+// target: per agent type, the Studio-wide one first. Those of teams are in
+// TeamAssignments.
 func (s *PolicyPackService) Assignments(packID string) ([]models.AgentPolicyAssignment, error) {
 	q := s.db.Order("agent_type, project_id IS NOT NULL, project_id")
 	if packID != "" {
@@ -383,55 +410,19 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		if agentType != "" {
 			// Locked, as the project below: a delete of the type at the same
 			// time waits, and is then refused.
-			db := tx
-			if tx.Dialector.Name() == "postgres" {
-				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
-			}
-			if err := requireRow(db, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
+			if err := requireRow(keepRows(tx), &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
 				return err
 			}
 		}
 		if projectID != nil {
 			// Locked, so that a delete of the project at the same time waits
 			// and removes this assignment too.
-			db := tx
-			if tx.Dialector.Name() == "postgres" {
-				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
-			}
-			if err := requireRow(db, &models.Project{}, *projectID, "project %d does not exist"); err != nil {
+			if err := requireRow(keepRows(tx), &models.Project{}, *projectID, "project %d does not exist"); err != nil {
 				return err
 			}
 		}
-		pack, err := lockPolicyPack(tx, packID)
-		if errors.Is(err, ErrPolicyPackNotFound) {
-			return policyPackInvalid("policy pack %q does not exist", packID)
-		}
+		v, err := assignableVersion(tx, packID, version, models.AgentPolicyAssignment{AgentType: agentType, ProjectID: projectID}, confirmed)
 		if err != nil {
-			return err
-		}
-		if version != nil && pack.CurrentVersion != *version {
-			return policyPackInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", *version, packID)
-		}
-		if pack.CurrentVersion == "" {
-			return policyPackInvalid("policy pack %q has no published version", packID)
-		}
-		v, err := getPolicyPackVersion(tx, packID, pack.CurrentVersion)
-		if err != nil {
-			return err
-		}
-		// Where a version with locks is in force it stays so after a downgrade
-		// to Community, but it cannot be put in force anywhere else.
-		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
-			return err
-		}
-		if err := checkReplicas(tx, v); err != nil {
-			return err
-		}
-		target := []models.AgentPolicyAssignment{{AgentType: agentType, ProjectID: projectID}}
-		if err := checkServable(v, target); err != nil {
-			return err
-		}
-		if err := checkConfirmed(v, target, confirmed); err != nil {
 			return err
 		}
 		var a models.AgentPolicyAssignment
@@ -460,6 +451,41 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		return none, err
 	}
 	return out, nil
+}
+
+// assignableVersion locks the pack and returns its current version, if that may
+// be assigned to target. If version is set, it must be that one.
+func assignableVersion(tx *gorm.DB, packID string, version *string, target models.AgentPolicyAssignment, confirmed []string) (*models.PolicyPackVersion, error) {
+	pack, err := lockPolicyPack(tx, packID)
+	if errors.Is(err, ErrPolicyPackNotFound) {
+		return nil, policyPackInvalid("policy pack %q does not exist", packID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if version != nil && pack.CurrentVersion != *version {
+		return nil, policyPackInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", *version, packID)
+	}
+	if pack.CurrentVersion == "" {
+		return nil, policyPackInvalid("policy pack %q has no published version", packID)
+	}
+	v, err := getPolicyPackVersion(tx, packID, pack.CurrentVersion)
+	if err != nil {
+		return nil, err
+	}
+	// Where a version with locks is in force it stays so after a downgrade
+	// to Community, but it cannot be put in force anywhere else.
+	if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+		return nil, err
+	}
+	if err := checkReplicas(tx, v); err != nil {
+		return nil, err
+	}
+	targets := []models.AgentPolicyAssignment{target}
+	if err := checkServable(v, targets); err != nil {
+		return nil, err
+	}
+	return v, checkConfirmed(v, targets, confirmed)
 }
 
 func requireRow(tx *gorm.DB, model, id any, missing string) error {
