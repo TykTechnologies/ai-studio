@@ -2,7 +2,7 @@
 # Codex: no global AGENTS.md, and a file over the 32 KiB default limit. $1 = model.
 set -euo pipefail
 R=/work/repo-cx-edge; bash /scripts/instructions-repo.sh $R; cd $R
-export CAPTURE_KEY=capture-dummy-key TERM=dumb CODEX_HOME=/home/dev/codex-edge
+export TERM=dumb CODEX_HOME=/home/dev/codex-edge
 mkdir -p $CODEX_HOME
 cx() { # label, args...
   local label=$1; shift; echo "== $label" >&2

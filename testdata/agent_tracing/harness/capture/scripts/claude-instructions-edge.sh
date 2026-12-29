@@ -2,7 +2,7 @@
 # Claude Code: cases that make splitting hard. Runs inside the container.
 set -euo pipefail
 R=/work/repo-edge; bash /scripts/instructions-repo.sh $R; cd $R
-export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=capture-dummy-key TERM=dumb CLAUDE_CODE_GATEWAY_HINT_HEADERS=1
+export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=$CAPTURE_KEY TERM=dumb CLAUDE_CODE_GATEWAY_HINT_HEADERS=1
 cc() { # label, args...
   local label=$1; shift; echo "== $label" >&2
   ANTHROPIC_BASE_URL="$P/L/$label/anthropic" timeout 240 claude -p --model claude-haiku-5-5 --output-format json --allowedTools "Read,Bash,Edit" "$@" < /dev/null

@@ -2,13 +2,13 @@
 # Claude Code, interactive (tmux) and auto-compaction. Runs inside the container.
 set -euo pipefail
 mkdir -p /box/work/cc && cd /box/work/cc
-export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=capture-dummy-key CLAUDE_CODE_GATEWAY_HINT_HEADERS=1
+export DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=$CAPTURE_KEY CLAUDE_CODE_GATEWAY_HINT_HEADERS=1
 python3 -I - <<'P'
 import json,os
 p='/box/home/.claude.json'
 d=json.load(open(p)) if os.path.exists(p) else {}
 d['hasCompletedOnboarding']=True
-d['customApiKeyResponses']={'approved':['capture-dummy-key'],'rejected':[]}
+d['customApiKeyResponses']={'approved':[os.environ['CAPTURE_KEY'][-20:]],'rejected':[]}
 d.setdefault('projects',{}).setdefault('/box/work/cc',{})['hasTrustDialogAccepted']=True
 json.dump(d,open(p,'w'))
 P

@@ -6,7 +6,7 @@ mkdir -p "/box/work/cx-$TAG" && cd "/box/work/cx-$TAG"
 printf 'secret word: marmalade\nsecond line: tangerine\n' > notes.txt
 printf 'colour: teal\n' > other.txt
 [ -d .git ] || { git init -q .; git -c user.name=capture -c user.email=capture@example.invalid add .; git -c user.name=capture -c user.email=capture@example.invalid commit -qm init; }
-export CAPTURE_KEY=capture-dummy-key TERM=dumb
+export TERM=dumb
 cx() { # label, args...
   local label=$1; shift
   export CODEX_HOME="/box/home/codex-$TAG"; mkdir -p "$CODEX_HOME"

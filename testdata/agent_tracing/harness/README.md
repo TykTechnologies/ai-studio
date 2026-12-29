@@ -175,7 +175,7 @@ python3 -I "$C/sanitize.py" "$OUT/out/kept.jsonl" testdata/agent_tracing/harness
 
 ## Re-capturing after a harness upgrade
 
-The tooling is in `capture/`. The harnesses run in a throwaway container with their own HOME and a dummy key. The proxy runs on the host, holds the vendor keys and puts them on the upstream request, so no key reaches a harness.
+The tooling is in `capture/`. The harnesses run in a throwaway container with their own HOME. The proxy runs on the host and holds the vendor keys. A harness sends the random token of the proxy's run as its API key, and the proxy replaces it with the vendor's, so no key reaches a harness. The proxy refuses other callers and other endpoints than those in `endpoints`.
 
 ```bash
 C=$PWD/testdata/agent_tracing/harness/capture

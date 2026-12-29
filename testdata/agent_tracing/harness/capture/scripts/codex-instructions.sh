@@ -2,7 +2,7 @@
 # Codex CLI with AGENTS.md files and skills. $1 = model.
 set -euo pipefail
 R=/work/repo-cx; bash /scripts/instructions-repo.sh $R; cd $R
-export CAPTURE_KEY=capture-dummy-key TERM=dumb CODEX_HOME=/home/dev/codex
+export TERM=dumb CODEX_HOME=/home/dev/codex
 mkdir -p $CODEX_HOME; printf 'AGENTS-GLOBAL: my rules for all projects.\n' > $CODEX_HOME/AGENTS.md
 cx() { # label, args...
   local label=$1; shift; echo "== $label" >&2
