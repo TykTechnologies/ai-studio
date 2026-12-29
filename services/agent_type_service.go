@@ -141,7 +141,7 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			if in.Name != nil && *in.Name != t.Name {
 				return agentTypeInvalid("a built-in agent type has a fixed name")
 			}
-			if in.UserAgentPattern != nil && *in.UserAgentPattern != "" && agentident.Detects(t.ID) {
+			if p := in.UserAgentPattern; p != nil && *p != "" && *p != t.Detection.UserAgentPattern && agentident.Detects(t.ID) {
 				return agentTypeInvalid("the gateway recognises this agent type itself; detection.user_agent_pattern cannot be set")
 			}
 			in.Name = nil
@@ -195,7 +195,8 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 	return out, nil
 }
 
-// normalize checks the fields and brings them into their stored form.
+// normalize checks the fields and brings them into their stored form. write
+// checks a pattern, if it is not the stored one.
 func (in *AgentTypeInput) normalize() error {
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
@@ -206,7 +207,7 @@ func (in *AgentTypeInput) normalize() error {
 	}
 	if in.UserAgentPattern != nil {
 		p := strings.ToLower(strings.TrimSpace(*in.UserAgentPattern))
-		in.UserAgentPattern = &p // checked when it changes
+		in.UserAgentPattern = &p
 	}
 	if in.MinVersion != nil {
 		v := strings.TrimSpace(*in.MinVersion)

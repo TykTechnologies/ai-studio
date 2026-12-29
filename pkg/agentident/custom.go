@@ -32,21 +32,22 @@ func ParsePattern(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := builtinOverlap(p); err != nil {
+	if _, err := builtinOverlap(p); err != nil {
 		return "", err
 	}
 	return p, nil
 }
 
-// builtinOverlap is the error when p can match a built-in agent.
-func builtinOverlap(p string) error {
+// builtinOverlap is the error when p can match a built-in agent, and its type.
+func builtinOverlap(p string) (typ string, err error) {
 	name, prefix := strings.CutSuffix(p, "*")
-	for _, builtin := range builtinProducts() {
-		if builtin == name || builtin == geminiProduct && strings.HasPrefix(name, builtin+"-") || prefix && strings.HasPrefix(builtin, name) {
-			return fmt.Errorf("matches %q, which a built-in agent type uses", builtin)
+	for builtin, typ := range builtinProducts() {
+		variant := builtin == geminiProduct && strings.HasPrefix(name, builtin+"-")
+		if builtin == name || variant || (prefix && strings.HasPrefix(builtin, name)) {
+			return typ, fmt.Errorf("matches %q, which a built-in agent type uses", builtin)
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // parsePattern is ParsePattern without the check against the built-in agents.
@@ -67,11 +68,11 @@ func parsePattern(p string) (string, error) {
 	return p, nil
 }
 
-// builtinProducts are the User-Agent products Detect recognises.
-func builtinProducts() []string {
-	out := []string{"claude-cli", "opencode", copilotProduct, geminiProduct}
+// builtinProducts are the User-Agent products Detect recognises, with the type.
+func builtinProducts() map[string]string {
+	out := map[string]string{"claude-cli": ClaudeCode, "opencode": OpenCode, copilotProduct: Copilot, geminiProduct: GeminiCLI}
 	for p := range codexProducts {
-		out = append(out, p)
+		out[p] = Codex
 	}
 	return out
 }
@@ -100,7 +101,8 @@ func NewMatcher(agents []CustomAgent) (*Matcher, error) {
 	for _, a := range agents {
 		p, err := parsePattern(a.Pattern)
 		if err == nil && !strings.HasSuffix(p, "*") {
-			if err = builtinOverlap(p); err != nil && Detects(a.Type) {
+			var typ string
+			if typ, err = builtinOverlap(p); err != nil && typ == a.Type {
 				continue
 			}
 		}

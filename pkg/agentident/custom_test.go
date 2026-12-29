@@ -111,6 +111,8 @@ func TestNewMatcher_TypeNowBuiltin(t *testing.T) {
 	assert.Equal(t, Agent{Type: GeminiCLI, Version: "1.2"}, m.Detect(hdr("User-Agent", "our-gemini/1.2")))
 	_, err = NewMatcher([]CustomAgent{{Type: "ours", Pattern: "copilot-agent-runtime"}})
 	assert.Error(t, err, "its calls are Copilot's now, which an admin should know")
+	_, err = NewMatcher([]CustomAgent{{Type: GeminiCLI, Pattern: "copilot-agent-runtime"}})
+	assert.Error(t, err, "another built-in type's")
 
 	// A pattern with a "*" still names the other clients.
 	for _, types := range [][2]string{{Copilot, GeminiCLI}, {"ours", "theirs"}} {

@@ -108,7 +108,16 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 		assert.Equal(t, []any{"copilot*", "1.0"}, []any{kept.Detection.UserAgentPattern, kept.MinVersion})
 		_, err = s.Update("old", AgentTypeInput{UserAgentPattern: ptr("copilot-*")}, 1)
 		assert.ErrorAs(t, err, &input)
+		assert.ErrorContains(t, err, "built-in")
 		require.NoError(t, s.Delete("old", 1))
+
+		// The same for a type that is built-in now; its pattern can be cleared.
+		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCopilot}).Select("detection").Updates(&models.CatalogAgentType{Detection: old}).Error)
+		for _, pattern := range []string{"copilot*", ""} {
+			kept, err = s.Update(models.AgentTypeCopilot, AgentTypeInput{UserAgentPattern: ptr(pattern), MinVersion: ptr("1.0")}, 1)
+			require.NoError(t, err)
+			assert.Equal(t, pattern, kept.Detection.UserAgentPattern)
+		}
 
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-*")}, 1)
 		require.NoError(t, err, "less specific")

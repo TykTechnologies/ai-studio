@@ -61,12 +61,11 @@ func RecordAgentSessionsNotRecorded(ctx context.Context, sessions int) {
 	agentSessionsNotRecordedTotal.Add(ctx, int64(sessions))
 }
 
-// builtinAgentTypes are models.BuiltinAgentTypes, which this package cannot
-// import; TestAgentTokenMetric (analytics) fails when one is missing.
-// agentident has no constants for the types that it does not detect.
-var builtinAgentTypes = map[string]bool{
-	agentident.ClaudeCode: true, agentident.Codex: true, agentident.OpenCode: true, agentident.Goose: true, agentident.Copilot: true, agentident.GeminiCLI: true,
-	"grok_build": true, "generic": true,
+// builtinAgentType reports whether t is one of models.BuiltinAgentTypes, which
+// this package cannot import; TestAgentTokenMetric (analytics) fails when one
+// is missing. agentident does not detect the last two.
+func builtinAgentType(t string) bool {
+	return agentident.Detects(t) || t == "grok_build" || t == "generic"
 }
 
 // RecordAgentTokens counts tokens of a call with a known agent type, of any
@@ -83,7 +82,7 @@ func RecordAgentTokens(ctx context.Context, agentType, requestClass, vendor, tok
 	if !initialized.Load() || agentType == "" || count == 0 {
 		return
 	}
-	if !builtinAgentTypes[agentType] {
+	if !builtinAgentType(agentType) {
 		agentType = "other"
 	}
 	if !agentident.KnownClass(requestClass) {
