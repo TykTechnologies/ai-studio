@@ -395,6 +395,7 @@ TABLE app_token_bindings
   column `provisioned_permissions` text
   column `provisioned_template_ids` text
   column `auto_provisioned` numeric NOT NULL
+  column `origin` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_app_token_bindings_app` ON `app_token_bindings`(`app_id`)
   index CREATE UNIQUE INDEX `idx_app_token_bindings_kind_value` ON `app_token_bindings`(`kind`,`issuer_id`,`tenant_id`,`client_id`)
   index CREATE UNIQUE INDEX idx_app_token_bindings_one_client ON app_token_bindings (app_id) WHERE kind = 'token_client'
@@ -3052,6 +3053,8 @@ TABLE token_issuers
   column `ca_bundle` text
   column `enabled` numeric NOT NULL
   column `accept_id_jag` numeric NOT NULL DEFAULT false
+  column `accept_wag` numeric NOT NULL DEFAULT false
+  column `wag_token_ttl_seconds` integer NOT NULL DEFAULT 600
   column `jit_provisioning` numeric NOT NULL DEFAULT false
   column `email_claim` text NOT NULL DEFAULT ""
   column `name_claim` text NOT NULL DEFAULT ""

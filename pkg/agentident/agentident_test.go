@@ -50,8 +50,10 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 	want := map[string]struct{ typ, version, session string }{
 		"claude-code-2.1.304": {ClaudeCode, "2.1.304", "X-Claude-Code-Session-Id"},
 		"claude-code-2.1.355": {ClaudeCode, "2.1.355", "X-Claude-Code-Session-Id"},
+		"claude-code-2.1.358": {ClaudeCode, "2.1.358", "X-Claude-Code-Session-Id"},
 		"codex-cli-0.160.1":   {Codex, "0.160.1", "Session-Id"},
 		"codex-cli-0.179.0":   {Codex, "0.179.0", "Session-Id"},
+		"codex-cli-0.180.0":   {Codex, "0.180.0", "Session-Id"},
 		"opencode-1.18.23":    {OpenCode, "1.18.23", "X-Session-Id"},
 		"opencode-1.19.6":     {OpenCode, "1.19.6", "X-Opencode-Session-Id"},
 		"opencode-2.6.6":      {OpenCode, "2.6.6", "X-Opencode-Session-Id"},

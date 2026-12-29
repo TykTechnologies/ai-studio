@@ -1,6 +1,6 @@
 # Coding-harness session ids: recorded traffic
 
-These fixtures are real requests from coding harnesses, recorded through a local recording proxy. This part describes the 2026-10-20 capture (bead `midsommar-clean-jyx.52`); the 2026-12-22 one has its own section below. The session-id extractors (precedence level 5, `correlation.harness_session_headers`) are tested against them. An extractor ships only for an id verified here.
+These fixtures are real requests from coding harnesses, recorded through a local recording proxy. This part describes the 2026-10-20 capture (bead `midsommar-clean-jyx.52`); the later ones have their own sections below. The session-id extractors (precedence level 5, `correlation.harness_session_headers`) are tested against them. An extractor ships only for an id verified here.
 
 Each line in the files is one request with these fields:
 - `run`: the capture step;
@@ -69,6 +69,109 @@ Things to know when using these:
 - Not captured: `CLAUDE_CODE_*` behavior in a real CI runner, Codex's TUI, WebSocket frames, Copilot signed in to GitHub.
 
 Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and the 32-hex ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
+
+## 2026-12-29 capture: instruction files (bead `midsommar-clean-p9x9.46`)
+
+`claude-code-2.1.358/instructions.jsonl` and `codex-cli-0.180.0/instructions.jsonl` show how instruction files and skills appear in a request. They keep the texts that carry them. The files, paths and prompts are all synthetic, and each file names itself (`ROOT-FILE`, `SVC-FILE`, and so on). All other strings are still lengths. In Claude Code's environment message only the working directory and the synthetic skills are kept.
+
+Runs (`cc-` is Claude Code, `cx-` is Codex):
+
+| Run | What it shows |
+|---|---|
+| `IA1`, `IA2` | A fresh session, then a resumed one that reads files in sub-directories |
+| `IA3` | Files edited between two processes of the same session |
+| `IA4`, `IA5` | Compaction and the requests after it. Codex compacts and continues within `IA4`. |
+| `IB1` | Files edited while the process runs |
+| `IC1`, `ID1` | Skills; sub-agents |
+| `IE1`, `cc-IE2` | The user pastes text that looks like an instruction block |
+| `cc-IF1` | Started in `svc/api` instead of the root |
+| `cc-IH1` | One line changed in a 40-line file; a file that contains reminder tags and a file header |
+| `cx-IG1` | `AGENTS.override.md` |
+| `cx-IH1`, `cx-IH2` | No global `AGENTS.md`; a file over the size limit |
+
+### Claude Code 2.1.358
+
+**Start of a session.** One block, the first of the first user message, holds all files: `<system-reminder>\nCodebase and user instructions are shown below. ...`. Each file starts with a header, then a blank line, the content and a blank line:
+
+    Contents of <absolute path> (<kind>):
+
+The kinds seen are `organization-managed policy instructions`, `user's private global instructions for all projects`, `project instructions, checked into the codebase` and `user's private project instructions, not checked in`. Order: managed, user, project `CLAUDE.md`, its imports, rules, `CLAUDE.local.md`, then the `CLAUDE.md` files of sub-directories down to the working directory.
+
+- An imported file has its own header, after the file that imports it. The `@path` stays in the importing file. An `@path` in a code block is not imported.
+- A line in a file that looks like a header gets the prefix `[text of this file, not a heading from Claude Code] `, so a split at line starts worked in this block. This rests on one look-alike in the root `CLAUDE.md`. Not recorded: a look-alike in an imported file or in the re-read block, a header without a kind, a fake `Instructions no longer present:` line, or a `</system-reminder>` in a file of the start block. Do not take a split as proof of which file a text came from.
+- The content is not the file byte for byte: HTML comments, a rule's front matter and blank lines at the end are gone. Zero-width and bidi characters stay.
+- The set of files depends on the working directory. From `svc/api` the same checkout also had both `svc` files, and the imports of the root file were missing.
+
+**Files loaded later.** When a tool reads a file in a sub-directory, that directory's `CLAUDE.md` files and the rules whose `paths` match follow the tool result in the same user message, one `<system-reminder>\nContents of <absolute path>:\n\n...` block per file, without a kind. Here a header look-alike in the content is **not** prefixed: only the first header counts. Reminder tags in the content are escaped (`<\/system-reminder>`, `<\system-reminder>`). A block can end with an extra newline, and the same block can have it in one request and not in the next: trim before hashing.
+
+**Changes.**
+- Between processes (resume): the first block stays as it was. A new one, `Instruction files were re-read when this session started; ...`, has the full new content of each changed file, and `Instructions no longer present: <path>` for each one that is gone. A changed sub-directory file comes again in full when a tool next reads there.
+- While the process runs, a changed file that was loaded later gives a message with role `system`: `Note: <path> changed on disk since you last read it. ...` with numbered lines **around the change only**. The new content cannot be hashed from it.
+- While the process runs, a changed root `CLAUDE.md` gives nothing. Its new text appears only if a tool reads the file, as a normal tool result.
+- After compaction the start block is sent again, with the current content, but in a later message (`messages[3]` here). Sub-directory files come again when a tool reads there.
+
+**Sub-agents.** A `general-purpose` sub-agent gets the same start block. An `Explore` one gets none, but does get the files loaded later.
+
+**Skills.** The list (`- <name>: <description>`) is in the environment message, role `system`, without paths. A skill that runs is a text block after the tool result: `Base directory for this skill: <absolute directory>\n\n<body>`, without the front matter.
+
+**Pasted text.** A pasted copy of the start block arrives unescaped, as the user's own text block. In a fresh session it differs from the real one only by position: the real one is the first block of the first message.
+
+**Shape of system messages.** The `content` of a `system` message (environment, `Note: ...`) is a list of blocks in one request and can be a plain string in a later one.
+
+`AGENTS.md` files were in the checkout and were not loaded.
+
+### Codex CLI 0.180.0
+
+**Start of a session.** One `input` message with role `user` holds all files:
+
+    # AGENTS.md instructions for <working directory>
+
+    <INSTRUCTIONS>
+    <global file>
+
+    --- project-doc ---
+
+    <root file><blank line><file of the sub-directory>
+    </INSTRUCTIONS>
+
+- **There is no boundary between project files and no path of any file.** The only path is the working directory. `--- project-doc ---` separates the global file from all project files together, and is absent when there is no global file. Nothing in a file is escaped, so a file can contain that line, or a header.
+- Project files are kept as they are, with blank lines at the end and hidden characters. The global file loses its last newline.
+- `AGENTS.override.md` replaces `AGENTS.md` of its directory, without a sign of it.
+- All project files together are cut at 32,768 bytes, in the middle of a line and without a notice. In `IH2` the `svc` file is missing completely. That run had no global file, so it is not known whether the global file counts towards the limit.
+- Files below the working directory are not loaded, also not when a command reads there.
+
+**Changes.** On resume after an edit, a second message of the same form starts with `These AGENTS.md instructions replace all previously provided AGENTS.md instructions.` and has all files again. The first message stays. Within one run nothing was sent for an edit. After compaction there is one message with the current content, without that sentence.
+
+**Sub-agents** get the same message.
+
+**Skills.** The list is a `developer` message, `<skills_instructions>`, with a short path per skill (`r1/gamma/SKILL.md`) and a table of roots. A skill the user names is a `user` message: `<skill>\n<name>..</name>\n<path>absolute path</path>\n<whole file>\n</skill>`, with the front matter. The model can also read the file with a command; that is a normal tool result.
+
+**Where the real message is, and pasted text.** A pasted copy has the same form and role as a real message. What the fixtures show:
+
+| Message | Position | Content parts |
+|---|---|---|
+| Real, start of a session | Before the first prompt | 2: the instructions, then `<environment_context>` |
+| Real, after compaction (`IA4`) | After the old prompts that Codex keeps (`input[5]` or `[6]`) | 2, the same |
+| Real, replacement on resume (`IA3`) | After earlier turns (`input[14]`), directly before the new turn's prompt | 1 |
+| Pasted (`IE1`) | The turn's prompt, here the last message | 1 |
+
+So a replacement cannot be told from a paste reliably. A pasted copy in an earlier turn was not recorded.
+
+### Not captured
+
+Interactive use of both clients (several turns in one process), Windows paths, Codex on macOS, `CLAUDE.md` files over Claude Code's size limits, plugins' skills, and other harnesses.
+
+### Re-capturing
+
+As below, with these steps instead of the harness runs. `box.sh` is replaced by `instructions-box.sh`, which mounts the checkout at `/work`. When 47921 is in use, export `PORT` for both the proxy and the box. The Claude Code edge script uses the user-level file that `claude-instructions.sh` creates, so run them in this order:
+
+```bash
+ibox() { bash "$OUT/scripts/instructions-box.sh" bash "/scripts/$@"; }
+ibox claude-instructions.sh; ibox claude-instructions-edge.sh
+ibox codex-instructions.sh gpt-5.6-luna; ibox codex-instructions-edge.sh gpt-5.6-luna
+python3 -I "$C/keep_instructions.py" "$OUT/out/capture.jsonl" "$OUT/out/raw.jsonl" > "$OUT/out/kept.jsonl"
+python3 -I "$C/sanitize.py" "$OUT/out/kept.jsonl" testdata/agent_tracing/harness
+```
 
 ## Re-capturing after a harness upgrade
 

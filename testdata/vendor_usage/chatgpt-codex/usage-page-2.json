@@ -1,0 +1,55 @@
+{
+  "source": "from the docs",
+  "verified": false,
+  "docs": "https://learn.chatgpt.com/docs/enterprise/analytics-api-migration.md",
+  "note": "Put together from field names in the migration guide; only the CODEX_CLI entry is a published example. The position of the token fields, actor beyond email, and the ids are guesses. The full reference could not be read.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/analytics/workspaces/ws_123/usage?start_time=1788998400&end_time=1789084800&limit=1&page=example-cursor-2",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "page",
+      "data": [
+        {
+          "object": "workspace.usage.result",
+          "start_time": 1788998400,
+          "end_time": 1789084800,
+          "user_id": "user-example-2",
+          "actor": {
+            "email": null
+          },
+          "totals": {
+            "chats": 1,
+            "messages": 1,
+            "credits": 0.5,
+            "cost_usd": null,
+            "uncached_text_input_tokens": 1000,
+            "cached_text_input_tokens": 3000,
+            "text_output_tokens": 400,
+            "text_total_tokens": 4400
+          },
+          "clients": [
+            {
+              "client_id": "CODEX_CLI",
+              "chats": 1,
+              "messages": 1,
+              "credits": 0.5,
+              "cost_usd": null
+            }
+          ],
+          "models": []
+        }
+      ],
+      "has_more": false,
+      "next_page": null
+    }
+  }
+}

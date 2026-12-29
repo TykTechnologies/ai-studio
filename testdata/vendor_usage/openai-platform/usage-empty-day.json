@@ -1,0 +1,35 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions.md",
+  "note": "An empty day is a bucket without results. start_time_iso and end_time_iso are sent but not documented.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/usage/completions?start_time=1796083200&end_time=1796169600&bucket_width=1d&group_by=user_id&group_by=api_key_id&group_by=model",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "page",
+      "data": [
+        {
+          "object": "bucket",
+          "start_time": 1796083200,
+          "start_time_iso": "2026-12-01T00:00:00+00:00",
+          "end_time": 1796169600,
+          "end_time_iso": "2026-12-02T00:00:00+00:00",
+          "results": []
+        }
+      ],
+      "has_more": false,
+      "next_page": null
+    }
+  }
+}

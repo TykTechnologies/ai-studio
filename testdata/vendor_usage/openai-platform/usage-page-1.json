@@ -1,0 +1,43 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions.md",
+  "note": "limit counts days, not rows. The cursor is made up.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/usage/completions?start_time=1796083200&end_time=1796428800&limit=2",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "page",
+      "data": [
+        {
+          "object": "bucket",
+          "start_time": 1796083200,
+          "start_time_iso": "2026-12-01T00:00:00+00:00",
+          "end_time": 1796169600,
+          "end_time_iso": "2026-12-02T00:00:00+00:00",
+          "results": []
+        },
+        {
+          "object": "bucket",
+          "start_time": 1796169600,
+          "start_time_iso": "2026-12-02T00:00:00+00:00",
+          "end_time": 1796256000,
+          "end_time_iso": "2026-12-03T00:00:00+00:00",
+          "results": []
+        }
+      ],
+      "has_more": true,
+      "next_page": "page_ExampleCursor2"
+    }
+  }
+}

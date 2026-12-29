@@ -1,0 +1,70 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://docs.grok.com/build/agents-window/account/teams/admin-api.md",
+  "note": "Email addresses changed to example.com. The published example, split over two pages.",
+  "request": {
+    "method": "POST",
+    "path": "/teams/daily-usage-data",
+    "headers": {
+      "authorization": "Basic <redacted>",
+      "content-type": "application/json"
+    },
+    "body": {
+      "startDate": 1710720000000,
+      "endDate": 1710892800000,
+      "page": 2,
+      "pageSize": 1
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": [
+        {
+          "userId": 12346,
+          "day": "2024-03-18",
+          "date": 1710720000000,
+          "isActive": false,
+          "totalLinesAdded": 0,
+          "totalLinesDeleted": 0,
+          "acceptedLinesAdded": 0,
+          "acceptedLinesDeleted": 0,
+          "totalApplies": 0,
+          "totalAccepts": 0,
+          "totalRejects": 0,
+          "totalTabsShown": 0,
+          "totalTabsAccepted": 0,
+          "composerRequests": 0,
+          "chatRequests": 0,
+          "agentRequests": 0,
+          "cmdkUsages": 0,
+          "subscriptionIncludedReqs": 0,
+          "apiKeyReqs": 0,
+          "usageBasedReqs": 0,
+          "bugbotUsages": 0,
+          "mostUsedModel": null,
+          "applyMostUsedExtension": null,
+          "tabMostUsedExtension": null,
+          "clientVersion": null,
+          "email": "inactive-user@example.com"
+        }
+      ],
+      "period": {
+        "startDate": 1710720000000,
+        "endDate": 1710892800000
+      },
+      "pagination": {
+        "page": 2,
+        "pageSize": 1,
+        "totalUsers": 2,
+        "totalPages": 2,
+        "hasNextPage": false,
+        "hasPreviousPage": true
+      }
+    }
+  }
+}

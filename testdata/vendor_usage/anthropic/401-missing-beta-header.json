@@ -1,0 +1,29 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "note": "A valid key without the anthropic-beta header. The message is misleading.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organizations/analytics/cost?starting_at=2026-12-01T00:00:00Z&ending_at=2026-12-02T00:00:00Z&time_bucket_width=1d&products[]=claude_code&group_by[]=actor&group_by[]=model",
+    "headers": {
+      "anthropic-version": "2023-06-01",
+      "x-api-key": "<redacted>"
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json",
+      "x-should-retry": "false"
+    },
+    "body": {
+      "type": "error",
+      "error": {
+        "type": "authentication_error",
+        "message": "x-api-key header is required"
+      },
+      "request_id": "req_011ExampleRequest0000000"
+    }
+  }
+}

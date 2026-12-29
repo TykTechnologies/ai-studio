@@ -29,12 +29,15 @@ type AccessToken struct {
 	// Grant is how the token was obtained: "" for the authorization code,
 	// refresh and device grants (AppID is the App the user consented to,
 	// and the user owns it), AccessTokenGrantIDJAG for an ID-JAG (AppID is
-	// the Agent App bound to the client). Its column is grant_type: GRANT
+	// the Agent App bound to the client), AccessTokenGrantWAG for a WAG
+	// (AppID is the Agent App bound to the grant's subject; UserID is the
+	// App's owner, for bookkeeping only). Its column is grant_type: GRANT
 	// is a reserved word in SQL.
 	Grant string `gorm:"column:grant_type;type:varchar(32);not null;default:''"`
-	// Identity is the identity an ID-JAG carried (AccessTokenIdentity as
-	// JSON): its subject and the actors of its act claim (contract rules
-	// R5, R2). Empty for the other grants.
+	// Identity is the identity an ID-JAG or WAG carried
+	// (AccessTokenIdentity as JSON): an ID-JAG's subject and the actors of
+	// its act claim (contract rules R5, R2), a WAG's agent and its binding.
+	// Empty for the other grants.
 	Identity string `gorm:"type:text;not null;default:''"`
 	// SignInBinding is set on a token a sign-in client was issued.
 	SignInBinding `gorm:"embedded"`
@@ -44,10 +47,25 @@ type AccessToken struct {
 // grant).
 const AccessTokenGrantIDJAG = "id_jag"
 
-// AccessTokenIdentity is AccessToken.Identity: the principals an ID-JAG
-// carried, all verified when issued. PriorActors are most recent first.
+// AccessTokenGrantWAG: the token was issued for a Workload Authorization
+// Grant (jwt-bearer grant without a client login). It names no user.
+const AccessTokenGrantWAG = "wag"
+
+// AccessTokenIdentity is AccessToken.Identity: the principals an ID-JAG or
+// WAG carried, all verified when issued. PriorActors are most recent first.
+// Binding is set for a WAG only.
 type AccessTokenIdentity struct {
 	Subject     *authidentity.Principal  `json:"subject,omitempty"`
 	Actor       *authidentity.Principal  `json:"actor,omitempty"`
 	PriorActors []authidentity.Principal `json:"prior_actors,omitempty"`
+	Binding     *AccessTokenBinding      `json:"binding,omitempty"`
+}
+
+// AccessTokenBinding is the key of the token_client binding
+// (AppTokenBinding) that a WAG's token was issued through. The token is
+// accepted only while that binding still leads to its App.
+type AccessTokenBinding struct {
+	IssuerID uint   `json:"issuer_id"`
+	TenantID string `json:"tenant_id"`
+	ClientID string `json:"client_id"`
 }
