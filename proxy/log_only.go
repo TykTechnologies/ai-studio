@@ -20,8 +20,9 @@ import (
 // between the vendor and the client: the answer goes out as if they were not
 // attached, and they then read a copy of it. A copy over the gateway's
 // response size limit, one there is no room for, or one that comes while too
-// many are being checked is recorded as not checked. Request and tool filters in log-only mode run in the chain, where
-// scripting.NewFilterRunner makes them change nothing.
+// many are being checked is recorded as not checked. Request and tool filters
+// in log-only mode run in the chain, where scripting.NewFilterRunner makes
+// them change nothing.
 
 // maxLogOnlyHeld bounds the copies that wait for log-only filters, of all
 // requests together; a variable so tests can lower it.
