@@ -13,9 +13,9 @@ const purgeChunk = 500
 // PurgeAgentTraceSession deletes one session of one App and everything
 // captured for it (spec §9.4 right to erasure): spans, links, payloads
 // (content and previews), staged capture events of its spans, correlation
-// keys, agents, the filter join rows, traces and the session row, and it
-// blanks the bodies of the proxy logs of its calls. It returns the number of
-// rows deleted.
+// keys, agents, the filter join rows, traces, its place in integrity alerts
+// and the session row, and it blanks the bodies of the proxy logs of its
+// calls. The alerts themselves stay. It returns the number of rows deleted.
 //
 // The deletes run one after another, children first and the session row
 // last, so a purge that fails part-way leaves the session visible and can
@@ -34,6 +34,17 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 		total += res.RowsAffected
 		return res.Error
 	}
+	// Alerts have the session by the id the client declared, not by ours.
+	var declared []string
+	if err := db.Model(&AgentTraceSession{}).Where("app_id = ? AND id = ? AND external_id <> ''", appID, sessionID).
+		Pluck("external_id", &declared).Error; err != nil {
+		return 0, err
+	}
+	for _, id := range declared {
+		if err := del(db.Where("app_id = ? AND session_id = ?", appID, BoundTraceIdentity(id)), &IntegrityAlertSession{}); err != nil {
+			return total, err
+		}
+	}
 	for start := 0; start < len(spanIDs); start += purgeChunk {
 		ids := spanIDs[start:min(start+purgeChunk, len(spanIDs))]
 		steps := []struct {
@@ -41,6 +52,7 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 			model any
 		}{
 			{db.Where("app_id = ? AND (span_id IN ? OR linked_span_id IN ?)", appID, ids, ids), &AgentTraceSpanLink{}},
+			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &IntegrityAlertSession{}},
 			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &AgentTraceCaptureEvent{}},
 			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &AgentTraceCorrelationKey{}},
 		}
@@ -96,7 +108,9 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 // PurgeAgentTraceContent deletes the captured content of an App's spans: their
 // payloads, and the bodies the gateway's own log of the same calls keeps
 // (unless the LLM does not log bodies). The log rows stay, as billing and
-// analytics count them (jyx.130); soft-deleted ones lose theirs too. It returns the number of payloads deleted.
+// analytics count them (jyx.130); soft-deleted ones lose theirs too. Tool
+// definitions and integrity alerts no longer point to the spans. It returns the
+// number of payloads deleted.
 // For spans that stay, the caller sets their content_state and strips their
 // staged capture events.
 func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, error) {
@@ -113,7 +127,7 @@ func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, e
 			return total, err
 		}
 	}
-	return total, nil
+	return total, forgetIntegritySpans(db, appID, spanIDs)
 }
 
 // AgentTraceSpansWithContent returns which of an App's spans have captured

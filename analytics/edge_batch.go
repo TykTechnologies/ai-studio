@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -199,6 +200,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 // storeToolDefinitions is models.StoreToolDefinitions, except that definitions
 // the database refuses do not hold up the batch.
 func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts int64, err error) {
+	if !slices.ContainsFunc(calls, func(c *models.LedgerCallRows) bool { return len(c.Tools) > 0 }) {
+		return 0, nil
+	}
 	err = tx.Transaction(func(sp *gorm.DB) (err error) {
 		alerts, err = models.StoreToolDefinitions(sp, calls, now)
 		return err
@@ -258,9 +262,7 @@ func (h *DatabaseHandler) pruneEdgeBatches(now time.Time) {
 	n, err := models.PruneEdgeAnalyticsBatches(h.db, now)
 	if err != nil {
 		logger.Warnf("Could not prune stored edge analytics batch records: %s", sanitizeError(err))
-		return
-	}
-	if n > 0 {
+	} else if n > 0 {
 		logger.Debugf("Pruned %d edge analytics batch record(s) older than %s", n, models.EdgeAnalyticsBatchRetention)
 	}
 	if _, err := models.PruneToolDefinitionPins(h.db, now); err != nil {

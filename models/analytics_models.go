@@ -19,5 +19,10 @@ func AnalyticsModels() []interface{} {
 		&EdgeAnalyticsBatch{},
 		// The sessions of the records above, extended as they are written.
 		&WorkUnit{},
+		// What edge batches say about tool definitions; an erasure of traces
+		// removes their sessions.
+		&ToolDefinitionPin{},
+		&IntegrityAlert{},
+		&IntegrityAlertSession{},
 	}, AgentTraceModels()...)
 }

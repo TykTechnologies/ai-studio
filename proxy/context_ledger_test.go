@@ -144,6 +144,22 @@ func TestLedger_ToolDefinitions(t *testing.T) {
 	assert.Empty(t, ledgerAgentType(strings.Repeat("x", 65)))
 }
 
+// A client that signed in can't have its tool definitions kept under another
+// agent type by declaring one.
+func TestLedger_ToolDefinitionsOfASignedInAgent(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	bearer, _ := h.issueSignInToken()
+	rows := ledgerRows(t, h)
+	headers := append(signInBearer(bearer), authidentity.HeaderSessionID, callSession, "User-Agent", "codex_cli_rs/0.150.0", authidentity.HeaderAgentType, "codex")
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+ledgerBody[1:], headers...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	require.Len(t, entries[0].Tools, 1)
+	assert.Equal(t, models.AgentTypeClaudeCode, entries[0].AgentType)
+}
+
 // Tokens the gateway estimated, a negative or huge count, a failed call, another API
 // and a call without a session leave no row.
 func TestLedger_NoRow(t *testing.T) {

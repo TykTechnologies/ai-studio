@@ -37,12 +37,16 @@ type Definition struct {
 func (k *Key) Pin(d Definition) Hash { return k.hash("td1", []byte(d.body)) }
 
 // Definitions are the tool definitions in the blocks of a request, each once:
-// the tool_def blocks, and what a tool search found (tool_search_output).
-func Definitions(blocks []Block) []Definition {
+// the tool_def blocks, and what a tool search found (tool_search_output). It
+// stops at limit: one block can list any number.
+func Definitions(blocks []Block, limit int) []Definition {
 	var out []Definition
 	type version struct{ server, tool, body string }
 	seen := map[version]bool{}
 	add := func(namespace string, def *object) {
+		if len(out) >= limit {
+			return
+		}
 		d, ok := definition(namespace, def)
 		if v := (version{d.Server, d.Tool, d.body}); ok && !seen[v] {
 			seen[v] = true

@@ -120,6 +120,13 @@ func TestStoreToolDefinitions_Postgres(t *testing.T) {
 		assert.Equal(t, &approved, alerts[1].PreviousVersionID)
 		assert.Equal(t, []string{"c", "d", "e"}, i.sessions(alerts[0].ID), "an approved version")
 
+		// Its approval stays when it is seen again.
+		again := later.Add(2 * time.Hour)
+		assert.Zero(t, i.see(again, toolCall("i", 3, again)))
+		assert.Equal(t, models.IntegrityApproved, i.pin(3).Status)
+		assert.True(t, i.pin(3).LastSeenAt.Equal(again))
+		assert.Equal(t, []byte("i-------"), i.pin(3).LastSpanID)
+
 		// The same tool of another agent, format, server, key or rules is another.
 		for n, change := range []func(*models.LedgerCallRows){
 			func(c *models.LedgerCallRows) { c.AgentType = "codex" },
@@ -194,6 +201,55 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	require.NoError(t, db.Model(&models.IntegrityAlert{}).Count(&alerts).Error)
 	require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Count(&sessions).Error)
 	assert.Equal(t, []int64{2 * tools, tools, replicas * tools}, []int64{pins, alerts, sessions})
+}
+
+// Erasing a session takes it out of the alerts, by the id the client declared
+// and by its calls, and off the tool definitions. The alerts stay.
+func TestPurgeAgentTraceSession_Integrity_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.see(now, toolCall("a", 1, now))
+		i.approve(1, now)
+		otherApp := toolCall("a", 2, now.Add(-time.Minute))
+		otherApp.Call.AppID = 9
+		i.see(now, otherApp, toolCall("a", 2, now), toolCall("b", 2, now), toolCall("c", 2, now), toolCall("c", 3, now))
+		alerts := i.alerts()
+		require.Len(t, alerts, 2)
+		require.Equal(t, []byte("c-------"), i.pin(2).LastSpanID)
+
+		session := func(id, external string, span string) {
+			require.NoError(t, db.Create(&models.AgentTraceSession{ID: id, AppID: 1, ExternalID: external, Source: "declared", Status: "closed",
+				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+			require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte(span), TraceID: []byte("0123456789abcdef"), SessionID: id,
+				Kind: "llm.inference", Status: "ok", StartTime: now}).Error)
+		}
+		session("s1", "a", "another-") // the call of the alert is past the traces' retention
+		session("s2", "", "c-------")  // no declared id
+		for _, id := range []string{"s1", "s2"} {
+			_, err := models.PurgeAgentTraceSession(db, 1, id)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, alerts, i.alerts())
+		assert.Equal(t, []string{"a", "b"}, i.sessions(alerts[0].ID), "a is another App's")
+		assert.Empty(t, i.sessions(alerts[1].ID))
+		for _, v := range []byte{2, 3} {
+			assert.Empty(t, i.pin(v).LastSpanID)
+			assert.Zero(t, i.pin(v).LastAppID)
+		}
+		assert.Equal(t, []byte("a-------"), i.pin(1).LastSpanID, "not a call of the traces")
+
+		// Only the content of a call is erased.
+		_, err := models.PurgeAgentTraceContent(db, 1, [][]byte{[]byte("a-------"), []byte("b-------")})
+		require.NoError(t, err)
+		assert.Empty(t, i.pin(1).LastSpanID)
+		var spans [][]byte
+		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("app_id").Pluck("span_id", &spans).Error)
+		require.Len(t, spans, 2)
+		assert.Empty(t, spans[0])
+		assert.Equal(t, []byte("a-------"), spans[1], "another App's")
+	})
 }
 
 func TestPruneToolDefinitionPins_Postgres(t *testing.T) {

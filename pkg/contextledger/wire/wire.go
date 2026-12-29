@@ -83,13 +83,16 @@ func readTools(c *Call, p *pb.LedgerCallProto) {
 		return
 	}
 	for _, t := range p.ToolDefinitions[:min(len(p.ToolDefinitions), contextledger.MaxBlocks)] {
+		if len(t.GetFlags()) > maxFlags {
+			continue
+		}
 		r := reader{}
 		s := models.ToolSighting{Server: r.text("server", t.GetServer(), 255), Tool: r.text("tool", t.GetTool(), 255),
 			HashVersion: int16(version), Hash: r.hash("hash", t.GetHash())}
 		for _, f := range t.GetFlags() {
 			s.Flags = append(s.Flags, r.text("flags", f, maxFlag))
 		}
-		if r.bad == "" && len(s.Flags) <= maxFlags && s.Server+s.Tool != "" {
+		if r.bad == "" && s.Server+s.Tool != "" {
 			c.Tools = append(c.Tools, s)
 		}
 	}

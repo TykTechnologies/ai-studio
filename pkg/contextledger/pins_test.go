@@ -1,6 +1,7 @@
 package contextledger
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ func definitionsOf(t *testing.T, format, body string) []Definition {
 	t.Helper()
 	req, err := ReadRequest(format, []byte(body))
 	require.NoError(t, err)
-	return Definitions(append(req.Static, req.Messages...))
+	return Definitions(append(req.Static, req.Messages...), MaxBlocks)
 }
 
 func pinOf(t *testing.T, format, body string) Hash {
@@ -94,6 +95,19 @@ func TestDefinitions(t *testing.T) {
 	listed := pinOf(t, FormatOpenAIResponses, `{"input":[],"tools":[{"type":"function","name":"mcp__s__t","description":"d"}]}`)
 	assert.Equal(t, listed, pinOf(t, FormatOpenAIResponses,
 		`{"input":[{"type":"tool_search_output","call_id":"c","tools":[{"type":"function","name":"mcp__s__t","description":"d","defer_loading":true}]}]}`))
+}
+
+// One block can list any number of definitions; no more than the limit are read.
+func TestDefinitions_Limit(t *testing.T) {
+	var tools []string
+	for n := range 50 {
+		tools = append(tools, fmt.Sprintf(`{"type":"function","name":"t%d"}`, n))
+	}
+	req, err := ReadRequest(FormatOpenAIResponses, []byte(`{"input":[{"type":"tool_search_output","call_id":"c","tools":[`+strings.Join(tools, ",")+`]}]}`))
+	require.NoError(t, err)
+	defs := Definitions(append(req.Static, req.Messages...), 7)
+	require.Len(t, defs, 7)
+	assert.Equal(t, "t6", defs[6].Tool)
 }
 
 func TestTextFlags(t *testing.T) {

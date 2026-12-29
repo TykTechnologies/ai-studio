@@ -250,7 +250,7 @@ func (r *Recorder) handle(s *shard, c *Call) {
 	}
 	thread := threadOf(c)
 	entry, next, err := build(cfg, c, s.state.get(thread))
-	if err == nil && r.pins.Load() {
+	if err == nil && r.pins.Load() && len(entry.Blocks) <= contextledger.MaxBlocks {
 		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
 	}
 	switch {
@@ -279,10 +279,7 @@ func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting
 			content = append(content, b.Content)
 		}
 	}
-	defs := contextledger.Definitions(content)
-	if len(defs) > contextledger.MaxBlocks {
-		defs = defs[:contextledger.MaxBlocks]
-	}
+	defs := contextledger.Definitions(content, contextledger.MaxBlocks)
 	if len(defs) == 0 {
 		return nil
 	}

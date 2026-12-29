@@ -33,6 +33,7 @@ const (
 type seenPin struct {
 	ToolDefinitionPin
 	sessions []IntegrityAlertSession
+	storedAt time.Time // LastSeenAt of its row
 }
 
 // toolKey is a tool whose versions can be compared: by the same rules and key.
@@ -103,34 +104,34 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 // session that has it is added to that. It returns how many alerts it opened.
 //
 // Several replicas store batches with the same versions at once. All of them
-// lock rows in one order: versions that are there, new ones, alerts, sessions,
-// each sorted.
+// lock rows in one order: versions, alerts, sessions, each sorted.
 func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened int64, err error) {
 	seen := seenPins(calls, now.UTC())
 	if len(seen) == 0 {
 		return 0, nil
 	}
-	rows, err := loadPins(tx, seen)
-	if err != nil {
+	if err := loadPins(tx, seen); err != nil {
 		return 0, err
 	}
-	if err := touchPins(tx, seen, rows); err != nil {
-		return 0, err
-	}
-	var missing []*seenPin
-	var created []*ToolDefinitionPin
+	var write []*seenPin // new, or LastSeenAt is out of date
 	for _, p := range seen {
-		if p.ID == 0 {
-			row := p.ToolDefinitionPin
-			missing, created = append(missing, p), append(created, &row)
+		if p.ID == 0 || p.LastSeenAt.Sub(p.storedAt) >= integritySeenEvery {
+			write = append(write, p)
 		}
 	}
-	if len(missing) > 0 {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(created, 100).Error; err != nil {
+	if len(write) > 0 {
+		rows := make([]*ToolDefinitionPin, len(write))
+		for i, p := range write {
+			row := p.ToolDefinitionPin
+			row.ID = 0 // the version tells which row it is
+			rows[i] = &row
+		}
+		if err := tx.Clauses(seenLater("tool_definition_pins", []string{"last_seen_at", "last_app_id", "last_span_id"},
+			"agent_type", "wire_format", "server", "tool", "hash_version", "key_id", "definition_hash")).CreateInBatches(rows, 100).Error; err != nil {
 			return 0, err
 		}
-		// Another replica may have stored some of them.
-		if _, err := loadPins(tx, missing); err != nil {
+		// Another replica may have stored some of them, or approved one.
+		if err := loadPins(tx, write); err != nil {
 			return 0, err
 		}
 	}
@@ -138,41 +139,34 @@ func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (
 	return alertPins(tx, seen)
 }
 
-// loadPins gives each version its row's id, status and flags, if it has a row,
-// and returns the rows.
-func loadPins(tx *gorm.DB, seen []*seenPin) (map[pinKey]ToolDefinitionPin, error) {
-	stored := map[pinKey]ToolDefinitionPin{}
+// seenLater updates columns of the rows that are there already, found by their
+// unique key, if the new ones were seen later. The rows of an INSERT are locked
+// in its order.
+func seenLater(table string, columns []string, key ...string) clause.OnConflict {
+	c := clause.OnConflict{DoUpdates: clause.AssignmentColumns(columns),
+		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr(table + ".last_seen_at < excluded.last_seen_at")}}}
+	for _, k := range key {
+		c.Columns = append(c.Columns, clause.Column{Name: k})
+	}
+	return c
+}
+
+// loadPins gives each version its row's id, status, flags and time, if it has
+// a row.
+func loadPins(tx *gorm.DB, seen []*seenPin) error {
 	for batch := range slices.Chunk(seen, integrityBatch) {
-		hashes := make([][]byte, len(batch))
+		hashes, byKey := make([][]byte, len(batch)), map[pinKey]*seenPin{}
 		for i, p := range batch {
-			hashes[i] = p.DefinitionHash
+			hashes[i], byKey[pinKeyOf(&p.ToolDefinitionPin)] = p.DefinitionHash, p
 		}
 		var rows []ToolDefinitionPin
 		if err := toolsOf(batch).of(tx).Where("definition_hash IN ?", hashes).Find(&rows).Error; err != nil {
-			return nil, err
+			return err
 		}
 		for _, r := range rows {
-			stored[pinKeyOf(&r)] = r
-		}
-	}
-	for _, p := range seen {
-		if row, ok := stored[pinKeyOf(&p.ToolDefinitionPin)]; ok {
-			p.ID, p.Status, p.Flags = row.ID, row.Status, row.Flags
-		}
-	}
-	return stored, nil
-}
-
-// touchPins brings LastSeenAt of the rows up to date.
-func touchPins(tx *gorm.DB, seen []*seenPin, rows map[pinKey]ToolDefinitionPin) error {
-	for _, p := range seen {
-		row, ok := rows[pinKeyOf(&p.ToolDefinitionPin)]
-		if !ok || p.LastSeenAt.Sub(row.LastSeenAt) < integritySeenEvery {
-			continue
-		}
-		if err := tx.Model(&ToolDefinitionPin{}).Where("id = ? AND last_seen_at < ?", p.ID, p.LastSeenAt).
-			Updates(map[string]any{"last_seen_at": p.LastSeenAt, "last_app_id": p.LastAppID, "last_span_id": p.LastSpanID}).Error; err != nil {
-			return err
+			if p := byKey[pinKeyOf(&r)]; p != nil {
+				p.ID, p.Status, p.Flags, p.storedAt = r.ID, r.Status, r.Flags, r.LastSeenAt
+			}
 		}
 	}
 	return nil
@@ -180,21 +174,31 @@ func touchPins(tx *gorm.DB, seen []*seenPin, rows map[pinKey]ToolDefinitionPin) 
 
 // pinTools narrows a query to the rows of some tools, and more: the reader
 // compares the keys.
-type pinTools struct{ agentTypes, wireFormats, tools []string }
+type pinTools struct {
+	agentTypes, wireFormats, servers, tools []string
+	hashVersions                            []int16
+	keyIDs                                  []int32
+}
 
 func toolsOf(pins []*seenPin) (q pinTools) {
 	for _, p := range pins {
-		q.agentTypes, q.wireFormats, q.tools = append(q.agentTypes, p.AgentType), append(q.wireFormats, p.WireFormat), append(q.tools, p.Tool)
+		q.agentTypes, q.wireFormats = append(q.agentTypes, p.AgentType), append(q.wireFormats, p.WireFormat)
+		q.servers, q.tools = append(q.servers, p.Server), append(q.tools, p.Tool)
+		q.hashVersions, q.keyIDs = append(q.hashVersions, p.HashVersion), append(q.keyIDs, p.KeyID)
 	}
-	for _, v := range []*[]string{&q.agentTypes, &q.wireFormats, &q.tools} {
-		slices.Sort(*v)
-		*v = slices.Compact(*v)
-	}
+	q.agentTypes, q.wireFormats, q.servers, q.tools = distinct(q.agentTypes), distinct(q.wireFormats), distinct(q.servers), distinct(q.tools)
+	q.hashVersions, q.keyIDs = distinct(q.hashVersions), distinct(q.keyIDs)
 	return q
 }
 
+func distinct[T cmp.Ordered](v []T) []T {
+	slices.Sort(v)
+	return slices.Compact(v)
+}
+
 func (q pinTools) of(tx *gorm.DB) *gorm.DB {
-	return tx.Where("agent_type IN ? AND wire_format IN ? AND tool IN ?", q.agentTypes, q.wireFormats, q.tools)
+	return tx.Where("agent_type IN ? AND wire_format IN ? AND server IN ? AND tool IN ? AND hash_version IN ? AND key_id IN ?",
+		q.agentTypes, q.wireFormats, q.servers, q.tools, q.hashVersions, q.keyIDs)
 }
 
 // alertPins raises the alerts of versions that wait for approval.
@@ -251,15 +255,21 @@ func storeIntegrityAlerts(tx *gorm.DB, kind IntegrityKind, alerts []*IntegrityAl
 		if err := tx.Where("kind = ? AND version_id IN ?", kind, versions).Order("version_id").Find(&rows).Error; err != nil {
 			return 0, err
 		}
+		var again []*IntegrityAlert
 		for _, a := range rows {
 			if at := lastSeen[a.VersionID]; at.Sub(a.LastSeenAt) >= integritySeenEvery {
-				if err := tx.Model(&IntegrityAlert{}).Where("id = ? AND last_seen_at < ?", a.ID, at).Update("last_seen_at", at).Error; err != nil {
-					return 0, err
-				}
+				row := a
+				row.ID, row.LastSeenAt = 0, at
+				again = append(again, &row)
 			}
 			for _, s := range sessions[a.VersionID] {
 				s.AlertID = a.ID
 				add = append(add, s)
+			}
+		}
+		if len(again) > 0 {
+			if err := tx.Clauses(seenLater("integrity_alerts", []string{"last_seen_at"}, "kind", "version_id")).CreateInBatches(again, 100).Error; err != nil {
+				return 0, err
 			}
 		}
 	}
@@ -281,4 +291,31 @@ func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
 		Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = tool_definition_pins.id)", IntegrityToolDefinition).
 		Delete(&ToolDefinitionPin{})
 	return res.RowsAffected, res.Error
+}
+
+// forgetIntegritySpans takes an App's spans off the tool definitions and
+// sessions that name them as a call to look at. Tool definitions are locked in
+// StoreToolDefinitions' order.
+func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
+	var pins []ToolDefinitionPin
+	for ids := range slices.Chunk(spanIDs, purgeChunk) {
+		var rows []ToolDefinitionPin
+		if err := db.Where("last_app_id = ? AND last_span_id IN ?", appID, ids).Find(&rows).Error; err != nil {
+			return err
+		}
+		pins = append(pins, rows...)
+	}
+	slices.SortFunc(pins, func(a, b ToolDefinitionPin) int { return comparePins(&a, &b) })
+	for _, p := range pins {
+		if err := db.Model(&ToolDefinitionPin{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", p.ID, appID, p.LastSpanID).
+			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
+			return err
+		}
+	}
+	for ids := range slices.Chunk(spanIDs, purgeChunk) {
+		if err := db.Model(&IntegrityAlertSession{}).Where("app_id = ? AND span_id IN ?", appID, ids).Update("span_id", nil).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
