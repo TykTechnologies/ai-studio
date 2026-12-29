@@ -459,6 +459,46 @@ func manyRules(t *testing.T) *Set {
 	return s
 }
 
+// The work for one call is bounded, however many and long the rules and the
+// call are. What was not looked at is a gap.
+func TestEvaluate_Work(t *testing.T) {
+	full := func(kind, pattern string) *Set { // as many rules as a policy can have
+		var list []Rule
+		for size := 0; size < 256<<10 && len(list) < 3000; size += len(pattern) + 45 {
+			list = append(list, Rule{ID: strconv.Itoa(len(list)), Rule: kind + ":" + pattern + strconv.Itoa(len(list)), Outcome: Deny})
+		}
+		set, err := NewSet(append(list, Rule{ID: "allow", Rule: kind + ":" + "**", Outcome: Allow}))
+		require.NoError(t, err)
+		return set
+	}
+	path := strings.Repeat("/a", maxLength/2-10)
+	for _, tc := range []struct {
+		kind, pattern string
+		call          Call
+	}{
+		{"read", "**/" + strings.Repeat("a/", 500) + "b", Call{Path: path}},
+		{"read", "**/" + strings.Repeat("a*", 500) + "b", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}},
+		{"read", "b", Call{Path: path + "/b", ResolvedPath: path + "/c", Cwd: path}},
+		{"read", "**/*a*b", Call{Path: `\\s\h` + path, OS: "windows"}},
+		{"shell", "*x*", Call{Command: strings.Repeat("a;", maxLength/2-10) + ")"}},
+		{"shell", "a*x", Call{Command: strings.Repeat("a b c d e;", maxLength/10-10)}},
+	} {
+		tc.call.Kind = permission.Kind(tc.kind)
+		set, start := full(tc.kind, tc.pattern), time.Now()
+		assert.Equal(t, Decision{Gap: NotEvaluable}, set.Evaluate(tc.call), "%.20s", tc.pattern)
+		assert.Less(t, time.Since(start), 10*time.Second, "%.20s", tc.pattern)
+	}
+	// A rule that comes first, or for the whole line, still counts.
+	set := full("shell", "*x*")
+	list := append([]Rule{}, Rule{ID: "whole", Rule: "shell:a;a;*", Outcome: Deny})
+	for _, r := range set.enforced {
+		list = append([]Rule{r.Rule}, list...)
+	}
+	set, err := NewSet(list)
+	require.NoError(t, err)
+	assert.Equal(t, "whole", set.Evaluate(shell(strings.Repeat("a;", maxLength/2-10)+")")).RuleID)
+}
+
 // Of a line over the limit, only the text as a whole counts.
 func TestEvaluate_LongLine(t *testing.T) {
 	line := "cat <<E\n" + strings.Repeat("some text\n", 1<<17) + "E\ngit push --force"

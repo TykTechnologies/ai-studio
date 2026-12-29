@@ -95,16 +95,27 @@ type file struct {
 	// lower are the same in lower case where the system usually ignores case.
 	// A rule that restricts then does so too.
 	lower []places
+	left  *work
 }
 
 // places are a path and the directories that patterns start from.
-type places struct{ path, cwd, home location }
+type places struct {
+	path, cwd, home location
+	// share is the path on a share with the names of the server and the share.
+	share []string
+}
 
-func (p places) lower() places { return places{p.path.lower(), p.cwd.lower(), p.home.lower()} }
+func (p places) lower() places {
+	out := places{path: p.path.lower(), cwd: p.cwd.lower(), home: p.home.lower()}
+	if out.path.remote() {
+		out.share = append(split(strings.ToLower(out.path.drive[2:])), out.path.segments...)
+	}
+	return out
+}
 
-func newFile(c Call) subject {
+func newFile(c Call, left *work) subject {
 	windows := c.OS == "windows"
-	var f file
+	f := file{left: left}
 	home := locate(c.Home, location{}, location{}, windows)
 	cwd := locate(c.Cwd, location{}, home, windows)
 	if !cwd.abs {
@@ -114,7 +125,7 @@ func newFile(c Call) subject {
 		if p == "" {
 			continue
 		}
-		at := places{locate(p, cwd, home, windows), cwd, home}
+		at := places{path: locate(p, cwd, home, windows), cwd: cwd, home: home}
 		f.paths = append(f.paths, at)
 		if windows || c.OS == "darwin" {
 			f.lower = append(f.lower, at.lower())
@@ -223,11 +234,12 @@ func (f file) restricted(r *rule) (match, known bool) {
 		paths, segments = f.lower, r.path.lower
 	}
 	for _, p := range paths {
-		m, k := r.path.match(p, segments)
+		m, k := r.path.match(p, segments, f.left)
 		if !m && r.path.base == anywhere && p.path.remote() && p.path.drive != unknownDevice {
 			// A rule can also name the server and the share.
-			share := split(strings.ToLower(p.path.drive[2:]))
-			m = matchSegments(segments, append(share, p.path.segments...))
+			var ok bool
+			m, ok = matchSegments(segments, p.share, f.left)
+			k = k && ok
 		}
 		if m {
 			return true, true
@@ -240,19 +252,20 @@ func (f file) restricted(r *rule) (match, known bool) {
 func (f file) parts() int { return len(f.paths) }
 
 func (f file) allowed(part int, r *rule) bool {
-	match, known := r.path.match(f.paths[part], r.path.segments)
+	match, known := r.path.match(f.paths[part], r.path.segments, f.left)
 	return match && known && f.paths[part].path.drive != unknownDevice
 }
 
 // match compares a path with the pattern, whose segments are given in the
-// path's case. known is false if a directory that it takes is not.
-func (p pathPattern) match(at places, segments []glob) (match, known bool) {
+// path's case. known is false if a directory that it takes is not, or if left
+// is not enough.
+func (p pathPattern) match(at places, segments []glob, left *work) (match, known bool) {
 	rest := at.path.segments
 	switch p.base {
 	case anywhere:
 		// What comes before an unknown directory could still match.
-		match = matchSegments(segments, rest)
-		return match, match || at.path.abs && at.path.drive != unknownDevice
+		match, known = matchSegments(segments, rest, left)
+		return match, match || known && at.path.abs && at.path.drive != unknownDevice
 	case fromRoot:
 		if !at.path.abs {
 			return false, false
@@ -279,6 +292,9 @@ func (p pathPattern) match(at places, segments []glob) (match, known bool) {
 		if dir.drive != at.path.drive || len(rest) < len(dir.segments) {
 			return false, true
 		}
+		if !left.take(len(dir.segments)) {
+			return false, false
+		}
 		for i, s := range dir.segments {
 			if rest[i] != s {
 				return false, true
@@ -286,14 +302,18 @@ func (p pathPattern) match(at places, segments []glob) (match, known bool) {
 		}
 		rest = rest[len(dir.segments):]
 	}
-	return matchSegments(segments, rest), true
+	return matchSegments(segments, rest, left)
 }
 
-func matchSegments(pattern []glob, segments []string) bool {
+// matchSegments compares them one by one. ok is false if left is not enough.
+func matchSegments(pattern []glob, segments []string, left *work) (match, ok bool) {
 	// After the last **, which matched up to retry.
 	star, retry := -1, 0
 	p, s := 0, 0
 	for s < len(segments) {
+		if !left.on(segments[s]) {
+			return false, false
+		}
 		switch {
 		case p < len(pattern) && pattern[p] == nil:
 			star, retry = p, s
@@ -305,11 +325,11 @@ func matchSegments(pattern []glob, segments []string) bool {
 			retry++
 			p, s = star+1, retry
 		default:
-			return false
+			return false, true
 		}
 	}
 	for p < len(pattern) && pattern[p] == nil {
 		p++
 	}
-	return p == len(pattern)
+	return p == len(pattern), true
 }

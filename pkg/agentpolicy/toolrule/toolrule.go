@@ -139,12 +139,13 @@ func NewSet(rules []Rule) (*Set, error) {
 // agent's own question, so every part needs one, and the line has to be
 // understood in full.
 func (s *Set) Evaluate(c Call) Decision {
+	left := work(maxWork)
 	var v subject
 	switch c.Kind {
 	case permission.Shell:
-		v = newLine(c.Command, c.OS)
+		v = newLine(c.Command, c.OS, &left)
 	case permission.Read, permission.Write:
-		v = newFile(c)
+		v = newFile(c, &left)
 	case permission.MCP:
 		v = mcpCall{c.Server, c.Tool}
 	default:
@@ -155,6 +156,22 @@ func (s *Set) Evaluate(c Call) Decision {
 		d.WouldBe = &would
 	}
 	return d
+}
+
+// maxWork is how much work comparing one call with all rules may take. An
+// ordinary call with 500 rules needs less than a hundredth of it.
+const maxWork = 5_000_000
+
+// work is how much of it is left.
+type work int
+
+// on takes the work of comparing a pattern with s, and reports whether there
+// was enough. Without, the comparison is not made and its result is not known.
+func (w *work) on(s string) bool { return w.take(1 + len(s)/8) }
+
+func (w *work) take(n int) bool {
+	*w = max(*w-work(n), -1)
+	return *w >= 0
 }
 
 // subject is a call as rules of its kind see it.

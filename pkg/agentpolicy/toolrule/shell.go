@@ -30,6 +30,7 @@ type line struct {
 	// fragments are more texts that a deny or ask rule can match, when the line
 	// is not understood.
 	fragments []string
+	left      *work
 }
 
 // simple is one command, without what the shell does around it.
@@ -59,8 +60,8 @@ const (
 	maxCommands = 10_000
 )
 
-func newLine(command, os string) subject {
-	l := line{raw: strings.TrimSpace(command), os: os, plain: true}
+func newLine(command, os string, left *work) subject {
+	l := line{raw: strings.TrimSpace(command), os: os, plain: true, left: left}
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
 		l.long = true
@@ -92,12 +93,17 @@ func (l line) restricted(r *rule) (match, known bool) {
 	if l.raw == "" {
 		return false, false
 	}
-	match = r.text.match(l.raw) || slices.ContainsFunc(l.commands, func(c simple) bool {
-		return slices.ContainsFunc(c.forms, r.text.match)
-	}) || slices.ContainsFunc(l.fragments, r.text.match)
+	// The whole line always counts, and the rest while there is work left.
+	if match = r.text.match(l.raw); match || !l.left.take(0) {
+		return match, match
+	}
+	matches := func(s string) bool { return l.left.on(s) && r.text.match(s) }
+	match = slices.ContainsFunc(l.commands, func(c simple) bool {
+		return slices.ContainsFunc(c.forms, matches)
+	}) || slices.ContainsFunc(l.fragments, matches)
 	return match, match || l.understood && !slices.ContainsFunc(l.commands, func(c simple) bool {
-		return slices.ContainsFunc(c.open, r.text.canStart)
-	})
+		return slices.ContainsFunc(c.open, func(s string) bool { return !l.left.take(1) || r.text.canStart(s) })
+	}) && l.left.take(0)
 }
 
 func (l line) parts() int {
@@ -119,7 +125,7 @@ func (l line) allowed(part int, r *rule) bool {
 		return false
 	}
 	c := l.commands[part]
-	return !c.writes && !c.assigns && r.text.match(c.raw)
+	return !c.writes && !c.assigns && l.left.on(c.raw) && r.text.match(c.raw)
 }
 
 // parse adds the commands of src and reports whether it understood all of it.

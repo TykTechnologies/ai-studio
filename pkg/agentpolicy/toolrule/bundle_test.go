@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,4 +215,50 @@ func TestMCPRules_AsEmit(t *testing.T) {
 	// Two servers with one spelling: which one it is cannot be told.
 	two := MCPRules{Deny: []MCPMatch{{URL: "https://b"}}, Required: []MCPServer{{Name: "a.b", URL: "https://a"}, {Name: "a_b", URL: "https://b"}}}
 	assert.Equal(t, MCPNotEvaluable, two.Server("a_b"))
+}
+
+// A policy's MCP section means the same after its way through a bundle. An
+// empty allow list allows no server, and a missing one any.
+func TestMCPRules_JSON(t *testing.T) {
+	_, priv := newKey(t)
+	for section, server := range map[string]MCPResult{
+		`{}`:           MCPAllowed,
+		`{"allow":[]}`: MCPDenied,
+		`{"allow":[],"required":[{"name":"x","command":["a","b"]}]}`:                                                                                      MCPDenied,
+		`{"allow":[{"name":"y"},{"url":"https://a/*"},{"name":"z","command":["a"]}],"deny":[{"name":"w"}],"required":[{"name":"x","url":"https://a/b"}]}`: MCPAllowed,
+	} {
+		var policy agentpolicy.MCP
+		require.NoError(t, json.Unmarshal([]byte(section), &policy))
+		written, err := json.Marshal(policy)
+		require.NoError(t, err)
+		b := testBundle()
+		b.MCP = nil
+		require.NoError(t, json.Unmarshal(written, &b.MCP))
+		assert.Equal(t, server, b.MCP.Server("x"), section)
+
+		raw, err := Sign(b, "k", priv)
+		require.NoError(t, err)
+		got, err := verify(raw, map[string]ed25519.PublicKey{"k": priv.Public().(ed25519.PublicKey)})
+		require.NoError(t, err)
+		assert.Equal(t, policy.Allow == nil, got.MCP.Allow == nil, section)
+		assert.Equal(t, server, got.MCP.Server("x"), section)
+		back, err := json.Marshal(got.MCP)
+		require.NoError(t, err)
+		assert.JSONEq(t, section, string(back))
+	}
+
+	// The types have the same fields, except for enforcement (see MCPRules) and
+	// the mode, which is tested where bundles are made.
+	fields := func(v any) (out []string) {
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(v)) {
+			tag := f.Tag.Get("json")
+			if name, _, _ := strings.Cut(tag, ","); name != "" && name != "enforcement" && name != "mode" {
+				out = append(out, f.Name+" "+tag)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, fields(agentpolicy.MCP{}), fields(MCPRules{}))
+	assert.Equal(t, fields(agentpolicy.MCPMatch{}), fields(MCPMatch{}))
+	assert.Equal(t, fields(agentpolicy.MCPServer{}), fields(MCPServer{}))
 }

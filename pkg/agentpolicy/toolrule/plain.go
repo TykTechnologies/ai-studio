@@ -50,6 +50,8 @@ func plain(src string) bool {
 	return true
 }
 
+var quotes = strings.NewReplacer(`"`, "", "'", "", `\`, "")
+
 // fragments are what could be commands in a text that is not understood: what
 // follows any character that can end or start a command, with and without
 // quotes. Text in quotes counts too, since it is not known to be text.
@@ -61,7 +63,7 @@ func fragments(src string) []string {
 		if len(words) == 0 {
 			continue
 		}
-		out = append(out, strings.TrimSpace(f), strings.NewReplacer(`"`, "", "'", "", `\`, "").Replace(strings.Join(words, " ")))
+		out = append(out, strings.TrimSpace(f), quotes.Replace(strings.Join(words, " ")))
 	}
 	return out
 }
