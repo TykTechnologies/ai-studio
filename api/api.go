@@ -1298,6 +1298,7 @@ func (a *API) setupRoutes() error {
 	// A pack puts the policy in force on the machines that get it.
 	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	v1.GET("/policy-team-assignments", authz.Read("policy-packs"), a.listTeamPolicyAssignments)
 	// It names users, so its handler needs users read too.
 	v1.GET("/policy-clients", authz.Read("policy-packs"), sic, a.listPolicyClients)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
@@ -1307,6 +1308,8 @@ func (a *API) setupRoutes() error {
 	v1.DELETE("/agent-types/:id", authz.Delete("agent-types"), a.deleteAgentType)
 	v1.PUT("/policy-assignments", policyAssignPermission, a.assignPolicyPack)
 	v1.DELETE("/policy-assignments/:id", policyAssignPermission, a.removePolicyAssignment)
+	v1.PUT("/policy-team-assignments", policyAssignPermission, a.assignTeamPolicyPack)
+	v1.DELETE("/policy-team-assignments/:id", policyAssignPermission, a.removeTeamPolicyAssignment)
 
 	ta := a.requireTokenAuth
 	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)

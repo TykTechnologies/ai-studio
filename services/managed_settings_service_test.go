@@ -33,7 +33,7 @@ func TestManagedSettingsService(t *testing.T) {
 	db := setupTestDB(t)
 	require.NoError(t, models.EnsureAgentTypes(db))
 	packs, s := NewPolicyPackService(db), NewManagedSettingsService(db)
-	_, err := s.ForClaudeCode(nil, studio, signIn)
+	_, err := s.ForClaudeCode(nil, 0, studio, signIn)
 	require.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
 
 	_, err = packs.Create("p", "P", "")
@@ -42,23 +42,23 @@ func TestManagedSettingsService(t *testing.T) {
 	require.NoError(t, err)
 	_, err = packs.Assign(models.AgentTypeClaudeCode, nil, "p")
 	require.NoError(t, err)
-	got, err := s.ForClaudeCode(nil, studio, signIn)
+	got, err := s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"managedSourcesBehavior":"merge"}`, string(got.Settings))
 	assert.Equal(t, "1", got.PackVersion)
-	again, err := s.ForClaudeCode(nil, studio, signIn)
+	again, err := s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	assert.Same(t, got, again, "from the cache")
 
-	helper, err := s.ForClaudeCodeHelper(nil, studio, signIn)
+	helper, err := s.ForClaudeCodeHelper(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{}`, string(helper.Settings), "the machine's settings, cached apart from the served ones")
-	got, err = s.ForClaudeCode(nil, studio, signIn)
+	got, err = s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	assert.Same(t, again, got)
 
 	// Another sign-in URL is another result, and a bad one is an error.
-	_, err = s.ForClaudeCode(nil, "http://studio.example.com", "http://studio.example.com/x/claude-code")
+	_, err = s.ForClaudeCode(nil, 0, "http://studio.example.com", "http://studio.example.com/x/claude-code")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
 
@@ -67,7 +67,7 @@ func TestManagedSettingsService(t *testing.T) {
 	}
 	_, err = packs.Publish("p", []byte(`{"schema_version":1,"permissions":{"deny":["shell:x"]}}`), 1)
 	require.NoError(t, err)
-	_, err = s.ForClaudeCode(nil, studio, signIn)
+	_, err = s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	assert.Len(t, s.compiled, 1, "the cache is bounded")
 }
@@ -93,9 +93,9 @@ func TestManagedSettingsWarnings(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for range 3 {
-		_, err := s.ForCodex(nil, studio, "https://studio.example.com/x/codex")
+		_, err := s.ForCodex(nil, 0, studio, "https://studio.example.com/x/codex")
 		require.NoError(t, err)
-		got, err := s.ForClaudeCode(nil, studio, signIn)
+		got, err := s.ForClaudeCode(nil, 0, studio, signIn)
 		require.NoError(t, err)
 		assert.Contains(t, string(got.Settings), "rm *")
 		assert.NotContains(t, string(got.Settings), "word:x")
@@ -121,9 +121,9 @@ func TestManagedSettingsWarnings(t *testing.T) {
 	log.Reset()
 	_, err = packs.Publish("eng", []byte(`{"schema_version":1,"telemetry":{"enabled":true,"endpoint":"http://otel.example.com"}}`), 1)
 	require.NoError(t, err)
-	_, err = s.ForCodex(nil, studio, "https://studio.example.com/x/codex")
+	_, err = s.ForCodex(nil, 0, studio, "https://studio.example.com/x/codex")
 	require.NoError(t, err)
-	_, err = s.ForClaudeCode(nil, studio, signIn)
+	_, err = s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
 		assert.Regexp(t, `agent_type=`+agentType+` .*code=requires .*without encryption`, log.String())
@@ -243,7 +243,7 @@ func TestUnservablePolicyInForce(t *testing.T) {
 	require.NoError(t, db.Model(&models.PolicyPack{}).Where("id = ?", "eng").Update("current_version", "1").Error)
 	require.NoError(t, db.Create(&models.AgentPolicyAssignment{AgentType: models.AgentTypeClaudeCode, PackID: "eng", PackVersion: "1", Checksum: "c"}).Error)
 	for range 3 {
-		_, err = s.ForClaudeCode(nil, studio, signIn)
+		_, err = s.ForClaudeCode(nil, 0, studio, signIn)
 		require.ErrorIs(t, err, ErrPolicyNotServable)
 	}
 	assert.Equal(t, 1, strings.Count(log.String(), "level=ERROR"), log.String())

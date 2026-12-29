@@ -107,6 +107,9 @@ type PolicyClientStatus struct {
 	// Assigned is the policy that applies now. Its version is empty if the
 	// pack has none.
 	Assigned *PolicyVersionRef `json:"assigned,omitempty"`
+	// AssignedTo is what Assigned is assigned to: the agent type in the
+	// project, the project, a team of the user, or the agent type Studio-wide.
+	AssignedTo *PolicyTarget `json:"assigned_to,omitempty"`
 	// Served is the policy the client last got from Studio.
 	Served *PolicyVersionRef `json:"served,omitempty"`
 	// ServedVia is "managed_settings", "policy_helper" or "config_bundle".
@@ -118,6 +121,14 @@ type PolicyClientStatus struct {
 	ReportedETag string `json:"reported_etag,omitempty"`
 	// LastSeenAt is when the client last asked for its policy or a token.
 	LastSeenAt time.Time `json:"last_seen_at"`
+}
+
+// PolicyTarget is what a policy is assigned to. Without a project and a team it
+// is the agent type Studio-wide.
+type PolicyTarget struct {
+	AgentType string `json:"agent_type"` // "" is every agent type of the project
+	ProjectID *uint  `json:"project_id,omitempty"`
+	GroupID   *uint  `json:"group_id,omitempty"`
 }
 
 // PolicyClientFilter selects sign-ins. A zero field selects all.
@@ -134,10 +145,6 @@ type PolicyClientFilter struct {
 // newest token first, and how many there are. limit 0 is all of them.
 func ListPolicyClients(db *gorm.DB, f PolicyClientFilter, offset, limit int) ([]PolicyClientStatus, int, error) {
 	now := time.Now()
-	assignedTo, err := models.AgentPolicies(db)
-	if err != nil {
-		return nil, 0, err
-	}
 	q := db.Joins("JOIN users ON users.id = policy_clients.user_id AND users.deleted_at IS NULL").
 		Where("policy_clients.expires_at >= ?", now.UTC())
 	if f.AgentType != "" {
@@ -153,12 +160,20 @@ func ListPolicyClients(db *gorm.DB, f PolicyClientFilter, offset, limit int) ([]
 	if err := q.Order("policy_clients.token_issued_at DESC, policy_clients.family_id").Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
+	userIDs := make([]uint, len(rows))
+	for i, c := range rows {
+		userIDs[i] = c.UserID
+	}
+	assignedTo, err := models.AgentPolicies(db, userIDs)
+	if err != nil {
+		return nil, 0, err
+	}
 	// The state depends on the time and on what is assigned now, so it is
 	// not in the query.
 	out, total := []PolicyClientStatus{}, 0
-	var userIDs []uint
+	userIDs = nil // now those that are listed
 	for _, c := range rows {
-		a := assignedTo(c.AgentType, c.ProjectID)
+		a := assignedTo(c.AgentType, c.ProjectID, c.UserID)
 		if f.PackID != "" && c.ServedPackID != f.PackID && (a == nil || a.PackID != f.PackID) {
 			continue
 		}
@@ -200,6 +215,7 @@ func policyClientStatus(c models.PolicyClient, a *models.AgentPolicyAssignment, 
 	}
 	if a != nil {
 		s.Assigned = policyVersionRef(a.PackID, a.PackVersion)
+		s.AssignedTo = &PolicyTarget{AgentType: a.AgentType, ProjectID: a.ProjectID, GroupID: a.GroupID}
 		if a.Invalid {
 			s.Assigned.Version = ""
 		}

@@ -193,6 +193,9 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		{"GET", "/policy-assignments", "read"},
 		{"PUT", "/policy-assignments", "assign"},
 		{"DELETE", "/policy-assignments/1", "assign"},
+		{"GET", "/policy-team-assignments", "read"},
+		{"PUT", "/policy-team-assignments", "assign"},
+		{"DELETE", "/policy-team-assignments/1", "assign"},
 	} {
 		status := func(u *models.User) int {
 			return apitest.PerformAuthRequest(f.router, r.method, "/api/v1"+r.path, map[string]any{}, u.APIKey).Code

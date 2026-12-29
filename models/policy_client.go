@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -119,20 +120,45 @@ func DeleteUserPolicyClients(db *gorm.DB, userID uint) error {
 }
 
 // AgentPolicies returns ResolveAgentPolicy for many targets, with the
-// assignments read once. An assignment without a published pack is returned
-// with Invalid set, and none is nil.
-func AgentPolicies(db *gorm.DB) (func(agentType string, projectID *uint) *AgentPolicyAssignment, error) {
+// assignments and the teams of userIDs read once. Any other user counts as
+// being in no team. An assignment without a published pack is returned with
+// Invalid set, and none is nil.
+func AgentPolicies(db *gorm.DB, userIDs []uint) (func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment, error) {
 	var rows []AgentPolicyAssignment
 	if err := db.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	ofTeams, err := TeamPolicyAssignments(db)
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, ofTeams...)
 	if err := SetCurrentPolicyVersions(db, rows); err != nil {
 		return nil, err
 	}
-	return func(agentType string, projectID *uint) *AgentPolicyAssignment {
+	teams := map[uint]map[uint]bool{}
+	if len(ofTeams) > 0 {
+		userIDs = slices.Clone(userIDs)
+		slices.Sort(userIDs)
+		for ids := range slices.Chunk(slices.Compact(userIDs), 500) {
+			var members []struct{ UserID, GroupID uint }
+			if err := db.Table("user_groups").Select("user_id, group_id").
+				Where("group_id IN (?)", db.Model(&AgentPolicyGroupAssignment{}).Select("group_id")).
+				Where("user_id IN ?", ids).Find(&members).Error; err != nil {
+				return nil, err
+			}
+			for _, m := range members {
+				if teams[m.UserID] == nil {
+					teams[m.UserID] = map[uint]bool{}
+				}
+				teams[m.UserID][m.GroupID] = true
+			}
+		}
+	}
+	return func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment {
 		if agentType == "" {
 			return nil
 		}
-		return applicablePolicy(rows, agentType, projectID)
+		return applicablePolicy(rows, agentType, projectID, teams[userID])
 	}, nil
 }

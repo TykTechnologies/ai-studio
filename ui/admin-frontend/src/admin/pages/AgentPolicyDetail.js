@@ -9,7 +9,7 @@ import PolicyAssignments from "../components/agent-policies/PolicyAssignments";
 import PolicyDialog from "../components/agent-policies/PolicyDialog";
 import { assignmentText } from "../components/agent-policies/assignmentText";
 import { inForceMessage } from "../components/agent-policies/inForceMessage";
-import { fetchPolicy, useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
+import { fetchPolicy, useAssignedProjects, useAssignedTeams, useLoaded } from "../components/agent-policies/useAgentPolicies";
 import usePolicyConfirmation from "../components/agent-policies/usePolicyConfirmation";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { apiError, formatTime } from "../components/coding-agents/format";
@@ -67,6 +67,7 @@ const AgentPolicyDetail = () => {
   const confirmation = usePolicyConfirmation();
   const assigned = data?.assignments || NONE;
   const projects = useAssignedProjects(assigned);
+  const teams = useAssignedTeams(assigned);
 
   useEffect(() => {
     setShown("");
@@ -101,7 +102,7 @@ const AgentPolicyDetail = () => {
     );
   }
   const { policy, versions } = data;
-  const places = assigned.map((a) => assignmentText(a, catalog, projects));
+  const places = assigned.map((a) => assignmentText(a, catalog, projects, teams));
 
   const remove = async () => {
     setDeleting(false);
@@ -249,6 +250,7 @@ const AgentPolicyDetail = () => {
             assignments={assigned}
             catalog={catalog}
             projects={projects}
+            teams={teams}
             onChanged={(result) => {
               setMessage(result);
               reload();

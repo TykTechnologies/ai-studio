@@ -73,6 +73,8 @@ func TestPolicyPacks_SystemRolesOnlyRead(t *testing.T) {
 		{"POST", "/policy-packs/eng/rollback", map[string]any{"version": "1"}},
 		{"PUT", "/policy-assignments", map[string]any{"agent_type": "claude_code", "pack_id": "eng"}},
 		{"DELETE", "/policy-assignments/1", nil},
+		{"PUT", "/policy-team-assignments", map[string]any{"agent_type": "claude_code", "group_id": 1, "pack_id": "eng"}},
+		{"DELETE", "/policy-team-assignments/1", nil},
 		{"PUT", signIn, map[string]any{"pack_id": "eng", "pack_version": "1"}},
 		{"DELETE", signIn, nil},
 	} {
@@ -83,7 +85,7 @@ func TestPolicyPacks_SystemRolesOnlyRead(t *testing.T) {
 	}
 	assert.Equal(t, before, state(), "nothing changed")
 
-	for _, path := range []string{"/policy-packs", "/policy-packs/eng", "/policy-packs/eng/versions", "/policy-packs/eng/versions/1", "/policy-assignments"} {
+	for _, path := range []string{"/policy-packs", "/policy-packs/eng", "/policy-packs/eng/versions", "/policy-packs/eng/versions/1", "/policy-assignments", "/policy-team-assignments"} {
 		for _, u := range []*models.User{f.editor, f.viewer} {
 			assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1"+path, nil, u).Code, "%s as %s", path, u.Name)
 		}

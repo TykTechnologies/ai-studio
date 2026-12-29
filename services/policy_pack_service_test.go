@@ -344,7 +344,7 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	a := &models.AgentPolicyAssignment{ProjectID: &project.ID, PackID: "eng", PackVersion: v.Version, Checksum: v.Checksum}
 	require.NoError(t, db.Create(a).Error)
 
-	got, err := models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
+	got, err := models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
 
@@ -360,7 +360,7 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 	_, err = s.Unassign(a.ID)
 	require.NoError(t, err)
-	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
+	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID, 0)
 	assert.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
 	require.NoError(t, s.Delete("eng"))
 	_, err = s.Get("eng")

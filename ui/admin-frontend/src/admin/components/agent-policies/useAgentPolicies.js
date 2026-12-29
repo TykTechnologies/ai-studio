@@ -5,53 +5,56 @@ import apiClient from "../../utils/apiClient";
 import { listAll } from "../../utils/listAll";
 import { agentPolicyService } from "../../services/agentPolicyService";
 
-/**
- * All projects as { id, name }. The Community Edition has none: the server
- * answers 402 there.
- */
-export const fetchProjects = async () => {
+// All objects of path as { id, name }. The Community Edition may have none: the
+// server answers 402 there.
+const fetchNames = async (path) => {
   let res;
   try {
-    res = await listAll(apiClient, "/projects");
+    res = await listAll(apiClient, path);
   } catch (err) {
     if (err.response?.status === 402) return [];
     throw err;
   }
-  return (res.data?.data || []).map((p) => ({ id: Number(p.id), name: p.attributes?.name }));
+  return (res.data?.data || []).map((o) => ({ id: Number(o.id), name: o.attributes?.name }));
 };
+export const fetchProjects = () => fetchNames("/projects");
+export const fetchTeams = () => fetchNames("/groups");
 
 /**
- * All projects, once wanted and if the user may read them. Empty while they
- * load and if they cannot be loaded. They are read once, also when wanted
- * changes, as it does each time the list that names them loads again.
+ * What fetch returns, once wanted and if the user has permission. Empty while
+ * it loads and if it cannot be loaded. It is read once, also when wanted
+ * changes, as it does each time the list that names the objects loads again.
  */
-export const useProjects = (wanted) => {
-  const [projects, setProjects] = useState([]);
+const useNames = (fetch, permission, wanted) => {
+  const [names, setNames] = useState([]);
   const loaded = useRef(false);
   const { canAnywhere } = usePermissions();
-  const needed = canAnywhere(P.PROJECTS_READ) && wanted;
+  const needed = canAnywhere(permission) && wanted;
   useEffect(() => {
     if (!needed || loaded.current) return undefined;
     let current = true;
-    fetchProjects()
+    fetch()
       .then((all) => {
         if (!current) return;
         loaded.current = true;
-        setProjects(all);
+        setNames(all);
       })
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [needed]);
-  return projects;
+  }, [fetch, needed]);
+  return names;
 };
+export const useProjects = (wanted) => useNames(fetchProjects, P.PROJECTS_READ, wanted);
 
 /**
- * Names of the projects that assignments name. Without them, or without the
- * permission to read projects, their IDs show.
+ * Names of the projects and teams that assignments name. Without them, or
+ * without the permission to read them, their IDs show.
  */
 export const useAssignedProjects = (assignments) => useProjects(assignments.some((a) => a.project_id));
+export const useAssignedTeams = (assignments) =>
+  useNames(fetchTeams, P.GROUPS_READ, assignments.some((a) => a.group_id));
 
 /**
  * What fetch returns, with { data, error, reload }. An answer that a newer

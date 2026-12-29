@@ -19,6 +19,12 @@ type AgentPolicyGroupAssignment struct {
 // TableName pins the table name.
 func (AgentPolicyGroupAssignment) TableName() string { return "agent_policy_group_assignments" }
 
+// Assignment is a in the form that all assignments have.
+func (a AgentPolicyGroupAssignment) Assignment() AgentPolicyAssignment {
+	return AgentPolicyAssignment{ID: a.ID, AgentType: a.AgentType, GroupID: &a.GroupID, Priority: a.Priority, PackID: a.PackID,
+		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
+}
+
 // States of a PolicyRollout.
 const (
 	PolicyRolloutActive    = "active"

@@ -154,6 +154,10 @@ type AgentPolicyAssignment struct {
 	// Invalid is set in lists when PackID names no published pack
 	// (SetCurrentPolicyVersions). Not stored.
 	Invalid bool `json:"invalid,omitempty" gorm:"-"`
+	// GroupID and Priority are set for a team's assignment, which is a row of
+	// another table (AgentPolicyGroupAssignment): ID is that row's. Not stored.
+	GroupID  *uint `json:"group_id,omitempty" gorm:"-"`
+	Priority int   `json:"priority,omitempty" gorm:"-"`
 }
 
 func (AgentPolicyAssignment) TableName() string { return "agent_policy_assignments" }
@@ -179,16 +183,17 @@ func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
 }
 
 // ResolveAgentPolicy returns the pack assignment that applies to a token of
-// agentType in projectID, the most specific first: the agent type's in the
-// project, the project's for every agent type, the agent type's
-// Studio-wide. An empty agentType is not a sign-in token and never has one,
-// not even its project's.
+// userID for agentType in projectID, the most specific first: the agent type's
+// in the project, the project's for every agent type, the agent type's for one
+// of the user's teams (the lowest priority), the agent type's Studio-wide.
+// userID 0 is nobody, who is in no team. An empty agentType is not a sign-in
+// token and never has one, not even its project's.
 //
 // PackVersion and Checksum of the result are read from the pack, so they
 // are its current version. When the assignment names no published pack the
 // error is ErrAgentPolicyNotPublished, also if a less specific assignment
 // is fine: falling back would hide the mistake.
-func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentPolicyAssignment, error) {
+func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint, userID uint) (*AgentPolicyAssignment, error) {
 	if agentType == "" {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
@@ -200,7 +205,22 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentP
 	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	a := applicablePolicy(rows, agentType, projectID)
+	a := applicablePolicy(rows, agentType, projectID, nil)
+	// A project's assignment applies before a team's. The key of user_groups
+	// starts with group_id: the lookup goes from the few teams with a policy to
+	// the user.
+	if userID != 0 && (a == nil || a.ProjectID == nil) {
+		ofUser, err := TeamPolicyAssignments(db.Where("agent_type = ?", agentType).Where(
+			"EXISTS (SELECT 1 FROM user_groups WHERE user_groups.group_id = agent_policy_group_assignments.group_id AND user_groups.user_id = ?)", userID))
+		if err != nil {
+			return nil, err
+		}
+		teams := map[uint]bool{}
+		for _, r := range ofUser {
+			teams[*r.GroupID] = true
+		}
+		a = applicablePolicy(append(rows, ofUser...), agentType, projectID, teams)
+	}
 	if a == nil {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
@@ -214,10 +234,25 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentP
 	return &one[0], nil
 }
 
+// TeamPolicyAssignments returns the teams' assignments that db selects, by
+// agent type and priority. Their PackVersion is not set: see
+// SetCurrentPolicyVersions.
+func TeamPolicyAssignments(db *gorm.DB) ([]AgentPolicyAssignment, error) {
+	var rows []AgentPolicyGroupAssignment
+	if err := db.Order("agent_type, priority").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]AgentPolicyAssignment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Assignment())
+	}
+	return out, nil
+}
+
 // applicablePolicy picks the row that applies to agentType in projectID
-// (nil: outside any project), nil if none does. This is the one place that
-// knows the order.
-func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID *uint) *AgentPolicyAssignment {
+// (nil: outside any project) for a member of teams, nil if none does. This is
+// the one place that knows the order.
+func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID *uint, teams map[uint]bool) *AgentPolicyAssignment {
 	var best *AgentPolicyAssignment
 	bestRank := 0
 	for i := range rows {
@@ -225,14 +260,18 @@ func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID 
 		inProject := r.ProjectID != nil && projectID != nil && *r.ProjectID == *projectID
 		rank := 0
 		switch {
+		case r.GroupID != nil:
+			if r.AgentType == agentType && teams[*r.GroupID] {
+				rank = 2
+			}
 		case r.AgentType == agentType && inProject:
-			rank = 3
+			rank = 4
 		case r.AgentType == "" && inProject:
-			rank = 2
+			rank = 3
 		case r.AgentType == agentType && r.ProjectID == nil:
 			rank = 1
 		}
-		if rank > bestRank {
+		if rank > bestRank || rank == 2 && bestRank == 2 && r.Priority < best.Priority {
 			best, bestRank = r, rank
 		}
 	}
@@ -240,24 +279,33 @@ func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID 
 }
 
 // EffectiveAgentPolicy is the assignment in force for an agent type in one
-// project. The assignment's own AgentType and ProjectID say where it comes
-// from.
+// project. The assignment's own AgentType, ProjectID and GroupID say where it
+// comes from.
 type EffectiveAgentPolicy struct {
-	// ProjectID nil is every project without an entry of its own.
+	// ProjectID nil is every project without an entry of its own. There, a
+	// team's assignment applies to its members, and the first one that does
+	// counts.
 	ProjectID  *uint                 `json:"project_id,omitempty"`
 	Assignment AgentPolicyAssignment `json:"assignment"`
 }
 
 // EffectiveAgentPolicies lists what applies to agentType, by the same order
-// as ResolveAgentPolicy: first for projects in general, if anything does,
-// then for each project with an assignment of its own. rows are the
-// assignments of agentType and of the projects; others are ignored.
+// as ResolveAgentPolicy: first for projects in general, if anything does, the
+// teams' by priority and then everyone else's, and then for each project with an
+// assignment of its own. rows are the assignments of agentType and of the
+// projects; others are ignored.
 func EffectiveAgentPolicies(rows []AgentPolicyAssignment, agentType string) []EffectiveAgentPolicy {
 	out := []EffectiveAgentPolicy{}
 	if agentType == "" {
 		return out
 	}
-	if a := applicablePolicy(rows, agentType, nil); a != nil {
+	for _, r := range rows {
+		if r.GroupID != nil && r.AgentType == agentType {
+			out = append(out, EffectiveAgentPolicy{Assignment: r})
+		}
+	}
+	slices.SortFunc(out, func(a, b EffectiveAgentPolicy) int { return a.Assignment.Priority - b.Assignment.Priority })
+	if a := applicablePolicy(rows, agentType, nil, nil); a != nil {
 		out = append(out, EffectiveAgentPolicy{Assignment: *a})
 	}
 	projects := map[uint]bool{}
@@ -267,7 +315,7 @@ func EffectiveAgentPolicies(rows []AgentPolicyAssignment, agentType string) []Ef
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(projects)) {
-		out = append(out, EffectiveAgentPolicy{ProjectID: &id, Assignment: *applicablePolicy(rows, agentType, &id)})
+		out = append(out, EffectiveAgentPolicy{ProjectID: &id, Assignment: *applicablePolicy(rows, agentType, &id, nil)})
 	}
 	return out
 }

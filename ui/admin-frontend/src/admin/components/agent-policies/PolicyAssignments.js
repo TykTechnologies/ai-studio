@@ -8,25 +8,26 @@ import { usePermissions } from "../../context/PermissionsContext";
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
 import AssignDialog from "./AssignDialog";
-import { assignmentText, projectText } from "./assignmentText";
+import { assignmentText, projectText, teamText } from "./assignmentText";
 import { removalEffects } from "./policyCoverage";
 
 /**
  * Where policy is assigned. Full administrators can assign it and remove an
  * assignment. onChanged gets a message after a change or an error.
  */
-const PolicyAssignments = ({ policy, assignments, catalog, projects, onChanged }) => {
+const PolicyAssignments = ({ policy, assignments, catalog, projects, teams, onChanged }) => {
   const canAssign = usePermissions().can(FULL_ADMIN);
   const [assigning, setAssigning] = useState(false);
   const [removing, setRemoving] = useState(null);
   const projectName = (id) => projectText(id, projects);
+  const teamName = (id) => teamText(id, teams);
 
   // What applies afterwards depends on the assignments of all policies.
   const askRemove = async (assignment) => {
     try {
       const [all, policies] = await Promise.all([agentPolicyService.assignments(), agentPolicyService.list()]);
       const policyName = (id) => policies.find((p) => p.id === id)?.name || id;
-      setRemoving({ assignment, effects: removalEffects(assignment, all, { catalog, projectName, policyName }) });
+      setRemoving({ assignment, effects: removalEffects(assignment, all, { catalog, projectName, teamName, policyName }) });
     } catch (err) {
       onChanged({ severity: "error", lines: [apiError(err, "Could not check what applies without the assignment.")] });
     }
@@ -36,8 +37,8 @@ const PolicyAssignments = ({ policy, assignments, catalog, projects, onChanged }
     const { assignment } = removing;
     setRemoving(null);
     try {
-      await agentPolicyService.unassign(assignment.id);
-      onChanged({ severity: "success", lines: [`Removed: ${assignmentText(assignment, catalog, projects)}.`] });
+      await agentPolicyService.unassign(assignment);
+      onChanged({ severity: "success", lines: [`Removed: ${assignmentText(assignment, catalog, projects, teams)}.`] });
     } catch (err) {
       onChanged({ severity: "error", lines: [apiError(err, "Could not remove the assignment.")] });
     }
@@ -51,8 +52,11 @@ const PolicyAssignments = ({ policy, assignments, catalog, projects, onChanged }
     },
     {
       field: "project_id",
-      headerName: "Project",
-      renderCell: (a) => (a.project_id ? projectName(a.project_id) : "All projects (Studio-wide)"),
+      headerName: "Applies to",
+      renderCell: (a) => {
+        if (a.group_id) return `Team ${teamName(a.group_id)}, priority ${a.priority}`;
+        return a.project_id ? `Project ${projectName(a.project_id)}` : "All projects (Studio-wide)";
+      },
     },
   ];
 
@@ -74,8 +78,8 @@ const PolicyAssignments = ({ policy, assignments, catalog, projects, onChanged }
         ariaLabel="Assignments"
         columns={columns}
         data={assignments}
-        rowKey="id"
-        getRowLabel={(a) => assignmentText(a, catalog, projects)}
+        rowKey="key"
+        getRowLabel={(a) => assignmentText(a, catalog, projects, teams)}
         emptyMessage="Not assigned, so no agent gets it."
         actions={canAssign ? () => [{ key: "remove", label: "Remove", onClick: askRemove }] : undefined}
       />
@@ -92,7 +96,7 @@ const PolicyAssignments = ({ policy, assignments, catalog, projects, onChanged }
       )}
       <ConfirmationDialog
         open={Boolean(removing)}
-        title={removing ? `Remove the assignment: ${assignmentText(removing.assignment, catalog, projects)}` : ""}
+        title={removing ? `Remove the assignment: ${assignmentText(removing.assignment, catalog, projects, teams)}` : ""}
         message={(removing?.effects || []).map((line) => (
           <Box component="span" key={line} sx={{ display: "block", mb: 1 }}>
             {line}

@@ -30,6 +30,7 @@ const respond = (clients) =>
   apiClient.get.mockImplementation((path) => {
     const data = {
       "/projects": [{ id: "3", attributes: { name: "Alpha" } }],
+      "/groups": [{ id: "4", attributes: { name: "Platform" } }],
       "/sign-in-clients": clients,
     }[path];
     return Promise.resolve({ data: { data } });
@@ -132,6 +133,22 @@ describe("SignInClientsSettings", () => {
     renderPage();
     const row = await screen.findByRole("row", { name: /alpha@1/ });
     expect(within(row).getByText("The project, for every agent type")).toBeInTheDocument();
+  });
+
+  test("shows the policies of teams", async () => {
+    respond([
+      client({
+        effective_policies: [
+          policy({ id: 1, group_id: 4, priority: 1, pack_id: "beta", pack_version: "3" }),
+          policy({ id: 1, pack_id: "acme", pack_version: "5" }),
+        ],
+      }),
+    ]);
+    renderPage();
+    const row = await screen.findByRole("row", { name: /beta@3/ });
+    expect(await within(row).findByText("Members of Platform")).toBeInTheDocument();
+    expect(within(row).getByText("The team, priority 1")).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /acme@5/ })).toHaveTextContent("All other projects");
   });
 
   test("shows a load error", async () => {
