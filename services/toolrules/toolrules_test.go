@@ -130,7 +130,7 @@ func TestBundles(t *testing.T) {
 	s.now = func() time.Time { return now }
 	get := func() (*Signed, *toolrule.Bundle) {
 		t.Helper()
-		signed, err := s.For(models.AgentTypeCodex, nil)
+		signed, err := s.For(models.AgentTypeCodex, nil, 0)
 		require.NoError(t, err)
 		keys, err := Keys(db)
 		require.NoError(t, err)
@@ -157,7 +157,7 @@ func TestBundles(t *testing.T) {
 	// Another replica gives the same bytes, all day.
 	other := NewBundles(db)
 	other.now = func() time.Time { return now.Add(3 * time.Hour) }
-	same, err := other.For(models.AgentTypeCodex, nil)
+	same, err := other.For(models.AgentTypeCodex, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, one, same)
 	// The next day has another one, so that a client never keeps one that
@@ -186,7 +186,7 @@ func TestBundles(t *testing.T) {
 	assert.ErrorIs(t, err, toolrule.ErrUnknownKey)
 
 	require.NoError(t, db.Exec("UPDATE policy_pack_versions SET content = '{}'").Error)
-	_, err = NewBundles(db).For(models.AgentTypeCodex, nil)
+	_, err = NewBundles(db).For(models.AgentTypeCodex, nil, 0)
 	assert.Error(t, err, "never an empty bundle")
 }
 
@@ -208,7 +208,7 @@ func TestIssuedAt(t *testing.T) {
 	}
 	issuedAt := func(v string, want time.Time) {
 		t.Helper()
-		signed, err := b.For(models.AgentTypeCodex, nil)
+		signed, err := b.For(models.AgentTypeCodex, nil, 0)
 		require.NoError(t, err)
 		keys, err := Keys(db)
 		require.NoError(t, err)
@@ -243,6 +243,87 @@ func TestIssuedAt(t *testing.T) {
 	issuedAt("1", at(4))
 }
 
+// The policy of a user's team counts, and changes with the team. A bundle of
+// this morning does not outlive a team's assignment of today.
+func TestBundles_Teams_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+		day := time.Now().UTC().Truncate(24 * time.Hour)
+		at := func(hour int) time.Time { return day.Add(time.Duration(hour) * time.Hour) }
+		assign(t, db, "1", rulesPolicy)
+		_, content, checksum, err := agentpolicy.ParseCanonical([]byte(`{"schema_version":1,"tool_rules":{"rules":[{"id":"t","rule":"shell:dd *","outcome":"deny"}]}}`))
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&models.PolicyPack{ID: "team", Name: "Team", CurrentVersion: "7"}).Error)
+		require.NoError(t, db.Create(&models.PolicyPackVersion{PackID: "team", Version: "7", Content: string(content), Checksum: checksum}).Error)
+		require.NoError(t, db.Exec("UPDATE policy_packs SET updated_at = ?", at(-30)).Error)
+		require.NoError(t, db.Exec("UPDATE agent_policy_assignments SET updated_at = ?", at(-30)).Error)
+		teams := []models.Group{{Name: "a"}, {Name: "b"}}
+		require.NoError(t, db.Create(&teams).Error)
+		users := []models.User{{Email: "ada@example.com"}, {Email: "bo@example.com"}}
+		require.NoError(t, db.Create(&users).Error)
+		join := func(user models.User, team models.Group) {
+			t.Helper()
+			require.NoError(t, db.Exec("DELETE FROM user_groups WHERE user_id = ?", user.ID).Error)
+			require.NoError(t, db.Exec("INSERT INTO user_groups (user_id, group_id) VALUES (?, ?)", user.ID, team.ID).Error)
+		}
+		join(users[0], teams[0])
+		join(users[1], teams[1])
+
+		s := NewBundles(db)
+		s.now = func() time.Time { return at(23) }
+		get := func(user uint) (*Signed, *toolrule.Bundle) {
+			t.Helper()
+			signed, err := s.For(models.AgentTypeCodex, nil, user)
+			require.NoError(t, err)
+			keys, err := Keys(db)
+			require.NoError(t, err)
+			b, err := toolrule.Verify(signed.Raw, keys.Public, at(23))
+			require.NoError(t, err)
+			return signed, b
+		}
+		morning, b := get(users[0].ID)
+		assert.Equal(t, []string{"eng", "1"}, []string{b.PackID, b.Version})
+		assert.True(t, day.Equal(b.IssuedAt))
+
+		team := models.AgentPolicyGroupAssignment{GroupID: teams[0].ID, AgentType: models.AgentTypeCodex, Priority: 1, PackID: "team"}
+		require.NoError(t, db.Create(&team).Error)
+		changed := func(hour int) {
+			t.Helper()
+			require.NoError(t, db.Exec("UPDATE agent_policy_group_assignments SET updated_at = ?", at(hour)).Error)
+		}
+		changed(5)
+		first, b := get(users[0].ID)
+		assert.Equal(t, []string{"team", "7", "t"}, []string{b.PackID, b.Version, b.Rules[0].ID})
+		assert.True(t, at(5).Equal(b.IssuedAt), "newer than the one of the morning: %s", b.IssuedAt)
+		assert.NotEqual(t, morning.ETag, first.ETag)
+		raw, err := Seed(db, "https://studio.example.com", models.AgentTypeCodex, &models.PolicyPackVersion{PackID: "team", Version: "7", Content: string(content), Checksum: checksum})
+		require.NoError(t, err)
+		_, seeded, err := toolrule.ParseSeed(raw)
+		require.NoError(t, err)
+		assert.True(t, at(5).Equal(seeded.IssuedAt), "seed: %s", seeded.IssuedAt)
+
+		// Another assignment of the same pack, later in the day.
+		changed(6)
+		second, b := get(users[0].ID)
+		assert.True(t, at(6).Equal(b.IssuedAt))
+		assert.NotEqual(t, first.ETag, second.ETag)
+
+		// A user of another team, nobody, and a user who changes teams.
+		other, b := get(users[1].ID)
+		assert.Equal(t, "eng", b.PackID)
+		assert.Equal(t, morning.ETag, other.ETag)
+		_, b = get(0)
+		assert.Equal(t, "eng", b.PackID)
+		join(users[1], teams[0])
+		moved, b := get(users[1].ID)
+		assert.Equal(t, "team", b.PackID)
+		assert.Equal(t, second.ETag, moved.ETag, "the same bytes for the whole team")
+		join(users[0], teams[1])
+		left, _ := get(users[0].ID)
+		assert.Equal(t, morning.ETag, left.ETag)
+	})
+}
+
 // A version that is published while a bundle is made does not lend its time to
 // the bundle of the one before.
 func TestIssuedAt_PublishedMeanwhile(t *testing.T) {
@@ -256,7 +337,7 @@ func TestIssuedAt_PublishedMeanwhile(t *testing.T) {
 	_, content, checksum, err := agentpolicy.ParseCanonical([]byte(rulesPolicy))
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&models.PolicyPackVersion{PackID: "eng", Version: "2", Content: string(content), Checksum: checksum}).Error)
-	signed, err := b.For(models.AgentTypeCodex, nil)
+	signed, err := b.For(models.AgentTypeCodex, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "2", signed.Version)
 }

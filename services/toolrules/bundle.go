@@ -48,24 +48,25 @@ func NewBundles(db *gorm.DB) *Bundles {
 	return &Bundles{db: db, now: time.Now, cached: map[bundleKey]*Signed{}}
 }
 
-// For returns the bundle of the policy in force for agentType in projectID,
-// nil outside any project: without rules if none is assigned. An error means
-// that there may be rules, and must never look like a bundle without any.
-func (s *Bundles) For(agentType string, projectID *uint) (*Signed, error) {
-	out, err := s.bundle(agentType, projectID)
+// For returns the bundle of the policy in force for userID and agentType in
+// projectID, nil outside any project: without rules if none is assigned. An
+// error means that there may be rules, and must never look like a bundle
+// without any.
+func (s *Bundles) For(agentType string, projectID *uint, userID uint) (*Signed, error) {
+	out, err := s.bundle(agentType, projectID, userID)
 	if errors.Is(err, errChanged) {
-		out, err = s.bundle(agentType, projectID)
+		out, err = s.bundle(agentType, projectID, userID)
 	}
 	return out, err
 }
 
-func (s *Bundles) bundle(agentType string, projectID *uint) (*Signed, error) {
+func (s *Bundles) bundle(agentType string, projectID *uint, userID uint) (*Signed, error) {
 	keys, err := Keys(s.db)
 	if err != nil {
 		return nil, err
 	}
 	key := bundleKey{agentType: agentType, activeKey: keys.Active.ID, keys: len(keys.All)}
-	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID)
+	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID, userID)
 	assigned := !errors.Is(err, models.ErrAgentPolicyAssignmentNotFound)
 	if err != nil && assigned {
 		return nil, err
@@ -126,8 +127,12 @@ func issued(db *gorm.DB, packID string, now time.Time) (at time.Time, current st
 		return at, "", nil
 	}
 	var changes []time.Time
-	if err := db.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", packID).Pluck("updated_at", &changes).Error; err != nil {
-		return at, "", err
+	for _, assignments := range []any{&models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}} {
+		var times []time.Time
+		if err := db.Model(assignments).Where("pack_id = ?", packID).Pluck("updated_at", &times).Error; err != nil {
+			return at, "", err
+		}
+		changes = append(changes, times...)
 	}
 	var pack models.PolicyPack
 	if err := db.Select("current_version", "updated_at").Limit(1).Find(&pack, "id = ?", packID).Error; err != nil {

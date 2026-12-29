@@ -15,6 +15,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 )
 
@@ -96,6 +97,24 @@ func TestToolRulesBundle(t *testing.T) {
 	assert.Equal(t, http.StatusNotModified, f.get(rulesBundlePath, outside, etag).Code)
 	f.publishRule(t, "general", "shell:changed *")
 	assert.Equal(t, "shell:changed *", f.bundle(t, f.get(rulesBundlePath, outside, etag)).Rules[0].Rule)
+}
+
+// A user who joins a team gets the team's rules, also with the ETag of the
+// rules from before.
+func TestToolRulesBundle_Team(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.publishRule(t, "general", "shell:general *")
+	f.publishRule(t, "team", "shell:team *")
+	f.assignTo(t, models.AgentTypeCodex, nil, "general")
+	team := models.Group{Name: "a"}
+	require.NoError(t, f.db.Create(&team).Error)
+	_, err := f.packs.AssignTeam(services.TeamPolicyInput{AgentType: models.AgentTypeCodex, GroupID: team.ID, PackID: "team"})
+	require.NoError(t, err)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	w := f.get(rulesBundlePath, token, "")
+	assert.Equal(t, "shell:general *", f.bundle(t, w).Rules[0].Rule)
+	require.NoError(t, f.db.Exec("INSERT INTO user_groups (user_id, group_id) VALUES (?, ?)", f.user.ID, team.ID).Error)
+	assert.Equal(t, "shell:team *", f.bundle(t, f.get(rulesBundlePath, token, w.Header().Get("ETag"))).Rules[0].Rule)
 }
 
 // "No rules" and "the rules cannot be read" are never the same answer, and a

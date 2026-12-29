@@ -31,7 +31,7 @@ func (a *API) toolRuleBundles() *toolrules.Bundles {
 // an error, on which the client keeps the rules it has.
 //
 // @Summary Signed tool rules
-// @Description The tool rules of the policy pack in force for the project and agent type of the sign-in token, signed (Enterprise). For tyk-ai. The bundle has no rules when none is assigned.
+// @Description The tool rules of the policy pack in force for the user, project and agent type of the sign-in token, signed (Enterprise). For tyk-ai. The bundle has no rules when none is assigned.
 // @Tags oauth
 // @Produce json
 // @Param agentType path string true "The agent's name in its sign-in URL, such as claude-code"
@@ -50,7 +50,7 @@ func (a *API) handleToolRulesBundle(c *gin.Context) {
 	if !ok {
 		return
 	}
-	b, err := a.toolRuleBundles().For(agentType, token.ProjectID)
+	b, err := a.toolRuleBundles().For(agentType, token.ProjectID, token.UserID)
 	if err != nil {
 		toolRulesFailed(c, agentType, err)
 		return
