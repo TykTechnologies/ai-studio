@@ -61,6 +61,7 @@
       "additionalProperties": false,
       "properties": {
         "enforcement": { "$ref": "#/definitions/enforcement" },
+        "mode": { "$ref": "#/definitions/ruleMode", "description": "log_only: allow and deny block nothing, and what they would have blocked is recorded. Missing: enforce." },
         "allow": {
           "type": "array",
           "description": "The only MCP servers the user may add. Missing: any. Empty: none.",
@@ -93,6 +94,31 @@
         "allow": { "$ref": "#/definitions/rules" },
         "ask": { "$ref": "#/definitions/rules" },
         "deny": { "$ref": "#/definitions/rules" }
+      }
+    },
+    "tool_rules": {
+      "type": "object",
+      "description": "Rules that AI Studio's own hook evaluates before the agent uses a tool. Deny wins over ask, and ask over allow. A call that no rule matches is left to the agent's own permissions.",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "rule", "outcome"],
+            "properties": {
+              "id": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$", "description": "Names the rule in records, as pack@version#id. Unique in the policy." },
+              "rule": { "type": "string", "description": "In the grammar of permissions." },
+              "outcome": { "enum": ["allow", "deny", "ask"] },
+              "reason": { "type": "string", "maxLength": 1024, "description": "What the agent and its user are told." },
+              "mode": { "$ref": "#/definitions/ruleMode", "description": "log_only: the outcome is recorded and not applied. Missing: enforce." },
+              "on_unavailable": { "enum": ["allow", "deny"], "description": "What happens to a matching call while the machine has no valid copy of the rules. deny needs outcome deny and mode enforce. Missing: allow." }
+            }
+          }
+        }
       }
     },
     "hooks": {
@@ -178,6 +204,7 @@
       "enum": ["default", "lock"],
       "description": "default (when missing): the user may change it. lock: they may not (Enterprise)."
     },
+    "ruleMode": { "enum": ["enforce", "log_only"] },
     "url": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "http or https, without credentials, query or fragment." },
     "model": { "type": "string", "minLength": 1, "maxLength": 255 },
     "models": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/definitions/model" } },

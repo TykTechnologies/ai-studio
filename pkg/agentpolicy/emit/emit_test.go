@@ -113,8 +113,9 @@ const full = `{"schema_version":1,
  "gateway":{"base_urls":{"anthropic":"https://gw/a","openai":"https://gw/o","openai_responses":"https://gw/r"},"internal_networks":["100.64.0.0/10"]},
  "credential":{"mode":"helper"},
  "models":{"allow":["opus"],"deny":["haiku"],"default":"opus"},
- "mcp":{"allow":[],"deny":[{"name":"x"}],"required":[{"name":"y","url":"https://y"}]},
+ "mcp":{"allow":[],"deny":[{"name":"x"}],"required":[{"name":"y","url":"https://y"}],"mode":"log_only"},
  "permissions":{"allow":["shell:ls"],"ask":["shell:git push *"],"deny":["read:**/.env"]},
+ "tool_rules":{"rules":[{"id":"a","rule":"shell:rm *","outcome":"deny"}]},
  "hooks":{"commands":[{"event":"stop","command":"true"}]},
  "client_version":{"min":"2.0.0","max":"3.0.0"},
  "telemetry":{"enabled":false,"endpoint":"https://otel","log_prompts":true},
@@ -138,7 +139,7 @@ func TestCompile_WarnsForEveryUnsupportedField(t *testing.T) {
 	delete(want, "permissions.deny")
 	want["sandbox.mode"] = emit.WarnAlwaysLocked
 	want["headers.hints"] = emit.WarnIgnored
-	for _, f := range []emit.Field{"credential.mode", "models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "sandbox.network.allow", "sandbox.network.deny"} {
+	for _, f := range []emit.Field{"credential.mode", "models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "sandbox.network.allow", "sandbox.network.deny", "tool_rules.rules"} {
 		want[f] = emit.WarnNotEnforced
 	}
 	assert.Equal(t, want, got)
@@ -163,6 +164,7 @@ func TestFields(t *testing.T) {
 		"hooks.commands",
 		"mcp.allow",
 		"mcp.deny",
+		"mcp.mode",
 		"mcp.required",
 		"models.allow",
 		"models.default",
@@ -176,6 +178,7 @@ func TestFields(t *testing.T) {
 		"telemetry.enabled",
 		"telemetry.endpoint",
 		"telemetry.log_prompts",
+		"tool_rules.rules",
 	}, fields)
 }
 

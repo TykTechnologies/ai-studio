@@ -5,6 +5,7 @@ package agentpolicy
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -75,6 +76,7 @@ type Policy struct {
 	Models        *Models        `json:"models,omitempty"`
 	MCP           *MCP           `json:"mcp,omitempty"`
 	Permissions   *Permissions   `json:"permissions,omitempty"`
+	ToolRules     *ToolRules     `json:"tool_rules,omitempty"`
 	Hooks         *Hooks         `json:"hooks,omitempty"`
 	ClientVersion *ClientVersion `json:"client_version,omitempty"`
 	Telemetry     *Telemetry     `json:"telemetry,omitempty"`
@@ -119,8 +121,21 @@ type Models struct {
 	Default string   `json:"default,omitempty"`
 }
 
+// RuleMode says whether rules are applied.
+type RuleMode string
+
+const (
+	ModeEnforce RuleMode = "enforce"
+	// ModeLogOnly records what the rules would have done.
+	ModeLogOnly RuleMode = "log_only"
+)
+
 type MCP struct {
 	Section
+	// Mode is about Allow and Deny. In a parsed Policy it is ModeLogOnly or
+	// empty, which enforces: a policy that says so has the checksum of one
+	// from before Mode.
+	Mode RuleMode `json:"mode,omitempty"`
 	// Allow nil allows any server, and empty none.
 	Allow    []MCPMatch  `json:"allow,omitzero"`
 	Deny     []MCPMatch  `json:"deny,omitempty"`
@@ -149,6 +164,46 @@ type Permissions struct {
 	Allow []string `json:"allow,omitempty"`
 	Ask   []string `json:"ask,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+}
+
+// ToolRules are rules that AI Studio's own hook evaluates, never the agent.
+// Deny wins over ask, and ask over allow.
+type ToolRules struct {
+	Section
+	Rules []ToolRule `json:"rules"`
+}
+
+// RuleOutcome is what a ToolRule does with a call it matches.
+type RuleOutcome string
+
+const (
+	RuleAllow RuleOutcome = "allow"
+	RuleDeny  RuleOutcome = "deny"
+	RuleAsk   RuleOutcome = "ask"
+)
+
+// Unavailable is what happens to a call while the machine has no valid copy
+// of the rules.
+type Unavailable string
+
+const (
+	UnavailableAllow Unavailable = "allow"
+	UnavailableDeny  Unavailable = "deny"
+)
+
+// ToolRule is one of ToolRules. Mode and OnUnavailable are never empty in a
+// parsed Policy.
+type ToolRule struct {
+	// ID is unique in the policy. Records name the rule as pack@version#ID.
+	ID string `json:"id"`
+	// Rule is in the grammar of package permission.
+	Rule    string      `json:"rule"`
+	Outcome RuleOutcome `json:"outcome"`
+	// Reason is what the agent and its user are told.
+	Reason string   `json:"reason,omitempty"`
+	Mode   RuleMode `json:"mode"`
+	// OnUnavailable is UnavailableDeny only for an enforced RuleDeny.
+	OnUnavailable Unavailable `json:"on_unavailable"`
 }
 
 type Hooks struct {
@@ -225,7 +280,7 @@ var tooLarge = fmt.Sprintf("the document is larger than %d KiB", MaxSize>>10)
 
 const notJSON = "the document is not valid JSON"
 
-// Parse validates a policy document and fills in the default enforcement.
+// Parse validates a policy document and fills in the defaults.
 // A document that is not a valid policy gives a *ValidationError.
 func Parse(doc []byte) (*Policy, error) {
 	p, _, _, err := ParseCanonical(doc)
@@ -261,11 +316,7 @@ func ParseCanonical(doc []byte) (p *Policy, content []byte, checksum string, err
 	if err := json.Unmarshal(doc, p); err != nil {
 		return nil, nil, "", &ValidationError{[]string{err.Error()}}
 	}
-	for _, s := range p.sections() {
-		if s.sec.Enforcement == "" {
-			s.sec.Enforcement = Default
-		}
-	}
+	p.setDefaults()
 	if problems := p.check(); len(problems) > 0 {
 		return nil, nil, "", invalid(problems)
 	}
@@ -283,6 +334,39 @@ func ParseCanonical(doc []byte) (p *Policy, content []byte, checksum string, err
 		return nil, nil, "", &ValidationError{[]string{"with its defaults filled in, " + problem}}
 	}
 	return p, content, checksum, nil
+}
+
+func (p *Policy) setDefaults() {
+	for _, s := range p.sections() {
+		if s.sec.Enforcement == "" {
+			s.sec.Enforcement = Default
+		}
+	}
+	if p.MCP != nil && p.MCP.Mode == ModeEnforce {
+		p.MCP.Mode = ""
+	}
+	if p.ToolRules != nil {
+		for i := range p.ToolRules.Rules {
+			r := &p.ToolRules.Rules[i]
+			r.Mode = cmp.Or(r.Mode, ModeEnforce)
+			r.OnUnavailable = cmp.Or(r.OnUnavailable, UnavailableAllow)
+		}
+	}
+}
+
+// RequiresStudio returns what p sets that AI Studio before version refuses
+// to read, or nothing if every version with policy packs reads p.
+func (p *Policy) RequiresStudio() (version string, settings []string) {
+	if p.ToolRules != nil {
+		settings = append(settings, "tool_rules")
+	}
+	if p.MCP != nil && p.MCP.Mode != "" {
+		settings = append(settings, "mcp.mode")
+	}
+	if settings != nil {
+		version = "2.4.0" // the release that adds them
+	}
+	return version, settings
 }
 
 // wholeNumber is every number a policy can have.
@@ -377,6 +461,7 @@ func (p *Policy) sections() []namedSection {
 	add("models", p.Models != nil, p.Models)
 	add("mcp", p.MCP != nil, p.MCP)
 	add("permissions", p.Permissions != nil, p.Permissions)
+	add("tool_rules", p.ToolRules != nil, p.ToolRules)
 	add("hooks", p.Hooks != nil, p.Hooks)
 	add("client_version", p.ClientVersion != nil, p.ClientVersion)
 	add("telemetry", p.Telemetry != nil, p.Telemetry)
@@ -463,6 +548,9 @@ func (p *Policy) check() []string {
 		}
 	}
 	if m := p.MCP; m != nil {
+		if m.Mode == ModeLogOnly && m.Allow == nil && len(m.Deny) == 0 {
+			bad("mcp.mode: log_only needs a list of allowed or denied servers")
+		}
 		for i, s := range m.Allow {
 			checkURL(fmt.Sprintf("mcp.allow[%d].url", i), s.URL)
 		}
@@ -490,6 +578,21 @@ func (p *Policy) check() []string {
 				if _, err := permission.Parse(r); err != nil {
 					bad("permissions.%s: %v", l.name, err)
 				}
+			}
+		}
+	}
+	if t := p.ToolRules; t != nil {
+		ids := map[string]bool{}
+		for i, r := range t.Rules {
+			if ids[r.ID] {
+				bad("tool_rules.rules[%d].id: %q is used twice", i, r.ID)
+			}
+			ids[r.ID] = true
+			if _, err := permission.Parse(r.Rule); err != nil {
+				bad("tool_rules.rules[%d].rule: %v", i, err)
+			}
+			if r.OnUnavailable == UnavailableDeny && (r.Outcome != RuleDeny || r.Mode != ModeEnforce) {
+				bad("tool_rules.rules[%d].on_unavailable: deny needs outcome deny and mode enforce", i)
 			}
 		}
 	}

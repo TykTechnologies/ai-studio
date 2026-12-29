@@ -122,6 +122,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.deny":                        no("The gateway enforces its own model list."),
 		"models.default":                     {Support: emit.DefaultOnly},
 		"mcp.allow":                          policy(emit.LockOnly),
+		"mcp.mode":                           no(emit.NoMCPMode),
 		"mcp.deny":                           policy(emit.LockOnly),
 		// The user can still turn a server off.
 		"mcp.required": {Support: emit.DefaultOnly},
@@ -129,6 +130,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"permissions.allow":     {Support: emit.DefaultOnly},
 		"permissions.ask":       policy(emit.Lockable),
 		"permissions.deny":      policy(emit.Lockable),
+		"tool_rules.rules":      no(emit.NoToolRules),
 		"hooks.commands":        no("OpenCode has no hooks that run commands."),
 		"client_version.min":    no(noVersion),
 		"client_version.max":    no(noVersion),
