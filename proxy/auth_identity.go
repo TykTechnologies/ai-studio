@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -16,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
 
 // Authentication methods (AuthIdentity.Method).
@@ -266,6 +268,34 @@ func withAgentCall(r *http.Request, agent agentident.Agent, match *agentident.Ma
 	return r.WithContext(agentident.WithCall(r.Context(), call))
 }
 
+// withVCSReference puts the repository the client says it works on on the
+// context (vcsref.From), whichever client it is. What the loopback handed off
+// wins: the client's headers do not reach the inner hop. A header that cannot
+// be used is counted, never logged: it can hold a credential.
+func withVCSReference(r *http.Request, agent agentident.Agent) *http.Request {
+	if _, ok := vcsref.From(r.Context()); ok {
+		return r
+	}
+	ref, invalid := vcsref.FromHeader(r.Header)
+	for _, header := range invalid {
+		metrics.RecordAgentHeaderInvalid(r.Context(), metrics.AgentTypeLabel(agent.Type), strings.ToLower(header))
+	}
+	if ref.Repository == "" {
+		return r
+	}
+	return r.WithContext(vcsref.With(r.Context(), ref))
+}
+
+// withVCSHandoff puts the reference the outer hop handed off on the context.
+// The caller has checked that the hand-off is trusted (parseAuthHandoff).
+func withVCSHandoff(r *http.Request) *http.Request {
+	var ref vcsref.Reference
+	if v := r.Header.Get(hdrAuthHandoffVCS); v == "" || json.Unmarshal([]byte(v), &ref) != nil {
+		return r
+	}
+	return r.WithContext(vcsref.With(r.Context(), ref))
+}
+
 // handedOffCallKey is the context key of the call the outer hop handed off,
 // until withAgentCall makes it the request's.
 type handedOffCallKey struct{}
@@ -375,6 +405,8 @@ const (
 	hdrAuthHandoffClient = "X-Tyk-Auth-Agent-Client"
 	// hdrAuthHandoffMismatch carries its agentident.MismatchFrom.
 	hdrAuthHandoffMismatch = "X-Tyk-Auth-Agent-Mismatch"
+	// hdrAuthHandoffVCS carries its vcsref.Reference, as cleaned.
+	hdrAuthHandoffVCS = "X-Tyk-Auth-Vcs"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -413,6 +445,11 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 		h.Set(hdrAuthHandoffClient, client.String())
 	}
 	setIfNotEmpty(h, hdrAuthHandoffMismatch, agentident.MismatchFrom(ctx))
+	if ref, ok := vcsref.From(ctx); ok {
+		if b, err := json.Marshal(ref); err == nil {
+			h.Set(hdrAuthHandoffVCS, string(b))
+		}
+	}
 	return true
 }
 
@@ -471,4 +508,5 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del(hdrAuthHandoffAgentCall)
 	h.Del(hdrAuthHandoffClient)
 	h.Del(hdrAuthHandoffMismatch)
+	h.Del(hdrAuthHandoffVCS)
 }

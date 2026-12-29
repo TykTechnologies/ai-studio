@@ -448,7 +448,8 @@ func stripFailoverHeaders(h http.Header) {
 	stripCompressionHeaders(h)
 	stripPromptTemplateHint(h)
 	stripProjectHeader(h)
-	// The client's X-Tyk-Agent-Type and X-Tyk-Policy (contract 7.1).
+	// The client's X-Tyk-Agent-Type and X-Tyk-Policy (contract 7.1), and its
+	// X-Tyk-Vcs-* headers.
 	authidentity.StripDeclaredHeaders(h)
 }
 

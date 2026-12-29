@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,12 +98,14 @@ func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 		{"opencode", chat, chatBody, []string{"User-Agent", "opencode/1.19.6", "X-Opencode-Session-Id", "ses_root123456789"},
 			want{"opencode", "1.19.6", "ses_root123456789", models.AgentCall{Autonomy: models.AutonomyUnknown}, models.WorkUnitInferred}},
 		{"opencode sub-agent, /ai/", "/ai/" + models.LLMRouteSlug(openai.Name) + "/v1/chat/completions", chatBody,
-			[]string{"User-Agent", "opencode/1.19.6", "X-Opencode-Session-Id", "ses_child12345678", "X-Opencode-Parent-Session-Id", "ses_root123456789"},
+			[]string{"User-Agent", "opencode/1.19.6", "X-Opencode-Session-Id", "ses_child12345678", "X-Opencode-Parent-Session-Id", "ses_root123456789",
+				"X-Tyk-Vcs-Type", "git", "X-Tyk-Vcs-Repository", "https://ci:s3cret@github.com/acme/shop", "X-Tyk-Vcs-Revision", "a1"},
 			want{"opencode", "1.19.6", "ses_child12345678", models.AgentCall{ParentSessionID: "ses_root123456789", RequestClass: models.RequestClassSubagent,
 				Autonomy: models.AutonomyUnknown}, models.WorkUnitInferred}},
 		{"goose", chat, chatBody, []string{"Agent-Session-Id", "20261222_1"},
 			want{"goose", "", "20261222_1", models.AgentCall{Autonomy: models.AutonomyUnknown}, models.WorkUnitInferred}},
-		{"another client", chat, chatBody, []string{"User-Agent", "openai-python/1.0", "X-Tyk-Session-Id", "mine"},
+		{"another client", chat, chatBody, []string{"User-Agent", "openai-python/1.0", "X-Tyk-Session-Id", "mine",
+			"X-Tyk-Vcs-Type", "jj", "X-Tyk-Vcs-Repository", "git@GitHub.com:acme/shop.git", "X-Tyk-Vcs-Revision", "qpvuntsm (a)"},
 			want{"", "", "mine", models.AgentCall{}, models.WorkUnitAsserted}},
 	}
 	for i, c := range calls {
@@ -156,6 +159,21 @@ func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 		assert.Equal(t, c.want.agent, u.AgentType, c.name)
 		units[c.want.session] = u
 	}
+	// The repository each of two of them named (TAS-114), directly and through
+	// the loopback, in one form.
+	var repos []models.VCSRepository
+	require.NoError(t, s.db.Find(&repos).Error)
+	require.Len(t, repos, 1)
+	assert.Equal(t, "https://github.com/acme/shop", repos[0].URL)
+	for session, revision := range map[string]string{"mine": "qpvuntsm (a)", "ses_child12345678": "a1"} {
+		var of models.WorkUnitRepository
+		require.NoError(t, s.db.First(&of, "work_unit_id = ? AND repository_id = ?", units[session].ID, repos[0].ID).Error, session)
+		assert.Equal(t, revision, of.LastRevision)
+	}
+	for i, c := range calls {
+		assert.Equal(t, slices.Contains(c.headers, "X-Tyk-Vcs-Type"), recs[i].VCSRepositoryID != nil, c.name)
+	}
+
 	root, child := units["ses_root123456789"], units["ses_child12345678"]
 	require.NotNil(t, child.ParentID)
 	assert.Equal(t, root.ID, *child.ParentID)

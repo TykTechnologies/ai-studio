@@ -1,0 +1,181 @@
+package models_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+const shop = "https://github.com/acme/shop"
+
+func TestVCSRepositoryIDs_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		first, err := models.VCSRepositoryIDs(db, []vcsref.Reference{{Type: "git", Repository: shop}, {Type: "jj", Repository: shop}, {Type: "hg", Repository: shop + "2"}})
+		require.NoError(t, err)
+		require.Len(t, first, 2)
+		assert.NotZero(t, first[shop])
+		assert.NotEqual(t, first[shop], first[shop+"2"])
+
+		again, err := models.VCSRepositoryIDs(db, []vcsref.Reference{{Type: "svn", Repository: shop}, {Type: "git", Repository: shop + "3"}})
+		require.NoError(t, err)
+		assert.Equal(t, first[shop], again[shop])
+		var r models.VCSRepository
+		require.NoError(t, db.First(&r, first[shop]).Error)
+		assert.Equal(t, "git", r.Type, "as first reported")
+
+		none, err := models.VCSRepositoryIDs(db, nil)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+
+		// Another replica stores it between the read and the write.
+		raced := false
+		require.NoError(t, db.Callback().Create().Before("gorm:begin_transaction").Register("other_replica", func(tx *gorm.DB) {
+			if !raced {
+				raced = true
+				require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Exec("INSERT INTO vcs_repositories (type, url) VALUES ('git', ?)", shop+"4").Error)
+			}
+		}))
+		got, err := models.VCSRepositoryIDs(db, []vcsref.Reference{{Type: "git", Repository: shop + "4"}})
+		require.NoError(t, err)
+		assert.True(t, raced)
+		assert.NotZero(t, got[shop+"4"])
+	})
+}
+
+// Whoever writes the rows, a credential in the address is not stored, and an
+// address that is refused is not in the error.
+func TestVCSRows_HoldNoCredential_Postgres(t *testing.T) {
+	const secret = "s3cretZQ"
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		raw := "https://ci:" + secret + "@GitHub.com/acme/shop.git?t=" + secret + "#" + secret
+		repo := &models.VCSRepository{Type: "GIT", URL: raw}
+		require.NoError(t, db.Create(repo).Error)
+		report := &models.VCSReport{AppID: 1, UserID: 2, SessionID: "s", Type: "git", Repository: raw, Revision: "abc", ReceivedAt: sessionT0, ExpiresAt: sessionT0}
+		require.NoError(t, db.Create(report).Error)
+		require.NoError(t, db.Create(&models.VCSReport{AppID: 1, UserID: 2, SessionID: "local", Type: "git", ReceivedAt: sessionT0, ExpiresAt: sessionT0}).Error)
+
+		var url, reported string
+		require.NoError(t, db.Raw("SELECT url FROM vcs_repositories WHERE id = ?", repo.ID).Scan(&url).Error)
+		require.NoError(t, db.Raw("SELECT repository FROM vcs_reports WHERE id = ?", report.ID).Scan(&reported).Error)
+		assert.Equal(t, shop, url)
+		assert.Equal(t, shop, reported)
+
+		refused := "https://ci:1/" + secret + "@github.com/acme/shop"
+		for _, row := range []any{
+			&models.VCSRepository{Type: "git", URL: refused},
+			&models.VCSReport{AppID: 1, UserID: 2, SessionID: "t", Repository: refused, ReceivedAt: sessionT0, ExpiresAt: sessionT0},
+		} {
+			err := db.Create(row).Error
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), secret)
+		}
+	})
+}
+
+func vcsCall(user uint, session string, repository uint, revision string, second int) *models.LLMChatRecord {
+	r := sessionCall(1, user, session, "", second)
+	if repository != 0 {
+		r.VCSRepositoryID, r.VCSRevision = &repository, revision
+	}
+	return r
+}
+
+// A session's calls are split by repository, and each keeps the revision of its
+// first and last call, however the calls are batched and in whatever order the
+// batches arrive.
+func TestRecordSessions_Repositories_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		calls := func(user uint) []*models.LLMChatRecord {
+			return []*models.LLMChatRecord{
+				vcsCall(user, "s", 7, "a1", 0), vcsCall(user, "s", 8, "b1", 5), vcsCall(user, "s", 7, "a2", 10),
+				vcsCall(user, "s", 0, "", 15), vcsCall(user, "s", 8, "", 20), vcsCall(user, "s", 7, "a3", 30), vcsCall(user, "other", 7, "x", 40),
+			}
+		}
+		check := func(user uint, name string) {
+			var got []models.WorkUnitRepository
+			require.NoError(t, db.Order("repository_id").Find(&got, "work_unit_id = ?", sessionUnit(t, db, 1, user, "s").ID).Error)
+			require.Len(t, got, 2, name)
+			for i, want := range []models.WorkUnitRepository{
+				{RepositoryID: 7, FirstRevision: "a1", LastRevision: "a3", FirstSeenAt: sessionT0, LastSeenAt: sessionT0.Add(30 * time.Second)},
+				{RepositoryID: 8, FirstRevision: "b1", LastRevision: "", FirstSeenAt: sessionT0.Add(5 * time.Second), LastSeenAt: sessionT0.Add(20 * time.Second)},
+			} {
+				assert.Equal(t, want.RepositoryID, got[i].RepositoryID, name)
+				assert.Equal(t, want.FirstRevision, got[i].FirstRevision, name)
+				assert.Equal(t, want.LastRevision, got[i].LastRevision, name)
+				assert.True(t, want.FirstSeenAt.Equal(got[i].FirstSeenAt), "%s: %s", name, got[i].FirstSeenAt)
+				assert.True(t, want.LastSeenAt.Equal(got[i].LastSeenAt), "%s: %s", name, got[i].LastSeenAt)
+			}
+		}
+
+		require.NoError(t, recordSessions(db, calls(2)))
+		check(2, "one batch")
+		for user, order := range map[uint][]int{3: {0, 1, 2, 3, 4, 5, 6}, 4: {6, 5, 4, 3, 2, 1, 0}, 5: {2, 5, 0, 4, 6, 1, 3}} {
+			c := calls(user)
+			for _, i := range order {
+				require.NoError(t, recordSessions(db, c[i:i+1]))
+			}
+			check(user, fmt.Sprint(order))
+		}
+
+		// Collected in memory, merged and split, and recorded twice.
+		var older, newer models.SessionBatch
+		c := calls(6)
+		older.Add(c[3:]...)
+		newer.Add(c[:3]...)
+		older.Merge(&newer)
+		for range 2 {
+			for _, p := range older.Split(1) {
+				require.NoError(t, p.Record(db))
+			}
+		}
+		check(6, "merged")
+	})
+}
+
+// Clients name the repositories, so a batch keeps a bounded number of them.
+func TestSessionBatch_RepositoriesAreBounded_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		var b models.SessionBatch
+		for i := range uint(300) {
+			b.Add(vcsCall(2, "s", i+1, "r", int(i)))
+		}
+		require.NoError(t, b.Record(db))
+		var n int64
+		require.NoError(t, db.Model(&models.WorkUnitRepository{}).Count(&n).Error)
+		assert.EqualValues(t, 100, n)
+	})
+}
+
+// No path, diff, message or pull request is stored: a new column here needs a
+// decision (TAS-98, DEC4).
+func TestVCSColumns_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		for table, want := range map[string]string{
+			"vcs_repositories":       "created_at id type url",
+			"work_unit_repositories": "first_revision first_seen_at last_revision last_seen_at repository_id work_unit_id",
+			"vcs_reports":            "app_id expires_at id received_at repository revision session_id type user_id",
+			"llm_chat_records":       "vcs_repository_id vcs_revision",
+		} {
+			types, err := db.Migrator().ColumnTypes(table)
+			require.NoError(t, err)
+			var got []string
+			for _, c := range types {
+				if table != "llm_chat_records" || strings.Contains(c.Name(), "vcs") {
+					got = append(got, c.Name())
+				}
+			}
+			slices.Sort(got)
+			assert.Equal(t, want, strings.Join(got, " "), table)
+		}
+	})
+}

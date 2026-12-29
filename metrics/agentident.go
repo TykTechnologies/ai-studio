@@ -68,6 +68,18 @@ func builtinAgentType(t string) bool {
 	return agentident.Detects(t) || t == "grok_build" || t == "generic"
 }
 
+// AgentTypeLabel is the agent_type label of RecordAgentHeaderInvalid for a
+// header that any client can send: a built-in type, other or none.
+func AgentTypeLabel(agentType string) string {
+	switch {
+	case agentType == "":
+		return "none"
+	case builtinAgentType(agentType):
+		return agentType
+	}
+	return "other"
+}
+
 // RecordAgentTokens counts tokens of a call with a known agent type, of any
 // kind of agent. tokenType is as in RecordTokens. An agent type that is not
 // built in is counted as other, a request class we don't define as unknown: a

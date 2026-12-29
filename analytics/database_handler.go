@@ -35,6 +35,8 @@ type DatabaseHandler struct {
 	recMutex            sync.RWMutex
 	// teams attributes spend records to their team before they are written.
 	teams *teamStamper
+	// repositories resolves the repositories the records name.
+	repositories *repositories
 	// agentTypes keeps the agent type catalog up to date from the records,
 	// nil without WithAgentTypeCatalog.
 	agentTypes *agentTypes
@@ -124,6 +126,8 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB, opts ...Option) *Datab
 		ctx:    ctx,
 		cancel: cancel,
 		teams:  newTeamStamper(db),
+
+		repositories: newRepositories(db),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -260,6 +264,7 @@ func (h *DatabaseHandler) startWorker() {
 		case record := <-h.chatRecordChan:
 			h.teams.stamp(record)
 			h.agentTypes.flag(record)
+			h.repositories.stamp(record)
 			err := h.createRecordWithRetry(func() error {
 				return h.storeChatRecords([]*models.LLMChatRecord{record})
 			})
@@ -306,6 +311,7 @@ func (h *DatabaseHandler) startWorker() {
 		case records := <-h.chatRecordBatchChan:
 			h.teams.stampBatch(records)
 			h.agentTypes.flag(records...)
+			h.repositories.stamp(records...)
 			startTime := time.Now()
 			err := h.createRecordWithRetry(func() error {
 				return h.storeChatRecords(records)

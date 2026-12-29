@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -80,6 +81,9 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 		rec.ActingAgent = models.BoundTraceIdentity(rec.ActingAgent)
 		if log != nil {
 			stampAgentCall(ctx, rec)
+			if ref, ok := vcsref.From(ctx); ok {
+				rec.VCS = ref
+			}
 		}
 	}
 }

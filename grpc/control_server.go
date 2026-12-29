@@ -32,6 +32,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -1647,6 +1648,8 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// older edges.
 			applyEdgePerformance(event, proxyLogs[i], chatRecords[i])
 			chatRecords[i].AgentCall = edgeAgentCall(event, proxyLogs[i].Identity)
+			// The repository the client named, cleaned here too.
+			chatRecords[i].VCS, _ = vcsref.Clean(event.VcsType, event.VcsRepository, event.VcsRevision)
 			// The spend record links to its proxy log by the same id, and
 			// says it came from an edge.
 			chatRecords[i].RequestID = proxyLogs[i].RequestID

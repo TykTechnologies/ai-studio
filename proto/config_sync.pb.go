@@ -3378,7 +3378,14 @@ type AnalyticsEvent struct {
 	// header. At most 64 lowercase letters, digits, '-', '_' and '.', and a
 	// version. The hub lists it as a discovered agent type; it is not the
 	// record's agent type. Empty otherwise, and from older edges.
-	AgentClient   string `protobuf:"bytes,76,opt,name=agent_client,json=agentClient,proto3" json:"agent_client,omitempty"`
+	AgentClient string `protobuf:"bytes,76,opt,name=agent_client,json=agentClient,proto3" json:"agent_client,omitempty"`
+	// The repository the client says it works on (TAS-114, pkg/vcsref): its type
+	// (git, jj, hg, svn, unknown), its address without credentials, query or
+	// fragment, and the revision as opaque text. Empty when the client did not
+	// say, and from older edges. The hub cleans them again.
+	VcsType       string `protobuf:"bytes,77,opt,name=vcs_type,json=vcsType,proto3" json:"vcs_type,omitempty"`
+	VcsRepository string `protobuf:"bytes,78,opt,name=vcs_repository,json=vcsRepository,proto3" json:"vcs_repository,omitempty"`
+	VcsRevision   string `protobuf:"bytes,79,opt,name=vcs_revision,json=vcsRevision,proto3" json:"vcs_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3941,6 +3948,27 @@ func (x *AnalyticsEvent) GetSessionBinding() string {
 func (x *AnalyticsEvent) GetAgentClient() string {
 	if x != nil {
 		return x.AgentClient
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetVcsType() string {
+	if x != nil {
+		return x.VcsType
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetVcsRepository() string {
+	if x != nil {
+		return x.VcsRepository
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetVcsRevision() string {
+	if x != nil {
+		return x.VcsRevision
 	}
 	return ""
 }
@@ -7808,7 +7836,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xcb\x19\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xb0\x1a\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -7899,7 +7927,10 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10reasoning_tokens\x18I \x01(\rH\x0fR\x0freasoningTokens\x88\x01\x01\x12.\n" +
 	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatch\x12'\n" +
 	"\x0fsession_binding\x18K \x01(\tR\x0esessionBinding\x12!\n" +
-	"\fagent_client\x18L \x01(\tR\vagentClientB\x13\n" +
+	"\fagent_client\x18L \x01(\tR\vagentClient\x12\x19\n" +
+	"\bvcs_type\x18M \x01(\tR\avcsType\x12%\n" +
+	"\x0evcs_repository\x18N \x01(\tR\rvcsRepository\x12!\n" +
+	"\fvcs_revision\x18O \x01(\tR\vvcsRevisionB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +

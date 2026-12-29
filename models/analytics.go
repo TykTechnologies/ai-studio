@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -173,6 +174,9 @@ type LLMChatRecord struct {
 	// it did not say, the id is NULL and the revision empty (NULL on older rows).
 	VCSRepositoryID *uint  `gorm:"column:vcs_repository_id"`
 	VCSRevision     string `gorm:"column:vcs_revision;size:255"`
+	// VCS is what the caller said (pkg/vcsref), from which the analytics
+	// writer sets the two columns above. It is not stored itself.
+	VCS vcsref.Reference `gorm:"-" json:"-"`
 
 	// Performance timings (TAS-135), in milliseconds. NULL means "not
 	// measured": older rows, rows from an older Microgateway, and the
