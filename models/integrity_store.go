@@ -74,6 +74,8 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 		if at.After(now) { // an edge whose clock is ahead
 			at = now
 		}
+		caller := c.IntegrityCaller
+		caller.TraceSession = cmp.Or(caller.TraceSession, c.Call.SessionID) // an edge that does not say
 		for _, s := range c.Tools {
 			all = append(all, &seenPin{
 				ToolDefinitionPin: ToolDefinitionPin{
@@ -83,7 +85,7 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 						LastAppID: c.Call.AppID, LastSpanID: c.SpanID},
 				},
 				sessions: []IntegrityAlertSession{{AppID: c.Call.AppID, UserID: c.Call.UserID, SessionID: c.Call.SessionID,
-					AgentType: c.AgentType, SpanID: c.SpanID, SeenAt: at}},
+					AgentType: c.AgentType, SpanID: c.SpanID, IntegrityCaller: caller, SeenAt: at}},
 			})
 		}
 	}
@@ -306,7 +308,7 @@ func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
 
 // forgetIntegritySpans takes an App's spans off the tool definitions that name
 // them as a call to look at, in StoreToolDefinitions' order. The sessions of
-// alerts keep theirs: it is how PurgeAgentTraceSession finds them.
+// alerts stay (linkIntegritySpans).
 func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 	var pins []ToolDefinitionPin
 	for ids := range slices.Chunk(spanIDs, purgeChunk) {
@@ -316,12 +318,86 @@ func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 		}
 		pins = append(pins, rows...)
 	}
+	return forgetPinSpans(db, pins)
+}
+
+// forgetPinSpans takes the spans off pins that still have them.
+func forgetPinSpans(db *gorm.DB, pins []ToolDefinitionPin) error {
 	slices.SortFunc(pins, func(a, b ToolDefinitionPin) int { return comparePins(&a, &b) })
 	for _, p := range pins {
-		if err := db.Model(&ToolDefinitionPin{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", p.ID, appID, p.LastSpanID).
+		if err := db.Model(&ToolDefinitionPin{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", p.ID, p.LastAppID, p.LastSpanID).
 			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// linkIntegritySpans gives the alert sessions of an App's spans the trace
+// session the spans are in. It runs before spans are deleted, so that a session
+// is found by its span or by TraceSession, whichever way the span goes.
+func linkIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
+	for ids := range slices.Chunk(spanIDs, purgeChunk) {
+		if err := linkIntegritySessions(db.Where("app_id = ? AND span_id IN ?", appID, ids), time.Time{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkIntegritySessions does so for the alert sessions of q whose span started
+// before a time, zero for any.
+func linkIntegritySessions(q *gorm.DB, before time.Time) error {
+	of := "FROM agent_trace_spans s WHERE s.app_id = integrity_alert_sessions.app_id AND s.span_id = integrity_alert_sessions.span_id"
+	cond, args := "s.session_id <> integrity_alert_sessions.trace_session", []any(nil)
+	if !before.IsZero() {
+		cond, args = cond+" AND s.start_time < ?", []any{before.UTC()}
+	}
+	return q.Model(&IntegrityAlertSession{}).Where("EXISTS (SELECT 1 "+of+" AND "+cond+")", args...).
+		Update("trace_session", gorm.Expr("(SELECT s.session_id "+of+")")).Error
+}
+
+// expireIntegritySpans is what the retention of spans that started before cutoff
+// does to the alert sessions, of one App or all: those of calls as old go too,
+// and what is left of the spans' calls is linked.
+func expireIntegritySpans(db *gorm.DB, cutoff time.Time, appID *uint) error {
+	q := db
+	if appID != nil {
+		q = db.Where("app_id = ?", *appID)
+	}
+	q = q.Session(&gorm.Session{})
+	if err := q.Where("seen_at < ?", cutoff.UTC()).Delete(&IntegrityAlertSession{}).Error; err != nil {
+		return err
+	}
+	// A call is seen when it is answered, after its span started.
+	return linkIntegritySessions(q.Where("seen_at < ?", cutoff.UTC().Add(24*time.Hour)), cutoff)
+}
+
+// PruneIntegritySessions deletes the alert sessions of calls before cutoff, and
+// takes the calls off the tool definitions. With the metadata retention of agent
+// tracing as cutoff, no row outlives the trace session of its call, which counts
+// from its last call. The alerts and the definitions stay. Every replica may run
+// it at any time.
+func PruneIntegritySessions(db *gorm.DB, cutoff time.Time) (int64, error) {
+	res := db.Where("seen_at < ?", cutoff.UTC()).Delete(&IntegrityAlertSession{})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	var pins []ToolDefinitionPin
+	if err := db.Where("last_span_id IS NOT NULL AND last_seen_at < ?", cutoff.UTC()).Find(&pins).Error; err != nil {
+		return res.RowsAffected, err
+	}
+	return res.RowsAffected, forgetPinSpans(db, pins)
+}
+
+// PurgeIntegritySessionsOfEndUser deletes the alert sessions in scope whose call
+// was for endUser, declared or as the subject it was made on behalf of (right to
+// erasure). It needs no trace of the call. The alerts stay.
+func PurgeIntegritySessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser string) (int64, error) {
+	subject := BoundTraceIdentity(endUser)
+	if subject == "" {
+		return 0, nil // else every row that names nobody
+	}
+	res := scope.apply(db, "app_id").Where("end_user = ? OR on_behalf_of = ?", subject, subject).Delete(&IntegrityAlertSession{})
+	return res.RowsAffected, res.Error
 }

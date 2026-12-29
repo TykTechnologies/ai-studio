@@ -44,6 +44,7 @@ func fullCall() *Call {
 		Tools: []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: hash(16), Flags: []string{contextledger.FlagBidi}},
 			{Tool: "Read", HashVersion: 1, Hash: hash(17)}},
 		AgentType: "claude_code", SpanID: hash(18)[:8],
+		IntegrityCaller: models.IntegrityCaller{TraceSession: "declared", EndUser: "end user", OnBehalfOf: "subject"},
 	}
 }
 
@@ -73,7 +74,7 @@ func TestRoundTrip(t *testing.T) {
 	// What a call does not have stays NULL.
 	first := fullCall()
 	c, b := first.Call, first.Blocks[0]
-	first.Tools, first.AgentType, first.SpanID = nil, "", nil
+	first.Tools, first.AgentType, first.SpanID, first.IntegrityCaller = nil, "", nil, models.IntegrityCaller{}
 	c.Delta, c.ParentCallID, c.KeptBlocks, c.ReasoningTokens, c.CacheMarkers = contextledger.DeltaFirst, nil, 0, nil, nil
 	c.StaticDigestReceived, c.ChainHashReceived, c.SettingsDigestReceived, c.PromptCacheKey, c.PromptCacheKeyReceived = nil, nil, nil, nil, nil
 	b.Part, b.ChainHash, b.ToolRef, b.ClassifierLLMID, b.Confidence = contextledger.PartOutput, nil, nil, nil, nil

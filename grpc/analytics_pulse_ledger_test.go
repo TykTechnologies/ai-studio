@@ -317,6 +317,9 @@ func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
 			c.SessionId = session
 			if version != "" {
 				c.AgentType, c.ToolPinVersion, c.SpanId = "claude_code", contextledger.PinVersion, []byte("spanspan")
+				if session != "three" { // whose edge does not send these yet
+					c.TraceSession, c.EndUser, c.OnBehalfOf = "trace-"+session, "jane\x00", strings.Repeat("s", 300)
+				}
 				c.ToolDefinitions = []*pb.ToolDefinitionProto{{Server: "docs", Tool: "search", Hash: []byte(strings.Repeat(version, 16))}, {Server: "bad"}}
 			}
 			_, err := s.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
@@ -339,6 +342,11 @@ func TestSendAnalyticsPulse_ToolDefinitions_Postgres(t *testing.T) {
 		var sessions []string
 		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &sessions).Error)
 		assert.Equal(t, []string{"three", "two"}, sessions)
+		var rows []models.IntegrityAlertSession
+		require.NoError(t, db.Order("session_id").Find(&rows).Error)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "three"}, rows[0].IntegrityCaller)
+		assert.Equal(t, []byte("spanspan"), rows[0].SpanID)
+		assert.Equal(t, models.IntegrityCaller{TraceSession: "trace-two", EndUser: "jane", OnBehalfOf: models.BoundTraceIdentity(strings.Repeat("s", 300))}, rows[1].IntegrityCaller)
 		calls, _ := countLedger(t, db)
 		assert.EqualValues(t, 4, calls)
 	})

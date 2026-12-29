@@ -238,6 +238,17 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 				assert.NoError(t, err)
 			}
 		}))
+		batches := int64(0)
+		one := testEdgeBatch("")
+		perBatch := func(m any) int64 {
+			switch m.(type) {
+			case *models.ProxyLog:
+				return int64(len(one.ProxyLogs))
+			case *models.LLMChatRecord:
+				return int64(len(one.ChatRecords))
+			}
+			return 1
+		}
 		for i := range 150 {
 			id, err := uuid.NewV7()
 			require.NoError(t, err)
@@ -252,10 +263,16 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 			stored, err := h.RecordEdgeBatch(t.Context(), b)
 			full = false
 			require.NoError(t, db.Exec("PRAGMA max_page_count = 1000000").Error)
-			var kept int64
-			require.NoError(t, db.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", b.Key).Count(&kept).Error)
-			assert.Equal(t, stored, kept == 1, "%s %d", table, i)
 			assert.Equal(t, stored, err == nil, "%s %d", table, i)
+			if stored {
+				batches++
+			}
+			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.ProxyLog{}, &models.LLMChatRecord{}, &models.LedgerCall{},
+				&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}} {
+				var n int64
+				require.NoError(t, db.Model(m).Count(&n).Error)
+				assert.Equal(t, batches*perBatch(m), n, "%s %d %T", table, i, m)
+			}
 			if err != nil {
 				failed++
 			}

@@ -3997,8 +3997,12 @@ type LedgerCallProto struct {
 	ToolPinVersion  uint32                 `protobuf:"varint,40,opt,name=tool_pin_version,json=toolPinVersion,proto3" json:"tool_pin_version,omitempty"` // the rules of their hashes; the key is key_id
 	AgentType       string                 `protobuf:"bytes,41,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`                   // "" = unknown
 	SpanId          []byte                 `protobuf:"bytes,42,opt,name=span_id,json=spanId,proto3" json:"span_id,omitempty"`                            // the call's trace span, empty with tracing off
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// What an erasure finds an alert's session by (models.IntegrityCaller).
+	TraceSession  string `protobuf:"bytes,43,opt,name=trace_session,json=traceSession,proto3" json:"trace_session,omitempty"` // the session id the client declared to agent tracing
+	EndUser       string `protobuf:"bytes,44,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`                // personal data: never logged
+	OnBehalfOf    string `protobuf:"bytes,45,opt,name=on_behalf_of,json=onBehalfOf,proto3" json:"on_behalf_of,omitempty"`     // personal data: never logged
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LedgerCallProto) Reset() {
@@ -4323,6 +4327,27 @@ func (x *LedgerCallProto) GetSpanId() []byte {
 		return x.SpanId
 	}
 	return nil
+}
+
+func (x *LedgerCallProto) GetTraceSession() string {
+	if x != nil {
+		return x.TraceSession
+	}
+	return ""
+}
+
+func (x *LedgerCallProto) GetEndUser() string {
+	if x != nil {
+		return x.EndUser
+	}
+	return ""
+}
+
+func (x *LedgerCallProto) GetOnBehalfOf() string {
+	if x != nil {
+		return x.OnBehalfOf
+	}
+	return ""
 }
 
 // ToolDefinitionProto is a version of a tool's definition, without content.
@@ -7894,7 +7919,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10_gateway_refusedB\f\n" +
 	"\n" +
 	"_router_idB\x13\n" +
-	"\x11_reasoning_tokens\"\xb4\x0e\n" +
+	"\x11_reasoning_tokens\"\x96\x0f\n" +
 	"\x0fLedgerCallProto\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\fR\x06callId\x127\n" +
 	"\tcalled_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bcalledAt\x12\x1d\n" +
@@ -7946,7 +7971,11 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10tool_pin_version\x18( \x01(\rR\x0etoolPinVersion\x12\x1d\n" +
 	"\n" +
 	"agent_type\x18) \x01(\tR\tagentType\x12\x17\n" +
-	"\aspan_id\x18* \x01(\fR\x06spanIdB\x11\n" +
+	"\aspan_id\x18* \x01(\fR\x06spanId\x12#\n" +
+	"\rtrace_session\x18+ \x01(\tR\ftraceSession\x12\x19\n" +
+	"\bend_user\x18, \x01(\tR\aendUser\x12 \n" +
+	"\fon_behalf_of\x18- \x01(\tR\n" +
+	"onBehalfOfB\x11\n" +
 	"\x0f_parent_call_idB\x19\n" +
 	"\x17_static_digest_receivedB\x16\n" +
 	"\x14_chain_hash_receivedB\x1b\n" +

@@ -1,8 +1,10 @@
 package models_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -515,4 +517,157 @@ func TestStoreToolDefinitions_ApprovedMeanwhile(t *testing.T) {
 	assert.Equal(t, 2, queries)
 	assert.Equal(t, models.IntegrityApproved, i.pin(2).Status)
 	assert.Empty(t, i.alerts())
+}
+
+// Erasing a session finds its place in alerts whichever way the ids and spans
+// are: inferred with the span expired or erased, declared by another id than the
+// ledger has, and without a trace of the call.
+func TestPurgeAgentTraceSession_IntegrityWithoutSpans_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		session := func(app uint, id, external string) {
+			require.NoError(t, db.Create(&models.AgentTraceSession{ID: id, AppID: app, ExternalID: external, Source: "declared", Status: "closed",
+				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+		}
+		span := func(app uint, id, span string, at time.Time) {
+			require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: app, SpanID: []byte(span), TraceID: []byte("0123456789abcdef"), SessionID: id,
+				Kind: "llm.inference", Status: "ok", StartTime: at}).Error)
+		}
+		call := func(name, trace string) *models.LedgerCallRows {
+			c := toolCall(name, 1, now, contextledger.FlagTags)
+			c.TraceSession = trace
+			return c
+		}
+		off, old := call("off", ""), call("old", "")
+		off.SpanID, old.SpanID = nil, nil
+		other := call("expired", "")
+		other.Call.AppID = 9
+		i.see(now, call("expired", ""), call("erased", ""), call("child", "root"), off, old, call("stays", ""), other)
+
+		// The span started before the cutoff, and its call was answered after it.
+		session(1, "s-expired", "")
+		span(1, "s-expired", "expired-", now.Add(-time.Minute))
+		_, err := models.DeleteAgentTraceRowsBefore(db, models.AgentTraceRetentionSpans, now.Add(-time.Second), nil, 100)
+		require.NoError(t, err)
+		// An erasure takes one person's calls out of a session of several.
+		session(1, "s-erased", "")
+		span(1, "s-erased", "erased--", now)
+		_, err = models.PurgeAgentTraceContent(db, 1, [][]byte{[]byte("erased--")})
+		require.NoError(t, err)
+		require.NoError(t, db.Where("app_id = 1").Delete(&models.AgentTraceSpan{}).Error)
+
+		session(1, "s-root", "root")
+		session(1, "s-off", "off")
+		session(1, "s-old", "old")
+		alert := i.alerts()[0].ID
+		left := []string{"child", "erased", "expired", "expired", "off", "old", "stays"}
+		for _, name := range []string{"expired", "erased", "child", "off", "old"} {
+			id := "s-" + name
+			if name == "child" {
+				id = "s-root"
+			}
+			_, err := models.PurgeAgentTraceSession(db, 1, id)
+			require.NoError(t, err)
+			at := slices.Index(left, name)
+			left = slices.Delete(left, at, at+1)
+			assert.Equal(t, left, i.sessions(alert), name)
+		}
+		assert.Equal(t, []string{"expired", "stays"}, i.sessions(alert), "of another App, and another session")
+		assert.Len(t, i.alerts(), 1)
+	})
+}
+
+// Erasing a person needs no trace of their calls, stays in the Apps of who asks
+// for it, and never matches the calls that name nobody.
+func TestPurgeIntegritySessionsOfEndUser_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateIntegrity(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		long := strings.Repeat("jane", 100)
+		var calls []*models.LedgerCallRows
+		for _, c := range []struct {
+			session             string
+			app                 uint
+			endUser, onBehalfOf string
+		}{
+			{"declared", 1, "jane", ""}, {"subject", 1, "", "jane"}, {"app-2", 2, "jane", "bob"}, {"long", 1, models.BoundTraceIdentity(long), ""},
+			{"bob", 1, "bob", "bob"}, {"nobody", 1, "", ""},
+		} {
+			call := toolCall(c.session, 1, now, contextledger.FlagTags)
+			call.SpanID, call.Call.AppID = nil, c.app
+			call.IntegrityCaller = models.IntegrityCaller{EndUser: c.endUser, OnBehalfOf: c.onBehalfOf}
+			calls = append(calls, call)
+		}
+		i.see(now, calls...)
+		alert := i.alerts()[0].ID
+		for _, c := range []struct {
+			scope   models.AgentTraceAppScope
+			endUser string
+			deleted int64
+			left    []string
+		}{
+			{models.AgentTraceAppScope{AllApps: true}, "", 0, []string{"app-2", "bob", "declared", "long", "nobody", "subject"}},
+			{models.AgentTraceAppScope{AllApps: true}, "\x00", 0, []string{"app-2", "bob", "declared", "long", "nobody", "subject"}},
+			{models.AgentTraceAppScope{}, "jane", 0, []string{"app-2", "bob", "declared", "long", "nobody", "subject"}},
+			{models.AgentTraceAppScope{AppIDs: []uint{1}}, "jane", 2, []string{"app-2", "bob", "long", "nobody"}},
+			{models.AgentTraceAppScope{AllApps: true}, "jane", 1, []string{"bob", "long", "nobody"}},
+			{models.AgentTraceAppScope{AllApps: true}, long, 1, []string{"bob", "nobody"}},
+		} {
+			n, err := models.PurgeIntegritySessionsOfEndUser(db, c.scope, c.endUser)
+			require.NoError(t, err)
+			assert.Equal(t, c.deleted, n)
+			assert.Equal(t, c.left, i.sessions(alert), "%q %+v", c.endUser, c.scope)
+		}
+		assert.Len(t, i.alerts(), 1)
+
+		var row models.IntegrityAlertSession
+		require.NoError(t, db.Where("session_id = ?", "bob").First(&row).Error)
+		require.Equal(t, "bob", row.EndUser)
+		body, err := json.Marshal(row)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "end_user")
+		assert.NotContains(t, string(body), "on_behalf_of")
+	})
+}
+
+// No session outlives the metadata retention, also of an open alert and without
+// a trace, with the spans' retention or on its own. The alert and the version
+// stay, and the version names no call that is gone.
+func TestPruneIntegritySessions_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		cutoff := now.Add(-30 * 24 * time.Hour)
+		see := func() {
+			i.see(now, toolCall("old", 1, cutoff.Add(-time.Second), contextledger.FlagTags), toolCall("new", 2, cutoff.Add(time.Second), contextledger.FlagTags))
+		}
+		all := func() (out []string) {
+			require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &out).Error)
+			return out
+		}
+		see()
+		require.Equal(t, []string{"new", "old"}, all())
+		n, err := models.PruneIntegritySessions(db, cutoff)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		assert.Equal(t, []string{"new"}, all())
+		assert.Len(t, i.alerts(), 2)
+		assert.Empty(t, i.pin(1).LastSpanID)
+		assert.Zero(t, i.pin(1).LastAppID)
+		assert.NotEmpty(t, i.pin(2).LastSpanID)
+
+		see()
+		require.Equal(t, []string{"new", "old"}, all())
+		app := uint(9)
+		_, err = models.DeleteAgentTraceRowsBefore(db, models.AgentTraceRetentionSpans, cutoff, &app, 100)
+		require.NoError(t, err)
+		require.Equal(t, []string{"new", "old"}, all(), "of another App")
+		_, err = models.DeleteAgentTraceRowsBefore(db, models.AgentTraceRetentionSpans, cutoff, nil, 100)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"new"}, all())
+	})
 }

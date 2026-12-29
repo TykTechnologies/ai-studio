@@ -112,19 +112,35 @@ type IntegrityAlert struct {
 func (IntegrityAlert) TableName() string { return "integrity_alerts" }
 
 // IntegrityAlertSession is a session that saw an alert's version, keyed as
-// WorkUnit is, with the first call that had it.
+// WorkUnit is, with the first call that had it. It is kept as long as that call's
+// trace is (PruneIntegritySessions), also when there is none.
 type IntegrityAlertSession struct {
 	AlertID   uint   `json:"alert_id" gorm:"primaryKey;autoIncrement:false"`
-	AppID     uint   `json:"app_id" gorm:"primaryKey;autoIncrement:false;index:idx_integrity_alert_sessions_session,priority:1"`
+	AppID     uint   `json:"app_id" gorm:"primaryKey;autoIncrement:false;index:idx_integrity_alert_sessions_session,priority:1;index:idx_integrity_alert_sessions_app_session,priority:1;index:idx_integrity_alert_sessions_trace_session,priority:1;index:idx_integrity_alert_sessions_span,priority:1"`
 	UserID    uint   `json:"user_id" gorm:"primaryKey;autoIncrement:false;index:idx_integrity_alert_sessions_session,priority:2"` // 0 = none
-	SessionID string `json:"session_id" gorm:"primaryKey;size:255;index:idx_integrity_alert_sessions_session,priority:3"`
+	SessionID string `json:"session_id" gorm:"primaryKey;size:255;index:idx_integrity_alert_sessions_session,priority:3;index:idx_integrity_alert_sessions_app_session,priority:2"`
 	AgentType string `json:"agent_type" gorm:"size:64;not null;default:''"`
-	SpanID    []byte `json:"span_id,omitempty"` // AgentTraceSpan of AppID
+	SpanID    []byte `json:"span_id,omitempty" gorm:"index:idx_integrity_alert_sessions_span,priority:2"` // AgentTraceSpan of AppID
+	IntegrityCaller
 	// PathHash is the keyed hash of an instruction file's path. Confidence is
 	// how sure the edge is that the text was the file, and not pasted.
 	PathHash   []byte    `json:"path_hash,omitempty"`
 	Confidence string    `json:"confidence" gorm:"size:16;not null;default:''"`
-	SeenAt     time.Time `json:"seen_at" gorm:"not null"`
+	SeenAt     time.Time `json:"seen_at" gorm:"not null;index:idx_integrity_alert_sessions_seen"`
+}
+
+// IntegrityCaller is what an erasure finds the IntegrityAlertSession of a call
+// by when the call has no span, or none any more.
+type IntegrityCaller struct {
+	// TraceSession is the session agent tracing has the call in: the id the
+	// client declared to it, which can differ from SessionID, or the
+	// AgentTraceSession.ID once the span is deleted (linkIntegritySpans).
+	TraceSession string `json:"trace_session" gorm:"size:255;not null;default:'';index:idx_integrity_alert_sessions_trace_session,priority:2"`
+	// EndUser and OnBehalfOf are who the call was for, as on AgentTraceSpan.
+	// They are personal data: only for an erasure, never in an answer, an event
+	// or a log.
+	EndUser    string `json:"-" gorm:"size:255;not null;default:''"`
+	OnBehalfOf string `json:"-" gorm:"size:255;not null;default:''"`
 }
 
 // TableName pins the table name.

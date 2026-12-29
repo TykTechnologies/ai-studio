@@ -276,6 +276,12 @@ func DeleteAgentTraceRowsBefore(db *gorm.DB, target AgentTraceRetentionTarget, c
 		return res.RowsAffected, res.Error
 	}
 
+	if target.Table == AgentTraceRetentionSpans.Table {
+		if err := expireIntegritySpans(db, cutoff, appID); err != nil {
+			return 0, err
+		}
+	}
+
 	// Composite keys (traces, spans) use a row-value IN, which SQLite (3.15+)
 	// and Postgres both support.
 	pk := target.PK

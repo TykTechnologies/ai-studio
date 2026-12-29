@@ -41,6 +41,9 @@ type Call struct {
 	// (models.LedgerCallRows).
 	AgentType string
 	SpanID    []byte
+	// Caller reads who the call was for, nil when that is not known. It is
+	// called for a call with tool definitions only.
+	Caller func() models.IntegrityCaller
 }
 
 func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.ResponseBytes) }
@@ -55,6 +58,7 @@ type Entry struct {
 	Tools     []models.ToolSighting
 	AgentType string
 	SpanID    []byte
+	models.IntegrityCaller
 }
 
 // Block is a row with the content it stands for, which must not leave the
@@ -258,6 +262,9 @@ func (r *Recorder) handle(s *shard, c *Call) {
 	entry, next, err := build(cfg, c, s.state.get(thread))
 	if err == nil && pins && len(entry.Blocks) <= contextledger.MaxBlocks {
 		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
+		if len(entry.Tools) > 0 && c.Caller != nil {
+			entry.IntegrityCaller = c.Caller()
+		}
 	}
 	switch {
 	case errors.Is(err, contextledger.ErrNotCovered):

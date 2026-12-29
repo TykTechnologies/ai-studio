@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
@@ -58,6 +59,24 @@ func StartRetention(db *gorm.DB, leader partition.Leader, notify Notifier) (stop
 	}
 	m.Start()
 	return m.Stop, nil
+}
+
+// StartIntegrityRetention removes the sessions of integrity alerts after days,
+// the metadata retention of agent tracing, on the leading replica, until stop.
+// It does so with tracing and the ledger off too. In Community Edition it does
+// nothing.
+func StartIntegrityRetention(db *gorm.DB, leader partition.Leader, days int) (stop func()) {
+	if !config.IsEnterprise() {
+		return func() {}
+	}
+	db = dbhold.Unheld(db)
+	return repeat(leader, "integrity alert session retention", sweepInterval, func(ctx context.Context) error {
+		if !leader.IsLeader() {
+			return nil
+		}
+		_, err := models.PruneIntegritySessions(db.WithContext(ctx), time.Now().Add(-time.Duration(days)*24*time.Hour))
+		return err
+	})
 }
 
 func newMaintainer(db *gorm.DB, leader partition.Leader, beforeDay beforeDayFunc) (*partition.Maintainer, error) {

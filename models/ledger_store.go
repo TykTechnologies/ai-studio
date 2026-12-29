@@ -23,6 +23,7 @@ type LedgerCallRows struct {
 	Tools     []ToolSighting
 	AgentType string
 	SpanID    []byte
+	IntegrityCaller
 }
 
 // StoreLedgerCalls inserts calls with their blocks inside tx, each call as a

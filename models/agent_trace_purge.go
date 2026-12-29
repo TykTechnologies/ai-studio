@@ -34,14 +34,19 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 		total += res.RowsAffected
 		return res.Error
 	}
-	// Alerts have the session by the id the client declared, not by ours.
+	// Alerts have the session by our id, or by the one the client declared while
+	// its spans are there.
+	names := []string{sessionID}
 	var declared []string
 	if err := db.Model(&AgentTraceSession{}).Where("app_id = ? AND id = ? AND external_id <> ''", appID, sessionID).
 		Pluck("external_id", &declared).Error; err != nil {
 		return 0, err
 	}
 	for _, id := range declared {
-		if err := del(db.Where("app_id = ? AND session_id = ?", appID, BoundTraceIdentity(id)), &IntegrityAlertSession{}); err != nil {
+		names = append(names, BoundTraceIdentity(id))
+	}
+	for _, column := range []string{"trace_session", "session_id"} { // a query for each index
+		if err := del(db.Where("app_id = ? AND "+column+" IN ?", appID, names), &IntegrityAlertSession{}); err != nil {
 			return total, err
 		}
 	}
@@ -109,8 +114,9 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 // payloads, and the bodies the gateway's own log of the same calls keeps
 // (unless the LLM does not log bodies). The log rows stay, as billing and
 // analytics count them (jyx.130); soft-deleted ones lose theirs too. Tool
-// definitions no longer point to the spans. It returns the
-// number of payloads deleted.
+// definitions no longer point to the spans, and alert sessions name the trace
+// session: the caller can delete the spans next. It returns the number of
+// payloads deleted.
 // For spans that stay, the caller sets their content_state and strips their
 // staged capture events.
 func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, error) {
@@ -126,6 +132,9 @@ func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, e
 			Updates(map[string]any{"request_body": "", "response_body": ""}).Error; err != nil {
 			return total, err
 		}
+	}
+	if err := linkIntegritySpans(db, appID, spanIDs); err != nil {
+		return total, err
 	}
 	return total, forgetIntegritySpans(db, appID, spanIDs)
 }

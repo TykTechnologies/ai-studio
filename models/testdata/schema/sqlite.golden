@@ -1194,12 +1194,19 @@ TABLE integrity_alert_sessions
   column `session_id` text
   column `agent_type` text NOT NULL DEFAULT ""
   column `span_id` blob
+  column `trace_session` text NOT NULL DEFAULT ""
+  column `end_user` text NOT NULL DEFAULT ""
+  column `on_behalf_of` text NOT NULL DEFAULT ""
   column `path_hash` blob
   column `confidence` text NOT NULL DEFAULT ""
   column `seen_at` datetime NOT NULL
   constraint PRIMARY KEY (`alert_id`,`app_id`,`user_id`,`session_id`)
   autoindex origin=pk unique=1 (alert_id, app_id, user_id, session_id)
+  index CREATE INDEX `idx_integrity_alert_sessions_app_session` ON `integrity_alert_sessions`(`app_id`,`session_id`)
+  index CREATE INDEX `idx_integrity_alert_sessions_seen` ON `integrity_alert_sessions`(`seen_at`)
   index CREATE INDEX `idx_integrity_alert_sessions_session` ON `integrity_alert_sessions`(`app_id`,`user_id`,`session_id`)
+  index CREATE INDEX `idx_integrity_alert_sessions_span` ON `integrity_alert_sessions`(`app_id`,`span_id`)
+  index CREATE INDEX `idx_integrity_alert_sessions_trace_session` ON `integrity_alert_sessions`(`app_id`,`trace_session`)
 TABLE integrity_alerts
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `kind` text NOT NULL

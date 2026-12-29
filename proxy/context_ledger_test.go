@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
@@ -143,6 +144,48 @@ func TestLedger_ToolDefinitions(t *testing.T) {
 	assert.Equal(t, "claude_code", e.AgentType)
 	assert.Contains(t, []int{0, 8}, len(e.SpanID))
 	assert.Empty(t, ledgerAgentType(strings.Repeat("x", 65)))
+}
+
+// The definitions come with what an erasure finds their call by: the ids agent
+// tracing has, also when the ledger has another session, and with tracing off the
+// subject only. An unsafe value is stored as the trace stores it.
+func TestLedger_CallerOfToolDefinitions(t *testing.T) {
+	long := strings.Repeat("u", 300)
+	for name, c := range map[string]struct {
+		tracing bool
+		body    string
+		headers []string
+		want    models.IntegrityCaller
+	}{
+		"off":           {false, "", []string{"X-Tyk-Session-Id", "mine-1", "X-Tyk-User-Id", "jane"}, models.IntegrityCaller{}},
+		"same session":  {true, "", nil, models.IntegrityCaller{TraceSession: callSession}},
+		"other session": {true, "", []string{"X-Tyk-Session-Id", "mine-1", "X-Tyk-User-Id", "jane"}, models.IntegrityCaller{TraceSession: "mine-1", EndUser: "jane"}},
+		"in the body":   {true, `"metadata":{"session_id":"mine-2"},"user":"joe",`, nil, models.IntegrityCaller{TraceSession: "mine-2", EndUser: "joe"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := ledgerHarness(t, serveClaude("hello"))
+			if c.tracing {
+				withCapture(t)
+				declared.SetDefault(agentTraceDefaults())
+				t.Cleanup(func() { declared.SetDefault(nil) })
+			}
+			rows := ledgerRows(t, h)
+			resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+c.body+ledgerBody[1:], append(slices.Clone(claudeCodeHeaders), c.headers...)...)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			resp, body = h.post("/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders...)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			entries := rows()
+			require.Len(t, entries, 2)
+			for _, e := range entries {
+				want := c.want
+				if len(e.Tools) == 0 {
+					want = models.IntegrityCaller{}
+				}
+				assert.Equal(t, want, e.IntegrityCaller)
+			}
+		})
+	}
+	assert.Equal(t, models.IntegrityCaller{OnBehalfOf: models.BoundTraceIdentity(long)}, ledgerCaller(t.Context(), long, nil)())
 }
 
 // A declared agent type has the tool definitions of the type it names.

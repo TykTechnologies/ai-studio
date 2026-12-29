@@ -496,6 +496,8 @@ const (
 	// 102: tool_definition_pins.namespace and instruction_file_versions.namespace
 	//     (defaulted), first in their unique indexes (midsommar-clean-p9x9.12,
 	//     TAS-110): each namespace has its own versions and approvals.
+	//     integrity_alert_sessions.trace_session, end_user and on_behalf_of
+	//     (defaulted), with indexes for an erasure and the retention.
 	//     Additive: no older code writes these tables.
 	SchemaVersion          = 102
 	MinReaderSchemaVersion = 94

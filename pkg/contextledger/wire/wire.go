@@ -60,6 +60,7 @@ func ToProto(call *Call) *pb.LedgerCallProto {
 	}
 	if len(call.Tools) > 0 {
 		p.AgentType, p.SpanId, p.ToolPinVersion = call.AgentType, call.SpanID, uint32(call.Tools[0].HashVersion)
+		p.TraceSession, p.EndUser, p.OnBehalfOf = call.TraceSession, call.EndUser, call.OnBehalfOf
 		p.ToolDefinitions = make([]*pb.ToolDefinitionProto, len(call.Tools))
 		for i, t := range call.Tools {
 			p.ToolDefinitions[i] = &pb.ToolDefinitionProto{Server: t.Server, Tool: t.Tool, Hash: t.Hash, Flags: t.Flags}
@@ -101,6 +102,8 @@ func readTools(c *Call, p *pb.LedgerCallProto) {
 		if len(p.SpanId) == len(agenttrace.SpanID{}) {
 			c.SpanID = p.SpanId
 		}
+		c.IntegrityCaller = models.IntegrityCaller{TraceSession: models.BoundTraceIdentity(p.TraceSession),
+			EndUser: models.BoundTraceIdentity(p.EndUser), OnBehalfOf: models.BoundTraceIdentity(p.OnBehalfOf)}
 	}
 }
 
