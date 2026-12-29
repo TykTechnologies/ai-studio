@@ -85,13 +85,14 @@ func noPartition(err error) bool {
 }
 
 // RefusesData reports whether err is about the rows, so that the same rows fail
-// each time: of Postgres the classes 22 (data exception) and 23 (integrity
-// constraint violation), and of SQLite TOOBIG, CONSTRAINT and MISMATCH. Any
-// other error (a lock, the disk, the connection, a canceled context) is not.
+// each time: of Postgres the classes 22 (data exception), 23 (integrity
+// constraint violation) and 54 (a limit, such as a value too long for an index),
+// and of SQLite TOOBIG, CONSTRAINT and MISMATCH. Any other error (a lock, the
+// disk, the connection, a canceled context) is not.
 func RefusesData(err error) bool {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
-		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
+		return slices.Contains([]string{"22", "23", "54"}, pg.Code[:min(len(pg.Code), 2)])
 	}
 	for _, translated := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, gorm.ErrCheckConstraintViolated} {
 		if errors.Is(err, translated) { // gorm.Config.TranslateError
@@ -99,6 +100,14 @@ func RefusesData(err error) bool {
 		}
 	}
 	return slices.Contains([]int{18, 19, 20}, sqliteCode(err))
+}
+
+// DatabaseFault reports whether err is the database's own and not about the rows:
+// a lock, the disk, a missing table. They may be stored later. It is false for an
+// error of the client's side, such as a value that the driver does not take.
+func DatabaseFault(err error) bool {
+	var pg *pgconn.PgError
+	return (errors.As(err, &pg) || sqliteCode(err) != 0) && !RefusesData(err)
 }
 
 // sqliteCode is the primary result code of a SQLite error, 0 for any other. It

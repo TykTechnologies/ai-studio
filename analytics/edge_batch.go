@@ -98,7 +98,8 @@ var lastEdgeBatchPrune atomic.Int64
 // with nothing written. A row the database refuses on its own (an edge value
 // over a column's size on Postgres) is left out and logged, as the background
 // writer does for proxy logs, so one bad record cannot keep an edge sending
-// the same batch for a day; any other failure fails the whole batch.
+// the same batch for a day; any other failure fails the whole batch, and the
+// edge sends it again.
 func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bool, error) {
 	if b == nil || b.Key == "" {
 		return false, errors.New("edge batch needs a key")
@@ -140,10 +141,20 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			if err != nil || !claimed {
 				return err
 			}
-			refused += createRows(tx, b.ProxyLogs, func(l *models.ProxyLog) { l.ID = 0 })
-			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
-			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
-			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
+			for _, create := range []func() (int, error){
+				func() (int, error) { return createRows(tx, b.ProxyLogs, func(l *models.ProxyLog) { l.ID = 0 }) },
+				func() (int, error) { return createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 }) },
+				func() (int, error) {
+					return createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
+				},
+				func() (int, error) { return createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 }) },
+			} {
+				n, err := create()
+				if err != nil {
+					return err
+				}
+				refused += n
+			}
 			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
 			if err != nil {
 				return err
@@ -157,7 +168,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			}
 			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
 			// SQLite can roll the transaction back by itself, on a full disk for
-			// one. That looks like a refused row above, and the next savepoint
+			// one. Should an error like that go unseen above, the next savepoint
 			// starts a transaction that would commit without the batch.
 			var kept int64
 			if err := tx.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", b.Key).Count(&kept).Error; err != nil {
@@ -266,29 +277,34 @@ func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
 	return stored
 }
 
-// createRows inserts rows inside tx and returns how many the database
-// refused. The batch is tried whole first, in a savepoint; if that fails the
-// rows are written one by one, each in a savepoint, so only the refused rows
-// are lost. When the failure is the connection's and not a row's, every
-// later statement fails as well, the commit included, and the batch as a
-// whole is reported as not stored.
-func createRows[T any](tx *gorm.DB, rows []*T, resetID func(*T)) (refused int) {
+// createRows inserts rows inside tx and returns how many of them were refused.
+// The batch is tried whole first, in a savepoint; if that fails the rows are
+// written one by one, each in a savepoint, so only the refused rows are lost.
+//
+// An error of the database that is not about a row (models.DatabaseFault) is
+// err: tx must be rolled back, as the rows can be stored later. Any other is of
+// a row, which would fail each time, or of the connection. Then every later
+// statement fails as well, the commit included.
+func createRows[T any](tx *gorm.DB, rows []*T, resetID func(*T)) (refused int, err error) {
 	if len(rows) == 0 {
-		return 0
+		return 0, nil
 	}
-	err := tx.Transaction(func(sp *gorm.DB) error { return sp.CreateInBatches(rows, 100).Error })
-	if err == nil {
-		return 0
+	err = tx.Transaction(func(sp *gorm.DB) error { return sp.CreateInBatches(rows, 100).Error })
+	if err == nil || models.DatabaseFault(err) {
+		return 0, err
 	}
 	for _, row := range rows {
 		resetID(row)
-		row := row
-		if rowErr := tx.Transaction(func(sp *gorm.DB) error { return sp.Create(row).Error }); rowErr != nil {
+		err := tx.Transaction(func(sp *gorm.DB) error { return sp.Create(row).Error })
+		if models.DatabaseFault(err) {
+			return 0, err
+		}
+		if err != nil {
 			refused++
-			logger.Log.Warn().Str("error", sanitizeError(rowErr)).Msg("Edge analytics batch: row refused by the database")
+			logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: row refused by the database")
 		}
 	}
-	return refused
+	return refused, nil
 }
 
 // pruneEdgeBatches deletes the batch records past their retention, at most

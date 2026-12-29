@@ -176,6 +176,7 @@ func TestRefusesData_SQLite(t *testing.T) {
 			require.Error(t, err, name)
 			assert.True(t, models.RefusesData(err), "%s: %v", name, err)
 			assert.True(t, models.RefusesData(fmt.Errorf("storing: %w", err)), name)
+			assert.False(t, models.DatabaseFault(err), name)
 		}
 	}
 
@@ -183,6 +184,7 @@ func TestRefusesData_SQLite(t *testing.T) {
 		t.Helper()
 		require.ErrorContains(t, err, contains, name)
 		assert.False(t, models.RefusesData(err), "%s: %v", name, err)
+		assert.Equal(t, name != "canceled" && name != "connection", models.DatabaseFault(err), "%s: %v", name, err)
 	}
 	require.NoError(t, other.Exec("BEGIN IMMEDIATE").Error)
 	refuses("busy", "database is locked", db.Exec("INSERT INTO a VALUES (3, 1)").Error)
@@ -194,4 +196,5 @@ func TestRefusesData_SQLite(t *testing.T) {
 	cancel()
 	refuses("canceled", "canceled", db.WithContext(ctx).Exec("INSERT INTO a VALUES (4, 1)").Error)
 	refuses("connection", "bad connection", driver.ErrBadConn)
+	assert.False(t, models.DatabaseFault(nil))
 }
