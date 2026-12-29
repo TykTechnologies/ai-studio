@@ -3,8 +3,10 @@ package analytics
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -163,4 +165,92 @@ func TestRecordEdgeBatch_LostConnection_Postgres(t *testing.T) {
 		n := int64(i + 1)
 		assert.Equal(t, [5]int64{1, n, n, n, n}, stored(table), table)
 	}
+}
+
+// SQLite rolls a whole transaction back by itself on some errors, such as a full
+// disk. The hub must not answer that it stored the batch.
+func TestRecordEdgeBatch_RolledBackByDatabase(t *testing.T) {
+	for _, table := range []string{"proxy_logs", "compliance_events", "ledger_calls", "tool_definition_pins", "integrity_alert_sessions"} {
+		for _, rollups := range []bool{false, true} {
+			db := pgtest.OpenSQLite(t)
+			h := edgeBatchHandler(t, db)
+			h.ledgerRollups = rollups
+			require.NoError(t, db.Exec("CREATE TRIGGER full BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ROLLBACK, 'full'); END").Error)
+			batch := func() *EdgeBatch {
+				id, err := uuid.NewV7()
+				require.NoError(t, err)
+				hash := bytes.Repeat([]byte{1}, 16)
+				b := testEdgeBatch("k")
+				b.LedgerCalls = []*models.LedgerCallRows{{
+					Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+						KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+					Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+				}}
+				return b
+			}
+			counts := func() (out []int64) {
+				for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.ProxyLog{}, &models.LLMChatRecord{}, &models.ComplianceEvent{},
+					&models.ToolCallRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}} {
+					var n int64
+					require.NoError(t, db.Model(m).Count(&n).Error)
+					out = append(out, n)
+				}
+				return out
+			}
+			stored, err := h.RecordEdgeBatch(t.Context(), batch())
+			assert.Error(t, err, "%s %v", table, rollups)
+			assert.False(t, stored, "%s %v", table, rollups)
+			assert.Equal(t, make([]int64, 9), counts(), "%s %v", table, rollups)
+
+			require.NoError(t, db.Exec("DROP TRIGGER full").Error)
+			stored, err = h.RecordEdgeBatch(t.Context(), batch())
+			require.NoError(t, err)
+			assert.True(t, stored)
+			assert.NotContains(t, counts(), int64(0), "%s %v", table, rollups)
+		}
+	}
+}
+
+// The same with a disk that is really full, at each table of the definitions:
+// what the hub says it stored is there.
+func TestRecordEdgeBatch_FullDisk(t *testing.T) {
+	failed := 0
+	for _, table := range []string{"tool_definition_pins", "integrity_alerts", "integrity_alert_sessions"} {
+		db := pgtest.OpenSQLite(t)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		pool.SetMaxOpenConns(1) // the limit is a connection's
+		h := edgeBatchHandler(t, db)
+		h.ledgerRollups = true
+		full := false
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("full", func(tx *gorm.DB) {
+			if full && tx.Statement.Table == table {
+				_, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, "PRAGMA max_page_count = 1") // no page more than it has
+				assert.NoError(t, err)
+			}
+		}))
+		for i := range 150 {
+			id, err := uuid.NewV7()
+			require.NoError(t, err)
+			hash := bytes.Repeat([]byte{byte(i), 1}, 8)
+			b := testEdgeBatch(fmt.Sprint("k", i))
+			b.LedgerCalls = []*models.LedgerCallRows{{
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+				Tools: []models.ToolSighting{{Tool: fmt.Sprint(strings.Repeat("t", 200), i), HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+			}}
+			full = true
+			stored, err := h.RecordEdgeBatch(t.Context(), b)
+			full = false
+			require.NoError(t, db.Exec("PRAGMA max_page_count = 1000000").Error)
+			var kept int64
+			require.NoError(t, db.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", b.Key).Count(&kept).Error)
+			assert.Equal(t, stored, kept == 1, "%s %d", table, i)
+			assert.Equal(t, stored, err == nil, "%s %d", table, i)
+			if err != nil {
+				failed++
+			}
+		}
+	}
+	assert.Positive(t, failed, "SQLite did not roll back: the test shows nothing")
 }

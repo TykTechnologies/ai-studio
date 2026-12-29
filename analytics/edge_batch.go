@@ -157,6 +157,16 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				return err
 			}
 			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
+			// SQLite can roll the transaction back by itself, on a full disk for
+			// one. That looks like a refused row above, and the next savepoint
+			// starts a transaction that would commit without the batch.
+			var kept int64
+			if err := tx.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", b.Key).Count(&kept).Error; err != nil {
+				return err
+			}
+			if kept == 0 {
+				return errors.New("the database rolled the edge batch back")
+			}
 			stored = true
 			return nil
 		})
