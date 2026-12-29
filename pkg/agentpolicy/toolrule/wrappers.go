@@ -1,6 +1,7 @@
 package toolrule
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -53,6 +54,15 @@ var wrappers = map[string]wrapper{
 	"command": {flags: "p"},
 	"builtin": {},
 	"busybox": {},
+	"call":    {}, // in cmd.exe
+	"npx": {
+		flags: "yq", values: "pw", shell: true,
+		longFlags: []string{"yes", "no", "no-install", "quiet", "ignore-existing"}, longValues: []string{"package", "workspace"},
+	},
+	"uvx": {
+		flags: "qv", shell: true,
+		longFlags: []string{"quiet", "verbose", "isolated", "offline"}, longValues: []string{"from", "with", "index", "index-url"},
+	},
 	// Words of zsh.
 	"-":         {},
 	"noglob":    {},
@@ -79,9 +89,18 @@ type run struct {
 // run adds to out the ways to write what the command runs, and to l the
 // commands of the shells that it starts. It reports whether it understood that.
 func (l *line) run(out *simple, r run, c *command, depth int) bool {
-	for len(r.words) > 0 && assignment.MatchString(r.words[0].text) {
-		r.words = r.words[1:]
+	variables := 0
+	for variables < len(r.words) && assignment.MatchString(r.words[variables].text) {
+		variables++
 	}
+	harmlessSet := harmlessVariable
+	if variables == len(r.words) {
+		harmlessSet = shellVariable // for this shell only
+	}
+	if slices.ContainsFunc(r.words[:variables], func(w word) bool { return !harmlessSet(w.variable()) }) {
+		out.open = append(out.open, "")
+	}
+	r.words = r.words[variables:]
 	if len(r.words) == 0 {
 		return true
 	}
@@ -117,7 +136,11 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 		}
 	}
 
+	if l.os == "windows" && name == "iex" { // a shell of Elixir elsewhere
+		name = "invoke-expression"
+	}
 	texts, file, exact := scripts(name, words, c.stdin)
+	exact = exact && (l.os == "windows" || name != "pwsh" && name != "powershell")
 	known = known && exact
 	if len(texts) > 0 && (hole > 0 || c.open) {
 		out.open = append(out.open, "") // more commands can be in it
@@ -126,8 +149,18 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 		known = l.parse(text, depth) && known
 	}
 
+	if group := sameName(name); groups[group] {
+		// A rule can also mean the subcommand without the options before it.
+		if at, _ := programs[group].subcommand(words[1:]); at > 0 {
+			out.add(strings.TrimSpace(name + " " + join(words[1+at:])))
+		}
+	}
+	if form := started(name, words[1:]); form != "" {
+		out.add(form)
+	}
+
 	inner, ok := unwrap(name, r)
-	ok = ok && harmless(name, words)
+	ok = ok && harmless(name, words) && setsHarmless(name, words[1:], l.os == "windows")
 	if !ok {
 		out.open = append(out.open, "")
 	}
@@ -145,7 +178,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 	}
 	if !ok || !exact {
 		// Where the command starts is not known: it can be at any word.
-		for i, size := 1, 0; i < len(words) && size < maxTails; i++ {
+		for i, size := 1, 0; i < len(words) && size < maxTails && l.left.take(0); i++ {
 			tail := join(words[i:])
 			size += len(tail)
 			out.add(tail)
@@ -159,9 +192,32 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 }
 
 func (s *simple) add(form string) {
+	if !s.left.take(2 + len(form)/2 + len(s.forms)/8) {
+		return
+	}
 	if !slices.Contains(s.forms, form) {
 		s.forms = append(s.forms, form)
 	}
+}
+
+// started is the command that Start-Process of PowerShell runs, if the line
+// says it in the usual way.
+func started(name string, args []word) string {
+	if name != "start-process" && name != "saps" && name != "start" {
+		return ""
+	}
+	var form []string
+	for i := 0; i < len(args); i++ {
+		switch option := strings.ToLower(args[i].text); {
+		case has("-filepath -argumentlist -args", option), option == ",":
+		case has("-workingdirectory -verb -windowstyle -credential", option):
+			i++
+		case has("-wait -passthru -nonewwindow", option):
+		default:
+			form = append(form, strings.Fields(strings.ReplaceAll(args[i].text, ",", " "))...)
+		}
+	}
+	return strings.Join(form, " ")
 }
 
 // program is the name of a program without its directory, in the case that
@@ -175,7 +231,9 @@ func (l *line) program(name string) string {
 		base = strings.ToLower(base)
 	}
 	if l.os == "windows" {
-		base = strings.TrimSuffix(base, ".exe")
+		for _, ending := range []string{".exe", ".cmd", ".bat", ".com"} {
+			base = strings.TrimSuffix(base, ending)
+		}
 	}
 	if base == "" {
 		return name
@@ -238,7 +296,7 @@ func unwrap(name string, r run) (inner []run, known bool) {
 	}
 	if w.variables {
 		for len(words) > 0 && strings.Contains(words[0].text, "=") {
-			known = known && assignment.MatchString(words[0].text)
+			known = known && assignment.MatchString(words[0].text) && harmlessVariable(words[0].variable())
 			words = words[1:]
 		}
 	}
@@ -262,6 +320,14 @@ func unwrap(name string, r run) (inner []run, known bool) {
 	return []run{{words: words, end: r.end, more: r.more || name == "xargs"}}, known
 }
 
+// findRunsNothing are the options and tests of find that run no command.
+const findRunsNothing = "-H -L -P -E -X -d -x -s -daystart -depth -files0-from -follow -ignore_readdir_race -noignore_readdir_race -maxdepth -mindepth -mount -xdev -noleaf -regextype -warn -nowarn " +
+	"-amin -anewer -atime -cmin -cnewer -ctime -empty -executable -false -fstype -gid -group -ilname -iname -inum -ipath -iregex -iwholename -links -lname -mmin -mtime -name -newer -nogroup -nouser -path -perm -readable -regex -samefile -size -true -type -uid -used -user -wholename -writable -xtype " +
+	"-delete -fls -fprint -fprint0 -fprintf -ls -print -print0 -printf -prune -quit -a -and -o -or -not --version --help"
+
+// findTest is a test of find with a letter or number in its name or value.
+var findTest = regexp.MustCompile(`^(-newer[aBcm][aBcmt]|-[0-9]+[A-Za-z]*|-O[0-3]|-B(min|newer|time))$`)
+
 // found returns the commands that find runs.
 func found(r run) (inner []run, known bool) {
 	known = true
@@ -273,7 +339,8 @@ func found(r run) (inner []run, known bool) {
 		switch words[i].text {
 		case "-exec", "-execdir", "-ok", "-okdir":
 		default:
-			known = known && !words[i].expands // it can be one of these
+			option := strings.HasPrefix(words[i].text, "-") && len(words[i].text) > 1
+			known = known && !words[i].expands && (!option || has(findRunsNothing, words[i].text) || findTest.MatchString(words[i].text))
 			continue
 		}
 		in := run{end: r.end}

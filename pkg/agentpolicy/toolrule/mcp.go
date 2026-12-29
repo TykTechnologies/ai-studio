@@ -7,17 +7,32 @@ import (
 )
 
 // mcpCall is a call of an MCP tool.
-type mcpCall struct{ server, tool string }
+type mcpCall struct {
+	server, tool string
+	// agentServer and agentTool are the same as an agent spells them.
+	agentServer, agentTool string
+	left                   *work
+}
+
+func newMCPCall(c Call, left *work) subject {
+	return mcpCall{c.Server, c.Tool, agentName(c.Server), agentName(c.Tool), left}
+}
 
 func (c mcpCall) restricted(r *rule) (match, known bool) {
-	return (r.server == "*" || agentName(r.server) == agentName(c.server)) &&
-		newGlob(agentName(r.tool)).match(agentName(c.tool)), true
+	if r.server != "*" && r.agentServer != c.agentServer {
+		return false, true
+	}
+	return c.left.match(r.agentTool, c.agentTool)
 }
 
 func (c mcpCall) parts() int { return 1 }
 
-func (c mcpCall) allowed(_ int, r *rule) bool {
-	return (r.server == "*" || r.server == c.server) && newGlob(r.tool).match(c.tool)
+func (c mcpCall) allowed(_ int, r *rule) (match, known bool) {
+	if r.server != "*" && r.server != c.server {
+		return false, true
+	}
+	match, _ = c.left.match(r.tool, c.tool)
+	return match, true
 }
 
 // agentName is how Claude Code spells a server or tool in a tool's name,
@@ -76,9 +91,10 @@ func (m *MCPRules) Server(name string) MCPResult {
 	if m == nil {
 		return ""
 	}
+	name = agentName(name)
 	var server *MCPServer
 	for i := range m.Required {
-		if agentName(m.Required[i].Name) != agentName(name) {
+		if agentName(m.Required[i].Name) != name {
 			continue
 		}
 		if server != nil {
@@ -91,7 +107,7 @@ func (m *MCPRules) Server(name string) MCPResult {
 		for _, e := range list {
 			switch {
 			case e.Name == "" && e.URL == "" && e.Command == nil: // of no server
-			case e.Name != "" && agentName(e.Name) != agentName(name):
+			case e.Name != "" && agentName(e.Name) != name:
 			case e.URL == "" && e.Command == nil:
 				return true, false
 			case server == nil:

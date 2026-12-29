@@ -270,7 +270,7 @@ func TestEvaluate_ShellAllow(t *testing.T) {
 		"echo $(npm test)": "",
 		`echo "a; rm x"`:   Allow,
 		"npm test; echo 'it; $(is)' \"a; b\" | echo a & echo ok\n": Allow,
-		"npm test ./a-b/c.go --x=y,z @s:1 ~/a %d +x":               Allow,
+		"npm test -- ./a-b/c.go --x=y,z @s:1 ~/a %d +x":            Allow,
 		// What is not on the list of plain parts.
 		"echo ${x:-<(rm x)}": "", "echo ${x:-a <(rm x)}": "", "echo ${x:->(rm x)}": "", "echo ${x:=<(rm x)}": "",
 		"echo $x": "", `echo "$x"`: "", `echo \a`: "", "echo {a,b}": "", "echo *.go": "", "echo a?": "", "echo a[1]": "", "echo a#b": "", "echo !a": "", `echo "a!b"`: "", "echo \u201ca": "", "echo 'a\x00'": "",
@@ -353,7 +353,7 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 		assert.Equal(t, gap, script.Evaluate(shell(command)), "%q", command)
 	}
 	for _, command := range []string{
-		"echo $F", `npm test "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
+		"echo $F", `npm test -- "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
 		"D=$(date)", "a[1]=2", "a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
@@ -366,7 +366,7 @@ func TestEvaluate_ShellAllowAssignment(t *testing.T) {
 	for _, command := range []string{"npm=1 rm -rf /", "echo a; echo=1 rm x", "npm=1", "time npm=1 rm x", "npm+=1 rm x"} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}
-	assert.Equal(t, Allow, s.Evaluate(shell("npm a=1")).Outcome)
+	assert.Equal(t, Allow, s.Evaluate(shell("npm test a=1")).Outcome)
 }
 
 // In PowerShell, the string ends at the second quote.
@@ -477,7 +477,7 @@ func TestEvaluate_Work(t *testing.T) {
 		call          Call
 	}{
 		{"read", "**/" + strings.Repeat("a/", 500) + "b#", Call{Path: path}},
-		{"read", "**/" + strings.Repeat("a*", 500) + "b#", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}},
+		{"read", "**/" + strings.Repeat("a*", 500) + "b#*", Call{Path: "/" + strings.Repeat("a", maxLength/2) + path[:maxLength/3]}},
 		{"read", "b#", Call{Path: path + "/b", ResolvedPath: path + "/c", Cwd: path}},
 		{"read", "**/*a*b#", Call{Path: `\\s\h` + path, OS: "windows"}},
 		{"shell", "*x*#", Call{Command: strings.Repeat("a;", maxLength/2-10) + ")"}},

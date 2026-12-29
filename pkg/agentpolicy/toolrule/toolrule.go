@@ -93,9 +93,13 @@ type rule struct {
 	Rule
 	kind permission.Kind
 	// text is the pattern of a shell rule, and server and tool of an MCP one.
-	text         glob
-	server, tool string
-	path         pathPattern
+	text   glob
+	server string
+	tool   glob
+	// agentServer and agentTool are the same as an agent spells them.
+	agentServer string
+	agentTool   glob
+	path        pathPattern
 }
 
 // NewSet prepares rules. It fails if one of them is not valid.
@@ -111,7 +115,8 @@ func NewSet(rules []Rule) (*Set, error) {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
 		case permission.MCP:
-			out.server, out.tool = p.Server, p.Tool
+			out.server, out.tool = p.Server, newGlob(p.Tool)
+			out.agentServer, out.agentTool = agentName(p.Server), newGlob(agentName(p.Tool))
 		default:
 			out.path = newPathPattern(p.Pattern)
 		}
@@ -148,20 +153,20 @@ func (s *Set) Evaluate(c Call) Decision {
 	case permission.Read, permission.Write:
 		v = newFile(c, &left)
 	case permission.MCP:
-		v = mcpCall{c.Server, c.Tool}
+		v = newMCPCall(c, &left)
 	default:
 		return Decision{}
 	}
-	d := decide(s.enforced, c.Kind, v)
-	if would := decide(s.logged, c.Kind, v); would != (Decision{}) {
+	d := decide(s.enforced, c.Kind, v, &left)
+	if would := decide(s.logged, c.Kind, v, &left); would != (Decision{}) {
 		d.WouldBe = &would
 	}
 	return d
 }
 
-// maxWork is how much work comparing one call with all rules may take, in
-// comparisons that fail at once. A script of 90 KB and 500 rules need about a
-// third of it.
+// maxWork is how much work one call may take, in comparisons that fail at once:
+// everything that grows with the call, or with the call and the rules, counts.
+// A script of 90 KB and 500 rules need about a third of it.
 const maxWork = 40_000_000
 
 // work is how much of it is left.
@@ -170,7 +175,7 @@ type work int
 // match compares s with a pattern. ok is false if there is not enough work
 // left: then the comparison is not made and its result is not known.
 func (w *work) match(g glob, s string) (match, ok bool) {
-	if !strings.HasPrefix(s, g[0]) {
+	if !g.ends(s) {
 		return false, w.take(1) // as most do
 	}
 	return w.take(2+len(s)/8+len(g)/4) && g.match(s), *w >= 0
@@ -188,10 +193,12 @@ type subject interface {
 	restricted(r *rule) (match, known bool)
 	// parts is how many parts need an allow rule, 0 if none can allow it.
 	parts() int
-	allowed(part int, r *rule) bool
+	// allowed reports whether an allow rule matches a part. known is false if it
+	// does, but what the part runs cannot be told, so that it does not count.
+	allowed(part int, r *rule) (match, known bool)
 }
 
-func decide(rules []rule, kind permission.Kind, v subject) Decision {
+func decide(rules []rule, kind permission.Kind, v subject, left *work) Decision {
 	unknown := false
 	for _, outcome := range []Outcome{Deny, Ask} {
 		gap := ""
@@ -214,16 +221,28 @@ func decide(rules []rule, kind permission.Kind, v subject) Decision {
 		return Decision{Gap: NotEvaluable}
 	}
 	var first *rule
+	gap := ""
 	for part := range v.parts() {
 		by := (*rule)(nil)
 		for i := range rules {
-			if r := &rules[i]; r.kind == kind && r.Outcome == Allow && v.allowed(part, r) {
+			r := &rules[i]
+			if r.kind != kind || r.Outcome != Allow {
+				continue
+			}
+			match, known := v.allowed(part, r)
+			if match && known {
 				by = r
 				break
 			}
+			if match {
+				gap = NotEvaluable
+			}
+			if !left.take(0) {
+				return Decision{Gap: NotEvaluable}
+			}
 		}
 		if by == nil {
-			return Decision{}
+			return Decision{Gap: gap}
 		}
 		if first == nil {
 			first = by
@@ -248,14 +267,20 @@ func (g glob) canStart(s string) bool {
 	return strings.HasPrefix(s, g[0]) || strings.HasPrefix(g[0], s)
 }
 
-func (g glob) match(s string) bool {
+// ends reports whether s starts and ends as the pattern does.
+func (g glob) ends(s string) bool {
+	first, last := g[0], g[len(g)-1]
 	if len(g) == 1 {
-		return s == g[0]
+		return s == first
+	}
+	return len(s) >= len(first)+len(last) && strings.HasPrefix(s, first) && strings.HasSuffix(s, last)
+}
+
+func (g glob) match(s string) bool {
+	if len(g) == 1 || !g.ends(s) {
+		return g.ends(s)
 	}
 	first, last := g[0], g[len(g)-1]
-	if len(s) < len(first)+len(last) || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
-		return false
-	}
 	s = s[len(first) : len(s)-len(last)]
 	for _, part := range g[1 : len(g)-1] {
 		i := strings.Index(s, part)

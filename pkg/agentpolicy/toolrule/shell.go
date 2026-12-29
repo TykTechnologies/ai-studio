@@ -30,7 +30,10 @@ type line struct {
 	// fragments are more texts that a deny or ask rule can match, when the line
 	// is not understood.
 	fragments []string
-	left      *work
+	// left is for all of it, and whole for the line as a whole, which counts
+	// also if the rest is too much.
+	left  *work
+	whole work
 }
 
 // simple is one command, without what the shell does around it.
@@ -46,7 +49,15 @@ type simple struct {
 	writes bool
 	// assigns: it starts with A=b, so its text does not start with its name.
 	assigns bool
+	left    *work
 }
+
+// block starts a block of commands in PowerShell.
+var block = regexp.MustCompile("(^|[^@$\"'{`])\\{")
+
+// blocks puts the commands of such blocks on lines of their own, and joins the
+// lines that a backtick continues.
+var blocks = strings.NewReplacer("`\n", " ", "{", "\n", "}", "\n")
 
 // splat is how PowerShell passes arguments that the line does not say.
 var splat = regexp.MustCompile(`[ \t]@[A-Za-z_][A-Za-z0-9_]*([ \t;|&)\n]|$)`)
@@ -61,17 +72,21 @@ const (
 )
 
 func newLine(command, os string, left *work) subject {
-	l := line{raw: strings.TrimSpace(command), os: os, plain: true, left: left}
+	l := &line{raw: strings.TrimSpace(command), os: os, plain: true, left: left, whole: maxWork / 4}
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
 		l.long = true
 		return l
 	}
+	if os == "windows" && strings.Contains(command, "\r\n") {
+		l.plain = false
+		command = strings.ReplaceAll(command, "\r\n", "\n")
+	}
 	l.understood = l.parse(command, 0)
 	if os == "windows" && strings.ContainsAny(command, "\\\r") {
 		// The shell may be PowerShell, where a backslash escapes nothing and
 		// a carriage return can end a line. Both readings count.
-		other := strings.ReplaceAll(strings.ReplaceAll(command, `\`, `\\`), "\r\n", "\n")
+		other := strings.ReplaceAll(command, `\`, `\\`)
 		alone := strings.Contains(other, "\r")
 		l.understood = l.parse(strings.ReplaceAll(other, "\r", "\n"), 0) && l.understood && !alone
 	}
@@ -79,6 +94,10 @@ func newLine(command, os string, left *work) subject {
 		l.understood = false // the first four mean something else in cmd.exe
 	}
 	if os == "windows" {
+		if other := strings.ReplaceAll(command, `\`, `\\`); block.MatchString(other) || strings.Contains(other, "`\n") {
+			l.parse(blocks.Replace(other), 0)
+			l.understood = false
+		}
 		// In cmd.exe, a line also ends in double quotes.
 		lines := strings.Split(command, "\n")
 		l.understood = l.understood && !slices.ContainsFunc(lines[:len(lines)-1], func(s string) bool { return strings.Count(s, `"`)%2 != 0 })
@@ -89,12 +108,11 @@ func newLine(command, os string, left *work) subject {
 	return l
 }
 
-func (l line) restricted(r *rule) (match, known bool) {
+func (l *line) restricted(r *rule) (match, known bool) {
 	if l.raw == "" {
 		return false, false
 	}
-	// The whole line always counts, and the rest while there is work left.
-	if match = r.text.match(l.raw); match || !l.left.take(0) {
+	if match, known = l.whole.match(r.text, l.raw); match || !known || !l.left.take(0) {
 		return match, match
 	}
 	matches := func(s string) bool {
@@ -109,7 +127,7 @@ func (l line) restricted(r *rule) (match, known bool) {
 	}) && l.left.take(0)
 }
 
-func (l line) parts() int {
+func (l *line) parts() int {
 	if l.long {
 		return 0
 	}
@@ -120,32 +138,32 @@ func (l line) parts() int {
 	return len(l.commands)
 }
 
-func (l line) allowed(part int, r *rule) bool {
+func (l *line) allowed(part int, r *rule) (match, known bool) {
 	if len(r.text) == 1 && r.text[0] == l.raw {
-		return true // exactly this line
+		return true, true // exactly this line
 	}
 	if !l.understood || !l.plain {
-		return false
+		return false, true
 	}
 	c := l.commands[part]
 	if c.writes || c.assigns {
-		return false
+		return false, true
 	}
-	match, _ := l.left.match(r.text, c.raw)
-	return match
+	match, _ = l.left.match(r.text, c.raw)
+	return match, len(c.open) == 0 || len(r.text) == 1
 }
 
 // parse adds the commands of src and reports whether it understood all of it.
 func (l *line) parse(src string, depth int) bool {
 	l.scripts++
 	l.read += len(src)
-	if l.scripts > maxScripts || l.read > maxRead {
+	if l.scripts > maxScripts || l.read > maxRead || !l.left.take(len(src)) {
 		return false
 	}
 	l.plain = l.plain && plain(src)
-	p := &splitter{src: src, depth: depth, tries: new(int)}
+	p := &splitter{src: src, depth: depth, tries: new(int), left: l.left}
 	p.list(0)
-	p.bad = p.bad || len(p.docs) > 0
+	p.bad = p.bad || len(p.docs) > 0 || slices.ContainsFunc(defaults.FindAllStringSubmatch(src, -1), func(m []string) bool { return !shellVariable(m[1]) })
 	for _, c := range p.commands {
 		n := c.reserved()
 		if n > 0 && n < len(c.words) && c.words[n-1].text == "time" {
@@ -168,7 +186,7 @@ func (l *line) parse(src string, depth int) bool {
 			p.bad = p.bad || c.writes
 			continue
 		}
-		out := simple{raw: strings.TrimSpace(c.src[words[0].start:c.end]), writes: c.writes, assigns: assignment.MatchString(words[0].text)}
+		out := simple{raw: strings.TrimSpace(c.src[words[0].start:c.end]), writes: c.writes, assigns: assignment.MatchString(words[0].text), left: l.left}
 		out.forms = []string{out.raw, join(words)}
 		at := len(l.commands)
 		l.commands = append(l.commands, out)
@@ -238,6 +256,12 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 			file, said = words[1+n:], !words[1+n].expands
 		}
 		return stdin, file, said && (len(stdin) > 0 || !slices.ContainsFunc(words, func(w word) bool { return device(w.text) }))
+	case "invoke-expression":
+		words = words[1:]
+		if len(words) > 0 && strings.EqualFold(words[0].text, "-command") {
+			words = words[1:]
+		}
+		return []string{join(words)}, nil, false
 	case "cmd", "powershell", "pwsh":
 		for i, w := range words {
 			switch strings.ToLower(w.text) {
@@ -288,10 +312,12 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 		input = input || strings.Contains(options, "s")
 		if value := strings.IndexAny(options, "oO"); value >= 0 {
 			exact = exact && value == len(options)-1
-			i++ // the option's name
-			exact = exact && (i >= len(words) || !words[i].expands)
+			if value == len(options)-1 {
+				i++ // the option's name
+			}
+			exact = exact && (i >= len(words) || has(shellOptions, words[i].text))
 		}
-		known := "abcefhiklmnoprstuvxBCEHOPT"
+		known := "bcefhilmnoprsuvxBCEHOPT"
 		if name == "fish" {
 			known = "cil" // others have a value, which can be commands
 		}
@@ -321,6 +347,7 @@ type splitter struct {
 	expanded bool
 	// tries counts the texts that are read more than once, for the whole line.
 	tries *int
+	left  *work
 }
 
 type command struct {
@@ -354,6 +381,11 @@ type word struct {
 	quoted bool
 	// expands: the shell puts something else in its place, or a part of it.
 	expands bool
+	// splits: that can be several words, of which one is an option. The names
+	// of files are not looked at.
+	splits bool
+	// braces: it is several words, a{b,c}.
+	braces bool
 }
 
 type heredoc struct {
@@ -372,9 +404,10 @@ func (p *splitter) enter() bool {
 	return false
 }
 
-// again counts a text that is read once more, and refuses at the limit.
-func (p *splitter) again() bool {
-	if *p.tries++; *p.tries <= maxScripts {
+// again counts a text of this size that is read once more, and refuses at the
+// limit.
+func (p *splitter) again(size int) bool {
+	if *p.tries++; *p.tries <= maxScripts && p.left.take(size) {
 		return true
 	}
 	p.bad = true
@@ -577,10 +610,10 @@ func (p *splitter) readDocs() {
 
 // nested reads src, a text of its own, and adds its commands.
 func (p *splitter) nested(src string, read func(*splitter)) {
-	if !p.again() {
+	if !p.again(len(src)) {
 		return
 	}
-	in := &splitter{src: src, depth: p.depth, tries: p.tries}
+	in := &splitter{src: src, depth: p.depth, tries: p.tries, left: p.left}
 	read(in)
 	p.bad = p.bad || in.bad || len(in.docs) > 0
 	p.commands = append(p.commands, in.commands...)
@@ -593,7 +626,7 @@ func (p *splitter) word(assignable bool) word {
 	var text strings.Builder
 	outer := p.expanded
 	p.expanded = false
-	braces, brackets := false, false // that are open
+	braces, brackets, alternatives := false, false, false // the first two are open
 	for p.pos < len(p.src) {
 		c := p.src[p.pos]
 		if strings.IndexByte(" \t\n;|&()<>", c) >= 0 {
@@ -617,11 +650,17 @@ func (p *splitter) word(assignable bool) word {
 			p.single(&text)
 		case '"':
 			w.quoted = true
+			from := p.pos
 			p.quote(&text, '"', true)
+			w.splits = w.splits || severalWords.MatchString(p.src[from:p.pos])
 		case '$':
-			w.quoted = p.dollar(&text, false) || w.quoted
+			from := p.pos
+			quote := p.dollar(&text, false)
+			w.quoted = quote || w.quoted
+			w.splits = w.splits || !quote && (p.pos > from || variable.MatchString(p.src[p.pos:]))
 		case '`':
 			p.backticks(&text)
+			w.splits = true
 		case '[':
 			first := !brackets
 			brackets = true
@@ -635,11 +674,15 @@ func (p *splitter) word(assignable bool) word {
 		default:
 			text.WriteByte(c)
 			braces = braces || c == '{'
-			p.expanded = p.expanded || c == '*' || c == '?' || brackets && c == ']' ||
-				braces && (c == ',' || c == '.' && p.next(".") > 0)
+			alternatives = alternatives || braces && (c == ',' || c == '.' && p.next(".") > 0)
+			p.expanded = p.expanded || c == '*' || c == '?' || brackets && c == ']' || alternatives
 		}
 	}
 	w.text, w.expands = text.String(), p.expanded
+	w.braces = alternatives
+	if alternatives && (strings.HasPrefix(w.text, "-") || strings.Contains(w.text, "=") || strings.HasPrefix(w.text, "{") && strings.ContainsAny(w.text, "-$`")) {
+		w.splits = true // a{b,c} is only names
+	}
 	p.expanded = outer
 	return w
 }
@@ -739,6 +782,9 @@ func (p *splitter) dollar(text *strings.Builder, double bool) (quoted bool) {
 	return false
 }
 
+// severalWords is an expansion that is several words also in double quotes.
+var severalWords = regexp.MustCompile(`\$(@|\{[^}]*[@*])`)
+
 // variable is what follows a $ that is not itself.
 var variable = regexp.MustCompile(`^(\\\n)*[A-Za-z0-9_@*#?!-]`)
 
@@ -791,7 +837,7 @@ func (p *splitter) parameter(double bool) {
 // here-document. It reads nothing and returns false if this is not that, but a
 // subshell in a subshell.
 func (p *splitter) arithmetic() bool {
-	if !p.again() {
+	if !p.again(0) {
 		return false
 	}
 	pos, commands, docs, bad := p.pos, len(p.commands), slices.Clone(p.docs), p.bad
@@ -822,6 +868,7 @@ func (p *splitter) arithmetic() bool {
 			p.backticks(&strings.Builder{})
 		}
 	}
+	p.left.take(len(p.src) - pos) // it is read again
 	p.pos, p.commands, p.docs, p.bad = pos, p.commands[:commands], docs, bad
 	return false
 }

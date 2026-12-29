@@ -251,9 +251,9 @@ func (f file) restricted(r *rule) (match, known bool) {
 
 func (f file) parts() int { return len(f.paths) }
 
-func (f file) allowed(part int, r *rule) bool {
-	match, known := r.path.match(f.paths[part], r.path.segments, f.left)
-	return match && known && f.paths[part].path.drive != unknownDevice
+func (f file) allowed(part int, r *rule) (match, known bool) {
+	match, known = r.path.match(f.paths[part], r.path.segments, f.left)
+	return match && known && f.paths[part].path.drive != unknownDevice, true
 }
 
 // match compares a path with the pattern, whose segments are given in the

@@ -1,9 +1,12 @@
 package toolrule
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLaunchers(t *testing.T) {
@@ -27,6 +30,116 @@ func TestLaunchers(t *testing.T) {
 	for _, command := range []string{"ssh host other x", "docker exec c other x", "uv run other x", "git rebase -x 'other x' main"} {
 		assert.Equal(t, Deny, other.Evaluate(shell(command)).Outcome, command)
 	}
-	// An allow rule needs the line as written, whatever it starts.
-	assert.Equal(t, Allow, rules(t, "allow shell:docker exec *").Evaluate(shell("docker exec c ls")).Outcome)
+	// An allow rule with a wildcard needs a command of which all is known.
+	for command, want := range map[string]Decision{
+		"docker exec c ls": {Gap: NotEvaluable}, "docker ps": {Outcome: Allow, RuleID: "0"}, "docker ps; docker own-plugin x": {Gap: NotEvaluable}, "docker exec c pwd": {Outcome: Allow, RuleID: "1"}, "ls; docker exec c ls": {},
+	} {
+		assert.Equal(t, want, rules(t, "allow shell:docker *", "allow shell:docker exec c pwd").Evaluate(shell(command)), command)
+	}
+}
+
+// A launcher is a gap unless its options and subcommand are known.
+func TestLaunchers_OnlyKnownForms(t *testing.T) {
+	other := rules(t, "deny shell:other *")
+	for _, command := range []string{
+		"git rebase -xls main", "git rebase --exe=ls main", "git -calias.x=!ls x", "git alias a", "git --new-option status", "git push --receive-pack=ls o", "git grep -Oless a",
+		"S=exec; docker --context=x $S c ls", "docker new-command", "docker compose exec a ls", "kubectl create job j --image i -- ls", "npm test --script-shell=ls", "npx -cls", "yarn run ls", "uv tool run ls",
+		"python -m timeit x", "python -m pdb a.py", "Python3 -m timeit x", "python -v", "perl -E x", "php -B x", "node inspect a.js", "deno run -", "bun run /dev/stdin", "bun x ls",
+		"sed '1e ls' f", "sed s/x/ls/e f", "sed -n -e 1p -e 'e ls' f", "sed -f - f", "awk -f p f",
+		"sed \"s/a/$X/\" f", "sed $X f", "sed 's/a/b/w o' f", "julia -e x", "R -e x", "dc -e x", "echo x | m4", "sqlite3 a.db '.shell ls'", "psql -c '\\! ls'", "mysql -e 'system ls'", "psql a", "mysql", "sqlite3 a.db", "psql --own=x -c 'select 1'", "mysql -e 'own x'", "psql -c \"$X\"", "psql $X -c 'select 1'", "psql \"$X\" -c 'select 1'", "mysql \"$X\" -e 'select 1'", "sqlite3 \"$X\" 'select 1'", "sqlite3 --list", "psql -version", "psql -c 'select own(1)'", "psql -c 'own'", "sqlite3 a.db 'select 1 -- x'", "mysql -e 'create function x'", "less +x f", "tar $X -xf a", "make $X",
+		"make \"$X\"", "make a$X\"\"", "make {a=b,c}", "make -- \"$X\"", "tar xf a {-v,-z}", "tar -\"$X\" a", "tar -x --own -f \"$X\"", "rsync a \"$X\"", "rsync --own -- \"$X\"", "go test \"$P\"", "go test a\"$@\"", "git push origin \"$B\"", "less \"$X\"", "sed p \"$X\"", "psql -h a$X'' -c 'select 1'", "psql {-a,-b} -c 'select 1'",
+		"make A=\"$X\"", "make 'A=$(own)'", "make A!=own", "make --own", "make -f -", "make -f/dev/stdin", "kubectl get pods --kubeconfig=/dev/stdin", "deno task -c /dev/stdin x", "python -m own", "python -m pip --own list", "cmake -DOWN_EXECUTABLE=x .", "cmake -DCMAKE_OWN=x .", "cmake --build b -- x", "npm --prefix --own run x", "gh x own", "git own", "declare -n X=y", "read \"$X\"", "bash -a a.sh", "shopt -s own", "tar --own -xf a", "tar -cvYf a b", "go test --own ./...", "git push --own", "git fetch own::x", "cargo test --own", "npm run x --own", "rsync --own a b", "git submodule \"$X\"", "uv tool {own,x}", "less {a,b}", "wget --own u",
+		"OWN=x ls", "export OWN=x", "env OWN=x ls", "declare -x OWN=x", "set -a", "PATH=x", "GIT_OWN_URL=x ls", "export NPM_OWN_KEY=x", "env GOKEY=x ls", "read PATH", "export \"$X\"", "sudo OWN=x ls", ": \"${PATH:=x}\"", "X=x; export X",
+		"tar -I ls -xf a", "tar xIf ls a", "tar xf a --to-command=ls", "rsync -avze ls a b", "fd -x ls", "rg --pre ls a", "make SHELL=ls", "cmake -E time ls", "gh own-alias x", "cargo own x", "cargo run --config x", "go test -exec ls ./...", "vim -c x",
+	} {
+		assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
+	}
+	for _, command := range []string{
+		"git status", "git -C dir --no-pager log -n 5", "git rebase -i main", "git push --force origin x", "git push -u origin x", "git submodule update --init", "git grep -n x", "git clone --depth 1 u",
+		"docker compose -f a.yml up -d", "docker --context x ps", "kubectl -n x get pods", "kubectl create ns x", "npm ci", "npm test -- --coverage", "npx --yes eslint .", "uvx ruff check", "yarn add x", "uv tool install x",
+		"python3 -m http.server", "Python3 -m pytest", "perl -w a.pl", "bun run a.ts", "bun install", "deno run -A main.ts", "deno fmt",
+		"sed -n 1,20p f", "sed -i 's/one/two/g; s|e|f|' e", "sed -i.bak -e 's/a\\/e/b/' f", "sed -i '' s/a/b/ f", "sed '/x/,$ d' f", "sed '1i e' f",
+		"sed 's/[a-z]*/[x]/' f", "sed -E 's/^[[:space:]]+//' f", "sed '/[0-9]/d' f", "julia a.jl", "swift build", "R CMD build .", "sqlite3 a.db .tables", "sqlite3 a.db 'select 1'", "psql -c '\\dt'", "psql -c 'select 1; select 2'", "mysql -e 'show tables'", "psql -h \"$H\" -U me -Atc 'select count(*) from t;'", "psql -v x=1 -f a.sql", "mysql -uroot -p\"$PW\" --execute='show tables' a", "sqlite3 -header -csv a.db 'select 1'", "psql -c \"insert into t (a, b) values (1, lower('x'))\"", "sqlite3 a.db 'create table if not exists t (a int primary key)'", "psql --version", "psql -l", "mysql -V", "sqlite3 -version", "psql -d \"$DB\" -c 'select 1'", "ls | less",
+		"tar czf \"$OUT\" dir", "make -C \"$DIR\" test",
+		"tar -czf \"$OUT\" -C \"$DIR\" {a,b}", "tar --file=\"$OUT\" -c dir", "rsync a -- \"$X\"", "rsync a \"b/$X\"", "go test ./{a,b}", "go build -o \"$OUT\" ./...", "go test \"./$P\"", "git push origin -- \"$B\"", "git log \"$X\"", "sed p \"./$X\"", "ls $X", "docker ps {a,b}",
+		"make -j4 test A=b", "make -f /dev/null", "tar czf - a", "git commit -F -", "python -m pip install -r a.txt", "cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DOWN=ON", "gh pr view \"$X\" --json title", "docker logs -f \"$X\"", "git diff \"$X\"", "find . -name x -mtime -2", "make -C \"$DIR\" -B x", "go test -run X -count=1 -race ./...", "go run . --own", "git fetch --all --prune", "git clone --depth 1 https://a/b c", "git submodule update --init --recursive", "cargo test -p x -- --own", "npm run x -- --own", "npm install --save-dev x", "tar -tzf a", "rg -n -g '*.go' x", "sort -t, -k 2 f",
+		"LOG_LEVEL=debug ls", "API_TOKEN=\"$T\" ls", "export BASE_URL=x", "env GOOS=linux go build ./...", "X=1", "X=$(date); echo $X", "for f in a b; do ls $f; done", "read x", "set -euo pipefail", "declare -a x",
+		"tar czf a.tar.gz dir", "tar -xzf a -C e", "rsync -av --exclude x a b", "fd -e go x", "rg -e x", "make -j4 test", "cmake -S . -B b -DENABLE_X=1", "gh pr list", "cargo test -p x", "go test -run X ./...", "sort -k2 f",
+	} {
+		assert.Equal(t, Decision{}, other.Evaluate(shell(command)), command)
+	}
+	for _, command := range []string{"npx other x", "uvx --from a other x", "docker compose exec c other x", "fd -x other x", "bash -Oextglob -c 'other x'"} {
+		assert.Equal(t, Deny, other.Evaluate(shell(command)).Outcome, command)
+	}
+	push := rules(t, "deny shell:git push*--force*")
+	for _, command := range []string{"git -C dir push --force", "git --no-pager push --force", "git -c a=b push --force"} {
+		assert.Equal(t, Deny, push.Evaluate(shell(command)).Outcome, command)
+	}
+}
+
+// Every program and subcommand in the tables is a gap with an option or a
+// subcommand that is not in there, so that a new entry can't go without a check.
+func TestTables_UnknownIsAGap(t *testing.T) {
+	names := map[string]bool{}
+	add := func(list ...string) {
+		for _, name := range list {
+			names[name] = names[name] || name[0] != '@'
+		}
+	}
+	add("find", "sh", "bash", "zsh", "dash", "ksh", "fish")
+	add(strings.Fields(alwaysRun)...)
+	add(strings.Split(regexp.MustCompile(`\((.*?)\)`).FindStringSubmatch(interpreter.String())[1], "|")...)
+	for name := range programs {
+		add(name)
+	}
+	for name := range groups {
+		add(name)
+	}
+	for name := range checks {
+		add(name)
+	}
+	for name := range sameAs {
+		add(name)
+	}
+	for name := range wrappers {
+		add(name)
+	}
+	for name := range builtins {
+		add(name)
+	}
+	other := rules(t, "deny shell:other *")
+	require.Greater(t, len(names), 500)
+	for name, real := range names {
+		if !real {
+			continue
+		}
+		name = strings.Replace(name, "python-m", "python -m", 1)
+		for _, option := range []string{" --own-option", " --own-option=x", " --own-option x"} {
+			assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(name+option)), name+option)
+		}
+		if groups[strings.Replace(name, "python -m", "python-m", 1)] {
+			assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(name+" own-subcommand")), name)
+		}
+	}
+}
+
+// The usual ways of PowerShell and cmd.exe to run something are read.
+func TestLaunchers_Windows(t *testing.T) {
+	evaluate := func(rule, command string) Decision {
+		return rules(t, rule).Evaluate(Call{Kind: "shell", Command: command, OS: "windows"})
+	}
+	for _, command := range []string{
+		`iex "other x"`, `Invoke-Expression -Command "other x"`, "icm -ScriptBlock { other x }", ". { other x }", "& { other x }", "dir | ForEach-Object { other x }", "dir | % { other x }", "1..3 | foreach{other x}",
+		"if ($?) { other x }", "if ($a) { ls } else { other.exe x }", "try { other x } catch { ls }", "function f { other x }; f", "Start-Job { other x }",
+		`Start-Process other -ArgumentList "x","y"`, `Start-Process -FilePath C:\bin\other.exe -ArgumentList "x y" -Wait`, "other `\n  x", "other `\r\n  x", "other.cmd x", "call other x", "if exist a other x", `cmd /c "if exist a other x"`,
+		`pwsh -c "& { other x }"`,
+	} {
+		assert.Equal(t, Deny, evaluate("deny shell:other *", command).Outcome, command)
+	}
+	for _, command := range []string{"iex $x", "Set-Alias a b", "New-Item alias:a -Value b", "Set-Content env:OWN x", "$x | iex", "icm $b", "Start-Process $p", "dir | ForEach-Object { ls }", "pwsh -EncodedCommand x"} {
+		assert.Equal(t, Decision{Gap: NotEvaluable}, evaluate("deny shell:other *", command), command)
+	}
+	for _, command := range []string{`docker ps --format "{{.Names}}"`, "git diff HEAD@{1}", "npm ci\r\ngit status\r\n", "Get-Content env:OWN", "Set-Content a.txt x"} {
+		assert.Equal(t, Decision{}, evaluate("deny shell:other *", command), command)
+	}
 }
