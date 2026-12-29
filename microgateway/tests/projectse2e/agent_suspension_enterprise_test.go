@@ -55,12 +55,19 @@ func newJWTIssuer(t *testing.T) *jwtIssuer {
 // token signs a token of client azp for tenant-1.
 func (p *jwtIssuer) token(t *testing.T, azp string) string {
 	t.Helper()
-	b64 := base64.RawURLEncoding.EncodeToString
-	h, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
-	c, _ := json.Marshal(map[string]any{
+	return p.sign(t, "JWT", map[string]any{
 		"iss": agentIssuerURL, "aud": agentAudience, "tid": "tenant-1", "azp": azp,
 		"sub": azp, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 	})
+}
+
+// sign makes a JWT of typ with claims.
+func (p *jwtIssuer) sign(t *testing.T, typ string, claims map[string]any) string {
+	t.Helper()
+	b64 := base64.RawURLEncoding.EncodeToString
+	h, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": typ, "kid": "k1"})
+	c, err := json.Marshal(claims)
+	require.NoError(t, err)
 	input := b64(h) + "." + b64(c)
 	digest := sha256.Sum256([]byte(input))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, p.key, crypto.SHA256, digest[:])
