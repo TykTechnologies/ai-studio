@@ -1,12 +1,14 @@
 package models
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
 
 // UsageDimensionColumns are the columns of UsageDimensions, named the same in
@@ -65,7 +67,7 @@ func sqliteUTC(stored string) string { return "strftime('%Y-%m-%d %H:%M:%f', " +
 
 // TimeRange is the condition that column, a time such as
 // llm_chat_records.time_stamp, is in [from, to). A zero from or to leaves that
-// side open; with both zero the condition is empty (SQL "").
+// side open; with both zero it is true for every row.
 //
 // SQLite stores a time as text in its writer's zone, and compares the text. So
 // there the times are compared in UTC, to the millisecond, which is also how
@@ -91,6 +93,9 @@ func TimeRange(db *gorm.DB, column string, from, to time.Time) clause.Expr {
 	}
 	bound(">=", from, -sqliteZoneSlack)
 	bound("<", to, sqliteZoneSlack)
+	if len(conditions) == 0 {
+		return clause.Expr{SQL: "1 = 1"} // gorm makes invalid SQL of an empty one
+	}
 	return clause.Expr{SQL: strings.Join(conditions, " AND "), Vars: vars}
 }
 
@@ -157,6 +162,9 @@ func (r UsageRows) Requests() string {
 	return "COUNT(*)"
 }
 
+// ErrNotBare is returned by ReadUsage for a handle that has conditions.
+var ErrNotBare = errors.New("the database handle already has conditions, which ReadUsage would drop: add them to its Query")
+
 // ReadUsage returns the usage in [from, to): the summaries of the days that are
 // sealed, and the chat records of the others. A zero from or to leaves that side
 // open. When the range has no sealed days, it is the plain table.
@@ -164,11 +172,15 @@ func (r UsageRows) Requests() string {
 // A summary can't be split. A range that starts or ends within a sealed day has
 // all of that day's summary if it has the time of its last record, else nothing.
 //
-// Conditions that db already has are dropped: add them to Query.
+// db must not have conditions yet, which would be lost: that is an error. Add
+// them to Query.
 //
 // A UsageRows is for one report: chat records can be deleted a minute after
 // their day is sealed (services/retention).
 func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
+	if err := checkBare(db); err != nil {
+		return UsageRows{}, err
+	}
 	db = db.Session(&gorm.Session{NewDB: true})
 	sealedBefore, err := SealedBefore(db)
 	if err != nil {
@@ -208,9 +220,32 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 	return UsageRows{Query: q.Session(&gorm.Session{}), Sealed: true}, nil
 }
 
-func inRange(q *gorm.DB, column string, from, to time.Time) *gorm.DB {
-	if r := TimeRange(q, column, from, to); r.SQL != "" {
-		return q.Where(r)
+// checkBare returns an error when db has conditions, joins or anything else that
+// would change a query. It compares the SQL, as gorm doesn't export the scopes.
+func checkBare(db *gorm.DB) error {
+	query := func(q *gorm.DB) (string, error) {
+		q = q.Model(&LLMChatRecord{}).Find(&[]LLMChatRecord{})
+		return q.Statement.SQL.String(), q.Error
 	}
-	return q
+	// Debug starts from what a query on db would. Session alone brings back the
+	// conditions that an earlier NewDB took off.
+	got, err := query(db.Debug().Session(&gorm.Session{DryRun: true, Logger: logger.Discard}))
+	if err != nil {
+		return err
+	}
+	bare, err := query(db.Session(&gorm.Session{NewDB: true, DryRun: true, Logger: logger.Discard}))
+	if err != nil {
+		return err
+	}
+	if got != bare {
+		return fmt.Errorf("%w: %s", ErrNotBare, got)
+	}
+	return nil
+}
+
+func inRange(q *gorm.DB, column string, from, to time.Time) *gorm.DB {
+	if from.IsZero() && to.IsZero() {
+		return q
+	}
+	return q.Where(TimeRange(q, column, from, to))
 }

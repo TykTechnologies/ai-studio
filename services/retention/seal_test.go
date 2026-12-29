@@ -465,6 +465,51 @@ func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
 	})
 }
 
+// AddLate searches once, however many records there are. Another replica that
+// moves some of them before their batch doesn't make them count twice.
+func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		noon := sealDay.Add(12 * time.Hour)
+		store(t, db, record(noon))
+		seal(t, s, sealDay)
+		deleteSealed(t, db)
+		const records, other = 2*lateBatch + 200, lateBatch + 100
+		late := make([]models.LLMChatRecord, records)
+		for i := range late {
+			late[i] = record(noon)
+		}
+		require.NoError(t, db.CreateInBatches(&late, 200).Error)
+
+		searches := 0
+		require.NoError(t, db.Callback().Query().After("*").Register("test:other", func(tx *gorm.DB) {
+			if !strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+				return
+			}
+			if searches++; searches > 1 {
+				return
+			}
+			found := *tx.Statement.Dest.(*[]uint)
+			if !assert.Len(t, found, records) {
+				return
+			}
+			// All of the first batch, and a part of the second.
+			for batch := range slices.Chunk(found[:other], lateBatch) {
+				moved, err := s.addLateBatch(ctx, batch)
+				assert.NoError(t, err)
+				assert.EqualValues(t, len(batch), moved)
+			}
+		}))
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.EqualValues(t, records-other, moved)
+		assert.Equal(t, 1, searches)
+		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
+		assert.EqualValues(t, records+1, report(t, db)["2026-10-02 gpt-4o 5 NULL"].Requests)
+	})
+}
+
 // A day that is sealed while AddLate runs gives a second AddLate another state
 // row to lock, so it doesn't wait there. It must not add the records again.
 func TestSeal_LateRowCountedOnceWithSealBetween_Postgres(t *testing.T) {

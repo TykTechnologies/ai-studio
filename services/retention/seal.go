@@ -140,10 +140,8 @@ func (s *Service) NextUnsealed(ctx context.Context, cutoff time.Time) (day time.
 // firstRecord returns the lowest time_stamp in [from, to), as the database
 // orders them; nil when there is none.
 func firstRecord(db *gorm.DB, from, to time.Time) (*time.Time, error) {
-	q := db.Unscoped().Model(&models.LLMChatRecord{}).Select("time_stamp").Where("time_stamp IS NOT NULL")
-	if r := models.TimeRange(db, "time_stamp", from, to); r.SQL != "" {
-		q = q.Where(r)
-	}
+	q := db.Unscoped().Model(&models.LLMChatRecord{}).Select("time_stamp").Where("time_stamp IS NOT NULL").
+		Where(models.TimeRange(db, "time_stamp", from, to))
 	var rows []models.LLMChatRecord
 	if err := q.Order("time_stamp").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return nil, err
@@ -223,37 +221,45 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 // sealed ones are deleted. As for those, that is at least a minute after Seal.
 // Until then reports leave late records out.
 func (s *Service) AddLate(ctx context.Context) (int64, error) {
+	late, err := s.lateRecords(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var total int64
-	for {
-		found, moved, err := s.addLateBatch(ctx)
+	for batch := range slices.Chunk(late, lateBatch) {
+		moved, err := s.addLateBatch(ctx, batch)
 		total += moved
-		if err != nil || found < lateBatch {
+		if err != nil {
 			return total, err
 		}
 	}
+	return total, nil
 }
 
-// addLateBatch returns how many late records it found, and how many of them it
-// moved: fewer when another AddLate had some of them.
-func (s *Service) addLateBatch(ctx context.Context) (found int, moved int64, err error) {
+// lateRecords returns the ids of the late records. They stay late: the day of
+// each is sealed, or is before a sealed one and so can't be any more. The search
+// is slow, so it is done once, and outside the transactions, as in Seal.
+func (s *Service) lateRecords(ctx context.Context) (ids []uint, err error) {
 	db := s.db.WithContext(ctx)
 	sealedBefore, err := models.SealedBefore(db)
 	if err != nil || sealedBefore.IsZero() {
-		return 0, 0, err
+		return nil, err
 	}
 	day := models.UTCDaySQL(db)
 	if db.Dialector.Name() != "postgres" {
 		day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
 	}
-	// Outside the transaction, as in Seal. A late record stays late: its day is
-	// sealed, or is before a sealed one and so can't be any more.
-	var late []uint
-	if err := db.Unscoped().Model(&models.LLMChatRecord{}).
+	err = db.Unscoped().Model(&models.LLMChatRecord{}).
 		Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).
 		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = "+day+" AND s.through_id >= llm_chat_records.id)").
-		Limit(lateBatch).Pluck("id", &late).Error; err != nil || len(late) == 0 {
-		return 0, 0, err
-	}
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
+// addLateBatch moves those of the late records that are still there, and returns
+// how many: another AddLate can have moved some.
+func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, err error) {
+	db := s.db.WithContext(ctx)
 	err = db.Transaction(func(tx *gorm.DB) error {
 		// The lock makes a second one wait, and then no longer find the same
 		// records. (SQLite has one writer at a time.) It doesn't when a day is
@@ -288,9 +294,9 @@ func (s *Service) addLateBatch(ctx context.Context) (found int, moved int64, err
 		return nil
 	})
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	return len(late), moved, nil
+	return moved, nil
 }
 
 // addToSummary adds an inserted summary to the one with the same day and

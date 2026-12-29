@@ -109,7 +109,11 @@ func TestTimeRange_Postgres(t *testing.T) {
 			assert.Equal(t, "time_stamp >= ? AND time_stamp < ?", r.SQL)
 			assert.Equal(t, []any{usageDay, next}, r.Vars)
 		}
-		assert.Empty(t, models.TimeRange(db, "time_stamp", time.Time{}, time.Time{}).SQL)
+		var all, open int64
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&all).Error)
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Where(models.TimeRange(db, "time_stamp", time.Time{}, time.Time{})).Count(&open).Error)
+		assert.NotZero(t, all)
+		assert.Equal(t, all, open, "open on both sides")
 	})
 }
 
@@ -134,6 +138,49 @@ func TestTimeRange_DayOfTheRow(t *testing.T) {
 
 // A report over sealed and other days. It reads the last sealed day before the
 // rows, so another day can be sealed in between.
+func TestReadUsage_HandleWithConditions_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := t.Context()
+		tx := db.Begin()
+		t.Cleanup(func() { tx.Rollback() })
+		mine := db.Where("app_id = ?", 7)
+		scope := func(q *gorm.DB) *gorm.DB { return q.Where("app_id = 7") }
+		for name, h := range map[string]*gorm.DB{
+			"Where":              mine,
+			"Where, WithContext": mine.WithContext(ctx),
+			"Where, Session":     mine.Session(&gorm.Session{}),
+			"Where, Begin":       tx.Where("user_id = 5"),
+			"Not":                db.Not("app_id = 8"),
+			"Scopes":             db.Scopes(scope),
+			"Scopes, Session":    db.WithContext(ctx).Scopes(scope).Session(&gorm.Session{}),
+			"Joins":              db.Joins("JOIN apps ON apps.id = llm_chat_records.app_id AND apps.id = 7"),
+			"Table":              db.Table("(SELECT * FROM llm_chat_records WHERE app_id = 7) AS llm_chat_records"),
+			"Limit":              db.Limit(1),
+		} {
+			for range 2 { // the check leaves the handle as it is
+				_, err := models.ReadUsage(h, usageDay, time.Time{})
+				assert.ErrorIs(t, err, models.ErrNotBare, name)
+			}
+		}
+		for name, h := range map[string]*gorm.DB{
+			"plain":                 db,
+			"WithContext":           db.WithContext(ctx),
+			"Session":               db.Session(&gorm.Session{}),
+			"Session, WithContext":  db.Session(&gorm.Session{PrepareStmt: true}).WithContext(ctx),
+			"Begin":                 tx.WithContext(ctx),
+			"Debug":                 db.Debug(),
+			"conditions taken off":  mine.Session(&gorm.Session{NewDB: true}),
+			"settings but no query": db.Set("some:setting", true),
+		} {
+			src, err := models.ReadUsage(h, usageDay, time.Time{})
+			if assert.NoError(t, err, name) {
+				var n int64
+				assert.NoError(t, src.Query.Where("app_id = ?", 7).Count(&n).Error, name)
+			}
+		}
+	})
+}
+
 func TestReadUsage_Combined_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		app, hash := uint(7), 0

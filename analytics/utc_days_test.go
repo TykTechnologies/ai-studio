@@ -133,6 +133,11 @@ func TestGetChatRecordsPerDay_OneUTCDay_Postgres(t *testing.T) {
 			assert.Equal(t, []string{dayLabel(db, "2026-10-02")}, chart.Labels, "%+d", offset)
 			assert.Equal(t, []float64{3}, chart.Data, "%+d", offset)
 		}
+		for _, r := range [][2]time.Time{{}, {midnight, {}}, {end, midnight}} {
+			chart, err := GetChatRecordsPerDay(db, &r[0], &r[1])
+			require.NoError(t, err)
+			assert.Empty(t, chart.Data, "%s to %s", r[0], r[1])
+		}
 		empty, err := GetChatRecordsPerDay(db, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, &ChartData{Labels: []string{}, Data: []float64{}}, empty)
