@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/gin-gonic/gin"
@@ -337,6 +338,7 @@ func TestGetAppTokenBinding_NamesIssuer(t *testing.T) {
 // that App with meta.app_id (for a link) when the caller can read Apps in
 // its Workspace; otherwise 409 with neither.
 func TestSetAppTokenBinding_TakenClientConflict(t *testing.T) {
+	svc := services.NewService(studiodb.Open(t)) // reads whether the issuer accepts WAGs
 	run := func(readIn uint) string {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -345,7 +347,7 @@ func TestSetAppTokenBinding_TakenClientConflict(t *testing.T) {
 		g := authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{readIn: authz.NewSet(authz.Read("apps"))}}
 		authz.WithContext(c, authz.NewGrantsContext(7, false, func() (authz.Grants, error) { return g, nil }))
 		taken := &tokenauth.ClientTakenError{AppID: 5, AppName: "Billing", WorkspaceID: 3}
-		(&API{tokenAuth: bindingService{taken: taken}}).setAppTokenBinding(c)
+		(&API{service: svc, tokenAuth: bindingService{taken: taken}}).setAppTokenBinding(c)
 		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 		return w.Body.String()
 	}

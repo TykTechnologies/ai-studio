@@ -319,6 +319,25 @@ func TestResourceInstanceGroupRPCs(t *testing.T) {
 	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 }
 
+// A plugin cannot approve an agent that registered with a Workload
+// Authorization Grant by activating it: PermissionDenied (TAS-154).
+func TestSetAppGovernanceState_WAGAgentNeedsAnAdministrator(t *testing.T) {
+	server, service, _, ctx := setupExtensionRPCTestFileDB(t, models.ServiceScopeAppsLifecycle)
+	db := service.GetDB()
+	app := &models.App{Name: "Agent", UserID: 1, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(app).Error)
+	require.NoError(t, db.Model(app).UpdateColumn("is_active", false).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "wag",
+		ApprovalStatus: models.TokenBindingPending, Origin: models.TokenBindingOriginWAG}).Error)
+
+	active := true
+	_, err := server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(app.ID), IsActive: &active})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+	binding, err := models.GetAppTokenBinding(db, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.TokenBindingPending, binding.ApprovalStatus)
+}
+
 func TestSetAppGovernanceState(t *testing.T) {
 	server, service, _, ctx := setupExtensionRPCTestFileDB(t, models.ServiceScopeAppsLifecycle, models.ServiceScopeAuditRead)
 	db := service.GetDB()

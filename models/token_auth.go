@@ -641,8 +641,9 @@ type AppTokenBinding struct {
 
 	// ApprovalStatus is approved, pending (an auto-provisioned App
 	// waiting for an approver) or rejected (an auto-provisioned agent
-	// member an approver refused: its App is revoked and the binding kept,
-	// so the client is refused and not provisioned again).
+	// member, or an agent of origin wag, that an approver refused: its App
+	// is revoked and the binding kept, so the client is refused and not
+	// provisioned again).
 	ApprovalStatus string `json:"approval_status" gorm:"size:16;not null"`
 	// Provisioning record of an auto-provisioned App: the token's
 	// permissions and the template mappings it matched.
@@ -651,7 +652,8 @@ type AppTokenBinding struct {
 	AutoProvisioned        bool     `json:"auto_provisioned" gorm:"not null"`
 	// Origin is how the client first asked: "" for a bearer token at an
 	// edge or a binding set by hand, wag for a Workload Authorization Grant.
-	// A wag binding is only ever approved by a person.
+	// A pending wag binding is only ever approved by an administrator
+	// (services.RequireWAGApprover).
 	Origin string `json:"origin" gorm:"size:16;not null;default:''"`
 }
 

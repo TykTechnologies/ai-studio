@@ -63,7 +63,7 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 		if errors.Is(err, services.ErrReservedGovernanceFlag) {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		if errors.Is(err, services.ErrSPIFFEApprovalNeedsAdmin) {
+		if errors.Is(err, services.ErrSPIFFEApprovalNeedsAdmin) || errors.Is(err, services.ErrWAGApprovalNeedsAdmin) {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "failed to update app: %v", err)

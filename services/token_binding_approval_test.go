@@ -1,10 +1,13 @@
 package services
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -203,4 +206,245 @@ func TestTokenBindingApproval_ProjectAgentWithoutProjectsFailsClosed(t *testing.
 	require.NoError(t, err, "not deleted")
 	assert.False(t, got.IsActive)
 	assert.False(t, got.Credential.Active)
+}
+
+// pendingWAGAgent is an agent as provisioning leaves it for a new client that
+// presented a Workload Authorization Grant (TAS-154).
+func pendingWAGAgent(t *testing.T, svc *Service, client string) *models.App {
+	t.Helper()
+	owner := createTestAppUser(t, svc, client+"@test.com", "System")
+	app, err := svc.CreateApp("Auto: "+client, "", owner.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	inactive := false
+	_, _, err = svc.SetAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue}, "pending", tokenClientFlagSetter)
+	require.NoError(t, err)
+	require.NoError(t, svc.DB.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: 1, TenantID: "t", ClientID: client,
+		ApprovalStatus: models.TokenBindingPending, AutoProvisioned: true, Origin: models.TokenBindingOriginWAG}).Error)
+	return app
+}
+
+// pendingAgentOf is an agent that awaits approval of a client of the issuer,
+// bound in another way than by a grant (the portal, say).
+func pendingAgentOf(t *testing.T, svc *Service, client string, issuerID uint) *models.App {
+	t.Helper()
+	app := pendingWAGAgent(t, svc, client)
+	require.NoError(t, svc.DB.Model(&models.AppTokenBinding{}).Where("app_id = ?", app.ID).
+		Updates(map[string]interface{}{"origin": "", "issuer_id": issuerID}).Error)
+	return app
+}
+
+func wagIssuer(t *testing.T, db *gorm.DB, accept bool) uint {
+	t.Helper()
+	slug := fmt.Sprintf("idp-%t", accept)
+	iss := &models.TokenIssuer{Name: slug, Slug: slug, IssuerURL: "https://" + slug + ".example.com", Enabled: true, AcceptWAG: accept}
+	require.NoError(t, db.Create(iss).Error)
+	return iss.ID
+}
+
+// wagApprovers are an administrator and those who may not approve a WAG's
+// agent.
+func wagApprovers(t *testing.T, db *gorm.DB) (admin uint, others map[string]uint) {
+	t.Helper()
+	add := func(email string, isAdmin, disabled bool) uint {
+		u := &models.User{Email: email, Name: email, IsAdmin: isAdmin, Disabled: disabled}
+		require.NoError(t, db.Create(u).Error)
+		return u.ID
+	}
+	return add("admin@test.com", true, false), map[string]uint{
+		"nobody": 0, "a user": add("user@test.com", false, false), "a disabled administrator": add("gone@test.com", true, true),
+	}
+}
+
+// Whichever route activates an agent that registered with a WAG, only an
+// administrator approves it (S7); a refusal changes nothing.
+func TestWAGApproval_NeedsAdmin_SQLite_Postgres(t *testing.T) {
+	forEachWAGEngine(t, testWAGApprovalNeedsAdmin)
+}
+
+// forEachWAGEngine runs body on SQLite and Postgres (the _Postgres in a test's
+// name has CI run it on Postgres).
+func forEachWAGEngine(t *testing.T, body func(t *testing.T, open func(t *testing.T) (*Service, *gorm.DB))) {
+	t.Run("sqlite", func(t *testing.T) {
+		body(t, func(t *testing.T) (*Service, *gorm.DB) { db := pgtest.OpenSQLite(t); return NewService(db), db })
+	})
+	t.Run("postgres", func(t *testing.T) {
+		body(t, func(t *testing.T) (*Service, *gorm.DB) { db := pgtest.OpenPostgres(t, 6); return NewService(db), db })
+	})
+}
+
+func testWAGApprovalNeedsAdmin(t *testing.T, open func(t *testing.T) (*Service, *gorm.DB)) {
+	active := true
+	routes := map[string]func(svc *Service, appID, by uint) error{
+		"approve":  func(svc *Service, appID, by uint) error { _, err := svc.ApproveTokenBinding(appID, by); return err },
+		"activate": func(svc *Service, appID, by uint) error { _, err := svc.SetAppActive(appID, true, by); return err },
+	}
+	// However the binding was made, the issuer's grants would be accepted for
+	// the agent once it is approved (S8).
+	agents := map[string]func(t *testing.T, svc *Service) *models.App{
+		"registered with a grant": func(t *testing.T, svc *Service) *models.App { return pendingWAGAgent(t, svc, "wag-agent") },
+		"another origin, an issuer that accepts WAGs": func(t *testing.T, svc *Service) *models.App {
+			return pendingAgentOf(t, svc, "agent", wagIssuer(t, svc.DB, true))
+		},
+	}
+	for name, route := range routes {
+		for made, agent := range agents {
+			t.Run(name+", "+made, func(t *testing.T) {
+				svc, db := open(t)
+				app := agent(t, svc)
+				admin, others := wagApprovers(t, db)
+				for who, by := range others {
+					assert.ErrorIs(t, route(svc, app.ID, by), ErrWAGApprovalNeedsAdmin, who)
+					assertStillPending(t, svc, app.ID)
+					assert.ErrorIs(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), by), ErrWAGApprovalNeedsAdmin, who)
+				}
+				assert.NoError(t, svc.CheckAppActivation(storedApp(t, svc, app.ID), admin))
+				require.NoError(t, route(svc, app.ID, admin))
+				assertApproved(t, svc, app.ID)
+			})
+		}
+	}
+
+	t.Run("a plugin", func(t *testing.T) {
+		svc, _ := open(t)
+		app := pendingWAGAgent(t, svc, "wag-agent")
+		_, _, err := svc.SetAppGovernanceState(app.ID, &active, map[string]string{"review": "done"}, "", "plugin:1")
+		assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin)
+		assertStillPending(t, svc, app.ID)
+		flags, _ := storedApp(t, svc, app.ID).Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+		assert.NotContains(t, flags, "review", "a refused activation writes no flag")
+	})
+}
+
+// An agent of an issuer that accepts no WAGs, and an ordinary App of one that
+// does, are approved as before, by nobody in particular too.
+func TestWAGApproval_OthersAreUnchanged_SQLite_Postgres(t *testing.T) {
+	forEachWAGEngine(t, func(t *testing.T, open func(t *testing.T) (*Service, *gorm.DB)) {
+		svc, db := open(t)
+		agent := pendingAgentOf(t, svc, "agent", wagIssuer(t, db, false))
+		app := pendingAgentOf(t, svc, "app", wagIssuer(t, db, true))
+		require.NoError(t, db.Table("apps").Where("id = ?", app.ID).
+			Updates(map[string]interface{}{"kind": models.AppKindApp, "agent_status": ""}).Error)
+		for _, id := range []uint{agent.ID, app.ID} {
+			require.NoError(t, svc.CheckAppActivation(storedApp(t, svc, id), 0))
+			_, err := svc.ApproveTokenBinding(id, 0)
+			require.NoError(t, err)
+			assertApproved(t, svc, id)
+		}
+	})
+}
+
+func storedApp(t *testing.T, svc *Service, appID uint) *models.App {
+	t.Helper()
+	app, err := svc.GetAppByID(appID)
+	require.NoError(t, err)
+	return app
+}
+
+// pendingMember stands in for a projects service that holds appID as an agent
+// member awaiting approval.
+type pendingMember struct {
+	projects.Service
+	projects.PendingAgentMembers
+	approved int
+	decided  bool // it no longer awaits approval for the service
+}
+
+func (p *pendingMember) Enabled() bool { return true }
+
+func (p *pendingMember) PendingAgentApp(context.Context, uint) (bool, error) { return !p.decided, nil }
+
+func (p *pendingMember) ApprovePendingAgentMember(context.Context, uint) error {
+	p.approved++
+	return nil
+}
+
+// A project's agent that registered with a WAG is no exception.
+func TestWAGApproval_ProjectAgentNeedsAdmin(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingWAGAgent(t, svc, "wag-agent")
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn("managed_by_project", true).Error)
+	member := &pendingMember{}
+	svc.Projects = member
+	admin, others := wagApprovers(t, db)
+	for who, by := range others {
+		_, err := svc.ApproveTokenBinding(app.ID, by)
+		assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin, who)
+	}
+	assert.Zero(t, member.approved)
+	_, err := svc.ApproveTokenBinding(app.ID, admin)
+	require.NoError(t, err)
+	assert.Equal(t, 1, member.approved)
+}
+
+// Rejecting an agent that registered with a WAG revokes it and keeps its
+// binding, rejected, so its client stays refused; deleting the App removes
+// the binding, and the client may register again.
+func TestRejectTokenBinding_WAGAgentIsKept(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, svc *Service, app *models.App){
+		"waiting": func(*testing.T, *Service, *models.App) {},
+		"suspended": func(t *testing.T, svc *Service, app *models.App) {
+			_, err := svc.SetAgentStatus(app.ID, models.AgentStatusSuspended, 0)
+			require.NoError(t, err)
+		},
+		"revoked": func(t *testing.T, svc *Service, app *models.App) {
+			_, err := svc.SetAgentStatus(app.ID, models.AgentStatusRevoked, 0)
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, db := setupAppTest(t)
+			app := pendingWAGAgent(t, svc, "wag-agent")
+			prepare(t, svc, app)
+			admin, _ := wagApprovers(t, db)
+
+			require.NoError(t, svc.RejectTokenBinding(app.ID, admin))
+			got := storedApp(t, svc, app.ID)
+			assert.Equal(t, models.AgentStatusRevoked, got.AgentStatus)
+			assert.False(t, got.IsActive)
+			assert.False(t, got.Credential.Active)
+			assert.NotContains(t, got.Metadata, AppGovernanceFlagsKey, "it awaits nothing")
+			assert.Equal(t, models.TokenBindingRejected, tokenBindingStatus(t, db, app.ID))
+
+			// It is final: no route approves it, and activating the App does not.
+			_, err := svc.ApproveTokenBinding(app.ID, admin)
+			assert.ErrorIs(t, err, ErrTokenBindingNotPending)
+			assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, admin), ErrTokenBindingNotPending)
+			_, err = svc.SetAppActive(app.ID, true, admin)
+			require.NoError(t, err)
+			assert.Equal(t, models.TokenBindingRejected, tokenBindingStatus(t, db, app.ID))
+			_, err = svc.SetAgentStatus(app.ID, models.AgentStatusActive, admin)
+			assert.ErrorIs(t, err, models.ErrAgentRevoked)
+
+			require.NoError(t, svc.DeleteApp(app.ID))
+			_, err = models.GetAppTokenBinding(db, app.ID)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+		})
+	}
+}
+
+// An agent in use is not rejected, though its binding is still pending.
+func TestRejectTokenBinding_WAGAgentInUse(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingWAGAgent(t, svc, "wag-agent")
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn("is_active", true).Error)
+	require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).UpdateColumn("active", true).Error)
+
+	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, 0), ErrAgentInUse)
+	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
+	assert.Equal(t, models.AgentStatusActive, storedApp(t, svc, app.ID).AgentStatus)
+}
+
+// A project's agent that the projects service does not hold as awaiting
+// approval is not revoked past it, though its WAG binding is pending: it is
+// refused, as its deletion is.
+func TestRejectTokenBinding_WAGAgentOfAProject(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingWAGAgent(t, svc, "wag-agent")
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn("managed_by_project", true).Error)
+	svc.Projects = &pendingMember{decided: true}
+	admin, _ := wagApprovers(t, db)
+
+	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, admin), projects.ErrManagedByProject)
+	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
+	assert.Equal(t, models.AgentStatusActive, storedApp(t, svc, app.ID).AgentStatus)
 }
