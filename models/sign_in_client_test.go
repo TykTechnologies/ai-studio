@@ -120,7 +120,7 @@ func TestResolveAgentPolicy(t *testing.T) {
 	publishPack(t, db, "base", "1")
 	publishPack(t, db, "p1", "2")
 	p1, p2 := uint(1), uint(2)
-	_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
+	_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1, 0)
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
 
 	require.NoError(t, db.Create(&AgentPolicyAssignment{AgentType: AgentTypeCodex, PackID: "base", PackVersion: "1"}).Error)
@@ -128,16 +128,16 @@ func TestResolveAgentPolicy(t *testing.T) {
 	assert.Error(t, db.Create(&AgentPolicyAssignment{AgentType: AgentTypeCodex, PackID: "again", PackVersion: "1"}).Error, "one Studio-wide assignment")
 	assert.Error(t, db.Create(&AgentPolicyAssignment{AgentType: AgentTypeCodex, ProjectID: &p1, PackID: "again", PackVersion: "1"}).Error, "one per project")
 
-	a, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
+	a, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "p1", a.PackID)
-	a, err = ResolveAgentPolicy(db, AgentTypeCodex, &p2)
+	a, err = ResolveAgentPolicy(db, AgentTypeCodex, &p2, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "base", a.PackID, "no override: the Studio-wide one")
-	a, err = ResolveAgentPolicy(db, AgentTypeCodex, nil)
+	a, err = ResolveAgentPolicy(db, AgentTypeCodex, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "base", a.PackID)
-	_, err = ResolveAgentPolicy(db, AgentTypeClaudeCode, &p1)
+	_, err = ResolveAgentPolicy(db, AgentTypeClaudeCode, &p1, 0)
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
 }
 
@@ -165,7 +165,7 @@ func TestResolveAgentPolicyOrder(t *testing.T) {
 		}
 		check := func(agentType string, project *uint, want string) {
 			t.Helper()
-			a, err := ResolveAgentPolicy(db, agentType, project)
+			a, err := ResolveAgentPolicy(db, agentType, project, 0)
 			if want == "" {
 				assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, "present %03b", present)
 				return
@@ -227,11 +227,11 @@ func TestResolveAgentPolicyNotPublished(t *testing.T) {
 
 	for _, pack := range []string{"free text", "draft"} {
 		require.NoError(t, db.Model(&row).Update("pack_id", pack).Error)
-		_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
+		_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1, 0)
 		assert.ErrorIs(t, err, ErrAgentPolicyNotPublished, pack)
 		assert.NotErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, pack)
 	}
-	a, err := ResolveAgentPolicy(db, AgentTypeCodex, nil)
+	a, err := ResolveAgentPolicy(db, AgentTypeCodex, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "2", a.PackVersion)
 	assert.Equal(t, "sum-2", a.Checksum)

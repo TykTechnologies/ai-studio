@@ -59,6 +59,8 @@ beforeEach(() => {
       { id: 2, agent_type: "", project_id: 7, pack_id: "eng", pack_version: "2" },
       { id: 3, agent_type: "codex", pack_id: "other", pack_version: "1" },
     ],
+    "/policy-team-assignments": [],
+    "/groups": [{ id: "4", attributes: { name: "Platform" } }, { id: "5", attributes: { name: "Design" } }],
     "/agent-types": [{ id: "claude_code", name: "Claude Code" }],
     "/projects": [{ id: "7", attributes: { name: "Checkout" } }],
   };
@@ -357,6 +359,70 @@ describe("AgentPolicyDetail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove assignment" }));
     expect(await screen.findByText(`Removed: ${claude}.`)).toBeInTheDocument();
     expect(apiClient.delete).toHaveBeenCalledWith("/policy-assignments/1");
+  });
+
+  describe("teams", () => {
+    const ofTeam = (id, group_id, priority, pack_id = "eng") => ({ id, agent_type: "codex", group_id, priority, pack_id, pack_version: "2" });
+
+    it("lists them with their priority, and removes one", async () => {
+      // The same ID as an assignment of the other kind.
+      routes["/policy-team-assignments"] = [ofTeam(1, 4, 1), ofTeam(2, 5, 2, "other")];
+      apiClient.delete.mockResolvedValue({});
+      renderAt("/admin/agent-policies/eng?tab=assignments");
+      const table = await screen.findByRole("table", { name: "Assignments" });
+      expect(await within(table).findByText("Team Platform, priority 1")).toBeInTheDocument();
+      expect(within(table).queryByText(/Design/)).not.toBeInTheDocument();
+      expect(screen.getByTestId("policy-assigned")).toHaveTextContent("codex, team Platform.");
+      await action("codex, team Platform", "Remove");
+      expect(
+        await screen.findByText(/^Members of Platform then get "other", the Studio-wide policy, for codex .* another team with a policy get that one\.$/),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Remove assignment" }));
+      await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/policy-team-assignments/1"));
+    });
+
+    it("assigns the policy to one", async () => {
+      routes["/policy-team-assignments"] = [ofTeam(1, 5, 1, "other")];
+      apiClient.post.mockImplementation(previewed);
+      apiClient.put.mockImplementation(() => answer(ofTeam(2, 4, 1)));
+      await openAssign();
+      pick("Agent type", "codex");
+      expect(screen.queryByLabelText("Priority")).not.toBeInTheDocument();
+      pick("Team", "Platform");
+      expect(screen.getByRole("combobox", { name: /^Project/ })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByText(/Now: 1 Design\./)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+      await screen.findByText("Assigned.");
+      expect(apiClient.put.mock.calls).toEqual([
+        ["/policy-team-assignments", { agent_type: "codex", group_id: 4, priority: 1, pack_id: "eng", confirmed_agent_types: [] }],
+      ]);
+    });
+
+    it("keeps the priority if none is given, and says which policy is replaced", async () => {
+      routes["/policy-team-assignments"] = [ofTeam(1, 4, 3, "other")];
+      apiClient.post.mockImplementation(previewed);
+      apiClient.put.mockImplementation(() => answer(ofTeam(1, 4, 3)));
+      await openAssign();
+      pick("Agent type", "codex");
+      pick("Team", "Platform");
+      expect(screen.getByText(/^This replaces "other"/)).toBeInTheDocument();
+      expect(screen.getByText(/Leave it empty to keep it/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+      await screen.findByText("Assigned.");
+      expect(apiClient.put).toHaveBeenCalledWith("/policy-team-assignments", {
+        agent_type: "codex", group_id: 4, pack_id: "eng", confirmed_agent_types: [],
+      });
+    });
+
+    it("are not offered in the Community Edition", async () => {
+      mockEnterprise = false;
+      apiClient.post.mockImplementation(previewed);
+      await openAssign();
+      pick("Agent type", "codex");
+      expect(screen.queryByLabelText(/^Team/)).not.toBeInTheDocument();
+      expect(apiClient.get.mock.calls.map(([url]) => url)).not.toContain("/groups");
+    });
   });
 
   it("does not offer a removal whose effect it cannot tell", async () => {
