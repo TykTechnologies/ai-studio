@@ -145,6 +145,22 @@ describe("agents that registered with a Workload Authorization Grant", () => {
     expect(screen.getByText(/Unverified name given by the agent: "<b>Billing<\/b>"/)).toBeInTheDocument();
   });
 
+  it("says in the approve dialog which of two agents with one name it is", async () => {
+    const subs = [`spiffe://prod.example.org${end}`, `spiffe://test.example.org${end}`];
+    // As a project's agent waits: its App is on and its key off.
+    const waiting = (id, sub) => {
+      const a = wag(id, sub, "https://idp.example.com/");
+      return { ...a, attributes: { ...a.attributes, is_active: true } };
+    };
+    await show(waiting("5", subs[0]), waiting("6", subs[1]));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Actions for/ })[1]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Approve credentials/ }));
+    const dialog = within(await screen.findByTestId("approve-credentials-dialog"));
+    expect(dialog.getByTestId("identity-client").textContent).toBe(subs[1]);
+    expect(dialog.getByTestId("identity-tenant").textContent).toBe("https://idp.example.com/");
+    expect(dialog.getByTestId("token-client-identity")).toHaveTextContent("Issuer: Agent IdP (agent-idp)");
+  });
+
   it("names no client once it is approved", async () => {
     useIsEnterprise.mockReturnValue(true);
     renderList();
