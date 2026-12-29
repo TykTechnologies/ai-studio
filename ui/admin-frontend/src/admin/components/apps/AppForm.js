@@ -42,6 +42,7 @@ import {
 import { listAll } from "../../utils/listAll";
 import AppTeamField from "./AppTeamField";
 import BudgetField from "../common/BudgetField";
+import BudgetAlertThresholds, { useBudgetAlerts } from "../common/BudgetAlertThresholds";
 import { errorDetail } from "../../services/teamBudgetsService";
 import { usePermissions } from "../../context/PermissionsContext";
 import { P } from "../../rbac/permissions";
@@ -180,12 +181,17 @@ const AppForm = ({ kind = "app" }) => {
 
   // The App's OAuth client (Enterprise), saved right after the App.
   const tokenClient = useAppTokenClient({ appId: id, active: isEnterprise });
+  // The budget's alert thresholds, saved right after the App. A member App
+  // has those of its project membership.
+  const alerts = useBudgetAlerts(id && loaded && isEnterprise && !memberApp ? `/apps/${id}` : "");
+  const showAlerts = alerts.applied && app.monthly_budget !== null && app.monthly_budget !== undefined;
+  const alertsDirty = showAlerts && alerts.dirty;
   // Unsaved-changes tracking over every field the form saves. The credential
   // "Active" switch is deliberately absent: it PATCHes on click and is
   // labelled as such, so it must never make the form look dirty.
   const dirtyValues = useMemo(
-    () => ({ app, metadataJSON, pluginResourceSelections }),
-    [app, metadataJSON, pluginResourceSelections],
+    () => ({ app, metadataJSON, pluginResourceSelections, alertsDirty }),
+    [app, metadataJSON, pluginResourceSelections, alertsDirty],
   );
   const { markSaved } = useUnsavedForm(dirtyValues, { ready: !id || loaded });
   // The client has its own guard: it stays dirty until the client is saved,
@@ -487,6 +493,7 @@ const AppForm = ({ kind = "app" }) => {
     if (!app.name.trim()) newErrors.name = "Name is required";
     if (!app.user_id) newErrors.user_id = isAgent ? "Owner is required" : "User ID is required";
     if (tracingVisible) Object.assign(newErrors, validateAppTracing(tracing));
+    if (showAlerts && alerts.error) newErrors.alert_thresholds = alerts.error;
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -539,6 +546,11 @@ const AppForm = ({ kind = "app" }) => {
           // The App page: its token client panel is where to bind it.
           navigate(`/admin/apps/${appId}`, { state: { snackbar: { message, severity: "warning" } } });
         }
+        return;
+      }
+      const alertsError = showAlerts ? await alerts.save() : null;
+      if (alertsError) {
+        setSnackbar({ open: true, message: `App updated, but the budget's alert thresholds were not saved: ${alertsError}`, severity: "warning" });
         return;
       }
       const reset = Boolean(response?.data?.data?.attributes?.guardrail_capability_reset);
@@ -915,6 +927,11 @@ const AppForm = ({ kind = "app" }) => {
                     )}
                   </Box>
                 </Grid>
+                {showAlerts && (
+                  <Grid item xs={12} md={6}>
+                    <BudgetAlertThresholds alerts={alerts} testId="app-alert-thresholds" />
+                  </Grid>
+                )}
               </Grid>
             </Grid>
             <Grid item xs={12}>

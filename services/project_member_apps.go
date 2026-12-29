@@ -547,9 +547,10 @@ func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Cre
 	return s.GetCredentialByID(cred.ID)
 }
 
-// budgetsChanged drops cached budget figures here and on the other
-// replicas after an App budget changed.
+// budgetsChanged drops cached budget figures and settings here and on the
+// other replicas after a budget changed.
 func (s *Service) budgetsChanged() {
+	s.ClearBudgetBehaviours()
 	if s.Budget != nil {
 		s.Budget.ClearCache()
 	}

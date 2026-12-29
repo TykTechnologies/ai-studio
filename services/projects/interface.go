@@ -28,11 +28,11 @@ const (
 	TopicProjectCreated = "system.project.created"
 	TopicProjectUpdated = "system.project.updated"
 	TopicProjectDeleted = "system.project.deleted"
-	// TopicThreshold fires once per period when a project's spend crosses
-	// 80% and again at 100% of its ceiling.
+	// TopicThreshold fires once per period for each alert threshold of the
+	// project's ceiling that its spend crosses (by default 80% and 100%).
 	TopicThreshold = "budget.project.threshold"
 	// TopicMemberThreshold is published beside the member App's own budget
-	// alert when a member crosses 80% or 100% of their allocation.
+	// alert when a member crosses an alert threshold of their allocation.
 	TopicMemberThreshold = "budget.project.member_threshold"
 	// TopicOverAllocated fires when a change first leaves the members'
 	// allocations above the project's ceiling.

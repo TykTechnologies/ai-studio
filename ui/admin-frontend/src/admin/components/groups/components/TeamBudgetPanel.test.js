@@ -2,7 +2,9 @@ import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import TeamBudgetPanel from "./TeamBudgetPanel";
 import { teamBudgetsService } from "../../../services/teamBudgetsService";
+import apiClient from "../../../utils/apiClient";
 
+jest.mock("../../../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
 jest.mock("../../../services/teamBudgetsService", () => {
   const actual = jest.requireActual("../../../services/teamBudgetsService");
   return {
@@ -162,5 +164,45 @@ describe("TeamBudgetPanel", () => {
     await waitFor(() =>
       expect(teamBudgetsService.setBudget).toHaveBeenCalledWith(3, expect.objectContaining({ budget_period: "daily" })),
     );
+  });
+});
+
+describe("TeamBudgetPanel alert thresholds", () => {
+  const settings = (alert_thresholds) => ({
+    data: { data: { alert_thresholds, default_alert_thresholds: [80, 100], applied: true } },
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    teamBudgetsService.getReport.mockResolvedValue(managedReport);
+    teamBudgetsService.setBudget.mockResolvedValue(managedReport);
+    apiClient.get.mockResolvedValue(settings([]));
+  });
+
+  it("saves them with the budget, and refuses an invalid list before saving anything", async () => {
+    render(<TeamBudgetPanel teamId={3} />);
+    fireEvent.click(await screen.findByTestId("team-budget-edit"));
+    const field = await screen.findByTestId("team-alert-thresholds");
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "101" } });
+    fireEvent.click(screen.getByTestId("team-budget-save"));
+    expect(teamBudgetsService.setBudget).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "50, 90" } });
+    apiClient.patch.mockResolvedValue(settings([50, 90]));
+    fireEvent.click(screen.getByTestId("team-budget-save"));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith("/groups/3/budget-settings", { alert_thresholds: [50, 90] }));
+    expect(teamBudgetsService.setBudget).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId("team-alert-thresholds")).toBeNull());
+  });
+
+  it("forgets a cancelled change", async () => {
+    render(<TeamBudgetPanel teamId={3} />);
+    fireEvent.click(await screen.findByTestId("team-budget-edit"));
+    fireEvent.change(await screen.findByTestId("team-alert-thresholds"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("team-alert-thresholds")).toBeNull());
+    fireEvent.click(screen.getByTestId("team-budget-edit"));
+    expect(await screen.findByTestId("team-alert-thresholds")).toHaveValue("");
   });
 });

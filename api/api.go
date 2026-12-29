@@ -847,6 +847,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
 	a.registerIdentityBudgetRoutes(v1)
+	a.registerBudgetSettingsRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)

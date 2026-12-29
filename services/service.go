@@ -125,6 +125,9 @@ type Service struct {
 	auditMu      sync.RWMutex
 	auditService audit.Service
 
+	// behaviours caches the budget settings (BudgetBehaviour).
+	behaviours budgetBehaviourCache
+
 	// promptTemplates serves approved prompt templates to the request
 	// guardrails; built on first use (PromptTemplateSource).
 	promptTemplatesOnce sync.Once
@@ -171,6 +174,11 @@ func (s *Service) InitBudgets(notifier *NotificationService) {
 	})
 	if ta, ok := s.Budget.(budget.TeamAware); ok {
 		ta.SetTeamChecker(s.TeamBudget)
+	}
+	for _, b := range []any{s.Budget, s.TeamBudget} {
+		if ba, ok := b.(budget.BehaviourAware); ok {
+			ba.SetBehaviourSource(s)
+		}
 	}
 	s.Projects = s.newProjects(notifier)
 }

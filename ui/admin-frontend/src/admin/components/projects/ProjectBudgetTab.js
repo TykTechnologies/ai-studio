@@ -20,6 +20,7 @@ import {
 import { PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
 import ConfirmationDialog from '../common/ConfirmationDialog';
 import BudgetField from '../common/BudgetField';
+import BudgetAlertThresholds, { formatThresholds, useBudgetAlerts } from '../common/BudgetAlertThresholds';
 import { getProjectBudget, resetProjectBudget, updateProject } from '../../services/projectsService';
 import { MixedCurrencyNote, StatTile, TileRow } from './governance/GovernanceParts';
 import {
@@ -79,6 +80,7 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const alerts = useBudgetAlerts(`/projects/${projectId}`);
 
   const show = (r) => {
     setReport(r);
@@ -110,13 +112,20 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
   const r = report;
   const hasCeiling = hasAmount(r.monthly_budget);
   const changes = budgetChanges(formOf(r), form, canEditBudget);
-  const dirty = Object.keys(changes).length > 0;
+  const budgetDirty = Object.keys(changes).length > 0;
+  const showAlerts = alerts.applied && hasAmount(form.monthly_budget);
+  const alertsDirty = canEditBudget && showAlerts && alerts.dirty;
 
   const save = async () => {
     setSaving(true);
     try {
-      await updateProject(projectId, changes);
-      setMessage({ severity: 'success', text: 'Budget saved' });
+      if (budgetDirty) await updateProject(projectId, changes);
+      const alertsError = alertsDirty ? await alerts.save() : null;
+      setMessage(
+        alertsError
+          ? { severity: 'error', text: `The alert thresholds were not saved: ${alertsError}` }
+          : { severity: 'success', text: 'Budget saved' },
+      );
       await load();
       if (onChanged) onChanged();
     } catch (err) {
@@ -237,9 +246,14 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
               <MenuItem value="alert_only">Alert only</MenuItem>
               <MenuItem value="hard_block">Block requests</MenuItem>
             </Select>
-            <FormHelperText>Alerts go to administrators, Leads and Coordinators at 80% and 100%.</FormHelperText>
+            <FormHelperText>Alerts go to administrators, Leads and Coordinators at {formatThresholds(alerts.stored)}.</FormHelperText>
           </FormControl>
         </Grid>
+        {showAlerts && (
+          <Grid item xs={12} md={8}>
+            <BudgetAlertThresholds alerts={alerts} disabled={!canEditBudget} />
+          </Grid>
+        )}
         <Grid item xs={12} md={8}>
           <BudgetField
             label="Default member allocation"
@@ -254,7 +268,7 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
         {canAllocate && (
           <Grid item xs={12}>
             <Box display="flex" gap={2}>
-              <PrimaryButton variant="contained" onClick={save} disabled={!dirty || saving} data-testid="budget-save">
+              <PrimaryButton variant="contained" onClick={save} disabled={!(budgetDirty || alertsDirty) || (alertsDirty && Boolean(alerts.error)) || saving} data-testid="budget-save">
                 Save
               </PrimaryButton>
               {canEditBudget && (

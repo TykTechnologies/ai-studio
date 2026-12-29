@@ -11,7 +11,8 @@ import (
 // Enterprise Edition provides full budget enforcement, caching, and notifications.
 type Service interface {
 	// CheckBudget validates if a request can proceed based on budget limits.
-	// Returns: spent amount, budget limit, error if budget exceeded or on failure.
+	// Returns: spent amount, budget limit, error if budget exceeded (a *Refusal
+	// has the details) or on failure.
 	// CE: Always returns (0, 0, nil) - allows all requests
 	// ENT: Enforces actual budget limits with caching
 	CheckBudget(app *models.App, llm *models.LLM) (spent float64, limit float64, err error)
@@ -19,7 +20,8 @@ type Service interface {
 	// AnalyzeBudgetUsage checks current spending against thresholds and triggers notifications.
 	// Should be called after recording usage to check if alerts need to be sent.
 	// CE: No-op
-	// ENT: Checks 80% and 100% thresholds, sends email notifications
+	// ENT: Checks the budget's alert thresholds (AlertThresholds), sends email
+	// notifications
 	AnalyzeBudgetUsage(app *models.App, llm *models.LLM)
 
 	// GetMonthlySpending returns total spending for an app in the given time period.
@@ -113,8 +115,9 @@ type ProjectChecker interface {
 	// ProjectAppIDs returns the live Apps charged to each project (member
 	// and pinned Apps).
 	ProjectAppIDs(projectIDs []uint) (map[uint][]uint, error)
-	// ProjectThreshold raises a ceiling alert (80 or 100) for the period
-	// [start, end), at most once per period, amount and threshold.
+	// ProjectThreshold raises a ceiling alert (a percentage of
+	// AlertThresholds) for the period [start, end), at most once per period,
+	// amount and threshold.
 	ProjectThreshold(c ProjectCeiling, spent float64, start, end time.Time, threshold int)
 	// MemberThreshold is the project's part of a member App's budget alert
 	// (its Leads and Coordinators, the member threshold event).

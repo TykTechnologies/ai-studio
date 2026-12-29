@@ -66,7 +66,10 @@ export const defaultRange = (now = new Date()) => {
   return { start_date: ymd(start), end_date: ymd(end) };
 };
 
-/** A member is near their allocation at 80% and over it at 100%. */
+/**
+ * A member is near their allocation at 80% and over it at 100%. These are the
+ * colours of the tables, not the percentages at which alerts are sent.
+ */
 export const NEAR_ALLOCATION = 80;
 
 /** 'over', 'near' or '' for a member's period usage of their allocation. */

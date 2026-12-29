@@ -104,4 +104,40 @@ describe("LLMForm budget period", () => {
     await waitFor(() => expect(apiClient.patch).toHaveBeenCalledTimes(2));
     expect(apiClient.patch.mock.calls[1][1].data.attributes.budget_period).toBe("daily");
   });
+
+  it("saves changed alert thresholds after the provider, and warns when they are refused", async () => {
+    useEdition.mockReturnValue({ isEnterprise: true });
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) =>
+      url === "/llms/5/budget-settings"
+        ? Promise.resolve({ data: { data: { alert_thresholds: [], default_alert_thresholds: [80, 100], applied: true } } })
+        : base(url),
+    );
+    apiClient.patch.mockImplementation((url) =>
+      url === "/llms/5/budget-settings"
+        ? Promise.reject({ response: { data: { errors: [{ detail: "refused" }] } } })
+        : Promise.resolve({ data: { data: { id: "5" } } }),
+    );
+    renderForm();
+    const field = await screen.findByTestId("llm-alert-thresholds");
+    fireEvent.change(field, { target: { value: "50, 50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update model provider" }));
+    expect(apiClient.patch).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update model provider" }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(apiClient.patch.mock.calls.map(([url]) => url)).toEqual(["/llms/5", "/llms/5/budget-settings"]);
+    expect(apiClient.patch.mock.calls[1][1]).toEqual({ alert_thresholds: [50] });
+    expect(mockNavigate.mock.calls[0][1].state.snackbar).toEqual({
+      message: "Model provider updated, but the budget's alert thresholds were not saved: refused",
+      severity: "warning",
+    });
+  });
+
+  it("asks for no budget settings in the Community Edition", async () => {
+    renderForm();
+    await screen.findByRole("combobox", { name: /^Period/ });
+    expect(apiClient.get.mock.calls.map(([url]) => url)).not.toContain("/llms/5/budget-settings");
+  });
 });

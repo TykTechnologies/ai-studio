@@ -184,6 +184,32 @@ describe("AppForm relationships and commit semantics", () => {
     expect(screen.queryByRole("combobox", { name: /Model providers/ })).not.toBeInTheDocument();
   });
 
+  it("saves changed alert thresholds after the App", async () => {
+    useEdition.mockReturnValue({ isEnterprise: true });
+    const withBudget = appPayload();
+    withBudget.data.data.attributes.monthly_budget = 10;
+    const settings = { alert_thresholds: [], default_alert_thresholds: [80, 100], applied: true };
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/apps/5") return Promise.resolve(withBudget);
+      if (url === "/apps/5/budget-settings") return Promise.resolve({ data: { data: settings } });
+      return base(url);
+    });
+    renderForm();
+    await waitForLoaded();
+    const field = await screen.findByTestId("app-alert-thresholds");
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update app" }));
+    expect(apiClient.patch).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "50, 90" } });
+    apiClient.patch.mockResolvedValue({ data: { data: { id: "5", ...settings, alert_thresholds: [50, 90] } } });
+    fireEvent.click(screen.getByRole("button", { name: "Update app" }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith("/apps/5/budget-settings", { alert_thresholds: [50, 90] }));
+    expect(apiClient.patch.mock.calls[0][0]).toBe("/apps/5");
+  });
+
   // Types an app credential does not unlock get no picker, unless the app
   // already holds a binding from before the type was classified: that stays
   // visible, removable, and is sent back unchanged.

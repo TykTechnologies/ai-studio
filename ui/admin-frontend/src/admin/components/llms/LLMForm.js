@@ -80,6 +80,7 @@ import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-a
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
+import BudgetAlertThresholds, { useBudgetAlerts } from "../common/BudgetAlertThresholds";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import {
   IdentityRequirementsSection,
@@ -208,6 +209,9 @@ const LLMForm = () => {
   // left alone on save (it is not sent, so nothing attached is dropped).
   const { can } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
+  // The budget's alert thresholds, saved right after the provider.
+  const alerts = useBudgetAlerts(id && isEnterprise ? `/llms/${id}` : "");
+  const showAlerts = alerts.applied && llm.monthly_budget !== null && llm.monthly_budget !== undefined;
   // Token authentication (Enterprise): held in form state and saved right
   // after the LLM, so it works on Create too.
   const tokenAuth = useEndpointTokenAuthEditor({
@@ -223,7 +227,7 @@ const LLMForm = () => {
   // its ordered plugins, governed metadata and the Bedrock credentials).
   // markSaved() runs before the post-save redirect so the guard stays quiet.
   const { markSaved } = useUnsavedForm(
-    { llm, governedMetadata, awsCreds, tokenAuth: tokenAuth.value },
+    { llm, governedMetadata, awsCreds, tokenAuth: tokenAuth.value, alertsDirty: showAlerts && alerts.dirty },
     { ready: !id || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
@@ -495,6 +499,7 @@ const LLMForm = () => {
     if (Object.keys(identityErrors).length > 0) {
       newErrors.identity_requirements = "Fix the identity requirements";
     }
+    if (showAlerts && alerts.error) newErrors.alert_thresholds = alerts.error;
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -595,12 +600,14 @@ const LLMForm = () => {
       // The LLM exists now: a refused token authentication is reported, not
       // retried, and the user fixes it from the editor.
       const tokenAuthError = llmId ? await tokenAuth.save(llmId) : null;
+      const alertsError = showAlerts ? await alerts.save() : null;
 
       markSaved();
       const metadataWarning = governedMetadataSaveWarning(llmResponse);
       const warnings = [
         metadataWarning,
         tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+        alertsError && `the budget's alert thresholds were not saved: ${alertsError}`,
       ].filter(Boolean);
       navigate("/admin/llms", {
         state: {
@@ -980,6 +987,11 @@ const LLMForm = () => {
                     helperText="Budget cycle start date"
                   />
                 </Grid>
+                {showAlerts && (
+                  <Grid item xs={12} md={6}>
+                    <BudgetAlertThresholds alerts={alerts} testId="llm-alert-thresholds" />
+                  </Grid>
+                )}
               </Grid>
             </Grid>
             <Grid item xs={12}>

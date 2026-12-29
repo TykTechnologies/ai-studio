@@ -32,8 +32,8 @@ var (
 
 // Event topics published on the local bus (and so available to webhooks).
 const (
-	// TopicThreshold fires once per period when a team's spend crosses 80%
-	// and again at 100% of its budget.
+	// TopicThreshold fires once per period for each alert threshold of the
+	// team's budget that its spend crosses (by default 80% and 100%).
 	TopicThreshold = "budget.team.threshold"
 	// TopicOverAllocated fires when a budget change leaves a team's App
 	// allocations above its budget.
