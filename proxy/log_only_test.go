@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -171,6 +172,30 @@ func TestLogOnlyResponseFilter_NoRoomForTheCopy(t *testing.T) {
 	defer func() { maxLogOnlyHeld = old }()
 	check("no room")
 	assert.Zero(t, logOnlyHeld.Load())
+}
+
+// A compressed copy counts with its decoded size too.
+func TestLogOnlyResponseFilter_NoRoomForTheDecodedCopy(t *testing.T) {
+	fakeScripts(t)
+	h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = io.WriteString(gz, `{"choices":[{"message":{"role":"assistant","content":"`+strings.Repeat("word ", 4000)+`"},"finish_reason":"stop"}]}`)
+		_ = gz.Close()
+	}, serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+	old := maxLogOnlyHeld
+	defer func() { h.complianceEvents(); maxLogOnlyHeld = old }()
+	for limit, match := range map[int64]func(loggedEvent) bool{old: wouldBe("block"), 10_000: notChecked} {
+		h.setFilters(logOnly(responseScript("blocks")))
+		maxLogOnlyHeld = limit
+		resp, got := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody, "Accept-Encoding", "gzip")
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
+		assert.Less(t, len(got), 10_000)
+		assert.Len(t, h.logged(match), 1, "room for %d", limit)
+		assert.Zero(t, logOnlyHeld.Load())
+	}
 }
 
 // A log-only request filter lets every request through byte for byte, one it

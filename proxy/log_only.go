@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -28,9 +29,9 @@ var maxLogOnlyHeld int64 = 256 << 20
 
 var logOnlyHeld atomic.Int64
 
-// logOnlyPiece is how much of a stream's copy is read at a time: what
-// handleStreamingLLMRequest reads, so a filter runs as often as it would have.
-const logOnlyPiece = 1024
+// logOnlyDecoding lets one copy at a time be decoded, so that no more than one
+// is held before it is counted.
+var logOnlyDecoding sync.Mutex
 
 // splitResponseFilters returns llm without its log-only response filters, and
 // llm with only those. With none, it returns llm itself and nil.
@@ -76,7 +77,10 @@ type answerCopy struct {
 	tooLarge bool
 }
 
-const tooLargeToCheck = "the answer is larger than the gateway can hold"
+const (
+	tooLargeToCheck = "the answer is larger than the gateway can hold"
+	tooManyToCheck  = "too many answers wait to be checked"
+)
 
 // checkLogOnly runs the filters of llm (splitResponseFilters) on a, in the
 // background. llm may be nil. Nothing it finds changes the call.
@@ -95,11 +99,18 @@ func (p *Proxy) checkLogOnly(llm *models.LLM, a answerCopy, r *http.Request) {
 	p.goCheckLogOnly(llm, len(a.body)+len(a.request), r, func(r *http.Request) (why string) {
 		if a.encoding != "" {
 			// One that can't be decoded is given as it came, and is unreadable.
+			logOnlyDecoding.Lock()
 			body, rest, err := decodeUpTo(a.body, a.encoding, p.config.maxResponseBytes())
-			if rest != nil {
+			size := int64(len(body))
+			held := logOnlyHeld.Add(size)
+			logOnlyDecoding.Unlock()
+			defer logOnlyHeld.Add(-size)
+			switch {
+			case rest != nil:
 				return tooLargeToCheck
-			}
-			if err == nil {
+			case held > maxLogOnlyHeld:
+				return tooManyToCheck
+			case err == nil:
 				a.body = body
 			}
 		}
@@ -118,7 +129,7 @@ func (p *Proxy) checkLogOnly(llm *models.LLM, a answerCopy, r *http.Request) {
 func (p *Proxy) goCheckLogOnly(llm *models.LLM, size int, r *http.Request, check func(r *http.Request) (why string)) {
 	if logOnlyHeld.Add(int64(size)) > maxLogOnlyHeld {
 		logOnlyHeld.Add(-int64(size))
-		recordUnscreened(r, llm, llm.Filters, "proxy_response", "too many answers wait to be checked", false)
+		recordUnscreened(r, llm, llm.Filters, "proxy_response", tooManyToCheck, false)
 		return
 	}
 	// The request's timing is complete without this.
@@ -132,7 +143,7 @@ func (p *Proxy) goCheckLogOnly(llm *models.LLM, size int, r *http.Request, check
 			why = "the check failed"
 		}
 		if why != "" {
-			recordUnscreened(r, llm, llm.Filters, "proxy_response", why, false)
+			recordUnscreened(r, llm, llm.Filters, "proxy_response", why, why == tooLargeToCheck)
 		}
 	})
 }
@@ -166,9 +177,9 @@ func (p *Proxy) checkLogOnlyStream(llm *models.LLM, a answerCopy, r *http.Reques
 		return delta
 	}
 	index := 0
-	for piece := range slices.Chunk(a.body, logOnlyPiece) {
+	for piece := range slices.Chunk(a.body, streamReadSize) {
 		if r.Context().Err() != nil {
-			return fmt.Sprintf("ran out of time after %d of %d bytes", index*logOnlyPiece, len(a.body))
+			return fmt.Sprintf("ran out of time after %d of %d bytes", index*streamReadSize, len(a.body))
 		}
 		var delta strings.Builder
 		events := framer.feed(piece)

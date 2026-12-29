@@ -2260,6 +2260,11 @@ func (p *Proxy) handleDatasourceGenerateEmbedding(w http.ResponseWriter, r *http
 	w.Write(resJSON)
 }
 
+// streamReadSize is how much of a vendor's stream is read at a time, and so how
+// often filters see it. checkLogOnlyStream goes through its copy in the same
+// steps.
+const streamReadSize = 1024
+
 func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	llmSlug := vars["llmSlug"]
@@ -2607,7 +2612,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			contentType: resp.Header.Get("Content-Type"), encoding: resp.Header.Get("Content-Encoding"),
 			stream: true, dialect: dialect, request: reqBody}, r)
 	}()
-	buffer := make([]byte, 1024)
+	buffer := make([]byte, streamReadSize)
 	var lastRead []byte // for a vendor's parser that reads the last chunk
 	isErr := false
 	// clientGone is set when a write to the caller fails. The upstream still

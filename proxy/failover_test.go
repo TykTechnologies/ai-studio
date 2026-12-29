@@ -395,6 +395,9 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 // our own is stored, everything recorded before it is too.
 func (h *failoverHarness) complianceEvents() int64 {
 	h.t.Helper()
+	// A client can have the whole answer before the handler has started its
+	// analysis.
+	require.Eventually(h.t, func() bool { return h.inFlight.Load() == 0 }, 10*time.Second, time.Millisecond)
 	h.proxy.waitForAnalyzers()
 	const marker = "test.marker"
 	var before, markers, events int64
