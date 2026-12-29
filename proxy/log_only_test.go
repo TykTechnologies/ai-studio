@@ -326,6 +326,77 @@ func TestLogOnlyResponseFilter_NativeResults(t *testing.T) {
 	assert.ElementsMatch(t, []string{scripting.LogOnlyEvent, scripting.LogOnlyEvent, scripting.UnscreenedEvent}, types)
 }
 
+// The copies that are made only for log-only filters count while they grow, not
+// just once they are checked.
+func TestLogOnlyResponseFilter_GrowingCopiesCount(t *testing.T) {
+	old := maxLogOnlyHeld
+	maxLogOnlyHeld = 100
+	defer func() { maxLogOnlyHeld = old }()
+	forty := strings.Repeat("x", 40)
+
+	first, second := &resultLines{limit: 1000}, &resultLines{limit: 1000}
+	first.add([]byte(forty), nil)
+	first.add([]byte(forty), nil)
+	assert.EqualValues(t, 80, logOnlyHeld.Load())
+	second.add([]byte(forty), nil)
+	second.add([]byte("small"), nil)
+	assert.Empty(t, second.messages, "none after one there was no room for")
+	assert.EqualValues(t, 80, logOnlyHeld.Load())
+	first.release()
+
+	tee := &teedBody{ReadCloser: io.NopCloser(strings.NewReader(forty + forty + forty)), copied: newKeptStream(1000, "text/event-stream", streamDialect(models.OPENAI), false)}
+	buf := make([]byte, 40)
+	for _, held := range []int64{40, 80, 0} {
+		n, err := tee.Read(buf)
+		require.NoError(t, err)
+		assert.Equal(t, forty, string(buf[:n]))
+		assert.Equal(t, held, logOnlyHeld.Load())
+	}
+	assert.True(t, tee.noRoom)
+	tee.release()
+	assert.Zero(t, logOnlyHeld.Load())
+}
+
+// Without room for the copy, a results download and a Bedrock stream go out
+// whole and are recorded as not checked.
+func TestLogOnlyResponseFilter_NoRoomForAGrowingCopy(t *testing.T) {
+	fakeScripts(t)
+	old := maxLogOnlyHeld
+	defer func() { maxLogOnlyHeld = old }()
+
+	t.Run("results", func(t *testing.T) {
+		h := newNativeHarness(t, nativeHarnessOpts{mutateLLM: func(l *models.LLM) {
+			l.Filters = []*models.Filter{logOnly(responseScript("blocks"))}
+		}})
+		h.vendor.addBatch("msgbatch_L1", "ended")
+		lines := []string{succeededLine("a", "claude-luna", 10, 1), succeededLine("b", "claude-luna", 10, 1)}
+		h.vendor.setResults("msgbatch_L1", lines...)
+		h.seedBatchRow(h.llm, h.appA, "msgbatch_L1")
+		maxLogOnlyHeld = 10
+		resp, body := h.do(h.keyA, http.MethodGet, resultsPath(h.wrap(h.llm, h.appA, "msgbatch_L1")), "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		assert.Equal(t, strings.Join(lines, "\n")+"\n", string(body))
+		h.settle()
+		var types []string
+		require.Eventually(t, func() bool {
+			return h.db.Model(&models.ComplianceEvent{}).Pluck("event_type", &types).Error == nil && len(types) > 0
+		}, 10*time.Second, 5*time.Millisecond)
+		assert.Equal(t, []string{scripting.UnscreenedEvent}, types)
+		assert.Zero(t, logOnlyHeld.Load())
+	})
+	t.Run("bedrock", func(t *testing.T) {
+		rec := &bedrockRecorder{reply: bedrockStream(t, "FORBIDDEN", `{"to":"x"}`)}
+		h := bedrockHarness(t, rec)
+		h.setFilters(logOnly(responseScript("blocks")))
+		maxLogOnlyHeld = 10
+		resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", richConverse)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, rec.reply, body)
+		assert.Len(t, h.logged(notChecked), 1)
+		assert.Zero(t, logOnlyHeld.Load())
+	})
+}
+
 // A batch over the number of requests filters may screen is created when only
 // log-only filters are attached, and content screened under them needs no
 // second upload.

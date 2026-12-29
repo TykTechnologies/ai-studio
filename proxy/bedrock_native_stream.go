@@ -223,13 +223,22 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// Up to the limit, whatever the text takes: see keptStream.
 	var full bytes.Buffer
 	limit := p.config.maxResponseBytes()
-	if logOnly != nil {
+	switch {
+	case logOnly == nil:
+	case bedrockInvokeStream(r.URL.Path):
+		defer p.checkLogOnly(logOnly, answerCopy{}, r) // records that it can't be
+	default:
 		contentType := "application/vnd.amazon.eventstream"
-		copied := newKeptStream(limit, contentType, dialect, false)
-		resp.Body = &teedBody{ReadCloser: resp.Body, copied: copied}
+		tee := &teedBody{ReadCloser: resp.Body, copied: newKeptStream(limit, contentType, dialect, false)}
+		resp.Body = tee
 		defer func() {
-			p.checkLogOnly(logOnly, answerCopy{status: http.StatusOK, body: copied.bytes(), tooLarge: copied.past,
-				contentType: contentType, stream: true, dialect: dialect, request: body}, r)
+			a := answerCopy{status: http.StatusOK, noRoom: tee.noRoom,
+				contentType: contentType, stream: true, dialect: dialect, request: body}
+			if a.tooLarge = !a.noRoom && tee.copied.past; !a.noRoom && !a.tooLarge {
+				a.body = tee.copied.bytes()
+			}
+			tee.release()
+			p.checkLogOnly(logOnly, a, r)
 		}()
 	}
 	args := 0 // the size of the tool call arguments a bridge collects

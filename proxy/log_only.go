@@ -84,6 +84,8 @@ type answerCopy struct {
 	request     []byte
 	// tooLarge: the answer is over the limit, and body is not all of it.
 	tooLarge bool
+	// noRoom: the copy was given up, as maxLogOnlyHeld was reached.
+	noRoom bool
 }
 
 const (
@@ -103,6 +105,10 @@ func (p *Proxy) checkLogOnly(llm *models.LLM, a answerCopy, r *http.Request) {
 	}
 	if a.tooLarge {
 		recordUnscreened(r, llm, llm.Filters, "proxy_response", tooLargeToCheck, true)
+		return
+	}
+	if a.noRoom {
+		recordUnscreened(r, llm, llm.Filters, "proxy_response", tooManyToCheck, false)
 		return
 	}
 	p.goCheckLogOnly(llm, len(a.body)+len(a.request), r, func(r *http.Request) (why string) {
@@ -224,15 +230,51 @@ func (p *Proxy) checkLogOnlyStream(llm *models.LLM, a answerCopy, r *http.Reques
 	return ""
 }
 
-// teedBody is an answer's body that keeps a copy of what is read.
+// growingCopy counts a copy that is made only for log-only filters in
+// logOnlyHeld while it grows. It is for one goroutine.
+type growingCopy struct {
+	held   int64
+	noRoom bool // for all of it
+}
+
+// add reports whether there is room for n more bytes, and counts them.
+func (c *growingCopy) add(n int) bool {
+	if c.noRoom {
+		return false
+	}
+	if logOnlyHeld.Add(int64(n)) > maxLogOnlyHeld {
+		logOnlyHeld.Add(-int64(n))
+		c.noRoom = true
+		return false
+	}
+	c.held += int64(n)
+	return true
+}
+
+// release ends the count, as the check that follows counts for itself.
+func (c *growingCopy) release() {
+	logOnlyHeld.Add(-c.held)
+	c.held = 0
+}
+
+// teedBody is an answer's body that keeps a copy of what is read, while there
+// is room.
 type teedBody struct {
 	io.ReadCloser
 	copied *keptStream
+	growingCopy
 }
 
 func (b *teedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	b.copied.add(p[:n])
+	if b.copied != nil && !b.copied.past {
+		if b.add(n) {
+			b.copied.add(p[:n])
+		} else {
+			b.copied = nil
+			b.release()
+		}
+	}
 	return n, err
 }
 
@@ -242,6 +284,7 @@ type resultLines struct {
 	limit, size int
 	messages    [][]byte
 	unread      int // lines the gateway could not read
+	growingCopy
 }
 
 func (l *resultLines) add(message []byte, err error) {
@@ -249,8 +292,8 @@ func (l *resultLines) add(message []byte, err error) {
 	case l == nil:
 	case err != nil:
 		l.unread++
-	case message != nil && l.size <= l.limit:
-		if l.size += len(message); l.size <= l.limit {
+	case message != nil && l.size <= l.limit && !l.noRoom:
+		if l.size += len(message); l.size <= l.limit && l.growingCopy.add(len(message)) {
 			l.messages = append(l.messages, bytes.Clone(message))
 		}
 	}
@@ -258,13 +301,15 @@ func (l *resultLines) add(message []byte, err error) {
 
 // checkLogOnlyResults is checkLogOnly for the lines of a results download.
 func (p *Proxy) checkLogOnlyResults(llm *models.LLM, l *resultLines, r *http.Request) {
+	held := int(l.held)
+	l.release()
 	if l.unread > 0 {
 		recordUnscreened(r, llm, llm.Filters, "proxy_response", fmt.Sprintf("%d results could not be read", l.unread), true)
 	}
 	if len(l.messages) == 0 && l.size == 0 {
 		return
 	}
-	p.goCheckLogOnly(llm, min(l.size, l.limit), r, func(r *http.Request) string {
+	p.goCheckLogOnly(llm, held, r, func(r *http.Request) string {
 		for i, m := range l.messages {
 			if r.Context().Err() != nil {
 				return fmt.Sprintf("ran out of time after %d of %d results", i, len(l.messages))
@@ -272,7 +317,7 @@ func (p *Proxy) checkLogOnlyResults(llm *models.LLM, l *resultLines, r *http.Req
 			_, _, _ = ExecuteBufferedResponseFilters(llm, p.gatewayService,
 				BufferedResponse{Body: m, Format: string(llm.Vendor)}, http.StatusOK, r)
 		}
-		if l.size > l.limit {
+		if l.size > l.limit || l.noRoom {
 			return fmt.Sprintf("the results after the first %d are more than the gateway can hold", len(l.messages))
 		}
 		return ""
