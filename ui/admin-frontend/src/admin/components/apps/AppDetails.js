@@ -165,6 +165,8 @@ const AppDetails = () => {
   const canReadProxyLogs = can(P.PROXY_LOGS_READ);
   const [app, setApp] = useState(null);
   const [credential, setCredential] = useState(null);
+  // Whether the OAuth client section offers to approve the App; null until known.
+  const [approvalShown, setApprovalShown] = useState(null);
   const [user, setUser] = useState(null);
   const [llms, setLLMs] = useState([]);
   const [datasources, setDatasources] = useState([]);
@@ -524,6 +526,13 @@ const AppDetails = () => {
   // for its approval is approved in the banner of its OAuth client.
   const agentStopped = isStoppedAgent(app?.attributes);
   const awaitingApproval = isWaitingProjectAgent(app?.attributes);
+  // An agent outside a project that awaits its approval, also when its pending
+  // client was removed: the token approvals still decide it.
+  const agentAwaitsApproval =
+    app?.attributes?.kind === "agent" &&
+    !isMemberApp(app.attributes) &&
+    app.attributes.awaiting_approval === true &&
+    awaitsTokenApproval(app.attributes);
   // The agent of a project is reactivated in the project.
   const agentFollowsProject = followsProject(app?.attributes);
 
@@ -1015,7 +1024,8 @@ const AppDetails = () => {
             canWrite={canOnApp(P.APPS_WRITE)}
             canApprove={canOnApp(P.APPS_PUBLISH)}
             canReject={canOnApp(P.APPS_DELETE)}
-            awaitingPortalApproval={app.attributes.awaiting_portal_approval === true}
+            awaitingPortalApproval={app.attributes.awaiting_portal_approval === true || agentAwaitsApproval}
+            onApprovalShown={setApprovalShown}
             projectAgent={isMemberApp(app.attributes)}
             agent={app.attributes.kind === "agent"}
             onApproved={() => {
@@ -1110,11 +1120,11 @@ const AppDetails = () => {
                     </Alert>
                   </Grid>
                 )}
-                {/* An App in the token approvals is approved in the OAuth client
-                    section: switching its key on alone would leave it waiting. */}
+                {/* Left out while the OAuth client section offers to approve the
+                    App: switching its key on alone would leave it waiting. */}
                 {!agentStopped &&
                   !credential.attributes.active &&
-                  !(isEnterprise && awaitsTokenApproval(app.attributes)) &&
+                  !(isEnterprise && awaitsTokenApproval(app.attributes) && approvalShown !== false) &&
                   mayApproveKey(app.attributes, canOnApp) && (
                   <Grid item xs={12}>
                     <Box mt={2}>

@@ -180,11 +180,14 @@ it("shows the App's budget in the Enterprise Edition only", async () => {
 
 describe("the button that switches the App's key on", () => {
   const waiting = { governance_flags: { oauth2_pending_approval: "true" } };
-  const load = (metadata) => {
+  const load = (metadata, extra = {}, binding = pending) => {
     const get = apiClient.get.getMockImplementation();
-    const attributes = { ...app.attributes, is_active: false, credential_id: 9, metadata };
+    const attributes = { ...app.attributes, is_active: false, credential_id: 9, metadata, ...extra };
     apiClient.get.mockImplementation((url) => {
       if (url === "/apps/7") return Promise.resolve({ data: { data: { ...app, attributes } } });
+      if (url === "/apps/7/token-binding") {
+        return binding ? Promise.resolve({ data: { data: binding } }) : Promise.reject({ response: { status: 404 } });
+      }
       if (url === "/credentials/9") {
         return Promise.resolve({ data: { data: { id: "9", attributes: { key_id: "k", secret: "s", active: false } } } });
       }
@@ -206,6 +209,21 @@ describe("the button that switches the App's key on", () => {
     renderDetails();
     await screen.findByTestId("app-status");
     expect(button()).toBeInTheDocument();
+  });
+
+  it("comes back when the pending client of an App was removed: nothing else approves it", async () => {
+    load(waiting, {}, null);
+    renderDetails();
+    expect(await screen.findByRole("button", { name: "Approve this App" })).toBeInTheDocument();
+    expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+  });
+
+  it("gives way to the approval of an agent whose pending client was removed", async () => {
+    load(waiting, { kind: "agent", awaiting_approval: true }, null);
+    renderDetails();
+    const banner = await screen.findByTestId("token-client-pending");
+    expect(within(banner).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(button()).not.toBeInTheDocument();
   });
 
   it("stays where there is no OAuth client section", async () => {

@@ -250,13 +250,14 @@ func TestPendingChanges_FirstPushTotalsAgreeWithTheListing(t *testing.T) {
 	assert.Equal(t, map[uint]int{f.def: 1, f.w1: 1, f.w2: 1}, totals)
 	assert.Equal(t, unattributed, pc.UnattributedTotal, "the plugin")
 	assert.Equal(t, 1, pc.UnattributedTotal)
-	assert.Equal(t, 3, *pc.OutsideTotal, "Default llm, W2 llm and the plugin; OAuth never stains")
+	assert.Equal(t, 3, *pc.OutsideTotal, "Default llm, W2 llm and the plugin; OAuth is not listed")
 	assert.True(t, *pc.Stained)
 	assert.Equal(t, len(pc.Changes), pc.Total)
 }
 
 // On a first push each source contributes at most the cap to the listing,
-// newest first, and the total still counts every live row.
+// newest first, and the total still counts every live row. An OAuth client is
+// neither listed nor counted: it needs no push.
 func TestPendingChanges_FirstPushBeyondTheCap(t *testing.T) {
 	f := newWSFixture(t)
 	const ns, n = "edge-new", 205
@@ -272,8 +273,7 @@ func TestPendingChanges_FirstPushBeyondTheCap(t *testing.T) {
 	pc, err := f.svc.GetPendingChanges(ns)
 	require.NoError(t, err)
 	require.Len(t, pc.Changes, 200)
-	assert.Equal(t, n+1, pc.Total)
-	assert.Equal(t, "Newest", pc.Changes[0].Name)
-	assert.Equal(t, fmt.Sprintf("llm %d", n-1), pc.Changes[1].Name)
-	assert.Equal(t, fmt.Sprintf("llm %d", n-199), pc.Changes[199].Name)
+	assert.Equal(t, n, pc.Total)
+	assert.Equal(t, fmt.Sprintf("llm %d", n-1), pc.Changes[0].Name)
+	assert.Equal(t, fmt.Sprintf("llm %d", n-200), pc.Changes[199].Name)
 }

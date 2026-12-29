@@ -91,10 +91,12 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	require.NoError(t, db.First(&stored, agent.ID).Error)
 	assert.True(t, server.AppConfig(&stored).IsActive)
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusActive))
-	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "reactivating restores it")
+	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "nor reactivating it")
 
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingKey, ClientID: "77", ApprovalStatus: models.TokenBindingApproved}).Error)
-	assert.NotEqual(t, withAgent.Checksum, snapshot().Checksum, "a new binding marks edges pending")
+	bound := snapshot()
+	require.Len(t, bound.AgentApps[0].Bindings, 3)
+	assert.Equal(t, withAgent.Checksum, bound.Checksum, "nor does a new binding")
 }
 
 // znqr.12: the token binding table leaves out a suspended or revoked agent

@@ -428,7 +428,9 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
  * reloads an agent that was kept (revoked, not deleted).
  * `agent` says that the App is an agent, for the texts.
  * `awaitingPortalApproval` shows the banner for an agent registered in the
- * portal whose SPIFFE ID or generated key awaits approval.
+ * portal whose SPIFFE ID or generated key awaits approval, or whose pending
+ * client is gone. `onApprovalShown(shown)` says whether the banner is there,
+ * once that is known.
  */
 export const AppTokenClientPanel = ({
   appId,
@@ -440,6 +442,7 @@ export const AppTokenClientPanel = ({
   agent = projectAgent,
   onApproved,
   onRejected,
+  onApprovalShown,
 }) => {
   const client = useAppTokenClient({ appId, active: true });
   const issuers = useIssuerOptions(canWrite && !client.loadError);
@@ -447,6 +450,11 @@ export const AppTokenClientPanel = ({
   const { binding } = client;
   const changed = !sameClient(client.draft, toDraft(binding));
   const pendingClient = binding?.approval_status === PENDING;
+  const known = client.ready && !client.loadError;
+  const approvalShown = pendingClient || (awaitingPortalApproval && client.ready);
+  useEffect(() => {
+    if (known) onApprovalShown?.(approvalShown);
+  }, [known, approvalShown, onApprovalShown]);
 
   const save = async () => {
     setSaved(false);
@@ -460,7 +468,7 @@ export const AppTokenClientPanel = ({
   return (
     <Section title="OAuth client" description={DESCRIPTION} data-testid="token-client-panel">
       {client.loadError && <Alert severity="error">{client.loadError}</Alert>}
-      {(pendingClient || (awaitingPortalApproval && client.ready)) && (
+      {approvalShown && (
         <PendingBanner
           appId={appId}
           binding={pendingClient ? binding : null}
