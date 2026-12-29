@@ -57,7 +57,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Agent type: claude-code, codex, opencode or generic",
+                        "description": "Agent type: claude-code, codex, opencode, grok-build, copilot, gemini-cli or generic",
                         "name": "agentType",
                         "in": "path",
                         "required": true
@@ -1039,7 +1039,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A field left out keeps its value. A built-in type has only min_version and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.",
+                "description": "A field left out keeps its value. A built-in type keeps its name, and with detection_fixed it has no pattern to set, as the gateway recognises it itself; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6940,7 +6940,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state.",
+                "description": "Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state. An issuer that accepts Workload Authorization Grants needs an administrator (403 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6978,6 +6978,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -7035,7 +7041,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.",
+                "description": "Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does, and an administrator to approve a SPIFFE ID or an agent that may use Workload Authorization Grants (403 otherwise). Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -7087,7 +7093,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.",
+                "description": "Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or, for a project's agent and one registered with a Workload Authorization Grant, revoked and its client kept refused until its binding or the App is removed. 409 when the App is not awaiting approval, or is an agent in use already. Needs the delete permission on apps, as deleting an App does. Enterprise.",
                 "tags": [
                     "apps"
                 ],
@@ -28174,6 +28180,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Those of teams are at /policy-team-assignments.",
                 "produces": [
                     "application/json"
                 ],
@@ -28210,7 +28217,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type for one of the user's teams (PUT /policy-team-assignments), then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -29072,6 +29079,137 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-team-assignments": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "By agent type and priority. For someone in several teams the lowest priority wins.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "List the policy pack assignments of teams",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Only this pack's",
+                        "name": "pack_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/models.AgentPolicyAssignment"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "To an agent type for the members of a team, replacing the pack assigned there (Enterprise). It applies where the project has no assignment, and before the Studio-wide one. Refusals and confirmed_agent_types are as for PUT /policy-assignments.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Assign a policy pack to a team",
+                "parameters": [
+                    {
+                        "description": "Assignment",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TeamPolicyAssignmentInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.AgentPolicyAssignment"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-team-assignments/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The next assignment in the order then applies to its members: another team's, the Studio-wide one, or none.",
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Remove a team's policy pack assignment",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Assignment ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -32863,7 +33001,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
+                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the one of the user's team (PUT /policy-team-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -42600,7 +42738,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Agent type: claude-code, codex, opencode or generic",
+                        "description": "Agent type: claude-code, codex, opencode, grok-build, copilot, gemini-cli or generic",
                         "name": "agentType",
                         "in": "path",
                         "required": true
@@ -44426,7 +44564,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "approval_status": {
-                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember an approver refused: its App is revoked and the binding kept,\nso the client is refused and not provisioned again).",
+                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember, or an agent of origin wag, that an approver refused: its App\nis revoked and the binding kept, so the client is refused and not\nprovisioned again).",
                     "type": "string"
                 },
                 "auto_provisioned": {
@@ -44457,7 +44595,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
-                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA pending wag binding is only ever approved by an administrator\n(services.RequireWAGApprover).",
                     "type": "string"
                 },
                 "provisioned_permissions": {
@@ -50230,6 +50368,10 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "group_id": {
+                    "description": "GroupID and Priority are set for a team's assignment, which is a row of\nanother table (AgentPolicyGroupAssignment): ID is that row's. Not stored.",
+                    "type": "integer"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -50246,6 +50388,9 @@ const docTemplate = `{
                 },
                 "pack_version": {
                     "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
                 },
                 "project_id": {
                     "description": "ProjectID nil is the Studio-wide assignment for the agent type.",
@@ -52552,7 +52697,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "effective_policies": {
-                    "description": "EffectivePolicies is what sign-in uses: the assignment in force for\nprojects in general (no project_id) and in each project with one of\nits own. It includes packs assigned to a project for every agent type\n(assignment.agent_type \"\"), which are not in Policies.",
+                    "description": "EffectivePolicies is what sign-in uses: the assignment in force for\nprojects in general (no project_id) and in each project with one of\nits own. Before the general one come those of teams, by priority, which\napply to their members (assignment.group_id). It includes packs assigned to a project for every agent type\n(assignment.agent_type \"\"), which are not in Policies.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/models.EffectiveAgentPolicy"
@@ -52568,7 +52713,7 @@ const docTemplate = `{
                     }
                 },
                 "policies": {
-                    "description": "Policies are the pack assignments of the agent type: the\nStudio-wide one (no project_id) and the per-project overrides.",
+                    "description": "Policies are the pack assignments of the agent type: the\nStudio-wide one (no project_id) and the per-project overrides. Those\nof teams are only in EffectivePolicies.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/models.AgentPolicyAssignment"
@@ -53385,6 +53530,30 @@ const docTemplate = `{
             "properties": {
                 "enabled": {
                     "type": "boolean"
+                }
+            }
+        },
+        "api.TeamPolicyAssignmentInput": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "priority": {
+                    "description": "Priority decides for someone in several teams: the lowest wins. One that\nanother team has is refused. Without one the team keeps its priority, and\na new one comes last.",
+                    "type": "integer"
                 }
             }
         },
@@ -56959,6 +57128,10 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "group_id": {
+                    "description": "GroupID and Priority are set for a team's assignment, which is a row of\nanother table (AgentPolicyGroupAssignment): ID is that row's. Not stored.",
+                    "type": "integer"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -56971,6 +57144,9 @@ const docTemplate = `{
                 },
                 "pack_version": {
                     "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
                 },
                 "project_id": {
                     "description": "ProjectID nil is the Studio-wide assignment for the agent type.",
@@ -57065,7 +57241,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "approval_status": {
-                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember an approver refused: its App is revoked and the binding kept,\nso the client is refused and not provisioned again).",
+                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember, or an agent of origin wag, that an approver refused: its App\nis revoked and the binding kept, so the client is refused and not\nprovisioned again).",
                     "type": "string"
                 },
                 "auto_provisioned": {
@@ -57088,7 +57264,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
-                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA pending wag binding is only ever approved by an administrator\n(services.RequireWAGApprover).",
                     "type": "string"
                 },
                 "provisioned_permissions": {
@@ -57310,6 +57486,10 @@ const docTemplate = `{
                 "detection": {
                     "$ref": "#/definitions/models.AgentTypeDetection"
                 },
+                "detection_fixed": {
+                    "description": "DetectionFixed: the gateway recognises the type in code, so Detection\ncannot be set. It is not stored.",
+                    "type": "boolean"
+                },
                 "first_seen_at": {
                     "description": "FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.",
                     "type": "string"
@@ -57370,7 +57550,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/models.AgentPolicyAssignment"
                 },
                 "project_id": {
-                    "description": "ProjectID nil is every project without an entry of its own.",
+                    "description": "ProjectID nil is every project without an entry of its own. There, a\nteam's assignment applies to its members, and the first one that does\ncounts.",
                     "type": "integer"
                 }
             }
@@ -61733,6 +61913,14 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "assigned_to": {
+                    "description": "AssignedTo is what Assigned is assigned to: the agent type in the\nproject, the project, a team of the user, or the agent type Studio-wide.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.PolicyTarget"
+                        }
+                    ]
+                },
                 "id": {
                     "type": "string"
                 },
@@ -61811,6 +61999,21 @@ const docTemplate = `{
                 "version": {
                     "description": "Version is the one that is shown, \"\" for a draft, and CurrentVersion the\none it is compared with, \"\" for none.",
                     "type": "string"
+                }
+            }
+        },
+        "services.PolicyTarget": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "\"\" is every agent type of the project",
+                    "type": "string"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
                 }
             }
         },
