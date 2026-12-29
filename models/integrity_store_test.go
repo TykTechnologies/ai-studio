@@ -337,9 +337,10 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 		ContentHash []byte `gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:4"`
 		models.IntegrityVersion
 	}
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		seen := models.IntegrityVersion{FirstSeenAt: now, LastSeenAt: now}
+		indexes := map[string]string{"tool_definition_pins": "idx_tool_definition_pins_version", "instruction_file_versions": "idx_instruction_file_versions_version"}
 		older := func() {
 			t.Helper()
 			require.NoError(t, db.Table("tool_definition_pins").AutoMigrate(&tool{}))
@@ -353,35 +354,31 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 		check := func(namespace string) {
 			t.Helper()
 			for _, c := range []struct {
-				model  any
-				row    func(namespace string) any
-				unique string
+				model any
+				row   func(namespace string) any
 			}{
 				{&models.ToolDefinitionPin{}, func(ns string) any {
 					return &models.ToolDefinitionPin{Namespace: ns, AgentType: "codex", WireFormat: "openai", Server: "s", Tool: "t", DefinitionHash: hash(1), IntegrityVersion: seen}
-				}, "idx_tool_definition_pins_version"},
+				}},
 				{&models.InstructionFileVersion{}, func(ns string) any {
 					return &models.InstructionFileVersion{Namespace: ns, Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}
-				}, "idx_instruction_file_versions_version"},
+				}},
 			} {
 				var kept int64
 				require.NoError(t, db.Model(c.model).Where("id = 1 AND namespace = ?", models.DefaultNamespace).Count(&kept).Error)
 				assert.EqualValues(t, 1, kept, "the row from before")
 				assert.Error(t, db.Create(c.row(models.DefaultNamespace)).Error, "once per namespace")
 				assert.NoError(t, db.Create(c.row(namespace)).Error, "and in another")
-				indexes, err := db.Migrator().GetIndexes(c.model)
-				require.NoError(t, err)
-				var unique []string
-				for _, i := range indexes {
-					if primary, _ := i.PrimaryKey(); primary {
-						continue
-					}
-					if u, _ := i.Unique(); u {
-						unique = append(unique, i.Name())
-						assert.Contains(t, i.Columns(), "namespace")
-					}
-				}
-				assert.Equal(t, []string{c.unique}, unique)
+			}
+		}
+		if e == pgtest.Postgres { // another Studio in the same database, upgraded before
+			var other string
+			require.NoError(t, db.Raw("SELECT current_schema() || '_other'").Scan(&other).Error)
+			require.NoError(t, db.Exec("CREATE SCHEMA "+other).Error)
+			t.Cleanup(func() { assert.NoError(t, db.Exec("DROP SCHEMA "+other+" CASCADE").Error) })
+			for table, index := range indexes {
+				require.NoError(t, db.Exec("CREATE TABLE "+other+"."+table+" (id bigint, namespace text)").Error)
+				require.NoError(t, db.Exec("CREATE UNIQUE INDEX "+index+" ON "+other+"."+table+" (namespace, id)").Error)
 			}
 		}
 		require.NoError(t, models.InitModels(db))
@@ -391,11 +388,20 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 		require.NoError(t, models.InitModels(db))
 		check("c")
 
-		// Stopped after the column, before the index.
-		require.NoError(t, db.Exec("DROP INDEX idx_tool_definition_pins_version").Error)
-		require.NoError(t, db.Exec("DROP INDEX idx_instruction_file_versions_version").Error)
-		require.NoError(t, models.InitModels(db))
-		check("d")
+		// Stopped after the column, before the index. Older code that starts then
+		// makes its own index.
+		for _, namespace := range []string{"d", "e"} {
+			for table, index := range indexes {
+				require.NoError(t, db.Exec("DROP INDEX "+index).Error)
+				require.NoError(t, db.Exec("DELETE FROM "+table+" WHERE id > 1").Error)
+			}
+			if namespace == "e" {
+				older()
+			}
+			require.NoError(t, models.InitModels(db))
+			check(namespace)
+			assert.Zero(t, integrity{t, db}.see(now, toolCall("s", namespace[0], now)))
+		}
 	})
 }
 

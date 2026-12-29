@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -127,21 +128,25 @@ type IntegrityAlertSession struct {
 func (IntegrityAlertSession) TableName() string { return "integrity_alert_sessions" }
 
 // prepareIntegrityIndexes runs before AutoMigrate, which changes no index that
-// is there: the unique indexes of versions had no namespace in schema 101.
+// is there: the unique indexes of versions had no namespace in schema 101. It
+// looks at the index, not at the table's column: when a migration stopped
+// between the two, code of schema 101 that starts makes its index again.
 func prepareIntegrityIndexes(db *gorm.DB) error {
-	m := db.Migrator()
-	for _, t := range []struct {
-		model any
-		index string
-	}{
-		{&ToolDefinitionPin{}, "idx_tool_definition_pins_version"},
-		{&InstructionFileVersion{}, "idx_instruction_file_versions_version"},
-	} {
-		if !m.HasTable(t.model) || m.HasColumn(t.model, "namespace") {
+	// Not Migrator().GetIndexes: on Postgres it mixes the schemas of a database.
+	columns := "SELECT name FROM pragma_index_info(?)"
+	if db.Dialector.Name() == "postgres" {
+		columns = "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(?)"
+	}
+	for _, index := range []string{"idx_tool_definition_pins_version", "idx_instruction_file_versions_version"} {
+		var names []string // none: no index
+		if err := db.Raw(columns, index).Scan(&names).Error; err != nil {
+			return fmt.Errorf("reading the columns of %s: %w", index, err)
+		}
+		if len(names) == 0 || slices.Contains(names, "namespace") {
 			continue
 		}
-		if err := db.Exec("DROP INDEX IF EXISTS " + t.index).Error; err != nil {
-			return fmt.Errorf("dropping %s: %w", t.index, err)
+		if err := db.Exec("DROP INDEX IF EXISTS " + index).Error; err != nil {
+			return fmt.Errorf("dropping %s: %w", index, err)
 		}
 	}
 	return nil

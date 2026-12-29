@@ -9,9 +9,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 )
 
-// SchemaVersion is the version of the payloads. A changed field is a new
-// version and a new struct.
-const SchemaVersion = 1
+// The versions of the payloads. A changed field is a new version and a new
+// struct.
+const (
+	SchemaVersion               = 1
+	IntegrityAlertSchemaVersion = 2 // IntegrityAlertV2
+)
 
 // The topics. Only Studio raises them.
 const (
@@ -19,9 +22,34 @@ const (
 	TopicBypassFindingOpened  = eventbridge.AgentGovernanceTopicPrefix + "bypass_finding.opened"
 )
 
-// IntegrityAlertV1 is the payload of TopicIntegrityAlertOpened: a tool
+// IntegrityAlertV2 is the payload of TopicIntegrityAlertOpened: a tool
 // definition or instruction file needs an administrator's look
-// (models.IntegrityAlert).
+// (models.IntegrityAlert). Version 1 had no namespace.
+type IntegrityAlertV2 struct {
+	SchemaVersion int       `json:"schema_version"` // IntegrityAlertSchemaVersion
+	EventID       string    `json:"event_id"`
+	Topic         string    `json:"topic"`
+	OccurredAt    time.Time `json:"occurred_at"`
+
+	AlertID uint   `json:"alert_id"`
+	Kind    string `json:"kind"` // models.IntegrityKind
+	// Namespace is the edge's, as models.CanonicalNamespace has it. Each has
+	// its own alert of the same tool or file.
+	Namespace string   `json:"namespace"`
+	AgentType string   `json:"agent_type"`
+	Server    string   `json:"server"` // the tool's MCP server, "" for none
+	Name      string   `json:"name"`   // the tool, or the file's base name
+	Flags     []string `json:"flags,omitempty"`
+
+	// The first session that had it. UserID 0 is unknown.
+	AppID     uint   `json:"app_id"`
+	UserID    uint   `json:"user_id"`
+	SessionID string `json:"session_id"`
+
+	URL string `json:"url"` // the admin page, "" without a site URL
+}
+
+// IntegrityAlertV1 is version 1 of IntegrityAlertV2, which was never sent.
 type IntegrityAlertV1 struct {
 	SchemaVersion int       `json:"schema_version"`
 	EventID       string    `json:"event_id"`
