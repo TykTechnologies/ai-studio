@@ -192,7 +192,7 @@ They work on the LLM endpoints of Microgateways that AI Studio manages, for the 
 - LLMs with authentication plugins;
 - endpoints with [token authentication](./token-authentication.md#turning-it-on-for-an-endpoint) on, unless **Accept App keys too** is on. **Accepted issuers** then doesn't apply to these tokens: the endpoint takes them from every issuer that accepts grants. The agent's App must still hold the LLM.
 
-Claude Tag is not supported.
+Claude Tag (Claude in Slack) is not supported, because its grants may have `typ` `JWT`, which AI Studio doesn't accept as a grant.
 
 ## In the audit trail
 
