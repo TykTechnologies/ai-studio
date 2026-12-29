@@ -1134,8 +1134,9 @@ definitions:
         description: |-
           ApprovalStatus is approved, pending (an auto-provisioned App
           waiting for an approver) or rejected (an auto-provisioned agent
-          member an approver refused: its App is revoked and the binding kept,
-          so the client is refused and not provisioned again).
+          member, or an agent of origin wag, that an approver refused: its App
+          is revoked and the binding kept, so the client is refused and not
+          provisioned again).
         type: string
       auto_provisioned:
         type: boolean
@@ -1159,6 +1160,13 @@ definitions:
       issuer_id:
         type: integer
       kind:
+        type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A pending wag binding is only ever approved by an administrator
+          (services.RequireWAGApprover).
         type: string
       provisioned_permissions:
         description: |-
@@ -5410,6 +5418,11 @@ definitions:
         type: string
       created_at:
         type: string
+      group_id:
+        description: |-
+          GroupID and Priority are set for a team's assignment, which is a row of
+          another table (AgentPolicyGroupAssignment): ID is that row's. Not stored.
+        type: integer
       id:
         type: integer
       invalid:
@@ -5426,6 +5439,8 @@ definitions:
         type: string
       pack_version:
         type: string
+      priority:
+        type: integer
       project_id:
         description: ProjectID nil is the Studio-wide assignment for the agent type.
         type: integer
@@ -7125,7 +7140,8 @@ definitions:
         description: |-
           EffectivePolicies is what sign-in uses: the assignment in force for
           projects in general (no project_id) and in each project with one of
-          its own. It includes packs assigned to a project for every agent type
+          its own. Before the general one come those of teams, by priority, which
+          apply to their members (assignment.group_id). It includes packs assigned to a project for every agent type
           (assignment.agent_type ""), which are not in Policies.
         items:
           $ref: '#/definitions/models.EffectiveAgentPolicy'
@@ -7139,7 +7155,8 @@ definitions:
       policies:
         description: |-
           Policies are the pack assignments of the agent type: the
-          Studio-wide one (no project_id) and the per-project overrides.
+          Studio-wide one (no project_id) and the per-project overrides. Those
+          of teams are only in EffectivePolicies.
         items:
           $ref: '#/definitions/models.AgentPolicyAssignment'
         type: array
@@ -7718,6 +7735,25 @@ definitions:
       enabled:
         type: boolean
     type: object
+  api.TeamPolicyAssignmentInput:
+    properties:
+      agent_type:
+        type: string
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+      group_id:
+        type: integer
+      pack_id:
+        type: string
+      priority:
+        description: |-
+          Priority decides for someone in several teams: the lowest wins. One that
+          another team has is refused. Without one the team keeps its priority, and
+          a new one comes last.
+        type: integer
+    type: object
   api.TokenAuthTemplateMappingInput:
     properties:
       description:
@@ -7753,6 +7789,17 @@ definitions:
           OAuth server: the jwt-bearer grant exchanges one for an access token
           for its subject's Studio user, acting through the client's Agent
           (contract R5).
+        type: boolean
+      accept_wag:
+        description: |-
+          AcceptWAG (off by default, preview) trusts the issuer's Workload
+          Authorization Grants at Studio's OAuth server: an agent the issuer
+          vouches for gets an access token for LLM routes, once an
+          administrator has approved it. ClientIDClaim must then be sub, and
+          TenantClaim iss or pinned in AdditionalClaims; no issuer with this
+          issuer URL may accept any audience or have Studio's own URL as its
+          audience. An update replaces the whole issuer: leaving this out
+          switches it off and ends the tokens issued for its grants.
         type: boolean
       adapter:
         description: |-
@@ -7841,6 +7888,11 @@ definitions:
           Claim names (dot paths allowed); empty means tid, azp, sub and
           permissions.
         type: string
+      wag_token_ttl_seconds:
+        description: |-
+          WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600
+          seconds; 600 when left out or 0.
+        type: integer
     type: object
   api.TokenIssuerOption:
     properties:
@@ -7861,6 +7913,17 @@ definitions:
           (the jwt-bearer grant, contract rule R5): an ID-JAG it signed for
           Studio gets an access token for its subject's Studio user, acting
           through the requesting client's Agent. Off by default; Enterprise.
+        type: boolean
+      accept_wag:
+        description: |-
+          AcceptWAG trusts the issuer's Workload Authorization Grants at
+          Studio's OAuth server (preview): an agent the issuer vouches for gets
+          an access token for LLM routes, once an administrator has approved
+          it. The client id claim must then be sub, and the tenant claim iss or
+          pinned in AdditionalClaims. Off by default; Enterprise.
+
+          An update replaces the whole issuer, as for AcceptIDJAG: one that
+          leaves this out switches WAG off, the safe direction, on purpose.
         type: boolean
       adapter:
         description: |-
@@ -7966,6 +8029,11 @@ definitions:
         type: string
       updated_at:
         type: string
+      wag_token_ttl_seconds:
+        description: |-
+          WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,
+          600 when 0.
+        type: integer
     type: object
   api.ToolCatalogueInput:
     description: Tool Catalogue input model
@@ -10418,6 +10486,11 @@ definitions:
         type: string
       created_at:
         type: string
+      group_id:
+        description: |-
+          GroupID and Priority are set for a team's assignment, which is a row of
+          another table (AgentPolicyGroupAssignment): ID is that row's. Not stored.
+        type: integer
       id:
         type: integer
       invalid:
@@ -10429,6 +10502,8 @@ definitions:
         type: string
       pack_version:
         type: string
+      priority:
+        type: integer
       project_id:
         description: ProjectID nil is the Studio-wide assignment for the agent type.
         type: integer
@@ -10497,8 +10572,9 @@ definitions:
         description: |-
           ApprovalStatus is approved, pending (an auto-provisioned App
           waiting for an approver) or rejected (an auto-provisioned agent
-          member an approver refused: its App is revoked and the binding kept,
-          so the client is refused and not provisioned again).
+          member, or an agent of origin wag, that an approver refused: its App
+          is revoked and the binding kept, so the client is refused and not
+          provisioned again).
         type: string
       auto_provisioned:
         type: boolean
@@ -10516,6 +10592,13 @@ definitions:
       issuer_id:
         type: integer
       kind:
+        type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A pending wag binding is only ever approved by an administrator
+          (services.RequireWAGApprover).
         type: string
       provisioned_permissions:
         description: |-
@@ -10706,6 +10789,11 @@ definitions:
         type: string
       detection:
         $ref: '#/definitions/models.AgentTypeDetection'
+      detection_fixed:
+        description: |-
+          DetectionFixed: the gateway recognises the type in code, so Detection
+          cannot be set. It is not stored.
+        type: boolean
       first_seen_at:
         description: FirstSeenAt and LastSeenAt are nil until the type is seen in
           traffic.
@@ -10756,7 +10844,10 @@ definitions:
       assignment:
         $ref: '#/definitions/models.AgentPolicyAssignment'
       project_id:
-        description: ProjectID nil is every project without an entry of its own.
+        description: |-
+          ProjectID nil is every project without an entry of its own. There, a
+          team's assignment applies to its members, and the first one that does
+          counts.
         type: integer
     type: object
   models.ErrorResponse:
@@ -13914,6 +14005,12 @@ definitions:
         description: |-
           Assigned is the policy that applies now. Its version is empty if the
           pack has none.
+      assigned_to:
+        allOf:
+        - $ref: '#/definitions/services.PolicyTarget'
+        description: |-
+          AssignedTo is what Assigned is assigned to: the agent type in the
+          project, the project, a team of the user, or the agent type Studio-wide.
       id:
         type: string
       last_seen_at:
@@ -13976,6 +14073,16 @@ definitions:
           Version is the one that is shown, "" for a draft, and CurrentVersion the
           one it is compared with, "" for none.
         type: string
+    type: object
+  services.PolicyTarget:
+    properties:
+      agent_type:
+        description: '"" is every agent type of the project'
+        type: string
+      group_id:
+        type: integer
+      project_id:
+        type: integer
     type: object
   services.PolicyVersionRef:
     properties:
@@ -15547,7 +15654,8 @@ paths:
         is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
         (Enterprise). The endpoints are under the same path and need no client_id.
       parameters:
-      - description: 'Agent type: claude-code, codex, opencode or generic'
+      - description: 'Agent type: claude-code, codex, opencode, grok-build, copilot,
+          gemini-cli or generic'
         in: path
         name: agentType
         required: true
@@ -16272,8 +16380,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: A field left out keeps its value. A built-in type has only min_version
-        and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern
+      description: A field left out keeps its value. A built-in type keeps its name,
+        and with detection_fixed it has no pattern to set, as the gateway recognises
+        it itself; a discovered type becomes a custom one. detection.user_agent_pattern
         is used on hub-managed Microgateways only. min_version and blocked_versions
         flag requests and block nothing.
       parameters:
@@ -20101,6 +20210,8 @@ paths:
       description: Creates or changes the App's binding. A client bound to another
         App answers 409, naming that App (and its id in meta.app_id) when the caller
         can read it. A new binding is approved; a changed one keeps its approval state.
+        An issuer that accepts Workload Authorization Grants needs an administrator
+        (403 otherwise).
       parameters:
       - description: App ID
         in: path
@@ -20122,6 +20233,10 @@ paths:
             $ref: '#/definitions/models.AppTokenBinding'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "404":
@@ -20146,7 +20261,8 @@ paths:
         key only. Activating the App also approves it. 409 when the App is not awaiting
         approval, or is an agent that was suspended or revoked meanwhile. Needs the
         publish permission on apps, as activating an App does, and an administrator
-        to approve a SPIFFE ID (403 otherwise). Enterprise.'
+        to approve a SPIFFE ID or an agent that may use Workload Authorization Grants
+        (403 otherwise). Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -20180,10 +20296,11 @@ paths:
   /apps/{id}/token-binding/reject:
     post:
       description: 'Refuses an App auto-provisioned for a token client while approval
-        was required, or an agent registered in the portal: the App is deleted, or
-        for a project''s agent revoked. 409 when the App is not awaiting approval,
-        or is an agent in use already. Needs the delete permission on apps, as deleting
-        an App does. Enterprise.'
+        was required, or an agent registered in the portal: the App is deleted, or,
+        for a project''s agent and one registered with a Workload Authorization Grant,
+        revoked and its client kept refused until its binding or the App is removed.
+        409 when the App is not awaiting approval, or is an agent in use already.
+        Needs the delete permission on apps, as deleting an App does. Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -34479,6 +34596,7 @@ paths:
       - plugins
   /policy-assignments:
     get:
+      description: Those of teams are at /policy-team-assignments.
       parameters:
       - description: Only this pack's
         in: query
@@ -34506,8 +34624,9 @@ paths:
       description: 'To an agent type Studio-wide, to a project, or to an agent type
         in a project, replacing the pack assigned there. The most specific assignment
         applies: agent type in the project, then the project, then the agent type
-        Studio-wide. It follows the pack''s current version. A policy that the agent
-        type cannot use is refused (400). If an agent type there does not enforce
+        for one of the user''s teams (PUT /policy-team-assignments), then the agent
+        type Studio-wide. It follows the pack''s current version. A policy that the
+        agent type cannot use is refused (400). If an agent type there does not enforce
         all that the policy locks, or may not work with it, the answer is a 409 that
         says why, until confirmed_agent_types names the agent type.'
       parameters:
@@ -35105,6 +35224,93 @@ paths:
       security:
       - BearerAuth: []
       summary: Validate a policy
+      tags:
+      - policy-packs
+  /policy-team-assignments:
+    get:
+      description: By agent type and priority. For someone in several teams the lowest
+        priority wins.
+      parameters:
+      - description: Only this pack's
+        in: query
+        name: pack_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/models.AgentPolicyAssignment'
+              type: array
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List the policy pack assignments of teams
+      tags:
+      - policy-packs
+    put:
+      consumes:
+      - application/json
+      description: To an agent type for the members of a team, replacing the pack
+        assigned there (Enterprise). It applies where the project has no assignment,
+        and before the Studio-wide one. Refusals and confirmed_agent_types are as
+        for PUT /policy-assignments.
+      parameters:
+      - description: Assignment
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.TeamPolicyAssignmentInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.AgentPolicyAssignment'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
+      security:
+      - BearerAuth: []
+      summary: Assign a policy pack to a team
+      tags:
+      - policy-packs
+  /policy-team-assignments/{id}:
+    delete:
+      description: 'The next assignment in the order then applies to its members:
+        another team''s, the Studio-wide one, or none.'
+      parameters:
+      - description: Assignment ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove a team's policy pack assignment
       tags:
       - policy-packs
   /project-invites/{id}:
@@ -37654,11 +37860,12 @@ paths:
       - application/json
       description: Studio-wide (no project_id) or for one project. In a project, the
         agent type's own assignment applies first, then the project's assignment for
-        every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version
-        must be the pack's current version, which the assignment follows from then
-        on; tokens issued afterwards carry it. If the agent type does not enforce
-        all that the policy locks, or may not work with it, the answer is a 409 that
-        says why, until confirmed_agent_types names the agent type.
+        every agent type (PUT /policy-assignments), then the one of the user's team
+        (PUT /policy-team-assignments), then the Studio-wide one. pack_version must
+        be the pack's current version, which the assignment follows from then on;
+        tokens issued afterwards carry it. If the agent type does not enforce all
+        that the policy locks, or may not work with it, the answer is a 409 that says
+        why, until confirmed_agent_types names the agent type.
       parameters:
       - description: Agent type
         in: path
@@ -39416,8 +39623,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: Replaces every field. A request header sent as "[redacted]" keeps
-        its stored value. Full administrators.
+      description: 'Replaces every field: an optional one left out is reset to its
+        default, so leaving out accept_wag or accept_id_jag switches it off. A request
+        header sent as "[redacted]" keeps its stored value. Full administrators.'
       parameters:
       - description: Issuer ID
         in: path
@@ -44100,7 +44308,8 @@ paths:
         is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
         (Enterprise). The endpoints are under the same path and need no client_id.
       parameters:
-      - description: 'Agent type: claude-code, codex, opencode or generic'
+      - description: 'Agent type: claude-code, codex, opencode, grok-build, copilot,
+          gemini-cli or generic'
         in: path
         name: agentType
         required: true

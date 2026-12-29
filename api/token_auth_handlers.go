@@ -117,6 +117,18 @@ type TokenIssuerInput struct {
 	// for its subject's Studio user, acting through the client's Agent
 	// (contract R5).
 	AcceptIDJAG bool `json:"accept_id_jag"`
+	// AcceptWAG (off by default, preview) trusts the issuer's Workload
+	// Authorization Grants at Studio's OAuth server: an agent the issuer
+	// vouches for gets an access token for LLM routes, once an
+	// administrator has approved it. ClientIDClaim must then be sub, and
+	// TenantClaim iss or pinned in AdditionalClaims; no issuer with this
+	// issuer URL may accept any audience or have Studio's own URL as its
+	// audience. An update replaces the whole issuer: leaving this out
+	// switches it off and ends the tokens issued for its grants.
+	AcceptWAG bool `json:"accept_wag"`
+	// WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600
+	// seconds; 600 when left out or 0.
+	WAGTokenTTLSeconds int `json:"wag_token_ttl_seconds"`
 }
 
 // TokenIssuerResponse is a token issuer. Literal request header values
@@ -210,7 +222,7 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
 		JITProvisioning: in.JITProvisioning, EmailClaim: in.EmailClaim, NameClaim: in.NameClaim,
 		GroupsClaim: in.GroupsClaim, GroupMapping: in.GroupMapping, DefaultGroupID: in.DefaultGroupID,
-		AcceptIDJAG: in.AcceptIDJAG,
+		AcceptIDJAG: in.AcceptIDJAG, AcceptWAG: in.AcceptWAG, WAGTokenTTLSeconds: in.WAGTokenTTLSeconds,
 	}
 	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {
 		return nil, false
@@ -354,7 +366,7 @@ func (a *API) createTokenIssuer(c *gin.Context) {
 }
 
 // @Summary Replace a token issuer
-// @Description Replaces every field. A request header sent as "[redacted]" keeps its stored value. Full administrators.
+// @Description Replaces every field: an optional one left out is reset to its default, so leaving out accept_wag or accept_id_jag switches it off. A request header sent as "[redacted]" keeps its stored value. Full administrators.
 // @Tags token-auth
 // @Accept json
 // @Produce json
