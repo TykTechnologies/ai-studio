@@ -594,6 +594,25 @@ func TestEvaluate_NotEvaluable(t *testing.T) {
 		{[]string{"deny read:~/**", "allow read:**"}, Call{Path: "/h/a"}, Decision{Gap: NotEvaluable}},
 		{[]string{"deny read:/etc/**"}, Call{}, Decision{Gap: NotEvaluable}},
 		{[]string{"allow read:**", "deny read:x"}, Call{Path: strings.Repeat("/a", maxLength)}, Decision{Gap: NotEvaluable}},
+		// Where these are is not known.
+		{[]string{"allow read:*/**"}, Call{Path: "../../a/b"}, Decision{}},
+		{[]string{"allow read:*/x"}, Call{Path: "../x"}, Decision{}},
+		{[]string{"allow read:*/x"}, Call{Path: `..\x`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:*"}, Call{Path: "a/../.."}, Decision{}},
+		{[]string{"deny read:x"}, Call{Path: "../w/x"}, Decision{Gap: NotEvaluable}},
+		{[]string{"deny read:x"}, Call{Path: "~/w/x"}, Decision{Gap: NotEvaluable}},
+		{[]string{"deny read:**/x"}, Call{Path: "~/w/x"}, Decision{Outcome: Deny, RuleID: "0"}},
+		{[]string{"allow read:~/a/**"}, Call{Path: "a/x"}, Decision{}},
+		{[]string{"deny read:~/a/**"}, Call{Path: "a/x"}, Decision{Gap: NotEvaluable}},
+		{[]string{"allow read:a/**"}, Call{Path: "x", Cwd: "a"}, Decision{}},
+		{[]string{"allow read:a/**"}, Call{Path: "a/b/../x"}, Decision{Outcome: Allow, RuleID: "0"}},
+		// Whether a name of dots and spaces goes up is not known.
+		{[]string{"allow read:C:/a/**"}, Call{Path: `C:\a\.. `, OS: "windows"}, Decision{}},
+		{[]string{"allow read:C:/a/**"}, Call{Path: `C:.. `, Cwd: `C:\a`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:C:/a/**"}, Call{Path: `C:\a\...\x`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:C:/a/**"}, Call{Path: `C:\a\..:s\x`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:a/**"}, Call{Path: `a\.. `, OS: "windows"}, Decision{}},
+		{[]string{"deny read:C:/b/**"}, Call{Path: `C:\a\.. \b\x`, OS: "windows"}, Decision{Gap: NotEvaluable}},
 		// The current directory of another drive is not known, nor is the drive
 		// of a path without one.
 		{[]string{"deny read:C:/a/**"}, Call{Path: `C:a\x`, Cwd: `D:\w`, OS: "windows"}, Decision{Gap: NotEvaluable}},

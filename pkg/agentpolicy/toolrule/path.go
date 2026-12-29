@@ -67,7 +67,8 @@ type location struct {
 }
 
 // unknownDevice is the drive of a path such as \\?\GLOBALROOT\x or \\.\pipe\x.
-// What it leads to is not known, so nothing allows it.
+// What it leads to is not known, so nothing allows it. Any other path whose
+// place is not known has it too.
 const unknownDevice = "//?"
 
 // unknownDrive is the drive of a Windows path that starts with a slash, if the
@@ -106,6 +107,9 @@ func newFile(c Call) subject {
 	var f file
 	home := locate(c.Home, location{}, location{}, windows)
 	cwd := locate(c.Cwd, location{}, home, windows)
+	if !cwd.abs {
+		cwd = location{} // relative paths still start there
+	}
 	for _, p := range []string{c.Path, c.ResolvedPath} {
 		if p == "" {
 			continue
@@ -174,23 +178,28 @@ func locate(p string, cwd, home location, windows bool) location {
 			}
 		}
 	case p == "~" || strings.HasPrefix(p, "~/"):
-		if !home.abs {
-			return out
-		}
 		from, p = home, p[1:]
+		if !home.abs {
+			from = location{drive: unknownDevice}
+		}
 	default:
 		from = cwd
 	}
 	segments := split(p)
+	unknown := false
 	if windows {
 		// Windows ignores dots and spaces at the end of a name, and what
 		// follows a colon is a stream of the same file.
 		for i, s := range segments {
-			s, _, _ = strings.Cut(s, ":")
-			if s != "." && s != ".." {
-				s = strings.TrimRight(s, " .")
+			name, _, stream := strings.Cut(s, ":")
+			if dots := name == "." || name == ".."; dots {
+				unknown = unknown || stream
+			} else {
+				name = strings.TrimRight(name, " .")
+				// Nothing is left of ".. ", which may lead up.
+				unknown = unknown || name == "" && s != ""
 			}
-			segments[i] = s
+			segments[i] = name
 		}
 	}
 	out.abs, out.drive = from.abs, from.drive
@@ -200,6 +209,9 @@ func locate(p string, cwd, home location, windows bool) location {
 	}
 	if clean := path.Clean(joined); clean != "." {
 		out.segments = split(strings.TrimPrefix(clean, "/"))
+	}
+	if unknown || !out.abs && len(out.segments) > 0 && out.segments[0] == ".." {
+		out.abs, out.drive = false, unknownDevice
 	}
 	return out
 }
