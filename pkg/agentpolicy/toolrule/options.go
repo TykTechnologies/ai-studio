@@ -14,10 +14,12 @@ type arguments struct {
 	letters, flags, values string
 	// data are the options, or - for an argument, that can have what the line
 	// writes as the value, since it says nothing to run. With all others, a
-	// device or - is a gap, and with the ones in code also a value that the line
-	// does not say. sets are the ones, or - for any argument, that name a
-	// variable, and unsafe the ones that count as starting a program.
-	data, code, sets, unsafe string
+	// device or - is a gap, and so is a value of an option that the line does not
+	// say in full. Only the ones in partly can have that: the program's own help
+	// says that it is a name, a number, a text, a directory or a file to write.
+	// sets are the ones, or - for any argument, that name a variable, and unsafe
+	// the ones that count as starting a program.
+	data, partly, sets, unsafe string
 	// assigns: an argument with a = sets a variable of make. ends: no option
 	// comes after "--". rest: neither after the first
 	// argument. bare: there is no argument. names: an option with one dash is
@@ -34,9 +36,6 @@ type arguments struct {
 // was not is not in here.
 var programs, groups = parseOptions(options)
 
-// onlyExpansion is a value of which the line says nothing.
-var onlyExpansion = regexp.MustCompile("^(\\$([A-Za-z0-9_@*#?!-]+|\\{[^}]*\\}|\\(.*\\))|`.*`)$")
-
 // number is a value with a dash that is no option.
 var number = regexp.MustCompile(`^-[0-9]+$`)
 
@@ -50,8 +49,8 @@ func optionLike(value string) bool {
 //
 //	-x --long    an option            -xyz      the same as -x -y -z
 //	-x: --long:  one with a value     --long=   one with a value in its word
-//	-x:<         its value is code    -x:>      its value is data
-//	                                  >         an argument is data
+//	-x:>         its value is data    >         an argument is data
+//	-x:~         see partly
 //	-x:$         it sets a variable   $         an argument is a variable
 //	-x:!         it is unsafe         =         see assigns
 //	--           see ends
@@ -93,7 +92,7 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 		a.letters += b.letters
 		list(&a.flags, b.flags)
 		list(&a.values, b.values)
-		list(&a.code, b.code)
+		list(&a.partly, b.partly)
 		list(&a.data, b.data)
 		list(&a.sets, b.sets)
 		list(&a.unsafe, b.unsafe)
@@ -102,10 +101,10 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 	case value:
 		list(&a.values, option)
 		switch kind {
-		case "<":
-			list(&a.code, option)
 		case ">":
 			list(&a.data, option)
+		case "~":
+			list(&a.partly, option)
 		case "$":
 			list(&a.sets, option)
 		case "!":
@@ -166,11 +165,15 @@ func (a arguments) option(w word) (name, value string, next, known bool) {
 }
 
 // harmless reports whether an option, or - for an argument, can have a value.
-func (a arguments) harmless(option, value string) bool {
+// expands: the line does not say all of it.
+func (a arguments) harmless(option, value string, expands bool) bool {
 	switch {
 	case !has(a.data, option) && (value == "-" || device(strings.TrimLeft(value, "@=")) && value != "/dev/null"):
 		return false
-	case has(a.code, option) && onlyExpansion.MatchString(value):
+	case option == "--build-arg": // of docker
+		name, _, _ := strings.Cut(value, "=")
+		return identifier.MatchString(name) && !strings.HasPrefix(name, "BUILDKIT_")
+	case expands && option != "-" && !a.any && !has(a.data+" "+a.partly, option):
 		return false
 	case has(a.sets, option):
 		return configures(value)
@@ -188,7 +191,7 @@ func (a arguments) runNothing(words []word) bool {
 		option = ""
 		switch {
 		case of != "" && !w.splits && !w.braces:
-			if optionLike(w.text) || a.loose && w.anyOption() || !a.harmless(of, w.text) {
+			if optionLike(w.text) || a.loose && w.anyOption() || !a.harmless(of, w.text, w.expands) {
 				return false
 			}
 			continue
@@ -201,14 +204,14 @@ func (a arguments) runNothing(words []word) bool {
 			ended = true
 			continue
 		case ended || len(w.text) < 2 || w.text[0] != '-':
-			if a.bare || a.assigns && w.expands || !a.harmless("-", w.text) {
+			if a.bare || a.assigns && w.expands || !a.harmless("-", w.text, w.expands) {
 				return false
 			}
 			ended = ended || a.rest
 			continue
 		}
 		name, value, next, known := a.option(w)
-		if !known || !next && !a.harmless(name, value) {
+		if !known || !next && !a.harmless(name, value, w.expands) {
 			return false
 		}
 		if next {
@@ -233,7 +236,7 @@ func (a arguments) subcommand(args []word) (at int, safe bool) {
 			value = args[at].text
 			safe = safe && !optionLike(value)
 		}
-		safe = safe && a.harmless(name, value)
+		safe = safe && a.harmless(name, value, false)
 	}
 	return at, safe
 }
@@ -262,15 +265,15 @@ func followed(name string, args []word) bool {
 
 // options is the table for parseOptions.
 const options = `
-tar: -cxtruzjJvpahkmOPSU -f:> -C: -T: -X:> --file:> --directory: --exclude: --exclude-from:> --files-from: --strip-components: --owner: --group: --mtime: --create --extract --list --gzip --bzip2 --xz --zstd --verbose --no-same-owner --no-same-permissions --numeric-owner --no-recursion --version --help -- >
+tar: -cxtruzjJvpahkmOPSU -f:> -C:~ -T: -X:> --file:> --directory:~ --exclude:~ --exclude-from:> --files-from: --strip-components: --owner: --group: --mtime: --create --extract --list --gzip --bzip2 --xz --zstd --verbose --no-same-owner --no-same-permissions --numeric-owner --no-recursion --version --help -- >
 rsync: -avzhrlptgoDnqxcuHAXPRSWi --exclude: --include: --exclude-from:> --include-from:> --files-from:> --bwlimit: --timeout: --chmod: --chown: --max-size: --min-size: --info: --archive --compress --recursive --verbose --quiet --delete --delete-after --delete-before --delete-excluded --progress --partial --stats --dry-run --checksum --update --inplace --ignore-existing --human-readable --links --copy-links --relative --itemize-changes --size-only --existing --no-perms --no-owner --no-group --list-only --version --help -- >
 scp: -rpqCvB346 -i: -P: -l: -c: -- >
 fd: -HIusigaLp0l -e: -t: -d: -E: -S: --extension: --type: --max-depth: --min-depth: --exclude: --color: --changed-within: --size: --hidden --no-ignore --follow --absolute-path --full-path --print0 --glob --fixed-strings --ignore-case --case-sensitive --list-details --version --help -- >
 rg: -nilcvwxFUSsNHoquaLP0 -e: -g: -t: -T: -A: -B: -C: -m: -f:> -M: -r: -j: --regexp: --glob: --iglob: --type: --type-not: --context: --after-context: --before-context: --max-count: --max-columns: --max-depth: --color: --sort: --replace: --threads: --files --hidden --no-ignore --line-number --no-line-number --no-heading --heading --files-with-matches --files-without-match --count --ignore-case --smart-case --fixed-strings --word-regexp --multiline --only-matching --json --no-messages --pcre2 --stats --invert-match --no-filename --with-filename --vimgrep --trim --null --column --quiet --version --help -- >
 split: -d -b: -l: -n: -a: --lines: --bytes: --number: --suffix-length: --version --help -- >
 sort: -nrufbghVMscCmzdiR -k: -t: -o:> -S: -T: --key: --output:> --field-separator: --parallel: --buffer-size: --temporary-directory: --numeric-sort --reverse --unique --human-numeric-sort --version-sort --general-numeric-sort --stable --zero-terminated --ignore-case --version --help -- >
-make: = -ksnBqweirRSvph -C: -f:< -o: -W: --directory: --file:< --makefile:< --silent --quiet --keep-going --dry-run --just-print --always-make --question --ignore-errors --no-print-directory --print-directory --no-builtin-rules --trace --version --help --jobs= -j=
-cmake: -S: -B: -G: -D:$ -U: -C:< -P:< -T: -A: -j= -L -N --build: --install: --target: -t: --config: --prefix: --component: --preset: --parallel= --log-level= --clean-first --verbose -v --fresh --version --help
+make: = -ksnBqweirRSvph -C:~ -f: -o: -W: --directory:~ --file: --makefile: --silent --quiet --keep-going --dry-run --just-print --always-make --question --ignore-errors --no-print-directory --print-directory --no-builtin-rules --trace --version --help --jobs= -j=
+cmake: -S: -B: -G: -D:$ -U: -C: -P: -T: -A: -j= -L -N --build: --install: --target: -t: --config: --prefix: --component: --preset: --parallel= --log-level= --clean-first --verbose -v --fresh --version --help
 wget: -qcNSrkpmEnvdH -O:> -P: -o:> -U: -T: -t: --output-document:> --header: --directory-prefix: --timeout: --tries: --user-agent: --post-data: --user: --password: --wait: --output-file:> --quiet --continue --no-check-certificate --spider --show-progress --no-verbose --recursive --no-parent --mirror --content-disposition --no-clobber --version --help --
 tcpdump: -nveAXqtlKNpxS -i: -w:> -r:> -c: -s:
 hash: -rldt
@@ -285,8 +288,8 @@ more: >
 most: >
 
 go: names -C:
-go build: names -o: -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
-go test: names -o: -run: -skip: -list: -tags: -C: -p: -count: -timeout: -bench: -benchtime: -coverprofile: -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile: -cpuprofile: -v -race -short -json -x -n -a -c -cover -failfast -benchmem -trimpath -buildvcs
+go build: names -o:~ -tags:~ -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
+go test: names -o:~ -run:~ -skip:~ -list: -tags:~ -C: -p: -count:~ -timeout:~ -bench:~ -benchtime:~ -coverprofile: -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile: -cpuprofile: -v -race -short -json -x -n -a -c -cover -failfast -benchmem -trimpath -buildvcs
 go vet: names -tags: -C: -p: -mod: -v -race -json -x -n -a -c -trimpath -buildvcs
 go list: names -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -u -m -cover -trimpath -buildvcs -e -deps -test -versions
 go env: names -C: -json -x -n -u
@@ -308,7 +311,7 @@ go mod why: names -m -vendor
 go mod edit: names -json -fmt -print -go= -require= -droprequire= -replace= -dropreplace= -module=
 go work use: names -r
 
-helm: -n: --namespace: --kube-context: --kubeconfig:< --debug --help -h
+helm: -n: --namespace: --kube-context: --kubeconfig: --debug --help -h
 helm template: -n: -f: -s: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --kubeconfig: --show-only: -ah --wait --atomic --create-namespace --dry-run --debug --devel --generate-name --skip-crds --include-crds --force --help
 helm install: -n: -f: -o: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --output: --kubeconfig: -h --wait --atomic --create-namespace --dry-run --debug --devel --generate-name --skip-crds --force --help
 helm upgrade: -n: -f: -o: --namespace: --values: --version: --kube-context: --set: --set-string: --set-file: --timeout: --repo: --output: --kubeconfig: -h --install --wait --atomic --create-namespace --dry-run --debug --devel --skip-crds --force --reuse-values --reset-values --help
@@ -383,13 +386,13 @@ bun build: --outdir: --outfile: --target: --format: --minify --splitting --watch
 bun outdated, bun pm ls, bun pm cache, bun pm bin, bun pm hash, bun why, bun info, bun audit, bun link, bun unlink, bun publish:
 bun init: bare -y
 deno: -Vhq --version --help --quiet
-deno test: -AqNRWE --allow-all --allow-net --allow-net= --allow-read --allow-read= --allow-write --allow-write= --allow-env --allow-env= --no-check --parallel --quiet --watch --filter: --coverage --coverage= --fail-fast --doc --reload --unstable --reporter: -c:< --config:< --
-deno bench: -AqNRWE --allow-all --allow-net --allow-net= --allow-read --allow-read= --allow-write --allow-write= --allow-env --allow-env= --no-check --quiet --watch --filter: --reload --unstable -c:< --config:< --
-deno check: -q --all --quiet --reload --doc -c:< --config:<
-deno cache: -q --quiet --reload -c:< --config:<
-deno fmt: -q --check --quiet --watch --ignore= --ext: --line-width: --indent-width: --use-tabs --single-quote -c:< --config:< >
-deno lint: -q --fix --json --compact --quiet --rules --watch --ignore= -c:< --config:< >
-deno task: -qr --quiet --recursive -f: --filter: --cwd: -c:< --config:< rest
+deno test: -AqNRWE --allow-all --allow-net --allow-net= --allow-read --allow-read= --allow-write --allow-write= --allow-env --allow-env= --no-check --parallel --quiet --watch --filter: --coverage --coverage= --fail-fast --doc --reload --unstable --reporter: -c: --config: --
+deno bench: -AqNRWE --allow-all --allow-net --allow-net= --allow-read --allow-read= --allow-write --allow-write= --allow-env --allow-env= --no-check --quiet --watch --filter: --reload --unstable -c: --config: --
+deno check: -q --all --quiet --reload --doc -c: --config:
+deno cache: -q --quiet --reload -c: --config:
+deno fmt: -q --check --quiet --watch --ignore= --ext: --line-width: --indent-width: --use-tabs --single-quote -c: --config: >
+deno lint: -q --fix --json --compact --quiet --rules --watch --ignore= -c: --config: >
+deno task: -qr --quiet --recursive -f: --filter: --cwd: -c: --config: rest
 deno install: -qDgf --quiet --dev --global --force --npm --jsr --frozen --entrypoint
 deno add: -qD --quiet --dev --npm --jsr --frozen
 deno remove: -qg --quiet --global --frozen
@@ -447,9 +450,9 @@ pipenv check, pipenv clean, pipenv graph, pipenv verify, pipenv requirements:
 hatch: --version --help -h -v -q
 hatch build: -t: --target: -c --clean --hooks-only --no-hooks
 hatch env create, hatch env find, hatch env prune, hatch env remove, hatch env show, hatch clean, hatch config find, hatch config show, hatch dep show, hatch new, hatch project metadata, hatch publish, hatch python install, hatch python show, hatch python find, hatch status, hatch version, hatch fmt, hatch test:
-tox: -qvpr -e: -c:< -f: --version --help --recreate --notest --parallel= --skip-missing-interpreters= --workdir:
-tox l, tox list: -qvr -c:< -f: --recreate --notest
-tox run, tox r, tox config, tox c, tox run-parallel, tox p: -qvr -e: -c:< -f: --recreate --notest
+tox: -qvpr -e: -c: -f: --version --help --recreate --notest --parallel= --skip-missing-interpreters= --workdir:
+tox l, tox list: -qvr -c: -f: --recreate --notest
+tox run, tox r, tox config, tox c, tox run-parallel, tox p: -qvr -e: -c: -f: --recreate --notest
 conda: --version -V --help -h
 @conda: -yqvh -n: -p: --name: --prefix: --yes --quiet --verbose --json --dry-run --offline
 conda install, conda update, conda upgrade: @conda -c: --channel: --file: --override-channels --no-deps --freeze-installed --all --force-reinstall --strict-channel-priority
@@ -480,12 +483,12 @@ git diff: -pusbRzaW0123456789 -U= -M= -C= -B= -S: -G: --stat --stat= --shortstat
 git diff-tree, git diff-index, git diff-files: @diff -wrmcq --root --no-commit-id --cached --cc --stdin >
 git status: -sbvz -u= --short --branch --porcelain --porcelain= --long --verbose --show-stash --ahead-behind --no-ahead-behind --untracked-files --untracked-files= --ignored --ignored= --ignore-submodules --ignore-submodules= --column --no-column --no-renames --renames -- any >
 git add: -ApunfvNie --all --update --patch --interactive --dry-run --force --verbose --intent-to-add --ignore-errors --ignore-missing --renormalize --edit --refresh --no-all --sparse --chmod= --pathspec-from-file:> -- any >
-git commit: -asvnpqeioz -S= -u= -m: -F:> -C: -c: -t:> --message: --file:> --author: --date: --template:> --reuse-message: --reedit-message: --fixup: --squash: --cleanup: --pathspec-from-file:> --all --amend --no-edit --edit --no-verify --verify --allow-empty --allow-empty-message --signoff --no-signoff --verbose --quiet --dry-run --short --porcelain --long --branch --patch --include --only --gpg-sign --gpg-sign= --no-gpg-sign --reset-author --no-post-rewrite --status --no-status -- >
+git commit: -asvnpqeioz -S= -u= -m:~ -F:> -C: -c: -t:> --message:~ --file:> --author: --date: --template:> --reuse-message: --reedit-message: --fixup: --squash: --cleanup: --pathspec-from-file:> --all --amend --no-edit --edit --no-verify --verify --allow-empty --allow-empty-message --signoff --no-signoff --verbose --quiet --dry-run --short --porcelain --long --branch --patch --include --only --gpg-sign --gpg-sign= --no-gpg-sign --reset-author --no-post-rewrite --status --no-status -- >
 git checkout: -fqtlmp2 -b: -B: --orphan: --pathspec-from-file:> --ours --theirs --track --no-track --guess --no-guess --detach --force --quiet --patch --merge --conflict= --recurse-submodules --no-recurse-submodules --progress --no-progress --ignore-other-worktrees --overlay --no-overlay -- any >
 git switch: -dfqtm -c: -C: --create: --force-create: --orphan: --detach --force --discard-changes --track --no-track --guess --no-guess --quiet --merge --ignore-other-worktrees --progress -- any >
 git branch: -arvdDmMcCfqlit -u: --set-upstream-to: --points-at: --sort: --format: --all --remotes --list --delete --move --copy --force --verbose --quiet --merged --no-merged --contains --no-contains --show-current --unset-upstream --track --no-track --edit-description --create-reflog --ignore-case --column --no-column --color --no-color --abbrev= --no-abbrev -- any >
 git tag: -asfdlvi -n= -m: -F:> -u: --message: --file:> --local-user: --points-at: --sort: --format: --cleanup: --annotate --sign --no-sign --force --delete --list --verify --contains --no-contains --merged --no-merged --column --create-reflog --ignore-case -- any >
-git merge: -qven -S= -m: -F:> -X: --message: --file:> --strategy-option: --into-name: --cleanup: --no-ff --ff --ff-only --squash --no-squash --commit --no-commit --abort --continue --quit --edit --no-edit --stat --no-stat --log --log= --allow-unrelated-histories --autostash --no-autostash --no-verify --verify-signatures --signoff --quiet --verbose --progress --gpg-sign --no-gpg-sign >
+git merge: -qven -S= -m:~ -F:> -X: --message:~ --file:> --strategy-option: --into-name: --cleanup: --no-ff --ff --ff-only --squash --no-squash --commit --no-commit --abort --continue --quit --edit --no-edit --stat --no-stat --log --log= --allow-unrelated-histories --autostash --no-autostash --no-verify --verify-signatures --signoff --quiet --verbose --progress --gpg-sign --no-gpg-sign >
 git cherry-pick: -xnes -S= -m: -X: --mainline: --strategy-option: --no-commit --edit --no-edit --signoff --continue --abort --skip --quit --ff --allow-empty --allow-empty-message --keep-redundant-commits --gpg-sign --no-gpg-sign >
 git revert: -nes -S= -m: -X: --mainline: --strategy-option: --no-commit --edit --no-edit --signoff --continue --abort --skip --quit --gpg-sign --no-gpg-sign >
 git reset: -qpN --soft --mixed --hard --merge --keep --quiet --patch --no-refresh --intent-to-add --pathspec-from-file:> -- any >
@@ -508,7 +511,7 @@ git remote show: -n >
 git remote set-head: -ad --delete --auto >
 git remote update: -p --prune >
 git remote set-branches: --add >
-git worktree add: -fdq -b: -B: --force --detach --checkout --no-checkout --lock --reason: --track --no-track --guess-remote --quiet >
+git worktree add: -fdq -b:~ -B: --force --detach --checkout --no-checkout --lock --reason: --track --no-track --guess-remote --quiet >
 git worktree list: -vz --porcelain --verbose >
 git worktree remove, git worktree move: -f --force >
 git worktree prune: -nv --dry-run --verbose --expire: >
@@ -557,7 +560,7 @@ git replace: -dlf --list --delete --force --format= >
 git help: -agc --all --guides >
 git version: --build-options >
 git archive: -vl -o:> --output:> --format: --prefix: --verbose --list -- >
-git clone: -qvnls -b: -o: -j: --branch: --depth: --origin: --reference: --jobs: --recurse-submodules --recursive --bare --mirror --single-branch --no-tags --no-checkout --quiet --verbose --progress --shallow-submodules --sparse --local --filter= -- >
+git clone: -qvnls -b:~ -o: -j: --branch:~ --depth: --origin: --reference: --jobs: --recurse-submodules --recursive --bare --mirror --single-branch --no-tags --no-checkout --quiet --verbose --progress --shallow-submodules --sparse --local --filter= -- >
 git fetch: -apqtvfnuk -j: --depth: --deepen: --jobs: --all --prune --tags --no-tags --force --quiet --unshallow --verbose --dry-run --prune-tags --recurse-submodules --no-recurse-submodules --progress --multiple -- >
 git grep: -nilvwcEFGPhHqIoWpaLz -e: -f:> -A: -B: -C: -m: --max-depth: --line-number --ignore-case --files-with-matches --name-only --untracked --cached --count --word-regexp --extended-regexp --fixed-strings --perl-regexp --no-index --heading --break --and --or --not --show-function --all-match --recurse-submodules --quiet --only-matching -- >
 git ls-remote: -htq --sort: --heads --tags --refs --symref --exit-code --quiet --get-url -- >
@@ -573,12 +576,12 @@ git submodule sync: -q --quiet --recursive -- >
 git submodule status: -q --quiet --cached --recursive -- >
 
 docker: -Dhv --debug --tls --tlsverify --version --help --context: -c: -H: --host: --config: -l: --log-level:
-@docker-ls: -q -f: --quiet --filter: --format: --no-trunc
+@docker-ls: -q -f:~ --quiet --filter:~ --format:~ --no-trunc
 docker ps, docker container ls, docker container list, docker container ps: @docker-ls -als -n: --all --latest --size --last:
 docker images, docker image ls, docker image list: @docker-ls -a --all --digests --tree
 docker volume ls, docker volume list, docker network ls, docker network list: -q -f: --quiet --filter: --format:
 docker context ls, docker context list, docker compose images: -q --quiet --format:
-docker build, docker buildx build, docker buildx b, docker image build, docker builder build: -q -t: -f:< -o:> -m: --tag: --file:< --build-arg: --build-context: --target: --platform: --progress: --output:> --cache-from: --cache-to: --label: --secret: --ssh: --network: --iidfile:> --metadata-file:> --no-cache-filter: --shm-size: --add-host: --builder: --memory: --no-cache --pull --push --load --quiet --provenance= --sbom= --rm --force-rm
+docker build, docker buildx build, docker buildx b, docker image build, docker builder build: -q -t:~ -f: -o:> -m: --tag:~ --file: --build-arg: --build-context: --target:~ --platform:~ --progress: --output:> --cache-from: --cache-to: --label:~ --secret: --ssh: --network: --iidfile:> --metadata-file:> --no-cache-filter: --shm-size: --add-host: --builder: --memory: --no-cache --pull --push --load --quiet --provenance= --sbom= --rm --force-rm
 docker tag, docker port, docker wait: any
 docker buildx ls, docker buildx version, docker buildx use, docker diff, docker image tag, docker rename, docker pause, docker unpause, docker top, docker logout, docker import, docker context use, docker context show, docker context rm, docker plugin ls, docker plugin inspect, docker manifest create, docker manifest push, docker compose version, docker compose start, docker compose pause, docker compose unpause, docker compose top, docker compose wait, docker compose stats: >
 docker buildx inspect: --bootstrap
@@ -614,7 +617,7 @@ docker volume rm, docker network rm: -f --force any
 docker network disconnect: -f --force
 docker network connect: --ip: --alias:
 docker manifest inspect: -v --verbose --insecure
-docker compose: -f:< --file:< -p: --project-name: --profile: --env-file: --project-directory: --ansi: --parallel: --progress: --compatibility --dry-run --verbose --version -v --help
+docker compose: -f: --file: -p: --project-name: --profile: --env-file: --project-directory: --ansi: --parallel: --progress: --compatibility --dry-run --verbose --version -v --help
 docker compose up: -dwy -t: --detach --build --no-build --force-recreate --no-recreate --always-recreate-deps --no-deps --no-start --remove-orphans --wait --wait-timeout: --scale: --pull: --quiet-pull --abort-on-container-exit --abort-on-container-failure --exit-code-from: --renew-anon-volumes --timeout: --attach: --no-attach: --attach-dependencies --no-log-prefix --no-color --timestamps --watch --yes
 docker compose down: -v -t: --volumes --remove-orphans --rmi: --timeout:
 docker compose ps: -aq --all --quiet --services --orphans --no-trunc --format: --filter: --status:
@@ -635,7 +638,7 @@ docker compose watch: --no-up --quiet
 podman: --version -v --help -h --log-level:
 podman ps: -aqls -f: --all --quiet --latest --size --no-trunc --filter: --format:
 podman images: -aq -f: --all --quiet --digests --no-trunc --filter: --format: --sort:
-podman build: -q -t: -f:< --tag: --file:< --build-arg: --target: --platform: --label: --no-cache --quiet --layers --rm --force-rm
+podman build: -q -t: -f: --tag: --file: --build-arg: --target: --platform: --label: --no-cache --quiet --layers --rm --force-rm
 podman logs: -ft --follow --timestamps --tail: --since: --until:
 podman inspect: -sl -f: --size --format: --type:
 podman pull, podman push: -q --quiet
@@ -645,14 +648,14 @@ podman rmi: -af --all --force
 podman login: -u: -p: --username: --password: --password-stdin
 podman start, podman kill, podman cp, podman tag, podman untag, podman port, podman history, podman diff, podman info, podman version, podman logout, podman top, podman wait, podman pause, podman unpause, podman volume ls, podman volume create, podman volume inspect, podman volume rm, podman network ls, podman network create, podman network inspect, podman network rm: >
 
-@kubectl: -n: --namespace: --context: --cluster: --kubeconfig:< --user: -s: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help
+@kubectl: -n:~ --namespace:~ --context: --cluster: --kubeconfig: --user: -s: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help
 kubectl: @kubectl
-kubectl get: @kubectl -AwR -o: -l: -f:> -k: -L: --output: --selector: --field-selector: --filename:> --label-columns: --sort-by: --template: --chunk-size: --raw: --subresource: --all-namespaces --watch --watch-only --no-headers --show-labels --show-kind --show-managed-fields --ignore-not-found --recursive --output-watch-events
-kubectl describe: @kubectl -AR -l: -f:> -k: --selector: --filename:> --all-namespaces --recursive
-kubectl logs: @kubectl -fp -c: -l: --container: --selector: --tail: --since: --since-time: --max-log-requests: --limit-bytes: --pod-running-timeout: --follow --previous --timestamps --all-containers --all-pods --prefix --ignore-errors
-kubectl apply: @kubectl -R -f:< -k: -l: -o: --filename:< --kustomize: --selector: --output: --field-manager: --timeout: --grace-period: --recursive --server-side --force-conflicts --prune --dry-run= --validate= --wait --force --all --overwrite
-kubectl create configmap, kubectl create cm: @kubectl -o: --output: --from-literal: --from-file:> --from-env-file:> --save-config --dry-run=
-kubectl create secret generic: @kubectl -o: --output: --from-literal: --from-file:> --from-env-file:> --type: --save-config --dry-run=
+kubectl get: @kubectl -AwR -o: -l:~ -f:> -k: -L: --output: --selector:~ --field-selector:~ --filename:> --label-columns: --sort-by: --template: --chunk-size: --raw: --subresource: --all-namespaces --watch --watch-only --no-headers --show-labels --show-kind --show-managed-fields --ignore-not-found --recursive --output-watch-events
+kubectl describe: @kubectl -AR -l:~ -f:> -k: --selector:~ --filename:> --all-namespaces --recursive
+kubectl logs: @kubectl -fp -c:~ -l:~ --container:~ --selector:~ --tail:~ --since:~ --since-time: --max-log-requests: --limit-bytes: --pod-running-timeout: --follow --previous --timestamps --all-containers --all-pods --prefix --ignore-errors
+kubectl apply: @kubectl -R -f: -k: -l: -o: --filename: --kustomize: --selector: --output: --field-manager: --timeout: --grace-period: --recursive --server-side --force-conflicts --prune --dry-run= --validate= --wait --force --all --overwrite
+kubectl create configmap, kubectl create cm: @kubectl -o: --output: --from-literal:~ --from-file:> --from-env-file:> --save-config --dry-run=
+kubectl create secret generic: @kubectl -o: --output: --from-literal:~ --from-file:> --from-env-file:> --type: --save-config --dry-run=
 kubectl create secret tls: @kubectl -o: --output: --cert:> --key:> --save-config --dry-run=
 kubectl create secret docker-registry: @kubectl -o: --output: --docker-server: --docker-username: --docker-password: --docker-email: --save-config --dry-run=
 kubectl create namespace, kubectl create ns, kubectl create serviceaccount, kubectl create sa: @kubectl -o: --output: --save-config --dry-run=
@@ -664,9 +667,9 @@ kubectl create role, kubectl create clusterrole: @kubectl -o: --output: --verb: 
 kubectl create rolebinding, kubectl create clusterrolebinding: @kubectl -o: --output: --clusterrole: --serviceaccount: --group: --save-config --dry-run=
 kubectl create ingress: @kubectl -o: --output: --class: --rule: --annotation: --save-config --dry-run=
 kubectl create token: @kubectl -o: --output: --duration: --audience: >
-kubectl create: @kubectl -R -f:< -k: -o: --filename:< --output: --save-config --dry-run= --recursive
-kubectl replace: @kubectl -R -f:< -k: -o: --filename:< --output: --grace-period: --timeout: --force --recursive --save-config --dry-run= --validate= --wait
-kubectl delete: @kubectl -AR -f:> -k: -l: -o: --filename:> --kustomize: --selector: --field-selector: --output: --grace-period: --timeout: --all --all-namespaces --force --now --wait --ignore-not-found --recursive --cascade= --dry-run=
+kubectl create: @kubectl -R -f: -k: -o: --filename: --output: --save-config --dry-run= --recursive
+kubectl replace: @kubectl -R -f: -k: -o: --filename: --output: --grace-period: --timeout: --force --recursive --save-config --dry-run= --validate= --wait
+kubectl delete: @kubectl -AR -f:> -k: -l:~ -o: --filename:> --kustomize: --selector:~ --field-selector: --output: --grace-period: --timeout: --all --all-namespaces --force --now --wait --ignore-not-found --recursive --cascade= --dry-run=
 kubectl rollout status: @kubectl -R -l: -f:> -k: --selector: --filename:> --recursive --timeout: --revision: --watch --watch= -w
 kubectl rollout restart: @kubectl -R -l: -f:> -k: --selector: --filename:> --recursive
 kubectl rollout undo, kubectl rollout history, kubectl rollout pause, kubectl rollout resume: @kubectl -R -l: -f: -k: --selector: --filename: --recursive
@@ -690,19 +693,19 @@ kubectl autoscale: @kubectl -f: --min: --max: --cpu-percent: --name: --dry-run=
 kubectl auth can-i: @kubectl -Aq --list --quiet --all-namespaces --subresource:
 kubectl auth whoami: @kubectl -o: --output:
 kubectl config view: @kubectl -o: --output: --minify --raw --flatten
-kubectl config set-context: --namespace: --context: --cluster: --kubeconfig:< --user: -s: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help --current
+kubectl config set-context: --namespace: --context: --cluster: --kubeconfig: --user: -s: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help --current
 kubectl config current-context, kubectl config get-contexts, kubectl config use-context, kubectl config get-clusters, kubectl config get-users, kubectl config rename-context, kubectl config delete-context, kubectl api-versions, kubectl cluster-info, kubectl cordon, kubectl uncordon, kubectl taint, kubectl edit, kubectl completion, kubectl options, kubectl kustomize, kubectl certificate approve, kubectl certificate deny: @kubectl
-kubectl config set-cluster: -n: --namespace: --context: --cluster: --kubeconfig:< --user: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help
+kubectl config set-cluster: -n: --namespace: --context: --cluster: --kubeconfig: --user: --server: --as: --as-group: --request-timeout: --insecure-skip-tls-verify -h --help
 
 gh: --version --help
-@gh: -R: --repo: --help
-@gh-json: @gh -q: -t: --json: --jq: --template:
+@gh: -R:~ --repo:> --help
+@gh-json: @gh -q:~ -t: --json:~ --jq:~ --template:
 gh pr view, gh issue view: @gh-json -cw --comments --web any
-gh pr list: @gh-json -dw -L: -s: -S: -l: -A: -a: -B: -H: --limit: --state: --search: --label: --author: --assignee: --base: --head: --app: --draft --web
+gh pr list: @gh-json -dw -L:~ -s:~ -S:~ -l:~ -A:~ -a: -B:~ -H:~ --limit:~ --state:~ --search:~ --label:~ --author:~ --assignee: --base:~ --head:~ --app: --draft --web
 gh pr status: @gh-json -c --conflict-status
 gh pr diff: @gh -w --name-only --patch --color: --web any
 gh pr checks: @gh-json -w -i: --watch --required --fail-fast --interval: --web any
-gh pr create: @gh -dfwe -t: -b: -F:> -B: -H: -l: -a: -r: -m: -p: -T: --title: --body: --body-file:> --base: --head: --label: --assignee: --reviewer: --milestone: --project: --template: --draft --fill --fill-first --fill-verbose --web --dry-run --no-maintainer-edit --editor
+gh pr create: @gh -dfwe -t:~ -b:~ -F:> -B:~ -H:~ -l:~ -a:~ -r:~ -m:~ -p: -T: --title:~ --body:~ --body-file:> --base:~ --head:~ --label:~ --assignee:~ --reviewer:~ --milestone:~ --project: --template: --draft --fill --fill-first --fill-verbose --web --dry-run --no-maintainer-edit --editor
 gh pr edit: @gh -t: -b: -F:> -B: -m: --title: --body: --body-file:> --base: --milestone: --add-label: --remove-label: --add-assignee: --remove-assignee: --add-reviewer: --remove-reviewer: --add-project: --remove-project: any
 gh pr merge: @gh -dmrs -t: -b: -F:> -A: --auto --disable-auto --admin --delete-branch --merge --rebase --squash --subject: --body: --body-file:> --author-email: --match-head-commit: any
 gh pr checkout: @gh -f -b: --branch: --force --detach --recurse-submodules any
@@ -712,14 +715,14 @@ gh pr close: @gh -d -c: --comment: --delete-branch any
 gh pr ready: @gh --undo any
 gh pr reopen, gh issue reopen: @gh -c: --comment:
 gh pr update-branch: @gh --rebase
-gh issue list: @gh-json -w -L: -s: -S: -l: -A: -a: -m: --limit: --state: --search: --label: --author: --assignee: --milestone: --mention: --app: --web
+gh issue list: @gh-json -w -L:~ -s:~ -S:~ -l:~ -A:~ -a: -m: --limit:~ --state:~ --search:~ --label:~ --author:~ --assignee: --milestone: --mention: --app: --web
 gh issue status: @gh-json
-gh issue create: @gh -we -t: -b: -F:> -l: -a: -m: -p: -T: --title: --body: --body-file:> --label: --assignee: --milestone: --project: --template: --web --editor
+gh issue create: @gh -we -t:~ -b:~ -F:> -l:~ -a:~ -m: -p: -T: --title:~ --body:~ --body-file:> --label:~ --assignee:~ --milestone: --project: --template: --web --editor
 gh issue edit: @gh -t: -b: -F:> -m: --title: --body: --body-file:> --milestone: --add-label: --remove-label: --add-assignee: --remove-assignee: --add-project: --remove-project: any
 gh issue close: @gh -c: -r: --comment: --reason: any
 gh issue develop: @gh -lc -b: -n: --list --checkout --base: --name:
 gh issue delete, gh label delete: @gh --yes
-gh run list: @gh-json -L: -s: -w: -b: -u: -e: -c: --limit: --status: --workflow: --branch: --user: --event: --commit: --created: --all
+gh run list: @gh-json -L:~ -s:~ -w:~ -b:~ -u: -e: -c:~ --limit:~ --status:~ --workflow:~ --branch:~ --user: --event: --commit:~ --created: --all
 gh run view: @gh-json -vw -a: -j: --log --log-failed --exit-status --verbose --web --attempt: --job: any
 gh run watch: @gh -i: --exit-status --interval: --compact any
 gh run rerun: @gh -dj: --failed --debug --job: any
@@ -730,7 +733,7 @@ gh workflow view: @gh -yw -r: --yaml --web --ref:
 gh workflow run: @gh -r: -f:> -F:> --ref: --field:> --raw-field:> --json
 gh release list: @gh-json -L: -O:> --limit: --order: --exclude-drafts --exclude-pre-releases
 gh release view: @gh-json -w --web any
-gh release create: @gh -dp -t: -n: -F:> --title: --notes: --notes-file:> --target: --draft --prerelease --latest --generate-notes --verify-tag --notes-start-tag: --notes-from-tag --discussion-category:
+gh release create: @gh -dp -t:~ -n:~ -F:> --title:~ --notes:~ --notes-file:> --target:~ --draft --prerelease --latest --generate-notes --verify-tag --notes-start-tag: --notes-from-tag --discussion-category:
 gh release edit: @gh -t: -n: -F:> --title: --notes: --notes-file:> --target: --tag: --draft --prerelease --latest --verify-tag
 gh release upload: @gh --clobber any
 gh release download: @gh -D: -p: -O:> -A: --dir: --pattern: --output:> --archive: --clobber --skip-existing any

@@ -15,7 +15,8 @@ const alwaysRun = `
 		parallel sem script scriptreplay expect socat toybox tmux screen at batch run-parts csh tcsh mksh rbash nu elvish xonsh vim vi nvim view ex ed emacs
 		compgen complete fc repeat bunx cross-env cross-env-shell dotenv concurrently
 		sftp start forfiles runas mshta rundll32 wmic schtasks exist not defined errorlevel cmdextversion
-		start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate`
+		irb pry ghci
+		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate`
 
 // sameAs are the other names of a program.
 var sameAs = map[string]string{"gmake": "make", "fdfind": "fd", "docker-compose": "docker compose", "mamba": "conda", "micromamba": "conda", "gsed": "sed", "mariadb": "mysql", "gawk": "awk", "mawk": "awk", "nawk": "awk", "nodejs": "node"}
@@ -242,7 +243,7 @@ func (c client) runsNothing(args []word) bool {
 			if !known(word{text: value, expands: w.expands || args[i].expands}) {
 				return false
 			}
-		case has(c.file, long) && value != "-" && !strings.HasPrefix(value, "/dev/"):
+		case has(c.file, long) && value != "-" && !device(value) && !w.expands && !args[i].expands:
 			given = true
 		default:
 			return false

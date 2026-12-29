@@ -52,6 +52,8 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"make A=\"$X\"", "make 'A=$(own)'", "make A!=own", "make --own", "make -f -", "make -f/dev/stdin", "kubectl get pods --kubeconfig=/dev/stdin", "deno task -c /dev/stdin x", "python -m own", "python -m pip --own list", "cmake -DOWN_EXECUTABLE=x .", "cmake -DCMAKE_OWN=x .", "cmake --build b -- x", "npm --prefix --own run x", "gh x own", "git own", "declare -n X=y", "read \"$X\"", "bash -a a.sh", "shopt -s own", "tar --own -xf a", "tar -cvYf a b", "go test --own ./...", "git push --own", "git fetch own::x", "cargo test --own", "npm run x --own", "rsync --own a b", "git submodule \"$X\"", "uv tool {own,x}", "less {a,b}", "wget --own u",
 		"OWN=x ls", "export OWN=x", "env OWN=x ls", "declare -x OWN=x", "set -a", "PATH=x", "GIT_OWN_URL=x ls", "export NPM_OWN_KEY=x", "env GOKEY=x ls", "read PATH", "export \"$X\"", "sudo OWN=x ls", ": \"${PATH:=x}\"", "X=x; export X",
 		"tar -I ls -xf a", "tar xIf ls a", "tar xf a --to-command=ls", "rsync -avze ls a b", "fd -x ls", "rg --pre ls a", "make SHELL=ls", "cmake -E time ls", "gh own-alias x", "cargo own x", "cargo run --config x", "go test -exec ls ./...", "vim -c x",
+		"psql -f \"$X\"", "psql -f\"$X\"", "psql --file=\"$X\"", "psql --file \"a$X\"", "psql -f ../../dev/stdin", "docker build --build-arg \"$X\" .", "docker build --build-arg \"A$X=1\" .", "docker build --build-arg BUILDKIT_OWN=x .", "docker compose build --build-arg=BUILDKIT_OWN=x",
+		"kubectl patch deploy x -p \"$X\"", "kubectl create job j --image \"$X\"", "cargo build --target \"$X\"", "cmake --install \"$X\"", "echo x | irb", "irb a.rb", "pry", "ghci a.hs",
 	} {
 		assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
 	}
@@ -63,7 +65,7 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"sed 's/[a-z]*/[x]/' f", "sed -E 's/^[[:space:]]+//' f", "sed '/[0-9]/d' f", "julia a.jl", "swift build", "R CMD build .", "sqlite3 a.db .tables", "sqlite3 a.db 'select 1'", "psql -c '\\dt'", "psql -c 'select 1; select 2'", "mysql -e 'show tables'", "psql -h \"$H\" -U me -Atc 'select count(*) from t;'", "psql -v x=1 -f a.sql", "mysql -uroot -p\"$PW\" --execute='show tables' a", "sqlite3 -header -csv a.db 'select 1'", "psql -c \"insert into t (a, b) values (1, lower('x'))\"", "sqlite3 a.db 'create table if not exists t (a int primary key)'", "psql --version", "psql -l", "mysql -V", "sqlite3 -version", "psql -d \"$DB\" -c 'select 1'", "ls | less",
 		"tar czf \"$OUT\" dir", "make -C \"$DIR\" test",
 		"tar -czf \"$OUT\" -C \"$DIR\" {a,b}", "tar --file=\"$OUT\" -c dir", "rsync a -- \"$X\"", "rsync a \"b/$X\"", "go test ./{a,b}", "go build -o \"$OUT\" ./...", "go test \"./$P\"", "git push origin -- \"$B\"", "git log \"$X\"", "sed p \"./$X\"", "ls $X", "docker ps {a,b}",
-		"make -j4 test A=b", "make -f /dev/null", "tar czf - a", "git commit -F -", "python -m pip install -r a.txt", "cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DOWN=ON", "gh pr view \"$X\" --json title", "docker logs -f \"$X\"", "git diff \"$X\"", "find . -name x -mtime -2", "make -C \"$DIR\" -B x", "go test -run X -count=1 -race ./...", "go run . --own", "git fetch --all --prune", "git clone --depth 1 https://a/b c", "git submodule update --init --recursive", "cargo test -p x -- --own", "npm run x -- --own", "npm install --save-dev x", "tar -tzf a", "rg -n -g '*.go' x", "sort -t, -k 2 f",
+		"make -j4 test A=b", "make -f /dev/null", "tar czf - a", "git commit -F -", "python -m pip install -r a.txt", "cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DOWN=ON", "gh pr view \"$X\" --json title", "gh pr create --title \"$T\" --body \"$(cat a)\"", "gh issue list --repo \"$R\"", "docker build --build-arg V=\"$X\" --build-arg W -t \"$T\" --target \"$S\" .", "docker compose build --build-arg V=\"$X\"", "kubectl get pods -n \"$N\" -l \"app=$A\"", "gh run list --workflow \"$W\" --json name", "kubectl logs a -p", "docker logs -f \"$X\"", "git diff \"$X\"", "find . -name x -mtime -2", "make -C \"$DIR\" -B x", "go test -run X -count=1 -race ./...", "go run . --own", "git fetch --all --prune", "git clone --depth 1 https://a/b c", "git submodule update --init --recursive", "cargo test -p x -- --own", "npm run x -- --own", "npm install --save-dev x", "tar -tzf a", "rg -n -g '*.go' x", "sort -t, -k 2 f",
 		"LOG_LEVEL=debug ls", "API_TOKEN=\"$T\" ls", "export BASE_URL=x", "env GOOS=linux go build ./...", "X=1", "X=$(date); echo $X", "for f in a b; do ls $f; done", "read x", "set -euo pipefail", "declare -a x",
 		"tar czf a.tar.gz dir", "tar -xzf a -C e", "rsync -av --exclude x a b", "fd -e go x", "rg -e x", "make -j4 test", "cmake -S . -B b -DENABLE_X=1", "gh pr list", "cargo test -p x", "go test -run X ./...", "sort -k2 f",
 	} {
@@ -124,9 +126,53 @@ func TestTables_UnknownIsAGap(t *testing.T) {
 	}
 }
 
+// A value that the line doesn't say in full is a gap for every option whose
+// value decides or has not been looked at, in the tables of options and clients.
+func TestTables_ValueNotSaid(t *testing.T) {
+	other, tried := rules(t, "deny shell:other *"), 0
+	gap := func(name, option string, next bool) {
+		tried++
+		joined := option
+		if strings.HasPrefix(option, "--") {
+			joined += "="
+		}
+		for _, value := range []string{`"$X"`, `"a$X"`, `"$X/a"`, `"$(own)"`, "`own`", `"/${X}"`} {
+			commands := []string{name + " " + joined + value}
+			if next {
+				commands = append(commands, name+" "+option+" "+value)
+			}
+			for _, command := range commands {
+				assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
+			}
+		}
+	}
+	for name, a := range programs {
+		if name[0] == '@' {
+			continue
+		}
+		for _, option := range strings.Fields(a.values + " " + a.flags) {
+			next := has(a.values, option)
+			option, joined := strings.CutSuffix(option, "=")
+			known := has(a.data+" "+a.partly, option)
+			if (next || joined) && !known && !a.any {
+				gap(strings.Replace(name, "python-m", "python -m", 1), option, next)
+			}
+		}
+	}
+	for name, c := range clients {
+		for _, option := range strings.Fields(c.statement + " " + c.file) {
+			if len(option) > 1 {
+				option = "-" + option
+			}
+			gap(name, "-"+option, true)
+		}
+	}
+	assert.Greater(t, tried, 200)
+}
+
 // A line of options has all of the line that it names, which is above it.
 func TestParseOptions_Shared(t *testing.T) {
-	all := "-a --long -b: -c:< -d:> -e:$ -f:! > = -- --- names rest bare loose any"
+	all := "-a --long -b: -c: -d:> -e:$ -f:! -g:~ > = -- --- names rest bare loose any"
 	got, _ := parseOptions("@all: " + all + "\ntool: @all\nplain: " + all)
 	assert.Equal(t, got["plain"], got["tool"])
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[arguments]()) {
@@ -164,10 +210,11 @@ func TestLaunchers_Windows(t *testing.T) {
 	} {
 		assert.Equal(t, Deny, evaluate("deny shell:other *", command).Outcome, command)
 	}
-	for _, command := range []string{"iex $x", "Set-Alias a b", "New-Item alias:a -Value b", "Set-Content env:OWN x", "$x | iex", "icm $b", "Start-Process $p", "dir | ForEach-Object { ls }", "pwsh -EncodedCommand x"} {
+	for _, command := range []string{"iex $x", "Set-Alias a b", "New-Item alias:a -Value b", "Set-Content env:OWN x", "$x | iex", "icm $b", "Start-Process $p", "dir | ForEach-Object { ls }", "pwsh -EncodedCommand x",
+		`Invoke-Item .\x.exe`, "ii x", "iwmi x", "!X! a", "git push !X!", `cmd /v:on /c "!X! a"`, "git push !X:a=b!", "git push !X (y)!", "git push !X:a= !"} {
 		assert.Equal(t, Decision{Gap: NotEvaluable}, evaluate("deny shell:other *", command), command)
 	}
-	for _, command := range []string{`docker ps --format "{{.Names}}"`, "git diff HEAD@{1}", "npm ci\r\ngit status\r\n", "Get-Content env:OWN", "Set-Content a.txt x"} {
+	for _, command := range []string{`docker ps --format "{{.Names}}"`, "git diff HEAD@{1}", "npm ci\r\ngit status\r\n", "Get-Content env:OWN", "Set-Content a.txt x", `git commit -m "Done!"`, `echo "a! b" c!`} {
 		assert.Equal(t, Decision{}, evaluate("deny shell:other *", command), command)
 	}
 }

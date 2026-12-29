@@ -62,6 +62,9 @@ var blocks = strings.NewReplacer("`\n", " ", "{", "\n", "}", "\n")
 // splat is how PowerShell passes arguments that the line does not say.
 var splat = regexp.MustCompile(`[ \t]@[A-Za-z_][A-Za-z0-9_]*([ \t;|&)\n]|$)`)
 
+// delayed is a variable of cmd.exe, if it is told to read them late.
+var delayed = regexp.MustCompile(`![^!\s]([^!\n]*[^!\s]|:[^!\n]*=[^!\n]*|[^!\n]*:[^!\n]*=[^!\n]*)?!`)
+
 // maxLength is how long a line can be to be read, and maxRead how much of it
 // and of the texts in it is read in all, since a text can be in another one.
 // maxCommands is how many commands are looked at, each for every rule.
@@ -90,8 +93,8 @@ func newLine(command, os string, left *work) subject {
 		alone := strings.Contains(other, "\r")
 		l.understood = l.parse(strings.ReplaceAll(other, "\r", "\n"), 0) && l.understood && !alone
 	}
-	if os == "windows" && (strings.ContainsAny(command, "'%^#") || splat.MatchString(command)) {
-		l.understood = false // the first four mean something else in cmd.exe
+	if os == "windows" && (strings.ContainsAny(command, "'%^#") || delayed.MatchString(command) || splat.MatchString(command)) {
+		l.understood = false // the first five mean something else in cmd.exe
 	}
 	if os == "windows" {
 		if other := strings.ReplaceAll(command, `\`, `\\`); block.MatchString(other) || strings.Contains(other, "`\n") {
