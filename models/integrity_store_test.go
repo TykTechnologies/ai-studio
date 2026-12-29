@@ -240,15 +240,19 @@ func TestPurgeAgentTraceSession_Integrity_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, []byte("a-------"), i.pin(1).LastSpanID, "not a call of the traces")
 
-		// Only the content of a call is erased.
+		// Only the content of a call is erased. Its alerts still name it, so that
+		// erasing the session later finds them.
 		_, err := models.PurgeAgentTraceContent(db, 1, [][]byte{[]byte("a-------"), []byte("b-------")})
 		require.NoError(t, err)
 		assert.Empty(t, i.pin(1).LastSpanID)
 		var spans [][]byte
 		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("app_id").Pluck("span_id", &spans).Error)
 		require.Len(t, spans, 2)
-		assert.Empty(t, spans[0])
-		assert.Equal(t, []byte("a-------"), spans[1], "another App's")
+		assert.Equal(t, [][]byte{[]byte("b-------"), []byte("a-------")}, spans)
+		session("s3", "", "b-------")
+		_, err = models.PurgeAgentTraceSession(db, 1, "s3")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a"}, i.sessions(alerts[0].ID), "of another App")
 	})
 }
 
@@ -270,4 +274,27 @@ func TestPruneToolDefinitionPins_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Distinct().Pluck("tool", &left).Error)
 		assert.Equal(t, []string{"search"}, left)
 	})
+}
+
+// A version that is approved while a batch with it is stored has no alert.
+func TestStoreToolDefinitions_ApprovedMeanwhile(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	i.see(now, toolCall("a", 1, now), toolCall("a", 2, now))
+	i.approve(1, now)
+	id, queries := i.pin(2).ID, 0
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("approve", func(tx *gorm.DB) {
+		if tx.Statement.Table != "tool_definition_pins" {
+			return
+		}
+		if queries++; queries == 2 { // the versions are loaded, their approvals not
+			assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE tool_definition_pins SET status = 'approved', approved_at = ? WHERE id = ?", now, id).Error)
+		}
+	}))
+	assert.Zero(t, i.see(now, toolCall("b", 2, now)))
+	require.NoError(t, db.Callback().Query().Remove("approve"))
+	assert.Equal(t, 2, queries)
+	assert.Equal(t, models.IntegrityApproved, i.pin(2).Status)
+	assert.Empty(t, i.alerts())
 }

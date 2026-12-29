@@ -204,18 +204,22 @@ func (q pinTools) of(tx *gorm.DB) *gorm.DB {
 // alertPins raises the alerts of versions that wait for approval.
 func alertPins(tx *gorm.DB, pending []*seenPin) (opened int64, err error) {
 	approved := map[toolKey]uint{} // the version approved last
+	now := map[uint]bool{}         // versions approved since they were loaded may be among them
 	for batch := range slices.Chunk(pending, integrityBatch) {
 		var rows []ToolDefinitionPin
 		if err := toolsOf(batch).of(tx).Where("status = ?", IntegrityApproved).Order("approved_at, id").Find(&rows).Error; err != nil {
 			return 0, err
 		}
 		for _, r := range rows {
-			approved[toolKeyOf(&r)] = r.ID
+			approved[toolKeyOf(&r)], now[r.ID] = r.ID, true
 		}
 	}
 	var alerts []*IntegrityAlert
 	sessions := map[uint][]IntegrityAlertSession{}
 	for _, p := range pending {
+		if now[p.ID] {
+			continue
+		}
 		var previous *uint
 		if id, ok := approved[toolKeyOf(&p.ToolDefinitionPin)]; ok {
 			previous = &id
@@ -293,9 +297,9 @@ func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// forgetIntegritySpans takes an App's spans off the tool definitions and
-// sessions that name them as a call to look at. Tool definitions are locked in
-// StoreToolDefinitions' order.
+// forgetIntegritySpans takes an App's spans off the tool definitions that name
+// them as a call to look at, in StoreToolDefinitions' order. The sessions of
+// alerts keep theirs: it is how PurgeAgentTraceSession finds them.
 func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 	var pins []ToolDefinitionPin
 	for ids := range slices.Chunk(spanIDs, purgeChunk) {
@@ -309,11 +313,6 @@ func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 	for _, p := range pins {
 		if err := db.Model(&ToolDefinitionPin{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", p.ID, appID, p.LastSpanID).
 			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
-			return err
-		}
-	}
-	for ids := range slices.Chunk(spanIDs, purgeChunk) {
-		if err := db.Model(&IntegrityAlertSession{}).Where("app_id = ? AND span_id IN ?", appID, ids).Update("span_id", nil).Error; err != nil {
 			return err
 		}
 	}

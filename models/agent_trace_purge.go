@@ -109,7 +109,7 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 // payloads, and the bodies the gateway's own log of the same calls keeps
 // (unless the LLM does not log bodies). The log rows stay, as billing and
 // analytics count them (jyx.130); soft-deleted ones lose theirs too. Tool
-// definitions and integrity alerts no longer point to the spans. It returns the
+// definitions no longer point to the spans. It returns the
 // number of payloads deleted.
 // For spans that stay, the caller sets their content_state and strips their
 // staged capture events.
