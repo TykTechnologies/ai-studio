@@ -144,6 +144,7 @@ var warnings = map[models.RetentionDataset][]Warning{
 		{ProjectExport, 0, "Record-level project exports leave out removed records."},
 		{CodingSessions, 0, "Coding sessions lose the detail of removed calls."},
 		{WhatIf, ledger.MaxWhatIfDays, fmt.Sprintf("What-if runs cover up to %d days, but only the days that are kept.", ledger.MaxWhatIfDays)},
+		{ComplianceOverview, 0, "The Compliance overview leaves the spend of removed days out of its figures."},
 	},
 	models.RetentionProxyLogs: {
 		{LogExport, 0, "Log exports leave out removed logs."},

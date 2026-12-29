@@ -250,8 +250,8 @@ func TestLimits_Warnings(t *testing.T) {
 		want    []Consumer
 	}{
 		{models.RetentionChatRecords, nil, nil},
-		{models.RetentionChatRecords, days(89), []Consumer{ProjectExport, CodingSessions, WhatIf}},
-		{models.RetentionChatRecords, days(90), []Consumer{ProjectExport, CodingSessions}},
+		{models.RetentionChatRecords, days(89), []Consumer{ProjectExport, CodingSessions, WhatIf, ComplianceOverview}},
+		{models.RetentionChatRecords, days(90), []Consumer{ProjectExport, CodingSessions, ComplianceOverview}},
 		{models.RetentionProxyLogs, days(89), []Consumer{LogExport, AgentLastSeen, ComplianceOverview}},
 		{models.RetentionProxyLogs, days(90), []Consumer{LogExport, ComplianceOverview}},
 		{models.RetentionComplianceEvents, days(365), []Consumer{ComplianceOverview, GuardrailReports}},
