@@ -12,7 +12,7 @@ This follows [draft-carleton-workload-authz-grant-02](https://datatracker.ietf.o
 
 1. **Upgrade every AI Studio replica to 2.4.** An older replica doesn't know that these agents need an administrator, and could approve a waiting one automatically.
 2. **Upgrade every Microgateway to 2.4.** An older one refuses the access tokens. It could also accept a grant itself as an access token. While you still have older ones, don't use AI Studio's own URL as an audience of a [SPIFFE trust domain](./workload-identity.md) either.
-3. **Review the clients already bound to the issuer,** including those of inactive agents and of agents awaiting approval. **Used by** in the issuers table lists their Apps. An agent that is already approved can use grants at once, without a new approval, even if someone who is not an administrator approved it.
+3. **Review the clients already bound to the issuer,** including those of inactive agents and of agents awaiting approval. Hover over the number under **Used by** in the issuers table to see them. An agent that is already approved can use grants at once, without a new approval, even if someone who is not an administrator approved it.
 4. **Remove the issuer's client bindings before you change its client ID claim, tenant claim or issuer URL.** Otherwise an old approval can carry over to a different agent that has the same ID under the new claim. AI Studio refuses such a change while the issuer accepts grants, but not if you change the claim first and switch grants on later.
 
 ## Set it up
@@ -21,13 +21,17 @@ You need to be a full administrator.
 
 1. **Add the platform as an issuer.** Under **Settings > Token authentication > Issuers**, add a [token issuer](./token-authentication.md#token-issuers) with the platform's issuer URL, or edit the one you have.
 2. **Turn on Accept Workload Authorization Grants (preview)** and set the fields below.
-3. **Map a permission to a template App.** Turn on **Provision Apps for unknown clients**, choose a **System user**, and add a **Template mapping** for a value in the grant's permissions claim. See [Auto-provisioning](./token-authentication.md#auto-provisioning-and-approval). The new agent gets the template's LLMs and budget, and joins a project if the mapping names one. An agent that matches no mapping is refused.
+3. **Map a permission to a template App.** Turn on **Provision Apps for unknown clients**, choose a **System user**, and add a **Template mapping** for a value in the grant's permissions claim. See [Auto-provisioning](./token-authentication.md#auto-provisioning-and-approval). The new agent gets the template's LLMs and budget. If the mapping names a project, the agent joins that project instead and gets the project's assets and allocation. An agent that matches no mapping is refused.
+
+::: warning Auto-provisioning also applies to ordinary access tokens
+The switch and the mappings apply to every enabled issuer. A client that sends an ordinary access token with the mapped permission gets an App too, and by default that App is live at once, without approval. Set the mapping's **Approval** to **Required**, and use a permission value that only these agents have.
+:::
 
 | Issuer field | Value |
 |---|---|
 | Client ID claim | `sub`. The switch sets it. The issuer's ordinary access tokens are then matched by `sub` too, so an issuer whose clients are bound by `azp` can't also accept grants. |
 | Tenant claim | The claim that names your organisation at the platform. Add it to **Additional claims** as well, with your organisation's value, so that other customers of the platform can't register agents. If the issuer serves only your organisation, use `iss`; no additional claim is needed then. |
-| Audience | The audience of the issuer's access tokens, not of its grants. It can't be empty or AI Studio's own URL. The same goes for every other issuer entry with this issuer URL. |
+| Audience | The audience of the issuer's access tokens, not of its grants. It can't be empty, AI Studio's own URL or the URL of its token endpoint. The same goes for every other issuer entry with this issuer URL. |
 | Token lifetime (seconds) | How long an access token lasts: 60 to 3600, 600 by default. |
 
 In the API, the fields are `accept_wag` and `wag_token_ttl_seconds` on `/api/v1/token-auth/issuers`. An update replaces the whole issuer, so leaving out `accept_wag` switches grants off and ends the tokens issued for them.
@@ -40,12 +44,12 @@ An agent's first valid grant registers it and is refused. Administrators get a n
 
 1. Open the App or the agent's page, or filter the Apps list by **Pending approval**.
 2. Check the **Agent (sub)**, **Issuer** and **Tenant**. Characters that can't be seen or look like others are marked. Decide by these values: the App's name holds only the end of the `sub`, and the description may hold a name that the agent gave itself and nobody checked.
-3. Check the App's LLMs and budget.
+3. Check the App's LLMs and budget. If Apps need a project, pin the App to one first.
 4. Choose **Approve**. The agent's next grant gets a token.
 
 **Only an administrator can approve.** The publish or write permission on Apps is not enough. While an issuer accepts grants, this also applies to:
 
-- agents registered in the portal with a client of that issuer;
+- any other agent that waits with a client of that issuer, such as one registered in the portal;
 - setting a client of that issuer by hand in an App's **OAuth client** section.
 
 Anybody else gets a 403. An approval answers 409 if another identity of the App started to await approval meanwhile: check the App's identities, then approve again.
@@ -56,7 +60,7 @@ At most 50 agents of an issuer can wait at a time. With several AI Studio replic
 
 | The agent | What rejecting does |
 |---|---|
-| Registered with a grant, or is in a project | Revokes the agent and keeps its client, so its grants stay refused. To let it register again, open its App and, under **OAuth client**, choose **Remove client** and then **Save client**. For an agent outside a project, you can also delete the App. |
+| Registered with a grant, or is in a project | Revokes the agent and keeps its client, so its grants stay refused. To let it register again, open its App and, under **OAuth client**, choose **Remove client** and then **Save client**. For an agent outside a project, you can also delete the App. Removing the client needs only write permission on Apps, but the agent then waits for an administrator again. |
 | Outside a project, registered in another way, such as with an access token | Deletes the App. If the issuer accepts grants, the agent can register once more with a grant and waits for approval again. Rejecting it then is final. It has no access in between. |
 
 ## Get a token
@@ -125,7 +129,7 @@ The answer has `error` and `error_description`:
 | Status and `error` | `error_description` | What to do |
 |---|---|---|
 | 400 `invalid_grant` | The agent awaits approval by an AI Studio administrator. | [Approve the agent](#approve-an-agent). |
-| 400 `invalid_grant` | The agent is not registered. Ask an AI Studio administrator. | No template mapping matches, auto-provisioning is off, the agent was rejected, or its `sub` is bound to an App that is not an Agent. The log says which. |
+| 400 `invalid_grant` | The agent is not registered. Ask an AI Studio administrator. | No template mapping matches, auto-provisioning is off, the agent was rejected, its `sub` is bound to an App that is not an Agent, or it can't join the mapping's project. The log says which. |
 | 400 `invalid_grant` | Too many agents of this issuer await approval. | Approve or reject some of the 50 that wait. |
 | 400 `invalid_grant` | The assertion is not valid for this server. | See [the reason in the log](#find-out-why-a-grant-is-not-valid). |
 | 400 `invalid_grant` | The assertion was already used. | Get a new grant from the platform. |
@@ -134,6 +138,7 @@ The answer has `error` and `error_description`:
 | 400 `invalid_scope` | Only the llm scope is issued for this grant. | Ask for `llm` or leave `scope` out. If the grant has a `scope` claim, it must include `llm`. |
 | 400 `invalid_target` | The resource is not served by this server. | Correct `resource` or leave it out. |
 | 400 `invalid_request` | The assertion parameter must be sent once. | Send one `assertion`. |
+| 400 `invalid_request` | Missing required parameters: assertion, client authentication | `assertion` is missing, or its `typ` is not `oauth-wag+jwt`. The agent doesn't need client authentication. The log has no entry for this. |
 | 400 `unsupported_grant_type` | grant_type must be 'authorization_code' or 'refresh_token' | No enabled issuer accepts grants, or AI Studio is the Community Edition. |
 | 503 `temporarily_unavailable` | The assertion could not be checked; try again. | AI Studio couldn't fetch the issuer's keys. Use **Test connection** on the issuer. |
 | 500 `server_error` | Failed to process the assertion. | See the AI Studio log. |
@@ -167,7 +172,7 @@ Connected Microgateways refuse an agent's tokens within about a second when:
 - you suspend or revoke the agent;
 - you deactivate its App or its key;
 - you remove its client. It can then register again and waits for approval;
-- its App's **owner** is disabled, although the App stays active. The owner is the auto-provisioning system user, or for an agent that somebody added to a project, that person;
+- its App's **owner** is disabled or deleted, although the App stays active. The owner is the auto-provisioning system user, or the person who registered the agent or added it to a project;
 - you disable the issuer or switch off its grants. This stops all agents that use the issuer's grants.
 
 A Microgateway that is disconnected from AI Studio doesn't learn of this. Tokens it already holds work there until they expire. A short token lifetime limits that time.
