@@ -763,6 +763,8 @@ func TestRecord_ToolDefinitions(t *testing.T) {
 	assert.Empty(t, off.AgentType)
 
 	e.r.SetToolPins(true)
+	assert.Equal(t, []string{"my_server/search"}, names(send("off", docs)), "a thread from before")
+	assert.Empty(t, send("off", docs).Tools)
 	read := map[string]any{"name": "Read", "description": "Reads.\U000E0041"}
 	first := send("s", docs, read)
 	assert.Equal(t, []string{"my_server/search", "/Read"}, names(first))

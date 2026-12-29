@@ -115,7 +115,7 @@ func nameOf(def *object) string {
 // a type of their own, or no name.
 func definition(namespace string, def *object) (d Definition, ok bool) {
 	name := nameOf(def)
-	if name == "" || len(namespace)+1+len(name) > MaxNameBytes || strings.Contains(namespace+name, "\x00") {
+	if name == "" || len(joined(namespace, name)) > MaxNameBytes || strings.Contains(namespace+name, "\x00") {
 		return d, false
 	}
 	switch def.get("type") {

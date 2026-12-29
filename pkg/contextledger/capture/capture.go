@@ -108,6 +108,7 @@ type shard struct {
 	queue chan *Call
 	state *state
 	keyID uint32
+	pins  bool // the calls in state had their tool definitions sent
 }
 
 // New starts a Recorder. It records nothing until it has a key.
@@ -248,9 +249,14 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		s.state.clear() // hashes of another key never match
 		s.keyID = cfg.key.ID()
 	}
+	pins := r.pins.Load()
+	if pins && !s.pins {
+		s.state.clear() // threads that are running send their definitions too
+	}
+	s.pins = pins
 	thread := threadOf(c)
 	entry, next, err := build(cfg, c, s.state.get(thread))
-	if err == nil && r.pins.Load() && len(entry.Blocks) <= contextledger.MaxBlocks {
+	if err == nil && pins && len(entry.Blocks) <= contextledger.MaxBlocks {
 		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
 	}
 	switch {
