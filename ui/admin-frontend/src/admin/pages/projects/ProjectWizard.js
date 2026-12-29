@@ -24,6 +24,7 @@ import {
   TitleBox,
 } from '../../styles/sharedStyles';
 import BudgetField from '../../components/common/BudgetField';
+import BudgetAlertThresholds, { formatThresholds, useBudgetAlerts } from '../../components/common/BudgetAlertThresholds';
 import RelationshipPicker from '../../components/common/relationship-picker';
 import WorkspaceSelect from '../../components/workspaces/WorkspaceSelect';
 import { workspaceFieldError } from '../../components/workspaces/workspaceFields';
@@ -92,6 +93,9 @@ const ProjectWizard = () => {
     enforcement: 'alert_only',
     default_member_allocation: null,
   });
+
+  const alerts = useBudgetAlerts(projectId ? `/projects/${projectId}` : '');
+  const showAlerts = alerts.applied && budget.monthly_budget !== null;
 
   const [users, setUsers] = useState([]);
   const [inviteUsers, setInviteUsers] = useState([]);
@@ -187,6 +191,11 @@ const ProjectWizard = () => {
     setError('');
     try {
       await updateProject(projectId, budgetAttributes(budget));
+      const alertsError = showAlerts ? await alerts.save() : null;
+      if (alertsError) {
+        setError(`The budget is saved, but its alert thresholds are not: ${alertsError}`);
+        return;
+      }
       setStep(3);
     } catch (err) {
       fail(err, 'Failed to save the budget');
@@ -362,9 +371,14 @@ const ProjectWizard = () => {
                   <MenuItem value="alert_only">Alert only</MenuItem>
                   <MenuItem value="hard_block">Block requests</MenuItem>
                 </Select>
-                <FormHelperText>Alerts go to administrators, Leads and Coordinators at 80% and 100%.</FormHelperText>
+                <FormHelperText>Alerts go to administrators, Leads and Coordinators at {formatThresholds(alerts.stored)}.</FormHelperText>
               </FormControl>
             </Grid>
+            {showAlerts && (
+              <Grid item xs={12} md={6}>
+                <BudgetAlertThresholds alerts={alerts} />
+              </Grid>
+            )}
             <Grid item xs={12} md={6}>
               <BudgetField
                 label="Default member allocation"
@@ -378,7 +392,7 @@ const ProjectWizard = () => {
             <Grid item xs={12}>
               <Box display="flex" gap={2}>
                 <SecondaryOutlineButton onClick={() => setStep(1)}>Back</SecondaryOutlineButton>
-                <PrimaryButton variant="contained" onClick={saveBudget} disabled={saving} data-testid="wizard-save-budget">
+                <PrimaryButton variant="contained" onClick={saveBudget} disabled={saving || (showAlerts && Boolean(alerts.error))} data-testid="wizard-save-budget">
                   Save and continue
                 </PrimaryButton>
               </Box>

@@ -123,6 +123,8 @@ type Service struct {
 	// SetAuditService so background services (webhooks) can record non-HTTP
 	// actions. Guarded because the API is built after plugins have started.
 	auditMu      sync.RWMutex
+	// behaviours caches the budget settings (BudgetBehaviour).
+	behaviours budgetBehaviourCache
 	auditService audit.Service
 
 	// promptTemplates serves approved prompt templates to the request
@@ -171,6 +173,11 @@ func (s *Service) InitBudgets(notifier *NotificationService) {
 	})
 	if ta, ok := s.Budget.(budget.TeamAware); ok {
 		ta.SetTeamChecker(s.TeamBudget)
+	}
+	for _, b := range []any{s.Budget, s.TeamBudget} {
+		if ba, ok := b.(budget.BehaviourAware); ok {
+			ba.SetBehaviourSource(s)
+		}
 	}
 	s.Projects = s.newProjects(notifier)
 }

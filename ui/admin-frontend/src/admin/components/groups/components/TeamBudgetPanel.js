@@ -24,6 +24,7 @@ import {
   Typography,
 } from "@mui/material";
 import CollapsibleSection from "../../common/CollapsibleSection";
+import BudgetAlertThresholds, { useBudgetAlerts } from "../../common/BudgetAlertThresholds";
 import {
   teamBudgetsService,
   errorDetail,
@@ -79,6 +80,7 @@ const TeamBudgetPanel = ({ teamId }) => {
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const alerts = useBudgetAlerts(teamId ? `/groups/${teamId}` : "");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,6 +106,7 @@ const TeamBudgetPanel = ({ teamId }) => {
       budget_start_date: report?.budget_start_date ? report.budget_start_date.split("T")[0] : "",
       budget_period: report?.budget_period || "monthly",
     });
+    alerts.reset();
     setFormError("");
     setEditing(true);
   };
@@ -112,6 +115,10 @@ const TeamBudgetPanel = ({ teamId }) => {
     const budget = toNumberOrNull(form.monthly_budget);
     if (budget === null) {
       setFormError("Enter a budget (0 is an empty pool), or remove the budget instead.");
+      return;
+    }
+    if (alerts.applied && alerts.error) {
+      setFormError(`Alerts: ${alerts.error}`);
       return;
     }
     setSaving(true);
@@ -124,6 +131,11 @@ const TeamBudgetPanel = ({ teamId }) => {
         budget_period: form.budget_period,
       });
       setReport(next);
+      const alertsError = await alerts.save();
+      if (alertsError) {
+        setFormError(`The budget is saved, but its alert thresholds are not: ${alertsError}`);
+        return;
+      }
       setEditing(false);
     } catch (err) {
       setFormError(errorDetail(err, "Failed to save the team budget"));
@@ -311,6 +323,7 @@ const TeamBudgetPanel = ({ teamId }) => {
               <MenuItem value="hard_block">Alert and block the team's Apps</MenuItem>
             </Select>
           </FormControl>
+          <BudgetAlertThresholds alerts={alerts} testId="team-alert-thresholds" />
           <TextField
             label="Budget start date"
             type="date"

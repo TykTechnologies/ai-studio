@@ -124,6 +124,22 @@ func (s *Service) DeleteIdentityBudget(ctx context.Context, scope, key string) e
 	return err
 }
 
+// IdentityBudgetID returns the id of the budget of scope and key.
+func (s *Service) IdentityBudgetID(ctx context.Context, scope, key string) (uint, error) {
+	key, err := identityBudgetKey(scope, key)
+	if err != nil {
+		return 0, err
+	}
+	b, err := models.GetIdentityBudget(s.DB.WithContext(ctx), scope, key)
+	if err != nil {
+		return 0, err
+	}
+	if b == nil {
+		return 0, fmt.Errorf("budget: %w", ErrIdentityBudgetNotFound)
+	}
+	return b.ID, nil
+}
+
 // identityBudgetKey checks scope and key and returns the key as stored. An
 // agent type is matched as it is written on the agent, which is free text.
 func identityBudgetKey(scope, key string) (string, error) {
