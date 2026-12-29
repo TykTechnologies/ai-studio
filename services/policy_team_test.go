@@ -356,9 +356,14 @@ func TestTeamPolicySignIn_Postgres(t *testing.T) {
 		assert.Equal(t, "eng", theirs.Assigned.PackID)
 		assert.Equal(t, &PolicyTarget{AgentType: models.AgentTypeCodex}, theirs.AssignedTo)
 
-		// Leaving the team counts from the next refresh on.
-		require.NoError(t, db.Exec("DELETE FROM user_groups WHERE user_id = ?", s.user.ID).Error)
+		// An SSO login that takes the user out of the team is not held up by the
+		// policy, counts from the next refresh on, and leaves the assignment.
+		elsewhere := policyTeam(t, db, "b")
+		require.NoError(t, s.user.UpdateGroupMemberships(db, fmt.Sprint(elsewhere)))
 		_, token = s.refresh(t, issued)
 		assert.Equal(t, "eng", token.PolicyID)
+		left, err := s.packs.TeamAssignments("team")
+		require.NoError(t, err)
+		assert.Len(t, left, 1)
 	})
 }

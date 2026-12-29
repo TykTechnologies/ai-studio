@@ -57,7 +57,8 @@ func (s *PolicyPackService) AssignTeam(in TeamPolicyInput) (PolicyAssignmentChan
 		if err := requireRow(lockRows(tx), &models.CatalogAgentType{}, in.AgentType, "agent type %q does not exist"); err != nil {
 			return err
 		}
-		if err := requireRow(keepRows(tx), &models.Group{}, in.GroupID, "team %d does not exist"); err != nil {
+		// A delete of the team at the same time waits, and is then refused.
+		if err := requireRow(lockRowsFor(tx, "SHARE"), &models.Group{}, in.GroupID, "team %d does not exist"); err != nil {
 			return err
 		}
 		v, err := assignableVersion(tx, in.PackID, nil, models.AgentPolicyAssignment{AgentType: in.AgentType, GroupID: &in.GroupID}, in.Confirmed)

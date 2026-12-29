@@ -111,21 +111,18 @@ func lockPolicyPack(tx *gorm.DB, id string) (*models.PolicyPack, error) {
 }
 
 // lockRows makes a query of tx lock the rows it finds until tx ends.
-func lockRows(tx *gorm.DB) *gorm.DB {
+func lockRows(tx *gorm.DB) *gorm.DB { return lockRowsFor(tx, "UPDATE") }
+
+func lockRowsFor(tx *gorm.DB, strength string) *gorm.DB {
 	if tx.Dialector.Name() == "postgres" {
-		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		return tx.Clauses(clause.Locking{Strength: strength})
 	}
 	return tx
 }
 
 // keepRows makes a query of tx keep the rows it finds from being deleted
 // until tx ends.
-func keepRows(tx *gorm.DB) *gorm.DB {
-	if tx.Dialector.Name() == "postgres" {
-		return tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
-	}
-	return tx
-}
+func keepRows(tx *gorm.DB) *gorm.DB { return lockRowsFor(tx, "KEY SHARE") }
 
 func checkPolicyPackText(name, description string) (string, string, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
