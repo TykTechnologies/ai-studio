@@ -371,6 +371,97 @@ func TestWAGApproval_FinishingNeedsAdmin_SQLite_Postgres(t *testing.T) {
 	})
 }
 
+// betweenApprovalSteps runs write once, after ApproveTokenBinding's first
+// transaction read the App's bindings and committed, and before its second one.
+func betweenApprovalSteps(t *testing.T, db *gorm.DB, write func() error) (ran *bool) {
+	t.Helper()
+	decided := false
+	ran = new(bool)
+	inTx := func(tx *gorm.DB) bool { _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); return ok }
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:between_steps", func(tx *gorm.DB) {
+		switch table := tx.Statement.Table; {
+		case *ran:
+		case inTx(tx) && table == "app_token_bindings":
+			decided = true
+		case !inTx(tx) && table == "apps" && decided:
+			*ran = true
+			assert.NoError(t, write())
+		}
+	}))
+	return ran
+}
+
+// An identity written while an administrator approves the App is not approved
+// with it, as they have not seen it: the App keeps waiting. Approving it again
+// accepts the identity.
+func TestApproveTokenBinding_IdentityAddedMeanwhile_SQLite_Postgres(t *testing.T) {
+	forEachWAGEngine(t, func(t *testing.T, open func(t *testing.T) (*Service, *gorm.DB)) {
+		portal := func(id PortalAgentIdentity) func(svc *Service, app *models.App) error {
+			return func(svc *Service, app *models.App) error {
+				return svc.bindStandalonePortalAgent(app.ID, id, "registered")
+			}
+		}
+		for name, tc := range map[string]struct {
+			kind string
+			bind func(svc *Service, app *models.App) error
+		}{
+			"a WAG's client": {models.AppBindingTokenClient, func(svc *Service, app *models.App) error {
+				return models.CreateAppBinding(svc.DB, &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingTokenClient, IssuerID: 1, TenantID: "t", ClientID: "agent",
+					ApprovalStatus: models.TokenBindingPending, AutoProvisioned: true, Origin: models.TokenBindingOriginWAG})
+			}},
+			"an IdP client from the portal": {models.AppBindingTokenClient, portal(PortalAgentIdentity{Kind: PortalAgentIdentityIdP, IssuerID: 1, TenantID: "t", ClientID: "agent"})},
+			"a SPIFFE ID from the portal":   {models.AppBindingSPIFFE, portal(PortalAgentIdentity{Kind: PortalAgentIdentitySPIFFE, SPIFFEID: "spiffe://example.org/agent"})},
+		} {
+			t.Run(name, func(t *testing.T) {
+				svc, db := open(t)
+				app := pendingWAGAgent(t, svc, "agent")
+				require.NoError(t, db.Where("app_id = ?", app.ID).Delete(&models.AppTokenBinding{}).Error)
+				admin, _ := wagApprovers(t, db)
+				status := func() string {
+					var b models.AppTokenBinding
+					require.NoError(t, db.Where("app_id = ? AND kind = ?", app.ID, tc.kind).First(&b).Error)
+					return b.ApprovalStatus
+				}
+
+				ran := betweenApprovalSteps(t, db, func() error { return tc.bind(svc, app) })
+				_, err := svc.ApproveTokenBinding(app.ID, admin)
+				require.True(t, *ran, "the identity was written between the two steps")
+				assert.ErrorIs(t, err, ErrIdentityAddedMeanwhile)
+				got := storedApp(t, svc, app.ID)
+				assert.False(t, got.IsActive)
+				assert.False(t, got.Credential.Active)
+				assert.True(t, tokenClientFlagged(got))
+				assert.Equal(t, models.TokenBindingPending, status())
+
+				_, err = svc.ApproveTokenBinding(app.ID, admin)
+				require.NoError(t, err)
+				got = storedApp(t, svc, app.ID)
+				assert.True(t, got.IsActive)
+				assert.True(t, got.Credential.Active)
+				assert.False(t, tokenClientFlagged(got))
+				assert.Equal(t, models.TokenBindingApproved, status())
+			})
+		}
+	})
+}
+
+// The approver is checked in both transactions: an issuer that starts
+// accepting WAGs between them needs an administrator, and the client approved
+// in the first one is pending again.
+func TestWAGApproval_IssuerSwitchedMeanwhile(t *testing.T) {
+	svc, db := setupAppTest(t)
+	issuer := wagIssuer(t, db, false)
+	app := pendingAgentOf(t, svc, "agent", issuer)
+	_, others := wagApprovers(t, db)
+	ran := betweenApprovalSteps(t, db, func() error {
+		return db.Model(&models.TokenIssuer{}).Where("id = ?", issuer).Update("accept_wag", true).Error
+	})
+	_, err := svc.ApproveTokenBinding(app.ID, others["a user"])
+	require.True(t, *ran)
+	assert.ErrorIs(t, err, ErrWAGApprovalNeedsAdmin)
+	assertStillPending(t, svc, app.ID)
+}
+
 // An agent in service stays approved when its issuer starts accepting WAGs:
 // anybody who may switches it off and on. A rejected client of an agent that is
 // flagged decides nothing.

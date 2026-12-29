@@ -55,6 +55,10 @@ const tokenClientFlagSetter = "token-auth"
 // ErrTokenBindingNotPending: the App has no binding awaiting approval.
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
+// ErrIdentityAddedMeanwhile: a binding of the App became pending while it was
+// being approved, so the approver has not seen it (checkApproved).
+var ErrIdentityAddedMeanwhile = errors.New("another identity of this App started to await approval meanwhile, so nothing was approved: check the App's identities, then approve it again")
+
 // ErrAgentInUse: the agent serves already, so it is not deleted by a rejection.
 var ErrAgentInUse = errors.New("this agent is in use already, so it cannot be rejected: switch its key off, then reject it")
 
@@ -120,7 +124,7 @@ func (s *Service) CheckTokenBinder(issuerID, userID uint) error {
 func bindingsToApprove(db *gorm.DB, app *models.App) (clients, spiffe []models.AppTokenBinding, err error) {
 	var bindings []models.AppTokenBinding
 	if err := approvalBindings(db, app).Where("approval_status <> ?", models.TokenBindingRejected).
-		Select("id", "kind", "origin", "issuer_id", "approval_status").Find(&bindings).Error; err != nil {
+		Select("id", "kind", "origin", "issuer_id", "approval_status").Order("id").Find(&bindings).Error; err != nil {
 		return nil, nil, err
 	}
 	finishing := app.IsAgent() && tokenClientFlagged(app)
@@ -194,6 +198,27 @@ func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, 
 	return append(clients, spiffe...), nil
 }
 
+// approveBindings approves an App's bindings, or not, for userID when it is
+// activated, and returns the ids of those it approved. tx holds the App's row.
+type approveBindings func(tx *gorm.DB, app *models.App, userID uint) ([]uint, error)
+
+// checkApproved is the approveBindings of ApproveTokenBinding's second
+// transaction, which activates the App: it approves nothing. An App is created
+// and flagged before its binding is written, so one can turn up after the
+// first transaction decided. That is ErrIdentityAddedMeanwhile, whatever its
+// kind and whoever approves. The approver is checked again for the clients
+// approved already.
+func checkApproved(tx *gorm.DB, app *models.App, userID uint) ([]uint, error) {
+	clients, spiffe, err := bindingsToApprove(tx.Clauses(clause.Locking{Strength: "UPDATE"}), app)
+	if err != nil {
+		return nil, err
+	}
+	if len(pendingIDs(clients))+len(pendingIDs(spiffe)) > 0 {
+		return nil, ErrIdentityAddedMeanwhile
+	}
+	return nil, RequireWAGApprover(tx, app, clients, userID)
+}
+
 // awaitsWithoutPendingBinding reports whether app is an agent outside a
 // project that still awaits its approval although no binding of it is pending:
 // the pending one was removed or replaced, or an approval stopped halfway. It
@@ -239,7 +264,9 @@ func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 // again and the App inactive and flagged, so it stays in the approvals list.
 // A SPIFFE ID needs userID to be an administrator
 // (ErrSPIFFEApprovalNeedsAdmin), and so does a client that may use WAGs
-// (ErrWAGApprovalNeedsAdmin); without one nothing changes. An agent whose
+// (ErrWAGApprovalNeedsAdmin); without one nothing changes. An identity that
+// turns up while it runs is not approved: the approval fails
+// (ErrIdentityAddedMeanwhile). An agent whose
 // pending binding is gone is approved too (awaitsWithoutPendingBinding).
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
@@ -301,15 +328,15 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 }
 
 // activateApprovedTokenClient clears the pending flag and activates the
-// App's key and, when activate is set, the App, for the approver userID: the
-// App is still flagged, so activating it checks the approver again.
+// App's key and, when activate is set, the App, for the approver userID, who
+// is checked again (checkApproved).
 func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, activate bool, userID uint) (*models.App, error) {
 	var active *bool
 	if activate {
 		t := true
 		active = &t
 	}
-	app, _, err := s.setAppGovernanceStateAs(appID, active, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter, userID)
+	app, _, err := s.setAppGovernanceStateAs(appID, active, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter, userID, checkApproved)
 	if err != nil {
 		return nil, err
 	}

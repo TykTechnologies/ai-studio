@@ -124,11 +124,13 @@ func TestWAGApproval_ClientMovedMeanwhile_Postgres(t *testing.T) {
 			move := db.Begin()
 			defer move.Rollback()
 			require.NoError(t, move.Model(&models.AppTokenBinding{}).Where("app_id = ?", app.ID).Update("issuer_id", accepts).Error)
+			var mover int
+			require.NoError(t, move.Raw("SELECT pg_backend_pid()").Scan(&mover).Error)
 			approved := make(chan error, 1)
 			go func() { approved <- approve(app.ID) }()
 			require.Eventually(t, func() bool {
 				var n int64
-				err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n).Error
+				err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", mover).Scan(&n).Error
 				return err == nil && n > 0
 			}, 10*time.Second, 10*time.Millisecond, "the approval waits for the move")
 			require.NoError(t, move.Commit().Error)
