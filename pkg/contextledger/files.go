@@ -1,6 +1,7 @@
 package contextledger
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -82,6 +83,7 @@ const (
 	claudeFiles   = "Codebase and user instructions are shown below"
 	claudeReread  = "Instruction files were re-read when this session started"
 	claudeGone    = "Instructions no longer present: "
+	claudeMemory  = "Auto-memory is shown below."
 	claudeSkill   = "Base directory for this skill: "
 	claudeNote    = "Note: "
 	claudeChanged = " changed on disk since you last read it. "
@@ -103,6 +105,9 @@ var (
 	// claudeHeader starts a file in a block of several. Claude Code marks a line
 	// of a file that looks like one (claudeQuoted).
 	claudeHeader = regexp.MustCompile(`(?m)^Contents of (.+) \(([^()\n]+)\):$`)
+	// claudeAdded is what Claude Code puts into its memory file: a note before
+	// the text, and a mark at each line.
+	claudeAdded = regexp.MustCompile(`(?m)^Each line's leading "> " was added here: .*$|^> ?`)
 	// claudeOne starts a block of one file, whose other lines are not marked.
 	claudeOne = regexp.MustCompile(`^Contents of (.+):\n`)
 	// claudeQuoted is what Claude Code changes in a file, not alike in all blocks.
@@ -114,8 +119,11 @@ var (
 // a request, or in those from the one with index first on, in their order. It
 // stops at limit.
 //
-// A skill of Claude Code counts only when it is flagged: its text has what the
-// skill was called with, so it is another one each time.
+// A skill of Claude Code and its own memory file count only when they are
+// flagged. A skill's text has what the skill was called with, and Claude Code
+// changes the memory itself, so both are another version each time. The memory
+// comes in a block of its own: neither a path nor a text in a repository makes a
+// file of the repository count as one.
 func InstructionFiles(messages []Block, first, limit int) []File {
 	var out []File
 	add := func(f File, body string) {
@@ -156,13 +164,23 @@ func InstructionFiles(messages []Block, first, limit int) []File {
 				claudeSplit(inner, false, func(path, body string) {
 					add(File{Name: path, Path: path, Confidence: sure(first+i == 0)}, body)
 				})
+			case strings.HasPrefix(inner, claudeMemory):
+				h := claudeHeader.FindStringSubmatchIndex(inner)
+				if h == nil {
+					continue
+				}
+				if body := claudeAdded.ReplaceAllString(inner[h[1]:], ""); TextFlags(body) != nil {
+					path := unquoted(inner[h[2]:h[3]])
+					own := first+i == 0 || first+i == 1 && i == 1 && strings.HasPrefix(messages[0].Body, reminderStart+claudeFiles)
+					add(File{Name: path, Path: path, Confidence: sure(own)}, body)
+				}
 			case strings.HasPrefix(inner, claudeReread):
 				claudeSplit(inner, true, func(path, body string) {
 					add(File{Name: path, Path: path, Confidence: ConfidenceLow}, body)
 				})
 			default:
 				if m := claudeOne.FindStringSubmatchIndex(inner); m != nil {
-					path := inner[m[2]:m[3]]
+					path := unquoted(inner[m[2]:m[3]])
 					add(File{Name: path, Path: path, Confidence: sure(follows)}, claudeQuoted.Replace(inner[m[1]:]))
 					after = follows
 				}
@@ -204,11 +222,17 @@ func claudeSplit(text string, reread bool, file func(path, body string)) {
 		if gone := strings.Index(body, "\n"+claudeGone); reread && gone >= 0 {
 			body = body[:gone]
 		}
-		// The agent's own notes are no instructions, and it changes them itself.
-		if !strings.Contains(text[h[4]:h[5]], "memory") {
-			file(text[h[2]:h[3]], claudeQuoted.Replace(body))
-		}
+		file(unquoted(text[h[2]:h[3]]), claudeQuoted.Replace(body))
 	}
+}
+
+// unquoted is the path in a header: Claude Code quotes one that has a line break.
+func unquoted(path string) string {
+	var out string
+	if strings.HasPrefix(path, `"`) && json.Unmarshal([]byte(path), &out) == nil {
+		return out
+	}
+	return path
 }
 
 // changeNotice reads what Claude Code says of a file that changed after it was
@@ -222,6 +246,7 @@ func changeNotice(text string) (path, lines string, ok bool) {
 	if !ok || strings.Contains(path, "\n") {
 		return "", "", false
 	}
+	path = unquoted(path)
 	_, lines, ok = strings.Cut(rest, claudeLines)
 	return path, lines, ok
 }

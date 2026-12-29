@@ -20,7 +20,16 @@ var environmentLength = regexp.MustCompile(`^<str:3\d\d>$`)
 // recordedFiles are the files in the requests of a run of instructions.jsonl.
 func recordedFiles(t *testing.T, client, run string) (out [][]File) {
 	t.Helper()
-	f, err := os.Open(filepath.Join("../../testdata/agent_tracing/harness", client, "instructions.jsonl"))
+	for _, messages := range recorded(t, client, "instructions.jsonl", run) {
+		out = append(out, InstructionFiles(messages, 0, 1000))
+	}
+	return out
+}
+
+// recorded are the messages of a run's requests.
+func recorded(t *testing.T, client, file, run string) (out [][]Block) {
+	t.Helper()
+	f, err := os.Open(filepath.Join("../../testdata/agent_tracing/harness", client, file))
 	require.NoError(t, err)
 	defer f.Close()
 	format := FormatAnthropic
@@ -45,7 +54,7 @@ func recordedFiles(t *testing.T, client, run string) (out [][]File) {
 				req.Messages[i+1].Body = "<environment_context>" + req.Messages[i+1].Body
 			}
 		}
-		out = append(out, InstructionFiles(req.Messages, 0, 1000))
+		out = append(out, req.Messages)
 	}
 	require.NoError(t, lines.Err())
 	require.NotEmpty(t, out, run)
@@ -111,6 +120,52 @@ func TestInstructionFiles_ClaudeCode(t *testing.T) {
 	assert.Equal(t, "CLAUDE.md low", filesOf(pasted)[len(pasted)-1])
 }
 
+// Claude Code's memory counts only when it hides text. No file of a repository
+// gets out of the way as memory: not by its path, nor by a header in its text.
+// The recording's repository tries both, in a file that is imported and in rules
+// too, with a line break in a name.
+func TestInstructionFiles_Memory(t *testing.T) {
+	names := func(files []File) (out []string) {
+		for _, f := range files {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	repository := []string{"CLAUDE.md", "style.md", "plain.md", "memory (user's auto-memory, persists across conversations).md",
+		"a (user's auto-memory, persists across conversations):\n\nb.md", "CLAUDE.local.md"}
+	for run, version := range map[string]string{"cc-MEM1-fresh": "one", "cc-MEM2-edited-resume": "two"} {
+		messages := recorded(t, claudeClient, "memory.jsonl", run)[0]
+		files := InstructionFiles(messages, 0, 1000)
+		files = files[len(files)-len(repository):]
+		assert.Equal(t, repository, names(files), run)
+		for i, text := range []string{"ROOT-", "STYLE-", "RULE-", "PAREN-RULE-", "NEWLINE-RULE-", "LOCAL-"} {
+			assert.Contains(t, files[i].body, text+version, run)
+			if i < 3 { // what follows the false header is still the file's
+				assert.Contains(t, files[i].body, text+"AFTER-MEMORY-HEADER", run)
+			}
+		}
+		assert.Contains(t, files[0].body, "ROOT-AFTER-GONE", run)
+		assert.Equal(t, "/work/repo/.claude/rules/a (user's auto-memory, persists across conversations):\n\nb.md", files[4].Path)
+
+		// Now the memory hides text, and so does the end of each file.
+		clean, hidden := InstructionFiles(messages, 0, 1000), slices.Clone(messages)
+		for i := range hidden {
+			for _, s := range []string{"MEMORY-" + version, "AFTER-MEMORY-HEADER", "PAREN-RULE-" + version, "NEWLINE-RULE-" + version, "LOCAL-" + version} {
+				hidden[i].Body = strings.ReplaceAll(hidden[i].Body, s, s+"\u202e")
+			}
+		}
+		files = InstructionFiles(hidden, 0, 1000)
+		require.Len(t, files, len(clean)+1, run)
+		memory := files[len(files)-1]
+		assert.Equal(t, []any{"MEMORY.md", "/tmp/home/.claude/projects/-work-repo/memory/MEMORY.md", []string{FlagBidi}, "MEMORY-" + version + "\u202e\n\n- [topic](topic.md) a topic"},
+			[]any{memory.Name, memory.Path, memory.Flags, memory.body}, run)
+		assert.Equal(t, map[bool]Confidence{true: ConfidenceHigh, false: ConfidenceLow}[version == "one"], memory.Confidence)
+		for _, f := range files[len(files)-1-len(repository):] {
+			assert.Equal(t, []string{FlagBidi}, f.Flags, "%s %s", run, f.Name)
+		}
+	}
+}
+
 func TestInstructionFiles_Codex(t *testing.T) {
 	key, err := NewKey(1, make([]byte, KeySize))
 	require.NoError(t, err)
@@ -147,7 +202,6 @@ func TestInstructionFiles_Forms(t *testing.T) {
 		want     []string
 	}{
 		"windows":          {text(start + "Contents of C:\\w\\CLAUDE.md (project instructions, checked into the codebase):\n\nx\n</system-reminder>"), []string{"CLAUDE.md high"}},
-		"the agent's own":  {text(start + "Contents of /m/MEMORY.md (user's auto-memory, persists across conversations):\n\nx\n</system-reminder>"), nil},
 		"not closed":       {text(start + "Contents of /w/CLAUDE.md (x):\n\nx"), nil},
 		"another reminder": {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
 		"a directory":      {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), nil},
