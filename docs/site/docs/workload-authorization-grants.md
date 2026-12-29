@@ -163,7 +163,11 @@ AI Studio's log has the reason, never the grant:
 
 If two issuer entries that accept grants have the same issuer URL, and the keys of one can't be fetched, all grants for that URL get the 503 until they can.
 
-A grant is not an access token. Sent to a Microgateway as a bearer token, it gets a 401. On an endpoint with token authentication on, the code is `invalid_token` and the Microgateway logs the reason `wrong_type`. On an endpoint with an authentication plugin, the plugin decides.
+A grant is not an access token. What a Microgateway does with one sent as a bearer token depends on the endpoint:
+
+- **With token authentication on:** a 401 with the code `invalid_token`. The Microgateway logs the reason `wrong_type`.
+- **With an authentication plugin and token authentication off:** the plugin decides, so make sure that it refuses grants.
+- **Any other endpoint:** a 401.
 
 ## Stop an agent
 
