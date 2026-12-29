@@ -111,10 +111,14 @@ Any create, update, or delete operation on these objects triggers a checksum rec
 
 ### What reaches edges without a push
 
-These travel in the snapshot too, but they are not in the checksum. Changing one never marks an edge **Pending**, and you don't need to push:
+These travel in the snapshot too, but they are not in the checksum. Changing one never marks an edge **Pending**, and with a Microgateway on 2.4 or later you don't need to push:
 
 - **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. AI Studio sends a change to connected edges within a second or two. An edge that missed one gets it after its next heartbeat.
-- **OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)). A Microgateway older than 2.4 can't ask: it learns of new tokens and clients only when you push.
+- **OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
+
+::: warning Microgateways older than 2.4
+They learn of new access tokens and OAuth clients only when you push. They also go on accepting the MCP access tokens of a suspended or revoked agent until those expire or you push, and AI Studio does not show them as Pending. Push after you suspend or revoke an agent, or upgrade them.
+:::
 
 ### Trusted prompt templates
 
