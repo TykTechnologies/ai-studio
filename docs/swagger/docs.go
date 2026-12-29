@@ -35460,7 +35460,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Replaces every field. A request header sent as \"[redacted]\" keeps its stored value. Full administrators.",
+                "description": "Replaces every field: one left out is reset to its default, so leaving out accept_wag or accept_id_jag switches it off. A request header sent as \"[redacted]\" keeps its stored value. Full administrators.",
                 "consumes": [
                     "application/json"
                 ],
@@ -44427,6 +44427,10 @@ const docTemplate = `{
                 "kind": {
                     "type": "string"
                 },
+                "origin": {
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
+                    "type": "string"
+                },
                 "provisioned_permissions": {
                     "description": "Provisioning record of an auto-provisioned App: the token's\npermissions and the template mappings it matched.",
                     "type": "array",
@@ -53378,6 +53382,10 @@ const docTemplate = `{
                     "description": "AcceptIDJAG (off by default) trusts the issuer's ID-JAGs at Studio's\nOAuth server: the jwt-bearer grant exchanges one for an access token\nfor its subject's Studio user, acting through the client's Agent\n(contract R5).",
                     "type": "boolean"
                 },
+                "accept_wag": {
+                    "description": "AcceptWAG (off by default, preview) trusts the issuer's Workload\nAuthorization Grants at Studio's OAuth server: an agent the issuer\nvouches for gets an access token for LLM routes, once an\nadministrator has approved it. ClientIDClaim must then be sub, and\nTenantClaim iss or pinned in AdditionalClaims; no issuer with this\nissuer URL may accept any audience or have Studio's own URL as its\naudience. An update replaces the whole issuer: leaving this out\nswitches it off and ends the tokens issued for its grants.",
+                    "type": "boolean"
+                },
                 "adapter": {
                     "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: unless its subject is the client\nor it is a service token of Keycloak, Auth0 or Entra), always or\nnever.",
                     "type": "string"
@@ -53462,6 +53470,10 @@ const docTemplate = `{
                 "tenant_claim": {
                     "description": "Claim names (dot paths allowed); empty means tid, azp, sub and\npermissions.",
                     "type": "string"
+                },
+                "wag_token_ttl_seconds": {
+                    "description": "WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600\nseconds; 600 when left out or 0.",
+                    "type": "integer"
                 }
             }
         },
@@ -53487,6 +53499,10 @@ const docTemplate = `{
             "properties": {
                 "accept_id_jag": {
                     "description": "AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server\n(the jwt-bearer grant, contract rule R5): an ID-JAG it signed for\nStudio gets an access token for its subject's Studio user, acting\nthrough the requesting client's Agent. Off by default; Enterprise.",
+                    "type": "boolean"
+                },
+                "accept_wag": {
+                    "description": "AcceptWAG trusts the issuer's Workload Authorization Grants at\nStudio's OAuth server (preview): an agent the issuer vouches for gets\nan access token for LLM routes, once an administrator has approved\nit. The client id claim must then be sub, and the tenant claim iss or\npinned in AdditionalClaims. Off by default; Enterprise.\n\nAn update replaces the whole issuer, as for AcceptIDJAG: one that\nleaves this out switches WAG off, the safe direction, on purpose.",
                     "type": "boolean"
                 },
                 "adapter": {
@@ -53590,6 +53606,10 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "wag_token_ttl_seconds": {
+                    "description": "WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,\n600 when 0.",
+                    "type": "integer"
                 }
             }
         },
@@ -57037,6 +57057,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "kind": {
+                    "type": "string"
+                },
+                "origin": {
+                    "description": "Origin is how the client first asked: \"\" for a bearer token at an\nedge or a binding set by hand, wag for a Workload Authorization Grant.\nA wag binding is only ever approved by a person.",
                     "type": "string"
                 },
                 "provisioned_permissions": {

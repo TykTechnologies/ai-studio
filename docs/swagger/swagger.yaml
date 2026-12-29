@@ -1160,6 +1160,12 @@ definitions:
         type: integer
       kind:
         type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A wag binding is only ever approved by a person.
+        type: string
       provisioned_permissions:
         description: |-
           Provisioning record of an auto-provisioned App: the token's
@@ -7754,6 +7760,17 @@ definitions:
           for its subject's Studio user, acting through the client's Agent
           (contract R5).
         type: boolean
+      accept_wag:
+        description: |-
+          AcceptWAG (off by default, preview) trusts the issuer's Workload
+          Authorization Grants at Studio's OAuth server: an agent the issuer
+          vouches for gets an access token for LLM routes, once an
+          administrator has approved it. ClientIDClaim must then be sub, and
+          TenantClaim iss or pinned in AdditionalClaims; no issuer with this
+          issuer URL may accept any audience or have Studio's own URL as its
+          audience. An update replaces the whole issuer: leaving this out
+          switches it off and ends the tokens issued for its grants.
+        type: boolean
       adapter:
         description: |-
           Adapter maps the tokens to the identity context: generic (the
@@ -7841,6 +7858,11 @@ definitions:
           Claim names (dot paths allowed); empty means tid, azp, sub and
           permissions.
         type: string
+      wag_token_ttl_seconds:
+        description: |-
+          WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600
+          seconds; 600 when left out or 0.
+        type: integer
     type: object
   api.TokenIssuerOption:
     properties:
@@ -7861,6 +7883,17 @@ definitions:
           (the jwt-bearer grant, contract rule R5): an ID-JAG it signed for
           Studio gets an access token for its subject's Studio user, acting
           through the requesting client's Agent. Off by default; Enterprise.
+        type: boolean
+      accept_wag:
+        description: |-
+          AcceptWAG trusts the issuer's Workload Authorization Grants at
+          Studio's OAuth server (preview): an agent the issuer vouches for gets
+          an access token for LLM routes, once an administrator has approved
+          it. The client id claim must then be sub, and the tenant claim iss or
+          pinned in AdditionalClaims. Off by default; Enterprise.
+
+          An update replaces the whole issuer, as for AcceptIDJAG: one that
+          leaves this out switches WAG off, the safe direction, on purpose.
         type: boolean
       adapter:
         description: |-
@@ -7966,6 +7999,11 @@ definitions:
         type: string
       updated_at:
         type: string
+      wag_token_ttl_seconds:
+        description: |-
+          WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,
+          600 when 0.
+        type: integer
     type: object
   api.ToolCatalogueInput:
     description: Tool Catalogue input model
@@ -10516,6 +10554,12 @@ definitions:
       issuer_id:
         type: integer
       kind:
+        type: string
+      origin:
+        description: |-
+          Origin is how the client first asked: "" for a bearer token at an
+          edge or a binding set by hand, wag for a Workload Authorization Grant.
+          A wag binding is only ever approved by a person.
         type: string
       provisioned_permissions:
         description: |-
@@ -39416,8 +39460,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: Replaces every field. A request header sent as "[redacted]" keeps
-        its stored value. Full administrators.
+      description: 'Replaces every field: one left out is reset to its default, so
+        leaving out accept_wag or accept_id_jag switches it off. A request header
+        sent as "[redacted]" keeps its stored value. Full administrators.'
       parameters:
       - description: Issuer ID
         in: path

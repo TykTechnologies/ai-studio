@@ -64,6 +64,20 @@ func TestBindTokenIssuer(t *testing.T) {
 		assert.Equal(t, "never", issuer.SubjectMode)
 	})
 
+	t.Run("Workload Authorization Grants", func(t *testing.T) {
+		stored := &models.TokenIssuer{IssuerURL: "https://idp.example.com", AcceptWAG: true, WAGTokenTTLSeconds: 900}
+		in := input(nil, "https://idp.example.com")
+		issuer, code := run(noSecrets, stored, in)
+		require.NotNil(t, issuer, code)
+		assert.False(t, issuer.AcceptWAG, "an update that leaves it out switches it off")
+		assert.Zero(t, issuer.WAGTokenTTLSeconds, "the stored lifetime is not kept: 0 becomes the default")
+		in["accept_wag"], in["wag_token_ttl_seconds"] = true, 1200
+		issuer, code = run(noSecrets, stored, in)
+		require.NotNil(t, issuer, code)
+		assert.True(t, issuer.AcceptWAG)
+		assert.Equal(t, 1200, issuer.WAGTokenTTLSeconds)
+	})
+
 	t.Run("redacted without a stored value is refused", func(t *testing.T) {
 		issuer, code := run(secretReader, nil, input(map[string]string{"X-Key": models.CredentialRedacted}, "https://idp.example.com"))
 		assert.Nil(t, issuer)
