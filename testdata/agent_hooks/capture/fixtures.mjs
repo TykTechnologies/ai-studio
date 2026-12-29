@@ -15,16 +15,20 @@ const host = hostname();
 const cleanText = (s) => s
   .replaceAll(host, "host")
   .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
-  .replace(/(\/srv|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")
-  .replace(/-(srv|Users-Shared|C-)-tyk-hooks-[a-z0-9-]+-work/g, "-probe-work")
-  .replace(/%2Fsrv%2Ftyk-hooks%2F[a-z0-9-]+%2F/g, "%2Fprobe%2F")
+  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/gi, "user@example.com")
+  .replace(/(\/srv|\/home\/[^\/"\s]+|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")
+  .replace(/-(srv|home-[a-z0-9_-]+?|Users-Shared|C-)-tyk-hooks-[a-z0-9-]+-work/g, "-probe-work")
+  .replace(/%2F(?:srv|home%2F[^%"\s]+)%2Ftyk-hooks%2F[a-z0-9-]+%2F/g, "%2Fprobe%2F")
   .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => {
     if (!ids.has(id)) ids.set(id, `00000000-0000-4000-8000-${String(ids.size + 1).padStart(12, "0")}`);
     return ids.get(id);
   });
-// grok returns some tool output as a JSON array of bytes, which is cleaned as the text that it is.
-const clean = (s) => cleanText(s).replace(/\[\d{1,3}(?:,\d{1,3}){7,}\]/g, (a) =>
-  JSON.stringify([...Buffer.from(cleanText(Buffer.from(JSON.parse(a)).toString("utf8")), "utf8")]));
+// grok returns some tool output as a JSON array of bytes, which is cleaned as the text that it is. An array of numbers
+// that is not valid UTF-8 text stays as it is.
+const clean = (s) => cleanText(s).replace(/\[\d{1,3}(?:,\d{1,3})+\]/g, (a) => {
+  const text = Buffer.from(JSON.parse(a)).toString("utf8");
+  return JSON.stringify([...Buffer.from(text)]) === a ? JSON.stringify([...Buffer.from(cleanText(text))]) : a;
+});
 // What the client said about the call: the end of its own report, without usage and ids.
 function said(r) {
   const out = [];
@@ -48,7 +52,8 @@ for (const [client, name] of Object.entries(names)) {
   mkdirSync(target, { recursive: true });
   const seen = new Set(), payloads = [];
   for (const { case: c, event, payload, env, parents } of lines(join(dir, "payloads.jsonl"))) {
-    // Claude Code fires PreToolUse twice for one tool_use_id (~40 ms apart, 2nd adds max_results); this key keeps only the first.
+    // One payload per event, tool, MCP server and model over all cases: the first in file order. That also drops the second
+    // PreToolUse that Claude Code fires for one tool_use_id (~40 ms apart, it adds max_results).
     // Consumers of the live hook must dedup by tool_use_id themselves (see README).
     const key = [event, payload.tool_name ?? payload.source, c.startsWith("cursor-entry"), payload.mcp_server_name, payload.model].join();
     if (!/^(tool-|session-|cursor-entry)/.test(c) || seen.has(key)) continue;

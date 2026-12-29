@@ -241,7 +241,9 @@ function run(c) {
   setup(c, home, work, rec);
   chown(dir);
   const env = { PATH: process.env.PATH, HOME: home, TERM: "dumb", LANG: "C.UTF-8", DISABLE_AUTOUPDATER: "1", CODEX_HOME: join(home, ".codex"), PROBE_SENTINEL: "1" };
-  if (win) Object.assign(env, process.env, { USERPROFILE: home, HOME: home, CODEX_HOME: join(home, ".codex") });
+  // Windows programs need more variables to start; nothing else of this machine's environment is passed on.
+  if (win) for (const k of ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"]) if (process.env[k]) env[k] = process.env[k];
+  if (win) Object.assign(env, { USERPROFILE: home, HOME: home, CODEX_HOME: join(home, ".codex") });
   const key = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY", grok: "XAI_API_KEY" }[client];
   env[key] = base ? "probe-dummy-key" : process.env[key];
   if (base && client === "claude") env.ANTHROPIC_BASE_URL = `${base}/anthropic`;
