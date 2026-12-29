@@ -48,7 +48,11 @@ func TestAgentTypeSlugs(t *testing.T) {
 		assert.Equal(t, agentType, got)
 	}
 	assert.Equal(t, "claude-code", AgentTypeSlug(AgentTypeClaudeCode))
-	for _, bad := range []string{"claude_code", "", "nope", "claude-code-x", "Claude-Code"} {
+	assert.Equal(t, "grok_build", AgentTypeGrokBuild)
+	assert.Equal(t, "grok-build", SignInClientID(AgentTypeGrokBuild))
+	assert.Equal(t, "Grok Build", NewSignInClient(AgentTypeGrokBuild).ClientName)
+	assert.Equal(t, "http://127.0.0.1/callback,http://localhost/callback", NewSignInClient(AgentTypeGrokBuild).RedirectURIs)
+	for _, bad := range []string{"claude_code", "grok_build", "", "nope", "claude-code-x", "Claude-Code"} {
 		_, ok := AgentTypeFromSlug(bad)
 		assert.False(t, ok, bad)
 	}

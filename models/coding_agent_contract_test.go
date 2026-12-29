@@ -18,7 +18,7 @@ func TestAgentTypesSeeded_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		var ids []string
 		require.NoError(t, db.Model(&models.CatalogAgentType{}).Order("id").Pluck("id", &ids).Error)
-		assert.Equal(t, []string{"claude_code", "codex", "generic", "goose", "opencode"}, ids)
+		assert.Equal(t, []string{"claude_code", "codex", "generic", "goose", "grok_build", "opencode"}, ids)
 
 		var claude models.CatalogAgentType
 		require.NoError(t, db.First(&claude, "id = ?", models.AgentTypeClaudeCode).Error)
@@ -36,12 +36,40 @@ func TestAgentTypesSeeded_Postgres(t *testing.T) {
 		require.NoError(t, models.EnsureAgentTypes(db))
 		var all []models.CatalogAgentType
 		require.NoError(t, db.Order("id").Find(&all).Error)
-		require.Len(t, all, 5, "the missing row is seeded again, the others once")
+		require.Len(t, all, 6, "the missing row is seeded again, the others once")
 		assert.Equal(t, "2.1.300", all[0].MinVersion)
 		assert.Equal(t, []string{"2.1.301"}, all[0].BlockedVersions)
 		assert.Equal(t, models.AgentTypeDetection{UserAgentPattern: "claude-cli/*"}, all[0].Detection)
 		for _, a := range all {
 			assert.NotEmpty(t, a.Name, a.ID)
+		}
+	})
+}
+
+// An admin or traffic can have made a type before Studio had it built in. It
+// becomes built-in and keeps everything else; other types are left alone.
+func TestAgentTypesSeeded_ExistingRow_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		seen := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+		for _, status := range []models.AgentTypeStatus{models.AgentTypeStatusCustom, models.AgentTypeStatusDiscovered} {
+			load := func(id string) (row models.CatalogAgentType) {
+				require.NoError(t, db.First(&row, "id = ?", id).Error)
+				return row
+			}
+			for _, id := range []string{models.AgentTypeGrokBuild, "cursor"} {
+				require.NoError(t, db.Delete(&models.CatalogAgentType{}, "id = ?", id).Error)
+				require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Kind: models.AgentTypeKindCodingAgent, Name: "Ours", Status: status,
+					MinVersion: "1.2", BlockedVersions: []string{"1.3"}, Detection: models.AgentTypeDetection{UserAgentPattern: "ours-*"},
+					FirstSeenAt: &seen, LastSeenAt: &seen, LastSeenVersion: "1.4", RequestCount: 7}).Error)
+			}
+			wantGrok, wantCursor := load(models.AgentTypeGrokBuild), load("cursor")
+			wantGrok.Status = models.AgentTypeStatusBuiltin
+
+			for range 2 {
+				require.NoError(t, models.InitModels(db))
+				assert.Equal(t, wantGrok, load(models.AgentTypeGrokBuild), status)
+				assert.Equal(t, wantCursor, load("cursor"), status)
+			}
 		}
 	})
 }

@@ -68,6 +68,15 @@ describe("SignInClientsSettings", () => {
     expect(within(screen.getByTestId("sign-in-client-codex")).getByTestId("sign-in-client-no-policy")).toBeInTheDocument();
   });
 
+  test("says that the Grok Build client does not carry model traffic", async () => {
+    respond([client(), client({ agent_type: "grok_build", slug: "grok-build", client_id: "grok-build", client_name: "Grok Build" })]);
+    renderPage();
+
+    const text = /does not send Grok Build's model traffic/;
+    expect(within(await screen.findByTestId("sign-in-client-grok-build")).getByText(text)).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-claude-code")).queryByText(text)).not.toBeInTheDocument();
+  });
+
   test("edits a client", async () => {
     respond([client()]);
     apiClient.put.mockResolvedValue({});

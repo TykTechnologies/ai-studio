@@ -12,7 +12,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
-// Only custom types with a pattern travel, and without one the snapshot is
+// Only types an admin gave a pattern travel, and without one the snapshot is
 // as it was, so an upgrade marks no edge pending.
 func TestSnapshot_CustomAgentTypes(t *testing.T) {
 	server, db := setupTestServer(t, nil)
@@ -39,6 +39,12 @@ func TestSnapshot_CustomAgentTypes(t *testing.T) {
 	require.Len(t, after.CustomAgentTypes, 2)
 	assert.Equal(t, []string{"acme", "acme", "zeta", "zeta-*"}, []string{after.CustomAgentTypes[0].AgentType, after.CustomAgentTypes[0].UserAgentPattern,
 		after.CustomAgentTypes[1].AgentType, after.CustomAgentTypes[1].UserAgentPattern})
+
+	// A custom type that became built-in is still recognised.
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "acme").Update("status", models.AgentTypeStatusBuiltin).Error)
+	converted, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	assert.Equal(t, after.Checksum, converted.Checksum)
 }
 
 // The client's name is for the catalog only, and only when no agent type is

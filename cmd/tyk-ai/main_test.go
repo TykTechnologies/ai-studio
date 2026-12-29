@@ -104,6 +104,23 @@ func (s unusedStore) Set(context.Context, string, string) error {
 }
 func (unusedStore) Delete(context.Context, string) error { return nil }
 
+// The command, up to a token of the agent it was run for.
+func TestLogin_GrokBuild(t *testing.T) {
+	f := newPolicyFixture(t)
+	f.store = unusedStore{t}
+	code, _, errOut := f.run("login", "--agent", "grok-build", "--studio", f.studio.URL, "--in-file")
+	require.Zero(t, code, errOut)
+	files, err := filepath.Glob(filepath.Join(f.dir.Logins(), "grok-build-*.secret"))
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
+	code, out, errOut := f.run("token", "--agent", "grok-build")
+	require.Zero(t, code, errOut)
+	assert.Equal(t, "mcpat_1\n", out)
+	code, out, _ = f.run("token", "--agent", "codex")
+	assert.NotZero(t, code, "another agent has no login")
+	assert.Empty(t, out)
+}
+
 func TestLogin_InFile(t *testing.T) {
 	f := newPolicyFixture(t)
 	var errOut bytes.Buffer

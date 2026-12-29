@@ -14,7 +14,7 @@ let mockGranted = () => true;
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
 
 const types = [
-  { id: "claude_code", name: "Claude Code", status: "builtin", min_version: "2.1.0", blocked_versions: ["2.1.3"], detection: {}, request_count: 1234 },
+  { id: "claude_code", name: "Claude Code", status: "builtin", min_version: "2.1.0", blocked_versions: ["2.1.3"], detection: {}, detection_fixed: true, request_count: 1234 },
   { id: "acme_bot", name: "acme-bot", status: "discovered", min_version: "", blocked_versions: null, detection: {}, request_count: 1 },
 ];
 
@@ -58,6 +58,26 @@ describe("AgentTypes", () => {
       expect(apiClient.put).toHaveBeenCalledWith("/agent-types/claude_code", { min_version: "2.2.0", blocked_versions: ["2.2.1", "2.2.2"] }),
     );
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ["ours", ""],
+    ["", "ours"],
+  ])("changes the pattern of a built-in type the gateway does not recognise itself from %j to %j", async (before, after) => {
+    const grok = { id: "grok_build", name: "Ours", status: "builtin", min_version: "", blocked_versions: null, detection: { user_agent_pattern: before }, detection_fixed: false };
+    apiClient.get.mockResolvedValue({ data: { data: [grok], meta: {} } });
+    renderPage();
+    await action("Ours", "Edit");
+    expect(screen.queryByLabelText(/^Name/)).not.toBeInTheDocument();
+    type("User-Agent product", after);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/agent-types/grok_build", {
+        min_version: "",
+        blocked_versions: [],
+        detection: { user_agent_pattern: after },
+      }),
+    );
   });
 
   it("creates a custom type and shows what the API refuses", async () => {

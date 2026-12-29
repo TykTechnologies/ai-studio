@@ -70,6 +70,7 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 		seen[dir] = true
 		for i, h := range recordedHeaders(t, file) {
 			a := Detect(h)
+			assert.Equal(t, a.Type != "", Detects(a.Type))
 			assert.Equal(t, w.typ, a.Type, "%s:%d", file, i+1)
 			assert.Equal(t, w.version, a.Version, "%s:%d", file, i+1)
 			if w.typ == "" {
