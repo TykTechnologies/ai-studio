@@ -252,7 +252,9 @@ func TestLedgerWireMatchesColumns(t *testing.T) {
 		return out
 	}
 	// The hub knows the edge from the pulse, and a block's call from where it is.
-	assert.ElementsMatch(t, append(columns(&models.LedgerCall{}), "blocks"), append(fields(pb.LedgerCallProto{}), "edge_id", "edge_namespace"))
+	// Tool definitions and what comes with them are stored as pins.
+	assert.ElementsMatch(t, append(columns(&models.LedgerCall{}), "blocks", "tool_definitions", "tool_pin_version", "agent_type", "span_id",
+		"trace_session", "end_user", "on_behalf_of"), append(fields(pb.LedgerCallProto{}), "edge_id", "edge_namespace"))
 	assert.ElementsMatch(t, columns(&models.LedgerBlock{}), append(fields(pb.LedgerBlockProto{}), "call_id", "called_at"))
 }
 

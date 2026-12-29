@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -19,9 +20,9 @@ import (
 // Call is a call as the hub stores it, with its blocks.
 type Call = models.LedgerCallRows
 
-// ToProto is the message for a call and its blocks. Names are cut to what their
-// columns take.
-func ToProto(c *models.LedgerCall, blocks []*models.LedgerBlock) *pb.LedgerCallProto {
+// ToProto is the message for a call. Names are cut to what their columns take.
+func ToProto(call *Call) *pb.LedgerCallProto {
+	c, blocks := call.Call, call.Blocks
 	p := &pb.LedgerCallProto{
 		CallId: c.CallID, CalledAt: timestamppb.New(c.CalledAt), RequestId: c.RequestID,
 		AppId: uint32(c.AppID), UserId: uint32(c.UserID), SessionId: c.SessionID, ThreadId: c.ThreadID, TurnId: c.TurnID,
@@ -57,7 +58,53 @@ func ToProto(c *models.LedgerCall, blocks []*models.LedgerBlock) *pb.LedgerCallP
 		}
 		p.Blocks[i] = out
 	}
+	if len(call.Tools) > 0 {
+		p.AgentType, p.SpanId, p.ToolPinVersion = call.AgentType, call.SpanID, uint32(call.Tools[0].HashVersion)
+		p.TraceSession, p.EndUser, p.OnBehalfOf = call.TraceSession, call.EndUser, call.OnBehalfOf
+		p.ToolDefinitions = make([]*pb.ToolDefinitionProto, len(call.Tools))
+		for i, t := range call.Tools {
+			p.ToolDefinitions[i] = &pb.ToolDefinitionProto{Server: t.Server, Tool: t.Tool, Hash: t.Hash, Flags: t.Flags}
+		}
+	}
 	return p
+}
+
+const (
+	maxAgentType = 64 // ToolDefinitionPin.AgentType
+	maxFlags     = 8  // of a definition; PinVersion 1 has three
+	maxFlag      = 32
+)
+
+// readTools gives c the tool definitions of p. What their columns do not take is
+// left out: the call's rows do not depend on it.
+func readTools(c *Call, p *pb.LedgerCallProto) {
+	r := reader{}
+	agentType, version := r.text("agent_type", p.AgentType, maxAgentType), r.number("tool_pin_version", p.ToolPinVersion, 1, math.MaxInt16)
+	if len(p.ToolDefinitions) == 0 || r.bad != "" {
+		return
+	}
+	for _, t := range p.ToolDefinitions[:min(len(p.ToolDefinitions), contextledger.MaxBlocks)] {
+		if len(t.GetFlags()) > maxFlags {
+			continue
+		}
+		r := reader{}
+		s := models.ToolSighting{Server: r.text("server", t.GetServer(), 255), Tool: r.text("tool", t.GetTool(), 255),
+			HashVersion: int16(version), Hash: r.hash("hash", t.GetHash())}
+		for _, f := range t.GetFlags() {
+			s.Flags = append(s.Flags, r.text("flags", f, maxFlag))
+		}
+		if r.bad == "" && s.Server+s.Tool != "" {
+			c.Tools = append(c.Tools, s)
+		}
+	}
+	if len(c.Tools) > 0 {
+		c.AgentType = agentType
+		if len(p.SpanId) == len(agenttrace.SpanID{}) {
+			c.SpanID = p.SpanId
+		}
+		c.IntegrityCaller = models.IntegrityCaller{TraceSession: models.BoundTraceIdentity(p.TraceSession),
+			EndUser: models.BoundTraceIdentity(p.EndUser), OnBehalfOf: models.BoundTraceIdentity(p.OnBehalfOf)}
+	}
 }
 
 // FromProto is the call an edge sent, or an error when the ledger's columns do
@@ -155,7 +202,9 @@ func FromProto(p *pb.LedgerCallProto, edgeID string) (*Call, error) {
 	if r.bad != "" {
 		return nil, fmt.Errorf("invalid %s", r.bad)
 	}
-	return &Call{Call: &c, Blocks: blocks}, nil
+	call := &Call{Call: &c, Blocks: blocks}
+	readTools(call, p)
+	return call, nil
 }
 
 // reader checks values against the ledger's columns and keeps the name of the

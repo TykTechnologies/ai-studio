@@ -649,6 +649,9 @@ message ContextLedgerConfig {
   // The decision model for blocks the rules and known_fingerprints leave open.
   // Absent: none is asked. Edges released before it ignore it.
   LedgerClassifierConfig classifier = 6;
+  // The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
+  // 0, or a version the edge does not have: it sends none.
+  uint32 tool_pin_version = 7;
 }
 
 // LedgerClassifierConfig is the decision model an edge asks for the category of

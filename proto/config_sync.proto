@@ -791,6 +791,26 @@ message LedgerCallProto {
   optional uint64 reasoning_tokens = 37;
 
   repeated LedgerBlockProto blocks = 38;
+
+  // The tool definitions among the blocks, and what a pin needs besides
+  // (models.ToolDefinitionPin). Sent only to a hub that asks for them with
+  // ContextLedgerConfig.tool_pin_version.
+  repeated ToolDefinitionProto tool_definitions = 39;
+  uint32 tool_pin_version = 40; // the rules of their hashes; the key is key_id
+  string agent_type = 41;       // "" = unknown
+  bytes span_id = 42;           // the call's trace span, empty with tracing off
+  // What an erasure finds an alert's session by (models.IntegrityCaller).
+  string trace_session = 43; // the session id the client declared to agent tracing
+  string end_user = 44;      // personal data: never logged
+  string on_behalf_of = 45;  // personal data: never logged
+}
+
+// ToolDefinitionProto is a version of a tool's definition, without content.
+message ToolDefinitionProto {
+  string server = 1; // the MCP server, empty for none
+  string tool = 2;
+  bytes hash = 3;
+  repeated string flags = 4;
 }
 
 // CacheMarkerProto is a prompt cache breakpoint (contextledger.CacheMarker).

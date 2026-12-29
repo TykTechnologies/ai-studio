@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
@@ -34,6 +36,7 @@ func ledgerRows(t *testing.T, h *failoverHarness) func() []*ledgercapture.Entry 
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(t, err)
 	r.SetKey(key, 3)
+	r.SetToolPins(true)
 	ledgercapture.Install(r)
 	t.Cleanup(func() { ledgercapture.Install(nil); _ = r.Close(context.Background()) })
 	return func() []*ledgercapture.Entry {
@@ -125,6 +128,92 @@ func TestLedger_NativeCalls(t *testing.T) {
 		assert.Equal(t, "hello", last.Content.Body)
 		assert.Equal(t, i == 0, call.Delta == contextledger.DeltaFirst)
 	}
+}
+
+// A call's tool definitions come with the agent that has them and its span.
+func TestLedger_ToolDefinitions(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"mcp__my_server__tool","description":"d"}],`+ledgerBody[1:], claudeCodeHeaders...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	e := entries[0]
+	require.Len(t, e.Tools, 1)
+	assert.Equal(t, []string{"my_server", "tool"}, []string{e.Tools[0].Server, e.Tools[0].Tool})
+	assert.Equal(t, "claude_code", e.AgentType)
+	assert.Contains(t, []int{0, 8}, len(e.SpanID))
+	assert.Empty(t, ledgerAgentType(strings.Repeat("x", 65)))
+}
+
+// The definitions come with what an erasure finds their call by: the ids agent
+// tracing has, also when the ledger has another session, and with tracing off the
+// subject only. An unsafe value is stored as the trace stores it.
+func TestLedger_CallerOfToolDefinitions(t *testing.T) {
+	long := strings.Repeat("u", 300)
+	for name, c := range map[string]struct {
+		tracing bool
+		body    string
+		headers []string
+		want    models.IntegrityCaller
+	}{
+		"off":           {false, "", []string{"X-Tyk-Session-Id", "mine-1", "X-Tyk-User-Id", "jane"}, models.IntegrityCaller{}},
+		"same session":  {true, "", nil, models.IntegrityCaller{TraceSession: callSession}},
+		"other session": {true, "", []string{"X-Tyk-Session-Id", "mine-1", "X-Tyk-User-Id", "jane"}, models.IntegrityCaller{TraceSession: "mine-1", EndUser: "jane"}},
+		"in the body":   {true, `"metadata":{"session_id":"mine-2"},"user":"joe",`, nil, models.IntegrityCaller{TraceSession: "mine-2", EndUser: "joe"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := ledgerHarness(t, serveClaude("hello"))
+			if c.tracing {
+				withCapture(t)
+				declared.SetDefault(agentTraceDefaults())
+				t.Cleanup(func() { declared.SetDefault(nil) })
+			}
+			rows := ledgerRows(t, h)
+			resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+c.body+ledgerBody[1:], append(slices.Clone(claudeCodeHeaders), c.headers...)...)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			resp, body = h.post("/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders...)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			entries := rows()
+			require.Len(t, entries, 2)
+			for _, e := range entries {
+				want := c.want
+				if len(e.Tools) == 0 {
+					want = models.IntegrityCaller{}
+				}
+				assert.Equal(t, want, e.IntegrityCaller)
+			}
+		})
+	}
+	assert.Equal(t, models.IntegrityCaller{OnBehalfOf: models.BoundTraceIdentity(long)}, ledgerCaller(t.Context(), long, nil)())
+}
+
+// A declared agent type has the tool definitions of the type it names.
+func TestLedger_ToolDefinitionsOfADeclaredAgent(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+ledgerBody[1:],
+		append(slices.Clone(claudeCodeHeaders), authidentity.HeaderAgentType, "claude-code")...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	assert.Equal(t, models.AgentTypeClaudeCode, entries[0].AgentType)
+}
+
+// A client that signed in can't have its tool definitions kept under another
+// agent type by declaring one.
+func TestLedger_ToolDefinitionsOfASignedInAgent(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	bearer, _ := h.issueSignInToken()
+	rows := ledgerRows(t, h)
+	headers := append(signInBearer(bearer), authidentity.HeaderSessionID, callSession, "User-Agent", "codex_cli_rs/0.150.0", authidentity.HeaderAgentType, "codex")
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"Read"}],`+ledgerBody[1:], headers...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	require.Len(t, entries[0].Tools, 1)
+	assert.Equal(t, models.AgentTypeClaudeCode, entries[0].AgentType)
 }
 
 // Tokens the gateway estimated, a negative or huge count, a failed call, another API

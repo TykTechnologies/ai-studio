@@ -41,12 +41,16 @@ func fullCall() *Call {
 			Name: "Read", Fingerprint: hash(13), ChainHash: hash(14), ToolRef: hash(15)[:contextledger.ToolRefSize], Bytes: 100, Tokens: 25, Apportioned: true,
 			CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceModel, ClassifierLLMID: ptr(uint(4)), Confidence: ptr(float32(0.5)),
 		}},
+		Tools: []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: hash(16), Flags: []string{contextledger.FlagBidi}},
+			{Tool: "Read", HashVersion: 1, Hash: hash(17)}},
+		AgentType: "claude_code", SpanID: hash(18)[:8],
+		IntegrityCaller: models.IntegrityCaller{TraceSession: "declared", EndUser: "end user", OnBehalfOf: "subject"},
 	}
 }
 
 func send(t *testing.T, c *Call) *pb.LedgerCallProto {
 	t.Helper()
-	msg, err := proto.Marshal(ToProto(c.Call, c.Blocks))
+	msg, err := proto.Marshal(ToProto(c))
 	require.NoError(t, err)
 	p := &pb.LedgerCallProto{}
 	require.NoError(t, proto.Unmarshal(msg, p))
@@ -70,6 +74,7 @@ func TestRoundTrip(t *testing.T) {
 	// What a call does not have stays NULL.
 	first := fullCall()
 	c, b := first.Call, first.Blocks[0]
+	first.Tools, first.AgentType, first.SpanID, first.IntegrityCaller = nil, "", nil, models.IntegrityCaller{}
 	c.Delta, c.ParentCallID, c.KeptBlocks, c.ReasoningTokens, c.CacheMarkers = contextledger.DeltaFirst, nil, 0, nil, nil
 	c.StaticDigestReceived, c.ChainHashReceived, c.SettingsDigestReceived, c.PromptCacheKey, c.PromptCacheKeyReceived = nil, nil, nil, nil, nil
 	b.Part, b.ChainHash, b.ToolRef, b.ClassifierLLMID, b.Confidence = contextledger.PartOutput, nil, nil, nil, nil
@@ -86,6 +91,36 @@ func TestToProto_LongName(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(got.Blocks[0].Name), 255)
 	assert.NotContains(t, got.Blocks[0].Name, "\x00")
+}
+
+// Tool definitions the hub does not take are left out, never the call's rows.
+func TestFromProto_ToolDefinitions(t *testing.T) {
+	long := strings.Repeat("x", 256)
+	for name, c := range map[string]struct {
+		change func(p *pb.LedgerCallProto)
+		want   int
+	}{
+		"no version":     {func(p *pb.LedgerCallProto) { p.ToolPinVersion = 0 }, 0},
+		"version":        {func(p *pb.LedgerCallProto) { p.ToolPinVersion = 1 << 20 }, 0},
+		"agent type":     {func(p *pb.LedgerCallProto) { p.AgentType = long[:65] }, 0},
+		"no agent type":  {func(p *pb.LedgerCallProto) { p.AgentType = "" }, 2},
+		"span":           {func(p *pb.LedgerCallProto) { p.SpanId = []byte{1} }, 2},
+		"nil":            {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0] = nil }, 1},
+		"server":         {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0].Server = long }, 1},
+		"tool":           {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0].Tool = "a\x00" }, 1},
+		"no name":        {func(p *pb.LedgerCallProto) { p.ToolDefinitions[1].Tool = "" }, 1},
+		"hash":           {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0].Hash = nil }, 1},
+		"flag":           {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0].Flags[0] = long[:33] }, 1},
+		"too many flags": {func(p *pb.LedgerCallProto) { p.ToolDefinitions[0].Flags = strings.Split("a,b,c,d,e,f,g,h,i", ",") }, 1},
+	} {
+		p := send(t, fullCall())
+		c.change(p)
+		got, err := FromProto(p, "edge-1")
+		require.NoError(t, err, name)
+		assert.Len(t, got.Tools, c.want, name)
+		assert.Len(t, got.Blocks, 1, name)
+		assert.Contains(t, []int{0, 8}, len(got.SpanID), name)
+	}
 }
 
 func TestFromProto_Refuses(t *testing.T) {

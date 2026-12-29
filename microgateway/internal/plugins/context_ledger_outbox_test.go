@@ -38,6 +38,8 @@ func ledgerEntry(id string) *capture.Entry {
 		Call: models.LedgerCall{RequestID: id, SessionID: "s", CalledAt: time.Now()},
 		Blocks: []capture.Block{{LedgerBlock: models.LedgerBlock{Name: "Read"},
 			Content: contextledger.Block{Body: "secret content"}}},
+		Tools:     []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: []byte("hash"), Flags: []string{contextledger.FlagTags}}},
+		AgentType: "claude_code", SpanID: []byte("spanspan"),
 	}
 }
 
@@ -75,6 +77,12 @@ func TestLedgerOutbox_Outage(t *testing.T) {
 		assert.Equal(t, "boot", pulse.BootId)
 		assert.Equal(t, "edge-1", pulse.EdgeId)
 		assert.NotContains(t, pulse.String(), "secret content")
+		for _, c := range pulse.LedgerCalls {
+			assert.Equal(t, []any{"claude_code", []byte("spanspan"), uint32(1)}, []any{c.AgentType, c.SpanId, c.ToolPinVersion})
+			require.Len(t, c.ToolDefinitions, 1)
+			assert.Equal(t, []any{"docs", "search", []byte("hash"), []string{contextledger.FlagTags}},
+				[]any{c.ToolDefinitions[0].Server, c.ToolDefinitions[0].Tool, c.ToolDefinitions[0].Hash, c.ToolDefinitions[0].Flags})
+		}
 	}
 	assert.Zero(t, o.bytes)
 	p.flushLedger(context.Background(), o)

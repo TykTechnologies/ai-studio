@@ -242,6 +242,8 @@ type Studio struct {
 	// stopLedger stops the retention of the raw context ledger, and
 	// stopDictionary its dictionary, which run on the leader.
 	stopLedger, stopDictionary func()
+	// stopIntegrity stops the retention of integrity alerts' sessions.
+	stopIntegrity func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
 	stopLedgerRoller func()
 	// stopWhatIf stops the what-if runs, on the leader as well.
@@ -1051,6 +1053,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}, notifier); err != nil {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
+	s.stopIntegrity = ledger.StartIntegrityRetention(s.db, studioLeader{lease: s.leadership}, s.conf.AgentTracing.MetadataRetentionDays)
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
@@ -1193,6 +1196,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	if s.stopLedgerRoller != nil {
 		s.stopLedgerRoller()
+	}
+	if s.stopIntegrity != nil {
+		s.stopIntegrity()
 	}
 	if s.stopLedger != nil {
 		s.stopLedger()

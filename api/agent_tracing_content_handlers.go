@@ -230,7 +230,13 @@ func (a *API) purgeAgentEndUser(c *gin.Context) {
 		return
 	}
 	body.EndUser = strings.TrimSpace(body.EndUser)
-	res, err := a.agentTracing().PurgeEndUser(c.Request.Context(), agentTracingViewer(c), body.EndUser, agentAccessMeta(c))
+	v := agentTracingViewer(c)
+	res, err := a.agentTracing().PurgeEndUser(c.Request.Context(), v, body.EndUser, agentAccessMeta(c))
+	if err == nil {
+		// Integrity alerts name calls that have no trace too. The purge above
+		// checked the viewer and is on record; when this fails, it can be run again.
+		_, err = models.PurgeIntegritySessionsOfEndUser(a.service.DB.WithContext(c.Request.Context()), models.AgentTraceAppScope{AllApps: v.AllApps, AppIDs: v.AppIDs}, body.EndUser)
+	}
 	respondAgentContent(c, res, err)
 }
 
