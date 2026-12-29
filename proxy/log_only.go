@@ -267,11 +267,13 @@ type teedBody struct {
 
 func (b *teedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if b.copied != nil && !b.copied.past {
+	if n > 0 && b.copied != nil && !b.copied.past {
 		if b.add(n) {
 			b.copied.add(p[:n])
 		} else {
 			b.copied = nil
+		}
+		if b.copied == nil || b.copied.past { // nothing is left to check
 			b.release()
 		}
 	}
