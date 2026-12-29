@@ -40,6 +40,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Subject mode | For the generic adapter only: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. See [Who a token names](#who-a-token-names). |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
 | Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
+| Accept Workload Authorization Grants (preview) | Lets an agent on this provider's platform exchange a grant for an AI Studio token for LLM endpoints, once an administrator has approved it. Off by default. See [Workload Authorization Grants](./workload-authorization-grants.md). |
 | Additional claims | Claims that must be present with exactly this value. |
 | Request headers | Headers sent with the discovery and key requests, for example `Authorization` for a private JWKS endpoint. Each value is stored encrypted or taken from a stored secret. |
 | CA bundle (PEM) | Extra CA certificates for an identity provider with a private CA. |
@@ -310,7 +311,7 @@ The request body is never read for token authentication, so large requests authe
 
 ## Binding clients to Apps
 
-The **OAuth client** section of App Create, Edit and Detail binds one client to the App: its **Issuer**, **Tenant ID** and **Client ID**, as the tokens carry them in the issuer's tenant and client ID claims. Editing it needs write permission on Apps. A client that another App already holds is refused, with a link to that App when you can read it.
+The **OAuth client** section of App Create, Edit and Detail binds one client to the App: its **Issuer**, **Tenant ID** and **Client ID**, as the tokens carry them in the issuer's tenant and client ID claims. Editing it needs write permission on Apps, and an administrator if the issuer accepts [Workload Authorization Grants](./workload-authorization-grants.md#approve-an-agent). A client that another App already holds is refused, with a link to that App when you can read it.
 
 The App must still hold the endpoint: a token for an App that does not hold an LLM is refused there, as its key would be.
 
@@ -352,6 +353,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. A tok
 |---|---|
 | `missing_credential` | No bearer token. |
 | `malformed_token` | Not a well-formed JWT. |
+| `wrong_type` | The token is an authorization grant (`typ` `oauth-id-jag+jwt` or `oauth-wag+jwt`), not an access token. The client must exchange it at AI Studio's token endpoint: see [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise) and [Workload Authorization Grants](./workload-authorization-grants.md#get-a-token). |
 | `unknown_issuer` | No enabled issuer accepted by the endpoint matches the token's `iss`. |
 | `bad_signature` | The signature does not verify, or the algorithm or key is not accepted. |
 | `unknown_key` | No signing key matches the token's `kid` (keys are fetched again at most once every 5 minutes). |
@@ -398,7 +400,7 @@ A 503 without that code means token authentication cannot run: on AI Studio's em
 | `GET /api/v1/token-auth/issuer-options` | Anyone who can set token authentication on some endpoint or App (names only) |
 | `GET/PUT /api/v1/{llms,tools,datasources,model-routers,semantic-routers,plugins}/{id}/token-auth` | Read or write on that object type |
 | `GET/PUT/DELETE /api/v1/apps/{id}/token-binding` | Read or write on Apps |
-| `POST /api/v1/apps/{id}/token-binding/approve` | Publish on Apps |
+| `POST /api/v1/apps/{id}/token-binding/approve` | Publish on Apps, and an administrator for some [agents](./agent-identity.md#approve-and-reject) |
 | `POST /api/v1/apps/{id}/token-binding/reject` | Delete on Apps |
 | `GET /api/v1/apps?token_approval=pending` | Apps awaiting approval |
 | `GET/POST /api/v1/users/{id}/external-identities`, `DELETE .../{identityId}` | Full administrators |

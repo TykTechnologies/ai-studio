@@ -9,6 +9,8 @@ A workload that has a [SPIFFE](https://spiffe.io) identity, for example from SPI
 
 **Where it applies.** Microgateways managed by AI Studio, in the Enterprise Edition. AI Studio's embedded gateway does not accept SVIDs.
 
+A workload whose platform signs grants instead of SVIDs can use [Workload Authorization Grants](./workload-authorization-grants.md) (preview).
+
 ## Set it up
 
 1. **Add the trust domain.** In **Token Authentication**, add it under **SPIFFE trust domains**, with its [bundle](#the-trust-domain-s-bundle).

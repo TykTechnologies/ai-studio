@@ -31,6 +31,7 @@ One identity context per authenticated gateway request: the subject it is for, t
 | Studio OAuth token (R6) | the consenting user, verified | client | `oauth_opaque` |
 | Sign-in token (R13, Microgateways only) | the user who signed in, verified | the sign-in client | `oauth_opaque` |
 | OAuth token issued for an ID-JAG (R5) | the assertion's `(iss, sub)`, verified | its `act`, and client | `oauth_opaque` |
+| OAuth token issued for a Workload Authorization Grant (Microgateways only; [TokenAuth.md](TokenAuth.md)) | none | the grant's `(iss, sub)` as the actor, verified, and client | `oauth_opaque` |
 | Identity provider JWT (R2 to R4; Enterprise adapters) | from the issuer's adapter | from the adapter | `jwt` |
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
 
@@ -133,4 +134,4 @@ Effective access is the App's grants intersected with the user's group entitleme
 
 ## Schema versions
 
-66 agent Apps and bindings (minimum reader 66), 67 vendor end-user field, 72 identity requirements, 76 analytics identity, 77 agent members (minimum reader 77), 78 project token mappings, 93 the subjects an agent may assert.
+66 agent Apps and bindings (minimum reader 66), 67 vendor end-user field, 72 identity requirements, 76 analytics identity, 77 agent members (minimum reader 77), 78 project token mappings, 93 the subjects an agent may assert, 100 the origin of a token client binding.
