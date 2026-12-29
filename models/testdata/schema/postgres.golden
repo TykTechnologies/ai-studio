@@ -2795,6 +2795,27 @@ TABLE registered_plugins
   column loaded_at timestamp with time zone(timestamptz) nullable=YES
   column load_error text(text) nullable=YES
   column asset_paths text(text) nullable=YES
+TABLE retention_runs
+  constraint retention_runs_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_retention_runs_dataset_started ON retention_runs USING btree (dataset, started_at)
+  index CREATE UNIQUE INDEX retention_runs_pkey ON retention_runs USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('retention_runs_id_seq'::regclass)
+  column dataset character varying(varchar) nullable=NO len=32
+  column cutoff timestamp with time zone(timestamptz) nullable=NO
+  column method character varying(varchar) nullable=NO len=16
+  column rows_removed bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column started_at timestamp with time zone(timestamptz) nullable=NO
+  column duration_ms bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column outcome character varying(varchar) nullable=NO len=16
+  column error text(text) nullable=NO default=''::text
+TABLE retention_settings
+  constraint retention_settings_pkey PRIMARY KEY (dataset)
+  index CREATE UNIQUE INDEX retention_settings_pkey ON retention_settings USING btree (dataset)
+  column dataset character varying(varchar) nullable=NO len=32
+  column retention_days bigint(int8) nullable=YES precision=64 scale=0
+  column confirmed_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_by bigint(int8) nullable=YES precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE role_bindings
   constraint fk_role_bindings_role FOREIGN KEY (role_id) REFERENCES roles(id)
   constraint role_bindings_pkey PRIMARY KEY (id)
@@ -3567,6 +3588,54 @@ TABLE ui_registry
   column load_priority bigint(int8) nullable=YES precision=64 scale=0 default=0
   column scope character varying(varchar) nullable=YES len=20 default='admin'::character varying
   column allowed_groups text(text) nullable=YES
+TABLE usage_daily
+  constraint usage_daily_pkey PRIMARY KEY (day, dimension_hash)
+  index CREATE INDEX idx_usage_daily_app_day ON usage_daily USING btree (app_id, day)
+  index CREATE INDEX idx_usage_daily_project_day ON usage_daily USING btree (project_id, day)
+  index CREATE UNIQUE INDEX usage_daily_pkey ON usage_daily USING btree (day, dimension_hash)
+  column day date(date) nullable=NO
+  column dimension_hash character varying(varchar) nullable=NO len=64
+  column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column llm_id bigint(int8) nullable=YES precision=64 scale=0
+  column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column team_id bigint(int8) nullable=YES precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column budget_code text(text) nullable=YES
+  column vendor text(text) nullable=YES
+  column name text(text) nullable=YES
+  column currency text(text) nullable=YES
+  column interaction_type text(text) nullable=YES
+  column request_kind text(text) nullable=YES
+  column service_tier text(text) nullable=YES
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id text(text) nullable=YES
+  column agent_type_source text(text) nullable=YES
+  column requests bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column response_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column total_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_1h_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost numeric(numeric) nullable=NO default=0
+  column prompt_cost numeric(numeric) nullable=NO default=0
+  column response_cost numeric(numeric) nullable=NO default=0
+  column cache_write_cost numeric(numeric) nullable=NO default=0
+  column cache_read_cost numeric(numeric) nullable=NO default=0
+  column choices bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column decision_questions bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column decision_refusals bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column answered_requests bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column answered_questions bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column first_at timestamp with time zone(timestamptz) nullable=NO
+  column last_at timestamp with time zone(timestamptz) nullable=NO
+TABLE usage_daily_state
+  constraint usage_daily_state_pkey PRIMARY KEY (day)
+  index CREATE UNIQUE INDEX usage_daily_state_pkey ON usage_daily_state USING btree (day)
+  column day date(date) nullable=NO
+  column through_id bigint(int8) nullable=NO precision=64 scale=0
+  column sealed_at timestamp with time zone(timestamptz) nullable=NO
 TABLE user_external_identities
   constraint user_external_identities_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_user_external_identities_subject ON user_external_identities USING btree (issuer_id, subject)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/switches"
@@ -52,6 +53,14 @@ func Settings(db *gorm.DB) (models.LedgerSettings, error) {
 	}
 	s.RetentionDays = min(s.RetentionDays, MaxRetentionDays(db))
 	return s, nil
+}
+
+// ChatRecordDays is how many days of llm_chat_records the ledger needs: a
+// session is computed from them a last time when its raw rows expire, which can
+// take giveUpAfter longer, and one day because a cutoff is not on a day's start.
+func ChatRecordDays(db *gorm.DB) (int, error) {
+	s, err := Settings(db)
+	return s.RetentionDays + int(giveUpAfter/(24*time.Hour)) + 1, err
 }
 
 // Optional are settings that Save changes only when they are given.

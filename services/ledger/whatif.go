@@ -22,9 +22,11 @@ import (
 // from the ledger alone, with a database and nothing else: no model or tool is
 // called. It can take minutes, so it is for a background job.
 
+// MaxWhatIfDays is the longest period of a what-if run.
+const MaxWhatIfDays = 90
+
 const (
 	maxWhatIfSessions = 20
-	maxWhatIfDays     = 90
 	maxWhatIfLevers   = 10
 	maxWhatIfItems    = 50
 	maxWhatIfParam    = 255 // characters, as many as a model has in the ledger
@@ -148,8 +150,8 @@ func CheckWhatIf(scope models.WhatIfScope, levers []models.WhatIfLever) error {
 			return invalid("the scope needs sessions or a period")
 		}
 		day := func(t time.Time) bool { return t.Equal(t.UTC().Truncate(24 * time.Hour)) }
-		if !day(*scope.From) || !day(*scope.To) || !scope.From.Before(*scope.To) || scope.To.Sub(*scope.From) > maxWhatIfDays*24*time.Hour {
-			return invalid(fmt.Sprintf("the period is 1 to %d whole UTC days", maxWhatIfDays))
+		if !day(*scope.From) || !day(*scope.To) || !scope.From.Before(*scope.To) || scope.To.Sub(*scope.From) > MaxWhatIfDays*24*time.Hour {
+			return invalid(fmt.Sprintf("the period is 1 to %d whole UTC days", MaxWhatIfDays))
 		}
 	}
 	if len(levers) == 0 || len(levers) > maxWhatIfLevers {
