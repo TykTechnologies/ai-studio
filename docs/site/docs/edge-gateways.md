@@ -103,13 +103,18 @@ The configuration checksum includes objects that need to be synchronized to edge
 - **Filters** - Request/response processing rules
 - **Plugins** - Gateway plugin configurations
 - **Model Prices** - Cost tracking configurations
-- **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. A change of status also reaches connected edges within a second or two, without a push
 - **Model Routers** - Request routing rules (Enterprise)
-- **OAuth Clients & Access Tokens** - MCP authentication state for tool access via OAuth
 - **Trusted prompt templates** - the approved [prompt templates](./guardrails.md#trusted-prompt-templates) of the Apps in the snapshot (see below)
 - **Guardrail exceptions** - the approved [guardrail exceptions](./guardrails.md#exceptions-softening-a-verdict-for-one-app) of the Apps in the snapshot, each with its App's guardrail capability (see below)
 
 Any create, update, or delete operation on these objects triggers a checksum recalculation. This includes changes a plugin saves through the Plugin SDK, such as its own configuration (for example a load balancer's upstream pools edited on the plugin's page) or the plugin chain of an LLM.
+
+### What reaches edges without a push
+
+These travel in the snapshot too, but they are not in the checksum. Changing one never marks an edge **Pending**, and you don't need to push:
+
+- **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. AI Studio sends a change to connected edges within a second or two. An edge that missed one gets it after its next heartbeat.
+- **OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)). A Microgateway older than 2.4 can't ask: it learns of new tokens and clients only when you push.
 
 ### Trusted prompt templates
 
@@ -211,7 +216,7 @@ When any edge gateways are out of sync, a warning banner appears at the top of t
 
 ### Push reminder after saving
 
-When you save something the edges use (an LLM provider, filter, tool, data source, app, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, or approving or rejecting an App's identity: connected edges get those within seconds, without a push.
+When you save something the edges use (an LLM provider, filter, tool, data source, app, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges get those within seconds, without a push.
 
 ## Pushing Configuration
 
@@ -224,7 +229,7 @@ Click the **Push Configuration** button to open the push modal. You can choose t
 1. **Push to All Namespaces:** Sends configuration to all connected edge gateways
 2. **Push to Specific Namespace:** Sends configuration only to edges in a selected namespace (Enterprise)
 
-Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (LLM providers, Apps, Tools, Data sources, Filters, Model prices, Model routers, Plugins, OAuth clients, Access tokens), each with a link to its admin page where one exists. A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
+Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (LLM providers, Apps, Tools, Data sources, Filters, Model prices, Model routers, Semantic routers, Embedders, Plugins), each with a link to its admin page where one exists. A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
 
 With [Workspaces](./workspaces.md) (Enterprise), each change also shows the Workspace it belongs to, and a line under the summary counts the changes per Workspace ("By Workspace: Default 3 · Payments 2 · 1 global"; *global* counts plugins, model prices and other objects that belong to no Workspace). A Workspace whose name you may not see shows by its id, and an object you cannot see is listed without its name or link.
 
