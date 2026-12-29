@@ -116,6 +116,9 @@ func TestSeedPath(t *testing.T) {
 	assert.Equal(t, "/opt/tyk-ai/tyk-ai-rules-codex.json", SeedPath("linux", "codex"))
 	assert.Equal(t, "/opt/tyk-ai/tyk-ai-rules-claude_code.json", SeedPath("darwin", "claude_code"))
 	assert.Equal(t, `C:\Program Files\tyk-ai\tyk-ai-rules-codex.json`, SeedPath("windows", "codex"))
+	for _, other := range []string{"", "../x", "a/b", `a\b`, "a.b", "a:b"} {
+		assert.Empty(t, SeedPath("linux", other), "%q is no agent type", other)
+	}
 }
 
 func TestMCPRules_Server(t *testing.T) {

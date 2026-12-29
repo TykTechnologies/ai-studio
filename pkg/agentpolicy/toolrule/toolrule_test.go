@@ -398,6 +398,8 @@ func TestEvaluate_Nesting(t *testing.T) {
 		"documents":     strings.Repeat("echo <<a\n$(", 20_000),
 		"wrappers":      "echo; " + strings.Repeat("env ", 100_000) + "x",
 		"finds":         "echo; find $x " + strings.Repeat("-exec x ';' ", 50_000),
+		"assignments":   strings.Repeat("x=1 ", 50_000) + "x",
+		"reserved":      strings.Repeat("! ", 50_000) + "x",
 		"subscripts":    "echo; " + strings.Repeat("a[", 50_000),
 	} {
 		start := time.Now()

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 )
 
@@ -129,10 +130,16 @@ func ParseSeed(raw []byte) (*Seed, *Bundle, error) {
 	return s, b, nil
 }
 
+var agentTypes = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 // SeedPath is where the seed file for an agent type is on an operating system
 // (a GOOS), next to tyk-ai-policy.json. It is fixed: an environment variable
-// such as %ProgramFiles% is the user's to change.
+// such as %ProgramFiles% is the user's to change. It is "" for what cannot be
+// an agent type, which must not lead to another directory.
 func SeedPath(os, agentType string) string {
+	if !agentTypes.MatchString(agentType) {
+		return ""
+	}
 	name := "tyk-ai-rules-" + agentType + ".json"
 	if os == "windows" {
 		return `C:\Program Files\tyk-ai\` + name

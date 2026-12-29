@@ -274,6 +274,20 @@ type command struct {
 	stdin  []string
 	// open: stdin has expansions, which can be more commands.
 	open bool
+	// assigns: after the reserved words that it starts with there was an
+	// assignment, and named: a word that is none.
+	assigns, named bool
+}
+
+func (c *command) add(w word) {
+	c.words = append(c.words, w)
+	switch {
+	case !c.assigns && !c.named && w.reserved():
+	case assignment.MatchString(w.text):
+		c.assigns = true
+	default:
+		c.named = true
+	}
 }
 
 type word struct {
@@ -413,10 +427,10 @@ func (p *splitter) list(end byte) {
 				p.pos++
 			}
 		default:
-			w := p.word(!slices.ContainsFunc(c.words[c.reserved():], func(w word) bool { return !assignment.MatchString(w.text) }))
+			w := p.word(!c.named)
 			redirected := p.next("<") > 0 || p.next(">") > 0
 			if descriptor := redirected && !w.quoted && strings.Trim(w.text, "0123456789") == ""; !descriptor && (w.text != "" || w.quoted) {
-				c.words = append(c.words, w)
+				c.add(w)
 				c.end = p.pos
 			}
 			comment = false
