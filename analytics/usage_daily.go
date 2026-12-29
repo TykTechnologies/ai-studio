@@ -15,8 +15,8 @@ func SummariseUsage(q *gorm.DB) ([]models.UsageDaily, error) {
 	day := models.UTCDaySQL(q)
 	columns := []string{
 		day + " AS utc_day",
-		"MIN(llm_chat_records.time_stamp) AS first",
-		"MAX(llm_chat_records.time_stamp) AS last",
+		models.EarliestSQL(q, "llm_chat_records.time_stamp") + " AS first",
+		models.LatestSQL(q, "llm_chat_records.time_stamp") + " AS last",
 		costBreakdownColumns,
 	}
 	group := []string{day}

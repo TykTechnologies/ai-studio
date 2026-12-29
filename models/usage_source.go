@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -53,9 +54,12 @@ func UTCDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 const (
 	// sqliteZoneSlack covers every UTC offset (-12h to +14h) with a margin.
 	sqliteZoneSlack = 15 * time.Hour
-	// sqliteUTCLayout is a time as strftime('%Y-%m-%d %H:%M:%f') renders it.
+	// sqliteUTCLayout is a time as sqliteUTC renders it.
 	sqliteUTCLayout = "2006-01-02 15:04:05.000"
 )
+
+// sqliteUTC is the SQL of a stored time in UTC, whatever zone it was written in.
+func sqliteUTC(stored string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + stored + ")" }
 
 // TimeRange is the condition that column, a time such as
 // llm_chat_records.time_stamp, is in [from, to). A zero from or to leaves that
@@ -81,11 +85,34 @@ func TimeRange(db *gorm.DB, column string, from, to time.Time) clause.Expr {
 			return
 		}
 		add(column+" "+op+" ?", t.UTC().Add(slack))
-		add("strftime('%Y-%m-%d %H:%M:%f', "+column+") "+op+" ?", t.UTC().Round(time.Millisecond).Format(sqliteUTCLayout))
+		add(sqliteUTC(column)+" "+op+" ?", t.UTC().Round(time.Millisecond).Format(sqliteUTCLayout))
 	}
 	bound(">=", from, -sqliteZoneSlack)
 	bound("<", to, sqliteZoneSlack)
 	return clause.Expr{SQL: strings.Join(conditions, " AND "), Vars: vars}
+}
+
+// EarliestSQL is the SQL of the earliest of times: over the rows of a group for
+// one time, of the values of a row for several. On SQLite, which would compare
+// the text (TimeRange), it is the earliest in UTC, as it was written.
+func EarliestSQL(db *gorm.DB, times ...string) string { return extremeSQL(db, "MIN", "LEAST", times) }
+
+// LatestSQL is EarliestSQL for the latest.
+func LatestSQL(db *gorm.DB, times ...string) string { return extremeSQL(db, "MAX", "GREATEST", times) }
+
+func extremeSQL(db *gorm.DB, function, ofValues string, times []string) string {
+	if db.Dialector.Name() == "postgres" {
+		if len(times) > 1 {
+			function = ofValues
+		}
+		return function + "(" + strings.Join(times, ", ") + ")"
+	}
+	// Compare the time in UTC, with the stored one after it, and return that.
+	keys := make([]string, len(times))
+	for i, t := range times {
+		keys[i] = sqliteUTC(t) + " || " + t
+	}
+	return fmt.Sprintf("substr(%s(%s), %d)", function, strings.Join(keys, ", "), len(sqliteUTCLayout)+1)
 }
 
 // SealedBefore returns the start of the first UTC day whose usage is read from

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
@@ -25,7 +24,9 @@ import (
 //	//   delete the day's records with an id up to usage_daily_state.through_id
 //	n, err := s.AddLate(ctx)
 //
-// Each step can be repeated, and the process can stop between any two.
+// Each step can be repeated, and the process can stop between any two. AddLate
+// has to run on every pass, not only after a seal: late records can come at any
+// time.
 
 const (
 	// settleTime is how long Settle gives transactions to end.
@@ -215,8 +216,11 @@ func (s *Service) AddLate(ctx context.Context) (int64, error) {
 
 func (s *Service) addLateBatch(ctx context.Context) (moved int64, err error) {
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// The lock keeps a second one from adding the same records: it waits,
-		// and then no longer finds them. (SQLite has one writer at a time.)
+		// The lock makes a second one wait, and then no longer find the same
+		// records. (SQLite has one writer at a time.) It doesn't when a day is
+		// sealed meanwhile, as the second one then locks another row: what
+		// guarantees that a record is added once is the check of the number of
+		// deleted records below.
 		var last []models.UsageDailyState
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
 			return err
@@ -260,18 +264,14 @@ func (s *Service) addLateBatch(ctx context.Context) (moved int64, err error) {
 // addToSummary adds an inserted summary to the one with the same day and
 // dimensions.
 func addToSummary(db *gorm.DB) clause.OnConflict {
-	least, greatest := "MIN", "MAX"
-	if db.Dialector.Name() == "postgres" {
-		least, greatest = "LEAST", "GREATEST"
-	}
 	var set clause.Set
 	assign := func(column, sql string) {
-		set = append(set, clause.Assignment{Column: clause.Column{Name: column}, Value: gorm.Expr(strings.ReplaceAll(sql, "$", column))})
+		set = append(set, clause.Assignment{Column: clause.Column{Name: column}, Value: gorm.Expr(sql)})
 	}
 	for _, sum := range models.UsageSums {
-		assign(sum.Column, "usage_daily.$ + excluded.$")
+		assign(sum.Column, "usage_daily."+sum.Column+" + excluded."+sum.Column)
 	}
-	assign("first_at", least+"(usage_daily.$, excluded.$)")
-	assign("last_at", greatest+"(usage_daily.$, excluded.$)")
+	assign("first_at", models.EarliestSQL(db, "usage_daily.first_at", "excluded.first_at"))
+	assign("last_at", models.LatestSQL(db, "usage_daily.last_at", "excluded.last_at"))
 	return clause.OnConflict{Columns: []clause.Column{{Name: "day"}, {Name: "dimension_hash"}}, DoUpdates: set}
 }

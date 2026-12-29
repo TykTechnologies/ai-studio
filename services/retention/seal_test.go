@@ -540,6 +540,50 @@ func TestSeal_SQLiteZones(t *testing.T) {
 	assert.Equal(t, want, report(t, db))
 }
 
+// The first and last time of a summary are the earliest and latest moment, not
+// the first and last text on SQLite: +13 puts 05:00 UTC at 18:00, -10 puts 12:00
+// at 02:00.
+func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		at := func(hour, offset int) time.Time {
+			return sealDay.Add(time.Duration(hour) * time.Hour).In(time.FixedZone("", offset*3600))
+		}
+		check := func(what string, requests int64, first, last int) {
+			t.Helper()
+			rows := summaries(t, db)
+			require.Len(t, rows, 1, what)
+			assert.Equal(t, requests, rows[0].Requests, what)
+			assert.True(t, rows[0].FirstAt.Equal(at(first, 0)), "%s: first %s", what, rows[0].FirstAt)
+			assert.True(t, rows[0].LastAt.Equal(at(last, 0)), "%s: last %s", what, rows[0].LastAt)
+		}
+		late := func(times ...time.Time) {
+			t.Helper()
+			for _, at := range times {
+				store(t, db, record(at))
+			}
+			moved, err := s.AddLate(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, len(times), moved)
+		}
+		store(t, db, record(at(5, 13)), record(at(12, -10)))
+		seal(t, s, sealDay)
+		check("sealed", 2, 5, 12)
+		late(at(20, -10))
+		check("a later one", 3, 5, 20)
+		late(at(3, 13))
+		check("an earlier one", 4, 3, 20)
+		late(at(6, 13), at(11, -10))
+		check("two between", 6, 3, 20)
+
+		// A range that cuts the day has it when it has its last record.
+		rest := reportOf(t, db, at(18, 0), at(24, 0))
+		assert.EqualValues(t, 6, rest["2026-10-02 gpt-4o 5 NULL"].Requests)
+		assert.Empty(t, reportOf(t, db, at(0, 0), at(18, 0)))
+	})
+}
+
 func TestSeal_OldestFirst_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		ctx := context.Background()
