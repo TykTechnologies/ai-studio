@@ -600,7 +600,7 @@ func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
 
 	var later *gorm.DB
 	s.wait = func(_ context.Context, d time.Duration) error {
-		assert.Equal(t, settleTime, d)
+		assert.Equal(t, 2*time.Minute, d)
 		later = open()
 		insert(later) // began after the wait did: its id is higher
 		return tx.Commit().Error
