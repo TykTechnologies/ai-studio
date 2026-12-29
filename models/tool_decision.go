@@ -1,6 +1,9 @@
 package models
 
 import (
+	"cmp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -100,7 +103,7 @@ func SaveToolDecisions(db *gorm.DB, decisions []*ToolDecision, now time.Time) (T
 	var result ToolDecisionResult
 	oldest, latest := now.AddDate(0, 0, -retention), now.Add(maxToolDecisionAhead)
 	today := now.UTC().Truncate(24 * time.Hour)
-	days := map[time.Time][]*ToolDecision{}
+	var keep []*ToolDecision
 	for _, d := range decisions {
 		// What Postgres keeps, so that both databases find it again.
 		d.DecidedAt, d.ReceivedAt = d.DecidedAt.UTC().Truncate(time.Microsecond), now.UTC().Truncate(time.Microsecond)
@@ -110,12 +113,23 @@ func SaveToolDecisions(db *gorm.DB, decisions []*ToolDecision, now time.Time) (T
 		case d.DecidedAt.Before(oldest):
 			result.Expired++
 		default:
-			day := d.DecidedAt.Truncate(24 * time.Hour)
-			days[day] = append(days[day], d)
+			keep = append(keep, d)
 		}
 	}
+	// In the order of their keys, so that a batch sent twice at a time does not
+	// wait for itself in a circle.
+	slices.SortFunc(keep, func(a, b *ToolDecision) int {
+		return cmp.Or(a.DecidedAt.Compare(b.DecidedAt), strings.Compare(a.DecisionID, b.DecisionID))
+	})
 	err = db.Transaction(func(tx *gorm.DB) error {
-		for date, day := range days {
+		for len(keep) > 0 {
+			date := keep[0].DecidedAt.Truncate(24 * time.Hour)
+			n := slices.IndexFunc(keep, func(d *ToolDecision) bool { return !d.DecidedAt.Before(date.AddDate(0, 0, 1)) })
+			if n < 0 {
+				n = len(keep)
+			}
+			day := keep[:n]
+			keep = keep[n:]
 			var stored int64
 			// In a savepoint, as one day can be without a partition.
 			err := tx.Transaction(func(sp *gorm.DB) error {

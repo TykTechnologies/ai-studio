@@ -56,7 +56,7 @@ func (c *VendorConnector) SetAPIKey(key string) error {
 
 // APIKey returns the decrypted key.
 func (c *VendorConnector) APIKey() (string, error) {
-	if !strings.HasPrefix(c.APIKeyEncrypted, "$ENC/") {
+	if !strings.HasPrefix(c.APIKeyEncrypted, encryptedPrefix) {
 		return "", ErrVendorKeyUnusable
 	}
 	key := secrets.DecryptValue(c.APIKeyEncrypted)

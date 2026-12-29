@@ -51,12 +51,16 @@ func (k *PolicySigningKey) SetPrivateKey(private ed25519.PrivateKey) error {
 
 // PrivateKey returns the decrypted private key.
 func (k *PolicySigningKey) PrivateKey() (ed25519.PrivateKey, error) {
-	if !strings.HasPrefix(k.PrivateKeyEncrypted, "$ENC/") {
+	if !strings.HasPrefix(k.PrivateKeyEncrypted, encryptedPrefix) {
 		return nil, ErrPolicySigningKeyUnusable
 	}
-	seed, err := base64.StdEncoding.DecodeString(secrets.DecryptValue(k.PrivateKeyEncrypted))
-	if err != nil || len(seed) != ed25519.SeedSize {
+	value := secrets.DecryptValue(k.PrivateKeyEncrypted)
+	if value == secrets.RefusedCredential {
 		return nil, ErrPolicySigningKeyUnusable // DecryptValue has logged why
+	}
+	seed, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, ErrPolicySigningKeyUnusable
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
 }

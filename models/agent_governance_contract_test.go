@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,6 +168,36 @@ func TestSaveToolDecisions_Times_Postgres(t *testing.T) {
 	})
 }
 
+// The same decisions sent twice at a time, in any order: neither waits for the
+// other's rows in a circle.
+func TestSaveToolDecisions_Concurrent_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		decisionPartitions(t, db, e)
+		now := time.Now().UTC()
+		for round := range 15 {
+			errs := pgtest.Concurrently(4, func(i int) error {
+				var batch []*models.ToolDecision
+				for day := range 3 {
+					for n := range 40 {
+						batch = append(batch, decision(fmt.Sprintf("%d-%d-%d", round, day, n), now.Truncate(24*time.Hour).AddDate(0, 0, day-1)))
+					}
+				}
+				if i%2 == 1 {
+					slices.Reverse(batch)
+				}
+				_, err := models.SaveToolDecisions(db, batch, now)
+				return err
+			})
+			for _, err := range errs {
+				require.NoError(t, err, "round %d", round)
+			}
+		}
+		var n int64
+		require.NoError(t, db.Model(&models.ToolDecision{}).Count(&n).Error)
+		assert.EqualValues(t, 15*3*40, n)
+	})
+}
+
 // Without a partition for today, nothing is stored and the caller learns of
 // it: the client then keeps its decisions and sends them again.
 func TestSaveToolDecisions_NoPartitionToday_Postgres(t *testing.T) {
@@ -190,7 +222,13 @@ func TestToolDecisionRetention_Postgres(t *testing.T) {
 		days, err := models.ToolDecisionRetentionDays(db)
 		require.NoError(t, err)
 		assert.Equal(t, models.DefaultToolDecisionRetentionDays, days, "without a setting")
-		require.NoError(t, db.Create(&models.ToolDecisionSettings{ID: 1, RetentionDays: 2}).Error)
+		settings := &models.ToolDecisionSettings{ID: 1}
+		require.NoError(t, db.Create(settings).Error)
+		days, err = models.ToolDecisionRetentionDays(db)
+		require.NoError(t, err)
+		assert.Equal(t, models.DefaultToolDecisionRetentionDays, days, "0 is not a retention")
+		settings.RetentionDays = 2
+		require.NoError(t, db.Save(settings).Error)
 		days, err = models.ToolDecisionRetentionDays(db)
 		require.NoError(t, err)
 		assert.Equal(t, 2, days)
@@ -229,7 +267,9 @@ func TestOneActiveRolloutPerPack_Postgres(t *testing.T) {
 		second, err := start("eng")
 		require.NoError(t, err, "after the first one ended")
 		second.State = models.PolicyRolloutCancelled
-		require.NoError(t, db.Save(second).Error, "ended ones don't count")
+		require.NoError(t, db.Save(second).Error)
+		_, err = start("eng")
+		require.NoError(t, err, "ended ones don't count")
 	})
 }
 
@@ -415,7 +455,9 @@ func TestRepositoryUsageDaily_ColumnsOfUsageDaily(t *testing.T) {
 		own[c.Name()] = true
 		assert.True(t, has[c.Name()] || c.Name() == "repository_id", c.Name())
 	}
-	assert.True(t, own["cache_write_1h_prompt_tokens"], "a part of the cache writes that has its own price")
+	for c := range has {
+		assert.True(t, own[c] || !strings.HasSuffix(c, "_tokens"), "%s is missing", c)
+	}
 }
 
 func TestChatRecordVCSReference_Postgres(t *testing.T) {
