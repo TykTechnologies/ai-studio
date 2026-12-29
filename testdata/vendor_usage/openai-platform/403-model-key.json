@@ -1,0 +1,22 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "note": "A project key. error is a string here and an object in the 401.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/usage/completions?start_time=1796083200&end_time=1796169600&bucket_width=1d&group_by=user_id&group_by=api_key_id&group_by=model",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "You have insufficient permissions for this operation. Missing scopes: api.usage.read. Check that you have the correct role in your organization, and if you're using a restricted API key, that it has the necessary scopes."
+    }
+  }
+}

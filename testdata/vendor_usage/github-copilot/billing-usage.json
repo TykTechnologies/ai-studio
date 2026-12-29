@@ -1,0 +1,55 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://docs.github.com/en/rest/billing/usage",
+  "note": "Seat cost per day for the whole organisation: no user, no currency field. Real answers also hold other products, such as Actions, with repository names: keep only product copilot. All values are made up, also the price.",
+  "request": {
+    "method": "GET",
+    "path": "/organizations/example-org/settings/billing/usage?year=2026&month=11",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-reset": "1796086800"
+    },
+    "body": {
+      "usageItems": [
+        {
+          "date": "2026-11-01T00:00:00Z",
+          "product": "copilot",
+          "sku": "Copilot Business",
+          "quantity": 0.5,
+          "unitType": "UserMonths",
+          "pricePerUnit": 12.0,
+          "grossAmount": 6.0,
+          "discountAmount": 0.0,
+          "netAmount": 6.0,
+          "organizationName": "example-org",
+          "repositoryName": ""
+        },
+        {
+          "date": "2026-11-02T00:00:00Z",
+          "product": "copilot",
+          "sku": "Copilot Business",
+          "quantity": 0.5,
+          "unitType": "UserMonths",
+          "pricePerUnit": 12.0,
+          "grossAmount": 6.0,
+          "discountAmount": 0.0,
+          "netAmount": 6.0,
+          "organizationName": "example-org",
+          "repositoryName": ""
+        }
+      ]
+    }
+  }
+}

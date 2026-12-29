@@ -1,0 +1,28 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "request": {
+    "method": "GET",
+    "path": "/orgs/example-org/copilot/metrics/reports/users-1-day?day=2025-09-01",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-reset": "1796086800"
+    },
+    "body": {
+      "message": "Invalid day parameter. Expected format: YYYY-MM-DD (e.g., 2025-10-10). Date must be within the last year and not in the future.",
+      "documentation_url": "https://docs.github.com/rest",
+      "status": "400"
+    }
+  }
+}

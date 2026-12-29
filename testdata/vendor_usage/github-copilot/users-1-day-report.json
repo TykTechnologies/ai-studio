@@ -1,0 +1,19 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://docs.github.com/en/rest/copilot/copilot-usage-metrics",
+  "note": "One JSON object per line. All values are made up. The recorded breakdown lists (totals_by_*) were all empty; github-published-example has filled ones.",
+  "request": {
+    "method": "GET",
+    "path": "https://copilot-reports.github.com/example/users-1-day.json?se=2026-12-02T10%3A00%3A00Z&sig=EXAMPLE",
+    "headers": {}
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/octet-stream"
+    },
+    "body_text": "{\"user_id\":2000001,\"user_login\":\"octo-ana\",\"day\":\"2026-12-01\",\"organization_id\":\"1000001\",\"enterprise_id\":\"\",\"user_initiated_interaction_count\":3,\"code_generation_activity_count\":0,\"code_acceptance_activity_count\":0,\"totals_by_ide\":[],\"totals_by_feature\":[],\"totals_by_language_feature\":[],\"totals_by_language_model\":[],\"totals_by_model_feature\":[],\"used_agent\":false,\"used_chat\":true,\"loc_suggested_to_add_sum\":0,\"loc_suggested_to_delete_sum\":0,\"loc_added_sum\":0,\"loc_deleted_sum\":0,\"used_cli\":false,\"used_copilot_coding_agent\":false,\"used_copilot_cloud_agent\":false,\"used_copilot_code_review_active\":false,\"used_copilot_code_review_passive\":false,\"ai_adoption_phase\":{\"phase_number\":1,\"phase\":\"Phase 1\",\"version\":\"v1\"},\"ai_credits_used\":1.5,\"used_copilot_app\":false,\"totals_by_skill\":[],\"totals_by_custom_agent\":[],\"totals_by_mcp\":[],\"totals_by_slash_cmd\":[],\"distinct_skill_use_count\":0,\"distinct_custom_agent_use_count\":0,\"distinct_mcp_use_count\":0,\"distinct_slash_cmd_use_count\":0,\"totals_by_plugin\":[],\"distinct_plugin_use_count\":0,\"totals_by_client\":[],\"used_local_byok\":false,\"pull_requests\":{\"total_reviewed\":0,\"total_created\":0,\"total_created_by_copilot\":0,\"total_reviewed_by_copilot\":0,\"total_merged\":0,\"total_merged_created_by_copilot\":0,\"total_merged_reviewed_by_copilot\":0}}\n{\"user_id\":2000002,\"user_login\":\"octo-ben\",\"day\":\"2026-12-01\",\"organization_id\":\"1000001\",\"enterprise_id\":\"\",\"user_initiated_interaction_count\":0,\"code_generation_activity_count\":0,\"code_acceptance_activity_count\":0,\"totals_by_ide\":[],\"totals_by_feature\":[],\"totals_by_language_feature\":[],\"totals_by_language_model\":[],\"totals_by_model_feature\":[],\"used_agent\":false,\"used_chat\":false,\"loc_suggested_to_add_sum\":0,\"loc_suggested_to_delete_sum\":0,\"loc_added_sum\":0,\"loc_deleted_sum\":0,\"used_cli\":false,\"used_copilot_coding_agent\":false,\"used_copilot_cloud_agent\":false,\"used_copilot_code_review_active\":true,\"used_copilot_code_review_passive\":false,\"ai_adoption_phase\":{\"phase_number\":1,\"phase\":\"Phase 1\",\"version\":\"v1\"},\"ai_credits_used\":0.0,\"used_copilot_app\":false,\"totals_by_skill\":[],\"totals_by_custom_agent\":[],\"totals_by_mcp\":[],\"totals_by_slash_cmd\":[],\"distinct_skill_use_count\":0,\"distinct_custom_agent_use_count\":0,\"distinct_mcp_use_count\":0,\"distinct_slash_cmd_use_count\":0,\"totals_by_plugin\":[],\"distinct_plugin_use_count\":0,\"totals_by_client\":[],\"used_local_byok\":false,\"pull_requests\":{\"total_reviewed\":0,\"total_created\":0,\"total_created_by_copilot\":0,\"total_reviewed_by_copilot\":0,\"total_merged\":0,\"total_merged_created_by_copilot\":0,\"total_merged_reviewed_by_copilot\":0}}\n"
+  }
+}

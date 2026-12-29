@@ -1,0 +1,127 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api",
+  "note": "Fields and types as recorded. Rows for both actor types were seen, but in separate answers. All values are made up.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organizations/analytics/usage?starting_at=2026-12-01T00:00:00Z&ending_at=2026-12-02T00:00:00Z&time_bucket_width=1d&products[]=claude_code&group_by[]=actor&group_by[]=model",
+    "headers": {
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": "analytics-usage-cost-2026-08-24",
+      "x-api-key": "<redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "anthropic-ratelimit-requests-limit": "60",
+      "anthropic-ratelimit-requests-remaining": "58",
+      "anthropic-ratelimit-requests-reset": "2026-12-29T00:01:00Z"
+    },
+    "body": {
+      "data": [
+        {
+          "starting_at": "2026-12-01T00:00:00Z",
+          "ending_at": "2026-12-02T00:00:00Z",
+          "group": {
+            "product": null,
+            "model": "claude-opus-5-6",
+            "context_window": null,
+            "inference_geo": null,
+            "speed": null,
+            "slack_channel_id": null,
+            "slack_conversation_type": null,
+            "teams_channel_id": null,
+            "claude_tag_category": null,
+            "claude_tag_user_id": null,
+            "claude_project_id": null,
+            "rbac_group_id": null,
+            "workspace_id": null,
+            "service_tier": null,
+            "tags": null,
+            "user_profile_id": null,
+            "agent_id": null,
+            "environment_id": null,
+            "deployment_id": null,
+            "session_id": null,
+            "actor": {
+              "type": "user_actor",
+              "user_id": "user_01ExampleAna000000000000",
+              "email_address": "ana@example.com",
+              "name": "Ana Example",
+              "deleted": false
+            },
+            "actor_type": null,
+            "api_key_id": null
+          },
+          "usage": {
+            "uncached_input_tokens": 1000,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 200
+            },
+            "cache_read_input_tokens": 3000,
+            "output_tokens": 400,
+            "total_tokens": 4600,
+            "server_tool_use": {
+              "web_search_requests": 0
+            },
+            "requests": 12
+          }
+        },
+        {
+          "starting_at": "2026-12-01T00:00:00Z",
+          "ending_at": "2026-12-02T00:00:00Z",
+          "group": {
+            "product": null,
+            "model": "claude-sonnet-5-6",
+            "context_window": null,
+            "inference_geo": null,
+            "speed": null,
+            "slack_channel_id": null,
+            "slack_conversation_type": null,
+            "teams_channel_id": null,
+            "claude_tag_category": null,
+            "claude_tag_user_id": null,
+            "claude_project_id": null,
+            "rbac_group_id": null,
+            "workspace_id": null,
+            "service_tier": null,
+            "tags": null,
+            "user_profile_id": null,
+            "agent_id": null,
+            "environment_id": null,
+            "deployment_id": null,
+            "session_id": null,
+            "actor": {
+              "type": "api_actor",
+              "api_key_id": "apikey_01ExampleKey0000000000000"
+            },
+            "actor_type": null,
+            "api_key_id": null
+          },
+          "usage": {
+            "uncached_input_tokens": 500,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 100,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "cache_read_input_tokens": 700,
+            "output_tokens": 80,
+            "total_tokens": 1380,
+            "server_tool_use": {
+              "web_search_requests": 0
+            },
+            "requests": 34
+          }
+        }
+      ],
+      "has_more": false,
+      "next_page": null,
+      "data_refreshed_at": "2026-12-02T08:00:00Z"
+    }
+  }
+}
