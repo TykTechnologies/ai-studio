@@ -185,6 +185,63 @@ func TestTeamPolicyInUse_Postgres(t *testing.T) {
 	})
 }
 
+// A policy that a live replica is too old to read comes into force for a team
+// no more than for others. Taking a team's assignment away needs no such check:
+// what applies then was checked when it was assigned or published.
+func TestTeamPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
+	const rules = `{"schema_version":1,"tool_rules":{"rules":[{"id":"no-rm","rule":"shell:rm *","outcome":"deny"}]}}`
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := policyFixture(t, db)
+		team := policyTeam(t, db, "a", 1)
+		policyPack(t, s, "rules", rules)
+		policyPack(t, s, "plain", policyHaiku)
+		older := &models.ClusterNode{NodeID: "older", Version: "5.8.0", LastSeen: time.Now().UTC().Add(time.Minute)}
+		require.NoError(t, db.Create(older).Error)
+		assign := func(pack string) error {
+			_, err := s.AssignTeam(TeamPolicyInput{AgentType: models.AgentTypeClaudeCode, GroupID: team, PackID: pack})
+			return err
+		}
+		refused := func(err error) {
+			t.Helper()
+			var input *PolicyPackInputError
+			require.ErrorAs(t, err, &input)
+			assert.Contains(t, input.Msg, `older (version "5.8.0")`)
+		}
+		inForce := func() string {
+			t.Helper()
+			rows, err := s.TeamAssignments("")
+			require.NoError(t, err)
+			if len(rows) == 0 {
+				return ""
+			}
+			require.Len(t, rows, 1)
+			return rows[0].PackID + " " + rows[0].PackVersion
+		}
+
+		refused(assign("rules"))
+		assert.Empty(t, inForce())
+		require.NoError(t, assign("plain"))
+		refused(assign("rules")) // in place of another
+		_, err := s.Publish("plain", []byte(rules), 1)
+		refused(err) // the pack has only a team's assignment
+		assert.Equal(t, "plain 1", inForce(), "nothing was changed")
+
+		// The Studio-wide policy is the next one, so it was checked too.
+		_, err = s.Assign(models.AgentTypeClaudeCode, nil, "rules")
+		refused(err)
+		rows, err := s.TeamAssignments("")
+		require.NoError(t, err)
+		_, err = s.UnassignTeam(rows[0].ID)
+		require.NoError(t, err)
+		_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, nil, 1)
+		assert.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
+
+		require.NoError(t, db.Delete(older).Error)
+		require.NoError(t, assign("rules"))
+		assert.Equal(t, "rules 1", inForce())
+	})
+}
+
 // Teams that are added at the same time all get a priority of their own.
 func TestAssignTeamPolicy_Concurrent_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
