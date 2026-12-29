@@ -173,7 +173,14 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		// First, so that a second one waits here for this one to end.
+		// One Seal at a time, so that the checks below see every sealed day. Else a
+		// day could be sealed while a later one is, and AddLate, in between, take
+		// its records for late and add them again. SQLite has one writer at a time.
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("LOCK TABLE usage_daily_state IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+				return err
+			}
+		}
 		state := models.UsageDailyState{Day: day, ThroughID: throughID, SealedAt: time.Now().UTC()}
 		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state)
 		if created.Error != nil || created.RowsAffected == 0 {
@@ -238,7 +245,8 @@ func (s *Service) addLateBatch(ctx context.Context) (found int, moved int64, err
 	if db.Dialector.Name() != "postgres" {
 		day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
 	}
-	// Outside the transaction, as in Seal. A late record stays late.
+	// Outside the transaction, as in Seal. A late record stays late: its day is
+	// sealed, or is before a sealed one and so can't be any more.
 	var late []uint
 	if err := db.Unscoped().Model(&models.LLMChatRecord{}).
 		Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).

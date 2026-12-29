@@ -164,6 +164,8 @@ func (r UsageRows) Requests() string {
 // A summary can't be split. A range that starts or ends within a sealed day has
 // all of that day's summary if it has the time of its last record, else nothing.
 //
+// Conditions that db already has are dropped: add them to Query.
+//
 // A UsageRows is for one report: chat records can be deleted a minute after
 // their day is sealed (services/retention).
 func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {

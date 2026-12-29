@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -519,6 +520,76 @@ func TestSeal_LateRowCountedOnceWithSealBetween_Postgres(t *testing.T) {
 	assert.Zero(t, got.moved)
 	assert.EqualValues(t, 2, report(t, db)["2026-10-02 gpt-4o 5 NULL"].Requests)
 	assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}), "the sealed record of the day after")
+}
+
+// Two replicas seal at once. The one with the later day started when a record
+// of the earlier day wasn't committed yet, so it passes that day over. The other
+// one must then not seal it: AddLate, between their commits, would take the
+// record for late, and it would count twice.
+func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	ctx := context.Background()
+	s := sealService(db)
+	previous, next := sealDay.AddDate(0, 0, -1), sealDay.AddDate(0, 0, 1)
+	seal(t, s, previous)
+	writer := db.Begin()
+	t.Cleanup(func() { writer.Rollback() })
+	early := record(sealDay.Add(time.Hour))
+	require.NoError(t, writer.Create(&early).Error)
+	later := record(next.Add(time.Hour))
+	store(t, db, later)
+	require.NoError(t, db.Unscoped().Model(&models.LLMChatRecord{}).Select("MAX(id)").Scan(&later.ID).Error)
+	require.Greater(t, later.ID, early.ID)
+
+	// The first one stops when its checks are done.
+	reached, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	var let sync.Once
+	letGo := func() { let.Do(func() { close(release) }) }
+	t.Cleanup(letGo)
+	require.NoError(t, db.Callback().Create().Before("*").Register("test:hold", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.([]models.UsageDaily); ok && held.CompareAndSwap(false, true) {
+			close(reached)
+			<-release
+		}
+	}))
+	start := func(day time.Time) chan error {
+		done := make(chan error, 1)
+		go func() { done <- s.Seal(ctx, day, later.ID) }()
+		return done
+	}
+	first := start(next)
+	select {
+	case <-reached:
+	case err := <-first:
+		t.Fatalf("not held: %v", err)
+	}
+	// AddLate, which locks the last sealed day, doesn't wait for a Seal.
+	store(t, db, record(previous.Add(time.Hour)))
+	soon, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	moved, err := s.AddLate(soon)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, moved)
+
+	require.NoError(t, writer.Commit().Error)
+	second := start(sealDay)
+	assert.Eventually(t, func() bool {
+		var waiting int64
+		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()
+			AND query LIKE 'LOCK TABLE usage_daily_state%'`).Scan(&waiting).Error
+		return err == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "the second one waits for the first")
+	letGo()
+	require.NoError(t, <-first)
+	require.ErrorIs(t, <-second, ErrOutOfOrder)
+
+	moved, err = s.AddLate(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, moved)
+	for _, day := range []string{"2026-10-01", "2026-10-02", "2026-10-03"} {
+		assert.EqualValues(t, 1, report(t, db)[day+" gpt-4o 5 NULL"].Requests, day)
+	}
 }
 
 // A record that is stored between Settle and Seal is late: the summary leaves
