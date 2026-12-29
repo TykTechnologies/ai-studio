@@ -17,7 +17,7 @@
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4999",
-      "x-ratelimit-reset": "1796086800"
+      "x-ratelimit-reset": "1798538400"
     },
     "body": {
       "message": "Invalid day parameter. Expected format: YYYY-MM-DD (e.g., 2025-10-10). Date must be within the last year and not in the future.",

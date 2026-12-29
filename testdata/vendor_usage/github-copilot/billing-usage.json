@@ -3,7 +3,7 @@
   "verified": true,
   "recorded": "2026-12-29",
   "docs": "https://docs.github.com/en/rest/billing/usage",
-  "note": "Seat cost per day for the whole organisation: no user, no currency field. Real answers also hold other products, such as Actions, with repository names: keep only product copilot. All values are made up, also the price.",
+  "note": "Seat cost per day for the whole organisation: no user, no currency field. Rows of other products are in the same answer: keep only product copilot. All values are made up, also the prices.",
   "request": {
     "method": "GET",
     "path": "/organizations/example-org/settings/billing/usage?year=2026&month=11",
@@ -19,7 +19,7 @@
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4999",
-      "x-ratelimit-reset": "1796086800"
+      "x-ratelimit-reset": "1798538400"
     },
     "body": {
       "usageItems": [
@@ -35,6 +35,32 @@
           "netAmount": 6.0,
           "organizationName": "example-org",
           "repositoryName": ""
+        },
+        {
+          "date": "2026-11-01T00:00:00Z",
+          "product": "actions",
+          "sku": "Actions Linux",
+          "quantity": 50.0,
+          "unitType": "Minutes",
+          "pricePerUnit": 0.5,
+          "grossAmount": 25.0,
+          "discountAmount": 0.0,
+          "netAmount": 25.0,
+          "organizationName": "example-org",
+          "repositoryName": "example-repo"
+        },
+        {
+          "date": "2026-11-01T00:00:00Z",
+          "product": "git_lfs",
+          "sku": "Git LFS storage",
+          "quantity": 4.0,
+          "unitType": "GigabyteHours",
+          "pricePerUnit": 0.25,
+          "grossAmount": 1.0,
+          "discountAmount": 0.0,
+          "netAmount": 1.0,
+          "organizationName": "example-org",
+          "repositoryName": "example-repo"
         },
         {
           "date": "2026-11-02T00:00:00Z",

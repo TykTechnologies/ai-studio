@@ -18,7 +18,7 @@
     "headers": {
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4998",
-      "x-ratelimit-reset": "1796086800"
+      "x-ratelimit-reset": "1798538400"
     },
     "body": null
   }

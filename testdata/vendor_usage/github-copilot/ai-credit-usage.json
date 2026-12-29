@@ -18,7 +18,7 @@
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4999",
-      "x-ratelimit-reset": "1796086800"
+      "x-ratelimit-reset": "1798538400"
     },
     "body": {
       "timePeriod": {
@@ -30,7 +30,7 @@
       "user": "octo-ana",
       "usageItems": [
         {
-          "product": "Copilot",
+          "product": "copilot",
           "sku": "Copilot AI Credits",
           "model": "claude-opus-5.6",
           "unitType": "ai-credits",

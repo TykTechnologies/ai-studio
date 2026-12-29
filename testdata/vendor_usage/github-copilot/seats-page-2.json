@@ -18,7 +18,7 @@
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4998",
-      "x-ratelimit-reset": "1796086800",
+      "x-ratelimit-reset": "1798538400",
       "link": "<https://api.github.com/organizations/1000001/copilot/billing/seats?per_page=1&page=1>; rel=\"prev\", <https://api.github.com/organizations/1000001/copilot/billing/seats?per_page=1&page=1>; rel=\"first\""
     },
     "body": {

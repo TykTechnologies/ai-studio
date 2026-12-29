@@ -19,7 +19,7 @@
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
       "x-ratelimit-remaining": "4999",
-      "x-ratelimit-reset": "1796086800"
+      "x-ratelimit-reset": "1798538400"
     },
     "body": {
       "download_links": [
