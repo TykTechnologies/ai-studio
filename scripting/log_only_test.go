@@ -1,9 +1,11 @@
 package scripting
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +114,23 @@ func TestLogOnlyScript_PanicAndOwnEvents(t *testing.T) {
 	assert.Equal(t, "pii", out.ComplianceEvents[0].EventType)
 	assert.Equal(t, true, out.ComplianceEvents[0].Metadata[LogOnlyKey])
 	assert.Equal(t, LogOnlyEvent, out.ComplianceEvents[1].EventType)
+}
+
+// A script's error can quote the traffic, such as the URL of a failed call:
+// neither the log nor the event repeats it.
+func TestLogOnlyScript_ErrorTextIsNotLogged(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	fakeEngine(t, func(in *engine.ScriptInput) (*engine.ScriptOutput, error) {
+		return nil, fmt.Errorf("Get \"https://dlp.internal/check?q=%s\": connection refused", in.RawInput)
+	})
+	out, err := NewFilterRunner(logOnlyScript()).RunScript(&ScriptInput{RawInput: "MARKER"}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, logged.String(), "error_class=error")
+	assert.NotContains(t, logged.String(), "MARKER")
+	assert.NotContains(t, fmt.Sprint(out.ComplianceEvents), "MARKER")
 }
 
 // On a stream the filter is recorded once where it would have ended the

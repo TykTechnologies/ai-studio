@@ -78,8 +78,9 @@ func (l *logOnlyRunner) RunScript(input *ScriptInput, svc services.ServiceInterf
 		if in.Ctx != nil && errors.Is(in.Ctx.Err(), context.Canceled) {
 			return passThrough(input), nil // the caller has gone; the filter did not fail
 		}
+		class, _ := failureClass(err) // the error can quote the traffic
 		slog.Warn("log-only filter could not run; the traffic went on",
-			"filter_name", l.filter.Name, "error", err)
+			"filter_name", l.filter.Name, "error_class", class)
 		out = logOnlyFailure(l.filter, &in, err)
 	} else if !l.filter.IsGuardrail() {
 		out = scriptWouldBe(l.filter, &in, out)
@@ -167,17 +168,22 @@ func sameJSON(a, b string) bool {
 	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }
 
+// failureClass is what a filter's error is recorded as, and in words.
+func failureClass(err error) (class, what string) {
+	switch {
+	case errors.Is(err, guardrails.ErrCallBudget):
+		return "call_budget", "needed more guardrail provider calls than one upload may make"
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(err.Error(), "timed out"):
+		return "timeout", "ran out of time"
+	}
+	return "error", "failed"
+}
+
 // logOnlyFailure is the event of a log-only filter that returned an error.
 // The error can quote the traffic, so only its class is recorded. A script
 // that fails on an LLM's response lets it through in either mode.
 func logOnlyFailure(f *models.Filter, in *ScriptInput, err error) *ScriptOutput {
-	class, what := "error", "failed"
-	switch {
-	case errors.Is(err, guardrails.ErrCallBudget):
-		class, what = "call_budget", "needed more guardrail provider calls than one upload may make"
-	case errors.Is(err, context.DeadlineExceeded), strings.Contains(err.Error(), "timed out"):
-		class, what = "timeout", "ran out of time"
-	}
+	class, what := failureClass(err)
 	_, tool := in.Context["tool_id"]
 	refuses := f.IsGuardrail() || !in.IsResponse || tool
 	meta := map[string]interface{}{"error_class": class, "blocked": refuses, NotCheckedKey: true}
