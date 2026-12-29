@@ -97,6 +97,14 @@ describe("BudgetAlertThresholds", () => {
     expect(alerts.dirty).toBe(true);
   });
 
+  it("names the default while the server does not use the thresholds that are set", async () => {
+    apiClient.get.mockResolvedValue(settings([50, 90], false));
+    render(<Host />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(alerts.stored).toEqual([80, 100]);
+  });
+
   it("is not shown where thresholds are not used, or there is no budget yet", async () => {
     apiClient.get.mockResolvedValueOnce(settings([], false)).mockRejectedValueOnce(new Error("402"));
     const { rerender } = render(<Host />);

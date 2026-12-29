@@ -123,9 +123,10 @@ type Service struct {
 	// SetAuditService so background services (webhooks) can record non-HTTP
 	// actions. Guarded because the API is built after plugins have started.
 	auditMu      sync.RWMutex
+	auditService audit.Service
+
 	// behaviours caches the budget settings (BudgetBehaviour).
 	behaviours budgetBehaviourCache
-	auditService audit.Service
 
 	// promptTemplates serves approved prompt templates to the request
 	// guardrails; built on first use (PromptTemplateSource).

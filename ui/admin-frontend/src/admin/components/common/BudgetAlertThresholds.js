@@ -62,7 +62,7 @@ export const useBudgetAlerts = (path) => {
       error,
       dirty,
       defaults,
-      stored: stored.length ? stored : defaults,
+      stored: applied && stored.length ? stored : defaults,
       reset: () => show(settings),
       save: async () => {
         if (!dirty) return null;
