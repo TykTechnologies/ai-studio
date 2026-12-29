@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -168,6 +169,12 @@ func TestSettings_RefusalNamesConsumer(t *testing.T) {
 	_, err = New(db, performance(7)).Save(ctx, Change{Dataset: models.RetentionChatRecords, Days: days(35)})
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.ErrorContains(t, err, string(SpendAnomalies))
+	// So long that no period is enough: none is accepted.
+	for _, longest := range []int{maxDays, math.MaxInt} {
+		_, err = New(db, performance(longest)).Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(maxDays)})
+		require.ErrorIs(t, err, ErrInvalid)
+		assert.ErrorContains(t, err, string(PerformanceRollups))
+	}
 	for _, c := range []Change{
 		{Dataset: models.RetentionComplianceEvents, Days: days(0), Confirm: true},
 		{Dataset: models.RetentionComplianceEvents, Days: days(-1), Confirm: true},

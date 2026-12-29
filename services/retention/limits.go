@@ -117,8 +117,9 @@ func (s *Service) Limits(ctx context.Context, dataset models.RetentionDataset) (
 
 func (s *Service) needs(ctx context.Context, dataset models.RetentionDataset) ([]need, error) {
 	// The roller recomputes whole hours from the raw rows. 0 is the default, as
-	// for services/performance.
-	performance := need{PerformanceRollups, cmp.Or(max(s.conf.RetentionDays, 0), config.DefaultPerformanceRetentionDays) + 1}
+	// for services/performance. More than maxDays only has to rule out every
+	// period; adding to it could overflow.
+	performance := need{PerformanceRollups, min(cmp.Or(max(s.conf.RetentionDays, 0), config.DefaultPerformanceRetentionDays), maxDays) + 1}
 	switch dataset {
 	case models.RetentionChatRecords:
 		ledgerDays, err := ledger.ChatRecordDays(s.db.WithContext(ctx))
