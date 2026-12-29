@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -22,6 +23,12 @@ type ConcurrentIndex struct {
 	// "ON proxy_logs (time_stamp) WHERE deleted_at IS NULL"; the same text
 	// must work on Postgres and SQLite.
 	On string
+}
+
+// table is the table idx is on, and rest what follows it in On.
+func (idx ConcurrentIndex) table() (name, rest string) {
+	name, rest, _ = strings.Cut(strings.TrimPrefix(idx.On, "ON "), " ")
+	return name, rest
 }
 
 // ProxyLogWindowIndex serves counts of proxy_logs over a time window by
@@ -162,6 +169,10 @@ func ConcurrentIndexesReady(ctx context.Context, db *gorm.DB) (bool, error) {
 // valid, again every few minutes. Studio runs the builds on the leader replica only, so replicas
 // sharing a database do not build, or drop, the same index at once.
 //
+// On a partitioned table, which Postgres builds no index on concurrently, each
+// partition's index is built that way and attached to the parent's
+// (buildPartitionedIndex).
+//
 // On SQLite it is a plain CREATE INDEX IF NOT EXISTS.
 func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex) error {
 	db = db.WithContext(ctx)
@@ -214,8 +225,127 @@ func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex
 			conn.WithContext(rctx).Exec("RESET statement_timeout")
 			conn.WithContext(rctx).Exec("RESET lock_timeout")
 		}()
+		partitioned, err := isPartitioned(conn, idx)
+		if err != nil {
+			return err
+		}
+		if partitioned {
+			return buildPartitionedIndex(ctx, conn, idx, exists)
+		}
 		return buildConcurrentIndex(ctx, conn, idx, exists)
 	})
+}
+
+// partitionedIndexLockTimeout bounds the waits of buildPartitionedIndex's
+// short statements: reads or writes of the table queue behind them.
+const partitionedIndexLockTimeout = "2s"
+
+// isPartitioned reports whether idx's table is a partitioned one.
+func isPartitioned(db *gorm.DB, idx ConcurrentIndex) (partitioned bool, err error) {
+	table, _ := idx.table()
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relname = ? AND n.nspname = current_schema() AND c.relkind = 'p')`, table).Scan(&partitioned).Error; err != nil {
+		return false, fmt.Errorf("check table %s of index %s: %w", table, idx.Name, err)
+	}
+	return partitioned, nil
+}
+
+// buildPartitionedIndex builds idx on a partitioned table, on conn: on the
+// parent alone, which leaves it invalid, then concurrently on each partition,
+// attaching it to the parent's. The last one makes the parent's valid.
+// Partitions created meanwhile get theirs from the parent. An interrupted
+// build goes on with the partitions that are left. exists says that the
+// parent's index is there, not valid yet.
+func buildPartitionedIndex(ctx context.Context, conn *gorm.DB, idx ConcurrentIndex, exists bool) error {
+	table, rest := idx.table()
+	short := func(sql string) error {
+		return conn.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '" + partitionedIndexLockTimeout + "'").Error; err != nil {
+				return err
+			}
+			return tx.Exec(sql).Error
+		})
+	}
+	failed := func(step string, err error) error {
+		if ctx.Err() != nil {
+			logger.Infof("Building index %s was interrupted by shutdown; it goes on at the next start", idx.Name)
+			return nil
+		}
+		return fmt.Errorf("build index %s on the partitions of %s (it is tried again later): %s: %w", idx.Name, table, step, err)
+	}
+
+	var left []struct {
+		OID  uint32 `gorm:"column:oid"`
+		Name string
+	}
+	readLeft := func() error {
+		return conn.Raw(`SELECT c.oid, c.relname AS name FROM pg_inherits i
+			JOIN pg_class c ON c.oid = i.inhrelid
+			JOIN pg_class p ON p.oid = i.inhparent
+			JOIN pg_namespace n ON n.oid = p.relnamespace
+			WHERE p.relname = ? AND n.nspname = current_schema() AND NOT EXISTS (
+				SELECT 1 FROM pg_index x JOIN pg_inherits a ON a.inhrelid = x.indexrelid
+				WHERE x.indrelid = c.oid AND a.inhparent = to_regclass(?))
+			ORDER BY c.relname`, table, idx.Name).Scan(&left).Error
+	}
+	if err := readLeft(); err != nil {
+		return failed("list the partitions", err)
+	}
+	if exists && len(left) == 0 {
+		// The partition the index was waiting for has been dropped. Postgres
+		// makes the parent's index valid only when one is attached, so start
+		// again.
+		logger.Warnf("Index %s is invalid with every partition indexed; dropping it and building it again", idx.Name)
+		if err := short("DROP INDEX IF EXISTS " + idx.Name); err != nil {
+			return failed("drop the invalid index", err)
+		}
+		exists = false
+	}
+	if !exists {
+		if err := short("CREATE INDEX IF NOT EXISTS " + idx.Name + " ON ONLY " + table + " " + rest); err != nil {
+			return failed("create it on the parent", err)
+		}
+		if err := readLeft(); err != nil {
+			return failed("list the partitions", err)
+		}
+	}
+	for _, part := range left {
+		// Named by the partition's OID: short, and the same at the next attempt.
+		child := ConcurrentIndex{
+			Name: fmt.Sprintf("%s_%d", idx.Name, part.OID),
+			On:   `ON "` + strings.ReplaceAll(part.Name, `"`, `""`) + `" ` + rest,
+		}
+		found, valid, err := concurrentIndexState(conn, child.Name)
+		if err != nil {
+			return failed("partition "+part.Name, err)
+		}
+		if !valid {
+			if found {
+				building, err := concurrentIndexBuilding(conn, child.Name)
+				if err != nil {
+					return failed("partition "+part.Name, err)
+				}
+				if building {
+					return nil // checked again later
+				}
+			}
+			if err := buildConcurrentIndex(ctx, conn, child, found); err != nil {
+				return failed("partition "+part.Name, err)
+			}
+			// It also returns nil when stopped, or when another session is
+			// building the index.
+			if _, valid, err = concurrentIndexState(conn, child.Name); err != nil || !valid {
+				if err != nil {
+					return failed("partition "+part.Name, err)
+				}
+				return nil
+			}
+		}
+		if err := short("ALTER INDEX " + idx.Name + " ATTACH PARTITION " + child.Name); err != nil {
+			return failed("attach the index of partition "+part.Name, err)
+		}
+	}
+	return nil
 }
 
 // buildConcurrentIndex drops the INVALID leftover of idx (when invalid)
