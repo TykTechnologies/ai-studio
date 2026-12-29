@@ -110,23 +110,27 @@ func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (
 	if len(seen) == 0 {
 		return 0, nil
 	}
-	if err := loadPins(tx, seen); err != nil {
+	rows, err := loadPins(tx, seen)
+	if err != nil {
+		return 0, err
+	}
+	if err := touchPins(tx, seen, rows); err != nil {
 		return 0, err
 	}
 	var missing []*seenPin
-	var rows []*ToolDefinitionPin
+	var created []*ToolDefinitionPin
 	for _, p := range seen {
 		if p.ID == 0 {
 			row := p.ToolDefinitionPin
-			missing, rows = append(missing, p), append(rows, &row)
+			missing, created = append(missing, p), append(created, &row)
 		}
 	}
 	if len(missing) > 0 {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 100).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(created, 100).Error; err != nil {
 			return 0, err
 		}
 		// Another replica may have stored some of them.
-		if err := loadPins(tx, missing); err != nil {
+		if _, err := loadPins(tx, missing); err != nil {
 			return 0, err
 		}
 	}
@@ -135,30 +139,35 @@ func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (
 }
 
 // loadPins gives each version its row's id, status and flags, if it has a row,
-// and brings LastSeenAt of the row up to date.
-func loadPins(tx *gorm.DB, seen []*seenPin) error {
+// and returns the rows.
+func loadPins(tx *gorm.DB, seen []*seenPin) (map[pinKey]ToolDefinitionPin, error) {
 	stored := map[pinKey]ToolDefinitionPin{}
 	for batch := range slices.Chunk(seen, integrityBatch) {
-		q := toolsOf(batch)
 		hashes := make([][]byte, len(batch))
 		for i, p := range batch {
 			hashes[i] = p.DefinitionHash
 		}
 		var rows []ToolDefinitionPin
-		if err := q.of(tx).Where("definition_hash IN ?", hashes).Find(&rows).Error; err != nil {
-			return err
+		if err := toolsOf(batch).of(tx).Where("definition_hash IN ?", hashes).Find(&rows).Error; err != nil {
+			return nil, err
 		}
 		for _, r := range rows {
 			stored[pinKeyOf(&r)] = r
 		}
 	}
 	for _, p := range seen {
-		row, ok := stored[pinKeyOf(&p.ToolDefinitionPin)]
-		if !ok {
-			continue
+		if row, ok := stored[pinKeyOf(&p.ToolDefinitionPin)]; ok {
+			p.ID, p.Status, p.Flags = row.ID, row.Status, row.Flags
 		}
-		p.ID, p.Status, p.Flags = row.ID, row.Status, row.Flags
-		if p.LastSeenAt.Sub(row.LastSeenAt) < integritySeenEvery {
+	}
+	return stored, nil
+}
+
+// touchPins brings LastSeenAt of the rows up to date.
+func touchPins(tx *gorm.DB, seen []*seenPin, rows map[pinKey]ToolDefinitionPin) error {
+	for _, p := range seen {
+		row, ok := rows[pinKeyOf(&p.ToolDefinitionPin)]
+		if !ok || p.LastSeenAt.Sub(row.LastSeenAt) < integritySeenEvery {
 			continue
 		}
 		if err := tx.Model(&ToolDefinitionPin{}).Where("id = ? AND last_seen_at < ?", p.ID, p.LastSeenAt).
