@@ -34,6 +34,14 @@ func (s *EdgeService) EdgesWithoutIdentityBudgets(ctx context.Context) ([]OlderP
 	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilityIdentityBudgets)
 }
 
+// EdgesWithoutLogOnlyFilters lists the edges, as
+// EdgesWithoutIdentityRequirements does, that did not report
+// models.EdgeCapabilityLogOnlyFilters: while one of them is there, no edge of
+// its namespace gets a log-only filter.
+func (s *EdgeService) EdgesWithoutLogOnlyFilters(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityLogOnlyFilters)
+}
+
 // edgesWithoutCapability lists the edges, other than disconnected ones, that
 // would receive a resource of namespace and did not report capability.
 func (s *EdgeService) edgesWithoutCapability(ctx context.Context, namespace, capability string) ([]OlderProjectEdge, error) {

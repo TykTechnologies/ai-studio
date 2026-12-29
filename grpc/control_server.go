@@ -153,6 +153,11 @@ type ControlServer struct {
 	// carries it is checksummed (snapshot_secret_digests.go).
 	snapshotDigests snapshotDigests
 
+	// logOnlyWithheld says, per canonical namespace, whether the last snapshot
+	// this replica built left the log-only filters out
+	// (withholdLogOnlyFilters): string -> bool.
+	logOnlyWithheld sync.Map
+
 	// Edge instance management
 	edgeConnections      map[string]*EdgeInstanceConnection
 	edgeMutex            sync.RWMutex
@@ -755,6 +760,14 @@ func (s *ControlServer) GetFullConfiguration(ctx context.Context, req *pb.Config
 		return nil, status.Error(codes.Internal, fmt.Sprintf("failed to get configuration: %v", err))
 	}
 
+	snapshot, own, err := s.withoutLogOnlyFiltersFor(req.EdgeId, snapshot)
+	if err != nil {
+		return nil, status.Error(codes.Internal, fmt.Sprintf("failed to get configuration: %v", err))
+	}
+	if own {
+		return snapshot, nil
+	}
+
 	// After the snapshot: getConfigurationSnapshot may have marked every edge
 	// in the namespace pending (checksum changed); this edge now holds it.
 	if edgeKnown {
@@ -1128,6 +1141,10 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					logger.Log.Warn().Str("edge_id", edgeID).Str("namespace", edgeConnection.Namespace).Msg("Configuration request from an edge in an unlicensed namespace; not answered")
 				} else if edgeConnection != nil {
 					snapshot, err := s.getConfigurationSnapshot(edgeConnection.Namespace)
+					own := false
+					if err == nil {
+						snapshot, own, err = s.withoutLogOnlyFiltersFor(edgeID, snapshot)
+					}
 					if err != nil {
 						logger.Log.Error().Err(err).Str("edge_id", edgeID).Msg("Failed to get configuration snapshot")
 					} else {
@@ -1139,7 +1156,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						stream.Send(response)
 
 						// Update edge sync status immediately since it's receiving the latest config
-						s.markEdgeInSync(edgeID, snapshot)
+						if !own {
+							s.markEdgeInSync(edgeID, snapshot)
+						}
 					}
 				}
 
@@ -2559,6 +2578,11 @@ func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.Configuration
 			UpdatedAt:      timestamppb.New(filter.UpdatedAt),
 			Kind:           filter.Kind,
 		}
+		if filter.LogOnly() {
+			// Sent for log-only filters alone, so the checksum of every other
+			// configuration stays as it was.
+			pbFilter.Mode = filter.Mode
+		}
 		if filter.IsGuardrail() {
 			// Edges have no secret store: resolve connection references here,
 			// as the LLM API keys above are, and send the secret ones
@@ -3260,6 +3284,10 @@ func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.Configuration
 		Int("access_token_count", len(snapshot.AccessTokens)).
 		Msg("Generated configuration snapshot for edge")
 
+	if err := s.withholdLogOnlyFilters(namespace, snapshot); err != nil {
+		return nil, err
+	}
+
 	// Entries an edge cannot store (a key edges keep unique, such as a tool
 	// or LLM slug, used twice: rows written before the hub refused that) are
 	// left out here, so that edges of any version apply the rest; edges that
@@ -3576,6 +3604,7 @@ func (s *ControlServer) startCleanupRoutine() {
 				return
 			case <-ticks:
 				s.cleanupStaleConnections()
+				s.recheckWithheldFilters()
 			}
 		}
 	})

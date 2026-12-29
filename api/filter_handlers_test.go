@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -217,4 +222,107 @@ func TestFilterTestEndpoint_Guardrail(t *testing.T) {
 	// A guardrail test without a config is a bad request, not a script error.
 	w = performRequest(api.router, "POST", "/api/v1/filters/test", FilterTestInput{Kind: models.FilterKindGuardrail, Input: map[string]interface{}{"raw_input": "x"}})
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// Mode: a PATCH or a plugin's update that does not name it keeps it, a PUT by
+// external_id replaces it, and the older Microgateways are named to a caller
+// who may list them.
+func TestFilterMode(t *testing.T) {
+	api, db := setupTestAPI(t)
+	edge := func(id, namespace, status, caps string) {
+		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: id, Namespace: namespace, Status: status, SessionID: id,
+			Metadata: map[string]interface{}{models.EdgeMetadataCapabilities: caps}}).Error)
+	}
+	edge("old-eu", "eu", models.EdgeStatusConnected, models.EdgeCapabilityProjects)
+	edge("new-eu", "eu", models.EdgeStatusConnected, models.EdgeCapabilityLogOnlyFilters)
+	edge("gone-eu", "eu", models.EdgeStatusDisconnected, "")
+	edge("new-us", "us", models.EdgeStatusConnected, models.EdgeCapabilityLogOnlyFilters)
+
+	send := func(method, path string, attrs map[string]interface{}, code int) FilterResponse {
+		t.Helper()
+		w := performRequest(api.router, method, "/api/v1/filters"+path, map[string]interface{}{"data": map[string]interface{}{"type": "filter", "attributes": attrs}})
+		require.Equal(t, code, w.Code, w.Body.String())
+		if code >= 400 {
+			assert.Contains(t, w.Body.String(), "mode")
+			return FilterResponse{}
+		}
+		return decodeFilter(t, w)
+	}
+	attrs := func(extra map[string]interface{}) map[string]interface{} {
+		out := map[string]interface{}{"name": "Trial", "description": "d", "script": []byte("output := {block: false}")}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+
+	assert.Equal(t, models.FilterModeEnforce, send("POST", "", attrs(nil), http.StatusCreated).Attributes.Mode)
+	send("POST", "", attrs(map[string]interface{}{"mode": "shadow"}), http.StatusBadRequest)
+
+	f := send("POST", "", attrs(map[string]interface{}{"mode": models.FilterModeLogOnly, "namespace": "eu"}), http.StatusCreated)
+	assert.Equal(t, models.FilterModeLogOnly, f.Attributes.Mode)
+	require.NotNil(t, f.Attributes.SomeEdgesWithoutLogOnlyFilters)
+	assert.True(t, *f.Attributes.SomeEdgesWithoutLogOnlyFilters)
+	require.Len(t, f.Attributes.EdgesWithoutLogOnlyFilters, 1)
+	assert.Equal(t, "old-eu", f.Attributes.EdgesWithoutLogOnlyFilters[0].EdgeID)
+
+	f = send("PATCH", "/"+f.ID, map[string]interface{}{"name": "Renamed", "namespace": "us"}, http.StatusOK)
+	assert.Equal(t, models.FilterModeLogOnly, f.Attributes.Mode, "an omitted mode keeps the stored one")
+	assert.False(t, *f.Attributes.SomeEdgesWithoutLogOnlyFilters)
+	send("PATCH", "/"+f.ID, map[string]interface{}{"mode": "off"}, http.StatusBadRequest)
+	id, err := strconv.ParseUint(f.ID, 10, 32)
+	require.NoError(t, err)
+	stored, err := api.service.UpdateFilter(uint(id), "By plugin", "d", []byte("output := {block: false}"), false, "us")
+	require.NoError(t, err)
+	assert.Equal(t, models.FilterModeLogOnly, stored.Mode)
+	assert.Equal(t, models.FilterModeEnforce, send("PATCH", "/"+f.ID, map[string]interface{}{"mode": models.FilterModeEnforce}, http.StatusOK).Attributes.Mode)
+
+	put := func(mode string, code int) string {
+		extra := map[string]interface{}{"name": "Applied"}
+		if mode != "" {
+			extra["mode"] = mode
+		}
+		return send("PUT", "/by-external-id/trial", attrs(extra), code).Attributes.Mode
+	}
+	assert.Equal(t, models.FilterModeLogOnly, put(models.FilterModeLogOnly, http.StatusCreated))
+	assert.Equal(t, models.FilterModeLogOnly, put(models.FilterModeLogOnly, http.StatusOK))
+	put("off", http.StatusBadRequest)
+	assert.Equal(t, models.FilterModeEnforce, put("", http.StatusOK), "a PUT replaces the whole filter")
+
+	w := performRequest(api.router, "GET", "/api/v1/filters", nil)
+	assert.NotContains(t, w.Body.String(), "without_log_only_filters")
+	require.NoError(t, db.Migrator().DropTable(&models.EdgeInstance{}))
+	w = performRequest(api.router, "GET", "/api/v1/filters/"+f.ID, nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), "without_log_only_filters", "not known is not none")
+}
+
+// Everyone who can read a filter learns that some Microgateways are too old
+// for log-only mode; which ones is for the callers GET /edges answers.
+func TestFilterMode_OlderEdgesNamedToEdgeReaders(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	filter := &models.Filter{Name: "In W1", Script: []byte("x"), Mode: models.FilterModeLogOnly, WorkspaceID: f.w1}
+	require.NoError(t, f.db.Create(filter).Error)
+	require.NoError(t, f.db.Create(&models.EdgeInstance{EdgeID: "edge-secret-name", Status: models.EdgeStatusConnected}).Error)
+
+	for name, tc := range map[string]struct {
+		grants authz.Grants
+		named  bool
+	}{
+		"filters:read only":     {authz.GlobalGrants(authz.NewSet(authz.Read("filters"))), false},
+		"and edges:read":        {authz.GlobalGrants(authz.NewSet(authz.Read("filters"), authz.Read("edges"))), true},
+		"in the Workspace only": {scoped(f.w1, authz.Read("filters"), authz.Read("edges")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := gin.New()
+			engine.GET("/filters/:id", func(c *gin.Context) {
+				authz.WithContext(c, authz.NewGrantsContext(7, false, func() (authz.Grants, error) { return tc.grants, nil }))
+			}, f.api.getFilter)
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/filters/%d", filter.ID), nil))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"some_edges_without_log_only_filters":true`)
+			assert.Equal(t, tc.named, strings.Contains(w.Body.String(), "edge-secret-name"), w.Body.String())
+		})
+	}
 }

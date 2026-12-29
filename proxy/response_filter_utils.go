@@ -220,6 +220,9 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 			scripting.FilterIDKey: f.ID, "request_id": filterRequestID(r),
 		},
 	}}}
+	if f.LogOnly() {
+		block, out = false, scripting.NoteLogOnly(r.Context(), f, out)
+	}
 	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 	recordFilterOutcome(r.Context(), f, out)
 	if !block {

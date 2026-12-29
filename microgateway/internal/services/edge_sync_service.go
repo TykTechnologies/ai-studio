@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
@@ -1065,6 +1066,7 @@ func (s *EdgeSyncService) syncFilters(tx *gorm.DB, filters []*pb.FilterConfig) e
 			ResponseFilter: pbFilter.ResponseFilter,
 			Kind:           pbFilter.Kind,
 			Config:         pbFilter.Config,
+			Mode:           models.FilterModeOrEnforce(pbFilter.Mode),
 			IsActive:       pbFilter.IsActive,
 			OrderIndex:     int(pbFilter.OrderIndex),
 			Namespace:      pbFilter.Namespace,

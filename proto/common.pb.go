@@ -1508,8 +1508,11 @@ type FilterConfig struct {
 	ResponseFilter bool                   `protobuf:"varint,11,opt,name=response_filter,json=responseFilter,proto3" json:"response_filter,omitempty"` // true = response filter, false = request filter
 	Kind           string                 `protobuf:"bytes,12,opt,name=kind,proto3" json:"kind,omitempty"`                                            // "script" (default) or "guardrail"
 	Config         string                 `protobuf:"bytes,13,opt,name=config,proto3" json:"config,omitempty"`                                        // JSON guardrails.Config for a guardrail filter, connection secrets resolved
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// "log_only" for a filter that only records what it would have done; empty
+	// means "enforce". Sent only to edges that report log_only_filters_v1.
+	Mode          string `protobuf:"bytes,14,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FilterConfig) Reset() {
@@ -1629,6 +1632,13 @@ func (x *FilterConfig) GetKind() string {
 func (x *FilterConfig) GetConfig() string {
 	if x != nil {
 		return x.Config
+	}
+	return ""
+}
+
+func (x *FilterConfig) GetMode() string {
+	if x != nil {
+		return x.Mode
 	}
 	return ""
 }
@@ -5568,7 +5578,7 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
-	"\x11cache_write_1h_pt\x18\f \x01(\x01R\x0ecacheWrite1hPt\"\xac\x03\n" +
+	"\x11cache_write_1h_pt\x18\f \x01(\x01R\x0ecacheWrite1hPt\"\xc0\x03\n" +
 	"\fFilterConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5586,7 +5596,8 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12'\n" +
 	"\x0fresponse_filter\x18\v \x01(\bR\x0eresponseFilter\x12\x12\n" +
 	"\x04kind\x18\f \x01(\tR\x04kind\x12\x16\n" +
-	"\x06config\x18\r \x01(\tR\x06config\"\xaa\x06\n" +
+	"\x06config\x18\r \x01(\tR\x06config\x12\x12\n" +
+	"\x04mode\x18\x0e \x01(\tR\x04mode\"\xaa\x06\n" +
 	"\fPluginConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +

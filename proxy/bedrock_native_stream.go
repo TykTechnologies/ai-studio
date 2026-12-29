@@ -33,8 +33,9 @@ import (
 // Response hooks run as on every other stream: the header phase before the
 // status is written, OnStreamComplete once the stream ends. OnStreamComplete
 // gets the events as SSE data: lines (converseEventLine), the text form
-// plugins read every other vendor's stream in.
-func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App, reqBody []byte) {
+// plugins read every other vendor's stream in. logOnly has the LLM's log-only
+// response filters (splitResponseFilters).
+func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Request, llm, logOnly *models.LLM, app *models.App, reqBody []byte) {
 	startTime := time.Now()
 	hasResponseFilters := p.hasResponseFilters(llm)
 
@@ -222,6 +223,15 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// Up to the limit, whatever the text takes: see keptStream.
 	var full bytes.Buffer
 	limit := p.config.maxResponseBytes()
+	if logOnly != nil {
+		contentType := "application/vnd.amazon.eventstream"
+		copied := newKeptStream(limit, contentType, dialect, false)
+		resp.Body = &teedBody{ReadCloser: resp.Body, copied: copied}
+		defer func() {
+			p.checkLogOnly(logOnly, answerCopy{status: http.StatusOK, body: copied.bytes(), tooLarge: copied.past,
+				contentType: contentType, stream: true, dialect: dialect, request: body}, r)
+		}()
+	}
 	args := 0 // the size of the tool call arguments a bridge collects
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its

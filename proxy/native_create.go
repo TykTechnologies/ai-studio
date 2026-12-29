@@ -207,6 +207,11 @@ func (c *nativeCall) admit(w http.ResponseWriter, body []byte) ([]byte, bool) {
 		return body, true
 	}
 	if limit := c.p.config.nativeMaxFilteredItems(); len(items) > limit {
+		if !enforces(runners) {
+			recordUnscreened(c.r, c.nr.llm, filtersIn(runners), "proxy_request",
+				fmt.Sprintf("the batch holds more than %d requests", limit), true)
+			return body, true
+		}
 		c.fail(w, http.StatusBadRequest, nativeErrInvalidRequest,
 			fmt.Sprintf("this LLM screens every request: a batch may hold at most %d requests here, this one holds %d", limit, len(items)))
 		return nil, false
@@ -354,7 +359,7 @@ const nativeScreeningVersion = "native-screening-v2"
 
 // requestFilterDigest identifies llm's request filters as they screen
 // content: each one's ID, kind, script and config, in the order they run;
-// nativeScreeningNone when there are none, "" when a config cannot be read
+// nativeScreeningNone when there are none, log-only ones aside, "" when a config cannot be read
 // (never matches). It hashes content rather than UpdatedAt, whose precision
 // differs between a saved object and one read back, so the same filters
 // give the same digest across restarts and replicas. A guardrail's
@@ -367,7 +372,7 @@ func requestFilterDigest(llm *models.LLM) string {
 	h.Write([]byte(nativeScreeningVersion))
 	n := 0
 	for _, f := range llm.Filters {
-		if f.ResponseFilter {
+		if f.ResponseFilter || f.LogOnly() {
 			continue
 		}
 		n++

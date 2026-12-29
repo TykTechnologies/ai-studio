@@ -21,7 +21,7 @@ import (
 // Like every filter write, they are Enterprise only (403 in Community
 // Edition). The body of PUT is the create input (POST /filters) and
 // replaces all of it: an omitted kind is a script filter, an omitted config
-// none. A guardrail config is validated by its provider (built in or
+// none, an omitted mode enforces. A guardrail config is validated by its provider (built in or
 // Enterprise) and compared as stored, so re-applying the same config is a
 // no-op. Connection secrets are sent as values or $SECRET/ references; the
 // redaction placeholder of responses is refused. A PUT never moves a filter
@@ -73,6 +73,8 @@ func (a *API) decodeFilterApply(c *gin.Context) (*models.Filter, bool) {
 		Name: attrs.Name, Description: attrs.Description, Script: attrs.Script,
 		ResponseFilter: attrs.ResponseFilter, Namespace: attrs.Namespace, Kind: attrs.Kind,
 		Config: models.JSONMap(attrs.Config),
+		// Replaces the stored mode like the rest: an omitted one enforces.
+		Mode: models.FilterModeOrEnforce(attrs.Mode),
 	}
 	c.Set(filterApplyInputKey, &input)
 	c.Set(filterApplyDesiredKey, desired)

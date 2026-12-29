@@ -33,6 +33,7 @@ import {
   lockRowActions,
   lockBulkActions,
 } from "../components/common/ExternallyManaged";
+import { LogOnlyBadge } from "../components/filters/filterMode";
 
 const FilterList = memo(() => {
   const navigate = useNavigate();
@@ -103,6 +104,7 @@ const FilterList = memo(() => {
     { field: "name", headerName: "Name", sortable: true, renderCell: (filter) => (
       <>
         {filter.attributes.name}
+        <LogOnlyBadge attributes={filter.attributes} />
         <ManagedBadge managedBy={managedByOf(filter)} />
       </>
     ) },

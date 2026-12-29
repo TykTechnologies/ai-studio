@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
@@ -1041,6 +1042,9 @@ type FilterInputAttributes struct {
 	// Config is the guardrail configuration (provider, detectors,
 	// action, ...) for a guardrail filter.
 	Config map[string]interface{} `json:"config"`
+	// Mode is "enforce" (default) or "log_only": the filter records what it
+	// would have done and changes nothing.
+	Mode string `json:"mode" enums:"enforce,log_only"`
 }
 
 // FilterAttributes is the attribute block of a filter response.
@@ -1053,6 +1057,17 @@ type FilterAttributes struct {
 	Namespace      string                 `json:"namespace"`
 	Kind           string                 `json:"kind"`
 	Config         map[string]interface{} `json:"config,omitempty"`
+	// Mode is "enforce" or "log_only".
+	Mode string `json:"mode" enums:"enforce,log_only"`
+	// SomeEdgesWithoutLogOnlyFilters says that a connected Microgateway that
+	// would get this filter predates log-only mode. While the filter is
+	// log-only, no Microgateway in the namespace of such a one gets it. Set
+	// where one filter is read or written, whatever its mode; left out of lists
+	// and when it could not be checked.
+	SomeEdgesWithoutLogOnlyFilters *bool `json:"some_edges_without_log_only_filters,omitempty"`
+	// EdgesWithoutLogOnlyFilters lists those Microgateways, only for callers
+	// who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutLogOnlyFilters []services.OlderProjectEdge `json:"edges_without_log_only_filters,omitempty"`
 	// WorkspaceID is the Workspace that owns the filter.
 	WorkspaceID uint `json:"workspace_id,omitempty"`
 	ExternalRefAttributes

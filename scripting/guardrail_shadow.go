@@ -203,6 +203,10 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 	snapshot := *input
 	snapshot.RecordEvents = nil
 	limit := time.Duration(max(cfg.Budget.TimeMs, cfg.TimeoutMs))*time.Millisecond + 2*callGrace
+	if cfg.Judge.Mode == guardrails.JudgeSoften {
+		// Only a log-only filter: its would-be verdict waits for the judge.
+		limit += time.Duration(cfg.Judge.Timeout()) * time.Millisecond
+	}
 
 	job := &shadowJob{bytes: shadowInputBytes(input), tenant: tenantScope(input.Context)}
 	job.run = func() {
@@ -219,6 +223,10 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 		}
 		if err != nil {
 			slog.Warn("shadow guardrail evaluation failed", "filter_name", g.filter.Name, "error_class", guardrails.ErrorClass(err))
+			if g.filter.LogOnly() {
+				// Enforcing, the error would have refused the request.
+				g.recordEvents(record, ctx, requestIDOf(&in), logOnlyFailure(g.filter, &in, err))
+			}
 			return
 		}
 		if out != nil && len(out.ComplianceEvents) > 0 {

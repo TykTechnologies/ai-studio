@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1209,6 +1210,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusNotFound, fmt.Sprintf("[rest] LLM not found: %s", llmSlug), nil, false)
 		return
 	}
+	llm, logOnly := splitResponseFilters(llm)
 	if hasTraversalSegment(r.URL.Path) {
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
@@ -1519,6 +1521,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		if large := bufferedCapture.large; large != nil {
 			large.close()
 			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, bufferedCapture.statusCode, reqBody)
+			p.checkLogOnly(logOnly, answerCopy{tooLarge: true}, r)
 			return
 		}
 
@@ -1558,6 +1561,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
 				// Response was blocked by filter - return error instead
 				respondWithError(w, http.StatusBadRequest, blockMsg, nil, false)
+				p.checkLogOnly(logOnly, bufferedCapture.copied(reqBody), r)
 				// Log with 400 status and include both the block reason and original LLM response for audit trail
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`,
 					blockMsg, loggedOriginal(bufferedCapture.buffer.Bytes()))
@@ -1574,6 +1578,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 		// AI Gateway proxy writes the final (potentially modified) response to client
 		bufferedCapture.WriteToClient()
+		p.checkLogOnly(logOnly, bufferedCapture.copied(reqBody), r)
 
 		p.goAnalyzeFor(r, func() {
 			if streamed != nil {
@@ -1597,6 +1602,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		// Recorded first: a client that takes its time can't put off the charge.
 		p.analyzePassedOn(llm, app, capture.answerBuffer, true, capture.statusCode, cutTooLarge, reqBody, r)
+		defer p.checkLogOnly(logOnly, capture.copied(reqBody), r)
 		if err := capture.release(capture.buffer.Bytes()); err != nil {
 			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
 		}
@@ -2264,6 +2270,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusNotFound, "[streaming] LLM not found", nil, false)
 		return
 	}
+	llm, logOnly := splitResponseFilters(llm)
 	if hasTraversalSegment(r.URL.Path) {
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
@@ -2390,7 +2397,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 	// Bedrock uses SDK-mediated streaming (binary event stream → SSE conversion)
 	if llm.Vendor == models.BEDROCK {
-		p.handleBedrockStreamingProxy(w, r, llm, app, reqBody)
+		p.handleBedrockStreamingProxy(w, r, llm, logOnly, app, reqBody)
 		return
 	}
 
@@ -2536,6 +2543,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 		if large != nil {
 			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, resp.StatusCode, reqBody)
+			p.checkLogOnly(logOnly, answerCopy{tooLarge: true}, r)
 			sc.truncated = true
 			sc.complete(respStatus, resp.Header, nil, 0)
 			return
@@ -2550,6 +2558,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
 				respStatus = http.StatusBadRequest
 				respondWithError(w, http.StatusBadRequest, blockMsg, nil, false)
+				p.checkLogOnly(logOnly, answerCopy{status: resp.StatusCode, body: body,
+					dialect: streamDialect(requestFilterFormatFor(r, llm)), request: reqBody}, r)
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`, blockMsg, string(body))
 				p.goAnalyzeFor(r, func() {
 					p.analyzeResponse(llm, app, http.StatusBadRequest, []byte(blockedResponseBody), reqBody, r)
@@ -2592,6 +2602,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 	limit := p.config.maxResponseBytes()
 	kept := newKeptStream(limit, resp.Header.Get("Content-Type"), dialect, IsInternalHop(r))
+	defer func() {
+		p.checkLogOnly(logOnly, answerCopy{status: resp.StatusCode, body: kept.bytes(), tooLarge: kept.past,
+			contentType: resp.Header.Get("Content-Type"), encoding: resp.Header.Get("Content-Encoding"),
+			stream: true, dialect: dialect, request: reqBody}, r)
+	}()
 	buffer := make([]byte, 1024)
 	var lastRead []byte // for a vendor's parser that reads the last chunk
 	isErr := false
@@ -3299,6 +3314,19 @@ func filterRequestID(r *http.Request) string {
 	return id
 }
 
+func filtersIn(runners []requestFilterRunner) []*models.Filter {
+	out := make([]*models.Filter, len(runners))
+	for i, rf := range runners {
+		out[i] = rf.filter
+	}
+	return out
+}
+
+// enforces reports whether one of runners can refuse or change a request.
+func enforces(runners []requestFilterRunner) bool {
+	return slices.ContainsFunc(runners, func(rf requestFilterRunner) bool { return !rf.filter.LogOnly() })
+}
+
 // requestFilterRunners builds llm's request filters (response filters are
 // skipped) in chain order. The runners may be built once and reused for many
 // bodies, including from several goroutines at once, such as for every item of
@@ -3333,6 +3361,10 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	// (the pass-through, the Bedrock bridges, native API items, the edge)
 	// comes through here.
 	if err := segments.CheckKeys(bodyBytes); errors.Is(err, segments.ErrDuplicateKey) {
+		if !enforces(runners) {
+			recordUnscreened(r, llm, filtersIn(runners), "proxy_request", "a JSON object in the request repeats a key", true)
+			return bodyBytes, nil
+		}
 		return nil, fmt.Errorf("Policy error: the request could not be read for screening: %v", err)
 	}
 
@@ -3340,6 +3372,10 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	messages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes)
 	if err != nil {
 		if p.messageExtractorRegistry.FailsClosed(format) {
+			if !enforces(runners) {
+				recordUnscreened(r, llm, filtersIn(runners), "proxy_request", "the request could not be read", true)
+				return bodyBytes, nil
+			}
 			// Screening an empty prompt would let the whole request through.
 			return nil, fmt.Errorf("Policy error: the request could not be read for screening: %v", err)
 		}

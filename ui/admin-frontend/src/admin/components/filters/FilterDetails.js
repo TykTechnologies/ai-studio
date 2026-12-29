@@ -35,6 +35,8 @@ import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
+import { LogOnlyBadge, LogOnlyOlderEdges, isLogOnly, splitOlderEdges } from "./filterMode";
+
 const BACKSTOP_DISPLAY = { off: "Off", log: "Log", enforce: "Enforce" };
 
 const ACTION_LABELS = { block: "Block", redact: "Redact", quarantine: "Quarantine", log: "Log only" };
@@ -103,6 +105,7 @@ const FilterDetails = () => {
       <TitleBox top="var(--studio-header-height)">
         <Typography variant="headingXLarge">
           Filter details
+          <LogOnlyBadge attributes={attrs} />
           <ManagedBadge managedBy={managedBy} />
         </Typography>
         <SecondaryLinkButton
@@ -121,7 +124,9 @@ const FilterDetails = () => {
             {row("Description", attrs.description)}
             {row("Kind", isGuardrail ? "Guardrail" : "Script")}
             {row("Type", attrs.response_filter ? "Response Filter" : "Request Filter")}
+            {row("Mode", isLogOnly(attrs) ? "Log-only: records what it would have done and changes nothing" : "Enforce: blocks and changes traffic as configured")}
           </Grid>
+          {isLogOnly(attrs) && <LogOnlyOlderEdges olderEdges={splitOlderEdges(attrs).olderEdges} />}
         </Section>
 
         <UsedBySection resourcePath="filters" id={id} objectLabel="filter" />

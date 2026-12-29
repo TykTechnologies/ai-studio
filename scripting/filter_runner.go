@@ -36,8 +36,16 @@ type FilterRunner interface {
 }
 
 // NewFilterRunner returns the runner for a filter: the Tengo script runner
-// for a script filter, the guardrail runner for a guardrail filter.
+// for a script filter, the guardrail runner for a guardrail filter. In
+// log-only mode either runs inside a logOnlyRunner, which changes nothing.
 func NewFilterRunner(filter *models.Filter) FilterRunner {
+	if filter.LogOnly() {
+		return &logOnlyRunner{filter: filter, inner: newEnforcingRunner(filter)}
+	}
+	return newEnforcingRunner(filter)
+}
+
+func newEnforcingRunner(filter *models.Filter) FilterRunner {
 	if filter.IsGuardrail() {
 		return &guardrailRunner{filter: filter}
 	}
@@ -433,7 +441,7 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		}
 		input.Checked.Begin(g.filter.ID, input.CurrentBuffer)
 	}
-	if p.cfg.Shadow && input.RecordEvents != nil {
+	if (p.cfg.Shadow || g.filter.LogOnly()) && input.RecordEvents != nil {
 		return g.shadow(input, p, svc), nil
 	}
 	out, err := g.evaluate(input, p, svc)
