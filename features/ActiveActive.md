@@ -454,7 +454,8 @@ Files: `microgateway/internal/config/config.go`,
      batch that could not be stored is answered `Unavailable` and sent
      again. A row the database refuses on its own is left out and logged,
      as the background writer does, so one bad record cannot block an
-     edge's analytics.
+     edge's analytics. Any other database error (a lock, a full disk)
+     fails the batch.
    - Keys are pruned after 48 hours (twice the edge's default
      `edge_retention_hours`), by whichever replica stores a batch, at most
      hourly.

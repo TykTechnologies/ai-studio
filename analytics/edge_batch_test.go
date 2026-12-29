@@ -2,6 +2,8 @@ package analytics
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -12,8 +14,11 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -195,6 +200,74 @@ func TestRecordEdgeBatch_RefusedRowIsLeftOut_Postgres(t *testing.T) {
 	stored, err = h.RecordEdgeBatch(context.Background(), testEdgeBatch("k1"))
 	require.NoError(t, err)
 	assert.False(t, stored)
+}
+
+// An error that is not about a row fails the whole batch, at each of its
+// tables: nothing is stored, the edge is told so, and what it sends again is
+// stored whole, once.
+func TestRecordEdgeBatch_DatabaseErrors_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		faults := map[string]error{"disk": sqlite3.Error{Code: sqlite3.ErrIoErr}, "full": sqlite3.Error{Code: sqlite3.ErrFull}, "locked": sqlite3.Error{Code: sqlite3.ErrBusy}}
+		if e == pgtest.Postgres {
+			faults = map[string]error{"full": &pgconn.PgError{Code: "53100"}, "lock timeout": &pgconn.PgError{Code: "55P03"}, "deadlock": &pgconn.PgError{Code: "40P01"}}
+		}
+		n := 0
+		want := edgeBatchCounts{}
+		for _, table := range []string{"proxy_logs", "llm_chat_records", "compliance_events", "tool_call_records"} {
+			for name, fault := range faults {
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:fail", func(tx *gorm.DB) {
+					if tx.Statement.Table == table {
+						tx.AddError(fault)
+					}
+				}))
+				n++
+				key := fmt.Sprint("k", n)
+				stored, err := h.RecordEdgeBatch(t.Context(), testEdgeBatch(key))
+				require.NoError(t, db.Callback().Create().Remove("test:fail"))
+				assert.Error(t, err, "%s %s", table, name)
+				assert.False(t, stored, "%s %s", table, name)
+				require.Equal(t, want, countEdgeBatchRows(t, db), "%s %s", table, name)
+
+				for _, again := range []bool{true, false} {
+					stored, err = h.RecordEdgeBatch(t.Context(), testEdgeBatch(key))
+					require.NoError(t, err)
+					assert.Equal(t, again, stored)
+				}
+				want = edgeBatchCounts{want.logs + 2, want.records + 1, want.events + 1, want.calls + 1, want.batches + 1, want.cost + 1500}
+				require.Equal(t, want, countEdgeBatchRows(t, db), "%s %s", table, name)
+			}
+		}
+	})
+}
+
+// A row that fails each time is left out alone, also when the driver does not
+// take it, or an index: it must not keep an edge from delivering the others.
+func TestRecordEdgeBatch_RowsThatNeverFit_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		b := testEdgeBatch("k1")
+		b.ProxyLogs[1].AppID = 1 << 63 // SQLite takes it, as a negative number
+		if e == pgtest.SQLite {
+			for _, table := range []string{"proxy_logs", "llm_chat_records"} {
+				require.NoError(t, db.Exec("CREATE TRIGGER refuse_"+table+" BEFORE INSERT ON "+table+
+					" WHEN NEW.app_id < 0 OR NEW.user_id < 0 BEGIN SELECT RAISE(ABORT, 'refused'); END").Error)
+			}
+		}
+		tooMany := *b.ChatRecords[0]
+		tooMany.UserID = 1 << 63
+		b.ChatRecords = append(b.ChatRecords, &tooMany)
+		want := edgeBatchCounts{logs: 1, records: 1, events: 1, calls: 1, batches: 1, cost: 1500}
+		if e == pgtest.Postgres {
+			long := make([]byte, 10_000)
+			_, _ = rand.Read(long)
+			b.ComplianceEvents = append(b.ComplianceEvents, &models.ComplianceEvent{AppID: 1, FilterName: hex.EncodeToString(long), TimeStamp: time.Now()})
+		}
+		stored, err := h.RecordEdgeBatch(t.Context(), b)
+		require.NoError(t, err)
+		require.True(t, stored)
+		assert.Equal(t, want, countEdgeBatchRows(t, db))
+	})
 }
 
 // The same batch arriving at two replicas at once (the edge gave up on the

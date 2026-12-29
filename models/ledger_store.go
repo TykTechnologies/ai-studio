@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"reflect"
 	"slices"
@@ -85,13 +88,14 @@ func noPartition(err error) bool {
 }
 
 // RefusesData reports whether err is about the rows, so that the same rows fail
-// each time: of Postgres the classes 22 (data exception) and 23 (integrity
-// constraint violation), and of SQLite TOOBIG, CONSTRAINT and MISMATCH. Any
-// other error (a lock, the disk, the connection, a canceled context) is not.
+// each time: of Postgres the classes 22 (data exception), 23 (integrity
+// constraint violation) and the code 54000 (a value too long for an index), and of
+// SQLite TOOBIG, CONSTRAINT and MISMATCH. Any other error (a lock, the disk, the
+// connection, a canceled context) is not.
 func RefusesData(err error) bool {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
-		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
+		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23") || pg.Code == "54000"
 	}
 	for _, translated := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, gorm.ErrCheckConstraintViolated} {
 		if errors.Is(err, translated) { // gorm.Config.TranslateError
@@ -99,6 +103,20 @@ func RefusesData(err error) bool {
 		}
 	}
 	return slices.Contains([]int{18, 19, 20}, sqliteCode(err))
+}
+
+// DatabaseFault reports whether err is of the database or the connection and not
+// about the rows: a lock, the disk, a missing table, a canceled context. The rows
+// may be stored later. It is false for a value that the driver does not take,
+// and for an error that is not known.
+func DatabaseFault(err error) bool {
+	for _, gone := range []error{driver.ErrBadConn, sql.ErrTxDone, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, gone) {
+			return true
+		}
+	}
+	var pg *pgconn.PgError
+	return (errors.As(err, &pg) || sqliteCode(err) != 0) && !RefusesData(err)
 }
 
 // sqliteCode is the primary result code of a SQLite error, 0 for any other. It
