@@ -784,7 +784,11 @@ func TestSeal_OldestFirst_Postgres(t *testing.T) {
 
 // The days are dates, which the time zone of a Postgres session must not shift.
 func TestSeal_SessionTimeZone_Postgres(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 1) // one connection, so every query runs in the zone set on it
+	db := pgtest.OpenPostgres(t, 2)
+	// One connection, so that every query runs in the zone set on it.
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.Exec("SET TIME ZONE 'Pacific/Auckland'").Error)
 	ctx := context.Background()
 	s := sealService(db)
