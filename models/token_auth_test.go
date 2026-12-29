@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -384,4 +385,92 @@ func TestBackfillTokenIssuerAudienceWaiver(t *testing.T) {
 		assert.Equal(t, tc.want, got.AllowAnyAudience, tc.i.Slug)
 		assert.NoError(t, got.Validate(), tc.i.Slug)
 	}
+}
+
+// The settings an issuer that accepts WAGs needs: sub as the client id
+// claim, a fixed tenant and a token lifetime of 60 to 3600 seconds.
+func TestTokenIssuerValidateWAG(t *testing.T) {
+	pinned := func(i *models.TokenIssuer) {
+		i.ClientIDClaim, i.TenantClaim, i.AdditionalClaims = "sub", "org.id", map[string]string{"org.id": "tyk"}
+	}
+	for name, tc := range map[string]struct {
+		mut func(*models.TokenIssuer)
+		err string
+	}{
+		"pinned tenant":      {func(*models.TokenIssuer) {}, ""},
+		"tenant is iss":      {func(i *models.TokenIssuer) { i.TenantClaim, i.AdditionalClaims = "iss", nil }, ""},
+		"client id azp":      {func(i *models.TokenIssuer) { i.ClientIDClaim = "azp" }, "client id claim"},
+		"client id SUB":      {func(i *models.TokenIssuer) { i.ClientIDClaim = "SUB" }, "client id claim"},
+		"tenant not pinned":  {func(i *models.TokenIssuer) { i.AdditionalClaims = nil }, "fix the tenant"},
+		"other claim pinned": {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"org": "tyk"} }, "fix the tenant"},
+		"blank tenant":       {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"org.id": " "} }, "fix the tenant"},
+		"lifetime 59":        {func(i *models.TokenIssuer) { i.WAGTokenTTLSeconds = 59 }, "between 60 and 3600"},
+		"lifetime 60":        {func(i *models.TokenIssuer) { i.WAGTokenTTLSeconds = 60 }, ""},
+		"lifetime 3600":      {func(i *models.TokenIssuer) { i.WAGTokenTTLSeconds = 3600 }, ""},
+		"lifetime 3601":      {func(i *models.TokenIssuer) { i.WAGTokenTTLSeconds = 3601 }, "between 60 and 3600"},
+		"negative lifetime":  {func(i *models.TokenIssuer) { i.WAGTokenTTLSeconds = -1 }, "between 60 and 3600"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := newTestIssuer("wag")
+			pinned(i)
+			i.ApplyDefaults()
+			assert.Equal(t, 600, i.WAGTokenTTLSeconds, "the default lifetime")
+			tc.mut(i)
+			assert.NoError(t, i.Validate(), "not checked while the issuer does not accept WAGs")
+			i.AcceptWAG = true
+			err := i.Validate()
+			if tc.err == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.err)
+		})
+	}
+}
+
+// A database from before the WAG columns upgrades with WAG off, the default
+// lifetime and an empty origin on its rows.
+func TestWAGColumnsUpgrade_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		issuer := newTestIssuer("before-wag")
+		require.NoError(t, db.Create(issuer).Error)
+		binding := &models.AppTokenBinding{AppID: 1, IssuerID: issuer.ID, TenantID: "t", ClientID: "c", ApprovalStatus: models.TokenBindingApproved}
+		require.NoError(t, db.Create(binding).Error)
+		for _, stmt := range []string{
+			"ALTER TABLE token_issuers DROP COLUMN accept_wag",
+			"ALTER TABLE token_issuers DROP COLUMN wag_token_ttl_seconds",
+			"ALTER TABLE app_token_bindings DROP COLUMN origin",
+		} {
+			require.NoError(t, db.Exec(stmt).Error)
+		}
+
+		require.NoError(t, db.AutoMigrate(&models.TokenIssuer{}, &models.AppTokenBinding{}))
+
+		var i models.TokenIssuer
+		require.NoError(t, db.First(&i, issuer.ID).Error)
+		assert.False(t, i.AcceptWAG)
+		assert.Equal(t, 600, i.WAGTokenTTLSeconds)
+		i.AcceptWAG, i.WAGTokenTTLSeconds = true, 1800
+		require.NoError(t, db.Save(&i).Error)
+		i = models.TokenIssuer{}
+		require.NoError(t, db.First(&i, issuer.ID).Error)
+		assert.True(t, i.AcceptWAG)
+		assert.Equal(t, 1800, i.WAGTokenTTLSeconds, "a set lifetime is kept")
+		var b models.AppTokenBinding
+		require.NoError(t, db.First(&b, binding.ID).Error)
+		assert.Empty(t, b.Origin)
+		assert.Equal(t, "c", b.ClientID)
+	})
+}
+
+// The stored identity of a token carries a binding for a WAG only: an
+// ID-JAG token's stays as it was.
+func TestAccessTokenIdentityBindingJSON(t *testing.T) {
+	idjag, err := json.Marshal(models.AccessTokenIdentity{})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(idjag))
+	wag, err := json.Marshal(models.AccessTokenIdentity{Binding: &models.AccessTokenBinding{IssuerID: 3, ClientID: "agent"}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"binding":{"issuer_id":3,"tenant_id":"","client_id":"agent"}}`, string(wag))
 }

@@ -479,7 +479,13 @@ const (
 	//     TAS-108): how long chat records, proxy logs and compliance events
 	//     are kept, and the daily summaries of purged chat records. Nothing
 	//     is purged without a retention_settings row that says so.
-	SchemaVersion          = 99
+	// 100: token_issuers.accept_wag and wag_token_ttl_seconds, and
+	//     app_token_bindings.origin (defaulted; midsommar-clean-b0ujf.3,
+	//     TAS-154): Workload Authorization Grants, off by default. Additive,
+	//     but older code ignores origin and could approve a waiting agent
+	//     automatically, so WAG is turned on only once every replica is
+	//     upgraded.
+	SchemaVersion          = 100
 	MinReaderSchemaVersion = 94
 )
 
