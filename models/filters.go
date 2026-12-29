@@ -53,6 +53,20 @@ func (f *Filter) IsGuardrail() bool {
 	return f.Kind == FilterKindGuardrail
 }
 
+// LogOnly reports whether the filter only records what it would have done.
+func (f *Filter) LogOnly() bool {
+	return f.Mode == FilterModeLogOnly
+}
+
+// FilterModeOrEnforce is mode, or FilterModeEnforce for a caller that names
+// none: the hub sends edges no mode for a filter that enforces.
+func FilterModeOrEnforce(mode string) string {
+	if mode == "" {
+		return FilterModeEnforce
+	}
+	return mode
+}
+
 // DefaultFilters are the guardrail filters seeded on first start. They use
 // the built-in pattern library, so they work with no external service, and
 // they are created unattached: a filter enforces nothing until an

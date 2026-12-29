@@ -264,6 +264,9 @@ message FilterConfig {
   bool response_filter = 11; // true = response filter, false = request filter
   string kind = 12;          // "script" (default) or "guardrail"
   string config = 13;        // JSON guardrails.Config for a guardrail filter, connection secrets resolved
+  // "log_only" for a filter that only records what it would have done; empty
+  // means "enforce". Sent only to edges that report log_only_filters_v1.
+  string mode = 14;
 }
 
 // PluginConfig represents a plugin configuration
