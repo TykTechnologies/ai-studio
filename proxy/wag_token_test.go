@@ -125,6 +125,29 @@ func TestWAGToken_ServedOnLLMRoutesByTheMicrogateway(t *testing.T) {
 	}
 }
 
+// The streaming and Anthropic routes authenticate a WAG's token like the
+// others: the post-auth hook runs as the agent's App. It blocks, so the test
+// vendor need not stream or speak Anthropic.
+func TestWAGToken_StreamAndAnthropicRoutes(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	apps := make(chan uint, 4)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenClientApp: boundTo(h.app.ID),
+		PostAuth: func(w http.ResponseWriter, r *http.Request, appID uint) bool {
+			assert.Equal(t, wagActor(), AuthIdentityFromContext(r.Context()).Actor)
+			apps <- appID
+			w.WriteHeader(http.StatusPaymentRequired)
+			return true
+		}})
+	token := mintWAGToken(t, h.db, h.app, nil)
+	for _, path := range []string{"/llm/stream/primary/v1/chat/completions", "/anthropic/primary/v1/messages"} {
+		resp, body := h.post(path, failoverChatBody, signInBearer(token)...)
+		require.Equal(t, http.StatusPaymentRequired, resp.StatusCode, "%s: %s", path, body)
+		assert.Equal(t, h.app.ID, <-apps, path)
+	}
+}
+
 // What a Microgateway refuses on an LLM route: a token whose binding is
 // missing, switched off or leads to another App, whose stored identity is not
 // complete, or that has a sign-in binding. Each is a 401 a client may retry
