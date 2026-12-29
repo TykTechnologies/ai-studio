@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -162,6 +163,28 @@ func TestAgentTypeService_Limit_Postgres(t *testing.T) {
 		_, err = s.Update("t0", AgentTypeInput{Name: ptr("Renamed")}, 1)
 		assert.NoError(t, err)
 	})
+}
+
+// Microgateways use so many patterns and no more, a built-in type's included.
+func TestAgentTypeService_PatternLimit(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.EnsureAgentTypes(db))
+	s := NewAgentTypeService(db, nil)
+	for i := range agentident.MaxCustomAgents {
+		_, err := s.Create(fmt.Sprintf("t%d", i), AgentTypeInput{Name: ptr("T"), UserAgentPattern: ptr(fmt.Sprintf("agent-%d", i))}, 1)
+		require.NoError(t, err)
+	}
+	var input *AgentTypeInputError
+	_, err := s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
+	assert.ErrorAs(t, err, &input)
+	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("changed")}, 1)
+	assert.NoError(t, err)
+	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("")}, 1)
+	require.NoError(t, err)
+	_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
+	assert.NoError(t, err)
+	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("agent-0")}, 1)
+	assert.ErrorAs(t, err, &input)
 }
 
 // An admin can make a custom type of every discovered one: its id is one that

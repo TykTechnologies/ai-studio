@@ -7,7 +7,8 @@ import (
 )
 
 // snapshotCustomAgentTypes is how edges recognise the custom agent types, and
-// the built-in ones that have a pattern: nil when none has one, so the default leaves the checksum as it was.
+// the built-in ones that have a pattern: nil when none has one, so the default
+// leaves the checksum as it was.
 func snapshotCustomAgentTypes(db *gorm.DB) ([]*pb.CustomAgentTypeConfig, error) {
 	var rows []models.CatalogAgentType
 	if err := db.Where("status <> ?", models.AgentTypeStatusDiscovered).Order("id").Find(&rows).Error; err != nil {

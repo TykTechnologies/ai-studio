@@ -141,7 +141,7 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			if in.Name != nil && *in.Name != t.Name {
 				return agentTypeInvalid("a built-in agent type has a fixed name")
 			}
-			if in.UserAgentPattern != nil && *in.UserAgentPattern != "" && t.DetectionFixed {
+			if in.UserAgentPattern != nil && *in.UserAgentPattern != "" && agentident.Detects(t.ID) {
 				return agentTypeInvalid("the gateway recognises this agent type itself; detection.user_agent_pattern cannot be set")
 			}
 			in.Name = nil
@@ -234,8 +234,9 @@ func (in *AgentTypeInput) normalize() error {
 	return nil
 }
 
-// agentTypePatternFree refuses a pattern another type has. Patterns may
-// overlap: the more specific one wins.
+// agentTypePatternFree refuses a pattern another type has, and one more than a
+// Microgateway uses: built-in types can have a pattern besides the custom ones.
+// Patterns may overlap: the more specific one wins.
 func agentTypePatternFree(tx *gorm.DB, id, pattern string) error {
 	if pattern == "" {
 		return nil
@@ -244,10 +245,17 @@ func agentTypePatternFree(tx *gorm.DB, id, pattern string) error {
 	if err := tx.Where("status <> ? AND id <> ?", models.AgentTypeStatusDiscovered, id).Find(&others).Error; err != nil {
 		return err
 	}
+	patterns := 0
 	for _, o := range others {
 		if o.Detection.UserAgentPattern == pattern {
 			return agentTypeInvalid("user_agent_pattern %q is already used by agent type %q", pattern, o.ID)
 		}
+		if o.Detection.UserAgentPattern != "" {
+			patterns++
+		}
+	}
+	if patterns >= agentident.MaxCustomAgents {
+		return agentTypeInvalid("%d agent types have a user_agent_pattern, the most a Microgateway uses; remove one first", patterns)
 	}
 	return nil
 }
