@@ -2,16 +2,24 @@ package analytics
 
 import (
 	"bytes"
+	"context"
+	"net"
+	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -67,4 +75,92 @@ func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 		assert.EqualValues(t, 2, count(&models.ToolDefinitionPin{}))
 		assert.EqualValues(t, 2, count(&models.IntegrityAlert{}))
 	})
+}
+
+// A connection lost while the ledger's rows, the definitions or their alerts are
+// written is no refusal: nothing of the batch is stored, the edge is told so,
+// and the batch is stored whole when it sends it again.
+func TestRecordEdgeBatch_LostConnection_Postgres(t *testing.T) {
+	setup := pgtest.OpenPostgres(t, 2)
+	edgeBatchHandler(t, setup)
+	for _, name := range []string{"ledger_calls", "ledger_blocks"} {
+		require.NoError(t, setup.Exec("CREATE TABLE "+name+"_all PARTITION OF "+name+" DEFAULT").Error)
+	}
+	var schema string
+	require.NoError(t, setup.Raw("SELECT current_schema()").Scan(&schema).Error)
+
+	// The same schema, through connections the test can cut.
+	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
+	require.NoError(t, err)
+	cfg.RuntimeParams["search_path"] = schema
+	var mu sync.Mutex
+	var open []net.Conn
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err == nil {
+			mu.Lock()
+			open = append(open, c)
+			mu.Unlock()
+		}
+		return c, err
+	}
+	pool := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { pool.Close() })
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{})
+	require.NoError(t, err)
+	var cutAt atomic.Value
+	cutAt.Store("")
+	var cuts atomic.Int32
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("cut", func(tx *gorm.DB) {
+		if tx.Statement.Table != cutAt.Load() {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range open {
+			c.Close()
+		}
+		open = nil
+		cuts.Add(1)
+	}))
+	h := NewDatabaseHandler(context.Background(), db)
+	t.Cleanup(h.Stop)
+
+	hash := bytes.Repeat([]byte{1}, 16)
+	stored := func(key string) (n [5]int64) {
+		for i, q := range []*gorm.DB{
+			setup.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", key), setup.Model(&models.LLMChatRecord{}),
+			setup.Model(&models.LedgerCall{}), setup.Model(&models.ToolDefinitionPin{}), setup.Model(&models.IntegrityAlert{}),
+		} {
+			require.NoError(t, q.Count(&n[i]).Error)
+		}
+		return n
+	}
+	for i, table := range []string{"ledger_calls", "tool_definition_pins", "integrity_alerts", "integrity_alert_sessions"} {
+		before := stored(table)
+		batch := func() *EdgeBatch {
+			id, err := uuid.NewV7()
+			require.NoError(t, err)
+			b := testEdgeBatch(table)
+			b.LedgerCalls = []*models.LedgerCallRows{{
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
+					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+				Tools: []models.ToolSighting{{Tool: table, HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+			}}
+			return b
+		}
+		cutAt.Store(table)
+		ok, err := h.RecordEdgeBatch(t.Context(), batch())
+		require.Error(t, err, table)
+		assert.False(t, ok, table)
+		assert.Positive(t, cuts.Swap(0), table)
+		assert.Equal(t, before, stored(table), table)
+
+		cutAt.Store("")
+		ok, err = h.RecordEdgeBatch(t.Context(), batch())
+		require.NoError(t, err, table)
+		assert.True(t, ok, table)
+		n := int64(i + 1)
+		assert.Equal(t, [5]int64{1, n, n, n, n}, stored(table), table)
+	}
 }
