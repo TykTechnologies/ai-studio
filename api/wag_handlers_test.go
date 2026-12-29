@@ -21,6 +21,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	ta "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -41,11 +42,13 @@ var wagJWT = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","typ":"
 
 // fakeWAG stands in for the Enterprise token auth service. provision nil
 // answers from the stored binding, as ProvisionClient does for a bound client.
+// validate runs during a validation that succeeds.
 type fakeWAG struct {
 	tokenauth.Service
 	db        *gorm.DB
 	grant     ta.WAGResult
 	err       error
+	validate  func()
 	provision func(tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error)
 
 	mu        sync.Mutex
@@ -61,6 +64,9 @@ func (f *fakeWAG) ValidateWAG(_ context.Context, assertion string, audiences []s
 	f.audiences = audiences
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.validate != nil {
+		f.validate()
 	}
 	g := f.grant
 	return &g, nil
@@ -381,8 +387,9 @@ func TestHandleOAuthToken_WAGPending(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status, raw)
 }
 
-// A grant gives one token, presented twice or many times at once.
-func TestHandleOAuthToken_WAGReplay_Postgres(t *testing.T) {
+// A grant gives one token, presented twice or many times at once. CI picks the
+// test for its PostgreSQL run by its name (scripts/ci-postgres-tests.sh).
+func TestTokenAuth_WAGReplay_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		f := newWAGFixture(t, db)
 		f.bind(t, models.TokenBindingApproved)
@@ -419,6 +426,77 @@ func TestHandleOAuthToken_WAGReplay_Postgres(t *testing.T) {
 	})
 }
 
+// WAG switched off, or the issuer disabled, while a grant is being redeemed:
+// no token is left that the switch did not end, and none is returned.
+func TestHandleOAuthToken_WAGSwitchedOffMeanwhile(t *testing.T) {
+	const notValid = "The assertion is not valid for this server."
+	for _, column := range []string{"accept_wag", "enabled"} {
+		t.Run(column+" before the token is written", func(t *testing.T) {
+			f := approvedWAGFixture(t)
+			f.fake.validate = func() {
+				require.NoError(t, f.db.Model(f.issuer).UpdateColumn(column, false).Error)
+			}
+			f.refused(t, wagForm(), 400, "invalid_grant", notValid)
+			assert.Zero(t, f.count(t, &models.OAuthClientAssertionJTI{}), "the grant is not used up")
+			assert.Empty(t, f.trail.actions())
+		})
+		t.Run(column+" once it is written", func(t *testing.T) {
+			f := approvedWAGFixture(t)
+			revoked := revokedTokens(t, f)
+			written := afterTokenWritten(t, f, func(tx *gorm.DB) error {
+				return tx.Model(&models.TokenIssuer{}).Where("id = ?", f.issuer.ID).UpdateColumn(column, false).Error
+			})
+			f.refused(t, wagForm(), 400, "invalid_grant", notValid)
+			assert.Equal(t, 1, *written)
+			assert.Empty(t, f.trail.actions(), "not recorded as issued")
+			select {
+			case hashes := <-revoked:
+				assert.Len(t, hashes, 1, "the edges are told")
+			case <-time.After(5 * time.Second):
+				t.Fatal("no oauth.tokens.revoked event for the edges")
+			}
+		})
+	}
+	t.Run("the issuer cannot be read once it is written", func(t *testing.T) {
+		f := approvedWAGFixture(t)
+		written := afterTokenWritten(t, f, func(tx *gorm.DB) error {
+			return tx.Where("id = ?", f.issuer.ID).Delete(&models.TokenIssuer{}).Error
+		})
+		f.refused(t, wagForm(), 500, "server_error", "Failed to process the assertion.")
+		assert.Equal(t, 1, *written)
+	})
+}
+
+// afterTokenWritten runs change right after an access token is written, and
+// counts the tokens written.
+func afterTokenWritten(t *testing.T, f *wagFixture, change func(*gorm.DB) error) *int {
+	t.Helper()
+	n := new(int)
+	require.NoError(t, f.db.Callback().Create().After("gorm:create").Register("test:token_written", func(tx *gorm.DB) {
+		if tx.Statement.Table != "access_tokens" {
+			return
+		}
+		*n++
+		_ = tx.AddError(change(tx.Session(&gorm.Session{NewDB: true})))
+	}))
+	return n
+}
+
+// revokedTokens receives the hashes of the tokens the edges are told to drop.
+func revokedTokens(t *testing.T, f *wagFixture) <-chan []string {
+	t.Helper()
+	bus := eventbridge.NewBus()
+	f.api.service.EventBus = bus
+	out := make(chan []string, 4)
+	bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) {
+		r, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+		if assert.NoError(t, err) {
+			out <- r.Hashes
+		}
+	})
+	return out
+}
+
 // The audit records name the agent and never hold the grant or the token; a
 // grant that did not verify leaves none.
 func TestHandleOAuthToken_WAGAudit(t *testing.T) {
@@ -449,6 +527,15 @@ func TestHandleOAuthToken_WAGAudit(t *testing.T) {
 			assert.NotContains(t, string(all), secret)
 		}
 	}
+
+	// The limit is recorded once for each issuer, whichever agent asks.
+	f.trail.recs = nil
+	f.fake.grant.Subject, f.fake.grant.JTI = "agent-8", "jti-8"
+	f.refused(t, wagForm(), 400, "invalid_grant", "Too many agents of this issuer await approval.")
+	assert.Empty(t, f.trail.actions())
+	f.fake.grant.IssuerID++
+	f.refused(t, wagForm(), 400, "invalid_grant", "Too many agents of this issuer await approval.")
+	assert.Equal(t, []string{"WAG Waiting Limit Reached"}, f.trail.actions(), "another issuer has its own record")
 
 	f.trail.recs = nil
 	before := f.count(t, &models.OAuthClientAssertionJTI{})
@@ -483,6 +570,7 @@ func TestWAGClientIsUnusable(t *testing.T) {
 	client, err := services.NewOAuthClientService(f.db).GetClient(id)
 	require.NoError(t, err)
 	assert.Empty(t, client.ClientSecret)
+	assert.False(t, client.AllowsGrantType(ta.JWTBearerGrantType), "no ID-JAG either")
 	ok, err := services.NewOAuthClientService(f.db).ValidateRedirectURI(client, "https://x.example.com/cb")
 	require.NoError(t, err)
 	assert.False(t, ok, "no redirect URI is its own")

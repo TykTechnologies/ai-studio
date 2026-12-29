@@ -77,8 +77,10 @@ func WAGAppRefusal(db *gorm.DB, appID uint) (*models.App, *WAGRefusal, error) {
 	if !app.IsActive {
 		return nil, inactive("agent App %d is inactive", appID), nil
 	}
-	// The token carries the owner, and Studio refuses a token whose user is
-	// gone or disabled.
+	// The token carries App.UserID, and Studio refuses a token whose user is
+	// gone or disabled. This is stricter than AppsNotServed on purpose: a
+	// project's App stays in service without its creator, but a token that
+	// names a disabled creator would not work.
 	var owner models.User
 	err = db.Select("id", "disabled").First(&owner, app.UserID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -142,6 +144,14 @@ func (s *Service) IssueWAGToken(ctx context.Context, req WAGTokenRequest) (*Issu
 	if err := s.DB.First(&issuer, g.IssuerID).Error; err != nil {
 		return nil, nil, fmt.Errorf("token issuer %d of a validated WAG: %w", g.IssuerID, err)
 	}
+	// Validation can take a while (it may fetch the issuer's keys), so the
+	// issuer may have been switched off since.
+	switchedOff := &WAGRefusal{Status: http.StatusBadRequest, Code: "invalid_grant",
+		Description: "The assertion is not valid for this server.",
+		Reason:      "the issuer no longer accepts workload authorization grants"}
+	if !issuer.Enabled || !issuer.AcceptWAG {
+		return nil, switchedOff, nil
+	}
 	if issuer.WAGTokenTTLSeconds <= 0 {
 		return nil, nil, fmt.Errorf("token issuer %d has no lifetime for the tokens of WAGs", issuer.ID)
 	}
@@ -183,6 +193,17 @@ func (s *Service) IssueWAGToken(ctx context.Context, req WAGTokenRequest) (*Issu
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	// Switching WAG off saves the issuer and then ends its tokens. So either
+	// that ended this token too, or the switch shows here. Without this check
+	// a Microgateway could accept the token until it expires.
+	var now models.TokenIssuer
+	err = s.DB.Select("id", "enabled", "accept_wag").First(&now, issuer.ID).Error
+	if err != nil || !now.Enabled || !now.AcceptWAG {
+		if err := errors.Join(err, s.RevokeOAuthClientTokens(clientID)); err != nil {
+			return nil, nil, fmt.Errorf("token issuer %d after issuing a token: %w", issuer.ID, err)
+		}
+		return nil, switchedOff, nil
 	}
 	s.auditWAG(ctx, "WAG Token Issued", http.StatusOK, "", g, app.ID, req.At)
 	return &IssuedTokens{AccessToken: value, ExpiresIn: lifetime, Scope: oauthscope.LLM}, nil, nil

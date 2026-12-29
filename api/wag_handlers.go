@@ -33,8 +33,9 @@ func (a *API) wagOffered() (bool, error) {
 // are ignored). An approved agent gets a token for LLM routes. An unknown one
 // is registered, and waits for an administrator.
 //
-// Until the signature is verified, the answer says nothing about the issuer
-// and nothing is written. The grant itself is never logged.
+// Until the signature is verified, nothing is written, and a refusal does not
+// say why; only the 503 for keys that cannot be fetched shows that the issuer
+// is configured. The grant itself is never logged.
 func (a *API) redeemWAG(c *gin.Context) {
 	unavailable := func(what string, err error) {
 		log.Printf("Token endpoint: workload authorization grant: %s: %q", what, err.Error())
