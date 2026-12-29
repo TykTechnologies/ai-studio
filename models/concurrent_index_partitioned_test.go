@@ -2,6 +2,7 @@ package models_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -122,6 +123,16 @@ func TestConcurrentIndex_PartitionedParent_Postgres(t *testing.T) {
 		require.EqualValues(t, 1, invalid(), "the interrupted build left its index behind")
 		require.NoError(t, ensurePartitioned(ctx, db))
 		assertPartitionedIndex(t, db, 3)
+	})
+
+	t.Run("stopped between building a partition's index and attaching it", func(t *testing.T) {
+		db := openPartitioned(t)
+		require.NoError(t, db.Exec("CREATE INDEX "+partitionedIndex.Name+" ON ONLY parted (time_stamp, code) WHERE code > 0").Error)
+		var oid uint32
+		require.NoError(t, db.Raw("SELECT 'parted_p202701'::regclass::oid").Scan(&oid).Error)
+		require.NoError(t, db.Exec(fmt.Sprintf("CREATE INDEX %s_%d ON parted_p202701 (time_stamp, code) WHERE code > 0", partitionedIndex.Name, oid)).Error)
+		require.NoError(t, ensurePartitioned(ctx, db))
+		assertPartitionedIndex(t, db, 3) // not built twice
 	})
 
 	t.Run("the partition left to build is dropped", func(t *testing.T) {

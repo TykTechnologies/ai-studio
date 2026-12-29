@@ -91,6 +91,9 @@ type Table struct {
 	// whatever the hook returns, so work that takes longer has to carry on
 	// from where the last run stopped.
 	//
+	// It must handle all of p, from From to To: whatever the current
+	// Granularity, p can be a day or a month.
+	//
 	// It must be idempotent and safe to run twice at once: it may run again
 	// for the same partition, and losing the lease does not cancel it, so
 	// the new leader can start its own run beside it.
