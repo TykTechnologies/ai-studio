@@ -420,10 +420,10 @@ func expireIntegritySpans(db *gorm.DB, cutoff time.Time, appID *uint) error {
 }
 
 // PruneIntegritySessions deletes the alert sessions of calls before cutoff, and
-// takes the calls off the tool definitions and instruction files. With the metadata retention of agent
-// tracing as cutoff, no row outlives the trace session of its call, which counts
-// from its last call. The alerts and the versions stay. Every replica may run
-// it at any time.
+// takes the calls off the tool definitions and instruction files. With the
+// metadata retention of agent tracing as cutoff, no row outlives the trace
+// session of its call, which counts from its last call. The alerts and the
+// versions stay. Every replica may run it at any time.
 func PruneIntegritySessions(db *gorm.DB, cutoff time.Time) (int64, error) {
 	res := db.Where("seen_at < ?", cutoff.UTC()).Delete(&IntegrityAlertSession{})
 	if res.Error != nil {
