@@ -11,7 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
@@ -434,6 +437,35 @@ func TestSave_SameID_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.ComplianceEvent{}).Order("event_type").Pluck("event_type", &types).Error)
 		assert.Equal(t, []string{EventDenied, EventGap}, types)
 	})
+}
+
+// The client chooses the names in a decision, so none of them is a label: each
+// would be a new time series.
+func TestSave_MetricLabels(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	metrics.InitWithProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { metrics.Init() })
+	db := openDB(t)
+	now := time.Now().UTC()
+	first, second := report("first-000000000000", now), report("second-00000000000", now)
+	second.PackID, second.PackVersion, second.RuleID = "other", "4", "no-reset"
+	_, err := Save(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, []*Decision{first, second}, now)
+	require.NoError(t, err)
+
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &got))
+	var points []metricdata.DataPoint[int64]
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok && strings.Contains(m.Name, "compliance_events") {
+				points = append(points, sum.DataPoints...)
+			}
+		}
+	}
+	require.Len(t, points, 1)
+	assert.Equal(t, int64(2), points[0].Value)
+	label, _ := points[0].Attributes.Value("filter_name")
+	assert.Equal(t, "tool rules", label.AsString())
 }
 
 // A decision that does not look like one is refused, and one that names a

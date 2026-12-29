@@ -136,7 +136,8 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 		return Result{}, err
 	}
 	for _, e := range events {
-		metrics.RecordComplianceEvent(db.Statement.Context, e.EventType, e.Severity, e.FilterName)
+		// The names in the event come from the client, so they are no labels.
+		metrics.RecordComplianceEvent(db.Statement.Context, e.EventType, e.Severity, eventSource)
 	}
 	if saved.Unpartitioned > 0 {
 		slog.Warn("tool rules: decisions of days without a partition were not kept", "count", saved.Unpartitioned, "user_id", from.UserID)
@@ -144,6 +145,9 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 	out.Stored, out.NotKept, out.Refused = saved.Stored, saved.Expired+saved.Unpartitioned, out.Refused+saved.Refused
 	return out, nil
 }
+
+// eventSource is the name of all tool rules in events and metrics.
+const eventSource = "tool rules"
 
 // newEvents returns the compliance events for the rows that were stored at now,
 // and not in an earlier upload.
@@ -194,7 +198,7 @@ func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*mode
 
 func event(d *models.ToolDecision) (*models.ComplianceEvent, error) {
 	e := &models.ComplianceEvent{
-		AppID: d.AppID, UserID: d.UserID, FilterName: "tool rules", FilterScope: "agent_tool_call",
+		AppID: d.AppID, UserID: d.UserID, FilterName: eventSource, FilterScope: "agent_tool_call",
 		Severity: "info", TimeStamp: d.DecidedAt,
 	}
 	if d.PackID != "" && d.RuleID != "" {
