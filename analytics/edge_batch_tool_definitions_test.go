@@ -321,7 +321,7 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 // rows and at the definitions, so that the edge sends it again. A lock that is
 // gone by the next attempt costs nothing.
 func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
-	for _, table := range []string{"ledger_calls", "tool_definition_pins", "integrity_alerts"} {
+	for _, table := range []string{"ledger_calls", "tool_definition_pins", "instruction_file_versions", "integrity_alerts"} {
 		for name, c := range map[string]struct {
 			code   sqlite3.ErrNo
 			times  int
@@ -348,6 +348,7 @@ func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
 				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 				Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+				Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"}},
 			}}
 			stored, err := h.RecordEdgeBatch(t.Context(), b)
 			assert.Equal(t, c.stored, stored, "%s %s", table, name)
@@ -356,7 +357,7 @@ func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
 			if c.stored {
 				want = 1
 			}
-			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.LLMChatRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.IntegrityAlert{}} {
+			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.LLMChatRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.InstructionFileVersion{}, &models.IntegrityAlert{}} {
 				var n int64
 				require.NoError(t, db.Model(m).Count(&n).Error)
 				assert.Equal(t, want, n, "%s %s %T", table, name, m)
