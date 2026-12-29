@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -394,6 +395,31 @@ func TestDeleteUserDropsExternalIdentities(t *testing.T) {
 	assert.Empty(t, links)
 	res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-jo"})
 	assert.Equal(t, services.TokenUserNotProvisioned, res.Status)
+}
+
+// Deleting a user drops what tyk-ai reported about the user's checkouts. The
+// repositories of sessions and their daily totals name no user and stay.
+func TestDeleteUserDropsVCSReports(t *testing.T) {
+	svc, _, _ := newTokenUserService(t, nil)
+	jo, al := newTokenUser(t, svc, "jo@example.com"), newTokenUser(t, svc, "al@example.com")
+	at := time.Now().UTC()
+	for _, u := range []uint{jo.ID, al.ID} {
+		require.NoError(t, svc.DB.Create(&models.VCSReport{AppID: 1, UserID: u, SessionID: "s", Type: "git",
+			Repository: "https://github.com/acme/shop", ReceivedAt: at, ExpiresAt: at.Add(time.Hour)}).Error)
+	}
+	require.NoError(t, svc.DB.Create(&models.WorkUnitRepository{WorkUnitID: 1, RepositoryID: 1, FirstSeenAt: at, LastSeenAt: at}).Error)
+	require.NoError(t, svc.DB.Create(&models.RepositoryUsageDaily{Day: at, RepositoryID: 1, Currency: "USD"}).Error)
+
+	require.NoError(t, svc.DeleteUser(jo))
+	var left []models.VCSReport
+	require.NoError(t, svc.DB.Find(&left).Error)
+	require.Len(t, left, 1)
+	assert.Equal(t, al.ID, left[0].UserID)
+	for _, m := range []any{&models.WorkUnitRepository{}, &models.RepositoryUsageDaily{}} {
+		var n int64
+		require.NoError(t, svc.DB.Model(m).Count(&n).Error)
+		assert.EqualValues(t, 1, n)
+	}
 }
 
 // A disabled issuer is refused whatever its subject's user (here an

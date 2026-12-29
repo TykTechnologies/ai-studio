@@ -24,7 +24,7 @@ var agentTypeCallsDroppedTotal otelmetric.Int64Counter
 
 func initAgentIdent(meter failSoftMeter) {
 	agentHeadersInvalidTotal, _ = meter.Int64Counter("aistudio_agent_headers_invalid_total",
-		otelmetric.WithDescription("Session headers of a recognised coding agent that were malformed and ignored, by agent type and header"),
+		otelmetric.WithDescription("Session and repository headers that were malformed and ignored, by agent type (none: not a recognised coding agent) and header"),
 	)
 	agentSessionsNotRecordedTotal, _ = meter.Int64Counter("aistudio_agent_sessions_not_recorded_total",
 		otelmetric.WithDescription("Agent sessions whose session row could not be written after retries; their usage is recorded"),
@@ -40,7 +40,7 @@ func initAgentIdent(meter failSoftMeter) {
 	)
 }
 
-// RecordAgentHeaderInvalid counts one malformed session header. Both labels
+// RecordAgentHeaderInvalid counts one malformed session or repository header. Both labels
 // come from fixed lists, never from the request.
 func RecordAgentHeaderInvalid(ctx context.Context, agentType, header string) {
 	if !initialized.Load() {
@@ -66,6 +66,18 @@ func RecordAgentSessionsNotRecorded(ctx context.Context, sessions int) {
 // is missing. agentident does not detect the last two.
 func builtinAgentType(t string) bool {
 	return agentident.Detects(t) || t == "grok_build" || t == "generic"
+}
+
+// AgentTypeLabel is the agent_type label of RecordAgentHeaderInvalid for a
+// header that any client can send: a built-in type, other or none.
+func AgentTypeLabel(agentType string) string {
+	switch {
+	case agentType == "":
+		return "none"
+	case builtinAgentType(agentType):
+		return agentType
+	}
+	return "other"
 }
 
 // RecordAgentTokens counts tokens of a call with a known agent type, of any

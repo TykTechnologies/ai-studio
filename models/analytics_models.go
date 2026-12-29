@@ -26,6 +26,9 @@ func AnalyticsModels() []interface{} {
 		&ToolDefinitionPin{},
 		&IntegrityAlert{},
 		&IntegrityAlertSession{},
+		// The repositories the records and sessions name.
+		&VCSRepository{},
+		&WorkUnitRepository{},
 	}, AgentTraceModels()...)
 }
 

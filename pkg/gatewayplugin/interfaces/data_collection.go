@@ -143,6 +143,17 @@ type AnalyticsData struct {
 	// collectors get them, not plugins in a process of their own.
 	AgentCall       *AgentCall `json:"agent_call,omitempty"`
 	ReasoningTokens *int       `json:"reasoning_tokens,omitempty"`
+
+	// VCS is the repository the client says it works on; nil when it did not
+	// say. Only built-in collectors get it, as AgentCall.
+	VCS *VCSReference `json:"vcs,omitempty"`
+}
+
+// VCSReference is a repository and a revision of it (pkg/vcsref).
+type VCSReference struct {
+	Type       string `json:"type"`       // git, jj, hg, svn or unknown
+	Repository string `json:"repository"` // its address, without credentials, query or fragment
+	Revision   string `json:"revision,omitempty"`
 }
 
 // AgentCall is the coding-agent part of a call, as in the llm_chat_records

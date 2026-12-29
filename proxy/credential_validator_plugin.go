@@ -172,7 +172,7 @@ func (cv *CredentialValidator) handoffAuth(w http.ResponseWriter, r *http.Reques
 		respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 		return true
 	}
-	r = withAgentCallHandoff(r)
+	r = withVCSHandoff(withAgentCallHandoff(r))
 	cv.completeAuth(w, r.WithContext(withHintApplied(r.Context())), next, app, id)
 	return true
 }
