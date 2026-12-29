@@ -58,7 +58,7 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 						LastAppID: c.Call.AppID, LastSpanID: c.SpanID}},
 				sightingFlags: s.Flags,
 				sessions: []IntegrityAlertSession{{AppID: c.Call.AppID, UserID: c.Call.UserID, SessionID: c.Call.SessionID,
-					AgentType: c.AgentType, SpanID: c.SpanID, PathHash: s.PathHash, Confidence: s.Confidence, SeenAt: at}},
+					AgentType: c.AgentType, SpanID: c.SpanID, IntegrityCaller: callerOf(c), PathHash: s.PathHash, Confidence: s.Confidence, SeenAt: at}},
 			})
 		}
 	}
@@ -193,9 +193,14 @@ func forgetFileSpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
 		}
 		files = append(files, rows...)
 	}
+	return forgetVersionSpans(db, files)
+}
+
+// forgetVersionSpans is forgetPinSpans for the instruction files.
+func forgetVersionSpans(db *gorm.DB, files []InstructionFileVersion) error {
 	slices.SortFunc(files, func(a, b InstructionFileVersion) int { return compareFiles(&a, &b) })
 	for _, f := range files {
-		if err := db.Model(&InstructionFileVersion{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", f.ID, appID, f.LastSpanID).
+		if err := db.Model(&InstructionFileVersion{}).Where("id = ? AND last_app_id = ? AND last_span_id = ?", f.ID, f.LastAppID, f.LastSpanID).
 			Updates(map[string]any{"last_app_id": 0, "last_span_id": nil}).Error; err != nil {
 			return err
 		}

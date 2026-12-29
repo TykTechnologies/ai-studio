@@ -75,8 +75,6 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 		if at.After(now) { // an edge whose clock is ahead
 			at = now
 		}
-		caller := c.IntegrityCaller
-		caller.TraceSession = cmp.Or(caller.TraceSession, c.Call.SessionID) // an edge that does not say
 		for _, s := range c.Tools {
 			all = append(all, &seenPin{
 				ToolDefinitionPin: ToolDefinitionPin{
@@ -86,7 +84,7 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 						LastAppID: c.Call.AppID, LastSpanID: c.SpanID},
 				},
 				sessions: []IntegrityAlertSession{{AppID: c.Call.AppID, UserID: c.Call.UserID, SessionID: c.Call.SessionID,
-					AgentType: c.AgentType, SpanID: c.SpanID, IntegrityCaller: caller, SeenAt: at}},
+					AgentType: c.AgentType, SpanID: c.SpanID, IntegrityCaller: callerOf(c), SeenAt: at}},
 			})
 		}
 	}
@@ -104,6 +102,13 @@ func seenPins(calls []*LedgerCallRows, now time.Time) []*seenPin {
 		out = append(out, p)
 	}
 	return out
+}
+
+// callerOf is what an erasure finds the call's alert sessions by.
+func callerOf(c *LedgerCallRows) IntegrityCaller {
+	caller := c.IntegrityCaller
+	caller.TraceSession = cmp.Or(caller.TraceSession, c.Call.SessionID) // an edge that does not say
+	return caller
 }
 
 // StoreToolDefinitions pins the tool definitions of calls inside tx, and raises
@@ -415,9 +420,9 @@ func expireIntegritySpans(db *gorm.DB, cutoff time.Time, appID *uint) error {
 }
 
 // PruneIntegritySessions deletes the alert sessions of calls before cutoff, and
-// takes the calls off the tool definitions. With the metadata retention of agent
+// takes the calls off the tool definitions and instruction files. With the metadata retention of agent
 // tracing as cutoff, no row outlives the trace session of its call, which counts
-// from its last call. The alerts and the definitions stay. Every replica may run
+// from its last call. The alerts and the versions stay. Every replica may run
 // it at any time.
 func PruneIntegritySessions(db *gorm.DB, cutoff time.Time) (int64, error) {
 	res := db.Where("seen_at < ?", cutoff.UTC()).Delete(&IntegrityAlertSession{})
@@ -428,7 +433,14 @@ func PruneIntegritySessions(db *gorm.DB, cutoff time.Time) (int64, error) {
 	if err := db.Where("last_span_id IS NOT NULL AND last_seen_at < ?", cutoff.UTC()).Find(&pins).Error; err != nil {
 		return res.RowsAffected, err
 	}
-	return res.RowsAffected, forgetPinSpans(db, pins)
+	if err := forgetPinSpans(db, pins); err != nil {
+		return res.RowsAffected, err
+	}
+	var files []InstructionFileVersion
+	if err := db.Where("last_span_id IS NOT NULL AND last_seen_at < ?", cutoff.UTC()).Find(&files).Error; err != nil {
+		return res.RowsAffected, err
+	}
+	return res.RowsAffected, forgetVersionSpans(db, files)
 }
 
 // PurgeIntegritySessionsOfEndUser deletes the alert sessions in scope whose call

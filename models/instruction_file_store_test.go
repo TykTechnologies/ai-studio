@@ -263,3 +263,39 @@ func TestInstructionFiles_PruneAndErase_Postgres(t *testing.T) {
 		assert.Equal(t, []byte("d-------"), i.file(4).LastSpanID)
 	})
 }
+
+// A session in a file's alert is erased and expires as one in a tool's.
+func TestInstructionFiles_EraseSessions_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		require.NoError(t, db.AutoMigrate(&models.LedgerSettings{}))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		call := func(session string, at time.Time, caller models.IntegrityCaller) *models.LedgerCallRows {
+			c := fileCall(session, 1, at, contextledger.FlagTags)
+			c.IntegrityCaller = caller
+			return c
+		}
+		i.files(now, call("child", now, models.IntegrityCaller{TraceSession: "root"}), call("jane", now, models.IntegrityCaller{EndUser: "jane"}),
+			call("old", now.Add(-time.Hour), models.IntegrityCaller{}), call("stays", now, models.IntegrityCaller{}))
+		alert := i.alerts()[0].ID
+		require.Equal(t, []string{"child", "jane", "old", "stays"}, i.sessions(alert))
+
+		require.NoError(t, db.Create(&models.AgentTraceSession{ID: "s-root", AppID: 1, ExternalID: "root", Source: "declared", Status: "closed",
+			StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now}).Error)
+		_, err := models.PurgeAgentTraceSession(db, 1, "s-root")
+		require.NoError(t, err)
+		_, err = models.PurgeIntegritySessionsOfEndUser(db, models.AgentTraceAppScope{AllApps: true}, "jane")
+		require.NoError(t, err)
+		_, err = models.PruneIntegritySessions(db, now.Add(-time.Minute))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"stays"}, i.sessions(alert))
+		assert.NotEmpty(t, i.file(1).LastSpanID)
+
+		_, err = models.PruneIntegritySessions(db, now.Add(time.Minute))
+		require.NoError(t, err)
+		assert.Empty(t, i.sessions(alert))
+		assert.Empty(t, i.file(1).LastSpanID)
+		assert.Len(t, i.alerts(), 1)
+	})
+}

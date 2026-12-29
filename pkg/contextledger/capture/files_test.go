@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 )
 
@@ -22,9 +23,11 @@ func instructions(files ...string) string {
 
 func TestRecord_InstructionFiles(t *testing.T) {
 	e := newEdge(t, Options{})
+	caller := models.IntegrityCaller{TraceSession: "root", EndUser: "jane"}
 	send := func(thread string, texts ...string) *Entry {
 		c := callOf(body(t, say(system, texts...)))
 		c.Row.ThreadID, c.AgentType, c.SpanID = thread, "claude_code", []byte("spanspan")
+		c.Caller = func() models.IntegrityCaller { return caller }
 		return e.record(c)
 	}
 	seen := func(e *Entry) (out []string) {
@@ -45,9 +48,11 @@ func TestRecord_InstructionFiles(t *testing.T) {
 	assert.Equal(t, []string{"CLAUDE.md high"}, seen(first))
 	assert.Equal(t, []any{"claude_code", []byte("spanspan"), int16(contextledger.FilesVersion)}, []any{first.AgentType, first.SpanID, first.Files[0].HashVersion})
 	assert.Nil(t, first.Tools)
+	assert.Equal(t, caller, first.IntegrityCaller)
 	again := send("", start, "go on")
 	assert.Empty(t, again.Files, "the hub has them")
 	assert.Empty(t, again.AgentType)
+	assert.Empty(t, again.IntegrityCaller)
 
 	// A pasted text is less sure, and does not make the file a changed one.
 	paste := instructions("/w/CLAUDE.md", "pasted")

@@ -79,6 +79,11 @@ func TestRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, full, got)
 
+	full.Tools = nil // files alone say whose they are too
+	got, err = FromProto(send(t, full), "edge-1")
+	require.NoError(t, err)
+	assert.Equal(t, full, got)
+
 	// What a call does not have stays NULL.
 	first := fullCall()
 	c, b := first.Call, first.Blocks[0]
