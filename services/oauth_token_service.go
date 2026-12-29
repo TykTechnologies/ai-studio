@@ -628,6 +628,21 @@ func (s *OAuthTokenService) RevokeApps(appIDs []uint) ([]string, error) {
 	return hashes, err
 }
 
+// RevokeClient revokes every token issued to the OAuth client clientID, as
+// RevokeFamily does for one family: the tokens of an issuer (WAGClientID)
+// that no longer accepts Workload Authorization Grants.
+func (s *OAuthTokenService) RevokeClient(clientID string) ([]string, error) {
+	if clientID == "" {
+		return nil, nil
+	}
+	hashes, _, err := s.revoke("client_id = ?", clientID)
+	return hashes, err
+}
+
+// WAGClientID is the client id of the internal OAuth client that the tokens
+// issued for the WAGs of token issuer issuerID belong to.
+func WAGClientID(issuerID uint) string { return fmt.Sprintf("wag-issuer-%d", issuerID) }
+
 // RevokeUser revokes every token issued to userID, as RevokeFamily does
 // for one family: a disabled or deleted user's grants. Edges do not know a
 // user is disabled, so the tokens they hold must go.

@@ -416,6 +416,7 @@ TABLE app_token_bindings
   column provisioned_permissions text(text) nullable=YES
   column provisioned_template_ids text(text) nullable=YES
   column auto_provisioned boolean(bool) nullable=NO
+  column origin character varying(varchar) nullable=NO len=16 default=''::character varying
 TABLE app_tools
   constraint app_tools_pkey PRIMARY KEY (tool_id, app_id)
   constraint fk_app_tools_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -3288,6 +3289,8 @@ TABLE token_issuers
   column ca_bundle text(text) nullable=YES
   column enabled boolean(bool) nullable=NO
   column accept_id_jag boolean(bool) nullable=NO default=false
+  column accept_wag boolean(bool) nullable=NO default=false
+  column wag_token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0 default=600
   column jit_provisioning boolean(bool) nullable=NO default=false
   column email_claim character varying(varchar) nullable=NO len=255 default=''::character varying
   column name_claim character varying(varchar) nullable=NO len=255 default=''::character varying

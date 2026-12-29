@@ -136,6 +136,13 @@ type ProvisionRequest struct {
 	TenantID    string
 	ClientID    string
 	Permissions []string
+	// Origin says how the client asked: "" for a bearer token at an edge,
+	// models.TokenBindingOriginWAG for a Workload Authorization Grant. A WAG
+	// client is only ever an Agent, and always awaits an approver.
+	Origin string
+	// DisplayName is a name for the new App that the client's platform
+	// suggests (unverified, for display only); empty for none.
+	DisplayName string
 }
 
 // ProvisionStatus is what ProvisionClient decided.
@@ -150,10 +157,34 @@ const (
 	ProvisionPending
 )
 
+// ProvisionCode says which refusal a ProvisionRefused is, for a caller that
+// answers them differently.
+type ProvisionCode string
+
+const (
+	// ProvisionCodeOther: any other refusal (no template mapping matches,
+	// auto-provisioning is off).
+	ProvisionCodeOther ProvisionCode = ""
+	// ProvisionCodeRejected: an approver rejected the client.
+	ProvisionCodeRejected ProvisionCode = "rejected"
+	// ProvisionCodeLimitReached: too many clients of the issuer await
+	// approval.
+	ProvisionCodeLimitReached ProvisionCode = "limit_reached"
+	// ProvisionCodeNotAgent: the client is bound to an App that is not an
+	// Agent, which a WAG client must be.
+	ProvisionCodeNotAgent ProvisionCode = "not_agent"
+	// ProvisionCodeAppInactive: the client is bound and approved, but its
+	// App (AppID) is not served.
+	ProvisionCodeAppInactive ProvisionCode = "app_inactive"
+)
+
 // ProvisionResult is the outcome of ProvisionClient.
 type ProvisionResult struct {
 	Status ProvisionStatus
-	AppID  uint
+	// Code is set for a request with Origin models.TokenBindingOriginWAG
+	// that was refused.
+	Code  ProvisionCode
+	AppID uint
 	// Reason says why a client was refused, for logs; never sent to the
 	// client.
 	Reason string
@@ -180,7 +211,7 @@ type Deps struct {
 	Apps Apps
 }
 
-// Apps is what auto-provisioning needs of the App service
+// Apps is what the Enterprise service needs of the App service
 // (*services.Service).
 type Apps interface {
 	CreateApp(name, description string, userID uint, datasourceIDs, llmIDs, toolIDs []uint, monthlyBudget *float64, budgetStartDate *time.Time, metadata map[string]interface{}, opts ...services.AppOption) (*models.App, error)
@@ -189,6 +220,11 @@ type Apps interface {
 	ActivateAppCredential(appID uint) error
 	ApproveTokenBinding(appID, userID uint) (*models.App, error)
 	NotifyAdmins(notificationID, title, content string, opts services.NotifyOptions) error
+	// RevokeOAuthClientTokens ends every token issued to an OAuth client
+	// and tells the edges: an issuer's (services.WAGClientID) when it stops
+	// accepting Workload Authorization Grants. OAuthTokenService.RevokeClient
+	// alone tells no edge without the event bus, which Deps does not carry.
+	RevokeOAuthClientTokens(clientID string) error
 }
 
 // DepsFor is the Deps of a Studio with svc: the API's service and the

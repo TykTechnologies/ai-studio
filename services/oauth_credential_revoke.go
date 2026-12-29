@@ -38,6 +38,15 @@ func (s *Service) revokeUserOAuthGrants(userID uint) error {
 	return nil
 }
 
+// RevokeOAuthClientTokens revokes the tokens issued to the OAuth client
+// clientID and tells the edges (OAuthTokenService.RevokeClient).
+func (s *Service) RevokeOAuthClientTokens(clientID string) error {
+	if _, err := NewOAuthTokenService(s.DB, 0, 0).WithEvents(s.EventBus).RevokeClient(clientID); err != nil {
+		return fmt.Errorf("revoke the OAuth tokens of client %s: %w", clientID, err)
+	}
+	return nil
+}
+
 // revokeAppOAuthGrants revokes the MCP OAuth tokens issued for appID once
 // the App is deactivated or deleted (midsommar-clean-vhgj.186). Studio
 // refuses an inactive App's tokens itself, but an edge serves the tokens it
