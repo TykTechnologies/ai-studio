@@ -1,0 +1,51 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs.md",
+  "note": "No cost was in the recorded organisation. amount is in the unit of currency, not in cents.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/costs?start_time=1797465600",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "page",
+      "data": [
+        {
+          "object": "bucket",
+          "start_time": 1797465600,
+          "end_time": 1797552000,
+          "results": [
+            {
+              "object": "organization.costs.result",
+              "amount": {
+                "value": 0.054,
+                "currency": "usd"
+              },
+              "list_amount": {
+                "value": 0.06,
+                "currency": "usd"
+              },
+              "line_item": null,
+              "model": null,
+              "token_type": null,
+              "model_family": null,
+              "api_source": null,
+              "completion_window": null,
+              "project_id": null
+            }
+          ]
+        }
+      ],
+      "has_more": false,
+      "next_page": null
+    }
+  }
+}

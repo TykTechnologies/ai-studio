@@ -1,0 +1,31 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://docs.github.com/en/rest/copilot/copilot-usage-metrics",
+  "note": "The link is made up. Real links were signed for one hour and must be fetched without the authorization header.",
+  "request": {
+    "method": "GET",
+    "path": "/orgs/example-org/copilot/metrics/reports/users-1-day?day=2026-12-01",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-reset": "1798538400"
+    },
+    "body": {
+      "download_links": [
+        "https://copilot-reports.github.com/example/users-1-day.json?se=2026-12-02T10%3A00%3A00Z&sig=EXAMPLE"
+      ],
+      "report_day": "2026-12-01"
+    }
+  }
+}

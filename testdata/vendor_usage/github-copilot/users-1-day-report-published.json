@@ -1,0 +1,311 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://docs.github.com/en/copilot/reference/copilot-usage-metrics/example-schema",
+  "note": "Published as a JSON array; the recorded files have one object per line.",
+  "request": {
+    "method": "GET",
+    "path": "https://copilot-reports.github.com/example/users-1-day.json?se=2026-12-02T10%3A00%3A00Z&sig=EXAMPLE",
+    "headers": {}
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/octet-stream"
+    },
+    "body": [
+      {
+        "ai_adoption_phase": {
+          "phase": "Phase 2",
+          "phase_number": 2,
+          "version": "v1"
+        },
+        "ai_credits_used": 12.5,
+        "client_telemetry_present": true,
+        "code_acceptance_activity_count": 3,
+        "code_generation_activity_count": 3,
+        "day": "2026-10-19",
+        "distinct_custom_agent_use_count": 2,
+        "distinct_mcp_use_count": 2,
+        "distinct_plugin_use_count": 1,
+        "distinct_skill_use_count": 3,
+        "distinct_slash_cmd_use_count": 2,
+        "enterprise_id": "1",
+        "loc_added_sum": 32,
+        "loc_deleted_sum": 6,
+        "loc_suggested_to_add_sum": 34,
+        "loc_suggested_to_delete_sum": 6,
+        "pull_requests": {
+          "total_created": 1,
+          "total_created_by_copilot": 0,
+          "total_merged": 2,
+          "total_merged_created_by_copilot": 0,
+          "total_merged_reviewed_by_copilot": 1,
+          "total_reviewed": 0,
+          "total_reviewed_by_copilot": 1
+        },
+        "totals_by_cli": {
+          "last_known_cli_version": {
+            "cli_version": "1.0.97",
+            "sampled_at": "2026-10-19T00:01:43.000Z"
+          },
+          "prompt_count": 2,
+          "request_count": 2,
+          "session_count": 2,
+          "token_usage": {
+            "avg_tokens_per_request": 4400.0,
+            "output_tokens_sum": 5000,
+            "prompt_tokens_sum": 3800
+          }
+        },
+        "totals_by_client": [
+          {
+            "client": "opencode",
+            "request_count": 3,
+            "session_count": 2,
+            "token_usage": {
+              "avg_tokens_per_request": 1100.0,
+              "output_tokens_sum": 900,
+              "prompt_tokens_sum": 2400
+            },
+            "totals_by_model": [
+              {
+                "model": "claude-opus-5.5",
+                "model_selection_mode": "user_selected",
+                "is_custom_enterprise_model": false,
+                "request_count": 2,
+                "token_usage": {
+                  "avg_tokens_per_request": 1200.0,
+                  "output_tokens_sum": 600,
+                  "prompt_tokens_sum": 1800
+                }
+              },
+              {
+                "model": "claude-sonnet-5",
+                "model_selection_mode": "auto",
+                "is_custom_enterprise_model": false,
+                "request_count": 1,
+                "token_usage": {
+                  "avg_tokens_per_request": 900.0,
+                  "output_tokens_sum": 300,
+                  "prompt_tokens_sum": 600
+                }
+              }
+            ]
+          },
+          {
+            "client": "copilot_cli",
+            "request_count": 2,
+            "session_count": 1,
+            "token_usage": {
+              "avg_tokens_per_request": 900.0,
+              "output_tokens_sum": 300,
+              "prompt_tokens_sum": 1500
+            },
+            "totals_by_model": [
+              {
+                "model": "gpt-5.6-sol",
+                "model_selection_mode": "user_selected",
+                "is_custom_enterprise_model": false,
+                "request_count": 1,
+                "token_usage": {
+                  "avg_tokens_per_request": 600.0,
+                  "output_tokens_sum": 100,
+                  "prompt_tokens_sum": 500
+                }
+              },
+              {
+                "model": "gpt-5.6-sol",
+                "model_selection_mode": "user_selected",
+                "is_custom_enterprise_model": true,
+                "request_count": 1,
+                "token_usage": {
+                  "avg_tokens_per_request": 1200.0,
+                  "output_tokens_sum": 200,
+                  "prompt_tokens_sum": 1000
+                }
+              }
+            ]
+          }
+        ],
+        "totals_by_copilot_app": {
+          "prompt_count": 1,
+          "request_count": 3,
+          "session_count": 1,
+          "token_usage": {
+            "avg_tokens_per_request": 3200.0,
+            "output_tokens_sum": 4200,
+            "prompt_tokens_sum": 5400
+          }
+        },
+        "totals_by_custom_agent": [
+          {
+            "custom_agent": "general-purpose",
+            "interaction_count": 4
+          },
+          {
+            "custom_agent": "release-reviewer",
+            "interaction_count": 2
+          }
+        ],
+        "totals_by_3rd_party_agent": [
+          {
+            "agent_id": "2246796",
+            "agent_name": "Claude (Anthropic)",
+            "user_initiated_interaction_count": 2
+          },
+          {
+            "agent_id": "2248422",
+            "agent_name": "Codex (OpenAI)",
+            "user_initiated_interaction_count": 2
+          }
+        ],
+        "totals_by_feature": [
+          {
+            "code_acceptance_activity_count": 1,
+            "code_generation_activity_count": 1,
+            "feature": "code_completion",
+            "loc_added_sum": 8,
+            "loc_deleted_sum": 0,
+            "loc_suggested_to_add_sum": 10,
+            "loc_suggested_to_delete_sum": 0,
+            "user_initiated_interaction_count": 0
+          },
+          {
+            "code_acceptance_activity_count": 2,
+            "code_generation_activity_count": 2,
+            "feature": "copilot_app",
+            "loc_added_sum": 24,
+            "loc_deleted_sum": 6,
+            "loc_suggested_to_add_sum": 24,
+            "loc_suggested_to_delete_sum": 6,
+            "user_initiated_interaction_count": 1
+          }
+        ],
+        "totals_by_ide": [
+          {
+            "code_acceptance_activity_count": 1,
+            "code_generation_activity_count": 1,
+            "ide": "vscode",
+            "last_known_ide_version": {
+              "ide_version": "1.85.0",
+              "sampled_at": "2026-10-19T00:00:02.000Z"
+            },
+            "last_known_plugin_version": {
+              "plugin": "",
+              "plugin_version": "",
+              "sampled_at": "2026-10-19T00:00:02.000Z"
+            },
+            "loc_added_sum": 8,
+            "loc_deleted_sum": 0,
+            "loc_suggested_to_add_sum": 10,
+            "loc_suggested_to_delete_sum": 0,
+            "user_initiated_interaction_count": 0
+          }
+        ],
+        "totals_by_language_feature": [
+          {
+            "code_acceptance_activity_count": 1,
+            "code_generation_activity_count": 1,
+            "feature": "code_completion",
+            "language": "unknown",
+            "loc_added_sum": 8,
+            "loc_deleted_sum": 0,
+            "loc_suggested_to_add_sum": 10,
+            "loc_suggested_to_delete_sum": 0
+          },
+          {
+            "code_acceptance_activity_count": 2,
+            "code_generation_activity_count": 2,
+            "feature": "copilot_app",
+            "language": "markdown",
+            "loc_added_sum": 24,
+            "loc_deleted_sum": 6,
+            "loc_suggested_to_add_sum": 24,
+            "loc_suggested_to_delete_sum": 6
+          }
+        ],
+        "totals_by_language_model": [],
+        "totals_by_local_byok": [
+          {
+            "byok_kind": "local_managed",
+            "prompt_count": 2,
+            "request_count": 2,
+            "session_count": 2,
+            "surface": "copilot_cli",
+            "token_usage": {
+              "avg_tokens_per_request": 4200.0,
+              "output_tokens_sum": 4800,
+              "prompt_tokens_sum": 3600
+            }
+          }
+        ],
+        "totals_by_mcp": [
+          {
+            "interaction_count": 8,
+            "mcp": "github-mcp-server"
+          },
+          {
+            "interaction_count": 3,
+            "mcp": "docs-search"
+          }
+        ],
+        "totals_by_model_feature": [],
+        "totals_by_vscode_agent": {
+          "session_count": 1,
+          "total_user_messages": 1
+        },
+        "totals_by_plugin": [
+          {
+            "interaction_count": 2,
+            "plugin": "engineering-tools"
+          }
+        ],
+        "totals_by_skill": [
+          {
+            "interaction_count": 2,
+            "skill": "code-review"
+          },
+          {
+            "interaction_count": 2,
+            "skill": "release-checks"
+          },
+          {
+            "interaction_count": 1,
+            "skill": "other"
+          }
+        ],
+        "totals_by_slash_cmd": [
+          {
+            "interaction_count": 3,
+            "slash_cmd": "/plan"
+          },
+          {
+            "interaction_count": 1,
+            "slash_cmd": "/release-check"
+          }
+        ],
+        "usage_metrics_requirements": {
+          "met": [],
+          "unmet": [
+            "vscode"
+          ],
+          "unknown": []
+        },
+        "used_agent": false,
+        "used_chat": false,
+        "used_cli": true,
+        "used_copilot_app": true,
+        "used_copilot_cloud_agent": false,
+        "used_copilot_code_review_active": null,
+        "used_copilot_code_review_passive": null,
+        "used_copilot_coding_agent": false,
+        "used_local_byok": true,
+        "used_vscode_agent": true,
+        "user_id": 1,
+        "user_login": "login1",
+        "user_initiated_interaction_count": 1
+      }
+    ]
+  }
+}

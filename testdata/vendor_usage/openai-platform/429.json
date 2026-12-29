@@ -1,0 +1,28 @@
+{
+  "source": "from the docs",
+  "verified": false,
+  "docs": "https://developers.openai.com/api/docs/guides/error-codes.md",
+  "note": "Never seen. The docs list retry-after-ms (checked first) and retry-after, neither always sent. The body is put together from the documented type and code.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/usage/completions?start_time=1796083200&end_time=1796169600&bucket_width=1d&group_by=user_id&group_by=api_key_id&group_by=model",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "30"
+    },
+    "body": {
+      "error": {
+        "message": "Made-up message.",
+        "type": "rate_limit_error",
+        "code": "slow_down",
+        "param": null
+      }
+    }
+  }
+}

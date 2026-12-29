@@ -1,0 +1,30 @@
+{
+  "source": "from the docs",
+  "verified": false,
+  "docs": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+  "note": "Never seen. GitHub also uses 403 for this, with x-ratelimit-remaining 0 or retry-after.",
+  "request": {
+    "method": "GET",
+    "path": "/orgs/example-org/copilot/metrics/reports/users-1-day?day=2026-12-01",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": "1798538400",
+      "retry-after": "60"
+    },
+    "body": {
+      "message": "Made-up message.",
+      "documentation_url": "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+      "status": "429"
+    }
+  }
+}

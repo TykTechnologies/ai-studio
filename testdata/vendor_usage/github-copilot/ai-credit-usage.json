@@ -1,0 +1,50 @@
+{
+  "source": "from the docs",
+  "verified": false,
+  "docs": "https://docs.github.com/en/rest/billing/usage",
+  "note": "Never seen: the recorded organisation had none. Fields are from the documented schema, which has no example; all values, also sku and unitType, are guesses. A row has no user: ask once per user.",
+  "request": {
+    "method": "GET",
+    "path": "/organizations/example-org/settings/billing/ai_credit/usage?year=2026&month=11&day=1&user=octo-ana",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-reset": "1798538400"
+    },
+    "body": {
+      "timePeriod": {
+        "year": 2026,
+        "month": 11,
+        "day": 1
+      },
+      "organization": "example-org",
+      "user": "octo-ana",
+      "usageItems": [
+        {
+          "product": "copilot",
+          "sku": "Copilot AI Credits",
+          "model": "claude-opus-5.6",
+          "unitType": "ai-credits",
+          "pricePerUnit": 0.01,
+          "grossQuantity": 100,
+          "grossAmount": 1.0,
+          "discountQuantity": 0,
+          "discountAmount": 0,
+          "netQuantity": 100,
+          "netAmount": 1.0,
+          "tokenInput": 1000,
+          "tokenOutput": 400
+        }
+      ]
+    }
+  }
+}

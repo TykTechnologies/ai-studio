@@ -1,0 +1,29 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://platform.claude.com/docs/en/manage-claude/claude-code-analytics-api",
+  "note": "Also the answer for a day in the future.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organizations/usage_report/claude_code?starting_at=2026-12-01",
+    "headers": {
+      "anthropic-version": "2023-06-01",
+      "x-api-key": "<redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "anthropic-ratelimit-requests-limit": "600",
+      "anthropic-ratelimit-requests-remaining": "598",
+      "anthropic-ratelimit-requests-reset": "2026-12-29T00:01:00Z"
+    },
+    "body": {
+      "data": [],
+      "has_more": false,
+      "next_page": null
+    }
+  }
+}

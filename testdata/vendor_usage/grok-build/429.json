@@ -1,0 +1,28 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://docs.grok.com/build/agents-window/api.md",
+  "note": "A retry-after header is documented for some routes only, not for this one.",
+  "request": {
+    "method": "POST",
+    "path": "/teams/daily-usage-data",
+    "headers": {
+      "authorization": "Basic <redacted>",
+      "content-type": "application/json"
+    },
+    "body": {
+      "startDate": 1710720000000,
+      "endDate": 1710892800000
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "Too Many Requests",
+      "message": "Rate limit exceeded. Please try again later."
+    }
+  }
+}

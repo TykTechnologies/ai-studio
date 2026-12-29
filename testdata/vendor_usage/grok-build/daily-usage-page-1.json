@@ -1,0 +1,70 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://docs.grok.com/build/agents-window/account/teams/admin-api.md",
+  "note": "Email addresses changed to example.com. The published example, split over two pages.",
+  "request": {
+    "method": "POST",
+    "path": "/teams/daily-usage-data",
+    "headers": {
+      "authorization": "Basic <redacted>",
+      "content-type": "application/json"
+    },
+    "body": {
+      "startDate": 1710720000000,
+      "endDate": 1710892800000,
+      "page": 1,
+      "pageSize": 1
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": [
+        {
+          "userId": 12345,
+          "day": "2024-03-18",
+          "date": 1710720000000,
+          "isActive": true,
+          "totalLinesAdded": 1543,
+          "totalLinesDeleted": 892,
+          "acceptedLinesAdded": 1102,
+          "acceptedLinesDeleted": 645,
+          "totalApplies": 87,
+          "totalAccepts": 73,
+          "totalRejects": 14,
+          "totalTabsShown": 342,
+          "totalTabsAccepted": 289,
+          "composerRequests": 45,
+          "chatRequests": 128,
+          "agentRequests": 12,
+          "cmdkUsages": 67,
+          "subscriptionIncludedReqs": 180,
+          "apiKeyReqs": 0,
+          "usageBasedReqs": 5,
+          "bugbotUsages": 3,
+          "mostUsedModel": "claude-sonnet-4.5",
+          "applyMostUsedExtension": ".tsx",
+          "tabMostUsedExtension": ".ts",
+          "clientVersion": "0.25.1",
+          "email": "developer@example.com"
+        }
+      ],
+      "period": {
+        "startDate": 1710720000000,
+        "endDate": 1710892800000
+      },
+      "pagination": {
+        "page": 1,
+        "pageSize": 1,
+        "totalUsers": 2,
+        "totalPages": 2,
+        "hasNextPage": true,
+        "hasPreviousPage": false
+      }
+    }
+  }
+}

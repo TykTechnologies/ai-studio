@@ -1,0 +1,18 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "note": "Recorded with a damaged signature; an expired link was not tried. Message shortened. Ask for a new link instead of retrying.",
+  "request": {
+    "method": "GET",
+    "path": "https://copilot-reports.github.com/example/users-1-day.json?se=2026-12-02T10%3A00%3A00Z&sig=EXAMPLE",
+    "headers": {}
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/xml"
+    },
+    "body_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request.</Message></Error>"
+  }
+}
