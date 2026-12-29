@@ -160,8 +160,8 @@ func (l *line) parse(src string, depth int) bool {
 	if l.scripts > maxScripts || l.read > maxRead || !l.left.take(len(src)) {
 		return false
 	}
-	l.plain = l.plain && plain(src)
-	p := &splitter{src: src, depth: depth, tries: new(int), left: l.left}
+	l.plain = l.plain && plain(src, l.os)
+	p := &splitter{src: src, os: l.os, depth: depth, tries: new(int), left: l.left}
 	p.list(0)
 	p.bad = p.bad || len(p.docs) > 0 || slices.ContainsFunc(defaults.FindAllStringSubmatch(src, -1), func(m []string) bool { return !shellVariable(m[1]) })
 	for _, c := range p.commands {
@@ -335,7 +335,7 @@ var devices = regexp.MustCompile(`(?i)^/(dev|proc)/|(^|/)(dev/(stdin|fd|tty|pts|
 // splitter splits a line of a POSIX shell or bash into simple commands. It is
 // not strict: it finds what it can, and says in bad that there may be more.
 type splitter struct {
-	src      string
+	src, os  string
 	pos      int
 	depth    int
 	bad      bool
@@ -572,7 +572,7 @@ func (p *splitter) redirect(c *command) {
 	// After >&, bash also expands <(...) in double quotes.
 	p.bad = p.bad || target.text == "" || strings.Contains(target.text, "(")
 	descriptor := strings.HasSuffix(operator.String(), "&") && strings.Trim(target.text, "0123456789-") == ""
-	if strings.Contains(operator.String(), ">") && !descriptor && target.text != "/dev/null" {
+	if strings.Contains(operator.String(), ">") && !descriptor && (target.text != "/dev/null" || p.os == "windows") {
 		c.writes = true
 	}
 }
@@ -613,7 +613,7 @@ func (p *splitter) nested(src string, read func(*splitter)) {
 	if !p.again(len(src)) {
 		return
 	}
-	in := &splitter{src: src, depth: p.depth, tries: p.tries, left: p.left}
+	in := &splitter{src: src, os: p.os, depth: p.depth, tries: p.tries, left: p.left}
 	read(in)
 	p.bad = p.bad || in.bad || len(in.docs) > 0
 	p.commands = append(p.commands, in.commands...)

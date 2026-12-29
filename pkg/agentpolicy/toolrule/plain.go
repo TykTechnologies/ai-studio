@@ -23,16 +23,21 @@ var plainPart = regexp.MustCompile(`^(?:[;&|\n]|[ \t]+|[A-Za-z0-9_./:=@%+,~^-]+|
 
 const noQuote = `\x00-\x08\x0b-\x1f\x7f\x{2018}-\x{201f}`
 
-// plainRedirects write no file.
+// plainRedirects write no file. On Windows only the first counts, since not
+// every shell there has /dev/null.
 var plainRedirects = []string{"2>&1", ">/dev/null", "2>/dev/null", "&>/dev/null"}
 
 // plain reports whether every part of src is on the list.
-func plain(src string) bool {
+func plain(src, os string) bool {
+	redirects := plainRedirects
+	if os == "windows" {
+		redirects = redirects[:1]
+	}
 	apart := true // what comes next does not continue a word
 	for src != "" {
 		n := 0
 		if apart {
-			for _, r := range plainRedirects {
+			for _, r := range redirects {
 				if rest, ok := strings.CutPrefix(src, r); ok && (rest == "" || strings.IndexByte(" \t\n;&|", rest[0]) >= 0) {
 					n = len(r)
 				}

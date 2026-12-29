@@ -257,6 +257,23 @@ func TestEvaluate_Shell(t *testing.T) {
 	}
 }
 
+// On Windows not every shell has /dev/null, so it is a file like any other.
+func TestEvaluate_NullDevice(t *testing.T) {
+	for _, redirect := range []string{" >/dev/null", " 2>/dev/null", " &>/dev/null", " >/dev/null 2>&1", " | npm test >/dev/null"} {
+		command := "npm test" + redirect
+		for os, want := range map[string]Outcome{"linux": Allow, "darwin": Allow, "windows": ""} {
+			call := Call{Kind: permission.Shell, Command: command, OS: os}
+			assert.Equal(t, Decision{Outcome: want, RuleID: map[Outcome]string{Allow: "0"}[want]}, rules(t, "allow shell:npm test*").Evaluate(call), "%s on %s", command, os)
+			assert.Equal(t, Allow, rules(t, "allow shell:"+command).Evaluate(call).Outcome, "exactly %s on %s", command, os)
+			assert.Equal(t, Deny, rules(t, "deny shell:npm test*").Evaluate(call).Outcome, "%s on %s", command, os)
+			assert.Equal(t, Decision{}, rules(t, "deny shell:other *").Evaluate(call), "%s on %s", command, os)
+		}
+	}
+	for os, gap := range map[string]string{"linux": "", "windows": NotEvaluable} {
+		assert.Equal(t, Decision{Gap: gap}, rules(t, "deny shell:other *").Evaluate(Call{Kind: permission.Shell, Command: "ls; >/dev/null", OS: os}), os)
+	}
+}
+
 // An allow rule skips the agent's own question, so it has to cover all of a
 // line.
 func TestEvaluate_ShellAllow(t *testing.T) {
