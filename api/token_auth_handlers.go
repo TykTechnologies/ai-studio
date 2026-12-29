@@ -914,6 +914,9 @@ func (a *API) setAppTokenBinding(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	// Here, not in SetBinding: this route is its only caller, and between the
+	// check and the write only an administrator can make the issuer accept
+	// WAGs. It holds for any App, stricter than an approval.
 	if err := a.service.CheckTokenBinder(in.IssuerID, currentUserID(c)); err != nil {
 		if !writeAdminApprovalRefusal(c, err) {
 			respondTokenAuthError(c, err)

@@ -197,8 +197,9 @@ func awaitsWithoutPendingBinding(tx *gorm.DB, app *models.App) (bool, error) {
 
 // CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin or
 // ErrWAGApprovalNeedsAdmin when activating the App would approve a pending
-// SPIFFE ID or a client that may use WAGs and userID is no administrator, for a caller that
-// writes something else before SetAppActive, which refuses it too.
+// SPIFFE ID or a client that may use WAGs and userID is no administrator, for
+// a caller that writes something else before SetAppActive, which refuses it
+// too.
 func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
 	if app.IsActive {
 		return nil
@@ -356,6 +357,9 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 		if err := refuseRejection(tx, app); err != nil {
 			return err
 		}
+		if app.ManagedByProject {
+			return nil // its project decides: the deletion is refused
+		}
 		var wag int64
 		if err := approvalBindings(tx, app).Where("origin = ? AND approval_status = ?", models.TokenBindingOriginWAG, models.TokenBindingPending).
 			Count(&wag).Error; err != nil {
@@ -397,7 +401,9 @@ func (s *Service) rejectWAGAgent(app *models.App, userID uint) error {
 		if previous, err = writeAgentStatus(tx, app, models.AgentStatusRevoked, true); err != nil {
 			return nil, err
 		}
-		writeGovernanceFlag(app, TokenClientPendingApprovalFlag, "", "Rejected", tokenClientFlagSetter)
+		for flag, value := range clearPortalAgentRegistered(map[string]string{TokenClientPendingApprovalFlag: ""}) {
+			writeGovernanceFlag(app, flag, value, "Rejected", tokenClientFlagSetter)
+		}
 		if err := saveGovernanceFlags(tx, app); err != nil {
 			return nil, err
 		}
@@ -482,8 +488,9 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // claim has lapsed. If clearing the awaiting-approval flag fails, that is
 // reported and approving again clears it (finishProjectAgentApproval).
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app *models.App, userID uint) (*models.App, error) {
-	// Before anything is claimed. The projects service checks again, on the
-	// binding it approves.
+	// Before anything is claimed. This cannot be the last word: provisioning
+	// may write the binding after it. The projects service is to check the
+	// binding it approves, in its transaction (RequireWAGApprover).
 	clients, _, err := pendingApprovals(s.DB, app)
 	if err != nil {
 		return nil, err

@@ -346,11 +346,12 @@ type pendingMember struct {
 	projects.Service
 	projects.PendingAgentMembers
 	approved int
+	decided  bool // it no longer awaits approval for the service
 }
 
 func (p *pendingMember) Enabled() bool { return true }
 
-func (p *pendingMember) PendingAgentApp(context.Context, uint) (bool, error) { return true, nil }
+func (p *pendingMember) PendingAgentApp(context.Context, uint) (bool, error) { return !p.decided, nil }
 
 func (p *pendingMember) ApprovePendingAgentMember(context.Context, uint) error {
 	p.approved++
@@ -429,6 +430,21 @@ func TestRejectTokenBinding_WAGAgentInUse(t *testing.T) {
 	require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).UpdateColumn("active", true).Error)
 
 	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, 0), ErrAgentInUse)
+	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
+	assert.Equal(t, models.AgentStatusActive, storedApp(t, svc, app.ID).AgentStatus)
+}
+
+// A project's agent that the projects service does not hold as awaiting
+// approval is not revoked past it, though its WAG binding is pending: it is
+// refused, as its deletion is.
+func TestRejectTokenBinding_WAGAgentOfAProject(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingWAGAgent(t, svc, "wag-agent")
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn("managed_by_project", true).Error)
+	svc.Projects = &pendingMember{decided: true}
+	admin, _ := wagApprovers(t, db)
+
+	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, admin), projects.ErrManagedByProject)
 	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
 	assert.Equal(t, models.AgentStatusActive, storedApp(t, svc, app.ID).AgentStatus)
 }
