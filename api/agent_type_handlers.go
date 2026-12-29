@@ -142,7 +142,7 @@ func (a *API) createAgentType(c *gin.Context) {
 }
 
 // @Summary Update an agent type
-// @Description A field left out keeps its value. A built-in type has only min_version and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.
+// @Description A field left out keeps its value. A built-in type keeps its name, and with detection_fixed it has no pattern to set, as the gateway recognises it itself; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.
 // @Tags agent-types
 // @Accept json
 // @Produce json

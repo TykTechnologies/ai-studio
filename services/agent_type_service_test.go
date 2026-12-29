@@ -53,12 +53,12 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 		assert.ErrorIs(t, err, ErrAgentTypeExists)
 
 		// A type that was custom before it was built-in still has its pattern,
-		// which an admin can change or clear.
+		// which an admin can change, clear and set again.
 		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeGrokBuild}).Select("detection").
 			Updates(&models.CatalogAgentType{Detection: models.AgentTypeDetection{UserAgentPattern: "ours"}}).Error)
 		_, err = s.Create("copy", AgentTypeInput{Name: ptr("Copy"), UserAgentPattern: ptr("ours")}, 1)
 		assert.ErrorAs(t, err, &input, "taken")
-		for _, pattern := range []string{"ours-*", ""} {
+		for _, pattern := range []string{"ours-*", "", "ours"} {
 			_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr(pattern)}, 1)
 			require.NoError(t, err)
 			stored, err = s.Get(models.AgentTypeGrokBuild)
@@ -66,8 +66,10 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 			assert.Equal(t, pattern, stored.Detection.UserAgentPattern)
 			assert.Equal(t, models.AgentTypeStatusBuiltin, stored.Status)
 		}
-		_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
-		assert.ErrorAs(t, err, &input)
+		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose} {
+			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr("other")}, 1)
+			assert.ErrorAs(t, err, &input, id)
+		}
 
 		// A discovered type becomes a custom one and keeps its history.
 		acme, err := s.Create("acme_cli", AgentTypeInput{Name: ptr("Acme"), UserAgentPattern: ptr("Acme-CLI")}, 1)

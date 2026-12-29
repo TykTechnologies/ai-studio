@@ -7,14 +7,14 @@ import { apiError } from "./format";
 const versions = (text) => text.split(/[\s,]+/).filter(Boolean);
 
 /**
- * Creates or edits an agent type. A built-in one has only version rules to
- * change, and its pattern if it was a custom type before and has one. Saving a
+ * Creates or edits an agent type. A built-in one keeps its name, and has no
+ * pattern when the gateway recognises it itself (detection_fixed). Saving a
  * discovered one makes it custom. Values are checked by the API.
  */
 const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
   const isNew = !agentType.id;
   const builtin = agentType.status === "builtin";
-  const hasPattern = !builtin || Boolean(agentType.detection?.user_agent_pattern);
+  const hasPattern = !agentType.detection_fixed;
   const [form, setForm] = useState({
     id: agentType.id || "",
     name: agentType.name || "",

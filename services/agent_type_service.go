@@ -42,7 +42,8 @@ func agentTypeInvalid(format string, args ...any) error {
 }
 
 // AgentTypeInput is what an admin sets on an agent type. Name and
-// UserAgentPattern are nil to keep them; a built-in type has fixed ones.
+// UserAgentPattern are nil to keep them. A built-in type's name is fixed, and
+// so is the detection of one the gateway recognises in code.
 type AgentTypeInput struct {
 	Name             *string
 	UserAgentPattern *string // "" for none
@@ -108,7 +109,7 @@ func (s *AgentTypeService) Create(id string, in AgentTypeInput, userID uint) (*m
 }
 
 // Update changes an agent type. A built-in type has only version rules to
-// change, and its pattern if it was a custom type before and has one. Setting
+// change, and a pattern unless the gateway recognises it itself. Setting
 // anything on a discovered type makes it a custom one.
 func (s *AgentTypeService) Update(id string, in AgentTypeInput, userID uint) (*models.CatalogAgentType, error) {
 	if in == (AgentTypeInput{}) {
@@ -137,8 +138,11 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			return ErrAgentTypeExists
 		}
 		if t.Status == models.AgentTypeStatusBuiltin {
-			if in.Name != nil && *in.Name != t.Name || in.UserAgentPattern != nil && *in.UserAgentPattern != "" && t.Detection.UserAgentPattern == "" {
-				return agentTypeInvalid("a built-in agent type has a fixed name and detection; only min_version and blocked_versions can be set")
+			if in.Name != nil && *in.Name != t.Name {
+				return agentTypeInvalid("a built-in agent type has a fixed name")
+			}
+			if in.UserAgentPattern != nil && *in.UserAgentPattern != "" && t.DetectionFixed {
+				return agentTypeInvalid("the gateway recognises this agent type itself; detection.user_agent_pattern cannot be set")
 			}
 			in.Name = nil
 		} else if t.Status != models.AgentTypeStatusCustom {

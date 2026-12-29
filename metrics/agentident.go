@@ -61,8 +61,9 @@ func RecordAgentSessionsNotRecorded(ctx context.Context, sessions int) {
 	agentSessionsNotRecordedTotal.Add(ctx, int64(sessions))
 }
 
-// builtinAgentTypes are models.BuiltinAgentTypes, which this package does not
-// import. agentident has no constants for the types that it does not detect.
+// builtinAgentTypes are models.BuiltinAgentTypes, which this package cannot
+// import; TestAgentTokenMetric (analytics) fails when one is missing.
+// agentident has no constants for the types that it does not detect.
 var builtinAgentTypes = map[string]bool{
 	agentident.ClaudeCode: true, agentident.Codex: true, agentident.OpenCode: true, agentident.Goose: true, "grok_build": true, "generic": true,
 }

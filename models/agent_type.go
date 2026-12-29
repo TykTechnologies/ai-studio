@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -34,9 +35,8 @@ const (
 	AgentTypeStatusDiscovered AgentTypeStatus = "discovered"
 )
 
-// AgentTypeDetection is how requests of a custom agent type are recognised.
-// Built-in types are recognised in code and leave it empty, except one that
-// was a custom type before (EnsureAgentTypes).
+// AgentTypeDetection is how requests of an agent type are recognised that the
+// gateway does not recognise in code (CatalogAgentType.DetectionFixed).
 type AgentTypeDetection struct {
 	UserAgentPattern string `json:"user_agent_pattern,omitempty"`
 }
@@ -55,6 +55,9 @@ type CatalogAgentType struct {
 	MinVersion      string             `json:"min_version" gorm:"type:varchar(64);not null;default:''"`
 	BlockedVersions []string           `json:"blocked_versions" gorm:"type:text;serializer:json"`
 	Detection       AgentTypeDetection `json:"detection" gorm:"type:text;serializer:json"`
+	// DetectionFixed: the gateway recognises the type in code, so Detection
+	// cannot be set. It is not stored.
+	DetectionFixed bool `json:"detection_fixed" gorm:"-"`
 	// FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.
 	FirstSeenAt *time.Time `json:"first_seen_at,omitempty"`
 	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
@@ -72,6 +75,12 @@ type CatalogAgentType struct {
 
 // TableName pins the table name.
 func (CatalogAgentType) TableName() string { return "agent_types" }
+
+// AfterFind sets DetectionFixed.
+func (t *CatalogAgentType) AfterFind(*gorm.DB) error {
+	t.DetectionFixed = agentident.Detects(t.ID)
+	return nil
+}
 
 // EnsureAgentTypes seeds the built-in agent types that are missing (runs on
 // every start, under the migration lock). An existing row keeps what an admin

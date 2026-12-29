@@ -54,6 +54,15 @@ type Agent struct {
 	SignalsVerified bool
 }
 
+// Detects reports whether Detect recognises agents of this type.
+func Detects(agentType string) bool {
+	switch agentType {
+	case ClaudeCode, Codex, OpenCode, Goose:
+		return true
+	}
+	return false
+}
+
 // Detect recognises the agent that sent h.
 func Detect(h http.Header) Agent {
 	ua := h.Get("User-Agent")
