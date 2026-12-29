@@ -451,6 +451,12 @@ func TestWAGColumnsUpgrade_Postgres(t *testing.T) {
 		require.NoError(t, db.First(&i, issuer.ID).Error)
 		assert.False(t, i.AcceptWAG)
 		assert.Equal(t, 600, i.WAGTokenTTLSeconds)
+		i.AcceptWAG, i.WAGTokenTTLSeconds = true, 1800
+		require.NoError(t, db.Save(&i).Error)
+		i = models.TokenIssuer{}
+		require.NoError(t, db.First(&i, issuer.ID).Error)
+		assert.True(t, i.AcceptWAG)
+		assert.Equal(t, 1800, i.WAGTokenTTLSeconds, "a set lifetime is kept")
 		var b models.AppTokenBinding
 		require.NoError(t, db.First(&b, binding.ID).Error)
 		assert.Empty(t, b.Origin)
