@@ -29,7 +29,8 @@ type BehaviourSource interface {
 	// BudgetBehaviour returns the settings of a budget, cached. A budget
 	// without settings gets the zero value, which means the defaults. An error
 	// means that the settings are not known: alert at the defaults and enforce.
-	// Do not call it inside a transaction, it may read the database.
+	// The source has logged it. Do not call it inside a transaction, it may
+	// read the database.
 	BudgetBehaviour(scope models.BudgetScope, scopeID uint) (models.BudgetBehaviour, error)
 }
 

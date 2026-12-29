@@ -110,6 +110,7 @@ func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]mo
 	defer c.mu.Unlock()
 	switch {
 	case err != nil && c.rows == nil:
+		logger.Errorf("budget settings cannot be read, the defaults apply: %v", err)
 		c.failedAt, c.err = time.Now(), err
 		return nil, err
 	case err != nil:
