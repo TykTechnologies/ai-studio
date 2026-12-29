@@ -153,8 +153,10 @@ retention|.||_Postgres||./services/retention/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget
-# service after price and period edge cases).
-ent-budget|enterprise|enterprise|TestPricingRegression||./features/budget/
+# service after price and period edge cases), and the budget alerts.
+ent-budget|enterprise|enterprise|TestPricingRegression|_Postgres||./features/budget/
+# Team budgets: allocations and alerts.
+ent-team-budget|enterprise|enterprise|_Postgres||./features/team_budget/
 # The Compliance overview's counts and budget alerts: their tests run a
 # Postgres half (each in a schema of its own) when
 # COMPLIANCE_TEST_POSTGRES_DSN is set, and a SQLite half always.
