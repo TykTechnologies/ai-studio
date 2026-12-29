@@ -146,9 +146,9 @@ func GetChatRecordsPerDay(db *gorm.DB, startDate, endDate *time.Time) (*ChartDat
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, COUNT(*) as count").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as count").
 		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -176,9 +176,9 @@ func GetToolCallsPerDay(db *gorm.DB, startDate, endDate time.Time) (*ChartData, 
 	}
 
 	err := db.Model(&models.ToolCallRecord{}).
-		Select("DATE(time_stamp) as date, COUNT(*) as count").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as count").
 		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -245,14 +245,14 @@ func GetCostAnalysis(db *gorm.DB, startDate, endDate time.Time, interactionType 
 	}
 
 	query := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, currency, SUM(cost) as cost").
+		Select(models.UTCDaySQL(db)+" as date, currency, SUM(cost) as cost").
 		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group("DATE(time_stamp), currency").
+	err := query.Group(models.UTCDaySQL(db)+", currency").
 		Order("date, currency").
 		Find(&results).Error
 
@@ -355,9 +355,9 @@ func GetToolOperationsUsageOverTime(db *gorm.DB, toolID uint, startDate, endDate
 	}
 
 	err := db.Model(&models.ToolCallRecord{}).
-		Select("DATE(time_stamp) as date, name, COUNT(*) as count").
+		Select(models.UTCDaySQL(db)+" as date, name, COUNT(*) as count").
 		Where("tool_id = ? AND time_stamp >= ? AND time_stamp < ?", toolID, startDate, endDate).
-		Group("DATE(time_stamp), name").
+		Group(models.UTCDaySQL(db)+", name").
 		Order("date ASC, name ASC").
 		Find(&results).Error
 
@@ -431,9 +431,9 @@ func GetUniqueUsersPerDay(db *gorm.DB, startDate, endDate time.Time) (*ChartData
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, COUNT(DISTINCT user_id) as count").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(DISTINCT user_id) as count").
 		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -542,9 +542,9 @@ func GetTokenUsageForApp(db *gorm.DB, startDate, endDate time.Time, appID uint) 
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
 		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -584,9 +584,9 @@ func GetChatInteractionsForChat(db *gorm.DB, startDate, endDate time.Time, chatI
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, COUNT(*) as interactions").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as interactions").
 		Where("time_stamp >= ? AND time_stamp < ? AND chat_id = ?", startDate, endDate, chatID).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -615,9 +615,9 @@ func GetAppInteractionsOverTime(db *gorm.DB, startDate, endDate time.Time, appID
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, COUNT(*) as interactions").
+		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as interactions").
 		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -648,9 +648,9 @@ func GetModelUsage(db *gorm.DB, startDate, endDate time.Time, modelName string) 
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
 		Where("time_stamp >= ? AND time_stamp < ? AND name = ?", startDate, endDate, modelName).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -691,14 +691,14 @@ func GetVendorUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, ll
 	}
 
 	query := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
 		Where("time_stamp >= ? AND time_stamp < ? AND vendor = ?", startDate, endDate, vendor)
 
 	if llmID != nil {
 		query = query.Where("llm_id = ?", *llmID)
 	}
 
-	err := query.Debug().Group("DATE(time_stamp)").
+	err := query.Debug().Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -744,8 +744,7 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 	}
 
 	query := db.Model(&models.LLMChatRecord{}).
-		Select(`
-			DATE(time_stamp) as date, 
+		Select(models.UTCDaySQL(db)+` as date, 
 			SUM(total_tokens) as tokens, 
 			SUM(cost) as cost,
 			COALESCE(SUM(prompt_tokens), 0) as prompt_tokens,
@@ -771,7 +770,7 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 		query = query.Where("COALESCE(NULLIF(name, ''), 'Unknown') = ?", modelName)
 	}
 
-	err := query.Group("DATE(time_stamp)").
+	err := query.Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -837,9 +836,9 @@ func GetTokenUsageAndCostForApp(db *gorm.DB, startDate, endDate time.Time, appID
 	}
 
 	err := db.Model(&models.LLMChatRecord{}).
-		Select("DATE(time_stamp) as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
 		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 

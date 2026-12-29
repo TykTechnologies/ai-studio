@@ -41,6 +41,16 @@ func NotOwnCallSQL(table string) string {
 	return "(" + column + " IS NULL OR " + column + " NOT IN ('" + string(GuardrailJudgeInteraction) + "', '" + string(ContextClassifierInteraction) + "'))"
 }
 
+// UTCDaySQL is the UTC day of time_stamp: a date on Postgres (whatever the
+// session's time zone), YYYY-MM-DD text on SQLite (whatever the zone the row
+// was written in, which its DATE() converts from).
+func UTCDaySQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return "DATE(time_stamp AT TIME ZONE 'UTC')"
+	}
+	return "DATE(time_stamp)"
+}
+
 // RequestKind is the model class a call was made to. It is orthogonal to
 // InteractionType, which says where the call came from (chat UI or proxy).
 type RequestKind string

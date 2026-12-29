@@ -208,3 +208,30 @@ func TestReadAccess(t *testing.T) {
 		}
 	}
 }
+
+// A project's daily spend is on its UTC day: on Postgres whatever the
+// session's time zone, on SQLite whatever zone the row was written in.
+func TestDailyByProject_UTCDays_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e == pgtest.Postgres {
+			// One connection, so that every query runs in the zone set on it.
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			require.NoError(t, db.Exec("SET TIME ZONE 'Pacific/Auckland'").Error)
+		}
+		id := uint(1)
+		midnight := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, db.Create(&[]models.LLMChatRecord{
+			{ProjectID: &id, Cost: 1_0000, Currency: "USD", TimeStamp: midnight.Add(-30 * time.Minute).In(time.FixedZone("", 13*3600))},
+			{ProjectID: &id, Cost: 2_0000, Currency: "USD", TimeStamp: midnight.Add(30 * time.Minute).In(time.FixedZone("", -10*3600))},
+		}).Error)
+		daily, err := projects.DailyByProject(db, projects.Range{
+			Start: midnight.AddDate(0, 0, -2), End: midnight.AddDate(0, 0, 2), AllProjects: true})
+		require.NoError(t, err)
+		d := daily[id]
+		require.Len(t, d, 4)
+		assert.Equal(t, map[string]float64{"USD": 1}, d[1].Spent, d[1].Date)
+		assert.Equal(t, map[string]float64{"USD": 2}, d[2].Spent, d[2].Date)
+	})
+}

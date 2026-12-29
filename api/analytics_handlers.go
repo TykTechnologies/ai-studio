@@ -60,7 +60,7 @@ func (a *API) getChatRecordsPerDay(c *gin.Context) {
 		endDate = &endOfDay
 	}
 
-	chartData, err := analytics.GetChatRecordsPerDay(a.service.DB, startDate, endDate)
+	chartData, err := analytics.GetChatRecordsPerDay(a.service.DB.WithContext(c.Request.Context()), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -98,7 +98,7 @@ func (a *API) getToolCallsPerDay(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetToolCallsPerDay(a.service.DB, startDate, endDate)
+	chartData, err := analytics.GetToolCallsPerDay(a.service.DB.WithContext(c.Request.Context()), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -136,7 +136,7 @@ func (a *API) getChatRecordsPerUser(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetChatRecordsPerUser(a.service.DB, startDate, endDate)
+	chartData, err := analytics.GetChatRecordsPerUser(a.service.DB.WithContext(c.Request.Context()), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -232,7 +232,7 @@ func (a *API) getCostAnalysis(c *gin.Context) {
 		return
 	}
 
-	chartDataMap, err := analytics.GetCostAnalysis(a.service.DB, startDate, endDate, getInteractionType(c))
+	chartDataMap, err := analytics.GetCostAnalysis(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, getInteractionType(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -270,7 +270,7 @@ func (a *API) getMostUsedLLMModels(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetMostUsedLLMModels(a.service.DB, startDate, endDate, getInteractionType(c))
+	chartData, err := analytics.GetMostUsedLLMModels(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, getInteractionType(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -308,7 +308,7 @@ func (a *API) getToolUsageStatistics(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetToolUsageStatistics(a.service.DB, startDate, endDate)
+	chartData, err := analytics.GetToolUsageStatistics(a.service.DB.WithContext(c.Request.Context()), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -369,7 +369,7 @@ func (a *API) getToolOperationsUsageOverTime(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetToolOperationsUsageOverTime(a.service.DB, uint(toolID), startDate, endDate)
+	chartData, err := analytics.GetToolOperationsUsageOverTime(a.service.DB.WithContext(c.Request.Context()), uint(toolID), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -407,7 +407,7 @@ func (a *API) getUniqueUsersPerDay(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetUniqueUsersPerDay(a.service.DB, startDate, endDate)
+	chartData, err := analytics.GetUniqueUsersPerDay(a.service.DB.WithContext(c.Request.Context()), startDate, endDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -445,7 +445,7 @@ func (a *API) getTokenUsagePerUser(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetTokenUsagePerUser(a.service.DB, startDate, endDate, getInteractionType(c))
+	chartData, err := analytics.GetTokenUsagePerUser(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, getInteractionType(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -483,7 +483,7 @@ func (a *API) getTokenUsagePerApp(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetTokenUsagePerApp(a.service.DB, startDate, endDate, getInteractionType(c))
+	chartData, err := analytics.GetTokenUsagePerApp(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, getInteractionType(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -533,7 +533,7 @@ func (a *API) getTokenUsageForApp(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetTokenUsageForApp(a.service.DB, startDate, endDate, uint(appID))
+	chartData, err := analytics.GetTokenUsageForApp(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(appID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -583,7 +583,7 @@ func (a *API) getChatInteractionsForChat(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetChatInteractionsForChat(a.service.DB, startDate, endDate, chatID)
+	chartData, err := analytics.GetChatInteractionsForChat(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, chatID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -633,7 +633,7 @@ func (a *API) getModelUsage(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetModelUsage(a.service.DB, startDate, endDate, modelName)
+	chartData, err := analytics.GetModelUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, modelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -700,7 +700,7 @@ func (a *API) getVendorUsage(c *gin.Context) {
 		llmID = &u
 	}
 
-	chartData, err := analytics.GetVendorUsage(a.service.DB, startDate, endDate, vendor, llmID)
+	chartData, err := analytics.GetVendorUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, vendor, llmID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -779,7 +779,7 @@ func (a *API) getUsage(c *gin.Context) {
 	interactionType := getInteractionType(c)
 	modelName := c.Query("model_name")
 
-	chartData, err := analytics.GetUsage(a.service.DB, startDate, endDate, vendor, llmID, appID, interactionType, modelName)
+	chartData, err := analytics.GetUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, vendor, llmID, appID, interactionType, modelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -829,7 +829,7 @@ func (a *API) getTokenUsageAndCostForApp(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetTokenUsageAndCostForApp(a.service.DB, startDate, endDate, uint(appID))
+	chartData, err := analytics.GetTokenUsageAndCostForApp(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(appID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -885,7 +885,7 @@ func (a *API) getTotalCostPerVendorAndModel(c *gin.Context) {
 		llmID = &u
 	}
 
-	costs, err := analytics.GetTotalCostPerVendorAndModel(a.service.DB, startDate, endDate, getInteractionType(c), llmID)
+	costs, err := analytics.GetTotalCostPerVendorAndModel(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, getInteractionType(c), llmID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -958,7 +958,7 @@ func (a *API) getAppsForModel(c *gin.Context) {
 		return
 	}
 
-	apps, err := analytics.GetAppsForModel(a.service.DB, startDate, endDate, uint(llmID), modelName, getInteractionType(c))
+	apps, err := analytics.GetAppsForModel(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(llmID), modelName, getInteractionType(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -1044,7 +1044,7 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 		return
 	}
 
-	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForLLM(a.service.DB, startDate, endDate, uint(llmID), page, pageSize, search, sort, filter)
+	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForLLM(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(llmID), page, pageSize, search, sort, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -1153,7 +1153,7 @@ func (a *API) getProxyLogsForApp(c *gin.Context) {
 		return
 	}
 
-	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForApp(a.service.DB, startDate, endDate, uint(appID), page, pageSize, search, filter)
+	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForApp(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(appID), page, pageSize, search, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -1249,7 +1249,7 @@ func (a *API) getBudgetUsage(c *gin.Context) {
 		llmID = &u
 	}
 
-	usageList, err := analytics.GetBudgetUsage(a.service.DB, &startDate, &endDate, llmID)
+	usageList, err := analytics.GetBudgetUsage(a.service.DB.WithContext(c.Request.Context()), &startDate, &endDate, llmID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -1371,7 +1371,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 	var currency string
 	var mixed map[string]float64
 	if budget.IsEnterpriseAvailable() {
-		byCurrency, err := analytics.GetAppSpending(a.service.DB, []analytics.AppSpendWindow{{AppID: uint(appID), Start: start}}, now)
+		byCurrency, err := analytics.GetAppSpending(a.service.DB.WithContext(c.Request.Context()), []analytics.AppSpendWindow{{AppID: uint(appID), Start: start}}, now)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 				Errors: []struct {
@@ -1451,7 +1451,7 @@ func (a *API) getAppInteractionsOverTime(c *gin.Context) {
 		return
 	}
 
-	chartData, err := analytics.GetAppInteractionsOverTime(a.service.DB, startDate, endDate, uint(appID))
+	chartData, err := analytics.GetAppInteractionsOverTime(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(appID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {

@@ -182,7 +182,7 @@ func (a *API) listCodingSessions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	units, total, err := analytics.CodingSessions(a.service.DB, startDate, endDate, f, (page-1)*size, size)
+	units, total, err := analytics.CodingSessions(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, f, (page-1)*size, size)
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list the sessions")
 		return
@@ -243,7 +243,7 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 	if !ok {
 		return
 	}
-	calls, total, err := models.SessionCalls(a.service.DB, unit.ID, (page-1)*size, size)
+	calls, total, err := models.SessionCalls(a.service.DB.WithContext(c.Request.Context()), unit.ID, (page-1)*size, size)
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list the session's calls")
 		return
@@ -294,7 +294,7 @@ func (a *API) codingSessionUnit(c *gin.Context) (*models.WorkUnit, bool) {
 		return nil, false
 	}
 	var unit models.WorkUnit
-	err = a.service.DB.Where("id = ? AND type = ?", id, models.WorkUnitSession).First(&unit).Error
+	err = a.service.DB.WithContext(c.Request.Context()).Where("id = ? AND type = ?", id, models.WorkUnitSession).First(&unit).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonError(c, http.StatusNotFound, "Not Found", "Session not found")
 		return nil, false
@@ -308,7 +308,7 @@ func (a *API) codingSessionUnit(c *gin.Context) (*models.WorkUnit, bool) {
 
 // codingSessions adds names, turns and usage to units.
 func (a *API) codingSessions(c *gin.Context, units []models.WorkUnit) ([]CodingSession, error) {
-	db := a.service.DB
+	db := a.service.DB.WithContext(c.Request.Context())
 	var ids, apps, users, projects []uint
 	for _, u := range units {
 		ids, apps = append(ids, u.ID), append(apps, u.AppID)

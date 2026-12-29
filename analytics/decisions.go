@@ -126,10 +126,10 @@ func GetDecisionUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID *u
 		Cost      float64
 	}
 	if err := base().
-		Select("DATE(time_stamp) AS date, " + answeredCount + " AS requests, " + failedCount + " AS failed, " +
+		Select(models.UTCDaySQL(db) + " AS date, " + answeredCount + " AS requests, " + failedCount + " AS failed, " +
 			answeredQuestions + " AS questions, " +
 			"COALESCE(SUM(decision_refusals), 0) AS refusals, COALESCE(SUM(cost), 0) AS cost").
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&byDay).Error; err != nil {
 		return nil, err

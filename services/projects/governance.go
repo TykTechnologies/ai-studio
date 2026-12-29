@@ -200,8 +200,8 @@ func usageQuery(base *gorm.DB, keys []string, daily bool) ([]usageRow, error) {
 		group = append(group, k)
 	}
 	if daily {
-		sel = append(sel, "DATE(time_stamp) AS day")
-		group = append(group, "DATE(time_stamp)")
+		sel = append(sel, models.UTCDaySQL(base)+" AS day")
+		group = append(group, models.UTCDaySQL(base))
 	}
 	sel = append(sel, budget.CurrencySQL+" AS currency", "COALESCE(interaction_type, '') AS interaction",
 		"COUNT(*) AS requests", "COALESCE(SUM(prompt_tokens), 0) AS prompt", "COALESCE(SUM(response_tokens), 0) AS response",
@@ -263,7 +263,7 @@ func textOf(v any) string {
 	}
 }
 
-// dayOf reads DATE(time_stamp): a time on Postgres, text on SQLite.
+// dayOf reads models.UTCDaySQL: a time on Postgres, text on SQLite.
 func dayOf(v any) string {
 	if t, ok := v.(time.Time); ok {
 		return t.Format("2006-01-02")

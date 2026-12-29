@@ -63,7 +63,7 @@ func (a *API) getDecisionUsage(c *gin.Context) {
 		return
 	}
 
-	usage, err := analytics.GetDecisionUsage(a.service.DB, startDate, endDate, llmID, appID)
+	usage, err := analytics.GetDecisionUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, llmID, appID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
