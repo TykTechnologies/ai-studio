@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -455,4 +456,15 @@ func TestWAGColumnsUpgrade_Postgres(t *testing.T) {
 		assert.Empty(t, b.Origin)
 		assert.Equal(t, "c", b.ClientID)
 	})
+}
+
+// The stored identity of a token carries a binding for a WAG only: an
+// ID-JAG token's stays as it was.
+func TestAccessTokenIdentityBindingJSON(t *testing.T) {
+	idjag, err := json.Marshal(models.AccessTokenIdentity{})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(idjag))
+	wag, err := json.Marshal(models.AccessTokenIdentity{Binding: &models.AccessTokenBinding{IssuerID: 3, ClientID: "agent"}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"binding":{"issuer_id":3,"tenant_id":"","client_id":"agent"}}`, string(wag))
 }

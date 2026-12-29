@@ -140,8 +140,9 @@ type ProvisionRequest struct {
 	// models.TokenBindingOriginWAG for a Workload Authorization Grant. A WAG
 	// client is only ever an Agent, and always awaits an approver.
 	Origin string
-	// DisplayName is a name for the new App that the client's platform
-	// suggests (unverified, for display only); empty for none.
+	// DisplayName is the nickname the client's platform gives it, empty for
+	// none: unverified, shown in the App's description only, never in its
+	// name.
 	DisplayName string
 }
 
