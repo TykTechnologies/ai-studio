@@ -1,0 +1,63 @@
+// Turns the raw results of run.mjs into the fixtures of this folder:
+//   node fixtures.mjs <PROBE_OUT folder> <testdata/agent_hooks>
+// payloads.jsonl keeps one payload per event, tool and mode of the tool-* cases; results.jsonl one line per case.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { hostname } from "node:os";
+
+const [from, to] = process.argv.slice(2);
+const names = { claude: "claude-code", codex: "codex-cli", grok: "grok-cli" };
+const lines = (f) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+// The run folder of a case becomes a developer's machine; ids are random and are numbered, so that equal ids stay equal.
+const ids = new Map();
+// With --network host the shell prompt in a tty capture shows the real host name; strip it and any user@host prompt.
+const host = hostname();
+const clean = (s) => s
+  .replaceAll(host, "host")
+  .replace(/\b([a-z_][a-z0-9_-]*)@[A-Za-z0-9][A-Za-z0-9.-]*:/g, "$1@host:")
+  .replace(/(\/srv|\/Users\/Shared|C:\\{1,4}|C:\/)\/?tyk-hooks(\/|\\{1,4})(claude|codex|grok)-[a-z0-9-]+/gi, "/probe")
+  .replace(/-(srv|Users-Shared|C-)-tyk-hooks-[a-z0-9-]+-work/g, "-probe-work")
+  .replace(/%2Fsrv%2Ftyk-hooks%2F[a-z0-9-]+%2F/g, "%2Fprobe%2F")
+  .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => {
+    if (!ids.has(id)) ids.set(id, `00000000-0000-4000-8000-${String(ids.size + 1).padStart(12, "0")}`);
+    return ids.get(id);
+  });
+// What the client said about the call: the end of its own report, without usage and ids.
+function said(r) {
+  const out = [];
+  for (const m of (r.stdout ?? "").matchAll(/"(?:result|text|aggregated_output)":\s*("(?:[^"\\]|\\.)*")/g)) out.push(JSON.parse(m[1]));
+  const err = (r.stderr ?? "").split("\n").filter((l) => l && !/^Reading additional input/.test(l)).map((l) => l.replace(/^\d{4}-\S+Z\s+/, ""));
+  return clean([...out.filter(Boolean).slice(-2), ...err].join("\n")).slice(0, 700);
+}
+// Web search results are third-party page text; a public fixture keeps only the length, not the text (same as the harness fixtures).
+const resultFields = ["tool_response", "toolResult", "tool_result", "result", "toolResponse"];
+function stripWebResults(c, payload) {
+  if (!/^tool-web/.test(c)) return payload;
+  const p = { ...payload };
+  for (const f of resultFields) if (f in p) p[f] = `<web search result omitted, ${JSON.stringify(p[f]).length} chars>`;
+  return p;
+}
+for (const [client, name] of Object.entries(names)) {
+  const dir = join(from, client);
+  if (!existsSync(dir)) continue;
+  const [version, machine] = readFileSync(join(dir, "version.txt"), "utf8").trim().split("\n");
+  const target = join(to, `${name}-${version.match(/\d+\.\d+\.\d+/)[0]}`, machine.replace(" ", "-"));
+  mkdirSync(target, { recursive: true });
+  const seen = new Set(), payloads = [];
+  for (const { case: c, event, payload, env, parents } of lines(join(dir, "payloads.jsonl"))) {
+    // Claude Code fires PreToolUse twice for one tool_use_id (~40 ms apart, 2nd adds max_results); this key keeps only the first.
+    // Consumers of the live hook must dedup by tool_use_id themselves (see README).
+    const key = [event, payload.tool_name ?? payload.source, c.startsWith("cursor-entry"), payload.mcp_server_name, payload.model].join();
+    if (!/^(tool-|session-|cursor-entry)/.test(c) || seen.has(key)) continue;
+    seen.add(key);
+    payloads.push(clean(JSON.stringify({ case: c, event, payload: stripWebResults(c, payload), env: env.filter((e) => !/^(CODEX_HOME|GROK_XAI)/.test(e)), parents })));
+  }
+  writeFileSync(join(target, "payloads.jsonl"), payloads.join("\n") + "\n");
+  // A case may appear more than once when it was re-recorded; keep the last line for each, in first-seen order.
+  const byCase = new Map();
+  for (const r of lines(join(dir, "results.jsonl"))) byCase.set(r.case, r);
+  writeFileSync(join(target, "results.jsonl"), [...byCase.values()].map((r) => clean(JSON.stringify({
+    case: r.case, tool_ran: r.tool_ran, hooks: r.hooks, detached_finished: r.detached_finished,
+    marker_present: r.marker_present, exit: r.exit, seconds: r.seconds, said: said(r) }))).join("\n") + "\n");
+  console.log(target, payloads.length, "payloads");
+}

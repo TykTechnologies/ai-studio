@@ -1,6 +1,6 @@
 // Recording reverse proxy for the harness captures (jyx.52, d5wx.5). Copy it to
 // main.go in a scratch dir outside the repo to build it. Forwards
-// [/L/<label>]/{anthropic,openai,bedrock,google}/* to the vendors and appends one JSON
+// [/L/<label>]/{anthropic,openai,bedrock,google,xai}/* to the vendors and appends one JSON
 // line per request with redacted headers, a content-stripped body skeleton and
 // the usage the vendor reported.
 //
@@ -146,6 +146,7 @@ func main() {
 	targets := map[string]*url.URL{
 		"/anthropic": mustURL("https://api.anthropic.com"),
 		"/openai":    mustURL("https://api.openai.com"),
+		"/xai":       mustURL("https://api.x.ai"),
 		"/google":    mustURL("https://generativelanguage.googleapis.com"),
 		"/bedrock":   mustURL("https://bedrock-mantle." + os.Getenv("VT_BEDROCK_REGION") + ".api.aws"),
 	}
@@ -267,6 +268,8 @@ func setCredential(req *http.Request, prefix string, body []byte) {
 		req.Header.Set("X-Api-Key", os.Getenv("VT_ANTHROPIC_API_KEY"))
 	case "/openai":
 		req.Header.Set("Authorization", "Bearer "+os.Getenv("VT_OPENAI_API_KEY"))
+	case "/xai":
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("GOV_XAI_API_KEY"))
 	case "/google":
 		q := req.URL.Query()
 		q.Del("key")
