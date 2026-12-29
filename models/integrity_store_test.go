@@ -386,7 +386,12 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 				require.NoError(t, db.Exec("CREATE UNIQUE INDEX "+index+" ON "+other+"."+table+" (namespace, id)").Error)
 			}
 		}
-		require.NoError(t, models.MigrateAnalytics(db)) // of a host that runs only the analytics' migration
+		// The analytics' migration alone replaces the index of the table it has,
+		// and leaves the other as it was.
+		require.NoError(t, models.MigrateAnalytics(db))
+		assert.True(t, db.Migrator().HasIndex(&models.ToolDefinitionPin{}, "idx_tool_definition_pins_version"))
+		assert.True(t, db.Migrator().HasIndex(&models.InstructionFileVersion{}, "idx_instruction_file_versions_version"))
+		assert.Error(t, db.Table("instruction_file_versions").Create(&file{Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}).Error, "there already")
 		i := integrity{t, db}
 		other := toolCall("s", 1, now)
 		namespace := "x"

@@ -29,8 +29,9 @@ import (
 // edgeNamespace is the one of the edge that sent a batch.
 var edgeNamespace = models.DefaultNamespace
 
-// Tool definitions the database refuses cost neither the ledger's rows nor the
-// usage of their batch, and the edge does not send it again.
+// A tool definition the database refuses costs neither the other definitions of
+// its batch, with their alerts, nor the ledger's rows or the usage. The edge does
+// not send the batch again.
 func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		h := edgeBatchHandler(t, db)
@@ -58,6 +59,7 @@ func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 				Tools: []models.ToolSighting{ // flagged: each has an alert when it is stored
 					{Server: "docs", Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}},
 					{Server: "docs", Tool: tool, HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}},
+					{Server: "docs", Tool: "read", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}},
 				},
 			}}
 			return b
@@ -68,7 +70,10 @@ func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 		assert.True(t, stored)
 		assert.EqualValues(t, 1, count(&models.LedgerCall{}))
 		assert.EqualValues(t, 1, count(&models.LLMChatRecord{}))
-		assert.Zero(t, count(&models.ToolDefinitionPin{})+count(&models.IntegrityAlert{})+count(&models.IntegrityAlertSession{}))
+		var tools []string
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Order("tool").Pluck("tool", &tools).Error)
+		assert.Equal(t, []string{"find", "read"}, tools)
+		assert.Equal(t, []int64{2, 2}, []int64{count(&models.IntegrityAlert{}), count(&models.IntegrityAlertSession{})})
 
 		stored, err = h.RecordEdgeBatch(t.Context(), refused)
 		require.NoError(t, err)
@@ -78,8 +83,8 @@ func TestRecordEdgeBatch_RefusedToolDefinitions_Postgres(t *testing.T) {
 		stored, err = h.RecordEdgeBatch(t.Context(), batch("k2", "search"))
 		require.NoError(t, err)
 		assert.True(t, stored)
-		assert.EqualValues(t, 2, count(&models.ToolDefinitionPin{}))
-		assert.EqualValues(t, 2, count(&models.IntegrityAlert{}))
+		assert.EqualValues(t, 3, count(&models.ToolDefinitionPin{}))
+		assert.EqualValues(t, 3, count(&models.IntegrityAlert{}))
 	})
 }
 

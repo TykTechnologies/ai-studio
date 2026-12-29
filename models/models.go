@@ -41,7 +41,7 @@ func InitModels(db *gorm.DB) error {
 	if err := prepareAppBindingIndexes(db); err != nil {
 		return err
 	}
-	if err := prepareIntegrityIndexes(db); err != nil {
+	if err := prepareIntegrityIndexes(db, &ToolDefinitionPin{}, &InstructionFileVersion{}); err != nil {
 		return err
 	}
 

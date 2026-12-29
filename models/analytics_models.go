@@ -32,8 +32,9 @@ func AnalyticsModels() []interface{} {
 // MigrateAnalytics creates or updates the tables of AnalyticsModels, also in a
 // database that InitModels does not migrate.
 func MigrateAnalytics(db *gorm.DB) error {
-	if err := prepareIntegrityIndexes(db); err != nil {
+	tables := AnalyticsModels()
+	if err := prepareIntegrityIndexes(db, tables...); err != nil {
 		return err
 	}
-	return db.AutoMigrate(AnalyticsModels()...)
+	return db.AutoMigrate(tables...)
 }

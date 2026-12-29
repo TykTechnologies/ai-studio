@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -207,21 +206,52 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	return true, nil
 }
 
-// storeToolDefinitions is models.StoreToolDefinitions, except that definitions
-// the database refuses do not hold up the batch.
+// storeToolDefinitions is models.StoreToolDefinitions, except that it leaves out
+// the definitions the database refuses.
 func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts int64, err error) {
-	if !slices.ContainsFunc(calls, func(c *models.LedgerCallRows) bool { return len(c.Tools) > 0 }) {
-		return 0, nil
+	var each []*models.LedgerCallRows // one definition in each
+	for _, c := range calls {
+		for i := range c.Tools {
+			one := *c
+			one.Tools = c.Tools[i : i+1]
+			each = append(each, &one)
+		}
 	}
-	err = tx.Transaction(func(sp *gorm.DB) (err error) {
-		alerts, err = models.StoreToolDefinitions(sp, calls, now)
-		return err
-	})
-	if err == nil || !models.RefusesData(err) {
-		return alerts, err
+	var why error
+	refused := 0
+	var store func([]*models.LedgerCallRows) error
+	store = func(part []*models.LedgerCallRows) error {
+		if len(part) == 0 {
+			return nil
+		}
+		var opened int64
+		err := tx.Transaction(func(sp *gorm.DB) (err error) {
+			opened, err = models.StoreToolDefinitions(sp, part, now)
+			return err
+		})
+		switch {
+		case err == nil:
+			alerts += opened
+			return nil
+		case !models.RefusesData(err):
+			return err
+		case len(part) == 1:
+			refused, why = refused+1, err
+			return nil
+		}
+		half := len(part) / 2 // finds the few that are refused in few steps
+		if err := store(part[:half]); err != nil {
+			return err
+		}
+		return store(part[half:])
 	}
-	logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: tool definitions refused by the database")
-	return 0, nil
+	if err := store(each); err != nil {
+		return 0, err
+	}
+	if refused > 0 {
+		logger.Log.Warn().Str("error", sanitizeError(why)).Int("definitions", refused).Msg("Edge analytics batch: tool definitions refused by the database")
+	}
+	return alerts, nil
 }
 
 // storedRecords leaves out the records the database refused (createRows),

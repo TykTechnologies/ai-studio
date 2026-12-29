@@ -130,14 +130,15 @@ type IntegrityAlertSession struct {
 // TableName pins the table name.
 func (IntegrityAlertSession) TableName() string { return "integrity_alert_sessions" }
 
-// prepareIntegrityIndexes runs before AutoMigrate, which changes no index that
-// is there: the unique indexes of versions had no namespace in schema 101. It
-// looks at the index, not at the table's column: when a migration stopped
-// between the two, code of schema 101 that starts makes its index again.
+// prepareIntegrityIndexes runs before the AutoMigrate of tables, which changes
+// no index that is there: the unique indexes of versions had no namespace in
+// schema 101. It drops those of the tables given only, as nothing else makes
+// them again. It looks at the index, not at the table's column: when a migration
+// stopped between the two, code of schema 101 that starts makes its index again.
 //
 // Every name has its schema: another one of the search path can be another
 // Studio's.
-func prepareIntegrityIndexes(db *gorm.DB) error {
+func prepareIntegrityIndexes(db *gorm.DB, tables ...any) error {
 	// Not Migrator().GetIndexes: on Postgres it mixes the schemas of a database.
 	schema, columns := "main", "SELECT name FROM pragma_index_info(@index, @schema)"
 	if db.Dialector.Name() == "postgres" {
@@ -149,7 +150,16 @@ func prepareIntegrityIndexes(db *gorm.DB) error {
 			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relname = @index AND n.nspname = @schema AND c.relkind = 'i'`
 	}
-	for _, index := range []string{"idx_tool_definition_pins_version", "idx_instruction_file_versions_version"} {
+	for _, table := range tables {
+		var index string
+		switch table.(type) {
+		case *ToolDefinitionPin:
+			index = "idx_tool_definition_pins_version"
+		case *InstructionFileVersion:
+			index = "idx_instruction_file_versions_version"
+		default:
+			continue
+		}
 		var names []string // none: no index
 		if err := db.Raw(columns, sql.Named("index", index), sql.Named("schema", schema)).Scan(&names).Error; err != nil {
 			return fmt.Errorf("reading the columns of %s: %w", index, err)
