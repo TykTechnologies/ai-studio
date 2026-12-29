@@ -186,6 +186,14 @@ func (p *Proxy) checkLogOnlyStream(llm *models.LLM, a answerCopy, r *http.Reques
 		hold = newToolCallHold(a.dialect)
 		hold.chat.Limit = p.config.maxResponseBytes()
 	}
+	// What is kept of the bytes read: the text or a call's arguments, and with
+	// hold also the events held.
+	var kept growingCopy
+	defer kept.release()
+	perByte := 1
+	if hold != nil {
+		perByte = 2
+	}
 	classify := func() {
 		_, calls, overflow := hold.take()
 		_, _, _ = classifyHeldCalls(llm, p.gatewayService, calls, overflow, a.request, string(a.dialect), a.status, r)
@@ -205,6 +213,9 @@ func (p *Proxy) checkLogOnlyStream(llm *models.LLM, a answerCopy, r *http.Reques
 	for piece := range slices.Chunk(a.body, streamReadSize) {
 		if r.Context().Err() != nil {
 			return fmt.Sprintf("ran out of time after %d of %d bytes", index*streamReadSize, len(a.body))
+		}
+		if !kept.add(perByte * len(piece)) {
+			return tooManyToCheck
 		}
 		var delta strings.Builder
 		events := framer.feed(piece)
@@ -230,8 +241,8 @@ func (p *Proxy) checkLogOnlyStream(llm *models.LLM, a answerCopy, r *http.Reques
 	return ""
 }
 
-// growingCopy counts a copy that is made only for log-only filters in
-// logOnlyHeld while it grows. It is for one goroutine.
+// growingCopy counts what is kept only for log-only filters in logOnlyHeld
+// while it grows. It is for one goroutine.
 type growingCopy struct {
 	held   int64
 	noRoom bool // for all of it

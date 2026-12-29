@@ -250,6 +250,36 @@ func TestLogOnlyResponseFilter_NoRoomForTheDecodedCopy(t *testing.T) {
 	}
 }
 
+// What a check keeps of a stream while it reads the copy counts too: the text,
+// and the events held for a filter that reads tool calls.
+func TestLogOnlyResponseFilter_NoRoomForTheStreamsText(t *testing.T) {
+	fakeScripts(t)
+	stream := "data: " + openAIChunk(strings.Repeat("word ", 2000), nil) + "\n\ndata: [DONE]\n\n"
+	h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}, serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+	old := maxLogOnlyHeld
+	defer func() { h.complianceEvents(); maxLogOnlyHeld = old }()
+	for name, c := range map[string]struct {
+		filter *models.Filter
+		room   float64 // times the stream
+		match  func(loggedEvent) bool
+	}{
+		"text":                  {responseScript("blocks"), 2.5, wouldBe("block")},
+		"no room for text":      {responseScript("blocks"), 1.5, notChecked},
+		"no room for held ones": {streamCallGuardrail(true), 2.5, notChecked},
+	} {
+		h.setFilters(logOnly(c.filter))
+		maxLogOnlyHeld = int64(c.room * float64(len(stream)))
+		resp, got := h.post("/llm/stream/primary/v1/chat/completions", failoverStreamBody)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, stream, string(got), name)
+		assert.Len(t, h.logged(c.match), 1, name)
+		assert.Zero(t, logOnlyHeld.Load(), name)
+	}
+}
+
 // A log-only request filter lets every request through byte for byte, one it
 // could not read among them.
 func TestLogOnlyRequestFilter_RequestUnchanged(t *testing.T) {
