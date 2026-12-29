@@ -89,6 +89,9 @@ type TokenIssuer struct {
 	// an access token for LLM routes, once an administrator has approved
 	// it. The client id claim must then be sub, and the tenant claim iss or
 	// pinned in AdditionalClaims. Off by default; Enterprise.
+	//
+	// An update replaces the whole issuer, as for AcceptIDJAG: one that
+	// leaves this out switches WAG off, the safe direction, on purpose.
 	AcceptWAG bool `json:"accept_wag" gorm:"not null;default:false"`
 	// WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,
 	// 600 when 0.
