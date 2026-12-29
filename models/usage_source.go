@@ -141,8 +141,9 @@ type UsageRows struct {
 	//     cache_write_cost and cache_read_cost where they are not NULL (they are
 	//     for a record, which the report prices as ever);
 	//   - finds the first time in first_at. time_stamp is the last.
-	// The columns are those of usage_daily, plus id and requested_model (NULL
-	// for a summary), deleted_at, time_stamp and first_at.
+	// The columns are UsageDimensionColumns and those of UsageSums, plus
+	// time_stamp and first_at, and id, requested_model and deleted_at, which are
+	// NULL for a summary.
 	Sealed bool
 }
 

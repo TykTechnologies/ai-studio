@@ -157,7 +157,22 @@ func firstRecord(db *gorm.DB, from, to time.Time) (*time.Time, error) {
 func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error {
 	day = models.UTCDay(day)
 	next := day.AddDate(0, 0, 1)
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	db := s.db.WithContext(ctx)
+	var sealed int64
+	if err := db.Model(&models.UsageDailyState{}).Where("day = ?", day).Count(&sealed).Error; err != nil || sealed > 0 {
+		return err
+	}
+	// Outside the transaction, which on SQLite keeps every other writer waiting.
+	// These records are settled: until the day is sealed only a price change can
+	// alter them, and that counts for the day or doesn't. If the day is sealed
+	// meanwhile, the rows are not used.
+	rows, err := analytics.SummariseUsage(db.
+		Where(models.TimeRange(db, "llm_chat_records.time_stamp", day, next)).
+		Where("llm_chat_records.id <= ?", throughID))
+	if err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		// First, so that a second one waits here for this one to end.
 		state := models.UsageDailyState{Day: day, ThroughID: throughID, SealedAt: time.Now().UTC()}
 		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state)
@@ -185,11 +200,8 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 				return fmt.Errorf("sealing %s: %w: there are records from %s", day.Format(time.DateOnly), ErrOutOfOrder, older.UTC().Format(time.RFC3339))
 			}
 		}
-		rows, err := analytics.SummariseUsage(tx.
-			Where(models.TimeRange(tx, "llm_chat_records.time_stamp", day, next)).
-			Where("llm_chat_records.id <= ?", throughID))
-		if err != nil || len(rows) == 0 {
-			return err
+		if len(rows) == 0 {
+			return nil
 		}
 		return tx.CreateInBatches(rows, insertBatch).Error
 	})
@@ -206,34 +218,46 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 func (s *Service) AddLate(ctx context.Context) (int64, error) {
 	var total int64
 	for {
-		n, err := s.addLateBatch(ctx)
-		total += n
-		if err != nil || n < lateBatch {
+		found, moved, err := s.addLateBatch(ctx)
+		total += moved
+		if err != nil || found < lateBatch {
 			return total, err
 		}
 	}
 }
 
-func (s *Service) addLateBatch(ctx context.Context) (moved int64, err error) {
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+// addLateBatch returns how many late records it found, and how many of them it
+// moved: fewer when another AddLate had some of them.
+func (s *Service) addLateBatch(ctx context.Context) (found int, moved int64, err error) {
+	db := s.db.WithContext(ctx)
+	sealedBefore, err := models.SealedBefore(db)
+	if err != nil || sealedBefore.IsZero() {
+		return 0, 0, err
+	}
+	day := models.UTCDaySQL(db)
+	if db.Dialector.Name() != "postgres" {
+		day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
+	}
+	// Outside the transaction, as in Seal. A late record stays late.
+	var late []uint
+	if err := db.Unscoped().Model(&models.LLMChatRecord{}).
+		Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).
+		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = "+day+" AND s.through_id >= llm_chat_records.id)").
+		Limit(lateBatch).Pluck("id", &late).Error; err != nil || len(late) == 0 {
+		return 0, 0, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
 		// The lock makes a second one wait, and then no longer find the same
 		// records. (SQLite has one writer at a time.) It doesn't when a day is
 		// sealed meanwhile, as the second one then locks another row: what
 		// guarantees that a record is added once is the check of the number of
 		// deleted records below.
 		var last []models.UsageDailyState
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil {
 			return err
 		}
-		day := models.UTCDaySQL(tx)
-		if tx.Dialector.Name() != "postgres" {
-			day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
-		}
 		var ids []uint
-		if err := tx.Unscoped().Model(&models.LLMChatRecord{}).
-			Where(models.TimeRange(tx, "time_stamp", time.Time{}, models.UTCDay(last[0].Day).AddDate(0, 0, 1))).
-			Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = "+day+" AND s.through_id >= llm_chat_records.id)").
-			Limit(lateBatch).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		if err := tx.Unscoped().Model(&models.LLMChatRecord{}).Where("id IN ?", late).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 			return err
 		}
 		rows, err := analytics.SummariseUsage(tx.Where("llm_chat_records.id IN ?", ids))
@@ -256,9 +280,9 @@ func (s *Service) addLateBatch(ctx context.Context) (moved int64, err error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return moved, nil
+	return len(late), moved, nil
 }
 
 // addToSummary adds an inserted summary to the one with the same day and

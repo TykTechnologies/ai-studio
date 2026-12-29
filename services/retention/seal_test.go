@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -268,7 +270,18 @@ func TestSeal_SameTotals_Postgres(t *testing.T) {
 		for model, w := range want {
 			g := got[model]
 			assert.NotZero(t, w.prompt, model)
-			assert.InEpsilonSlice(t, []float64{w.prompt, w.response, 1 + w.write, 1 + w.read}, []float64{g.prompt, g.response, 1 + g.write, 1 + g.read}, 1e-9, model)
+			same := func(want, got float64, part string) {
+				t.Helper()
+				if want == 0 { // there is no relative error to it
+					assert.Zero(t, got, "%s: %s", model, part)
+					return
+				}
+				assert.InEpsilon(t, want, got, 1e-9, "%s: %s", model, part)
+			}
+			same(w.prompt, g.prompt, "prompt")
+			same(w.response, g.response, "response")
+			same(w.write, g.write, "cache write")
+			same(w.read, g.read, "cache read")
 		}
 		totals := decisions.Totals
 		assert.Equal(t, []int64{totals.Requests + totals.Failed, totals.Requests, totals.Questions, totals.Answered, totals.Refusals},
@@ -543,7 +556,7 @@ func TestSeal_PriceChangeLeavesSealedDays_Postgres(t *testing.T) {
 		// The sealed records are still there, and are repriced.
 		var price models.ModelPrice
 		require.NoError(t, db.Where("model_name = ?", "gpt-4o").First(&price).Error)
-		_, err := services.NewService(db).UpdateModelPriceAndRecalculate(price.ID, "gpt-4o", "openai", 8e-5, 2e-5, 0, 0, "USD")
+		_, err := (&services.Service{DB: db}).UpdateModelPriceAndRecalculate(price.ID, "gpt-4o", "openai", 8e-5, 2e-5, 0, 0, "USD")
 		require.NoError(t, err)
 		var cost float64
 		require.NoError(t, db.Model(&models.LLMChatRecord{}).Select("cost").Where("id = 1").Scan(&cost).Error)
@@ -587,7 +600,7 @@ func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
 
 	var later *gorm.DB
 	s.wait = func(_ context.Context, d time.Duration) error {
-		assert.Equal(t, 2*time.Minute, d)
+		assert.Equal(t, settleTime, d)
 		later = open()
 		insert(later) // began after the wait did: its id is higher
 		return tx.Commit().Error
@@ -698,6 +711,31 @@ func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
 		assert.EqualValues(t, 6, rest["2026-10-02 gpt-4o 5 NULL"].Requests)
 		assert.Empty(t, reportOf(t, db, at(0, 0), at(18, 0)))
 	})
+}
+
+// SQLite has one writer at a time. The reads that take long, the sum of a day
+// and the search for late records, must not keep the others waiting.
+func TestSeal_WritersGoOn(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s := sealService(db)
+	store(t, db, record(sealDay.Add(time.Hour)))
+	var during []string
+	require.NoError(t, db.Callback().Query().After("*").Register("test:write", func(tx *gorm.DB) {
+		for _, read := range []string{"utc_day", "NOT EXISTS"} {
+			if strings.Contains(tx.Statement.SQL.String(), read) && !slices.Contains(during, read) {
+				during = append(during, read)
+				// The connection waits 10 s for the write lock, then fails.
+				r := record(sealDay.AddDate(0, 0, 1))
+				assert.NoError(t, db.Create(&r).Error, read)
+			}
+		}
+	}))
+	seal(t, s, sealDay)
+	store(t, db, record(sealDay.Add(time.Hour)))
+	moved, err := s.AddLate(context.Background())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, moved)
+	assert.Equal(t, []string{"utc_day", "NOT EXISTS"}, during)
 }
 
 func TestSeal_OldestFirst_Postgres(t *testing.T) {
