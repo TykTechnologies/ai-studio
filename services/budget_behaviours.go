@@ -23,17 +23,22 @@ var ErrInvalidBudgetBehaviour = errors.New("invalid budget settings")
 // uses old settings.
 const budgetBehaviourTTL = time.Minute
 
+const budgetBehaviourLoadTimeout = 5 * time.Second
+
 type budgetBehaviourKey struct {
 	scope models.BudgetScope
 	id    uint
 }
 
 // budgetBehaviourCache holds every budget's settings: budget services ask for
-// them on each request, and few budgets have any.
+// them on each request, and few budgets have any. The lock is never held while
+// the database is read.
 type budgetBehaviourCache struct {
-	mu       sync.Mutex // held while loading, so a clear is never overtaken
+	mu       sync.Mutex
 	rows     map[budgetBehaviourKey]models.BudgetBehaviour
 	loadedAt time.Time
+	loading  bool
+	clears   uint64 // counts them, so a load that began before one is not kept
 }
 
 // ClearBudgetBehaviours makes the next read of budget settings load them.
@@ -41,32 +46,65 @@ func (s *Service) ClearBudgetBehaviours() {
 	s.behaviours.mu.Lock()
 	defer s.behaviours.mu.Unlock()
 	s.behaviours.loadedAt = time.Time{}
+	s.behaviours.clears++
 }
 
-// BudgetBehaviour implements budget.BehaviourSource. While the database cannot
-// be read, the settings read last stay in use.
+// BudgetBehaviour implements budget.BehaviourSource. While the settings are
+// loaded again, or the database cannot be read, those read last stay in use.
 func (s *Service) BudgetBehaviour(scope models.BudgetScope, scopeID uint) (models.BudgetBehaviour, error) {
 	c := &s.behaviours
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if time.Since(c.loadedAt) >= budgetBehaviourTTL {
-		var rows []models.BudgetBehaviour
-		if err := s.DB.Find(&rows).Error; err != nil {
-			if c.rows == nil {
-				return models.BudgetBehaviour{}, err
-			}
-			logger.Errorf("budget settings cannot be read, the earlier ones stay in use: %v", err)
-		} else {
-			c.rows = make(map[budgetBehaviourKey]models.BudgetBehaviour, len(rows))
-			for _, r := range rows {
-				c.rows[budgetBehaviourKey{r.Scope, r.ScopeID}] = r
-			}
-		}
-		c.loadedAt = time.Now()
+	rows := c.rows
+	load := time.Since(c.loadedAt) >= budgetBehaviourTTL && (rows == nil || !c.loading)
+	if load {
+		c.loading = true
 	}
-	b := c.rows[budgetBehaviourKey{scope, scopeID}]
+	clears := c.clears
+	c.mu.Unlock()
+	if load {
+		var err error
+		if rows, err = s.loadBudgetBehaviours(clears); err != nil {
+			return models.BudgetBehaviour{}, err
+		}
+	}
+	b := rows[budgetBehaviourKey{scope, scopeID}]
 	b.Thresholds = slices.Clone(b.Thresholds)
 	return b, nil
+}
+
+// loadBudgetBehaviours reads all settings and keeps them, unless the cache was
+// cleared since it had seen clears. It returns those to use now.
+func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]models.BudgetBehaviour, error) {
+	c := &s.behaviours
+	var stored []models.BudgetBehaviour
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.loading = false
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), budgetBehaviourLoadTimeout)
+	defer cancel()
+	err := s.DB.WithContext(ctx).Find(&stored).Error
+	rows := make(map[budgetBehaviourKey]models.BudgetBehaviour, len(stored))
+	for _, r := range stored {
+		rows[budgetBehaviourKey{r.Scope, r.ScopeID}] = r
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case err != nil && c.rows == nil:
+		return nil, err
+	case err != nil:
+		logger.Errorf("budget settings cannot be read, the earlier ones stay in use: %v", err)
+		rows = c.rows
+	case c.clears == clears || c.rows == nil:
+		c.rows = rows
+	}
+	if c.clears == clears {
+		c.loadedAt = time.Now()
+	}
+	return rows, nil
 }
 
 // AppliesBudgetBehaviour reports whether this build applies the settings of

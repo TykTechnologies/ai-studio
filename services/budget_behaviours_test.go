@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,6 +151,50 @@ func TestBudgetBehaviour_Cached(t *testing.T) {
 	assert.Equal(t, []int{25}, thresholds(1))
 	_, err = NewService(db).BudgetBehaviour(models.BudgetScopeApp, 1)
 	assert.Error(t, err)
+}
+
+// A slow load holds up no budget check, and what it read before a change is not
+// kept after it.
+func TestBudgetBehaviour_SlowLoad(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s := NewService(db)
+	row := models.BudgetBehaviour{Scope: models.BudgetScopeApp, ScopeID: 1, Thresholds: []int{25}}
+	require.NoError(t, db.Create(&row).Error)
+	read := func() []int {
+		b, err := s.BudgetBehaviour(models.BudgetScopeApp, 1)
+		assert.NoError(t, err)
+		return b.Thresholds
+	}
+	assert.Equal(t, []int{25}, read())
+
+	var slow atomic.Bool
+	loaded, finish := make(chan struct{}), make(chan struct{})
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:slow", func(*gorm.DB) {
+		if slow.CompareAndSwap(true, false) {
+			close(loaded)
+			<-finish
+		}
+	}))
+	slow.Store(true)
+	s.ClearBudgetBehaviours()
+	first := make(chan []int, 1)
+	go func() { first <- read() }()
+	<-loaded
+	others := make(chan []int, 1)
+	go func() { others <- read() }()
+	select {
+	case got := <-others:
+		assert.Equal(t, []int{25}, got)
+	case <-time.After(5 * time.Second):
+		t.Error("waits for the load")
+	}
+
+	row.Thresholds = []int{60}
+	require.NoError(t, db.Save(&row).Error)
+	s.ClearBudgetBehaviours()
+	close(finish)
+	assert.Equal(t, []int{25}, <-first)
+	assert.Equal(t, []int{60}, read())
 }
 
 // budgetWithBehaviour is a budget service that applies settings.

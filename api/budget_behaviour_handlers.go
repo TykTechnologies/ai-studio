@@ -76,7 +76,7 @@ func (a *API) showBudgetSettings(c *gin.Context, scope models.BudgetScope, id ui
 // patchBudgetSettings answers a PATCH for the budget of (scope, id).
 func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint) {
 	var in BudgetSettingsPatch
-	d := json.NewDecoder(c.Request.Body)
+	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 	d.DisallowUnknownFields() // a setting that is not known here must not seem to be saved
 	if err := d.Decode(&in); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
