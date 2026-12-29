@@ -609,8 +609,9 @@ TABLE budget_log_only_hits
 TABLE bypass_findings
   constraint bypass_findings_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX bypass_findings_pkey ON bypass_findings USING btree (id)
-  index CREATE UNIQUE INDEX idx_bypass_findings_key ON bypass_findings USING btree (type, vendor, actor, agent_type, user_id)
+  index CREATE UNIQUE INDEX idx_bypass_findings_actor ON bypass_findings USING btree (type, vendor, actor, agent_type) WHERE ((actor)::text <> ''::text)
   index CREATE INDEX idx_bypass_findings_status ON bypass_findings USING btree (status, last_seen_at)
+  index CREATE UNIQUE INDEX idx_bypass_findings_user ON bypass_findings USING btree (type, vendor, agent_type, user_id) WHERE ((actor)::text = ''::text)
   index CREATE INDEX idx_bypass_findings_user_id ON bypass_findings USING btree (user_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('bypass_findings_id_seq'::regclass)
   column type character varying(varchar) nullable=NO len=32

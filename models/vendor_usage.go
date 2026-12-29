@@ -144,14 +144,15 @@ const (
 )
 
 // BypassFinding is a user or key that seems to use a coding agent around the
-// gateway or its policy.
+// gateway or its policy. The vendor's Actor identifies it, whichever user that
+// is matched to; only a finding without one is the UserID's.
 type BypassFinding struct {
 	ID        uint       `json:"id" gorm:"primaryKey"`
-	Type      BypassType `json:"type" gorm:"size:32;not null;uniqueIndex:idx_bypass_findings_key,priority:1"`
-	Vendor    string     `json:"vendor" gorm:"size:32;not null;default:'';uniqueIndex:idx_bypass_findings_key,priority:2"`
-	Actor     string     `json:"actor" gorm:"size:255;not null;default:'';uniqueIndex:idx_bypass_findings_key,priority:3"` // VendorUsageDay.Actor
-	AgentType string     `json:"agent_type" gorm:"size:64;not null;default:'';uniqueIndex:idx_bypass_findings_key,priority:4"`
-	UserID    uint       `json:"user_id" gorm:"not null;default:0;uniqueIndex:idx_bypass_findings_key,priority:5;index"` // 0 = not matched
+	Type      BypassType `json:"type" gorm:"size:32;not null;uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:1;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:1"`
+	Vendor    string     `json:"vendor" gorm:"size:32;not null;default:'';uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:2;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:2"`
+	Actor     string     `json:"actor" gorm:"size:255;not null;default:'';uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:3"` // VendorUsageDay.Actor
+	AgentType string     `json:"agent_type" gorm:"size:64;not null;default:'';uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:4;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:3"`
+	UserID    uint       `json:"user_id" gorm:"not null;default:0;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:4;index"` // 0 = not matched
 	// Detail is what was seen last, such as the client's version.
 	Detail         string     `json:"detail" gorm:"size:255;not null;default:''"`
 	Status         string     `json:"status" gorm:"size:16;not null;default:'open';index:idx_bypass_findings_status,priority:1"`

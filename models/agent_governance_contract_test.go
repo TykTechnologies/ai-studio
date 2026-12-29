@@ -417,6 +417,22 @@ func TestAgentGovernanceUniqueKeys_Postgres(t *testing.T) {
 	})
 }
 
+// What a vendor reports is one finding per actor, also when the actor is
+// matched to another user later. Without an actor it is one per user.
+func TestBypassFindingKey_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC()
+		finding := func(typ models.BypassType, actor string, user uint) *models.BypassFinding {
+			return &models.BypassFinding{Type: typ, Vendor: "anthropic", Actor: actor, AgentType: "claude-code", UserID: user, FirstSeenAt: now, LastSeenAt: now}
+		}
+		require.NoError(t, db.Create(finding(models.BypassNotOnGateway, "a@example.com", 0)).Error)
+		assert.True(t, models.IsUniqueViolation(db.Create(finding(models.BypassNotOnGateway, "a@example.com", 7)).Error), "matched since")
+		require.NoError(t, db.Create(finding(models.BypassOldClient, "", 7)).Error)
+		require.NoError(t, db.Create(finding(models.BypassOldClient, "", 8)).Error)
+		assert.True(t, models.IsUniqueViolation(db.Create(finding(models.BypassOldClient, "", 7)).Error))
+	})
+}
+
 // Teams and projects have an enforcement setting of their own.
 func TestBudgetBehaviourMode_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
@@ -456,7 +472,8 @@ func TestRepositoryUsageDaily_ColumnsOfUsageDaily(t *testing.T) {
 		assert.True(t, has[c.Name()] || c.Name() == "repository_id", c.Name())
 	}
 	for c := range has {
-		assert.True(t, own[c] || !strings.HasSuffix(c, "_tokens"), "%s is missing", c)
+		measure := c == "requests" || c == "cost" || strings.HasSuffix(c, "_tokens")
+		assert.True(t, own[c] || !measure, "%s is missing", c)
 	}
 }
 

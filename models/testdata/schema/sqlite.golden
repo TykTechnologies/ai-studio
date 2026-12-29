@@ -589,7 +589,8 @@ TABLE bypass_findings
   column `acknowledged_at` datetime
   index CREATE INDEX `idx_bypass_findings_status` ON `bypass_findings`(`status`,`last_seen_at`)
   index CREATE INDEX `idx_bypass_findings_user_id` ON `bypass_findings`(`user_id`)
-  index CREATE UNIQUE INDEX `idx_bypass_findings_key` ON `bypass_findings`(`type`,`vendor`,`actor`,`agent_type`,`user_id`)
+  index CREATE UNIQUE INDEX `idx_bypass_findings_actor` ON `bypass_findings`(`type`,`vendor`,`actor`,`agent_type`) WHERE actor <> ''
+  index CREATE UNIQUE INDEX `idx_bypass_findings_user` ON `bypass_findings`(`type`,`vendor`,`agent_type`,`user_id`) WHERE actor = ''
 TABLE c_messages
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
