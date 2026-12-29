@@ -782,6 +782,42 @@ func TestSeal_OldestFirst_Postgres(t *testing.T) {
 	})
 }
 
+// The days are dates, which the time zone of a Postgres session must not shift.
+func TestSeal_SessionTimeZone_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 1) // one connection, so every query runs in the zone set on it
+	require.NoError(t, db.Exec("SET TIME ZONE 'Pacific/Auckland'").Error)
+	ctx := context.Background()
+	s := sealService(db)
+	fixture(t, db)
+	next, end := sealDay.AddDate(0, 0, 1), sealDay.AddDate(0, 0, 2)
+	ranges := [][2]time.Time{{sealDay, next}, {next, end}, {sealDay, end}, {}}
+	reports := func() (out []map[string]usage) {
+		for _, r := range ranges {
+			out = append(out, reportOf(t, db, r[0], r[1]))
+		}
+		return out
+	}
+	before := reports()
+
+	through, err := s.Settle(ctx)
+	require.NoError(t, err)
+	require.ErrorIs(t, s.Seal(ctx, next, through), ErrOutOfOrder)
+	require.NoError(t, s.Seal(ctx, sealDay, through))
+	assert.Equal(t, before, reports(), "one day sealed")
+	require.NoError(t, s.Seal(ctx, next, through))
+	deleteSealed(t, db)
+	assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
+	assert.Equal(t, before, reports(), "both sealed, records deleted")
+
+	store(t, db, record(sealDay.Add(time.Hour)), record(next.Add(23*time.Hour)))
+	moved, err := s.AddLate(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, moved)
+	var days []string
+	require.NoError(t, db.Model(&models.UsageDaily{}).Distinct("day::text").Order("1").Pluck("day::text", &days).Error)
+	assert.Equal(t, []string{"2026-10-02", "2026-10-03"}, days)
+}
+
 // Settle stops when its context ends.
 func TestSettle_Cancelled(t *testing.T) {
 	s := New(pgtest.OpenSQLite(t), performance(35))

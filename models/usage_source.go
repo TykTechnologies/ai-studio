@@ -24,8 +24,10 @@ type UsageSum struct {
 	Record string
 }
 
-// answeredSQL is whether a decision call was answered (analytics, decisions.go).
-const answeredSQL = "(llm_chat_records.choices + llm_chat_records.decision_refusals) > 0"
+// AnsweredDecisionSQL is whether the chat record of a decision call was answered:
+// the model returned answers, choices or refusals. The failed-call test is the
+// one the decision-question metric uses (analytics, recordChatRecordMetrics).
+const AnsweredDecisionSQL = "(choices + decision_refusals) > 0"
 
 // UsageSums are all of them.
 var UsageSums = []UsageSum{
@@ -44,8 +46,8 @@ var UsageSums = []UsageSum{
 	{"choices", "llm_chat_records.choices"},
 	{"decision_questions", "llm_chat_records.decision_questions"},
 	{"decision_refusals", "llm_chat_records.decision_refusals"},
-	{"answered_requests", "CASE WHEN " + answeredSQL + " THEN 1 ELSE 0 END"},
-	{"answered_questions", "CASE WHEN " + answeredSQL + " THEN llm_chat_records.decision_questions ELSE 0 END"},
+	{"answered_requests", "CASE WHEN " + AnsweredDecisionSQL + " THEN 1 ELSE 0 END"},
+	{"answered_questions", "CASE WHEN " + AnsweredDecisionSQL + " THEN llm_chat_records.decision_questions ELSE 0 END"},
 }
 
 // UTCDay is the start of t's UTC day.
@@ -189,6 +191,8 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 	}
 	// Both sides are bound by the day read above: another one can be sealed
 	// before the report's query runs, and must not count twice.
+	// A parameter compared with day takes that column's type, date, on Postgres.
+	// So the session's time zone doesn't matter.
 	raw := inRange(db.Unscoped().Model(&LLMChatRecord{}).Select(strings.Join(records, ", ")), "time_stamp", sealedBefore, to)
 	sealed := db.Model(&UsageDaily{}).Select(strings.Join(summaries, ", ")).Where("day < ?", sealedBefore)
 	if !from.IsZero() {
