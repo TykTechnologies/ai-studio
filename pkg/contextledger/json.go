@@ -11,6 +11,10 @@ import (
 // maxDepth is how deeply a body may be nested.
 const maxDepth = 512
 
+// maxValues is how many values a body may have: each takes far more memory than
+// the shortest one takes in the body.
+const maxValues = 1_000_000
+
 // The JSON values of a body: nil, bool, number, string, []any and *object.
 // encoding/json keeps neither the order of members nor numbers as written.
 
@@ -102,8 +106,9 @@ func parseJSON(body []byte) any {
 }
 
 type jsonParser struct {
-	s string
-	i int
+	s      string
+	i      int
+	values int
 }
 
 func (p *jsonParser) fail() { refuse("not JSON") }
@@ -140,6 +145,9 @@ func (p *jsonParser) expect(c byte) {
 var literals = [...]member{{"null", nil}, {"true", true}, {"false", false}}
 
 func (p *jsonParser) value(depth int) any {
+	if p.values++; p.values > maxValues {
+		panic(tooLarge)
+	}
 	p.space()
 	switch c := p.peek(); {
 	case c == '{' || c == '[':

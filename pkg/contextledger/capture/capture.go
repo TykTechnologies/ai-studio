@@ -267,6 +267,8 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		}
 	}
 	switch {
+	case errors.Is(err, contextledger.ErrTooLarge):
+		metrics.RecordLedgerCall("too_large")
 	case errors.Is(err, contextledger.ErrNotCovered):
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:

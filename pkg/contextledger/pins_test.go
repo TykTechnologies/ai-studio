@@ -152,7 +152,7 @@ func TestDefinitions_Memory(t *testing.T) {
 	bodies := map[string][]byte{
 		"long names, as deep as a body goes":  nested((maxDepth-5)/2, strings.Repeat("n", size/255)),
 		"short names, as deep as a body goes": nested((maxDepth-5)/2, "n"),
-		"many blocks":                         []byte(`{"input":[` + strings.Repeat(`{"type":"tool_search_output","tools":[{"name":"t"}]},`, size/53) + `{"role":"user","content":"x"}]}`),
+		"many blocks":                         []byte(`{"input":[` + strings.Repeat(`{"type":"tool_search_output","tools":[{"name":"t"}]},`, MaxBlocks-1) + `{"role":"user","content":"x"}]}`),
 	}
 	_, err := ReadRequest(FormatOpenAIResponses, nested((maxDepth-5)/2+1, "n"))
 	require.ErrorIs(t, err, ErrNotCovered, "deeper")

@@ -110,7 +110,8 @@ const (
 )
 
 // MaxBlocks is the most rows the hub takes for one call. A client's request
-// with more is not covered.
+// with more blocks is not covered, whichever of them earlier calls had: reading
+// it stops there (ErrTooLarge).
 const MaxBlocks = 20000
 
 // MaxCacheMarkers bounds the cache markers kept of a call; the rest are left
