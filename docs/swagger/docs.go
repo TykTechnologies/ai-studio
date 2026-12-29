@@ -26160,7 +26160,7 @@ const docTemplate = `{
         },
         "/oauth/token": {
             "post": {
-                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.",
+                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.\nEnterprise Edition (preview): the jwt-bearer grant with a Workload Authorization Grant (a JWT of type oauth-wag+jwt) as the assertion gives an approved agent an access token for LLM routes. It needs no client authentication and gives no refresh token.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -26174,7 +26174,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "'authorization_code' or 'refresh_token'",
+                        "description": "'authorization_code', 'refresh_token' or, in the Enterprise Edition, 'urn:ietf:params:oauth:grant-type:jwt-bearer'",
                         "name": "grant_type",
                         "in": "formData",
                         "required": true
@@ -26199,10 +26199,27 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Client ID",
+                        "description": "Signed JWT (jwt-bearer)",
+                        "name": "assertion",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Scope (jwt-bearer); a Workload Authorization Grant gives llm only",
+                        "name": "scope",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "URL the token is for, under PROXY_URL or AGENT_GATEWAY_URL (Workload Authorization Grant)",
+                        "name": "resource",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client ID (required, except with a Workload Authorization Grant)",
                         "name": "client_id",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -26232,6 +26249,18 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "e.g., invalid_client",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "agent_suspended (jwt-bearer)",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "temporarily_unavailable (jwt-bearer)",
                         "schema": {
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
@@ -49838,6 +49867,13 @@ const docTemplate = `{
             "properties": {
                 "authorization_endpoint": {
                     "type": "string"
+                },
+                "authorization_grant_profiles_supported": {
+                    "description": "AuthorizationGrantProfilesSupported lists what the jwt-bearer grant\naccepts beside an ID-JAG: the WAG profile (tokenauthpkg.WAGProfile)\nwhile an enabled issuer accepts WAGs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "client_id_metadata_document_supported": {
                     "description": "ClientIDMetadataDocumentSupported says an https client_id names a\nClient ID Metadata Document (MCP authorization 2026-07-28).",

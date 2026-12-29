@@ -5081,6 +5081,14 @@ definitions:
     properties:
       authorization_endpoint:
         type: string
+      authorization_grant_profiles_supported:
+        description: |-
+          AuthorizationGrantProfilesSupported lists what the jwt-bearer grant
+          accepts beside an ID-JAG: the WAG profile (tokenauthpkg.WAGProfile)
+          while an enabled issuer accepts WAGs.
+        items:
+          type: string
+        type: array
       client_id_metadata_document_supported:
         description: |-
           ClientIDMetadataDocumentSupported says an https client_id names a
@@ -33296,10 +33304,12 @@ paths:
     post:
       consumes:
       - application/x-www-form-urlencoded
-      description: Exchanges an authorization code, or a refresh token, for a short-lived
-        access token and a new refresh token.
+      description: |-
+        Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.
+        Enterprise Edition (preview): the jwt-bearer grant with a Workload Authorization Grant (a JWT of type oauth-wag+jwt) as the assertion gives an approved agent an access token for LLM routes. It needs no client authentication and gives no refresh token.
       parameters:
-      - description: '''authorization_code'' or ''refresh_token'''
+      - description: '''authorization_code'', ''refresh_token'' or, in the Enterprise
+          Edition, ''urn:ietf:params:oauth:grant-type:jwt-bearer'''
         in: formData
         name: grant_type
         required: true
@@ -33316,10 +33326,23 @@ paths:
         in: formData
         name: refresh_token
         type: string
-      - description: Client ID
+      - description: Signed JWT (jwt-bearer)
+        in: formData
+        name: assertion
+        type: string
+      - description: Scope (jwt-bearer); a Workload Authorization Grant gives llm
+          only
+        in: formData
+        name: scope
+        type: string
+      - description: URL the token is for, under PROXY_URL or AGENT_GATEWAY_URL (Workload
+          Authorization Grant)
+        in: formData
+        name: resource
+        type: string
+      - description: Client ID (required, except with a Workload Authorization Grant)
         in: formData
         name: client_id
-        required: true
         type: string
       - description: Client Secret (for confidential clients using client_secret_post)
         in: formData
@@ -33342,6 +33365,14 @@ paths:
             $ref: '#/definitions/api.OAuthErrorResponse'
         "401":
           description: e.g., invalid_client
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: agent_suspended (jwt-bearer)
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "503":
+          description: temporarily_unavailable (jwt-bearer)
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: OAuth Token Endpoint

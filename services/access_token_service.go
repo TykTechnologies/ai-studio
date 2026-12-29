@@ -9,17 +9,18 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// ErrLLMScopeNotSignIn refuses the llm scope to a token that is not a
-// sign-in client's (CheckLLMScope).
+// ErrLLMScopeNotSignIn refuses the llm scope to a token that is neither a
+// sign-in client's nor a workload's (CheckLLMScope).
 var ErrLLMScopeNotSignIn = errors.New("the llm scope is issued only to the sign-in clients of coding agents")
 
 // CheckLLMScope is the one rule for the llm scope (znqr.32): only a
-// sign-in client's token, which carries its sign-in binding, may hold it.
+// sign-in client's token, which carries its sign-in binding, and the token
+// of a Workload Authorization Grant (grant, TAS-154) may hold it.
 // CreateAccessToken applies it to every token minted, whatever the grant
 // (authorization code, refresh, device, jwt-bearer); a grant may also
 // apply it earlier, to refuse before it changes anything.
-func CheckLLMScope(scope string, signIn models.SignInBinding) error {
-	if oauthscope.Grants(scope, oauthscope.LLM) && signIn.AgentType == "" {
+func CheckLLMScope(scope, grant string, signIn models.SignInBinding) error {
+	if oauthscope.Grants(scope, oauthscope.LLM) && signIn.AgentType == "" && grant != models.AccessTokenGrantWAG {
 		return ErrLLMScopeNotSignIn
 	}
 	return nil
@@ -48,7 +49,7 @@ type CreateAccessTokenArgs struct {
 	// to, so a reused code or refresh token revokes it.
 	FamilyID string
 	// Grant and Identity are stored as models.AccessToken.Grant and
-	// Identity (an ID-JAG token; "" otherwise).
+	// Identity (an ID-JAG's or a WAG's token; "" otherwise).
 	Grant    string
 	Identity string
 	// SignIn is the binding of a sign-in client's token (znqr.32).
@@ -63,7 +64,7 @@ const AccessTokenPrefix = "mcpat_"
 // CreateAccessToken generates, stores, and returns a new access token.
 // The actual token value is also returned for immediate use.
 func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*models.AccessToken, string, error) {
-	if err := CheckLLMScope(args.Scope, args.SignIn); err != nil {
+	if err := CheckLLMScope(args.Scope, args.Grant, args.SignIn); err != nil {
 		return nil, "", err
 	}
 	// Generate a secure random string for the token value.

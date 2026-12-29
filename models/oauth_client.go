@@ -8,6 +8,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// WAGClientIDPrefix starts the client id of the internal clients that the
+// tokens of Workload Authorization Grants belong to, one for each token issuer
+// (services.WAGClientID). Nobody registers or logs in as one, and none can be
+// bound to an App (NormalizeAppBinding).
+const WAGClientIDPrefix = "wag-issuer-"
+
 // OAuthClient represents an OAuth 2.0 client application.
 type OAuthClient struct {
 	gorm.Model
