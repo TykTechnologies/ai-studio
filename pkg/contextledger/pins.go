@@ -38,15 +38,15 @@ func (k *Key) Pin(d Definition) Hash { return k.hash("td1", []byte(d.body)) }
 
 // Definitions are the tool definitions in the blocks of a request, each once:
 // the tool_def blocks, and what a tool search found (tool_search_output). It
-// stops at limit: one block can list any number.
+// reads no more than limit, counting repeated ones, and none in namespaces
+// deeper than maxNamespaces or with a name that is too long to store: a client
+// can send a block with any number, nested in any way.
 func Definitions(blocks []Block, limit int) []Definition {
 	var out []Definition
 	type version struct{ server, tool, body string }
 	seen := map[version]bool{}
 	add := func(namespace string, def *object) {
-		if len(out) >= limit {
-			return
-		}
+		limit--
 		d, ok := definition(namespace, def)
 		if v := (version{d.Server, d.Tool, d.body}); ok && !seen[v] {
 			seen[v] = true
@@ -54,25 +54,31 @@ func Definitions(blocks []Block, limit int) []Definition {
 		}
 	}
 	for _, b := range blocks {
+		if limit <= 0 {
+			break
+		}
 		switch {
 		case b.Kind == KindToolDef:
 			if def, ok := parsed(b.Body).(*object); ok {
 				add(strings.TrimSuffix(strings.TrimSuffix(b.Name, nameOf(def)), "/"), def)
 			}
 		case b.found:
-			var walk func(namespace string, defs any)
-			walk = func(namespace string, defs any) {
+			var walk func(namespace string, depth int, defs any)
+			walk = func(namespace string, depth int, defs any) {
 				list, _ := defs.([]any)
 				for _, v := range list {
+					if limit <= 0 {
+						return
+					}
 					if def, ok := v.(*object); ok {
 						add(namespace, def)
-						if def.get("type") == "namespace" {
-							walk(joined(namespace, nameOf(def)), def.get("tools"))
+						if name := nameOf(def); def.get("type") == "namespace" && depth < maxNamespaces && storable(namespace, name) {
+							walk(joined(namespace, name), depth+1, def.get("tools"))
 						}
 					}
 				}
 			}
-			walk("", parsed(b.Body))
+			walk("", 0, parsed(b.Body))
 		}
 	}
 	return out
@@ -83,6 +89,19 @@ func parsed(body string) (v any) {
 	var none error
 	defer recoverRefusal(&none)
 	return parseJSON([]byte(body))
+}
+
+// maxNamespaces is how deep namespaces are read. Agents send one level.
+const maxNamespaces = 8
+
+// storable reports whether the hub has room for the joined name. It is asked
+// before the names are joined.
+func storable(namespace, name string) bool {
+	size := len(name)
+	if namespace != "" {
+		size += len(namespace) + len("/")
+	}
+	return size <= MaxNameBytes && !strings.Contains(namespace, "\x00") && !strings.Contains(name, "\x00")
 }
 
 func joined(namespace, name string) string {
@@ -115,7 +134,7 @@ func nameOf(def *object) string {
 // a type of their own, or no name.
 func definition(namespace string, def *object) (d Definition, ok bool) {
 	name := nameOf(def)
-	if name == "" || len(joined(namespace, name)) > MaxNameBytes || strings.Contains(namespace+name, "\x00") {
+	if name == "" || !storable(namespace, name) {
 		return d, false
 	}
 	switch def.get("type") {

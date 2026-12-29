@@ -2,6 +2,7 @@ package contextledger
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -108,6 +109,65 @@ func TestDefinitions_Limit(t *testing.T) {
 	defs := Definitions(append(req.Static, req.Messages...), 7)
 	require.Len(t, defs, 7)
 	assert.Equal(t, "t6", defs[6].Tool)
+
+	// Repeated ones count, and so do those of other blocks and namespaces.
+	same := strings.Repeat(`{"type":"function","name":"same"},`, 3)
+	req, err = ReadRequest(FormatOpenAIResponses, []byte(`{"input":[{"type":"tool_search_output","call_id":"c","tools":[`+same+
+		`{"type":"namespace","name":"n","tools":[`+tools[0]+`,`+tools[1]+`]}]},{"type":"tool_search_output","call_id":"d","tools":[`+tools[2]+`,`+tools[3]+`]}]}`))
+	require.NoError(t, err)
+	var names []string
+	for _, d := range Definitions(append(req.Static, req.Messages...), 7) {
+		names = append(names, d.Tool)
+	}
+	assert.Equal(t, []string{"same", "n", "n/t0", "n/t1", "t2"}, names)
+}
+
+// nested is a tool search's output with one namespace in the other.
+func nested(levels int, name string) []byte {
+	return []byte(`{"input":[{"type":"tool_search_output","call_id":"c","tools":[` + strings.Repeat(`{"type":"namespace","name":"`+name+`","tools":[`, levels) +
+		`{"type":"function","name":"t"}` + strings.Repeat(`]}`, levels) + `]}]}`)
+}
+
+func TestDefinitions_Namespaces(t *testing.T) {
+	tools := func(levels int, name string) (out []string) {
+		for _, d := range definitionsOf(t, FormatOpenAIResponses, string(nested(levels, name))) {
+			out = append(out, d.Tool)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"n", "n/n", "n/n/t"}, tools(2, "n"))
+	assert.Contains(t, tools(maxNamespaces, "n"), strings.Repeat("n/", maxNamespaces)+"t")
+	assert.Len(t, tools(maxNamespaces+1, "n"), maxNamespaces+1, "the deepest namespace is there, its tools are not")
+
+	long := strings.Repeat("n", MaxNameBytes)
+	assert.Equal(t, []string{long}, tools(1, long), "no room for its tool")
+	assert.Empty(t, tools(1, long+"n"))
+	assert.Empty(t, tools(1, `n\u0000`))
+}
+
+// A client cannot make names that grow with each level: what is read of a body
+// takes memory in proportion to it.
+func TestDefinitions_Memory(t *testing.T) {
+	const size = 4 << 20
+	bodies := map[string][]byte{
+		"long names, as deep as a body goes":  nested((maxDepth-5)/2, strings.Repeat("n", size/255)),
+		"short names, as deep as a body goes": nested((maxDepth-5)/2, "n"),
+		"many blocks":                         []byte(`{"input":[` + strings.Repeat(`{"type":"tool_search_output","tools":[{"name":"t"}]},`, size/53) + `{"role":"user","content":"x"}]}`),
+	}
+	_, err := ReadRequest(FormatOpenAIResponses, nested((maxDepth-5)/2+1, "n"))
+	require.ErrorIs(t, err, ErrNotCovered, "deeper")
+	for name, body := range bodies {
+		req, err := ReadRequest(FormatOpenAIResponses, body)
+		require.NoError(t, err)
+		blocks := append(req.Static, req.Messages...)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		defs := Definitions(blocks, MaxBlocks)
+		runtime.ReadMemStats(&after)
+		allocated := after.TotalAlloc - before.TotalAlloc // all of it, so more than is ever held
+		t.Logf("%s: a body of %d KiB, %d definitions, %d KiB allocated", name, len(body)>>10, len(defs), allocated>>10)
+		assert.Less(t, allocated, uint64(30*len(body)+(1<<20)), name)
+	}
 }
 
 func TestTextFlags(t *testing.T) {

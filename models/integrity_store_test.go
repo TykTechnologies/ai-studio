@@ -386,6 +386,14 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 				require.NoError(t, db.Exec("CREATE UNIQUE INDEX "+index+" ON "+other+"."+table+" (namespace, id)").Error)
 			}
 		}
+		require.NoError(t, models.MigrateAnalytics(db)) // of a host that runs only the analytics' migration
+		i := integrity{t, db}
+		other := toolCall("s", 1, now)
+		namespace := "x"
+		other.Call.EdgeNamespace = &namespace
+		i.see(now, toolCall("s", 1, now), other)
+		require.NoError(t, db.Exec("DELETE FROM tool_definition_pins WHERE id > 1").Error)
+
 		require.NoError(t, models.InitModels(db))
 		check("a")
 		older()

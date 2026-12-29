@@ -2,6 +2,8 @@ package models
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,10 +83,33 @@ func noPartition(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23514"
 }
 
-// RefusesData reports whether err is about the rows: any error of SQLite, and of
-// Postgres those of the classes 22 (data exception) and 23 (integrity constraint
-// violation).
+// RefusesData reports whether err is about the rows, so that the same rows fail
+// each time: of Postgres the classes 22 (data exception) and 23 (integrity
+// constraint violation), and of SQLite TOOBIG, CONSTRAINT and MISMATCH. Any
+// other error (a lock, the disk, the connection, a canceled context) is not.
 func RefusesData(err error) bool {
 	var pg *pgconn.PgError
-	return !errors.As(err, &pg) || strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
+	if errors.As(err, &pg) {
+		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
+	}
+	for _, translated := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, gorm.ErrCheckConstraintViolated} {
+		if errors.Is(err, translated) { // gorm.Config.TranslateError
+			return true
+		}
+	}
+	return slices.Contains([]int{18, 19, 20}, sqliteCode(err))
+}
+
+// sqliteCode is the primary result code of a SQLite error, 0 for any other. It
+// reads the code as gorm's driver does, whose error type needs cgo.
+func sqliteCode(err error) int {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if t := reflect.TypeOf(err); t.Name() != "Error" || !strings.HasSuffix(t.PkgPath(), "/go-sqlite3") {
+			continue
+		}
+		if code := reflect.ValueOf(err).FieldByName("Code"); code.CanInt() {
+			return int(code.Int() & 0xff)
+		}
+	}
+	return 0
 }

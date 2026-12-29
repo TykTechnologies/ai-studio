@@ -1,5 +1,7 @@
 package models
 
+import "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+
 // AnalyticsModels are the tables analytics.Migrate creates: the records the
 // analytics recorder writes, including those from edge analytics pulses, so
 // a control plane that does not migrate writes them too. They are listed
@@ -25,4 +27,13 @@ func AnalyticsModels() []interface{} {
 		&IntegrityAlert{},
 		&IntegrityAlertSession{},
 	}, AgentTraceModels()...)
+}
+
+// MigrateAnalytics creates or updates the tables of AnalyticsModels, also in a
+// database that InitModels does not migrate.
+func MigrateAnalytics(db *gorm.DB) error {
+	if err := prepareIntegrityIndexes(db); err != nil {
+		return err
+	}
+	return db.AutoMigrate(AnalyticsModels()...)
 }

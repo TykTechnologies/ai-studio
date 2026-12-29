@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -256,4 +257,52 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 		}
 	}
 	assert.Positive(t, failed, "SQLite did not roll back: the test shows nothing")
+}
+
+// An error of SQLite that is not about the rows fails the batch, at the ledger's
+// rows and at the definitions, so that the edge sends it again. A lock that is
+// gone by the next attempt costs nothing.
+func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
+	for _, table := range []string{"ledger_calls", "tool_definition_pins", "integrity_alerts"} {
+		for name, c := range map[string]struct {
+			code   sqlite3.ErrNo
+			times  int
+			stored bool
+		}{
+			"locked once": {sqlite3.ErrBusy, 1, true},
+			"locked":      {sqlite3.ErrBusy, 1000, false},
+			"disk":        {sqlite3.ErrIoErr, 1, false},
+		} {
+			db := pgtest.OpenSQLite(t)
+			h := edgeBatchHandler(t, db)
+			left := c.times
+			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail", func(tx *gorm.DB) {
+				if tx.Statement.Table == table && left > 0 {
+					left--
+					tx.AddError(sqlite3.Error{Code: c.code})
+				}
+			}))
+			id, err := uuid.NewV7()
+			require.NoError(t, err)
+			hash := bytes.Repeat([]byte{1}, 16)
+			b := testEdgeBatch("k")
+			b.LedgerCalls = []*models.LedgerCallRows{{
+				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
+					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+				Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+			}}
+			stored, err := h.RecordEdgeBatch(t.Context(), b)
+			assert.Equal(t, c.stored, stored, "%s %s", table, name)
+			assert.Equal(t, c.stored, err == nil, "%s %s: %v", table, name, err)
+			want := int64(0)
+			if c.stored {
+				want = 1
+			}
+			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.LLMChatRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.IntegrityAlert{}} {
+				var n int64
+				require.NoError(t, db.Model(m).Count(&n).Error)
+				assert.Equal(t, want, n, "%s %s %T", table, name, m)
+			}
+		}
+	}
 }
