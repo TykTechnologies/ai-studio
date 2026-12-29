@@ -32,12 +32,15 @@ type IntegrityVersion struct {
 }
 
 // ToolDefinitionPin is one version of a tool's definition. The same tool looks
-// different in each agent and wire format, so each has its own.
+// different in each agent and wire format, so each has its own. Server is ""
+// for a tool of no MCP server, and for one whose name does not tell where the
+// server's name ends (mcp_my_server_tool). Tool is "" for what an agent is told
+// about the server as a whole (contextledger.Definition).
 type ToolDefinitionPin struct {
 	ID             uint   `json:"id" gorm:"primaryKey"`
 	AgentType      string `json:"agent_type" gorm:"size:64;not null;uniqueIndex:idx_tool_definition_pins_version,priority:1"`
 	WireFormat     string `json:"wire_format" gorm:"size:32;not null;uniqueIndex:idx_tool_definition_pins_version,priority:2"`
-	Server         string `json:"server" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"` // "" for a tool of no MCP server
+	Server         string `json:"server" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:3"`
 	Tool           string `json:"tool" gorm:"size:255;not null;uniqueIndex:idx_tool_definition_pins_version,priority:4"`
 	HashVersion    int16  `json:"hash_version" gorm:"not null;default:1;uniqueIndex:idx_tool_definition_pins_version,priority:5"`
 	KeyID          int32  `json:"key_id" gorm:"not null;default:0;uniqueIndex:idx_tool_definition_pins_version,priority:6"`

@@ -1,0 +1,217 @@
+package models_test
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+func migrateIntegrity(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}))
+}
+
+// toolCall is a call of a session that had version v of the tool search.
+func toolCall(session string, v byte, at time.Time, flags ...string) *models.LedgerCallRows {
+	return &models.LedgerCallRows{
+		Call:      &models.LedgerCall{CalledAt: at, AppID: 1, UserID: 2, SessionID: session, WireFormat: contextledger.FormatAnthropic, KeyID: 1},
+		AgentType: "claude_code", SpanID: []byte(session + "-------")[:8],
+		Tools: []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: hash(v), Flags: flags}},
+	}
+}
+
+type integrity struct {
+	t  *testing.T
+	db *gorm.DB
+}
+
+func (i integrity) see(now time.Time, calls ...*models.LedgerCallRows) (opened int64) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Transaction(func(tx *gorm.DB) (err error) {
+		opened, err = models.StoreToolDefinitions(tx, calls, now)
+		return err
+	}))
+	return opened
+}
+
+func (i integrity) pin(v byte) (p models.ToolDefinitionPin) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Where("definition_hash = ?", hash(v)).Order("id").First(&p).Error)
+	return p
+}
+
+func (i integrity) approve(v byte, at time.Time) uint {
+	i.t.Helper()
+	id := i.pin(v).ID
+	require.NoError(i.t, i.db.Model(&models.ToolDefinitionPin{}).Where("id = ?", id).
+		Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": at}).Error)
+	return id
+}
+
+func (i integrity) alerts() (out []models.IntegrityAlert) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Order("id").Find(&out).Error)
+	return out
+}
+
+func (i integrity) sessions(alert uint) (out []string) {
+	i.t.Helper()
+	require.NoError(i.t, i.db.Model(&models.IntegrityAlertSession{}).Where("alert_id = ?", alert).Order("session_id").Pluck("session_id", &out).Error)
+	return out
+}
+
+func TestStoreToolDefinitions_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateIntegrity(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// First sight waits for approval, and so does a change until then.
+		assert.Zero(t, i.see(now, toolCall("a", 1, now.Add(-time.Minute)), toolCall("b", 1, now.Add(time.Hour)), toolCall("b", 2, now)))
+		first := i.pin(1)
+		assert.Equal(t, models.IntegrityPending, first.Status)
+		assert.Equal(t, []any{"claude_code", contextledger.FormatAnthropic, "docs", "search", int16(1), int32(1)},
+			[]any{first.AgentType, first.WireFormat, first.Server, first.Tool, first.HashVersion, first.KeyID})
+		assert.True(t, first.FirstSeenAt.Equal(now.Add(-time.Minute)), first.FirstSeenAt)
+		assert.True(t, first.LastSeenAt.Equal(now), "not in the future: %s", first.LastSeenAt)
+		assert.Equal(t, []byte("b-------"), first.LastSpanID)
+		assert.Empty(t, i.alerts())
+
+		// A version that differs from the approved one has one alert, and the
+		// approved one has none.
+		approved := i.approve(1, now)
+		assert.EqualValues(t, 1, i.see(now, toolCall("c", 1, now), toolCall("c", 3, now), toolCall("d", 3, now), toolCall("d", 3, now)))
+		alerts := i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, models.IntegrityToolDefinition, alerts[0].Kind)
+		assert.Equal(t, i.pin(3).ID, alerts[0].VersionID)
+		assert.Equal(t, &approved, alerts[0].PreviousVersionID)
+		assert.Equal(t, models.IntegrityAlertOpen, alerts[0].Status)
+		assert.Equal(t, []string{"c", "d"}, i.sessions(alerts[0].ID))
+		var c models.IntegrityAlertSession
+		require.NoError(t, db.Where("session_id = ?", "c").First(&c).Error)
+		assert.Equal(t, []any{uint(1), uint(2), "claude_code", []byte("c-------")}, []any{c.AppID, c.UserID, c.AgentType, c.SpanID})
+
+		// Seen again: more sessions, no more alerts.
+		later := now.Add(2 * time.Hour)
+		assert.Zero(t, i.see(later, toolCall("d", 3, later), toolCall("e", 3, later)))
+		alerts = i.alerts()
+		require.Len(t, alerts, 1)
+		assert.Equal(t, []string{"c", "d", "e"}, i.sessions(alerts[0].ID))
+		assert.True(t, alerts[0].LastSeenAt.Equal(later))
+		assert.True(t, i.pin(3).LastSeenAt.Equal(later))
+
+		// A version known from before the approval has its alert once it is seen
+		// again; the latest approval is the one it differs from.
+		approved = i.approve(3, later)
+		assert.EqualValues(t, 1, i.see(later, toolCall("f", 2, later), toolCall("f", 3, later)))
+		alerts = i.alerts()
+		require.Len(t, alerts, 2)
+		assert.Equal(t, i.pin(2).ID, alerts[1].VersionID)
+		assert.Equal(t, &approved, alerts[1].PreviousVersionID)
+		assert.Equal(t, []string{"c", "d", "e"}, i.sessions(alerts[0].ID), "an approved version")
+
+		// The same tool of another agent, format, server, key or rules is another.
+		for n, change := range []func(*models.LedgerCallRows){
+			func(c *models.LedgerCallRows) { c.AgentType = "codex" },
+			func(c *models.LedgerCallRows) { c.Call.WireFormat = contextledger.FormatOpenAI },
+			func(c *models.LedgerCallRows) { c.Tools[0].Server = "" },
+			func(c *models.LedgerCallRows) { c.Tools[0].Tool = "find" },
+			func(c *models.LedgerCallRows) { c.Call.KeyID = 2 },
+			func(c *models.LedgerCallRows) { c.Tools[0].HashVersion = 2 },
+		} {
+			c := toolCall("g", 4, later)
+			change(c)
+			assert.Zero(t, i.see(later, c), n)
+		}
+
+		// Hidden text needs no approved version to be worth a look.
+		assert.EqualValues(t, 1, i.see(later, toolCall("h", 5, later, contextledger.FlagTags), func() *models.LedgerCallRows {
+			c := toolCall("h", 6, later, contextledger.FlagBidi)
+			c.Tools[0].Tool = "find"
+			i.see(later, c)
+			return c
+		}()))
+		alerts = i.alerts()
+		require.Len(t, alerts, 4)
+		assert.Equal(t, []string{contextledger.FlagBidi}, alerts[2].Flags)
+		assert.Nil(t, alerts[2].PreviousVersionID)
+		assert.Equal(t, []string{contextledger.FlagTags}, alerts[3].Flags)
+		assert.Equal(t, &approved, alerts[3].PreviousVersionID)
+	})
+}
+
+// Replicas that store the same new versions at once, in batches of another
+// order, neither fail nor store or alert twice.
+func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateIntegrity(t, db)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const tools, replicas = 700, 6
+	batch := func(session string, v byte, reverse bool) *models.LedgerCallRows {
+		c := toolCall(session, v, now)
+		c.Tools = nil
+		for n := range tools {
+			if reverse {
+				n = tools - 1 - n
+			}
+			c.Tools = append(c.Tools, models.ToolSighting{Server: "docs", Tool: fmt.Sprint("tool", n), HashVersion: 1, Hash: hash(v)})
+		}
+		return c
+	}
+	i.see(now, batch("a", 1, false))
+	require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Where("1 = 1").Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
+
+	var wg sync.WaitGroup
+	opened, errs := make([]int64, replicas), make([]error, replicas)
+	for r := range replicas {
+		wg.Go(func() {
+			errs[r] = db.Transaction(func(tx *gorm.DB) (err error) {
+				opened[r], err = models.StoreToolDefinitions(tx, []*models.LedgerCallRows{batch(fmt.Sprint("s", r), 2, r%2 == 0)}, now)
+				return err
+			})
+		})
+	}
+	wg.Wait()
+	var total int64
+	for r := range replicas {
+		require.NoError(t, errs[r])
+		total += opened[r]
+	}
+	assert.EqualValues(t, tools, total)
+	var pins, alerts, sessions int64
+	require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Count(&pins).Error)
+	require.NoError(t, db.Model(&models.IntegrityAlert{}).Count(&alerts).Error)
+	require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Count(&sessions).Error)
+	assert.Equal(t, []int64{2 * tools, tools, replicas * tools}, []int64{pins, alerts, sessions})
+}
+
+func TestPruneToolDefinitionPins_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateIntegrity(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		old := now.AddDate(0, 0, -100)
+		other := toolCall("a", 4, old)
+		other.Tools[0].Tool = "find"
+		i.see(now, toolCall("a", 1, old), other)
+		i.approve(1, old)
+		i.see(now, toolCall("a", 2, old), toolCall("a", 3, now)) // both have alerts
+		n, err := models.PruneToolDefinitionPins(db, now)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		var left []string
+		require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Distinct().Pluck("tool", &left).Error)
+		assert.Equal(t, []string{"search"}, left)
+	})
+}

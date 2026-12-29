@@ -451,7 +451,7 @@ func (r *reader) element(role Role, e *object) {
 		for i, t := range objects(tools) {
 			found[i] = unmarked(t)
 		}
-		add(KindToolResult, "", jsonBody(found), callID)
+		r.add(r.leading, Block{Kind: KindToolResult, Role: role, ToolID: callID, found: true}, jsonBody(found), out, ttls)
 	case typ == "tool_result" || strings.HasSuffix(typ, "_tool_result"):
 		body, inner := result(e.get("content"))
 		if boolean(e, "is_error") {

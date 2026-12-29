@@ -37,6 +37,10 @@ type Call struct {
 	// Response reads the blocks of the response, which is ResponseBytes long.
 	Response      func() ([]contextledger.Block, error)
 	ResponseBytes int
+	// AgentType and SpanID go with the call's tool definitions
+	// (models.LedgerCallRows).
+	AgentType string
+	SpanID    []byte
 }
 
 func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.ResponseBytes) }
@@ -46,6 +50,11 @@ func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.
 type Entry struct {
 	Call   models.LedgerCall
 	Blocks []Block
+	// Tools are the tool definitions in the request's Blocks, nil while the hub
+	// does not ask for them (SetToolPins).
+	Tools     []models.ToolSighting
+	AgentType string
+	SpanID    []byte
 }
 
 // Block is a row with the content it stands for, which must not leave the
@@ -78,6 +87,7 @@ type Recorder struct {
 	opts   Options
 	sink   Sink
 	config atomic.Pointer[config]
+	pins   atomic.Bool
 	seed   maphash.Seed
 	queued atomic.Int64 // bytes
 	shards []*shard
@@ -140,6 +150,10 @@ func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint) {
 	}
 	r.config.Store(&config{key, taxonomyVersionID})
 }
+
+// SetToolPins sets whether entries have their tool definitions, by the rules of
+// contextledger.PinVersion.
+func (r *Recorder) SetToolPins(on bool) { r.pins.Store(on) }
 
 // On reports whether calls are recorded.
 func (r *Recorder) On() bool { return r != nil && r.config.Load() != nil }
@@ -236,6 +250,9 @@ func (r *Recorder) handle(s *shard, c *Call) {
 	}
 	thread := threadOf(c)
 	entry, next, err := build(cfg, c, s.state.get(thread))
+	if err == nil && r.pins.Load() {
+		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
+	}
 	switch {
 	case errors.Is(err, contextledger.ErrNotCovered):
 		metrics.RecordLedgerCall("not_covered")
@@ -249,6 +266,31 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		s.state.add(thread, next)
 		metrics.RecordLedgerCall("recorded")
 	}
+}
+
+// toolSightings are the tool definitions among the blocks an entry has rows
+// for. As the blocks, they come with the first call of a thread and when they
+// change, not with every call. What a tool search finds counts once it is sent
+// to the model.
+func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting {
+	content := make([]contextledger.Block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Part != contextledger.PartOutput {
+			content = append(content, b.Content)
+		}
+	}
+	defs := contextledger.Definitions(content)
+	if len(defs) > contextledger.MaxBlocks {
+		defs = defs[:contextledger.MaxBlocks]
+	}
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]models.ToolSighting, len(defs))
+	for i, d := range defs {
+		out[i] = models.ToolSighting{Server: d.Server, Tool: d.Tool, HashVersion: contextledger.PinVersion, Hash: raw(key.Pin(d)), Flags: d.Flags}
+	}
+	return out
 }
 
 // threadOf is the thread a call belongs to. The client declares the session id,

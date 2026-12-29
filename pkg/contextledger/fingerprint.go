@@ -249,6 +249,7 @@ type Block struct {
 	ToolID string
 
 	covered string // what the fingerprint covers of Body, "" for all of it
+	found   bool   // Body is the tools of a tool_search_output
 }
 
 // Fingerprint is the fingerprint of b.

@@ -118,8 +118,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	now := time.Now()
 	stored := false
 	refused := 0
+	var alerts int64
 	err := h.createRecordWithRetry(func() error {
-		stored, refused = false, 0
+		stored, refused, alerts = false, 0, 0
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
@@ -151,6 +152,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				logger.Log.Warn().Str("error", sanitizeError(why)).Int("calls", left).Msg("Edge analytics batch: context ledger calls refused by the database")
 			}
 			refused += left
+			if alerts, err = storeToolDefinitions(tx, b.LedgerCalls, now); err != nil {
+				return err
+			}
 			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
 			stored = true
 			return nil
@@ -170,6 +174,11 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
 	}
 
+	if alerts > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", alerts).
+			Msg("Coding agents have tool definitions that nobody approved, though earlier ones were, or that hide text: integrity alerts opened")
+	}
+
 	// Not in the transaction: sessions' rows that are locked or slow must not
 	// hold up the spend, nor this batch's locks other replicas.
 	records := storedRecords(b.ChatRecords)
@@ -185,6 +194,20 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 	h.pruneEdgeBatches(now)
 	return true, nil
+}
+
+// storeToolDefinitions is models.StoreToolDefinitions, except that definitions
+// the database refuses do not hold up the batch.
+func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts int64, err error) {
+	err = tx.Transaction(func(sp *gorm.DB) (err error) {
+		alerts, err = models.StoreToolDefinitions(sp, calls, now)
+		return err
+	})
+	if err == nil || !models.RefusesData(err) {
+		return alerts, err
+	}
+	logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: tool definitions refused by the database")
+	return 0, nil
 }
 
 // storedRecords leaves out the records the database refused (createRows),
@@ -239,6 +262,9 @@ func (h *DatabaseHandler) pruneEdgeBatches(now time.Time) {
 	}
 	if n > 0 {
 		logger.Debugf("Pruned %d edge analytics batch record(s) older than %s", n, models.EdgeAnalyticsBatchRetention)
+	}
+	if _, err := models.PruneToolDefinitionPins(h.db, now); err != nil {
+		logger.Warnf("Could not prune tool definitions that nobody approved: %s", sanitizeError(err))
 	}
 }
 

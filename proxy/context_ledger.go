@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
@@ -108,7 +109,26 @@ func queueLedgerCall(r *http.Request, format string, answer ledgerAnswer, reqBod
 		Request: reqBody, Received: ReceivedBody(r),
 		Response:      func() ([]contextledger.Block, error) { return readLedgerResponse(format, respBody) },
 		ResponseBytes: len(respBody),
+		AgentType:     ledgerAgentType(identity.AgentTypeID), SpanID: ledgerSpanID(r.Context()),
 	})
+}
+
+// ledgerAgentType is the agent type of a call's tool definitions, "" for one that
+// is no CatalogAgentType.ID: a client can declare any text.
+func ledgerAgentType(id string) string {
+	if len(id) > 64 {
+		return ""
+	}
+	return id
+}
+
+// ledgerSpanID is the call's trace span, nil with tracing off.
+func ledgerSpanID(ctx context.Context) []byte {
+	id := agenttrace.From(ctx).LogicalSpanID()
+	if id.IsZero() {
+		return nil
+	}
+	return id[:]
 }
 
 // ledgerFormat is the wire format of a native call the ledger covers, by its

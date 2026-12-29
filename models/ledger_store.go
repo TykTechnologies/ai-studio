@@ -14,6 +14,13 @@ import (
 type LedgerCallRows struct {
 	Call   *LedgerCall
 	Blocks []*LedgerBlock
+	// Tools are the tool definitions the edge saw in it, for
+	// StoreToolDefinitions, with what their pins need besides: AgentType is a
+	// CatalogAgentType.ID, "" when unknown, and SpanID the call's
+	// AgentTraceSpan, nil without one.
+	Tools     []ToolSighting
+	AgentType string
+	SpanID    []byte
 }
 
 // StoreLedgerCalls inserts calls with their blocks inside tx, each call as a
@@ -33,7 +40,7 @@ func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, why, e
 		switch {
 		case err == nil:
 			continue
-		case !refusesData(err):
+		case !RefusesData(err):
 			return 0, nil, err
 		case len(day) == 1 || noPartition(err):
 			refused, why = refused+len(day), err
@@ -41,7 +48,7 @@ func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, why, e
 		}
 		for _, c := range day {
 			if err := insertLedgerCalls(tx, []*LedgerCallRows{c}); err != nil {
-				if !refusesData(err) {
+				if !RefusesData(err) {
 					return 0, nil, err
 				}
 				refused, why = refused+1, err
@@ -74,10 +81,10 @@ func noPartition(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23514"
 }
 
-// refusesData reports whether err is about the rows: any error of SQLite, and of
+// RefusesData reports whether err is about the rows: any error of SQLite, and of
 // Postgres those of the classes 22 (data exception) and 23 (integrity constraint
 // violation).
-func refusesData(err error) bool {
+func RefusesData(err error) bool {
 	var pg *pgconn.PgError
 	return !errors.As(err, &pg) || strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
 }

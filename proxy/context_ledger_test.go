@@ -34,6 +34,7 @@ func ledgerRows(t *testing.T, h *failoverHarness) func() []*ledgercapture.Entry 
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(t, err)
 	r.SetKey(key, 3)
+	r.SetToolPins(true)
 	ledgercapture.Install(r)
 	t.Cleanup(func() { ledgercapture.Install(nil); _ = r.Close(context.Background()) })
 	return func() []*ledgercapture.Entry {
@@ -125,6 +126,22 @@ func TestLedger_NativeCalls(t *testing.T) {
 		assert.Equal(t, "hello", last.Content.Body)
 		assert.Equal(t, i == 0, call.Delta == contextledger.DeltaFirst)
 	}
+}
+
+// A call's tool definitions come with the agent that has them and its span.
+func TestLedger_ToolDefinitions(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	resp, body := h.post("/llm/call/primary/v1/messages", `{"tools":[{"name":"mcp__my_server__tool","description":"d"}],`+ledgerBody[1:], claudeCodeHeaders...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	entries := rows()
+	require.Len(t, entries, 1)
+	e := entries[0]
+	require.Len(t, e.Tools, 1)
+	assert.Equal(t, []string{"my_server", "tool"}, []string{e.Tools[0].Server, e.Tools[0].Tool})
+	assert.Equal(t, "claude_code", e.AgentType)
+	assert.Contains(t, []int{0, 8}, len(e.SpanID))
+	assert.Empty(t, ledgerAgentType(strings.Repeat("x", 65)))
 }
 
 // Tokens the gateway estimated, a negative or huge count, a failed call, another API
