@@ -212,6 +212,18 @@ func TestToolRules_PolicyStatus(t *testing.T) {
 	assert.WithinDuration(t, now, *client().LastUploadAt, time.Minute)
 }
 
+// A client whose sign-in has no app gets rid of its decisions too.
+func TestToolDecisions_NoApp(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Exec("UPDATE access_tokens SET app_id = NULL").Error)
+	w := f.upload(token, `{"decisions":[`+decisionBody("no-app-000000000000")+`]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var d models.ToolDecision
+	require.NoError(t, f.db.First(&d).Error)
+	assert.Equal(t, []uint{0, f.user.ID}, []uint{d.AppID, d.UserID})
+}
+
 func TestToolDecisions_TooOften(t *testing.T) {
 	f := newToolRulesFixture(t)
 	f.api.authThrottle = newAuthThrottle()
@@ -258,6 +270,11 @@ func TestPolicySigningKeysAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(do("POST", "/"+out.Data.ID+"/activate", http.StatusOK)), &out))
 	assert.True(t, out.Data.Active)
 	do("POST", "/"+out.Data.ID+"/activate", http.StatusConflict)
+
+	for _, call := range [][2]string{{"GET", ""}, {"POST", ""}, {"POST", "/" + out.Data.ID + "/activate"}} {
+		w := apitest.PerformAuthRequest(f.router, call[0], "/api/v1/policy-signing-keys"+call[1], nil, f.member.APIKey)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%v by a user who is no administrator", call)
+	}
 
 	withDeviceGrant(t, false)
 	do("GET", "", http.StatusPaymentRequired)

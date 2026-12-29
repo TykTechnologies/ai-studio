@@ -86,7 +86,8 @@ type Client struct {
 // Result counts what became of a batch. The rest of it was stored before.
 type Result struct {
 	Stored int `json:"stored"`
-	// NotKept are older than decisions are kept.
+	// NotKept are older than decisions are kept, or of a past day that has no
+	// partition, since no Studio ran.
 	NotKept int `json:"not_kept"`
 	// Refused are no decisions, or from the future.
 	Refused int `json:"refused"`
@@ -147,14 +148,19 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 // newEvents returns the compliance events for the rows that were stored at now,
 // and not in an earlier upload.
 func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*models.ComplianceEvent, error) {
-	notable := map[string]*models.ToolDecision{}
+	type key struct {
+		id string
+		at int64
+	}
+	keyOf := func(d *models.ToolDecision) key { return key{d.DecisionID, d.DecidedAt.UnixMicro()} }
+	notable := map[key]*models.ToolDecision{}
 	var ids []string
 	first, last := now, now
 	for _, d := range rows {
-		if d.Outcome != string(toolrule.Deny) && d.Gap == "" || notable[d.DecisionID] != nil {
+		if d.Outcome != string(toolrule.Deny) && d.Gap == "" || notable[keyOf(d)] != nil {
 			continue
 		}
-		notable[d.DecisionID] = d
+		notable[keyOf(d)] = d
 		ids = append(ids, d.DecisionID)
 		if d.DecidedAt.Before(first) {
 			first = d.DecidedAt
@@ -167,16 +173,17 @@ func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*mode
 		return nil, nil
 	}
 	var stored []models.ToolDecision
-	if err := tx.Select("decision_id", "received_at").Where("decision_id IN ? AND decided_at BETWEEN ? AND ?", ids, first, last).
+	if err := tx.Select("decision_id", "decided_at", "received_at").Where("decision_id IN ? AND decided_at BETWEEN ? AND ?", ids, first, last).
 		Order("decided_at, decision_id").Find(&stored).Error; err != nil {
 		return nil, err
 	}
 	var events []*models.ComplianceEvent
 	for _, s := range stored {
-		if !s.ReceivedAt.Equal(now) {
+		d := notable[keyOf(&s)]
+		if d == nil || !s.ReceivedAt.Equal(now) {
 			continue
 		}
-		e, err := event(notable[s.DecisionID])
+		e, err := event(d)
 		if err != nil {
 			return nil, err
 		}

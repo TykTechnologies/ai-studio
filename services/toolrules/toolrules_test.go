@@ -165,7 +165,7 @@ func TestBundles(t *testing.T) {
 	now = now.Add(24 * time.Hour)
 	tomorrow, b := get()
 	assert.NotEqual(t, one.ETag, tomorrow.ETag)
-	assert.True(t, b.ExpiresAt.After(now.Add(6*24*time.Hour)))
+	assert.True(t, b.ExpiresAt.After(now.Add(toolrule.Lifetime-24*time.Hour)))
 
 	// Rotation: who trusts both keys accepts what either signs.
 	old, err := Keys(db)
@@ -416,6 +416,23 @@ func TestSave_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, map[string]int{EventDenied: 2, EventWouldDeny: 1, EventGap: 1}, types)
 		assert.Equal(t, "eng@3#no-force-push", events[0].FilterName)
+	})
+}
+
+// The time is a part of the key: with another one, the same id is another
+// decision, and each has its own event.
+func TestSave_SameID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		tables(t, db)
+		now := time.Now().UTC()
+		deny, gap := report("same-0000000000000", now), report("same-0000000000000", now.Add(-time.Second))
+		gap.Outcome, gap.Mode, gap.RuleID, gap.Gap = "", "", "", "not_evaluable"
+		got, err := Save(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, []*Decision{deny, gap, deny}, now)
+		require.NoError(t, err)
+		assert.Equal(t, Result{Stored: 2}, got)
+		var types []string
+		require.NoError(t, db.Model(&models.ComplianceEvent{}).Order("event_type").Pluck("event_type", &types).Error)
+		assert.Equal(t, []string{EventDenied, EventGap}, types)
 	})
 }
 

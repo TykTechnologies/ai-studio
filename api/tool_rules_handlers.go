@@ -119,12 +119,12 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "The body has to be a JSON object with a list of decisions."})
 		return
 	}
-	if token.AppID == nil {
-		toolDecisionsFailed(c, agentType, errors.New("the sign-in token has no app"))
-		return
+	var appID uint
+	if token.AppID != nil {
+		appID = *token.AppID
 	}
 	now := time.Now()
-	out, err := toolrules.Save(a.config.DB, toolrules.Client{UserID: token.UserID, AppID: *token.AppID, ProjectID: token.ProjectID, AgentType: agentType}, in.Decisions, now)
+	out, err := toolrules.Save(a.config.DB.WithContext(c.Request.Context()), toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}, in.Decisions, now)
 	if err != nil {
 		toolDecisionsFailed(c, agentType, err)
 		return
