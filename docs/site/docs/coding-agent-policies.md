@@ -180,7 +180,7 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own, for that agent type or for all agent types.
 
-**Priority** decides for someone in several of these teams: the lowest number wins. Per agent type, each team needs a number of its own, from 1 to 10000, and one that is taken is refused. Leave it empty to put a new team last, or to keep the number the team has.
+**Priority** decides for someone in several of these teams: the lowest number wins. Per agent type, each team needs a number of its own. You can enter 1 to 10000, and a number that is taken is refused. Leave it empty to put a new team last, which can go beyond 10000, or to keep the number the team has.
 
 **What to know:**
 
@@ -327,12 +327,12 @@ A sign-in token lasts one hour by default. You can shorten that for each sign-in
 
 AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps of the upgrade to 2.4 make going back possible:
 
-1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since.
-2. **While 2.4 is running, make a fallback pack and keep it (Enterprise).** It keeps your policy in force on 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people. In the Community Edition, skip this step: agents there use the key of an App instead of a sign-in.
+1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since. Protect the backup like the database itself: it contains credentials.
+2. **While 2.4 is running, make a fallback pack and keep it (Enterprise).** With it, your policy's rules stay on the machines while you use 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people. In the Community Edition, skip this step: agents there use the key of an App instead of a sign-in.
 
 **To make the fallback pack:**
 
-1. Add a second policy with the content of yours, and don't assign it. Give it `"credential": {"enforcement": "lock", "mode": "static"}`. In `gateway.base_urls`, set `anthropic` for Claude Code to the address that ends in `/llm/call/{slug}`, and `openai_responses` for Codex to the one that ends in `/llm/call/{slug}/v1`. `{slug}` is the LLM's name in its address. An address with `/x/claude-code` doesn't exist on 2.3.
+1. Add a second policy with the content of yours, and don't assign it. Give it `"credential": {"enforcement": "lock", "mode": "static"}`. In `gateway.base_urls`, set `anthropic` for Claude Code to the address that ends in `/llm/call/{slug}`, and `openai_responses` for Codex and OpenCode to the one that ends in `/llm/call/{slug}/v1`. `{slug}` is the LLM's name in its address. An address with `/x/claude-code` doesn't exist on 2.3.
 2. Publish it, and download its [files for managed machines](#files-for-managed-machines) with **All on the machine**, for each agent and platform.
 3. Save the pack and the JSON of your policies outside AI Studio. For the JSON, open **Edit policy** and copy it, or use `GET /policy-packs/{id}/versions/{version}`. You need the JSON when you upgrade again.
 
@@ -341,31 +341,34 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 - **Claude Code:** a new session doesn't start (`Couldn't load settings from Cloud gateway`).
 - **Codex:** a new session opens only while its copy of the settings is valid, which is up to an hour. Its requests are refused with `401` as soon as the gateway no longer knows the sign-in.
 - **Agents that use `tyk-ai`** start, but get no answers from the model.
+- **OpenCode** can't sign in or renew its sign-in either. Its settings are always all on the machine, so they stay. We did not test OpenCode with 2.3.
 - **Open sessions** keep the rules they started with, also when they ask for new settings and 2.3 has none (tested for 80 minutes). The gateway refuses their requests as soon as it no longer knows the sign-in.
 
 This is also so if all settings are on the machine. AI Studio doesn't remove those files.
 
 **To get the agents working on 2.3,** let them use the key of an [App](./apps.md) instead of a sign-in. There are two ways.
 
-**1. With the policy still in force,** if you have the fallback pack:
+**1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them:
 
 1. Install it over the files that are there. Users don't have to sign out.
-2. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex.
+2. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex and OpenCode.
+
+[No policy can lock the gateway's address or the credential on OpenCode](#opencode), so this pack can't either.
 
 **2. Without a policy.** Nothing restricts the agents on the machine after this:
 
-1. As an administrator of the machine, remove the files of AI Studio: on Linux `managed-settings.json` in `/etc/claude-code`, `requirements.toml` and `config.toml` in `/etc/codex`, and `tyk-ai-policy.json` in both. With device management, remove the profile or policy.
+1. As an administrator of the machine, remove the files of AI Studio: on Linux `managed-settings.json` in `/etc/claude-code`, `requirements.toml` and `config.toml` in `/etc/codex`, and in both `tyk-ai-policy.json`, which says what the pack installed. The file of the same name in `/opt/tyk-ai` belongs to `tyk-ai` and can stay. For OpenCode, see [how to remove its settings](#opencode). With device management, remove the profile or policy.
 2. Users who signed in with Claude Code's own `/login` run `claude auth logout`. Until then, Claude Code keeps asking AI Studio for its settings and doesn't start. Codex and `tyk-ai` don't need this step.
 3. Users then set up the agent with [the gateway's address and the key of their App](./proxy.md#claude-code-and-the-anthropic-sdks), or sign in to the vendor directly, if your company allows that.
 
 **Protect the App keys.** Unlike a sign-in, such a key doesn't expire by itself.
 
-- **The pack has no key in it,** only the rules, the gateway's address and, for Codex, the name of the variable. Don't add a key to it: every account on the machine can read the installed files.
+- **The pack has no key in it,** only the rules, the gateway's address and, for Codex and OpenCode, the name of the variable. Don't add a key to it: every account on the machine can read the installed files.
 - **The key is in the user's environment.** The user, the programs they start, the agent included, and an administrator of the machine can read it. Keep it in the operating system's keychain or a password manager, never in a repository, a `.env` file or a shell startup file.
 - **Give each user an App of their own,** with only the models they need and a budget.
 - **If a key gets out, or a file that has one,** deactivate the credential of that App at once, and give the user a new App.
 
-**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS and Windows were not tested.
+**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
 
 ## Set up Claude Code
 
