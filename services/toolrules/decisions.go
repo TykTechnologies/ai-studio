@@ -74,6 +74,7 @@ func (d *Decision) valid() bool {
 	return d != nil && idPattern.MatchString(d.ID) && !d.DecidedAt.IsZero() &&
 		slices.Contains(kinds, permission.Kind(d.ToolKind)) &&
 		packPattern.MatchString(d.PackID) && rulePattern.MatchString(d.PackVersion) && rulePattern.MatchString(d.RuleID) &&
+		(d.RuleID == "" || d.PackID != "") && // a rule is one of a pack
 		slices.Contains([]toolrule.Outcome{"", toolrule.Allow, toolrule.Deny, toolrule.Ask}, toolrule.Outcome(d.Outcome)) &&
 		slices.Contains([]toolrule.Mode{"", toolrule.Enforce, toolrule.LogOnly}, toolrule.Mode(d.Mode)) &&
 		gapPattern.MatchString(d.Gap)

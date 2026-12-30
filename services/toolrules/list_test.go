@@ -3,6 +3,7 @@ package toolrules
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,7 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 				i % ?, CASE i % 3 WHEN 0 THEN 'claude_code' ELSE 'codex' END, 'session-' || i / 50, 'shell', 'eng', '1', 'rule-' || i % 20,
 				CASE i % 10 WHEN 0 THEN 'deny' WHEN 1 THEN '' ELSE 'allow' END, 'enforce', CASE i % 10 WHEN 1 THEN 'not_evaluable' ELSE '' END
 			FROM generate_series(0, ?::int - 1) d, generate_series(0, ?::int - 1) i`, today, users, days, perDay).Error)
+		require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, ruleIndex(t)))
 		require.NoError(t, db.Exec("ANALYZE tool_decisions").Error)
 
 		day := today.AddDate(0, 0, 2)
@@ -137,6 +139,12 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 		}
 		require.Len(t, others, days-1)
 
+		var mode string // of the last query
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan_mode", func(tx *gorm.DB) {
+			if tx.Statement.Table == "tool_decisions" && !tx.DryRun {
+				require.NoError(t, tx.Statement.ConnPool.QueryRowContext(t.Context(), "SHOW plan_cache_mode").Scan(&mode))
+			}
+		}))
 		deny := "deny"
 		f := Filter{From: day, To: day.AddDate(0, 0, 1)}
 		with := func(change func(*Filter)) Filter { g := f; change(&g); return g }
@@ -146,6 +154,7 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 			"agent type": with(func(f *Filter) { f.AgentType = "codex" }),
 			"session":    with(func(f *Filter) { f.SessionID = "session-9" }),
 			"rule":       with(func(f *Filter) { f.PackID, f.RuleID = "eng", "rule-7" }),
+			"no matches": with(func(f *Filter) { f.PackID, f.RuleID = "eng", "rule-never" }),
 			"outcome":    with(func(f *Filter) { f.Outcome = &deny }),
 			"gap":        with(func(f *Filter) { f.Gap = GapAny }),
 			// A cursor bounds the days as well.
@@ -161,6 +170,9 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 			text := strings.Join(plan, "\n")
 			assert.Contains(t, text, mine, name)
 			assert.NotContains(t, text, "Seq Scan", "%s\n%s", name, text)
+			if name == "no matches" {
+				assert.Contains(t, text, models.ToolDecisionRuleIndex, text)
+			}
 			for _, other := range others {
 				assert.NotContains(t, text, other+" ", "%s\n%s", name, text)
 			}
@@ -168,7 +180,39 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 			rows, _, err := List(db.WithContext(ctx), f, after, 50)
 			cancel()
 			require.NoError(t, err, name)
+			assert.Equal(t, f.RuleID != "", mode == "force_custom_plan", name)
+			if name == "no matches" {
+				assert.Empty(t, rows)
+				continue
+			}
 			assert.Len(t, rows, 50, name)
 		}
 	})
+}
+
+func ruleIndex(t *testing.T) models.ConcurrentIndex {
+	t.Helper()
+	i := slices.IndexFunc(models.ConcurrentIndexes, func(i models.ConcurrentIndex) bool { return i.Name == models.ToolDecisionRuleIndex })
+	require.GreaterOrEqual(t, i, 0)
+	return models.ConcurrentIndexes[i]
+}
+
+// Partitions made after the index was built have it too.
+func TestRuleIndex_LaterPartitions_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	tables(t, db)
+	require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, ruleIndex(t)))
+	partitions := func() (names []string) {
+		require.NoError(t, db.Raw("SELECT inhrelid::regclass::text FROM pg_inherits WHERE inhparent = 'tool_decisions'::regclass ORDER BY 1").Scan(&names).Error)
+		return names
+	}
+	before := partitions()
+	last := before[len(before)-1]
+	require.NoError(t, db.Exec("DROP TABLE "+last).Error)
+	tables(t, db)
+	assert.Equal(t, before, partitions())
+	var valid int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM pg_index x JOIN pg_inherits a ON a.inhrelid = x.indexrelid
+		WHERE x.indrelid = ?::regclass AND a.inhparent = ?::regclass AND x.indisvalid`, last, models.ToolDecisionRuleIndex).Scan(&valid).Error)
+	assert.EqualValues(t, 1, valid)
 }
