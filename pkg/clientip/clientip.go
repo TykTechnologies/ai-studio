@@ -37,7 +37,10 @@ type Resolver struct {
 
 // Parse reads the setting: IP addresses and CIDR ranges with commas between
 // them, or "none". Without a value, a sender with a private address is
-// believed about the last address in the header, which it added itself.
+// believed about the last address in the header, which it added itself. A list
+// should name only proxies that add an address: "none" is right for one that
+// only passes connections on, also if its address is private. A sender on a
+// Unix socket is believed about the last address with every value.
 func Parse(value string) (*Resolver, error) {
 	value = strings.TrimSpace(value)
 	r := &Resolver{set: value != ""}
@@ -166,7 +169,7 @@ func (r *Resolver) warn(peer netip.Addr, why string) {
 	if last != 0 && now-last < int64(time.Hour) || !r.warned.CompareAndSwap(last, now) {
 		return
 	}
-	log.Warn().Str("sender", peer.String()).Msgf("A request came with %s, but %s. If the request came through your proxy or load balancer, set %s to the addresses of all your proxies.", header, why, Setting)
+	log.Warn().Str("sender", peer.String()).Msgf("A request came with %s, but %s. If the request came through your proxy or load balancer, set %s to the addresses of all your proxies that add the client's address to the header, or to none if they only pass connections on.", header, why, Setting)
 }
 
 // Install has gin's ClientIP return the resolver's address on every route of

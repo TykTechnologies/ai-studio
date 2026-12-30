@@ -60,7 +60,8 @@ describe("RateLimitingSettings", () => {
     apiClient.get.mockImplementation((url) => Promise.resolve(url === "/secrets" ? secretsResponse : { data: { data: { settings: [], llm_namespaces: [], client_address: "203.0.113.9" } } }));
     renderPage();
     expect(await screen.findByText("203.0.113.9")).toBeInTheDocument();
-    expect(screen.getByText(/set TRUSTED_PROXIES to the addresses of all your proxies/)).toBeInTheDocument();
+    expect(screen.getByText(/set TRUSTED_PROXIES to the addresses of all your proxies that add the client.s address/i)).toBeInTheDocument();
+    expect(screen.getByText(/set TRUSTED_PROXIES to none, also if its address is private/)).toBeInTheDocument();
   });
 
   it("shows a fieldset per namespace with the fallback warning, and never the stored password", async () => {
