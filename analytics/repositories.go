@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -23,6 +25,26 @@ const maxCachedRepositories = 10_000
 type repositories struct {
 	db  *gorm.DB
 	ids *lrucache.Cache[uint]
+
+	// reports says whether any report counts, as read at reportsAt.
+	mu        sync.Mutex
+	reports   bool
+	reportsAt time.Time
+}
+
+// reportsEvery is how often a process looks whether there are any reports of
+// working copies. While there are none, storing calls costs no other query.
+const reportsEvery = 5 * time.Second
+
+func (s *repositories) hasReports(now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.reportsAt.IsZero() && now.Sub(s.reportsAt) < reportsEvery {
+		return s.reports, nil
+	}
+	has, err := models.HasVCSReports(s.db, now)
+	s.reports, s.reportsAt = has, now // also after an error: not one for each call
+	return has, err
 }
 
 func newRepositories(db *gorm.DB) *repositories {
@@ -32,6 +54,7 @@ func newRepositories(db *gorm.DB) *repositories {
 // stamp sets the columns of records. When the repositories cannot be read or
 // written, the records are stored without: that is no reason to lose spend.
 func (s *repositories) stamp(records ...*models.LLMChatRecord) {
+	s.fromReports(records)
 	found := map[string]uint{}
 	var missing []vcsref.Reference
 	for _, rec := range records {
@@ -64,6 +87,42 @@ func (s *repositories) stamp(records ...*models.LLMChatRecord) {
 		}
 		if id, ok := found[rec.VCS.Repository]; ok {
 			rec.VCSRepositoryID, rec.VCSRevision = &id, rec.VCS.Revision
+		}
+	}
+}
+
+// fromReports gives the calls of a session that did not say on what they worked
+// the working copy that tyk-ai reported for it (models.VCSReport).
+func (s *repositories) fromReports(records []*models.LLMChatRecord) {
+	session := func(rec *models.LLMChatRecord) (models.SessionKey, bool) {
+		key, ok := models.SessionKeyOf(rec)
+		// Only a signed-in user reports.
+		return key, ok && key.UserID != 0 && rec.VCS.Repository == "" && !rec.InteractionType.OwnCall()
+	}
+	var keys []models.SessionKey
+	seen := map[models.SessionKey]bool{}
+	for _, rec := range records {
+		if key, ok := session(rec); ok && !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	now := time.Now()
+	has, err := s.hasReports(now)
+	var reports map[models.SessionKey]vcsref.Reference
+	if has {
+		reports, err = models.SessionVCSReports(s.db, keys, now)
+	}
+	if err != nil {
+		logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", len(keys)).
+			Msg("Reports of working copies not read; calls of these sessions may be stored without a repository")
+	}
+	for _, rec := range records {
+		if key, ok := session(rec); ok {
+			rec.VCS = reports[key]
 		}
 	}
 }

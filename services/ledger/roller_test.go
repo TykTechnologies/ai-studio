@@ -1000,11 +1000,21 @@ func TestStartRepositoryRetention(t *testing.T) {
 		require.NoError(t, db.Model(&models.VCSRepository{}).Order("url").Pluck("url", &out).Error)
 		return out
 	}
+	for session, until := range map[string]time.Duration{"over": -time.Minute, "counts": time.Hour} {
+		require.NoError(t, db.Create(&models.VCSReport{AppID: 1, UserID: 2, SessionID: session, Type: "git", Repository: "https://example.com/old", ReceivedAt: now, ExpiresAt: now.Add(until)}).Error)
+	}
+	reports := func() (out []string) {
+		require.NoError(t, db.Model(&models.VCSReport{}).Order("session_id").Pluck("session_id", &out).Error)
+		return out
+	}
 	StartRepositoryRetention(db, &leader{}, 2)()
 	assert.Len(t, left(), 2, "another replica leads")
+	assert.Len(t, reports(), 2, "another replica leads")
 	stop := StartRepositoryRetention(db, leading(), 2)
+	assert.Eventually(t, func() bool { return len(reports()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	time.Sleep(200 * time.Millisecond)
 	stop()
+	assert.Equal(t, []string{"counts"}, reports())
 	assert.Len(t, left(), 2, "the index on calls is not there yet")
 	require.NoError(t, models.EnsureConcurrentIndexes(t.Context(), db))
 	stop = StartRepositoryRetention(db, leading(), 2)

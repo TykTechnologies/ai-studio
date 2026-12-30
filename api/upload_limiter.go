@@ -21,6 +21,9 @@ var (
 	// call each second. The 86,400 that one such agent makes in a day offline
 	// take half an hour.
 	uploadDecisions = uploadRate{3000, time.Minute}
+	// uploadReports is for reports of working copies, one for each start of a
+	// session.
+	uploadReports = uploadRate{120, time.Minute}
 )
 
 // uploadLimiter limits the uploads of each user, in memory and so per replica.
