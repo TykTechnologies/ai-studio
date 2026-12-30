@@ -176,6 +176,15 @@ func TestToolDecisionSettings(t *testing.T) {
 	}
 	_, _, got = call("GET", nil, f.admin.APIKey)
 	assert.Equal(t, 7, got.RetentionDays)
+
+	// Nothing is saved if the answer cannot be made.
+	db := f.api.service.DB
+	require.NoError(t, db.Migrator().RenameTable("tool_decisions", "tool_decisions_away"))
+	code, _, _ = call("PUT", map[string]any{"retention_days": 1}, f.admin.APIKey)
+	assert.Equal(t, http.StatusInternalServerError, code)
+	days, err := models.ToolDecisionRetentionDays(db)
+	require.NoError(t, err)
+	assert.Equal(t, 7, days)
 	withDeviceGrant(t, false)
 	code, _, _ = call("GET", nil, f.admin.APIKey)
 	assert.Equal(t, http.StatusPaymentRequired, code)
