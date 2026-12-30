@@ -729,6 +729,7 @@ func TestPurge_SQLiteZones(t *testing.T) {
 // right after a seal, leave late records alone. A seal with a time from a clock
 // that was far ahead doesn't.
 func TestPurge_LateWaitsAfterSeal_Postgres(t *testing.T) {
+	assert.Equal(t, reportTime, New(nil, performance(0)).lateAfter, "tests of other things turn it off")
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, c := purger(t, db, nil)
 		day := ago(60)
