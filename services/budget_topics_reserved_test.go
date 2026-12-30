@@ -1,4 +1,4 @@
-package eventbridge_test
+package services
 
 import (
 	"testing"
@@ -12,6 +12,8 @@ import (
 )
 
 // Every budget alert is on a reserved topic, and nothing else of budget.* is.
+// Here and not in pkg/eventbridge: a plugin's go.mod follows the tests of the
+// packages it uses.
 func TestBudgetAlertTopicsAreReserved(t *testing.T) {
 	for _, topic := range []string{
 		budget.TopicIdentityThreshold,
