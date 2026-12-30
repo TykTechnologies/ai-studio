@@ -139,16 +139,21 @@ func TestGetAppByID_StoresAnInactiveApp(t *testing.T) {
 // The agent registry refuses a suspended agent, not its App, which would stay
 // off until the next refresh after the agent is resumed.
 func TestGetAppByID_LeavesASuspendedAgentToTheRegistry(t *testing.T) {
-	resetAgents(t)
-	h, hub, id, _ := appRefreshFixture(t, time.Minute)
-	suspended := readyAppNamed(id, "agent")
-	suspended.App.IsActive, suspended.App.Kind = false, models.AppKindAgent
-	suspended.App.Agent = &pb.AgentAppConfig{AppId: uint32(id), Status: models.AgentStatusSuspended}
-	hub.set(suspended, nil)
-	got, err := h.GetAppByID(id)
-	require.NoError(t, err)
-	assert.True(t, got.(*database.App).IsActive)
-	assert.NotNil(t, suspendedAgentApp(id), "refused as a suspended agent")
+	for registry, served := range map[string]bool{models.AgentStatusSuspended: true, models.AgentStatusActive: false} {
+		t.Run("the registry says "+registry, func(t *testing.T) {
+			resetAgents(t)
+			h, hub, id, _ := appRefreshFixture(t, time.Minute)
+			installAgentLists(agentsList(agentCfg(uint32(id), registry, "")))
+			suspended := readyAppNamed(id, "agent")
+			suspended.App.IsActive, suspended.App.Kind = false, models.AppKindAgent
+			suspended.App.Agent = agentCfg(uint32(id), models.AgentStatusSuspended, "")
+			hub.set(suspended, nil)
+			got, err := h.GetAppByID(id)
+			require.NoError(t, err)
+			assert.Equal(t, served, got.(*database.App).IsActive)
+			assert.Equal(t, served, suspendedAgentApp(id) != nil, "one of the two refuses it")
+		})
+	}
 }
 
 // An App deleted in Studio, or moved to another namespace, is served no more;

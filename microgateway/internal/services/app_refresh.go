@@ -137,11 +137,13 @@ func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uin
 	if resp.App == nil || resp.App.Id != uint32(id) {
 		return errors.New("the control plane answered with another App or none")
 	}
-	if resp.App.Agent != nil {
-		// A suspended agent's App arrives inactive. As in a snapshot
-		// (storeAgentAppsActive), it is stored active and the agent registry
-		// refuses it: it hears of a resumed agent at once, the App only at
-		// the next refresh.
+	// A suspended agent's App arrives inactive. As in a snapshot
+	// (storeAgentAppsActive), it is stored active when the agent registry
+	// refuses it: the registry hears of a resumed agent at once, the App only
+	// at the next refresh. A registry that has not heard of the suspension
+	// yet leaves the App inactive.
+	noteSentAgents(resp.App)
+	if resp.App.Agent != nil && suspendedAgentApp(id) != nil {
 		resp.App.IsActive = true
 	}
 	if err := storePulledApp(h.db, resp.App); err != nil {
