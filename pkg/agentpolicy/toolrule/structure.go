@@ -173,45 +173,220 @@ func (c *command) odd() bool {
 // a name means.
 var cmdWord = regexp.MustCompile(`(?i)(^|[&|()\n@]|\belse\b|\bdo\b)[\s@,;=]*((if|for|start|doskey|assoc|ftype|path|prompt|ren|rename|goto|subst)\b)`)
 
+// cmdJoined is a name in cmd.exe with an argument that no blank comes before:
+// some characters end any name, and more of them that of a builtin. The name can be
+// that of a command which cmd.exe gets without quotes. cmdSplits also looks after
+// call, at names in quotes, and at builtins first.
 var (
-	// cmdName and cmdPart are all that a line of cmd.exe may consist of to be
-	// understood: names of programs, words, texts in double quotes, what
-	// separates commands, and redirections. In a text, & would count as well if
-	// cmd.exe removes the quotes around it.
-	cmdName = regexp.MustCompile(`^[ \t]*[A-Za-z0-9_][A-Za-z0-9_.:\\-]*`)
-	cmdPart = regexp.MustCompile("^(?:[ \t]+|(?:[A-Za-z0-9_.:/\\\\=,+~@*?-]|\"[^\"&|<>^%!()\\x00-\\x1f\\x7f]*\")+|[0-9]?>&[12]|[0-9]?>>?[ \t]*[A-Za-z0-9_.:\\\\-]+)")
-	cmdNext = regexp.MustCompile(`^(?:&&?|\|\|?)`)
+	cmdJoined = regexp.MustCompile(`(?i)(` + cmdStart + `(?:` + cmdNested + `)*)(?:([^\s&|<>()/;,="]+)(?:(/)|[;,=])|` + cmdBuiltin + `)`)
+	cmdSplits = regexp.MustCompile(`(?i)(` + cmdStart + `(?:` + cmdNested + `|call[\s,;=]+)*)(?:` + cmdBuiltin + `|([^\s&|<>()/;,="]+|"[^"\n]*")(?:(/)|[;,=]))`)
 )
 
-// cmdJoined is a name in cmd.exe with an argument that no blank comes before:
-// some characters end any name, and more of them that of a builtin.
-var cmdJoined = regexp.MustCompile(`(?i)((?:^|[&|()\n@])[\s@,;=]*)(?:([^\s&|<>()/;,="]+)(?:(/)|[;,=])|(assoc|call|cd|chdir|color|copy|date|del|dir|echo|erase|ftype|md|mkdir|mklink|move|path|popd|prompt|pushd|rd|ren|rename|rmdir|set|start|time|title|type|ver|vol)([.:\\+\[\]]))`)
+const (
+	cmdStart   = `(?:^|[&|()\n@])[\s@,;=]*`
+	cmdNested  = `(?:[^\s&|<>()"]*[\\/])?cmd(?:\.exe)?(?:\s+/\S+)*\s+//?[ckr]\s[\s@,;=]*`
+	cmdBuiltin = `(assoc|call|cd|chdir|color|copy|date|del|dir|echo|erase|ftype|md|mkdir|mklink|move|path|popd|prompt|pushd|rd|ren|rename|rmdir|set|start|time|title|type|ver|vol)([.:\\+\[\]])`
+)
 
 // cmdApart is the text with a blank after such names.
 func cmdApart(text string) string { return cmdJoined.ReplaceAllString(text, "$1$2$4 $3$5") }
 
-// cmdPlain reports whether the text is one that cmd.exe reads as it looks.
+// cmdSplit is the text with a blank after the names that cmdSplits finds, also
+// after one that follows another. ok: there are no more of them.
+func cmdSplit(text string) (split string, ok bool) {
+	for range 8 {
+		next := cmdSplits.ReplaceAllString(text, "$1$2$4 $3$5")
+		if next == text {
+			return text, true
+		}
+		text = next
+	}
+	return text, false
+}
+
+// cmdJoins are the text as cmd.exe reads it where a semicolon ends no command: it
+// is a part of an argument, or separates two. Backslashes are escaped in it.
+func cmdJoins(text string) []string {
+	var part, blank strings.Builder
+	quoted, found := false, false
+	for i := range len(text) {
+		b := text[i]
+		quoted = quoted != (b == '"') && b != '\n'
+		if b == ';' && !quoted {
+			found = true
+			part.WriteString(`\;`)
+			blank.WriteByte(' ')
+			continue
+		}
+		part.WriteByte(b)
+		blank.WriteByte(b)
+	}
+	if !found {
+		return nil
+	}
+	return []string{part.String(), blank.String()}
+}
+
+// cmdPlain reports whether a text that cmd.exe gets as an argument is one that it
+// reads as it looks.
 func cmdPlain(text string) bool {
-	if cmdWord.MatchString(text) || cmdJoined.MatchString(text) {
-		return false
+	return !cmdWord.MatchString(text) && !cmdJoined.MatchString(text) && cmdLine(text, true)
+}
+
+// What a line of cmd.exe may consist of to be understood: commands with a plain
+// name, arguments with a blank between them, and redirections. All else is on no
+// list, also what is only unusual.
+var (
+	cmdBlanks = regexp.MustCompile(`^[ \t]+`)
+	// cmdName is a name without quotes, a path, or a path in quotes.
+	cmdName = regexp.MustCompile(`^(?:[A-Za-z0-9_.\\][A-Za-z0-9_.\\:+~-]*|\$[A-Za-z_][A-Za-z0-9_.:]*|"[A-Za-z0-9_ .\\/:+~()-]+")`)
+	// cmdQuotes is a text in quotes, and cmdPassed one in a text that is in quotes
+	// itself: an & in it would count if cmd.exe removes the outer ones.
+	cmdQuotes = regexp.MustCompile(`^"[^"%\x00-\x08\x0a-\x1f\x7f]*"`)
+	cmdPassed = regexp.MustCompile(`^"[^"&|<>^%!()\x00-\x1f\x7f]*"`)
+	cmdFile   = regexp.MustCompile(`^(?:[0-9]?>&[12]|(?:[0-9]?>>?|<)[ \t]*(?:[A-Za-z0-9_.:/\\$-]+|"[A-Za-z0-9_ .:/\\$-]+"))`)
+	cmdHidden = regexp.MustCompile(`^\.+[^.\\]`)
+	// cmdAlone is a redirection without a command, which is what &> is there.
+	cmdAlone = regexp.MustCompile(`^>[ \t]*(?:/dev/null|(?i:nul))[ \t]*(?:$|&&?|\|\|)`)
+	cmdNext  = regexp.MustCompile(`^(?:&&?|\|\|?|\r?\n)`)
+	// cmdItself is cmd.exe.
+	cmdItself = regexp.MustCompile(`^(?:.*[\\/])?cmd(?:\.exe)?$`)
+	// cmdParts are builtins that take a list of files, in which other characters
+	// than a blank separate them too.
+	cmdParts = "copy del erase md mkdir mklink move rd ren rename rmdir type"
+)
+
+// cmdLine reports whether all of a line is on the list. passed: it is an argument.
+func cmdLine(text string, passed bool) bool {
+	ends := func() bool { return text == "" || strings.IndexByte(" \t\r\n&|<>", text[0]) >= 0 }
+	quotes := cmdQuotes
+	if passed {
+		quotes = cmdPassed
 	}
 	for {
+		text = text[len(cmdBlanks.FindString(text)):]
+		if s := cmdAlone.FindString(text); s != "" {
+			text = text[len(s):] // it runs nothing
+			if text == "" {
+				return true
+			}
+			continue
+		}
 		name := cmdName.FindString(text)
-		if text = text[len(name):]; name == "" || text != "" && strings.IndexByte(" \t&|", text[0]) < 0 {
+		if text = text[len(name):]; !cmdNamed(name) || !ends() || text != "" && (text[0] == '<' || text[0] == '>') {
 			return false
 		}
-		for n := -1; n != 0; text = text[n:] {
-			n = len(cmdPart.FindString(text))
+		if passed && cmdHidden.MatchString(name) {
+			return false // where a backslash escapes, it can have been .\name
 		}
-		if text == "" {
-			return true
+		name = strings.ToLower(strings.Trim(name, `"`))
+		variable := name[0] == '$' // PowerShell; it is no program
+		for {
+			blank := cmdBlanks.FindString(text)
+			text = text[len(blank):]
+			if text == "" {
+				return true
+			}
+			if cmdNext.MatchString(text) {
+				break
+			}
+			if file := cmdFile.FindString(text); file != "" {
+				if text = text[len(file):]; !ends() {
+					return false
+				}
+				continue
+			}
+			n, parted := cmdArgument(text, quotes, variable)
+			if n == 0 || blank == "" {
+				return false
+			}
+			if parted && has(cmdParts, name) {
+				return false
+			}
+			switch shell := cmdItself.MatchString(name); {
+			case shell && text[0] == '/': // an option
+			case shell && text[0] == '"': // a text that is read by itself, or a name
+				if strings.IndexByte(text[1:], '"') != n-2 {
+					return false
+				}
+				name, _, _ = strings.Cut(strings.ToLower(text[1:n-1])+" ", " ")
+			case shell || name == "call":
+				if !cmdNamed(text[:n]) {
+					return false
+				}
+				name = strings.ToLower(strings.Trim(text[:n], `"`))
+			}
+			if text = text[n:]; !ends() {
+				return false
+			}
 		}
 		next := cmdNext.FindString(text)
-		if next == "" {
-			return false
-		}
 		text = text[len(next):]
+		if strings.HasSuffix(next, "\n") {
+			if text = strings.TrimLeft(text, " \t\r\n"); text == "" {
+				return true
+			}
+		}
 	}
+}
+
+// cmdNamed reports whether a name is on the list, and the program that it looks
+// like.
+func cmdNamed(name string) bool {
+	return name != "" && cmdName.FindString(name) == name && !unusual(strings.Trim(name, `"`))
+}
+
+// cmdDots are the builtins that are often written with dots after them.
+var cmdDots = regexp.MustCompile(`(?i)^(?:cd|chdir|echo)\.+$`)
+
+// unusual reports whether Windows can run another program than the one that a name
+// looks like: one in the current directory of a drive, or one with a short name, or
+// with an ending that Windows leaves out.
+func unusual(name string) bool {
+	if name == "." || name == ".." || name == ":" || strings.HasPrefix(name, "$") || cmdDots.MatchString(name) {
+		return false
+	}
+	if at := strings.LastIndexByte(name, ':'); at >= 0 {
+		if at != 1 || len(name) > 2 && name[2] != '\\' && name[2] != '/' {
+			return true
+		}
+		if len(name) == 2 {
+			return false // the drive
+		}
+	}
+	last := name[strings.LastIndexAny(name, `\/`)+1:]
+	return last == "" || strings.Contains(last, "~") || strings.Trim(last, ". ") != strings.TrimLeft(last, ".")
+}
+
+// cmdArgument is the length of the argument that text starts with, 0 for one that is
+// not on the list. parted: a character in it can separate two. variable: an
+// argument of an assignment of PowerShell.
+func cmdArgument(text string, quotes *regexp.Regexp, variable bool) (n int, parted bool) {
+	for n < len(text) {
+		switch b := text[n]; {
+		case b == '"':
+			if n > 0 && strings.IndexByte("=:,", text[n-1]) < 0 {
+				return 0, false
+			}
+			q := len(quotes.FindString(text[n:]))
+			if n += q; q == 0 || n < len(text) && strings.IndexByte(" \t\r\n&|<>;,", text[n]) < 0 {
+				return 0, false
+			}
+		case b == ',' || b == ';' || b == '=':
+			if n == 0 && !variable {
+				return 0, false
+			}
+			n++
+			parted = parted || n < len(text) && strings.IndexByte(" \t\r\n&|<>", text[n]) < 0
+		case 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || strings.IndexByte(`_./\:+~@*?$[]{}()-`, b) >= 0:
+			n++
+		case b == '!' && quotes == cmdQuotes: // two of them are looked for elsewhere
+			n++
+		default:
+			return n, parted
+		}
+	}
+	return n, parted
 }
 
 const (

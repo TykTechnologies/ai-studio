@@ -266,6 +266,120 @@ func TestEvaluate_CommandPromptNames(t *testing.T) {
 	}
 }
 
+// For cmd.exe, only the usual forms are understood.
+func TestEvaluate_CommandPrompt(t *testing.T) {
+	deny := rules(t, "deny shell:other*", "deny shell:del important*")
+	at := func(shell Shell, line string) Decision {
+		return deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: shell})
+	}
+	for _, line := range []string{
+		`cmd /c "C:\my dir\other.exe" x`, `cmd /k "C:\my dir\other.exe" x`, `cmd /c "C:\my dir\other" x`, `cmd /c "C:\my dir\other.exe"`, `cmd /c "\\srv\my share\other.exe" x`, `cmd /c call "C:\my dir\other.exe" x`,
+		`cmd /d /s /c "other x"`, `cmd.exe /c other x`, `cmd /c "cd a && other x"`, "C:other x", `cmd /c "C:other x"`, `cd C:\a && C:other x`,
+	} {
+		for _, shell := range []Shell{"", POSIX, PowerShell} {
+			assert.Equal(t, Deny, at(shell, line).Outcome, "%q for %q", line, shell)
+		}
+	}
+	for _, line := range []string{`cmd /s /c ""C:\my dir\other.exe" x"`, `"C:\my dir\other.exe" x`, `call "C:\my dir\other.exe" x`, "call other x", "del important", "del/q x & other"} {
+		assert.Equal(t, Deny, at("", line).Outcome, "%q", line)
+	}
+	assert.Equal(t, Deny, at(PowerShell, `& "C:\my dir\other.exe" x`).Outcome)
+	assert.Equal(t, Deny, at(PowerShell, `powershell -File a.ps1 -c x; other x`).Outcome)
+	for _, line := range []string{
+		"call ,other x", "call , other", "call other=x", "call OTHER.EXE/x y", "call x ,other & call =other", "call\tother;x", `cmd /c "call ,other x"`,
+		"cmd /c other;x", "cmd /c del;important >x", "cmd /c del x;important", "cmd /c x & cmd.exe /d /c del;important", `cmd /c call;.\a\..\other/x y`, `C:\a\cmd.exe /c call;.\other/x`, "cmd /c call other;x", "cmd /c ;other x", "cmd /c cmd /c del;important",
+		"cmd /cother /c echo", "cmd /q/cother x /c dir", "cmd /kother /c echo", "cmd /q /cother",
+		"del ,important", "del ;important", "del =important", `cmd /c "del ,important"`, "del x,important", "x.cmd ,other",
+		"other. x", ".\\OTHERX~1.EXE x", `x"y" z`, `x a"b"`, `x "a"b`, "(x)", "x\u00a0y", "x \u00e9", "x `y", ">a x", "@x",
+	} {
+		got := at("", line)
+		assert.True(t, got.Outcome == Deny || got.Gap != "", "%q: %+v", line, got)
+	}
+	for _, line := range []string{`'C:\a\OTH~1.EXE' x`, `"C:\a\OTH~1.EXE" x`, `C:\\a\\OTH~1.EXE x`, "C:/a/OTH~1.EXE x"} {
+		assert.Equal(t, Decision{Gap: NotUnderstood}, at(POSIX, line), "%q", line)
+	}
+	for _, line := range []string{`"C:\a\npm.cmd" test`, `'C:\Program Files\nodejs\npm.cmd' test`, `C:\a\npm.cmd test`} {
+		assert.Equal(t, Decision{}, at(POSIX, line), "%q", line)
+	}
+	for _, line := range []string{
+		"npm test", "npm run build -- --mode=a,b", `git commit -m "fix(a): b, and c & d"`, `git log --since="2 days ago" --format=oneline`, `cd C:\work\repo && git status`, "cd /d D:\\work", "cd..", "cd ..", "dir /s /b *.sln",
+		"npm test > out.txt 2>&1", "npm test 2>nul", `findstr /s /i "a|b" *.txt`, `rg -n "a" -g "!b"`, "call npm install", `cmake -S . -B b -G "Visual Studio 17"`, "msbuild A.sln /t:Build /p:Configuration=Release", "./gradlew test",
+		`.\gradlew.bat test`, "cd a; npm test", "Get-Content a.txt | Select-Object -First 5", "mkdir a\nnpm test\n", "npm test &>/dev/null", `cmd /c "npm test"`, "cmd /c npm test", "cmd /c npm run build -- --mode=a,b", "cmd /c dir /s", `cmd /c "C:\Program Files\nodejs\npm.cmd" test`,
+	} {
+		assert.Equal(t, Decision{}, at("", line), "%q", line)
+	}
+}
+
+// A rule can also name an argument.
+func TestEvaluate_CommandPromptArguments(t *testing.T) {
+	deny := rules(t, "deny shell:del *important*", "deny shell:other *important*", "deny shell:other x;y*", "deny shell:other *wipe*")
+	first := rules(t, "deny shell:del important*")
+	at := func(set *Set, shell Shell, line string) Decision {
+		return set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: shell})
+	}
+	for _, line := range []string{
+		`cmd /c "del /q; important"`, `cmd /c "del /q; important >x"`, `cmd /c "other x;important"`, `cmd /c "echo a & other x;important"`, `cmd /c "echo a & other x;y"`,
+		`cmd /c "call del.\important"`, `cmd /c "call call del\important"`, `cmd /c call del.\important`,
+	} {
+		for _, shell := range []Shell{"", POSIX, PowerShell} {
+			got := at(deny, shell, line)
+			assert.True(t, got.Outcome == Deny || shell == POSIX && got.Gap != "", "%q for %q: %+v", line, shell, got)
+		}
+	}
+	for _, line := range []string{
+		`cmd /c "other";wipe`, `cmd /k "C:\my dir\other.exe";wipe`, `call cmd /c "other";wipe`, "cmd /c other x;important",
+		`cmd /c "del";important`, `cmd /c "del"; .\important`, `cmd /c "del";x;important`, `cmd /c "del",important`, `cmd /c del "a"; important`, "cmd /c del /q; important", "echo a & del /q; important", "echo a & other x;important",
+		"echo a & other x; important", "echo a & other x;y", `call del.\important`, `call del\x important`, `echo a & call;call call del\important`, `del\x;"important"`, `del\x,"important"`, `del\x="important"`, `echo a & del\x;"important"`, "call cmd /c del\\important",
+	} {
+		assert.Equal(t, Deny, at(deny, "", line).Outcome, "%q", line)
+	}
+	for _, line := range []string{`cmd /c "del";x;important`, `cmd /c "del" x,important`, `cmd /c "del /q" x,important`, `cmd /c "del"x important`, `del\x;"important"`, "call" + strings.Repeat(";call", 20) + " x"} {
+		got := at(first, "", line)
+		assert.True(t, got.Outcome == Deny || got.Gap != "", "%q: %+v", line, got)
+	}
+	// What follows a line break is read as a line, or not understood.
+	for _, line := range []string{"cd a\ndel important", "cd a\r\ndel important", "cd a\rdel important", "cmd /c cd a\ndel important", "cd a;\ndel important", "echo \"a\ndel important\"", "cd a ^\ndel important", "(cd a\ndel important)", "cd a &&\n\ndel important"} {
+		got := at(first, "", line)
+		assert.True(t, got.Outcome == Deny || got.Gap != "", "%q: %+v", line, got)
+	}
+	for _, line := range []string{"cmd /c \"cd a\ndel important\"", "cmd /c \"cd a\nnpm test\"", "cmd /c \"cd a\r\ndel important\"", "cmd /c \"cd a\rdel important\""} {
+		for _, shell := range []Shell{"", POSIX, PowerShell} {
+			got := at(first, shell, line)
+			assert.True(t, got.Outcome == Deny || got.Gap != "", "%q for %q: %+v", line, shell, got)
+		}
+	}
+	allow := rules(t, "allow shell:cd a", "allow shell:npm test")
+	assert.Equal(t, Allow, at(allow, "", "cd a; npm test").Outcome)
+	for _, line := range []string{"cd a; npm test", "call npm test", `call .\a\b.bat x`, "call npm run a:b -- --x=a,b", `cmd /c "npm test" 2>&1`, `cmd /c "npm" test`, "git add .; git commit -m \"a; b\"; git push", "npm test -- --a=b --c=d,e"} {
+		assert.Equal(t, Decision{}, at(deny, "", line), "%q", line)
+	}
+}
+
+// Where the system or the shell ignores the case of a program's name, so does a
+// deny rule. An allow rule needs the name as it is.
+func TestEvaluate_CaseOfNames(t *testing.T) {
+	for _, tc := range []struct{ rule, line, denied, not string }{ // OS/shell
+		{"Remove-Item*", `A.B\Remove-Item x`, "windows/ windows/powershell linux/powershell linux/", ""},
+		{"Remove-Item*", "remove-item x", "windows/ windows/powershell linux/powershell linux/ darwin/posix", "linux/posix"},
+		{"Remove-Item x*", "REMOVE-ITEM x", "windows/ windows/powershell linux/powershell", "linux/posix"},
+		{"Remove-Item X*", "remove-item x", "", "windows/ windows/powershell linux/powershell linux/posix"},
+		{"Other *", `C:\a\other.exe x`, "windows/ windows/powershell", ""},
+		{"other *", `C:\a\Other.exe x`, "windows/ windows/powershell", ""},
+	} {
+		deny, allow := rules(t, "deny shell:"+tc.rule), rules(t, "allow shell:"+tc.rule)
+		for want, where := range map[Outcome]string{Deny: tc.denied, "": tc.not} {
+			for _, at := range strings.Fields(where) {
+				os, shell, _ := strings.Cut(at, "/")
+				call := Call{Kind: permission.Shell, Command: tc.line, OS: os, Shell: Shell(shell)}
+				assert.Equal(t, want, deny.Evaluate(call).Outcome, "%s: %q at %s", tc.rule, tc.line, at)
+				if tc.line == "remove-item x" {
+					assert.Empty(t, allow.Evaluate(call).Outcome, "%s: %q at %s", tc.rule, tc.line, at)
+				}
+			}
+		}
+	}
+}
+
 // What only PowerShell runs is of no interest where the client says that the
 // shell is another one, and the other way round.
 func TestEvaluate_NamedShell(t *testing.T) {

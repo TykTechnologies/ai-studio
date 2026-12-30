@@ -1,6 +1,7 @@
 package toolrule
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -145,6 +146,11 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		}
 	}
 
+	// Where a backslash escapes, a path loses those that are not quoted.
+	if l.os == "windows" && unusual(words[0].text) &&
+		(l.powershell || strings.Contains(words[0].text, `\`) || !strings.Contains(c.src[words[0].start:r.end], `\`)) {
+		l.missing |= notUnderstood
+	}
 	if !l.powershell {
 		l.evaluated.command(c.src, words)
 		if tables(name, words[1:]) {
@@ -158,7 +164,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	if l.foreign && name == "iex" { // a shell of Elixir elsewhere
 		name = "invoke-expression"
 	}
-	texts, file, exact := scripts(name, words, c.stdin)
+	texts, file, exact := scripts(name, words, c.src[words[0].start:max(r.end, words[0].start)], c.stdin)
 	exact = exact && (l.foreign || name != "pwsh" && name != "powershell")
 	switch {
 	case exact:
@@ -236,8 +242,19 @@ func (l *line) script(shell, text string, depth int) {
 		if !cmdPlain(text) {
 			l.missing |= notUnderstood
 		}
-		l.parse(cmdApart(strings.ReplaceAll(text, `\`, `\\`)), depth)
+		other := strings.ReplaceAll(text, `\`, `\\`)
+		apart := cmdApart(other)
+		l.parse(apart, depth)
 		l.parse(text, depth)
+		split, ok := cmdSplit(other)
+		if !ok {
+			l.missing |= notUnderstood
+		}
+		for _, text := range append(cmdJoins(split), split) {
+			if text != apart {
+				l.parse(text, depth)
+			}
+		}
 	case has("powershell pwsh invoke-expression", shell):
 		if !powershell {
 			l.parse(text, depth)
@@ -334,6 +351,12 @@ func (l *line) names(name string) []string {
 		for _, ending := range []string{".exe", ".cmd", ".bat", ".com"} {
 			base = strings.TrimSuffix(base, ending)
 		}
+	}
+	if l.os == "windows" {
+		if len(base) > 2 && base[1] == ':' {
+			base = base[2:] // in the current directory of that drive
+		}
+		base = cmp.Or(strings.TrimRight(base, ". "), base)
 	}
 	if base == "" {
 		return []string{name}

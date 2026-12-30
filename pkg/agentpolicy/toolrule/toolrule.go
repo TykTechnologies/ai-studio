@@ -145,7 +145,9 @@ type rule struct {
 	Rule
 	kind permission.Kind
 	// text is the pattern of a shell rule, and server and tool of an MCP one.
-	text   glob
+	text glob
+	// named is text with the program's name in lower case, nil if it is so already.
+	named  glob
 	server string
 	tool   glob
 	// agentServer and agentTool are the same as an agent spells them.
@@ -166,6 +168,10 @@ func NewSet(rules []Rule) (*Set, error) {
 		switch p.Kind {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
+			name, _, _ := strings.Cut(p.Pattern, " ")
+			if lower := strings.ToLower(name); lower != name {
+				out.named = newGlob(lower + p.Pattern[len(name):])
+			}
 		case permission.MCP:
 			out.server, out.tool = p.Server, newGlob(p.Tool)
 			out.agentServer, out.agentTool = agentName(p.Server), newGlob(agentName(p.Tool))

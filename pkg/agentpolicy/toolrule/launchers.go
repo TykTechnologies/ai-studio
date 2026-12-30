@@ -16,7 +16,7 @@ const alwaysRun = `
 		compgen complete fc repeat bunx cross-env cross-env-shell dotenv concurrently
 		sftp start forfiles runas mshta rundll32 wmic schtasks exist not defined errorlevel cmdextversion
 		irb pry ghci ipython ipython3 bpython ocaml ftp gunicorn explorer regsvr32
-		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua
+		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua wt
 		uname26 i386 i486 i586 i686 athlon x86_64 ia64 ppc ppc32 ppc64 ppc64le ppcle s390 s390x sparc sparc32 sparc64 mips mips32 mips64 parisc parisc32 parisc64 alpha arm armv7l aarch64
 		runcon choom uclampset openvt newgrp logsave scriptlive catchsegv fakechroot eatmydata nocache cpulimit timelimit trickle softlimit chpst setuidgid envdir envuidgid tini dumb-init
 		debconf debconf-apt-progress debugfs dpkg-architecture ssh-agent gpg-agent gdbserver lldb-server ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 pee zrun ccache distcc sccache rvm fstab-decode

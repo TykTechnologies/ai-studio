@@ -25,8 +25,12 @@ type line struct {
 	foreign bool
 	// powershell: the text is read as PowerShell does.
 	powershell bool
+	// anyCase: the names of programs can be written in any case.
+	anyCase bool
 	// commands are the simple commands anywhere in it, as each shell reads it.
 	commands []simple
+	// joined are more of them, which no allow rule has to agree with.
+	joined []simple
 	// missing is why commands may lack something of the line.
 	missing gap
 	// plain: every part is on the short list that an allow rule needs.
@@ -97,6 +101,7 @@ func newLine(c Call, left *work) subject {
 	unknown := c.Shell != POSIX && c.Shell != PowerShell
 	l := &line{raw: strings.TrimSpace(command), os: c.OS, plain: true, left: left, whole: maxWork / 4}
 	l.null = !windows || c.Shell == POSIX
+	l.anyCase = c.OS != "linux" || c.Shell != POSIX
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
 		l.long, l.missing = true, workLimit
@@ -178,11 +183,32 @@ func (l *line) cmd(command string) {
 		l.reading(strings.ReplaceAll(other, "\r", "\n"))
 	}
 	// The name of a command can end without a blank.
-	if apart := cmdApart(other); apart != other {
+	apart := cmdApart(other)
+	if apart != other {
 		l.reading(apart)
 	}
-	if strings.ContainsAny(command, "'%^#\r") || delayed.MatchString(command) || splat.MatchString(command) || cmdWord.MatchString(command) {
-		l.missing |= notUnderstood // most of these mean something else there
+	// No allow rule has to agree with these: they are only there to find more.
+	split, ok := cmdSplit(other)
+	if unescaped, _ := cmdSplit(command); !ok || !cmdLine(unescaped, false) {
+		l.missing |= notUnderstood
+	}
+	allowable, plain := len(l.commands), l.plain
+	for _, text := range cmdJoins(split) {
+		l.reading(text)
+	}
+	for i := range l.commands[allowable:] {
+		// The options after a semicolon are rarely ones of the command before it.
+		c := &l.commands[allowable+i]
+		c.open = slices.DeleteFunc(c.open, func(h hole) bool { return h.why&runsCode == 0 })
+	}
+	if split != other && split != apart {
+		l.reading(split)
+	}
+	l.plain = plain
+	l.joined = slices.Clone(l.commands[allowable:])
+	l.commands = l.commands[:allowable]
+	if strings.ContainsAny(command, "'%^#\r") || delayed.MatchString(command) || splat.MatchString(command) || cmdWord.MatchString(command) || !cmdLine(cmdApart(command), false) {
+		l.missing |= notUnderstood
 	}
 	if block.MatchString(other) || strings.Contains(other, "`\n") {
 		l.reading(blocks.Replace(other))
@@ -206,19 +232,26 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	if !ok || !l.left.take(0) {
 		return false, workLimit
 	}
-	matches := func(s string) bool {
-		match, _ := l.left.match(r.text, s)
-		return match
+	texts := []glob{r.text}
+	if l.anyCase && r.named != nil {
+		texts = append(texts, r.named)
 	}
-	if slices.ContainsFunc(l.commands, func(c simple) bool {
+	matches := func(s string) bool {
+		return slices.ContainsFunc(texts, func(g glob) bool {
+			match, _ := l.left.match(g, s)
+			return match
+		})
+	}
+	commands := slices.Concat(l.commands, l.joined)
+	if slices.ContainsFunc(commands, func(c simple) bool {
 		return slices.ContainsFunc(c.forms, matches)
 	}) || slices.ContainsFunc(l.fragments, matches) {
 		return true, 0
 	}
 	why = l.missing
-	for _, c := range l.commands {
+	for _, c := range commands {
 		for _, h := range c.open {
-			if l.left.take(1) && r.text.canStart(h.start) {
+			if l.left.take(1) && slices.ContainsFunc(texts, func(g glob) bool { return g.canStart(h.start) }) {
 				why |= h.why
 			}
 		}
@@ -425,8 +458,9 @@ var (
 // scripts are the texts that a command runs as shell commands, if it is a
 // shell or a builtin such as eval. stdin is what the line itself gives it to
 // read. known is false if it reads them from elsewhere. file is the words from
-// the name of a script on: what is in it is not looked at.
-func scripts(name string, words []word, stdin []string) (texts []string, file []word, known bool) {
+// the name of a script on: what is in it is not looked at. src is the text of the
+// words.
+func scripts(name string, words []word, src string, stdin []string) (texts []string, file []word, known bool) {
 	// Words that the line does not say can be options, or nothing.
 	said := !slices.ContainsFunc(words[1:], func(w word) bool { return w.expands })
 	switch name {
@@ -456,13 +490,21 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 			words = words[1:]
 		}
 		return []string{join(words)}, nil, false
-	case "cmd", "powershell", "pwsh":
-		for i, w := range words {
-			switch strings.ToLower(w.text) {
-			case "/c", "/k", "-c", "-command":
+	case "cmd":
+		return cmdTexts(words, src, said, stdin)
+	case "powershell", "pwsh":
+		for i := 1; i < len(words); i++ {
+			switch option := strings.ToLower(words[i].text); {
+			case has("-c -command", option):
 				if rest := join(words[i+1:]); rest != "" && rest != "-" {
 					return []string{rest}, nil, said
 				}
+				return stdin, nil, false
+			case has("-nologo -noprofile -nop -noninteractive -noexit -sta -mta", option):
+			case has("-executionpolicy -ep -ex -windowstyle -w", option):
+				i++
+			default:
+				said = false // the text can start here
 			}
 		}
 		return stdin, nil, false
@@ -518,6 +560,77 @@ func scripts(name string, words []word, stdin []string) (texts []string, file []
 		exact = exact && strings.Trim(options, known) == ""
 	}
 	return stdin, nil, exact && !command && len(stdin) > 0
+}
+
+// cmdOption are the options of cmd.exe before the one that a text follows, cmdUsual
+// is that one and cmdText all that can be it. All of them can be joined, also with the text.
+var (
+	cmdOption = regexp.MustCompile(`(?i)^/(?:[adqsu]|[efv]:(?:on|off)|t:[0-9a-f]+)$`)
+	cmdUsual  = regexp.MustCompile(`(?i)^/[ck]$`)
+	cmdText   = regexp.MustCompile(`(?i)^/(?:/?[adqsu]|/?[efvt]:[a-z0-9]+|/)*?/?[ckr]`)
+)
+
+// cmdTexts are what cmd.exe can take as the text to run: a program's path in
+// quotes stays one, and the quotes around all of it don't count.
+func cmdTexts(words []word, src string, known bool, stdin []string) ([]string, []word, bool) {
+	var texts []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" && !slices.Contains(texts, s) {
+			texts = append(texts, s)
+		}
+	}
+	quoted := func(s string) {
+		s = strings.TrimSpace(s)
+		if last := strings.LastIndexByte(s, '"'); last > 0 && s[0] == '"' {
+			add(s[1:last] + s[last+1:])
+			if strings.Count(s, `"`) != 2 || strings.ContainsAny(s[:last], "&<>()@^|") {
+				return
+			}
+		}
+		add(s)
+	}
+	for i := 1; i < len(words); i++ {
+		option := words[i].text
+		if cmdOption.MatchString(option) {
+			continue
+		}
+		start := cmdText.FindString(option)
+		if start == "" && option == "-c" {
+			start = option
+		}
+		if start == "" {
+			known = false // it can still follow
+			continue
+		}
+		known = known && cmdUsual.MatchString(option)
+		rest := words[i+1:]
+		if joined := option[len(start):]; joined != "" {
+			add(joined + " " + join(rest))
+		}
+		if len(rest) == 0 {
+			break
+		}
+		add(join(rest))
+		var again strings.Builder
+		for _, w := range rest {
+			if strings.ContainsAny(w.text, " \t") && !strings.Contains(w.text, `"`) {
+				again.WriteString(` "` + w.text + `"`)
+			} else {
+				again.WriteString(" " + w.text)
+			}
+		}
+		quoted(again.String())
+		if raw := src[rest[0].start-words[0].start:]; strings.Contains(raw, `"`) && !strings.Contains(raw, "'") && !strings.Contains(raw, `\"`) {
+			quoted(raw)
+		}
+		if cmdUsual.MatchString(option) {
+			break
+		}
+	}
+	if len(texts) == 0 {
+		return stdin, nil, false
+	}
+	return texts, nil, known
 }
 
 // device reports whether a file can be what the line itself writes.
