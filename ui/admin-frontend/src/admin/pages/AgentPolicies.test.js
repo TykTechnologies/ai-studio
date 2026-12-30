@@ -365,6 +365,8 @@ describe("AgentPolicyDetail", () => {
     await openAssign();
     pick("Agent type", "codex");
     expect(screen.getByText(/agents get each new version once it is published/)).toBeInTheDocument();
+    pick("Agent type", "All agent types of a project");
+    expect(screen.getByText(`The assignment follows the policy: agents get each new version once it is published. ${text}`)).toBeInTheDocument();
     pick("Agent type", "OpenCode");
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(screen.queryByText(/agents get each new version once it is published/)).not.toBeInTheDocument();

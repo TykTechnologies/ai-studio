@@ -17,14 +17,17 @@ import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
 import { useEdition } from "../../context/EditionContext";
 import { teamText } from "./assignmentText";
-import { isMachineOnly } from "./machineOnly";
+import { MACHINE_ONLY, isMachineOnly } from "./machineOnly";
 import { fetchProjects, fetchTeams, useLoaded } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
 const ALL = "all";
 
+const FOLLOWS = "The assignment follows the policy: agents get each new version once it is published.";
+
 const howItArrives = (agentType, catalog, isEnterprise) => {
-  if (!isMachineOnly(agentType)) return "The assignment follows the policy: agents get each new version once it is published.";
+  if (agentType === ALL) return `${FOLLOWS} ${howItArrives(MACHINE_ONLY, catalog, isEnterprise)}`;
+  if (!isMachineOnly(agentType)) return FOLLOWS;
   const name = agentTypeName(agentType, catalog);
   return isEnterprise
     ? `AI Studio does not send ${name} its settings. Install the files for managed machines, and again for each new version.`
