@@ -742,12 +742,21 @@ func TestIntegrityTables_From102_Postgres(t *testing.T) {
 		}
 		require.NoError(t, db.Exec("ALTER TABLE integrity_alert_sessions DROP COLUMN hiding_path").Error)
 		require.NoError(t, db.Exec("ALTER TABLE ledger_settings DROP COLUMN require_approved_files").Error)
+		require.NoError(t, db.Exec("ALTER TABLE instruction_file_versions DROP COLUMN confidence").Error)
 
 		require.NoError(t, models.InitModels(db))
 		versionIndexes(t, db)
-		// Another text than before: this connection has a plan for that one.
+		if db.Dialector.Name() == "postgres" { // a new connection: this one has plans from before the upgrade
+			pool, err := db.DB()
+			require.NoError(t, err)
+			pool.SetMaxIdleConns(0)
+			pool.SetMaxIdleConns(1)
+		}
 		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
 		assert.Equal(t, before, after)
+		var confidence []string
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Pluck("confidence", &confidence).Error)
+		assert.Equal(t, []string{"high"}, confidence)
 		for model, names := range indexes {
 			for _, name := range names {
 				assert.True(t, db.Migrator().HasIndex(model, name), name)

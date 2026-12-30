@@ -327,16 +327,24 @@ func BenchmarkInstructionFiles(b *testing.B) {
 	}
 }
 
-// Finding the files of a text takes memory by its size, however many it has.
-func TestInstructionFiles_ManyHeaders(t *testing.T) {
+// The headers of a text are not all held at once: it can have any number.
+func TestClaudeSplit_ManyHeaders(t *testing.T) {
 	const files = 200_000
-	b := []Block{{Kind: KindText, Role: RoleUser, Body: reminderStart + claudeFiles + "\n" + strings.Repeat("Contents of a (b):\nc\n", files) + reminderEnd}}
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	got, left := InstructionFiles(b, 0, MaxFiles)
-	runtime.ReadMemStats(&after)
-	assert.Len(t, got, MaxFiles)
-	assert.Equal(t, files-MaxFiles, left)
-	used := after.TotalAlloc - before.TotalAlloc
-	assert.Less(t, used, uint64(24<<20))
+	text := strings.Repeat("Contents of a (b):\nc\n", files)
+	heap := func() int64 { // what is in use, which -race does not change much
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	before, n := heap(), 0
+	claudeSplit(text, false, func(path, body string) {
+		if n++; n == 1 {
+			assert.Less(t, heap()-before, int64(len(text)))
+		}
+		if path != "a" || body != "\nc\n" {
+			t.Fatalf("%d: %q %q", n, path, body)
+		}
+	})
+	assert.Equal(t, files, n)
 }

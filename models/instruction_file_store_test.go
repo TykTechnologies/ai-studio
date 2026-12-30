@@ -672,3 +672,33 @@ func TestInstructionFiles_AlertGoesWhileStored_Postgres(t *testing.T) {
 		})
 	}
 }
+
+// The retention can delete an old version while a call as old is stored that has
+// it. The alert of that call is then of a version that is there.
+func TestInstructionFiles_VersionGoesWhileStored_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 2)
+	migrateFiles(t, db)
+	i := integrity{t, db}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.AddDate(0, 0, -100)
+	i.files(now, fileCall("a", 1, old))
+	before, pruned := i.file(1).ID, false
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("prune", func(tx *gorm.DB) {
+		if pruned || tx.Statement.Table != "instruction_file_versions" {
+			return
+		}
+		pruned = true
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		n, err := models.PruneInstructionFiles(db.WithContext(ctx), now) // on a connection of its own
+		assert.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+	}))
+	assert.EqualValues(t, 1, i.files(now, fileCall("b", 1, old.Add(time.Minute), contextledger.FlagChanged)))
+	assert.True(t, pruned)
+	f := i.file(1)
+	assert.NotEqual(t, before, f.ID)
+	alerts := i.alerts()
+	require.Len(t, alerts, 1)
+	assert.Equal(t, f.ID, alerts[0].VersionID)
+}

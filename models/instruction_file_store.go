@@ -177,7 +177,8 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 	}
 	var write []*seenFile // new, or LastSeenAt is out of date
 	for _, f := range seen {
-		if f.ID == 0 || f.surer || f.outdated(f.storedAt) {
+		// One the retention may delete is written in any case, for the lock.
+		if f.ID == 0 || f.surer || f.outdated(f.storedAt) || f.storedAt.Before(now.Add(-pendingPinRetention)) {
 			write = append(write, f)
 		}
 	}
@@ -344,7 +345,7 @@ func PruneInstructionFiles(db *gorm.DB, now time.Time) (deleted int64, err error
 			}
 			last = found[len(found)-1]
 			if err := db.Transaction(func(tx *gorm.DB) error {
-				n, err := deleteFiles(tx, old(tx).Where("id IN ?", ids))
+				n, err := deleteFiles(tx, func() *gorm.DB { return old(tx).Where("id IN ?", ids) })
 				deleted += n
 				return err
 			}); err != nil {
@@ -359,10 +360,15 @@ func PruneInstructionFiles(db *gorm.DB, now time.Time) (deleted int64, err error
 
 // deleteFiles deletes the versions that q finds, with their alerts. Who stores a
 // version not seen for so long writes its row first, so it waits for this, or
-// this sees that it is not old any more.
-func deleteFiles(tx, q *gorm.DB) (deleted int64, err error) {
+// this sees with the locks that it is not old any more, or has an alert.
+func deleteFiles(tx *gorm.DB, q func() *gorm.DB) (deleted int64, err error) {
 	var ids, alerts []uint
-	if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Order(fileVersions.order(tx)).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	if err := q().Clauses(clause.Locking{Strength: "UPDATE"}).Order(fileVersions.order(tx)).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	locked := ids
+	ids = nil
+	if err := q().Where("id IN ?", locked).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return 0, err
 	}
 	if err := tx.Model(&IntegrityAlert{}).Clauses(clause.Locking{Strength: "UPDATE"}).
