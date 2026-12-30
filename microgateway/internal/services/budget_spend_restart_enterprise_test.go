@@ -51,9 +51,10 @@ func (x *spendRestartTest) restart() {
 	x.svc.llmSpend, x.svc.identity = NewLLMBudgetSpend(), NewIdentityBudgets()
 	x.svc.identity.now = func() time.Time { return x.now }
 	x.svc.llmSpend.now = x.svc.identity.now
-	x.svc.llmBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	x.svc.llmBlocks, x.svc.details = &BudgetBlocks{blocks: map[uint]string{}}, &BudgetDetails{}
 	x.h = &BudgetSyncHandler{db: x.svc.db, blocks: &BudgetBlocks{blocks: map[uint]string{}}, llmBlocks: x.svc.llmBlocks,
-		llmSpend: x.svc.llmSpend, identity: x.svc.identity}
+		llmSpend: x.svc.llmSpend, identity: x.svc.identity, details: x.svc.details}
+	x.svc.budgetBlocks = x.h.blocks
 	x.h.restoreBudgets(5 * time.Millisecond)
 	x.t.Cleanup(x.h.Stop)
 	x.writer()

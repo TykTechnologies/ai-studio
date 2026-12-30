@@ -198,6 +198,11 @@ TABLE budget_blocks
   column `reason` text
   column `updated_at` datetime
   constraint PRIMARY KEY (`app_id`)
+TABLE budget_details
+  column `id` integer
+  column `data` text NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
 TABLE budget_spends
   column `scope` text
   column `spend_key` text
@@ -349,6 +354,8 @@ TABLE identity_budgets
   column `period_start` datetime
   column `period_end` datetime
   column `block` text
+  column `budget_id` integer NOT NULL DEFAULT 0
+  column `mixed_currency` numeric NOT NULL DEFAULT false
   column `updated_at` datetime
   constraint PRIMARY KEY (`scope`,`identity_key`)
   autoindex origin=pk unique=1 (scope, identity_key)

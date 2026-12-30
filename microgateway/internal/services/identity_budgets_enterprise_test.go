@@ -122,6 +122,20 @@ func TestIdentityBudgets_JudgeCallNotCharged(t *testing.T) {
 	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"))
 }
 
+// An older control plane does not say which budget blocks, nor whether its
+// spend is in several currencies: the block is refused, but not as a budget
+// that is used up.
+func TestIdentityBudgets_OlderControlPlaneBlock(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 1, "several currencies"))
+	err := x.svc.identity.Check(5, "")
+	require.ErrorContains(t, err, "budget exceeded: several currencies")
+	assert.NotErrorAs(t, err, new(*budget.Refusal))
+
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 0, 0, "user monthly budget exceeded (budget is 0)"))
+	assert.ErrorAs(t, x.svc.identity.Check(5, ""), new(*budget.Refusal))
+}
+
 // A budget of 0 refuses at once.
 func TestIdentityBudgets_Zero(t *testing.T) {
 	x := newIdentityBudgetTest(t)

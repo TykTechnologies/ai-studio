@@ -300,7 +300,7 @@ func TestInitBudgets_BehaviourAware(t *testing.T) {
 		assert.Same(t, s, b.source)
 		assert.True(t, s.AppliesBudgetBehaviour(models.BudgetScopeApp))
 		assert.False(t, s.AppliesBudgetBehaviour(models.BudgetScopeTeam), "has a service of its own")
-		assert.False(t, s.AppliesBudgetBehaviour(models.BudgetScopeIdentity), "has no alerts")
+		assert.True(t, s.AppliesBudgetBehaviour(models.BudgetScopeIdentity))
 	}
 }
 

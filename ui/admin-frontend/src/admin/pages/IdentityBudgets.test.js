@@ -7,7 +7,7 @@ import theme from "../theme";
 import apiClient from "../utils/apiClient";
 import IdentityBudgets from "./IdentityBudgets";
 
-jest.mock("../utils/apiClient", () => ({ get: jest.fn(), put: jest.fn(), delete: jest.fn() }));
+jest.mock("../utils/apiClient", () => ({ get: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() }));
 
 let mockCan = () => true;
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockCan(p) }) }));
@@ -152,6 +152,48 @@ describe("IdentityBudgets", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("no such user")).toBeInTheDocument();
     expect(apiClient.put).toHaveBeenCalledWith("/identity-budgets/user/5", { amount: 10, budget_period: "weekly", budget_start_date: null });
+  });
+
+  const settings = (thresholds = []) => ({
+    data: { data: { alert_thresholds: thresholds, default_alert_thresholds: [80, 100], applied: true } },
+  });
+  const editReviewer = async () => {
+    const path = "/identity-budget-settings/agent_type/team%2Freviewer";
+    respond([budget({ scope: "agent_type", key: "team/reviewer", name: "Reviewer" })]);
+    const others = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((p, o) => (p === path ? Promise.resolve(settings([50])) : others(p, o)));
+    apiClient.put.mockResolvedValue({ data: {} });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit the budget of Reviewer" }));
+    const dialog = await screen.findByRole("dialog");
+    const field = await within(dialog).findByLabelText("Send alerts at (%)");
+    expect(field).toHaveValue("50");
+    const save = (text) => {
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    };
+    return { path, dialog, save };
+  };
+
+  test("sets the alert thresholds of a budget", async () => {
+    const { path, dialog, save } = await editReviewer();
+    save("50, 200");
+    expect(await within(dialog).findByText(/^Alerts: Enter whole percentages/)).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+    apiClient.patch.mockResolvedValue(settings([50, 90]));
+    save("90, 50");
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith(path, { alert_thresholds: [50, 90] }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  test("says when the budget is saved but its alert thresholds are not", async () => {
+    const { dialog, save } = await editReviewer();
+    apiClient.patch.mockRejectedValue({ response: { data: { errors: [{ detail: "refused" }] } } });
+    const lists = () => apiClient.get.mock.calls.filter(([p]) => p === "/identity-budgets").length;
+    const before = lists();
+    save("90");
+    expect(await within(dialog).findByText("The budget is saved, but its alert thresholds are not: refused")).toBeInTheDocument();
+    await waitFor(() => expect(lists()).toBe(before + 1));
   });
 
   test("removes a budget after asking", async () => {

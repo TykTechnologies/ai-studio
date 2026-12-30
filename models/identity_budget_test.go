@@ -77,3 +77,47 @@ func TestIdentityBudgetRecords_UseTheirIndex_Postgres(t *testing.T) {
 		assert.Contains(t, strings.Join(plan, "\n"), tc.index, scope)
 	}
 }
+
+// A budget's settings and log-only hits go with it, also when its user is
+// deleted; those of other budgets with the same id stay.
+func TestDeleteIdentityBudget_DeletesItsSettings_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(&models.IdentityBudget{}, &models.BudgetBehaviour{}, &models.BudgetLogOnlyHit{}))
+		add := func(scope, key string) uint {
+			b := models.IdentityBudget{Scope: scope, Key: key, Amount: 5}
+			require.NoError(t, models.SaveIdentityBudget(db, &b))
+			for _, of := range []models.BudgetScope{models.BudgetScopeIdentity, models.BudgetScopeApp} {
+				require.NoError(t, db.Create(&models.BudgetBehaviour{Scope: of, ScopeID: b.ID, Thresholds: []int{50}}).Error)
+				for day := 1; day <= 2; day++ {
+					at := time.Date(2026, 9, day, 0, 0, 0, 0, time.UTC)
+					require.NoError(t, db.Create(&models.BudgetLogOnlyHit{Scope: of, ScopeID: b.ID, PeriodStart: at, Count: 1, FirstSeenAt: at, LastSeenAt: at}).Error)
+				}
+			}
+			return b.ID
+		}
+		left := func(scope models.BudgetScope) (settings, hits []uint) {
+			require.NoError(t, db.Model(&models.BudgetBehaviour{}).Where("scope = ?", scope).Order("scope_id").Pluck("scope_id", &settings).Error)
+			require.NoError(t, db.Model(&models.BudgetLogOnlyHit{}).Where("scope = ?", scope).Distinct().Order("scope_id").Pluck("scope_id", &hits).Error)
+			return settings, hits
+		}
+		user, codex, other := add(models.IdentityBudgetUser, "5"), add(models.IdentityBudgetAgentType, "codex"), add(models.IdentityBudgetUser, "6")
+
+		found, err := models.DeleteIdentityBudget(db, models.IdentityBudgetAgentType, "codex")
+		require.NoError(t, err)
+		assert.True(t, found)
+		found, err = models.DeleteIdentityBudget(db, models.IdentityBudgetAgentType, "codex")
+		require.NoError(t, err)
+		assert.False(t, found)
+		settings, hits := left(models.BudgetScopeIdentity)
+		assert.Equal(t, []uint{user, other}, settings)
+		assert.Equal(t, []uint{user, other}, hits)
+
+		require.NoError(t, models.DeleteUserIdentityBudget(db, 5))
+		settings, hits = left(models.BudgetScopeIdentity)
+		assert.Equal(t, []uint{other}, settings)
+		assert.Equal(t, []uint{other}, hits)
+		settings, hits = left(models.BudgetScopeApp)
+		assert.Equal(t, []uint{user, codex, other}, settings)
+		assert.Equal(t, []uint{user, codex, other}, hits)
+	})
+}

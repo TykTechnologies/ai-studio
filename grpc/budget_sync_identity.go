@@ -57,14 +57,15 @@ func (s *BudgetSyncService) identityBudgets(now time.Time) ([]budget.IdentityBud
 		}
 		kind := budget.PeriodKind(b.BudgetPeriod)
 		d := budget.IdentityBudgetData{
-			Scope: b.Scope, Key: b.Key, Limit: b.Amount, Usage: u.cost / 10000.0,
+			ID: b.ID, Scope: b.Scope, Key: b.Key, Limit: b.Amount, Usage: u.cost / 10000.0,
 			PeriodStart: u.start, PeriodEnd: u.end, Period: kind, StartDate: b.BudgetStartDate,
+			MixedCurrency: budget.MixedCurrency(u.byCurrency),
 		}
 		scope := budget.IdentityBudgetScopeText(b.Scope, kind)
 		switch {
 		case d.Limit <= 0:
 			d.Block = scope + " exceeded (budget is 0)"
-		case budget.MixedCurrency(u.byCurrency):
+		case d.MixedCurrency:
 			d.Block = budget.MixedCurrencyError(scope, u.byCurrency).Error()
 		case d.Usage >= d.Limit:
 			d.Block = scope + " exceeded"
