@@ -105,7 +105,7 @@ func TestAgentSetupCopilot(t *testing.T) {
 	assert.Equal(t, `tyk-ai login --agent copilot --studio "https://studio.example.com"`, s.SignInCommand)
 	assert.Empty(t, s.SetupCommand, "tyk-ai setup does not write these files")
 	assert.Empty(t, s.KeyEnv)
-	assert.Contains(t, warningText(s), "without prompt caching and extended thinking, so long sessions cost more")
+	assert.Contains(t, warningText(s), "without prompt caching, so long sessions cost more")
 
 	// The gateway takes an App's key in Claude's own format.
 	f.in.NoSignIn = true
@@ -146,6 +146,37 @@ func TestAgentSetupCopilot(t *testing.T) {
 	assert.Contains(t, s.Files[0].Content, `"apiKeyCommand": "printenv TYK_API_KEY"`)
 	assert.Equal(t, "TYK_API_KEY", s.KeyEnv)
 	assert.Contains(t, warningText(s), "in plain text", "on Windows")
+
+	// Copilot can use no address of the policy: no setup, also if it has
+	// something else to write.
+	const foreign = `{"schema_version":1,"gateway":{"base_urls":{"anthropic":"https://claude.example.com"`
+	for _, rest := range []string{
+		`}},"models":{"default":"claude-opus-5-6"}}`,
+		`}},"mcp":{"required":[{"name":"docs","url":"https://mcp.example.com"}]}}`,
+	} {
+		f.assign(t, foreign+rest)
+		s = f.copilot(t)
+		assert.Contains(t, s.Unavailable, "ends in /llm/call/ and the provider's name, or the credential mode static", rest)
+		assert.Empty(t, s.Files, rest)
+		assert.Empty(t, s.SignInCommand, rest)
+	}
+	// With a second address there is one, and it says which model is missing.
+	f.assign(t, foreign+`,"openai_responses":"https://gw.example.com/v1"}},"models":{"default":"claude-opus-5-6"}}`)
+	s = f.copilot(t)
+	assert.Empty(t, s.Unavailable)
+	require.Len(t, s.Files, 1)
+	assert.Contains(t, s.Files[0].Content, `"baseUrl": "https://gw.example.com/v1"`)
+	assert.NotEmpty(t, s.SignInCommand)
+	i := slices.IndexFunc(s.Warnings, func(w emit.Warning) bool { return strings.Contains(w.Message, "claude-opus-5-6 is left out") })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, emit.WarnRequires, s.Warnings[i].Code, "shown openly")
+	// An App's key works with any address.
+	f.in.NoSignIn = true
+	f.assign(t, foreign+`}}}`)
+	s = f.copilot(t)
+	assert.Empty(t, s.Unavailable)
+	assert.Len(t, s.Files, 1)
+	f.in.NoSignIn = false
 
 	for _, mode := range []string{"gateway_login", "oauth"} {
 		f.assign(t, `{"schema_version":1,"credential":{"mode":"`+mode+`"}}`)

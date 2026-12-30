@@ -162,7 +162,7 @@ export const SECTIONS = [
           ["oauth", "Its built-in OAuth login"],
           ["static", "A key that the user sets"],
         ],
-        help: "With the helper command, Claude in GitHub Copilot works without prompt caching and extended thinking, so long sessions cost more.",
+        help: "With the helper command, Claude in GitHub Copilot works without prompt caching, so long sessions cost more.",
       },
     ],
   },

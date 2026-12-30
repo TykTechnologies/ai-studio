@@ -240,11 +240,12 @@ const anthropic = "anthropic"
 
 // maxOutput is written for Claude over Chat Completions. Without it, the client
 // sends no limit there, and the gateway's translation then asks for 2048 tokens,
-// which is too few to write a file. Claude models allow at least this many.
+// which is too few to write a file. Every model since Claude 4 allows at least this
+// many.
 const maxOutput = 32000
 
 // claudeByHelper is for the admin who picks the token helper, and for its users.
-var claudeByHelper = fmt.Sprintf("With the token helper, Claude in Copilot works without prompt caching and extended thinking, so long sessions cost more, and an answer has at most %d tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits.", maxOutput)
+var claudeByHelper = fmt.Sprintf("With the token helper, Claude in Copilot works without prompt caching, so long sessions cost more. After a tool call, Claude no longer has what it thought before, and models older than Claude 5 do not think at all. An answer, with its thinking, has at most %d tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits.", maxOutput)
 
 // gatewayRoute is an address of a gateway in the format anthropic.
 var gatewayRoute = regexp.MustCompile(`^(https?://.+)/(?:llm/call|anthropic)/([^/?#]+)$`)
@@ -264,6 +265,17 @@ func translated(address string) string {
 func (c *compiler) helperWithAnthropic() bool {
 	g, cred := c.policy.Gateway, c.policy.Credential
 	return g != nil && g.BaseURLs[anthropic] != "" && cred != nil && cred.Mode == agentpolicy.CredentialHelper
+}
+
+// Unusable says why Copilot can use none of the gateway addresses that policy
+// has, and what an administrator can change. It is "" if it can use one, or if
+// there is none.
+func Unusable(policy *agentpolicy.Policy) string {
+	c := &compiler{policy: policy}
+	if !c.helperWithAnthropic() || len(c.used()) > 0 {
+		return ""
+	}
+	return "Copilot cannot use the gateway's address in the policy with a sign-in. Ask your administrator to set an address of the gateway that ends in /llm/call/ and the provider's name, or the credential mode static."
 }
 
 // used are the providers that the policy has a gateway for, with its address.
@@ -357,7 +369,8 @@ func (c *compiler) gateway() error {
 		if model != "" && !named[model] {
 			named[model] = true
 			if noClaude && strings.HasPrefix(model, "claude") {
-				c.out.Partial(guessed, model+" is left out: it looks like a model for the Anthropic format, whose address is left out.")
+				// Not Partial, which the Portal folds away: the user misses it.
+				c.out.Warn(emit.WarnRequires, guessed, model+" is left out: it looks like a model for the Anthropic format, whose address is left out.")
 				return
 			}
 			p := at(used, model)

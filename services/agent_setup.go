@@ -34,6 +34,9 @@ type setupAgent struct {
 	noGatewayLogin bool
 	// namesModels says that the agent only offers the models in its settings.
 	namesModels bool
+	// unusable is why the agent can use none of the policy's addresses, "" if
+	// it can. Nil says that it can use every address.
+	unusable func(*agentpolicy.Policy) string
 	// noCommand says that tyk-ai setup does not write the agent's files.
 	noCommand bool
 	notice    string
@@ -82,7 +85,8 @@ var setupAgents = []setupAgent{
 		agentType: models.AgentTypeCopilot, formats: []setupFormat{openAIFormat, anthropicFormat, {format: "openai"}},
 		dir:    map[string]string{copilot.ProvidersFile: "~/.copilot/", copilot.SettingsFile: "~/.copilot/", copilot.MCPFile: "~/.copilot/"},
 		keyEnv: copilot.StaticKeyEnv, noOAuth: true, noGatewayLogin: true, namesModels: true, noCommand: true,
-		notice: setupNotice + " It is for Copilot CLI, not for Copilot in an editor.",
+		unusable: copilot.Unusable,
+		notice:   setupNotice + " It is for Copilot CLI, not for Copilot in an editor.",
 	},
 }
 
@@ -254,6 +258,12 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 		policy.Gateway.BaseURLs[p.format] = p.BaseURL
 		if a.namesModels {
 			nameModel(policy, p.defaultModel)
+		}
+	}
+	if a.unusable != nil {
+		// Without the gateway, the other settings would look like a setup.
+		if out.Unavailable = a.unusable(policy); out.Unavailable != "" {
+			return out, nil
 		}
 	}
 

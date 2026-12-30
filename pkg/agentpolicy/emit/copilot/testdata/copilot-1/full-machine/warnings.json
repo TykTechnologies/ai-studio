@@ -15,7 +15,7 @@
   {
     "code": "requires",
     "field": "credential.mode",
-    "message": "With the token helper, Claude in Copilot works without prompt caching and extended thinking, so long sessions cost more, and an answer has at most 32000 tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits."
+    "message": "With the token helper, Claude in Copilot works without prompt caching, so long sessions cost more. After a tool call, Claude no longer has what it thought before, and models older than Claude 5 do not think at all. An answer, with its thinking, has at most 32000 tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits."
   },
   {
     "code": "not_enforced",
