@@ -206,3 +206,72 @@ func TestLostConnection_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, value[int](t, admin, holders, int64(lockClass), int64(owner)))
 }
+
+// ending is a testing.TB whose end the test chooses; it records the errors.
+type ending struct {
+	testing.TB
+	cleanups []func()
+	errors   []string
+}
+
+func (e *ending) Cleanup(f func()) { e.cleanups = append(e.cleanups, f) }
+func (e *ending) Errorf(format string, args ...any) {
+	e.errors = append(e.errors, fmt.Sprintf(format, args...))
+}
+func (e *ending) end() {
+	for len(e.cleanups) > 0 {
+		f := e.cleanups[len(e.cleanups)-1]
+		e.cleanups = e.cleanups[:len(e.cleanups)-1]
+		f()
+	}
+}
+
+// A transaction that outlives its test fails it, and the database goes all the
+// same. One that ends soon after is fine, and so is an idle connection.
+func TestOpenTransactionAtTheEnd_Postgres(t *testing.T) {
+	dsn := base(t)
+	ctx := context.Background()
+	admin := connect(t, dsn)
+	open := func() (*ending, *pgx.Conn, string) {
+		e := &ending{TB: t}
+		t.Cleanup(e.end)
+		copied, err := Empty(e, dsn)
+		require.NoError(t, err)
+		conn := connect(t, copied)
+		return e, conn, value[string](t, conn, "SELECT current_database()")
+	}
+
+	t.Run("idle connection", func(t *testing.T) {
+		e, _, name := open()
+		e.end()
+		assert.Empty(t, e.errors)
+		assert.False(t, exists(t, admin, name))
+	})
+	t.Run("ends in time", func(t *testing.T) {
+		e, conn, name := open()
+		exec(t, conn, "BEGIN")
+		committed := make(chan error, 1)
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_, err := conn.Exec(ctx, "COMMIT")
+			committed <- err
+		}()
+		e.end()
+		require.NoError(t, <-committed, "it was not cut off")
+		assert.Empty(t, e.errors)
+		assert.False(t, exists(t, admin, name))
+	})
+	t.Run("leaked", func(t *testing.T) {
+		grace := leakGrace
+		leakGrace = 300 * time.Millisecond
+		t.Cleanup(func() { leakGrace = grace })
+		e, conn, name := open()
+		exec(t, conn, "BEGIN")
+		exec(t, conn, "SELECT 'the leak'")
+		pid := conn.PgConn().PID()
+		e.end()
+		require.Len(t, e.errors, 1)
+		assert.Contains(t, e.errors[0], fmt.Sprintf("pid %d, idle in transaction: SELECT 'the leak'", pid))
+		assert.False(t, exists(t, admin, name))
+	})
+}

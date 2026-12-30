@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -87,7 +88,7 @@ func New(migrate func(dsn string) error) *Template {
 // and returns its DSN: base with another database and with Schema as its
 // search_path.
 // The copy is dropped when the test ends, also when connections to it are
-// left. Cleanups run last in, first out: open pools after Copy.
+// left. A transaction that is still open by then fails the test. Cleanups run last in, first out: open pools after Copy.
 //
 // What a migration does to a gorm handle rather than to the database
 // (models.RegisterJoinModels) is not in the copy.
@@ -217,6 +218,7 @@ func (s *server) create(t testing.TB, base, template string) (string, error) {
 		return "", err
 	}
 	t.Cleanup(func() {
+		s.checkTransactions(t, name)
 		// FORCE (Postgres 13) ends the connections a test left, such as the
 		// idle one of a pool that product code keeps for the process's life.
 		if err := s.exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)"); err != nil {
@@ -226,10 +228,42 @@ func (s *server) create(t testing.TB, base, template string) (string, error) {
 	return dsn, nil
 }
 
-// exec runs one statement on the process's connection. That puts the copies
-// of parallel tests in a queue. Other processes have templates of their own,
-// so they do not get in the way.
-func (s *server) exec(sql string) error {
+// leakGrace is how long a transaction may go on after its test has ended.
+var leakGrace = 5 * time.Second
+
+// checkTransactions fails the test when a transaction on its database does not
+// end: the test leaked it, or work it started still runs. FORCE would hide
+// that. Connections without a transaction are allowed.
+func (s *server) checkTransactions(t testing.TB, name string) {
+	t.Helper()
+	for end := time.Now().Add(leakGrace); ; time.Sleep(50 * time.Millisecond) {
+		var open []string
+		err := s.do(func(ctx context.Context, conn *pgx.Conn) error {
+			// Client backends only: autovacuum has transactions too.
+			rows, err := conn.Query(ctx, `SELECT format('pid %s, %s: %s', pid, state, query) FROM pg_stat_activity
+				WHERE datname = $1 AND xact_start IS NOT NULL AND backend_type = 'client backend'`, name)
+			if err != nil {
+				return err
+			}
+			open, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			return err
+		})
+		if err != nil {
+			t.Errorf("looking for open transactions on %s: %v", name, err)
+			return
+		}
+		if len(open) == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Errorf("transactions still open on the test's database %s after the test has ended:\n%s", leakGrace, strings.Join(open, "\n"))
+			return
+		}
+	}
+}
+
+// do runs f on the process's connection, one call at a time.
+func (s *server) do(f func(ctx context.Context, conn *pgx.Conn) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), statementTimeout)
@@ -237,19 +271,28 @@ func (s *server) exec(sql string) error {
 	if err := s.connect(ctx); err != nil {
 		return err
 	}
-	for try := 1; ; try++ {
-		_, err := s.conn.Exec(ctx, sql)
-		// "is being accessed by other users": the migration's connections, or
-		// autovacuum, are not gone yet. Postgres itself has waited 5 s.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "55006" && try < 5 {
-			continue
+	return f(ctx, s.conn)
+}
+
+// exec runs one statement on the process's connection. That puts the copies
+// of parallel tests in a queue. Other processes have templates of their own,
+// so they do not get in the way.
+func (s *server) exec(sql string) error {
+	return s.do(func(ctx context.Context, conn *pgx.Conn) error {
+		for try := 1; ; try++ {
+			_, err := conn.Exec(ctx, sql)
+			// "is being accessed by other users": the migration's connections, or
+			// autovacuum, are not gone yet. Postgres itself has waited 5 s.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "55006" && try < 5 {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", sql, err)
+			}
+			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", sql, err)
-		}
-		return nil
-	}
+	})
 }
 
 // connect makes sure of a working connection that has the process's lock. A

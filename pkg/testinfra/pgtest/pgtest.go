@@ -109,7 +109,7 @@ var studioSchema = pgtemplate.New(func(dsn string) error {
 // are in a schema of their own, not in public (pgtemplate.Schema).
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
-	db := openPostgres(t, maxConns, studioSchema.Copy)
+	db := openPostgres(t, maxConns, CopyDSN)
 	// InitModels registers these on the handle it migrates, not in the
 	// database. Without them the LLM filters lose their order.
 	require.NoError(t, models.RegisterJoinModels(db))
@@ -147,6 +147,16 @@ func openPostgres(t testing.TB, maxConns int, create func(t testing.TB, base str
 	// larger races call WarmPool themselves.
 	WarmPool(t, db, min(maxConns, 10))
 	return db
+}
+
+// CopyDSN returns the DSN of a database like OpenPostgres's on the server of
+// base, for helpers that open it with a configuration and pools of their own.
+// It is dropped when the test ends: open the pools after this call, so that
+// they are closed first. Each handle needs models.RegisterJoinModels. The error
+// wraps pgtemplate.ErrConnect when the server cannot be reached.
+func CopyDSN(t testing.TB, base string) (string, error) {
+	t.Helper()
+	return studioSchema.Copy(t, base)
 }
 
 // URL returns the DSN db was opened with, its schema included, for a test that
@@ -296,7 +306,7 @@ func WaitIndexBuildHeld(t testing.TB, db *gorm.DB) {
 	require.Eventually(t, func() bool {
 		var n int
 		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index
-			WHERE relid = to_regclass('proxy_logs') AND phase = 'waiting for writers before build'`).Scan(&n).Error
+			WHERE datname = current_database() AND relid = to_regclass('proxy_logs') AND phase = 'waiting for writers before build'`).Scan(&n).Error
 		return err == nil && n > 0
 	}, 30*time.Second, 10*time.Millisecond, "the build waits for the open writer")
 }
