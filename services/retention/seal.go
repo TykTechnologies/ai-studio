@@ -240,6 +240,11 @@ func (s *Service) Seal(ctx context.Context, day time.Time, settled Settled) erro
 		if err := check(db); err != nil {
 			return err
 		}
+		// A record of a day before this one that comes after it is late, as if it
+		// had come after the seal.
+		if err := passedOver(db, day); err != nil {
+			return err
+		}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		// One Seal at a time, so that the checks below see every sealed day. Else a
@@ -279,18 +284,9 @@ func (s *Service) Seal(ctx context.Context, day time.Time, settled Settled) erro
 		if sealedBefore.After(next) {
 			return fmt.Errorf("sealing %s: %w: %s is sealed", day.Format(time.DateOnly), ErrOutOfOrder, sealedBefore.AddDate(0, 0, -1).Format(time.DateOnly))
 		}
-		// Reports would lose the records of a day that is passed over.
-		from, err := models.SealedBefore(tx.Where("day < ?", day))
-		if err != nil {
-			return err
-		}
-		if from.Before(day) {
-			older, err := firstRecord(tx, from, day)
-			if err != nil {
+		if isPostgres(tx) {
+			if err := passedOver(tx, day); err != nil {
 				return err
-			}
-			if older != nil {
-				return fmt.Errorf("sealing %s: %w: there are records from %s", day.Format(time.DateOnly), ErrOutOfOrder, older.UTC().Format(time.RFC3339))
 			}
 		}
 		if isPostgres(tx) {
@@ -317,6 +313,20 @@ func (s *Service) Seal(ctx context.Context, day time.Time, settled Settled) erro
 		}
 		return tx.Model(&models.UsageDailyState{}).Where("day = ?", day).Update("sealed_at", sealedAt).Error
 	})
+}
+
+// passedOver returns ErrOutOfOrder when an unsealed day before this one has
+// records: reports would lose them.
+func passedOver(db *gorm.DB, day time.Time) error {
+	from, err := models.SealedBefore(db.Where("day < ?", day))
+	if err != nil || !from.Before(day) {
+		return err
+	}
+	older, err := firstRecord(db, from, day)
+	if err == nil && older != nil {
+		err = fmt.Errorf("sealing %s: %w: there are records from %s", day.Format(time.DateOnly), ErrOutOfOrder, older.UTC().Format(time.RFC3339))
+	}
+	return err
 }
 
 // AddLate moves the chat records that came too late for the summary of their

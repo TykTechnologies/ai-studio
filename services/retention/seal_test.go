@@ -848,15 +848,17 @@ func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
 	})
 }
 
-// SQLite has one writer at a time. The reads that take long, the sum of a day,
-// its count and the search for late records, must not keep the others waiting.
+// SQLite has one writer at a time. The reads that take long must not keep the
+// others waiting: the sum of a day, its count, and the searches for records of
+// days that are passed over and for late ones.
 func TestSeal_WritersGoOn(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	s := sealService(db)
 	store(t, db, record(sealDay.Add(time.Hour)))
+	reads := []string{"utc_day", "SELECT count(*) FROM `llm_chat_records`", "time_stamp IS NOT NULL", "NOT EXISTS"}
 	var during []string
 	require.NoError(t, db.Callback().Query().After("*").Register("test:write", func(tx *gorm.DB) {
-		for _, read := range []string{"utc_day", "id <= ", "NOT EXISTS"} {
+		for _, read := range reads {
 			if strings.Contains(tx.Statement.SQL.String(), read) && !slices.Contains(during, read) {
 				during = append(during, read)
 				// The connection waits 10 s for the write lock, then fails.
@@ -870,7 +872,7 @@ func TestSeal_WritersGoOn(t *testing.T) {
 	moved, err := s.AddLate(context.Background())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
-	assert.Equal(t, []string{"utc_day", "id <= ", "NOT EXISTS"}, during)
+	assert.Equal(t, reads, during)
 }
 
 func TestSeal_OldestFirst_Postgres(t *testing.T) {
