@@ -890,7 +890,9 @@ Log-only response filters read a copy of the answer. The gateway limits how much
 
 One answer takes two to three times its size of the 256 MiB while it is checked. If you raise `GATEWAY_MAX_RESPONSE_SIZE` on a Microgateway far above the default, expect very large answers to be recorded as not checked.
 
-**All log-only guardrails**, for responses too, also share the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). A check that doesn't fit is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`. One App can use at most half of the pool's `GUARDRAIL_SHADOW_QUEUE_BYTES`, which is 32 MiB by default. So a guardrail never checks a very large answer, even when the pool is empty and the answer is well below the response size limit. To have larger ones checked, raise that setting.
+**All log-only guardrails**, for responses too, also share the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). A check that doesn't fit is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`.
+
+**Very large answers aren't checked.** The check is dropped, even when the pool is empty, if it needs more than half of `GUARDRAIL_SHADOW_QUEUE_BYTES`: 32 MiB with the default setting. The text to check and the raw body count together, so an answer that is itself smaller than 32 MiB can be too large. To notice this, look for `guardrail.unscanned` events with the reason `shadow_dropped`. To have larger answers checked, raise the setting.
 
 ### Edge gateways
 
