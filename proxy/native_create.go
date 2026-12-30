@@ -109,7 +109,7 @@ func (c *nativeCall) checkBudget(w http.ResponseWriter) bool {
 	if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
 		recordPolicyBlock(c.r.Context(), "budget", "budget")
 	}
-	respondBudgetDenial(w, c.r, status, msg, err)
+	respondBudgetDenial(w, c.r, c.nr.llm.Vendor, status, msg, err)
 	c.status, c.respBody = status, []byte(msg)
 	return false
 }

@@ -390,10 +390,7 @@ func TestBudgetCheck(t *testing.T) {
 
 		body, err := io.ReadAll(resp.Body)
 		assert.NoError(t, err)
-		var errorResp ErrorResponse
-		err = json.Unmarshal(body, &errorResp)
-		assert.NoError(t, err)
-		assert.Contains(t, errorResp.Message, "Budget limit exceeded")
+		assert.Contains(t, decodeOAIError(t, body).Message, "Budget limit exceeded")
 	})
 
 	t.Run("No budget limits", func(t *testing.T) {
