@@ -112,7 +112,7 @@ func (l Launcher) powerShell() string {
 	for _, name := range slices.Sorted(maps.Keys(l.Env)) {
 		fmt.Fprintf(&b, "  %s = %s\n", quote(name), quote(l.Env[name]))
 	}
-	b.WriteString("}\n$before = @{}\n")
+	b.WriteString("}\n$before = @{}\n$code = 1\n")
 	b.WriteString("foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }\n")
 	b.WriteString("try {\n  foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }\n")
 	fmt.Fprintf(&b, "  & %s @args\n  $code = $LASTEXITCODE\n", l.Program)

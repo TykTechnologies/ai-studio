@@ -153,7 +153,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 		return nil
 	}
 	if len(c.main)+len(c.defaults) > 0 {
-		out.Warn(emit.WarnRequires, "", "Users can override what is in "+SettingsFile+" and "+DefaultsFile+": they can start Gemini CLI with other files by setting an environment variable. Only the rules in "+PoliciesFile+" always hold.")
+		out.Warn(emit.WarnRequires, "", "Users can override what is in "+SettingsFile+" and "+DefaultsFile+": they can start Gemini CLI with other files by setting an environment variable. The rules in "+PoliciesFile+" also hold then.")
 	}
 	if len(c.rules) > 0 {
 		out.Warn(emit.WarnRequires, "", "Gemini CLI skips the policies folder, with a warning, unless it belongs to root and only root can write to it. On Windows, only administrators may have write access.")
@@ -381,7 +381,10 @@ func (c *compiler) telemetry() {
 		if c.launcher != nil {
 			sends += "."
 		} else {
-			sends += ", and the command line, which contains the prompt after gemini -p. The start script from the Portal leaves out the command line."
+			sends += ", and the command line, which contains the prompt after gemini -p."
+			if c.Managed() {
+				sends += " The start script from the Portal leaves out the command line."
+			}
 		}
 		c.out.Warn(emit.WarnExposes, enabled, sends)
 	}

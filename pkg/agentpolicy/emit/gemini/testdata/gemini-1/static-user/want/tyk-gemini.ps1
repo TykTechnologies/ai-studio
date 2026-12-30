@@ -11,6 +11,7 @@ $set = @{
   'OTEL_NODE_RESOURCE_DETECTORS' = 'env,host,os'
 }
 $before = @{}
+$code = 1
 foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
   foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }

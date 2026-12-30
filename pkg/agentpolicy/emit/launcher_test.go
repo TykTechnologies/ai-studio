@@ -67,6 +67,10 @@ func TestLauncher_Runs(t *testing.T) {
 			assert.Equal(t, "secret|"+hostile+"|-p|two words|", out)
 			out, _ = run(t, byUser, "exit 1", "TYK_API_KEY=mine")
 			assert.True(t, strings.HasPrefix(out, "mine|"), out)
+			gone := byCommand
+			gone.Program = "not-installed"
+			_, err = run(t, gone, "echo secret")
+			assert.Error(t, err, "the agent is not installed")
 			for name, start := range map[string]func() (string, error){
 				"the helper fails":       func() (string, error) { return run(t, byCommand, "echo x; exit 3") },
 				"the helper has nothing": func() (string, error) { return run(t, byCommand, "exit 0") },

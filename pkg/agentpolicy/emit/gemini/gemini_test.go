@@ -253,6 +253,52 @@ func TestPermissions(t *testing.T) {
 	}
 }
 
+// A rule that forbids or asks also holds for a path that is written in an unusual
+// way, and one that allows never does.
+func TestPermissions_OddPaths(t *testing.T) {
+	odd := []string{
+		".e%6ev", ".env/", ".env/.", ".en\x00v", "@.env", "@/.env", "a/../.env", "config/x/../prod.yaml", "config/x/..\\prod.yaml", `config/"/../prod.yaml`, "config/.../../prod.yaml",
+		"config%2fprod.yaml", "@config/prod.yaml", "config/prod.yaml/x/..", "config/PROD~1.YAM", "config/prod.yaml::$DATA", "config/prod.yaml.", "config/prod.yaml ", "config./prod.yaml",
+	}
+	usual := []string{"a.go", "./a.go", "../a.go", "../../b/a.go", "/a b/c.d/.e", `C:\p\a.go`, "a/./b.go", "a//b.go", ".github/x", "a..b", `a"b`, "100%", "..a/b", "a~"}
+	for priority, list := range map[string]string{"deny": "deny", "ask_user": "ask"} {
+		r := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock","`+list+`":["read:**/.env","read:config/prod.yaml","write:**/.env","write:config/prod.yaml"],"allow":["read:**","write:**"]}`)
+		for _, tool := range []string{"read_file", "write_file", "replace"} {
+			for _, p := range odd {
+				assert.Equal(t, priority, decide(r.rules, "yolo", call{"", tool, "file_path", p}), "%s %q", tool, p)
+			}
+			for _, p := range usual {
+				assert.Equal(t, "allow", decide(r.rules, "yolo", call{"", tool, "file_path", p}), "%s %q", tool, p)
+			}
+		}
+	}
+	// In the auto-edit mode, the client would not ask before a change.
+	r := mustCompile(t, emit.Machine, `"permissions":{"ask":["write:a","read:a"]}`)
+	for mode, want := range map[string]string{"default": "ask_user", "plan": "ask_user", "yolo": "ask_user", "autoEdit": "deny"} {
+		assert.Equal(t, want, decide(r.rules, mode, write("a")), mode)
+		assert.Equal(t, want, decide(r.rules, mode, write("a/")), mode)
+		assert.Equal(t, "ask_user", decide(r.rules, mode, read("a")), mode)
+	}
+	assert.Contains(t, r.messages, "it refuses what these rules ask about")
+
+	r = mustCompile(t, emit.Machine, `"permissions":{"deny":["read:a"]}`)
+	assert.Empty(t, decide(r.rules, "yolo", write("a%62")), "only the tools of the rules")
+
+	r = mustCompile(t, emit.Machine, `"permissions":{"allow":["write:docs/*","write:config/.*/a.json","write:lib/..*","write:src/*/b*.go","write:*/x"]}`)
+	for p, want := range map[string]string{
+		"docs/a.md": "allow", "docs/a b": "allow", "config/.x/a.json": "allow", "src/a/b.go": "allow", "src/a/bc.go": "allow", "a/x": "allow",
+		"docs/%2e%2e%2fsrc%2fmain.go": "", "docs/a%2f..%2f..%2fb": "", "docs/..": "", "docs/.": "", "docs/\x00..": "", "docs/a\x00": "",
+		"config/../a.json": "", "config/./a.json": "", "lib/..": "", "src/../b.go": "", "src/a/b%2f..%2f..%2fc.go": "", "@/x": "", "@a/x": "",
+	} {
+		for _, tool := range []string{"write_file", "replace"} {
+			assert.Equal(t, want, decide(r.rules, "default", call{"", tool, "file_path", p}), "%s %q", tool, p)
+		}
+	}
+	for _, entry := range []string{"write:@types/a.ts", "write:**/@types/a.ts", "write:docs/%41.md"} {
+		assert.Empty(t, mustCompile(t, emit.Machine, `"permissions":{"allow":["`+entry+`"]}`).rules, entry)
+	}
+}
+
 // Rules that the client cannot have refuse a locked policy, or are in a warning.
 func TestPermissions_NoRule(t *testing.T) {
 	long := strings.Repeat("a", 1010)
@@ -285,6 +331,15 @@ func TestPermissions_Lock(t *testing.T) {
 	open := mustCompile(t, emit.Machine, `"permissions":{`+rules)
 	assert.Empty(t, open.files)
 	assert.Contains(t, open.warnings["permissions.deny"], emit.WarnAlwaysLocked)
+
+	// Also if the user turns the yolo mode on again.
+	assert.Equal(t, "ask_user", decide(locked.rules, "yolo", shell("ls")))
+	assert.Empty(t, decide(locked.rules, "default", shell("ls")))
+	assert.NotContains(t, locked.messages, "not protection")
+	assert.Empty(t, decide(open.rules, "yolo", shell("ls")))
+	assert.Contains(t, open.messages, "are a help against mistakes, not protection")
+	files := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock","deny":["read:a"]}`)
+	assert.Empty(t, decide(files.rules, "yolo", shell("ls")))
 }
 
 func TestMCP(t *testing.T) {
@@ -410,7 +465,10 @@ func TestTelemetry(t *testing.T) {
 	const quiet, on = "OTEL_NODE_RESOURCE_DETECTORS", `"telemetry":{"enabled":true}`
 	r = mustCompile(t, emit.Machine, on)
 	assert.Contains(t, r.warnings["telemetry.enabled"], emit.WarnExposes)
-	assert.Contains(t, r.messages, "which contains the prompt after gemini -p")
+	assert.Contains(t, r.messages, "which contains the prompt after gemini -p. The start script")
+	r = mustCompile(t, emit.User, on)
+	assert.Contains(t, r.messages, "gemini -p")
+	assert.NotContains(t, r.messages, "script", "there is none")
 	r = mustCompile(t, emit.User, gw+","+on)
 	assert.Contains(t, r.raw[LauncherFile], quiet)
 	assert.NotContains(t, r.messages, "gemini -p")

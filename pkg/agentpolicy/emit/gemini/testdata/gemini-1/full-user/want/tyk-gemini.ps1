@@ -12,6 +12,7 @@ $set = @{
   'GOOGLE_GEMINI_BASE_URL' = 'https://gw.example.com/llm/call/google'
 }
 $before = @{}
+$code = 1
 foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
   foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }

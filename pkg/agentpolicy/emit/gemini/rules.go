@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	allow       = 700
 	allowServer = 600
 	otherServer = 500
+	anyCommand  = 400
 )
 
 const denied = "Your organization's policy does not allow this."
@@ -35,7 +37,7 @@ func (c *compiler) rule(priority int, mcp, tool string, more settings) {
 	switch priority {
 	case denyServer, deny, otherServer:
 		r["decision"], r["denyMessage"] = "deny", denied
-	case ask, allowServer:
+	case ask, allowServer, anyCommand:
 		r["decision"] = "ask_user"
 	default:
 		// Not in the plan mode, which allows no changes.
@@ -172,6 +174,24 @@ func describe(m agentpolicy.MCPMatch) string {
 	return "The command " + strings.Join(m.Command, " ")
 }
 
+// fileRule adds a rule for the tools of a kind. In its auto-edit mode the client
+// changes a file without a question, whatever a rule says, so there a rule that
+// asks forbids.
+func (c *compiler) fileRule(priority int, kind permission.Kind, pattern string) {
+	if kind != permission.Write {
+		c.rule(priority, "", "read_file", settings{"argsPattern": pattern})
+		return
+	}
+	more := settings{"toolName": []string{"write_file", "replace"}, "argsPattern": pattern}
+	if priority == ask {
+		more["modes"] = []string{"default", "plan", "yolo"}
+		c.rule(priority, "", "", more)
+		more = maps.Clone(more)
+		more["modes"], more["decision"], more["denyMessage"] = []string{"autoEdit"}, "deny", "Your organization's policy asks before this change, which Gemini CLI cannot do in its auto-edit mode. Switch to the default mode first."
+	}
+	c.rule(priority, "", "", more)
+}
+
 // permissions writes the rules. For what no rule matches, the client asks as it
 // would without them.
 func (c *compiler) permissions() error {
@@ -179,7 +199,8 @@ func (c *compiler) permissions() error {
 	if p == nil {
 		return nil
 	}
-	if c.Locks(p.Section) {
+	locked, asks := c.Locks(p.Section), false
+	if locked {
 		security := c.main.object("security")
 		security["disableYoloMode"], security["disableAlwaysAllow"] = true, true
 		if p.Allow == nil && p.Ask == nil && p.Deny == nil {
@@ -192,7 +213,8 @@ func (c *compiler) permissions() error {
 		priority int
 		rules    []string
 	}{{"permissions.allow", allow, p.Allow}, {"permissions.ask", ask, p.Ask}, {"permissions.deny", deny, p.Deny}} {
-		written, commands, files := false, false, false
+		written, commands, files, edits := false, false, false, false
+		var strict []permission.Kind
 		for _, raw := range l.rules {
 			r, err := permission.Parse(raw)
 			if err != nil {
@@ -214,12 +236,13 @@ func (c *compiler) permissions() error {
 					problem = tooLong(pattern)
 				}
 				if problem == "" {
-					var tools any = "read_file"
-					if r.Kind == permission.Write {
-						tools = []string{"write_file", "replace"}
-					}
-					c.rule(l.priority, "", "", settings{"toolName": tools, "argsPattern": pattern})
+					c.fileRule(l.priority, r.Kind, pattern)
 					files, wrote = true, true
+					edits = edits || r.Kind == permission.Write
+					if l.priority != allow && !slices.Contains(strict, r.Kind) {
+						c.fileRule(l.priority, r.Kind, oddPath)
+						strict = append(strict, r.Kind)
+					}
 				}
 			}
 			if problem != "" && wrote {
@@ -235,7 +258,7 @@ func (c *compiler) permissions() error {
 		c.Wrote(l.field, p.Enforcement)
 		if l.priority == allow {
 			if files {
-				c.out.Partial(l.field, "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Its file tools do not leave the project, whatever a rule allows.")
+				c.out.Partial(l.field, "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. If there is no such file, it can edit another one whose path ends in the same way. Its file tools do not leave the project, whatever a rule allows.")
 			}
 			if commands {
 				c.out.Partial(l.field, "Gemini CLI still asks before a command that writes to a file with > or contains another command, such as $(...).")
@@ -243,11 +266,22 @@ func (c *compiler) permissions() error {
 			continue
 		}
 		if files {
-			c.out.Warn(emit.WarnNotEnforced, l.field, "File rules only apply to the tools that read or write one file. Shell commands and the search in files can still do what the policy forbids here.")
-			c.out.Partial(l.field, "File rules match more than they say: upper and lower case are the same, and a path also matches inside any other folder.")
+			c.out.Warn(emit.WarnNotEnforced, l.field, "File rules only apply to the tools that read or write one file, and compare the path as the model writes it, while Gemini CLI can find the same file in another way. Shell commands and the search in files can still do what the policy forbids here.")
+			c.out.Partial(l.field, "File rules match more than they say: upper and lower case are the same, a path also matches inside any other folder, and so does every path that is written in an unusual way.")
+		}
+		if commands && locked && !asks {
+			// The lock turns the yolo mode off, but in another settings file the
+			// user can turn it on. Then the client asks, as in the default mode.
+			c.rule(anyCommand, "", "run_shell_command", settings{"argsPattern": `\x00"command":"`, "modes": []string{"yolo"}})
+			asks = true
+		} else if commands && !locked {
+			c.out.Warn(emit.WarnNotEnforced, l.field, "The permissions are not locked, so rules for commands are a help against mistakes, not protection: Gemini CLI can still do what the policy forbids here.")
 		}
 		if commands {
 			c.out.Warn(emit.WarnRequires, l.field, "Gemini CLI compares the text of each command. The same command written in another way does not match.")
+		}
+		if edits && l.priority == ask {
+			c.out.Warn(emit.WarnMayFail, l.field, "In its auto-edit mode, Gemini CLI cannot ask before it changes a file, so it refuses what these rules ask about.")
 		}
 		if l.priority == ask {
 			c.out.Warn(emit.WarnMayFail, l.field, "Where nobody can answer, such as with gemini -p in CI, Gemini CLI refuses what it would ask about.")
@@ -321,6 +355,17 @@ func literal(text string) string {
 
 const anything = `[^\x00]*`
 
+// oddPath matches a path that is not written in the usual way. A rule that
+// forbids or asks comes with another one for all of these.
+const oddPath = `(?i)\x00"file_path":"` + anything + `(?:` +
+	`%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|` +
+	name + `\.*[/\\]+\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|` +
+	name + `[ .]+(?:[/\\]|"\x00)|` +
+	`[/\\]\.?"\x00)`
+
+// name is the last character of a name other than a dot, as JSON.
+const name = `(?:[^/\\".\x00]|\\")`
+
 var stars = regexp.MustCompile(`\*+`)
 
 // shellPattern matches a whole command. The client puts what is before the
@@ -335,8 +380,8 @@ func shellPattern(pattern string) string {
 
 // filePattern matches the path of a file. The model writes it: from the project's
 // folder or the root, and with either slash. A rule that forbids or asks matches
-// wherever its path can be. One that allows matches only what is certain to be the
-// path, and is left out if there is no such pattern.
+// in every folder, and oddPath goes with it. One that allows matches only what is
+// certain to be the path, and is left out if there is no such pattern.
 func filePattern(path string, allows bool) (pattern, problem string) {
 	const start, end = `\x00"file_path":"`, `"\x00`
 	if allows {
@@ -347,15 +392,23 @@ func filePattern(path string, allows bool) (pattern, problem string) {
 		if rest == "" || strings.Contains(rest, "**") || strings.HasPrefix(rest, "~") {
 			return "", "the model could write a path that leaves the folder with .., or starts elsewhere, and the rule would allow that too."
 		}
+		if strings.HasPrefix(rest, "@") || strings.Contains(rest, "%") {
+			return "", "Gemini CLI could read this path as another one, and the rule would allow that too."
+		}
+		// In a name, * is never all of . or .., and matches nothing unusual.
+		const some, first = `[^/\\%\x00]*`, `[^./\\%@\x00]`
 		segments := strings.Split(rest, "/")
 		for i, s := range segments {
-			parts := strings.Split(s, "*")
+			parts := strings.Split(stars.ReplaceAllString(s, "*"), "*")
+			dots := strings.Trim(parts[0], ".") == ""
 			for j, part := range parts {
 				parts[j] = literal(part)
 			}
-			segments[i] = strings.Join(parts, `[^/\\\x00]*`)
-			if strings.HasPrefix(s, "*") { // not ..
-				segments[i] = `[^./\\\x00]` + segments[i]
+			if dots && len(parts) > 1 {
+				parts[1] = first + some + parts[1]
+				segments[i] = parts[0] + strings.Join(parts[1:], some)
+			} else {
+				segments[i] = strings.Join(parts, some)
 			}
 		}
 		body := strings.Join(segments, "/")
@@ -379,9 +432,11 @@ func filePattern(path string, allows bool) (pattern, problem string) {
 			}
 			continue
 		}
-		if atStart || segments[i-1] == "**" {
-			b.WriteString(`(?:|` + anything + `[/\\])`)
+		if atStart {
+			b.WriteString(`(?:|@|` + anything + `[/\\])`)
 			atStart = false
+		} else if segments[i-1] == "**" {
+			b.WriteString(`(?:|` + anything + `[/\\])`)
 		}
 		for j, part := range strings.Split(s, "*") {
 			if j > 0 {

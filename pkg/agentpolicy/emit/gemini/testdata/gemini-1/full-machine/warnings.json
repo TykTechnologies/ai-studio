@@ -1,7 +1,7 @@
 [
   {
     "code": "requires",
-    "message": "Users can override what is in settings.json and system-defaults.json: they can start Gemini CLI with other files by setting an environment variable. Only the rules in policies/tyk.toml always hold."
+    "message": "Users can override what is in settings.json and system-defaults.json: they can start Gemini CLI with other files by setting an environment variable. The rules in policies/tyk.toml also hold then."
   },
   {
     "code": "requires",
@@ -99,7 +99,7 @@
   {
     "code": "partial",
     "field": "permissions.allow",
-    "message": "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Its file tools do not leave the project, whatever a rule allows."
+    "message": "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. If there is no such file, it can edit another one whose path ends in the same way. Its file tools do not leave the project, whatever a rule allows."
   },
   {
     "code": "partial",
@@ -119,12 +119,12 @@
   {
     "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "File rules only apply to the tools that read or write one file. Shell commands and the search in files can still do what the policy forbids here."
+    "message": "File rules only apply to the tools that read or write one file, and compare the path as the model writes it, while Gemini CLI can find the same file in another way. Shell commands and the search in files can still do what the policy forbids here."
   },
   {
     "code": "partial",
     "field": "permissions.deny",
-    "message": "File rules match more than they say: upper and lower case are the same, and a path also matches inside any other folder."
+    "message": "File rules match more than they say: upper and lower case are the same, a path also matches inside any other folder, and so does every path that is written in an unusual way."
   },
   {
     "code": "requires",
