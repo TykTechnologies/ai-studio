@@ -10,9 +10,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
-// The statements here delete customers' records for good. Each has in its SQL
-// everything that must be true of what it deletes, so that a mistake or a change
-// elsewhere, also one while a pass runs, can't make it delete more.
+// The statements here delete customers' records for good. Each has the period, the
+// clocks and, for chat records, the seal in its SQL, so that a mistake or a change
+// elsewhere, also one while a pass runs, can't make it delete more. What the SQL
+// does not have is the count of a sealed day: that is checkDay's.
 
 const (
 	// deleteBatch is how many records one statement deletes.

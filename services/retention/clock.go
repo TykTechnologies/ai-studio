@@ -25,7 +25,9 @@ import (
 // starts; one that is still wrong after clockHold; and one that is wrong at a
 // second start, as by then there are records with the wrong time. An installation
 // that is unused for longer than maxIdle at a time and restarted every day never
-// gets past the hold.
+// gets past the hold. Nor does one whose host is suspended every day for longer
+// than maxClockDifference: the uptime stands still meanwhile, so each time looks
+// like a jump.
 const (
 	// maxClockDifference is how far Studio's clock and the database's may
 	// differ, and how far Studio's may jump ahead between two passes.

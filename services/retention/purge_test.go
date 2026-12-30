@@ -102,7 +102,7 @@ func TestDelete_Batches_Postgres(t *testing.T) {
 		sealedAgo(t, db, reportTime-10*time.Second)
 		assert.Zero(t, deleteDay(t, s, day), "a report can still read them")
 		sealedAgo(t, db, reportTime+time.Second)
-		store(t, db, record(day.Add(time.Hour))) // late
+		old(t, db, day, 1) // late, and only its id says so
 		remaining := summed + 1
 		for _, want := range []int{deleteBatch, deleteBatch, 302, 0} {
 			assert.EqualValues(t, remaining, leftOf(t, s, day))
@@ -510,7 +510,7 @@ func TestDelete_TwoAtOnce_Postgres(t *testing.T) {
 	assert.EqualValues(t, 3*deleteBatch, state(t, db, day).Purged)
 }
 
-// A record that another transaction moves to a day that is kept, while the
+// A record whose time another transaction changes to one that is kept, while the
 // DELETE waits for it, stays.
 func TestDelete_RecordMoved_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 5)
@@ -522,16 +522,21 @@ func TestDelete_RecordMoved_Postgres(t *testing.T) {
 	seal(t, s, day)
 	sealedAgo(t, db, time.Hour)
 	events(t, db)
-	storeEvent(t, db, models.RetentionProxyLogs, day, day)
-	for table, del := range map[string]func() (int64, error){
-		"llm_chat_records": func() (int64, error) { n, err := s.deleteSealedBatch(ctx, day); return int64(n), err },
-		"proxy_logs":       func() (int64, error) { return s.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40)) },
-	} {
+	for range 3 {
+		storeEvent(t, db, models.RetentionProxyLogs, day, day)
+	}
+	chats := func() (int64, error) { n, err := s.deleteSealedBatch(ctx, day); return int64(n), err }
+	logs := func() (int64, error) { return s.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40)) }
+	for _, c := range []struct {
+		table, column string
+		del           func() (int64, error)
+	}{{"llm_chat_records", "time_stamp", chats}, {"proxy_logs", "time_stamp", logs}, {"proxy_logs", "created_at", logs}} {
+		table, del := c.table, c.del
 		var before int64
 		require.NoError(t, db.Table(table).Count(&before).Error)
 		tx := db.Begin()
 		t.Cleanup(func() { tx.Rollback() })
-		require.NoError(t, tx.Exec("UPDATE "+table+" SET time_stamp = ? WHERE id = 1", time.Now()).Error)
+		require.NoError(t, tx.Exec("UPDATE "+table+" SET "+c.column+" = ? WHERE id = (SELECT MIN(id) FROM "+table+" WHERE time_stamp < ?)", time.Now(), ago(40)).Error)
 		var deleted int64
 		done := make(chan error, 1)
 		go func() {
@@ -547,7 +552,16 @@ func TestDelete_RecordMoved_Postgres(t *testing.T) {
 		}, 30*time.Second, 10*time.Millisecond, table)
 		require.NoError(t, tx.Commit().Error)
 		require.NoError(t, <-done)
-		assert.Equal(t, before-1, deleted, table)
+		assert.Positive(t, deleted, table)
+		var after, moved int64
+		require.NoError(t, db.Table(table).Count(&after).Error)
+		require.NoError(t, db.Table(table).Where(c.column+" > ?", ago(1)).Count(&moved).Error)
+		assert.Equal(t, before-deleted, after, table)
+		assert.EqualValues(t, 1, moved, "%s: %s", table, c.column)
+		if table == "proxy_logs" { // for the next one
+			storeEvent(t, db, models.RetentionProxyLogs, day, day)
+			storeEvent(t, db, models.RetentionProxyLogs, day, day)
+		}
 	}
 }
 
@@ -616,5 +630,177 @@ func TestDeleteEvents_Postgres(t *testing.T) {
 		}
 		_, err := New(db, performance(35)).deleteEventsBatch(ctx, models.RetentionChatRecords, ago(40))
 		require.ErrorIs(t, err, ErrInvalid, "chat records are sealed first")
+	})
+}
+
+// More records of another day than a batch, with lower ids, don't take the
+// batch's place.
+func TestDelete_FindsItsDay_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s := sealService(db)
+		day := ago(50)
+		old(t, db, ago(49), deleteBatch+1)
+		old(t, db, day, 3)
+		seal(t, s, day)
+		sealedAgo(t, db, time.Hour)
+		assert.Equal(t, 3, deleteDay(t, s, day))
+		assert.EqualValues(t, deleteBatch+1, count(t, db, &models.LLMChatRecord{}))
+	})
+}
+
+func TestDeleteEvents_Batches_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		events(t, db)
+		s := New(db, performance(35))
+		var logs []models.ProxyLog
+		var compliance []models.ComplianceEvent
+		add := func(n int, happened, stored time.Time) {
+			for range n {
+				logs = append(logs, models.ProxyLog{Model: gorm.Model{CreatedAt: stored}, TimeStamp: happened})
+				compliance = append(compliance, models.ComplianceEvent{Model: gorm.Model{CreatedAt: stored}, TimeStamp: happened})
+			}
+		}
+		// Those that are kept have lower ids, and don't take the batch's place.
+		add(deleteBatch, ago(50), ago(1))
+		add(deleteBatch, ago(1), ago(50))
+		add(deleteBatch+5, ago(50), ago(50))
+		require.NoError(t, db.CreateInBatches(&logs, 200).Error)
+		require.NoError(t, db.CreateInBatches(&compliance, 200).Error)
+		for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
+			keep(db, dataset, ptr(40))
+			for _, want := range []int64{deleteBatch, 5, 0} {
+				n, err := s.deleteEventsBatch(ctx, dataset, ago(40))
+				require.NoError(t, err)
+				assert.Equal(t, want, n, dataset)
+			}
+		}
+	})
+}
+
+// The day is UTC's, whatever the time zone of the database session. The times are
+// fixed, as the local date differs from UTC's for a part of the day only.
+func TestExpired_SessionTimeZone_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 2)
+	s := sealService(db)
+	keep(db, models.RetentionChatRecords, ptr(40))
+	today := ago(5)
+	for zone, at := range map[string]time.Duration{
+		"Pacific/Kiritimati": 12*time.Hour + 30*time.Minute, // tomorrow there
+		"Pacific/Pago_Pago":  30 * time.Minute,              // yesterday there
+		"UTC":                12 * time.Hour,
+	} {
+		s.now = func() time.Time { return today.Add(at) }
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			require.NoError(t, tx.Exec("SET LOCAL TIME ZONE '"+zone+"'").Error)
+			for cutoff, want := range map[time.Time]bool{today.AddDate(0, 0, -40): true, today.AddDate(0, 0, -39): false} {
+				var expired bool
+				require.NoError(t, tx.Raw("SELECT ?", s.expired(tx, models.RetentionChatRecords, cutoff, 1)).Scan(&expired).Error)
+				assert.Equal(t, want, expired, "%s: %s", zone, cutoff)
+			}
+			return nil
+		}))
+	}
+}
+
+// What is committed while Seal waits for its lock is still seen by its checks.
+func TestSeal_ChecksAfterLock_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 5)
+	ctx := context.Background()
+	s := sealService(db)
+	day := ago(50)
+	old(t, db, day, 4)
+	require.NoError(t, db.Unscoped().Delete(&models.LLMChatRecord{}, 2).Error)
+	settled, err := s.Settle(ctx)
+	require.NoError(t, err)
+	sealing := func(meanwhile func()) error {
+		t.Helper()
+		tx := db.Begin()
+		t.Cleanup(func() { tx.Rollback() })
+		require.NoError(t, tx.Exec("LOCK TABLE usage_daily_state IN SHARE ROW EXCLUSIVE MODE").Error)
+		done := make(chan error, 1)
+		go func() { done <- s.Seal(ctx, day, settled) }()
+		require.Eventually(t, func() bool {
+			var waiting int64
+			err := db.Raw(`SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()
+				AND query LIKE 'LOCK TABLE usage_daily_state%'`).Scan(&waiting).Error
+			return err == nil && waiting > 0
+		}, 30*time.Second, 10*time.Millisecond)
+		meanwhile()
+		require.NoError(t, tx.Commit().Error)
+		return <-done
+	}
+	require.ErrorIs(t, sealing(func() { oldWithID(t, db, ago(51), 2, ago(51)) }), ErrOutOfOrder)
+	require.NoError(t, db.Unscoped().Delete(&models.LLMChatRecord{}, 2).Error)
+	var found *CountError
+	require.ErrorAs(t, sealing(func() { oldWithID(t, db, day, 2, day) }), &found)
+	assert.Equal(t, CountError{Day: day, Records: 3, Left: 4}, *found)
+	assert.Zero(t, count(t, db, &models.UsageDailyState{}))
+}
+
+// Records of a day that is passed over, which come after Seal has looked for
+// them, are late: AddLate adds them.
+func TestSeal_RecordsAfterTheSearch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		first, between, day := ago(52), ago(51), ago(50)
+		old(t, db, first, 1)
+		old(t, db, day, 2)
+		seal(t, s, first)
+		settled, err := s.Settle(ctx)
+		require.NoError(t, err)
+		done := false
+		require.NoError(t, db.Callback().Query().After("*").Register("test:after", func(tx *gorm.DB) {
+			if done || !strings.Contains(tx.Statement.SQL.String(), "time_stamp IS NOT NULL") {
+				return
+			}
+			done = true
+			old(t, db, between, 3)
+			old(t, db, first.AddDate(0, 0, -1), 1)
+		}))
+		require.NoError(t, s.Seal(ctx, day, settled))
+		require.True(t, done)
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.EqualValues(t, 4, moved)
+		requests := map[string]int64{}
+		for _, row := range summaries(t, db) {
+			requests[row.Day.Format(time.DateOnly)] += row.Requests
+		}
+		want := map[string]int64{}
+		for d, n := range map[time.Time]int64{first.AddDate(0, 0, -1): 1, first: 1, between: 3, day: 2} {
+			want[d.Format(time.DateOnly)] = n
+		}
+		assert.Equal(t, want, requests)
+		assert.EqualValues(t, 1, leftOf(t, s, first))
+		assert.EqualValues(t, 2, leftOf(t, s, day))
+	})
+}
+
+// Fewer records than were summed is a mismatch too. The reason names only the
+// records that were stored after the seal, are in the count and have a sealed id.
+func TestCheckDay_Mismatch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s := sealService(db)
+		day := ago(50)
+		old(t, db, day, 5)
+		require.NoError(t, db.Unscoped().Delete(&models.LLMChatRecord{}, []uint{2, 3}).Error)
+		seal(t, s, day)
+		sealedAgo(t, db, time.Hour)
+		require.NoError(t, db.Unscoped().Delete(&models.LLMChatRecord{}, 1).Error)
+		found := mismatch(t, s, day)
+		assert.Equal(t, CountError{Day: day, Records: 3, Left: 2, Sealed: true}, *found)
+		assert.ErrorContains(t, found, "something else removed records")
+
+		oldWithID(t, db, day, 1, day)
+		assert.EqualValues(t, 3, leftOf(t, s, day))
+		oldWithID(t, db, day, 2, time.Now())
+		oldWithID(t, db, day, 3, time.Now())
+		require.NoError(t, db.Delete(&models.LLMChatRecord{}, 3).Error)
+		store(t, db, record(day.Add(time.Hour))) // late
+		found = mismatch(t, s, day)
+		assert.Equal(t, CountError{Day: day, Records: 3, Left: 4, Newer: 1, Sealed: true}, *found)
+		assert.ErrorContains(t, found, "given out again")
 	})
 }
