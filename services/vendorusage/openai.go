@@ -71,7 +71,7 @@ var chatGPT = Vendor{
 		Key: workspaceField, Label: "Workspace ID", Help: "The ID of the ChatGPT workspace, from its admin settings.",
 		Pattern: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}\z`),
 	}},
-	KeyHelp: "An Admin key of the ChatGPT workspace, from Credentials in its Admin Console, with the permission to read the Enterprise analytics API. A key of the OpenAI API Platform does not work.",
+	KeyHelp: "An Admin key of the ChatGPT workspace, made under Credentials in its Admin Console, with the permission to read the Enterprise analytics API. A key of the OpenAI API Platform does not work.",
 	Notes: []string{
 		"This connector was made from OpenAI's documentation and has not been checked with a real workspace.",
 		"It imports the use of Codex only, not of the rest of ChatGPT. Tokens are not imported, because OpenAI does not report them for Codex alone.",
