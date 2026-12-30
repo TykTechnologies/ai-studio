@@ -1,6 +1,7 @@
 package contextledger
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,7 +89,7 @@ func TestReadStream(t *testing.T) {
 			want, err := ReadResponse(c.format, []byte(c.body))
 			require.NoError(t, err)
 			require.NotEmpty(t, want)
-			got, err := ReadStream(c.format, streamEvents(c.stream))
+			got, err := ReadStream(c.format, slices.Values(streamEvents(c.stream)))
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})
@@ -122,7 +123,7 @@ func TestReadStream_NotCovered(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := ReadStream(c.format, streamEvents(c.stream))
+			_, err := ReadStream(c.format, slices.Values(streamEvents(c.stream)))
 			assert.ErrorIs(t, err, ErrNotCovered)
 		})
 	}

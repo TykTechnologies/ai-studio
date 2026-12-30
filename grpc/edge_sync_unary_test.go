@@ -215,4 +215,11 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 	require.Len(t, second.AccessTokens, 1, "the expired token is dropped and the fresh one shipped")
 	assert.NotEqual(t, first.AccessTokens[0].Id, second.AccessTokens[0].Id)
 	assert.Equal(t, first.Checksum, second.Checksum, "token churn must not flip edges to pending")
+
+	// Nor must a client that registers itself: an edge gets it with its token.
+	require.NoError(t, db.Create(&models.OAuthClient{ClientID: "self-registered", ClientName: "IDE", RedirectURIs: "https://x"}).Error)
+	third, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	assert.Len(t, third.OauthClients, len(second.OauthClients)+1, "the client ships in the snapshot")
+	assert.Equal(t, second.Checksum, third.Checksum, "a new OAuth client must not flip edges to pending")
 }

@@ -34486,7 +34486,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "List the gateway-visible objects created, updated or deleted in a namespace since its last configuration push. Use \"global\" (or omit) for the global namespace. Each change names its owning Workspace (none for plugins, model prices, OAuth clients and access tokens), and by_workspace / unattributed_total count every change. With workspace_id, outside_total and stained report the changes a push limited to that Workspace would carry from outside it: changes owned by another Workspace, and plugin and model price changes (OAuth clients and access tokens never count).",
+                "description": "List the gateway-visible objects created, updated or deleted in a namespace since its last configuration push. Use \"global\" (or omit) for the global namespace. Each change names its owning Workspace (none for plugins and model prices), and by_workspace / unattributed_total count every change. With workspace_id, outside_total and stained report the changes a push limited to that Workspace would carry from outside it: changes owned by another Workspace, and plugin and model price changes.",
                 "produces": [
                     "application/json"
                 ],
@@ -55238,11 +55238,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, model_price, oauth_client, access_token",
+                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
-                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price, oauth_client, access_token).",
+                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price).",
                     "type": "integer"
                 },
                 "workspace_name": {
@@ -61726,11 +61726,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, model_price, oauth_client, access_token",
+                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
-                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price, oauth_client, access_token).",
+                    "description": "WorkspaceID is the Workspace that owns the object (a stored 0 reads\nas the Default workspace); nil for types with no owning Workspace\n(plugin, model_price).",
                     "type": "integer"
                 },
                 "workspace_name": {

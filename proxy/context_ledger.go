@@ -3,8 +3,10 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"iter"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,16 +182,25 @@ func readLedgerResponse(format string, body []byte) ([]contextledger.Block, erro
 	if trimmed := bytes.TrimLeft(body, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '{' {
 		return contextledger.ReadResponse(format, body)
 	}
-	framer := newEventFramer("")
-	events := framer.feed(body)
-	if last := framer.flush(); last != nil {
-		events = append(events, *last)
+	return contextledger.ReadStream(format, eventPayloads(body))
+}
+
+// eventPayloads are the payloads of a streamed body's events. It frames the
+// body as they are taken, so only those of one chunk are held.
+func eventPayloads(body []byte) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		framer := newEventFramer("")
+		for chunk := range slices.Chunk(body, 32<<10) {
+			for _, e := range framer.feed(chunk) {
+				if !yield(e.data) {
+					return
+				}
+			}
+		}
+		if last := framer.flush(); last != nil {
+			yield(last.data)
+		}
 	}
-	payloads := make([][]byte, len(events))
-	for i, e := range events {
-		payloads[i] = e.data
-	}
-	return contextledger.ReadStream(format, payloads)
 }
 
 // ledgerRequest notes on a request what its ledger rows need, before it goes to

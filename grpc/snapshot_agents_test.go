@@ -14,8 +14,8 @@ import (
 )
 
 // znqr.12: the snapshot carries each agent App with its status and approved
-// bindings, in a section that counts in the checksum (Apps do not); a
-// namespace without agents has no section, so its checksum is unchanged.
+// bindings. Like Apps it does not count in the checksum: edges get a change on
+// the token binding stream, so nothing waits for a push.
 func TestSnapshot_AgentApps(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	llms := createTestLLMs(db, "")
@@ -29,12 +29,6 @@ func TestSnapshot_AgentApps(t *testing.T) {
 
 	none := snapshot()
 	assert.Nil(t, none.AgentApps, "no agent Apps: no section")
-	without, err := ComputeSnapshotChecksum(none)
-	require.NoError(t, err)
-	none.AgentApps = []*pb.AgentAppConfig{}
-	withEmpty, err := ComputeSnapshotChecksum(none)
-	require.NoError(t, err)
-	assert.Equal(t, without, withEmpty, "an empty section leaves the checksum as before agents existed")
 
 	agent := &models.App{Name: "bot", IsActive: true, Kind: models.AppKindAgent, AgentType: "support", MinAssurance: "jwt",
 		MayAssertSubject: true, AssertSubjectPattern: "*@acme.com"}
@@ -66,14 +60,13 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	require.Len(t, got.Bindings, 2, "a pending binding stays on the hub")
 	assert.Equal(t, &pb.AgentBindingConfig{Kind: models.AppBindingSPIFFE, Value: "spiffe://example.org/bot"}, got.Bindings[0])
 	assert.Equal(t, &pb.AgentBindingConfig{Kind: models.AppBindingTokenClient, IssuerId: 1, TenantId: "t1", Value: "c1"}, got.Bindings[1])
-	assert.NotEqual(t, none.Checksum, withAgent.Checksum, "a new agent marks edges pending")
-	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "stable")
+	assert.Equal(t, none.Checksum, withAgent.Checksum, "a new agent does not mark edges pending")
 
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusSuspended))
 	suspended := snapshot()
 	require.Len(t, suspended.AgentApps, 1, "a suspended agent stays listed, so edges refuse it")
 	assert.Equal(t, models.AgentStatusSuspended, suspended.AgentApps[0].Status)
-	assert.NotEqual(t, withAgent.Checksum, suspended.Checksum, "suspending marks edges pending")
+	assert.Equal(t, withAgent.Checksum, suspended.Checksum, "nor does suspending one")
 	// Mixed versions: an edge without the registry sees the suspended agent
 	// App inactive, in the snapshot and in credential sync / pull-on-miss.
 	appActive := func(snap *pb.ConfigurationSnapshot, id uint) bool {
@@ -98,10 +91,12 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	require.NoError(t, db.First(&stored, agent.ID).Error)
 	assert.True(t, server.AppConfig(&stored).IsActive)
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusActive))
-	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "reactivating restores it")
+	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "nor reactivating it")
 
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingKey, ClientID: "77", ApprovalStatus: models.TokenBindingApproved}).Error)
-	assert.NotEqual(t, withAgent.Checksum, snapshot().Checksum, "a new binding marks edges pending")
+	bound := snapshot()
+	require.Len(t, bound.AgentApps[0].Bindings, 3)
+	assert.Equal(t, withAgent.Checksum, bound.Checksum, "nor does a new binding")
 }
 
 // znqr.12: the token binding table leaves out a suspended or revoked agent

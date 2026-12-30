@@ -272,9 +272,9 @@ func (r *Recorder) handle(s *shard, c *Call) {
 	var known []knownFile
 	if err == nil && len(entry.Blocks) <= contextledger.MaxBlocks {
 		if pins {
-			entry.Tools = toolSightings(cfg.key, entry.Blocks)
+			entry.Tools, err = toolSightings(cfg.key, entry.Blocks)
 		}
-		if files {
+		if files && err == nil {
 			entry.Files, known = fileSightings(cfg.key, entry.Blocks, s.state.files(thread))
 		}
 		if len(entry.Tools)+len(entry.Files) > 0 {
@@ -285,6 +285,8 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		}
 	}
 	switch {
+	case errors.Is(err, contextledger.ErrTooLarge):
+		metrics.RecordLedgerCall("too_large")
 	case errors.Is(err, contextledger.ErrNotCovered):
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:
@@ -306,22 +308,22 @@ func (r *Recorder) handle(s *shard, c *Call) {
 // for. As the blocks, they come with the first call of a thread and when they
 // change, not with every call. What a tool search finds counts once it is sent
 // to the model.
-func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting {
+func toolSightings(key *contextledger.Key, blocks []Block) ([]models.ToolSighting, error) {
 	content := make([]contextledger.Block, 0, len(blocks))
 	for _, b := range blocks {
 		if b.Part != contextledger.PartOutput {
 			content = append(content, b.Content)
 		}
 	}
-	defs := contextledger.Definitions(content, contextledger.MaxBlocks)
-	if len(defs) == 0 {
-		return nil
+	defs, err := contextledger.Definitions(content, contextledger.MaxBlocks)
+	if err != nil || len(defs) == 0 {
+		return nil, err
 	}
 	out := make([]models.ToolSighting, len(defs))
 	for i, d := range defs {
 		out[i] = models.ToolSighting{Server: d.Server, Tool: d.Tool, HashVersion: contextledger.PinVersion, Hash: raw(key.Pin(d)), Flags: d.Flags}
 	}
-	return out
+	return out, nil
 }
 
 // knownFile is a version of an instruction file that a thread had.

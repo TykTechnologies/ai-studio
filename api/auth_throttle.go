@@ -39,6 +39,9 @@ var (
 	limitOAuthPerIP    = authLimit{"oauth-token-ip", 120, time.Minute}
 	// Higher, because every start of an agent can fetch its settings, and an office can share one IP.
 	limitSettingsPerIP = authLimit{"managed-settings-ip", 3000, time.Minute}
+	// Uploads of tool decisions without a valid token. The others count for
+	// their user only (upload_limiter.go), since an office can share one IP.
+	limitDecisionsPerIP = authLimit{"tool-decisions-ip", 3000, time.Minute}
 )
 
 // A nil *authThrottle counts nothing and refuses nothing.

@@ -40,9 +40,10 @@ func (k *Key) Pin(d Definition) Hash { return k.hash("td1", []byte(d.body)) }
 // the tool_def blocks, and what a tool search found (tool_search_output). It
 // reads no more than limit, counting repeated ones, and none in namespaces
 // deeper than maxNamespaces or with a name that is too long to store: a client
-// can send a block with any number, nested in any way.
-func Definitions(blocks []Block, limit int) []Definition {
-	var out []Definition
+// can send a block with any number, nested in any way. It stops with ErrTooLarge
+// as ReadRequest does.
+func Definitions(blocks []Block, limit int) (out []Definition, err error) {
+	defer recoverRefusal(&err)
 	type version struct{ server, tool, body string }
 	seen := map[version]bool{}
 	add := func(namespace string, def *object) {
@@ -81,13 +82,12 @@ func Definitions(blocks []Block, limit int) []Definition {
 			walk("", 0, parsed(b.Body))
 		}
 	}
-	return out
+	return out, nil
 }
 
 // parsed is a block's JSON, nil for none.
 func parsed(body string) (v any) {
-	var none error
-	defer recoverRefusal(&none)
+	defer skipRefusal()
 	return parseJSON([]byte(body))
 }
 

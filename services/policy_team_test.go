@@ -12,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -327,12 +328,13 @@ func TestDeleteTeam_Twice_Postgres(t *testing.T) {
 	})
 }
 
-// For one user the token, the served settings, the setup and the policy status
-// name the same pack and version, whichever assignment applies.
+// For one user the token, the served settings, the tool rules, the setup and the
+// policy status name the same pack and version, whichever assignment applies.
 func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newPolicySignIns(t, db)
-		settings := NewManagedSettingsService(db)
+		t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+		settings, bundles := NewManagedSettingsService(db), toolrules.NewBundles(db)
 		project := models.Project{Name: "Atlas", BudgetCode: "atlas", Status: models.ProjectStatusActive}
 		require.NoError(t, db.Create(&project).Error)
 		require.NoError(t, db.Create(&models.ProjectMember{ProjectID: project.ID, UserID: s.user.ID, Status: models.ProjectMemberActive}).Error)
@@ -372,6 +374,10 @@ func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {
 				if projectID != nil {
 					id = *projectID
 				}
+				bundle, err := bundles.For(agentType, projectID, s.user.ID)
+				require.NoError(t, err)
+				assert.Equal(t, want, PolicyVersionRef{PackID: bundle.PackID, Version: bundle.Version}, "tool rules of %s", agentType)
+
 				_, setup, err := setupPolicy(db, agentType, id, s.user.ID)
 				require.NoError(t, err)
 				assert.Equal(t, want, PolicyVersionRef{PackID: setup.PackID, Version: setup.PackVersion}, "setup of %s", agentType)

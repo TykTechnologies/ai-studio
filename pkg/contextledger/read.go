@@ -14,6 +14,10 @@ import (
 // message holds no content.
 var ErrNotCovered = errors.New("contextledger: not covered")
 
+// ErrTooLarge is the ErrNotCovered of a body with more than MaxBlocks blocks or
+// maxValues JSON values.
+var ErrTooLarge = fmt.Errorf("%w: too large", ErrNotCovered)
+
 // Request is a request body as the rules of FPVersion read it. It holds
 // content, as Block does.
 type Request struct {
@@ -30,7 +34,8 @@ type Request struct {
 }
 
 // ReadRequest reads a request body in one of the wire formats. It returns
-// ErrNotCovered for one the ledger has no row for.
+// ErrNotCovered for one the ledger has no row for, and stops with ErrTooLarge
+// once a body is over a limit.
 func ReadRequest(format string, body []byte) (req *Request, err error) {
 	defer recoverRefusal(&err)
 	r, q := newReader(format, body)
@@ -48,9 +53,6 @@ func ReadRequest(format string, body []byte) (req *Request, err error) {
 	req.Settings = settings(format, q)
 	if format == FormatOpenAI || format == FormatOpenAIResponses {
 		req.PromptCacheKey = str(q, "prompt_cache_key")
-	}
-	if len(req.Markers) > MaxCacheMarkers {
-		req.Markers = req.Markers[:MaxCacheMarkers]
 	}
 	return req, nil
 }
@@ -92,11 +94,31 @@ type refusal string
 
 func refuse(why string) { panic(refusal(why)) }
 
+const tooLarge refusal = "too large"
+
 func recoverRefusal(err *error) {
 	switch why := recover().(type) {
 	case nil:
 	case refusal:
+		if why == tooLarge {
+			*err = ErrTooLarge
+			return
+		}
 		*err = fmt.Errorf("%w: %s", ErrNotCovered, string(why))
+	default:
+		panic(why)
+	}
+}
+
+// skipRefusal drops the refusal of a text that need not be JSON. One that is too
+// large still ends the whole read.
+func skipRefusal() {
+	switch why := recover().(type) {
+	case nil:
+	case refusal:
+		if why == tooLarge {
+			panic(why)
+		}
 	default:
 		panic(why)
 	}
@@ -238,8 +260,7 @@ func jsonBody(v any) blockBody    { return blockBody{FormJSON, canonical(v)} }
 
 // withoutDescription is a JSON object without that member, "" for anything else.
 func withoutDescription(body string) (out string) {
-	var none error // arguments in a text need not be JSON
-	defer recoverRefusal(&none)
+	defer skipRefusal()
 	if args, ok := parseJSON([]byte(body)).(*object); ok {
 		out = canonical(args.without("description"))
 	}
@@ -328,7 +349,10 @@ func (r *reader) add(static bool, b Block, body blockBody, raw *object, ttls []i
 	if static {
 		blocks, part = &r.req.Static, MarkerInStatic
 	}
-	for _, ttl := range ttls {
+	if len(r.req.Static)+len(r.req.Messages) >= MaxBlocks {
+		panic(tooLarge)
+	}
+	for _, ttl := range ttls[:min(len(ttls), MaxCacheMarkers-len(r.req.Markers))] {
 		r.req.Markers = append(r.req.Markers, CacheMarker{Part: part, Block: len(*blocks), TTLSeconds: ttl})
 	}
 	*blocks = append(*blocks, b)
