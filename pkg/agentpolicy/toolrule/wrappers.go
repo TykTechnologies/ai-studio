@@ -148,7 +148,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 			l.missing |= notUnderstood
 		}
 	}
-	if l.batch(words) {
+	if l.batch(words, r.more) {
 		l.missing |= notUnderstood
 	}
 
@@ -159,7 +159,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	exact = exact && (l.foreign || name != "pwsh" && name != "powershell")
 	switch {
 	case exact:
-	case len(texts) == 0 && len(file) == 0 && unsaid < 0 && has("sh bash zsh dash ksh fish ash hush", name):
+	case len(texts) == 0 && len(file) == 0 && unsaid < 0 && has(shells, name):
 		l.missing |= runsCode // it reads its input
 	default:
 		l.missing |= notUnderstood
@@ -218,11 +218,11 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 
 // script reads a text that a shell in the line runs, as that shell does.
 func (l *line) script(shell, text string, depth int) {
-	powershell, foreign, os := l.powershell, l.foreign, l.os
-	defer func() { l.powershell, l.foreign, l.os = powershell, foreign, os }()
+	powershell, foreign, os, null := l.powershell, l.foreign, l.os, l.null
+	defer func() { l.powershell, l.foreign, l.os, l.null = powershell, foreign, os, null }()
 	switch {
 	case shell == "cmd":
-		l.powershell, l.foreign, l.os = false, true, "windows"
+		l.powershell, l.foreign, l.os, l.null = false, true, "windows", false
 		if !cmdPlain(text) {
 			l.missing |= notUnderstood
 		}
@@ -232,7 +232,7 @@ func (l *line) script(shell, text string, depth int) {
 		if !powershell {
 			l.parse(text, depth)
 		}
-		l.powershell, l.foreign = true, true
+		l.powershell, l.foreign, l.null = true, true, l.null && l.os != "windows"
 		l.parse(text, depth)
 	case has("eval trap source . sh bash zsh dash ash", shell):
 		l.powershell = false
@@ -245,23 +245,6 @@ func (l *line) script(shell, text string, depth int) {
 		l.powershell = false
 		l.parse(text, depth)
 	}
-}
-
-// batchNames are programs that are batch files on Windows. PowerShell finds
-// them by these names.
-const batchNames = "gradle gradlew mvn mvnw az gcloud code"
-
-// batch reports whether the command is a batch file with an argument that
-// cmd.exe, which runs it, can read as commands.
-func (l *line) batch(words []word) bool {
-	if l.os != "windows" {
-		return false
-	}
-	name := strings.ToLower(words[0].text)
-	if !strings.HasSuffix(name, ".cmd") && !strings.HasSuffix(name, ".bat") && !(l.powershell && has(batchNames, l.program(name))) {
-		return false
-	}
-	return slices.ContainsFunc(words[1:], func(w word) bool { return strings.ContainsAny(w.text, "&|<>^%\"\r\n") })
 }
 
 // whyNot is why a program with these arguments is not known to be harmless.

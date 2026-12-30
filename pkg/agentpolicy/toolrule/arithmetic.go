@@ -55,6 +55,8 @@ var (
 	named = regexp.MustCompile(`(?:\$\{?#?|-)?[A-Za-z0-9_]+`)
 	// escaped is a quoted text that can write a name in another way.
 	escaped = regexp.MustCompile(`\$'[^']*\\`)
+	// unquoted is a text without what can split a name.
+	unquoted = strings.NewReplacer("$'", "", `$"`, "", "\\\n", "", `\`, "", `"`, "", "'", "")
 )
 
 // given returns the variables that a text sets to a number at its start, if it
@@ -110,7 +112,7 @@ func given(src string) map[string]bool {
 	if escaped.MatchString(src) {
 		return nil
 	}
-	text := reads.ReplaceAllString(strings.NewReplacer("$'", "", `$"`, "", "\\\n", "", `\`, "", `"`, "", "'", "").Replace(rest.String()), "0")
+	text := reads.ReplaceAllString(unquoted.Replace(rest.String()), "0")
 	for _, name := range named.FindAllString(text, -1) {
 		switch name[0] {
 		case '$':
@@ -233,6 +235,7 @@ func (e *evaluated) assign(name, value string) {
 // that the line does not name.
 func (e *evaluated) command(src string, words []word) {
 	name, args := words[0].text, words[1:]
+	e.unknown = e.unknown || !understoodBuiltin(name, args)
 	switch {
 	case has(declaring, name):
 		e.declare(name, args)

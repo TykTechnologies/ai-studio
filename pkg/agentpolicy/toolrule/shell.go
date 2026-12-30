@@ -82,7 +82,8 @@ var splat = regexp.MustCompile(`[ \t]@[A-Za-z_][A-Za-z0-9_]*([ \t;|&)\n]|$)`)
 var delayed = regexp.MustCompile(`![^!\s]([^!\n]*[^!\s]|:[^!\n]*=[^!\n]*|[^!\n]*:[^!\n]*=[^!\n]*)?!`)
 
 // maxLength is how long a line can be to be read, and maxRead how much of it
-// and of the texts in it is read in all, since a text can be in another one.
+// and of the texts in it is read in each reading, since a text can be in another
+// one.
 // maxCommands is how many commands are looked at, each for every rule.
 const (
 	maxLength   = 100_000
@@ -128,14 +129,16 @@ func newLine(c Call, left *work) subject {
 	return l
 }
 
+// both is the redirection &>. The end of a line can be joined in the middle.
+var both = regexp.MustCompile(`&((?:\\\n)*)>`)
+
 // dash is the line as dash reads it, where it does so differently: &> is & and
 // then >. On Windows, sh is bash.
 func (l *line) dash(src string) (string, bool) {
-	joined := strings.ReplaceAll(src, "\\\n", "")
-	if l.os == "windows" || !strings.Contains(joined, "&>") {
+	if l.os == "windows" || !both.MatchString(src) {
 		return "", false
 	}
-	return strings.ReplaceAll(joined, "&>", "& >"), true
+	return both.ReplaceAllString(src, "& $1>"), true
 }
 
 // reading reads the line as one more shell does.
@@ -281,6 +284,10 @@ func (l *line) parse(src string, depth int) {
 		l.missing |= workLimit
 	} else if p.bad {
 		l.missing |= notUnderstood
+	} else if !l.powershell {
+		if commands, ok := grammatical(src, depth, l.left); !ok || !agrees(commands, src, p.commands) {
+			l.missing |= notUnderstood
+		}
 	}
 	for _, c := range p.commands {
 		words := c.words
@@ -533,6 +540,8 @@ type splitter struct {
 	docs     []heredoc // whose text starts on the next line
 	// closed is the first ] from closedFrom on, or the end.
 	closedFrom, closed int
+	// modified: the text was searched for modifiers of zsh.
+	modified bool
 	// expanded: an expansion was read.
 	expanded bool
 	// tries counts the texts that are read more than once, for the whole line.
@@ -769,6 +778,8 @@ func (p *splitter) redirect(c *command) {
 	target := p.word(false)
 	// After >&, bash also expands <(...) in double quotes.
 	p.bad = p.bad || target.text == "" || strings.Contains(target.text, "(")
+	// In zsh, a ! after > belongs to the operator, and the file is the next word.
+	p.bad = p.bad || target.text == "!"
 	descriptor := strings.HasSuffix(operator.String(), "&") && strings.Trim(target.text, "0123456789-") == ""
 	if strings.Contains(operator.String(), ">") && !descriptor && (target.text != "/dev/null" || !p.null) {
 		c.writes = true
@@ -963,11 +974,8 @@ func (p *splitter) single(text *strings.Builder) {
 func (p *splitter) dollar(text *strings.Builder, double bool) (quoted bool) {
 	start := p.pos - 1
 	switch {
-	case p.skip("$"): // the process, such as in $$[a]
 	case !double && p.next("\"") > 0:
 		return true // a translated text, which is quoted as others are
-	case !double && zshExpansion.MatchString(p.src[p.pos:]):
-		p.bad = true
 	case p.skip("("):
 		if inner := p.pos; !p.skip("(") || !p.arithmetic() {
 			p.pos = inner
@@ -996,9 +1004,9 @@ func (p *splitter) dollar(text *strings.Builder, double bool) (quoted bool) {
 		text.WriteString(p.src[from:p.pos])
 		p.pos++
 		return true
-	}
-	if m := bareSubscript.FindStringSubmatch(p.src[start:]); m != nil {
-		p.evaluated.subscript(m[1])
+	default:
+		p.bare(p.pos)
+		p.skip("$") // the process, such as in $$[a]
 	}
 	text.WriteString(p.src[start:p.pos])
 	p.expanded = p.expanded || p.pos > start+1 || variable.MatchString(p.src[p.pos:])

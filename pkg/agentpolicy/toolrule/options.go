@@ -57,7 +57,8 @@ func optionLike(value string) bool {
 //	-x:!         it is unsafe         =         see assigns
 //	--           see ends
 //	@name        all of another line, which comes before
-//	---          -- ends nothing
+//	---          -- ends nothing, which is so if one version of the program
+//	             does not know it
 //	names rest bare loose whole any   see arguments
 //
 // groups are the names that others start with.
@@ -272,10 +273,23 @@ func followed(name string, args []word) bool {
 // options is the table for parseOptions.
 const options = `
 tar: -cxtruzjJvpahkmOPSU -f:> -C:~ -T: -X:> --file:> --directory:~ --exclude:~ --exclude-from:> --files-from: --strip-components: --owner: --group: --mtime: --create --extract --list --gzip --bzip2 --xz --zstd --verbose --no-same-owner --no-same-permissions --numeric-owner --no-recursion --version --help -- >
-rsync: -avzhrlptgoDnqxcuHAXPRSWi --exclude: --include: --exclude-from:> --include-from:> --files-from:> --bwlimit: --timeout: --chmod: --chown: --max-size: --min-size: --info: --archive --compress --recursive --verbose --quiet --delete --delete-after --delete-before --delete-excluded --progress --partial --stats --dry-run --checksum --update --inplace --ignore-existing --human-readable --links --copy-links --relative --itemize-changes --size-only --existing --no-perms --no-owner --no-group --list-only --version --help -- >
+rsync: -avzhrlptgoDnqxcuHAXPRSWi --exclude: --include: --exclude-from:> --include-from:> --files-from:> --bwlimit: --timeout: --chmod: --chown: --max-size: --min-size: --info: --archive --compress --recursive --verbose --quiet --delete --delete-after --delete-before --delete-excluded --progress --partial --stats --dry-run --checksum --update --inplace --ignore-existing --human-readable --links --copy-links --relative --itemize-changes --size-only --existing --no-perms --no-owner --no-group --list-only --version --help --- >
 scp: -rpqCvB346 -i: -P: -l: -c: -- >
 fd: -HIusigaLp0l -e: -t: -d: -E: -S: --extension: --type: --max-depth: --min-depth: --exclude: --color: --changed-within: --size: --hidden --no-ignore --follow --absolute-path --full-path --print0 --glob --fixed-strings --ignore-case --case-sensitive --list-details --version --help -- >
 rg: -nilcvwxFUSsNHoquaLP0 -e: -g: -t: -T: -A: -B: -C: -m: -f:> -M: -r: -j: --regexp: --glob: --iglob: --type: --type-not: --context: --after-context: --before-context: --max-count: --max-columns: --max-depth: --color: --sort: --replace: --threads: --files --hidden --no-ignore --line-number --no-line-number --no-heading --heading --files-with-matches --files-without-match --count --ignore-case --smart-case --fixed-strings --word-regexp --multiline --only-matching --json --no-messages --pcre2 --stats --invert-match --no-filename --with-filename --vimgrep --trim --null --column --quiet --version --help -- >
+nvm: --version --help
+nvm use, nvm install, nvm i: --lts --silent
+nvm ls, nvm list, nvm current, nvm which, nvm alias, nvm version, nvm uninstall:
+pyenv, rbenv: --version --help
+pyenv install, rbenv install: -s -l whole
+pyenv local, pyenv global, pyenv versions, pyenv version, pyenv which, pyenv rehash, rbenv local, rbenv global, rbenv versions, rbenv version, rbenv which, rbenv rehash:
+jobs: -lnprsdzZ --
+prove: -vlbrQqsfow --verbose --lib --blib --recurse --quiet --QUIET --shuffle --failures --comments --merge --timer --version --help -j: --jobs:
+open: -RtegnFW
+xcrun: --version --help
+xcrun simctl list: -jv --json
+heroku: --version --help
+heroku logs, heroku ps, heroku apps, heroku config, heroku releases, heroku info: -t --tail -a: --app: -n: --num:
 split: -d -b: -l: -n: -a: --lines: --bytes: --number: --suffix-length: --version --help -- >
 sort: -nrufbghVMscCmzdiR -k: -t: -o:> -S: -T: --key: --output:> --field-separator: --parallel: --buffer-size: --temporary-directory: --numeric-sort --reverse --unique --human-numeric-sort --version-sort --general-numeric-sort --stable --zero-terminated --ignore-case --version --help -- >
 make: = -ksnBqweirRSvph -C:~ -f: -o: -W: --directory:~ --file: --makefile: --silent --quiet --keep-going --dry-run --just-print --always-make --question --ignore-errors --no-print-directory --print-directory --no-builtin-rules --trace --version --help --jobs= -j=

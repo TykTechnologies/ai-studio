@@ -16,7 +16,12 @@ const alwaysRun = `
 		compgen complete fc repeat bunx cross-env cross-env-shell dotenv concurrently
 		sftp start forfiles runas mshta rundll32 wmic schtasks exist not defined errorlevel cmdextversion
 		irb pry ghci ipython ipython3 bpython ocaml ftp gunicorn explorer regsvr32
-		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua`
+		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua
+		uname26 i386 i486 i586 i686 athlon x86_64 ia64 ppc ppc32 ppc64 ppc64le ppcle s390 s390x sparc sparc32 sparc64 mips mips32 mips64 parisc parisc32 parisc64 alpha arm armv7l aarch64
+		runcon choom uclampset openvt newgrp logsave scriptlive catchsegv fakechroot eatmydata nocache cpulimit timelimit trickle softlimit chpst setuidgid envdir envuidgid tini dumb-init
+		debconf debconf-apt-progress debugfs dpkg-architecture ssh-agent gpg-agent gdbserver lldb-server ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 pee zrun ccache distcc sccache rvm fstab-decode
+		sandbox-exec launchctl dotenvx infisical teller chamber envchain su-exec with-contenv foreman rush
+		xterm x-terminal-emulator gnome-terminal konsole rvim rview vimdiff vim.tiny vim.basic editor sensible-editor pdb pdb3 ipdb`
 
 // sameAs are the other names of a program.
 var sameAs = map[string]string{"gmake": "make", "fdfind": "fd", "docker-compose": "docker compose", "mamba": "conda", "micromamba": "conda", "gsed": "sed", "mariadb": "mysql", "gawk": "awk", "mawk": "awk", "nawk": "awk", "nodejs": "node"}
@@ -50,7 +55,14 @@ func (w word) anyOption() bool {
 }
 
 // interpreter is a program that runs code from a file, its input or an argument.
-var interpreter = regexp.MustCompile(`^(python|pythonw|py|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)[0-9.]*$`)
+var interpreter = regexp.MustCompile(`^(python|pythonw|py|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)(?:[0-9.]*|[0-9][0-9.]*[dt]?(?:-(?:intel64|dbg|[a-z0-9_]+-(?:linux|darwin)[a-z0-9_-]*))?)$`)
+
+// otherShell is a shell by a name that scripts does not have, such as one with a
+// version or a restricted one.
+var otherShell = regexp.MustCompile(`^(?:git-shell|r?(?:sh|bash|zsh|dash|ksh|mksh|lksh|pdksh|oksh|yash|osh|ysh|posh|fish|ash|hush|csh|tcsh)[0-9.-]*(?:static)?)$`)
+
+// shells are the names that scripts has.
+const shells = "sh bash zsh dash ksh fish ash hush"
 
 // fileOptions are the options of an interpreter that a file can follow. The
 // same letter can stand for code in another one.
@@ -289,7 +301,9 @@ var checks = map[string]func(args []word) bool{
 func harmless(name string, words []word) bool {
 	args := words[1:]
 	if lower := strings.ToLower(name); interpreter.MatchString(lower) {
-		return fromFile(strings.TrimRight(lower, "0123456789."), args)
+		return fromFile(interpreter.FindStringSubmatch(lower)[1], args)
+	} else if otherShell.MatchString(lower) && !has(shells, name) {
+		return false
 	}
 	name = sameName(name)
 	if check, ok := checks[name]; ok {

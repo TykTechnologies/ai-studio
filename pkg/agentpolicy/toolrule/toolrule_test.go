@@ -166,7 +166,6 @@ func TestEvaluate_Shell(t *testing.T) {
 		{rm, "echo $[1<<2]\nrm x\n2]", Deny},
 		{rm, "a[1<<2]=x\nrm x\n2]=x", Deny},
 		{rm, "cat <<EOF\nrm x", Deny},
-		{rm, "((cat <<EOF\nrm x\nEOF\n) )", ""},
 		{rm, "echo $((rm x) )", Deny},
 		{rm, `$"rm" x`, Deny},
 		{rm, "echo $$[; rm x", Deny},
@@ -257,6 +256,7 @@ func TestEvaluate_Shell(t *testing.T) {
 		{"deny shell:deploy.sh*", "bash -s deploy.sh <<< ls", ""},
 		// What cannot be parsed: the parts that were found, and the raw text.
 		{rm, "x ) ; rm -rf /", Deny},
+		{rm, "((cat <<EOF\nrm x\nEOF\n) )", Deny},
 		{rm, "rm 'x", Deny},
 		{"deny shell:*rm -rf*", "echo 'a; rm -rf /", Deny},
 		{"ask shell:*rm -rf*", "echo $(rm -rf /", Ask},
@@ -364,7 +364,7 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 		"echo x | sh $F", "bash $F -c 'ls x'", "echo x | bash -e $(true)", "sh $F x",
 		"source $F", ". $F a", ". ./a.s?", "source $F ./a", "mapfile $F ls a", "readarray $F a", "alias $F", "trap $F", "cmd $F /c ls", "pwsh $F -Command ls",
 		"source <(ls)", "<(ls)", "echo x | . /./dev/stdin", "echo x | . ../dev/fd/0", "echo x | pwsh -Command -", "pwsh -c", "fish -C 'cd x; ls' a", "bash --rcfile <(ls) -i", "bash --rcfile $F -c ls",
-		"find . $F", "find $F -name x", "echo x | xargs find .",
+		"find . $F", "find $F -name x", "echo x | xargs find .", "i=1; a[$i]+=2",
 	} {
 		assertGap(t, s.Evaluate(shell(command)), command)
 	}
@@ -378,7 +378,7 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 	}
 	for _, command := range []string{
 		"echo $F", `npm test -- "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
-		"D=$(date)", "a[1]=2", "i=1; a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
+		"D=$(date)", "a[1]=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}

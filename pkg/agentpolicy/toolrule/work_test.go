@@ -2,6 +2,7 @@ package toolrule
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,8 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"many !":                   {shellRules, shell(strings.Repeat("a&! {! ", 14_000))},
 		"many subscripts":          {shellRules, shell(strings.Repeat("$a[", 33_000))},
 		"many subscripts, braces":  {shellRules, shell(strings.Repeat("${a[", 24_000) + "]")},
+		"many modifiers":           {shellRules, shell(strings.Repeat("$a:h", 24_000))},
+		"many far subscripts":      {shellRules, shell(strings.Repeat("$a[1", 24_000) + "]")},
 		"many parts":               {shellRules, shell(strings.Repeat("${a:b", 19_000))},
 		"many escapes":             {shellRules, shell(strings.Repeat(`\$`, 49_000))},
 		"many lines":               {shellRules, shell(strings.Repeat("a <b\n", 19_000))},
@@ -59,9 +62,14 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 			return b.String()
 		}())},
 		"a long expression": {shellRules, shell("a=1; echo $((" + strings.Repeat("a+", 48_000) + "1))")},
+		"a deep expression": {shellRules, shell("echo $((" + strings.Repeat("(", 49_000) + "1" + strings.Repeat(")", 49_000) + "))")},
+		"many settings":     {shellRules, shell(strings.Repeat("a=b ", 24_000))},
+		"many tests":        {shellRules, shell(strings.Repeat("[[ -n a ]];", 9_000))},
+		"many joined lines": {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
+		"many loops":        {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
 		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
 	}
-	for name, c := range cases {
+	for name, c := range maps.Clone(cases) {
 		if c.call.Kind == permission.Shell { // read as every shell of Windows, it is the most work
 			c.call.OS, c.call.Shell = "windows", ""
 			cases[name+", shell not known"] = c

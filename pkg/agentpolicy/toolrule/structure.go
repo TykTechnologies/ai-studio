@@ -17,11 +17,81 @@ var (
 	subscripted = regexp.MustCompile(`\[|\\(x5[bB]|0?133|[uU]0*5[bB])`)
 	// constant is a subscript that is only itself.
 	constant = regexp.MustCompile(`^\s*(-?[0-9]*|[@*])\s*$`)
-	// bareSubscript is one of zsh, without braces.
-	bareSubscript = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*\[([^\]]{0,64})`)
-	// zshExpansion is one that reads the value as a pattern or as several words.
-	zshExpansion = regexp.MustCompile(`^[~=^+]+[A-Za-z_{]`)
+	// modifier is the start of one of zsh, and otherModifier one that is not on
+	// the list of those that evaluate nothing: a letter, after flags.
+	modifier      = regexp.MustCompile(`^:(?:\\\n)*[A-Za-z&]`)
+	otherModifier = regexp.MustCompile(`:(?:\\\n|[fgw])*[B-OR-Z]`)
 )
+
+const (
+	// parameters are those of one character that is no letter or digit.
+	parameters = "@*?$!#-"
+	// apart are the characters that make a $ before them a text in every shell.
+	apart = " \t\r\n\"'`\\/|;&<>()]},.:%"
+)
+
+// bare checks an expansion without braces, of which the text after the $ starts
+// at i. What is understood is a parameter, or in zsh the length of one, with
+// subscripts that evaluate nothing unknown, and with modifiers of zsh from a
+// list. Anything else is a gap, unless the $ is a text.
+func (p *splitter) bare(i int) {
+	i, c := p.char(i)
+	if c == '#' {
+		if n, next := p.char(i + 1); inName(next) || next != 0 && strings.IndexByte(parameters, next) >= 0 {
+			i, c = n, next
+		} else if next != 0 && next != '[' && strings.IndexByte(apart, next) < 0 {
+			p.bad = true
+		}
+	}
+	switch {
+	case c == 0:
+		return
+	case strings.IndexByte(parameters, c) >= 0:
+		i, c = p.char(i + 1)
+	case inName(c) && c < 0x80:
+		for inName(c) {
+			i, c = p.char(i + 1)
+		}
+	default:
+		p.bad = p.bad || strings.IndexByte(apart, c) < 0
+		return
+	}
+	for c == '[' {
+		n := p.subscript(i)
+		if n == 0 {
+			p.bad = true
+			return
+		}
+		p.limit = p.limit || !p.left.take(n/16)
+		p.evaluated.subscript(p.src[i+1 : i+n-1])
+		i, c = p.char(i + n)
+	}
+	if c == ':' && !p.modified && modifier.MatchString(p.src[i:]) {
+		// More of them can follow, and a text in one can be anything. So none may
+		// be in the whole text, which is looked at once. This is not p.bad, which
+		// is set back where a text is read again.
+		p.modified = true
+		p.evaluated.unknown = p.evaluated.unknown || otherModifier.MatchString(p.src)
+	}
+}
+
+// char is the character at i, or after the ends of lines that a backslash joins,
+// and where it is. It is 0 at the end.
+func (p *splitter) char(i int) (at int, c byte) {
+	for i < len(p.src) && strings.HasPrefix(p.src[i:], "\\\n") {
+		i += 2
+	}
+	if i >= len(p.src) {
+		return i, 0
+	}
+	return i, p.src[i]
+}
+
+// inName reports whether the character can be in the name of a variable. In zsh,
+// letters of any language can.
+func inName(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
 
 const (
 	// calculating are the builtins that evaluate an argument, in one shell or
