@@ -4,7 +4,6 @@ package services
 import (
 	"context"
 	"errors"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -388,8 +387,7 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	})
 
 	// Compute SHA-256 hash of the presented token for indexed lookup
-	h := sha256.Sum256([]byte(token))
-	tokenHash := fmt.Sprintf("%x", h[:])
+	tokenHash := accessTokenHash(token)
 
 	// Direct indexed lookup by hash (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge

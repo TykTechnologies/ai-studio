@@ -450,8 +450,27 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 		res := e.db.Model(&mgwdb.AccessTokenEdge{}).Where("app_id = ?", control.app).Update("expires_at", time.Now().Add(-time.Second))
 		require.NoError(t, res.Error)
 		require.Positive(t, res.RowsAffected)
-		code, body = e.post(t, control.token, rest, chat())
-		// 503 while Studio cannot be asked whether the value is an App's key.
-		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusServiceUnavailable}, code, "expired: %s", body)
+
+		// The edge knows these tokens to be over, so it does not try them as
+		// an App's key, which Studio would have to be asked about. What it
+		// does not hold may be good: a retryable 503.
+		const tool = `{"operation_id":"getForecast"}`
+		expired, revoked := control.token, ofDisabled.token
+		unknown, unknownKey := coresvc.AccessTokenPrefix+strings.Repeat("0", 64), strings.Repeat("0", 64)
+		for _, r := range []struct{ path, body string }{
+			{rest, chat()}, {stream, streamed}, {"/llm/call/" + slug + "/v1/chat/completions", chat()}, {"/ai/" + slug + "/v1/chat/completions", chat()},
+			{"/tools/" + s.tool.Slug + "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`}, {"/tools/" + s.tool.Slug, tool},
+		} {
+			for name, c := range map[string]struct {
+				credential string
+				status     int
+			}{
+				"expired": {expired, http.StatusUnauthorized}, "revoked": {revoked, http.StatusUnauthorized},
+				"unknown token": {unknown, http.StatusServiceUnavailable}, "unknown App key": {unknownKey, http.StatusServiceUnavailable},
+			} {
+				code, body := e.post(t, c.credential, r.path, r.body)
+				assert.Equal(t, c.status, code, "%s, %s: %s", r.path, name, body)
+			}
+		}
 	})
 }
