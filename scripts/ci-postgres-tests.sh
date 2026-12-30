@@ -279,6 +279,7 @@ ent_ready=$([ -z "$build_pid" ] && echo true || echo false)
 # The slowest packages start first, so the job does not end on one of them
 # running alone (CI timings, longest first).
 SLOW=(
+	midsommar/v2/models
 	microgateway/internal/services
 	midsommar/v2/services/spendanomaly
 	midsommar/v2/services/ledger
