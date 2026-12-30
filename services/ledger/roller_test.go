@@ -994,7 +994,7 @@ func TestStartRepositoryRetention(t *testing.T) {
 	require.NoError(t, models.MigrateAnalytics(db))
 	now := time.Now().UTC()
 	require.NoError(t, db.Create([]*models.VCSRepository{
-		{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}, {Type: "git", URL: "https://example.com/new", CreatedAt: now.AddDate(0, 0, -1)},
+		{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}, {Type: "git", URL: "https://example.com/new", CreatedAt: now.Add(-25 * time.Hour)},
 	}).Error)
 	left := func() (out []string) {
 		require.NoError(t, db.Model(&models.VCSRepository{}).Order("url").Pluck("url", &out).Error)
@@ -1011,4 +1011,12 @@ func TestStartRepositoryRetention(t *testing.T) {
 	defer stop()
 	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"https://example.com/new"}, left())
+	stop()
+
+	// A host that builds its own configuration can leave the days at 0.
+	require.NoError(t, db.Create(&models.VCSRepository{Type: "git", URL: "https://example.com/today", CreatedAt: now}).Error)
+	stop = StartRepositoryRetention(db, leading(), 0)
+	defer stop()
+	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"https://example.com/today"}, left(), "a new one stays")
 }

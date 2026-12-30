@@ -17,9 +17,10 @@ const repositoriesEvery = 24 * time.Hour
 // StartRepositoryRetention removes the repositories that no call or session
 // names any more, days after they were first seen, on the leading replica, until
 // stop. days is the metadata retention of agent tracing. It does so in both
-// editions, with tracing on or off.
+// editions, with tracing on or off. It keeps every repository for a day at least,
+// as the call that names a new one is stored a little later.
 func StartRepositoryRetention(db *gorm.DB, leader partition.Leader, days int) (stop func()) {
-	db = dbhold.Unheld(db)
+	db, days = dbhold.Unheld(db), max(days, 1)
 	var last time.Time
 	return repeat(leader, "repository retention", sweepInterval, func(ctx context.Context) error {
 		if !leader.IsLeader() || time.Since(last) < repositoriesEvery {
