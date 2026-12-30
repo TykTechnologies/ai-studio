@@ -7,6 +7,7 @@ A **policy** says what Claude Code, Codex and OpenCode may do on developers' mac
 | Write, preview, publish, roll back and assign policies | Both |
 | [Set up an agent from the Portal](./coding-agent-setup.md) with the policy's settings | Both |
 | Lock a section, so that the user cannot change it | Enterprise |
+| [Publish a version to some teams first](#publish-to-some-teams-first) | Enterprise |
 | [Files for managed machines](#files-for-managed-machines) | Enterprise |
 | Serve the settings to signed-in Claude Code and Codex | Enterprise |
 | Audit records for policies and their assignments | Enterprise |
@@ -148,9 +149,53 @@ curl -X POST $API/policy-packs/engineering/rollback -H "$AUTH" -H "Content-Type:
   -d '{"version": "1"}'
 ```
 
+To try a new version with a few people before everyone gets it, [publish it to some teams first](#publish-to-some-teams-first).
+
 A pack that is assigned cannot be deleted (409). The id of a deleted pack that had a published version cannot be used again. Assigning can also answer 409 when two people assign the same target at once; try again.
 
 In the Enterprise Edition, the audit trail records each publish, rollback and assignment under its own name. Deleting a project also removes its policy pack assignments.
+
+### Publish to some teams first
+
+In the Enterprise Edition, you can give a new version to some teams before everyone else gets it. This is a **rollout**.
+
+1. In the publish dialog, choose **Some teams first**, select the teams and click **Start rollout**. You see this choice if the policy already has a current version, there are teams, and you may read teams.
+2. The members of these teams get the new version. Everyone else stays on the current one. The policy's page shows who gets what.
+3. When you are satisfied, click **Complete rollout**: the version becomes the current one, for everyone. Or click **Cancel rollout**: the teams go back to the current version. The new version stays in the list of versions either way.
+
+You need the permission to publish policies. A change reaches the agents as with any new version: see [How long a change takes](#how-long-a-change-takes).
+
+**What to know:**
+
+- **It is the person's team that counts,** wherever the policy is assigned. It isn't an assignment: a member to whom the policy doesn't apply still doesn't get it.
+- **Nothing else can be published while a rollout runs.** It is refused with the name of the version that is being rolled out. A policy has one rollout at a time.
+- **A rollback ends the rollout.** Everyone gets the version you roll back to, the teams of the rollout too.
+- **A team in a rollout can't be deleted** until the rollout ends.
+- **[Files for managed machines](#files-for-managed-machines) don't know teams.** They hold one version, for every machine you install them on. To try a version that way, install its files only on the machines of those people. For OpenCode this is the only way.
+- **Moving to the Community Edition:** a running rollout stays in force. You can complete or cancel it there, but not start one.
+
+::: warning Upgrade every AI Studio replica first
+A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start. An older replica that joins later, or a rollback of AI Studio to an older release, gives the current version to everyone it answers, also to the teams of the rollout.
+:::
+
+With the API:
+
+```bash
+# Start: the policy and the IDs of the teams.
+curl -X POST $API/policy-packs/engineering/rollouts -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"policy\": $(cat policy.json), \"group_ids\": [4, 7]}"
+
+# List the rollouts, newest first. "state" is active, completed or cancelled.
+curl $API/policy-packs/engineering/rollouts -H "$AUTH"
+
+# End it, with the "id" of the rollout.
+curl -X POST $API/policy-packs/engineering/rollouts/12/complete -H "$AUTH" -H "Content-Type: application/json" -d '{}'
+curl -X POST $API/policy-packs/engineering/rollouts/12/cancel -H "$AUTH"
+```
+
+Starting and completing can ask for the same [confirmation](#with-the-api) as publishing. While a rollout runs, publishing and starting another one answer `409` with it in `rollout`. The answer to a rollback has the rollout that it ended in `ended_rollout`.
+
+The audit trail records the start and the end of a rollout.
 
 ## How settings reach a machine
 

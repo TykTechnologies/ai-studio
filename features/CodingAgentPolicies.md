@@ -12,6 +12,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 | Permission rule grammar | `pkg/agentpolicy/permission` |
 | Packs, versions, assignments | `models`, `services/policy_pack_service.go`, `api/policy_pack_handlers.go` |
 | Which pack applies | `models.ResolveAgentPolicy` |
+| Staged rollouts | `models/policy_rollout.go`, `services/policy_rollout_service.go`, `api/policy_rollout_handlers.go`, `components/agent-policies/PolicyRollout.js` |
 | Emitter framework, and one emitter per agent | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex`, `emit/opencode` |
 | Preview, and the confirmation of what an agent does not enforce | `services/policy_preview.go` |
 | Files for managed machines (Enterprise) | `services/policy_mdm_pack.go`, `services/mdmpack`, `enterprise/features/mdm_packs` |
@@ -30,6 +31,16 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning. If a locked rule is not enforced, or the agent may not work with the policy (`may_fail`, locked or not), publishing, rolling back, assigning and downloading answer 409 until the agent type is in `confirmed_agent_types`. So do publishing, rolling back and assigning in the Community Edition for a refused credential mode (rule 4). A warning with a `platform` is left out of a machine pack for another one. A warning with the code `exposes` says that a repository can send prompts or the credential elsewhere, whatever the policy locks (OpenCode). It is shown for every policy with a gateway or a credential, and needs the confirmation where that section is locked.
 6. **The setup in the Portal never holds a key.** It names the environment variable for it. It says that it is not enforced.
 7. **An MCP entry with a name and a URL or command needs both to match.** Only `mcp.allow` takes such entries. Codex checks both, Claude Code only the URL or command, with a warning. The Codex emitter has its own expression for allowed URL patterns (`allowExpression`), which is stricter than `emit.MatchServers`.
+
+## Staged rollouts (TAS-113, Enterprise)
+
+`policy_rollouts` gives the members of some teams a version before it is the pack's current one. `ResolveAgentPolicy` first finds the assignment, and then the version: the rollout's for a member of one of its teams, whichever assignment applies, else the current one.
+
+- A pack has at most one active rollout; a unique index keeps it so. While there is one, `Publish` and `StartRollout` answer with a `PolicyRolloutActiveError` (409).
+- Every change of a rollout locks the pack's row first and changes its `updated_at`. Signed tool rules take their time from it, so those from after the change replace those from before, also with a lower version.
+- `Rollback` and `Delete` end an active rollout in their own transaction.
+- `StartRollout` refuses while a live replica's `agentpolicy.Format` is below 2. Nothing checks this later.
+- The Community Edition answers 402 to starting one. It lists, completes and cancels a rollout that is there.
 
 ## Deliveries
 
