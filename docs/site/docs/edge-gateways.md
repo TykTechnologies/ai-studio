@@ -104,6 +104,7 @@ The configuration checksum includes objects that need to be synchronized to edge
 - **Plugins** - Gateway plugin configurations
 - **Model Prices** - Cost tracking configurations
 - **Model Routers** - Request routing rules (Enterprise)
+- **Semantic Routers** - Routing by the content of a request (Enterprise)
 - **Trusted prompt templates** - the approved [prompt templates](./guardrails.md#trusted-prompt-templates) of the Apps in the snapshot (see below)
 - **Guardrail exceptions** - the approved [guardrail exceptions](./guardrails.md#exceptions-softening-a-verdict-for-one-app) of the Apps in the snapshot, each with its App's guardrail capability (see below)
 
@@ -114,10 +115,10 @@ Any create, update, or delete operation on these objects triggers a checksum rec
 These travel in the snapshot too, but they are not in the checksum. Changing one never marks an edge **Pending**, and with a Microgateway on 2.4 or later you don't need to push:
 
 - **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. AI Studio sends a change to connected edges within a second or two. An edge that missed one gets it after its next heartbeat.
-- **OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
+- **MCP OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
 
 ::: warning Microgateways older than 2.4
-They learn of new access tokens and OAuth clients only when you push. They also go on accepting the MCP access tokens of a suspended or revoked agent until those expire or you push, and AI Studio does not show them as Pending. Push after you suspend or revoke an agent, or upgrade them.
+They learn of new MCP access tokens and OAuth clients only with their next configuration: when you push, or when they restart. Until then they also go on accepting the MCP access tokens of a suspended or revoked agent that have not expired. AI Studio does not show them as Pending for either. Push after you suspend or revoke an agent, or upgrade them. See [MCP OAuth](./mcp-oauth.md).
 :::
 
 ### Trusted prompt templates
@@ -147,7 +148,7 @@ Two properties keep the checksum meaningful:
 
 **Apps** are synced as part of the configuration snapshot but are **not** included in the checksum calculation. This is because Apps change frequently (users create and update them regularly), and including them in the checksum would cause unnecessary sync churn. App associations (LLM access, tool access, datasource access) are included in the snapshot to enable access control on edges.
 
-**Credentials** (access tokens) are **not** pulled during the initial configuration snapshot. Instead, Microgateways use a **pull-on-miss** caching strategy:
+**Credentials** (App keys) are **not** pulled during the initial configuration snapshot. Instead, Microgateways use a **pull-on-miss** caching strategy:
 
 1. When a gateway receives a request with an unknown access token, it contacts AI Studio to validate and fetch the credential.
 2. The credential is then cached locally for subsequent requests.
@@ -220,7 +221,7 @@ When any edge gateways are out of sync, a warning banner appears at the top of t
 
 ### Push reminder after saving
 
-When you save something the edges use (an LLM provider, filter, tool, data source, app, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges get those within seconds, without a push.
+When you save something the edges use (an LLM provider, filter, tool, data source, app, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges on 2.4 or later get those within seconds, without a push.
 
 ## Pushing Configuration
 
