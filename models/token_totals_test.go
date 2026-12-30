@@ -14,7 +14,7 @@ import (
 func TestTokenTotalsReadsOnlyNewRowsAfterTheFirstPass(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&LLMChatRecord{}))
+	require.NoError(t, db.AutoMigrate(&LLMChatRecord{}, &UsageDaily{}, &UsageDailyState{}))
 
 	add := func(id uint, typ InteractionType, tokens int) {
 		require.NoError(t, db.Create(&LLMChatRecord{ID: id, InteractionType: typ, TotalTokens: tokens}).Error)

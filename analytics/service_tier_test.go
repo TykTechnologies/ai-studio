@@ -88,7 +88,7 @@ func TestGetServiceTierUsage(t *testing.T) {
 // Postgres as on SQLite.
 func TestGetServiceTierUsage_Postgres(t *testing.T) {
 	db := postgresSchemaDB(t)
-	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 	at := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, db.Create(&[]models.LLMChatRecord{
 		{LLMID: 1, AppID: 10, Vendor: "anthropic", Name: "claude-luna", TotalTokens: 1200, PromptTokens: 1000, ResponseTokens: 200, Cost: 20, Currency: "USD", TimeStamp: at, ServiceTier: "batch"},

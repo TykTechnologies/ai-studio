@@ -100,7 +100,7 @@ func TestDecisionColumns_UpgradeKeepsHistoryGenerative_Postgres(t *testing.T) {
 // on Postgres, DATE() returns a date) must scan on Postgres as on SQLite.
 func TestGetDecisionUsage_Postgres(t *testing.T) {
 	db := postgresSchemaDB(t)
-	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 
 	day := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, db.Create(&[]models.LLMChatRecord{
