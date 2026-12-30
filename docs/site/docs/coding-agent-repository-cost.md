@@ -9,7 +9,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 ## What you need
 
 - Clients that send the repository with their calls (below). No coding agent does this by itself. Calls without a repository are not in these figures.
-- Microgateways of version 2.4.0 or later. Older ones ignore the headers.
+- AI Studio and Microgateways of version 2.4.0 or later. **Upgrade them before clients send the headers:** older ones don't know them and can pass them on to the model provider.
 - The `analytics` read permission, to see the figures.
 
 ## Send the repository
@@ -24,9 +24,11 @@ A client says what it works on with three request headers:
 
 The gateway reads the headers of any client, not only of coding agents. It never passes them on to the model provider, also not with `AGENT_TRACING_FORWARD_TYK_HEADERS`.
 
+> **Check the address for a token first.** `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
+
 ### Claude Code
 
-Set `ANTHROPIC_CUSTOM_HEADERS` in the shell before you start Claude Code, with one header on each line. In a git repository:
+Set `ANTHROPIC_CUSTOM_HEADERS` in the shell before you start Claude Code, with one header on each line. This replaces what the variable already has, so add your other headers to it. In a git repository:
 
 ```bash
 export ANTHROPIC_CUSTOM_HEADERS="X-Tyk-Vcs-Type: git
@@ -35,7 +37,7 @@ X-Tyk-Vcs-Revision: $(git rev-parse HEAD)"
 claude
 ```
 
-**A settings file wins over the shell.** If the `env` block of a Claude Code settings file sets `ANTHROPIC_CUSTOM_HEADERS`, the value from the shell isn't used, and the repository is not sent. A [policy pack](./coding-agent-policies.md) sets this variable when it sends the project or the agent type.
+**A settings file wins over the shell.** If the `env` block of a Claude Code settings file sets `ANTHROPIC_CUSTOM_HEADERS`, the value from the shell isn't used, and the repository is not sent. A [policy pack](./coding-agent-policies.md) sets this variable when it sends the project or the agent type. Claude Code can't send the repository then.
 
 ### Codex
 
@@ -71,8 +73,9 @@ Different addresses of one repository count as one. `git@github.com:acme/shop.gi
 An address that can't be used is left out, and the call counts as one without a repository. That goes for:
 
 - local paths;
-- addresses longer than 512 characters after cleaning;
-- addresses with an `@` in the path, with more than one `@`, or with other characters that could be part of a password.
+- addresses longer than 512 bytes after cleaning, or 4,096 before;
+- addresses with an `@` in the path, or a user name or password that contains `@`, `/`, `?`, `#` or a space;
+- paths with characters other than letters, digits, spaces and `/ - . _ ~ + ( )`.
 
 Unusable headers count in the metric `aistudio_agent_headers_invalid_total`. AI Studio never logs their values.
 
@@ -83,11 +86,11 @@ Unusable headers count in the metric `aistudio_agent_headers_invalid_total`. AI 
 
 ## See the cost by repository
 
-**Coding agents → Coding sessions** shows **Cost by repository** for the period you choose: calls, tokens and cost, with one row per repository and currency. The most expensive come first.
+**Coding agents → Coding sessions** shows **Cost by repository** for the period you choose: calls, tokens and cost, with one row per repository and currency. The most expensive come first. It lists ten rows until you choose **Show all**.
 
 - **The App, user and agent filters of the page don't apply to this table.** It counts all calls that name a repository.
 - Guardrail judge calls are left out.
-- Days are UTC days.
+- Days are UTC days, and the last day of the period is included.
 
 ### API
 
@@ -114,7 +117,7 @@ GET /api/v1/analytics/repository-usage?start_date=2026-12-01&end_date=2026-12-31
 }
 ```
 
-The report has at most 1,000 rows. `truncated: true` says that there were more; choose a shorter period to see them.
+`end_date` is included. The report has at most 1,000 rows. If there were more, it also has `truncated: true`; choose a shorter period to see them.
 
 A row with `other: true` has no `repository`. It adds up repositories that are not kept apart ([After calls are deleted](#after-calls-are-deleted)).
 
@@ -151,6 +154,8 @@ GET /api/v1/analytics/session-usage?repository=https%3A%2F%2Fgithub.com%2Facme%2
 
 The example leaves out some token fields.
 
+- **Nothing found:** an unknown session gives 404. For an unknown repository or revision, `usage` is empty.
+- **More than 100 sessions with one `session_id`** give 400. Add `app_id`.
 - **Each call counts once.** A session includes the sub-agent sessions it started, as on the Coding sessions page.
 - **`coding_session_ids`** are the sessions that made the calls, at most 100. `truncated: true` says that there are more; `usage` still covers all of them. To open a session, go to `/admin/coding-sessions/{id}`.
 - **`incomplete: true`** says that calls which could belong here have been deleted. The usage can be too low or missing. Don't read it as zero cost.
@@ -176,7 +181,7 @@ Some details of these daily sums:
 
 ## In traces
 
-The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They are never metric labels.
+The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They are never metric labels. A token inside the path would be in the span too ([Limits](#how-addresses-are-stored)).
 
 ## See also
 

@@ -618,7 +618,7 @@ If a client [names the repository it works on](./coding-agent-repository-cost.md
 
 | Attribute | Value |
 |---|---|
-| `vcs.repository.url.full` | The repository's address, without credentials |
+| `vcs.repository.url.full` | The repository's address, [without user name and password](./coding-agent-repository-cost.md#how-addresses-are-stored) |
 | `vcs.ref.head.revision` | The revision, if the client named one |
 
 If you also export [agent traces](./agent-tracing.md#opentelemetry-export), some IDs differ between the two:
