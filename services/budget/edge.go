@@ -14,8 +14,8 @@ import (
 // an older control plane.
 type BlockingBudget struct {
 	// Budget, Scope, ScopeID and ResetsAt are as in Refusal.
-	Budget   string             `json:"budget" gorm:"size:64"`
-	Scope    models.BudgetScope `json:"scope" gorm:"size:16"`
+	Budget   string             `json:"budget"`
+	Scope    models.BudgetScope `json:"scope"`
 	ScopeID  uint               `json:"scope_id"`
 	ResetsAt time.Time          `json:"resets_at"`
 }

@@ -128,8 +128,8 @@ func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 			continue
 		}
 		err := errors.New("budget exceeded: " + reason)
-		if e.mixed && e.limit > 0 {
-			return err // no budget is used up
+		if e.limit > 0 && (e.mixed || e.id == 0 && e.block != "") {
+			return err // no budget is used up, or an older control plane does not say so
 		}
 		return &budget.Refusal{Budget: name, Scope: models.BudgetScopeIdentity, ScopeID: e.id, ResetsAt: e.end.Add(time.Second), Err: err}
 	}
