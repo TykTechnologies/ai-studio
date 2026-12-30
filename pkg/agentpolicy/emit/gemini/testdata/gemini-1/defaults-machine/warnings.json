@@ -89,7 +89,7 @@
   {
     "code": "partial",
     "field": "permissions.allow",
-    "message": "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. If there is no such file, it can edit another one whose path ends in the same way. Its file tools do not leave the project, whatever a rule allows."
+    "message": "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Gemini CLI can also find another file than the one that is written. Its file tools do not leave the project, whatever a rule allows."
   },
   {
     "code": "partial",

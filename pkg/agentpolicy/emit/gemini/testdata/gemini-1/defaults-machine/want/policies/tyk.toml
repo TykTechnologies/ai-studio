@@ -72,7 +72,7 @@ priority = 900
 toolName = 'read_file'
 
 [[rule]]
-argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\]+\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
+argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\][/\\.]*\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
 decision = 'deny'
 denyMessage = "Your organization's policy does not allow this."
 priority = 900
@@ -93,7 +93,7 @@ priority = 900
 toolName = ['write_file', 'replace']
 
 [[rule]]
-argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\]+\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
+argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\][/\\.]*\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
 decision = 'deny'
 denyMessage = "Your organization's policy does not allow this."
 priority = 900

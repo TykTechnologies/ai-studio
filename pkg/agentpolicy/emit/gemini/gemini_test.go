@@ -258,6 +258,7 @@ func TestPermissions(t *testing.T) {
 func TestPermissions_OddPaths(t *testing.T) {
 	odd := []string{
 		".e%6ev", ".env/", ".env/.", ".en\x00v", "@.env", "@/.env", "a/../.env", "config/x/../prod.yaml", "config/x/..\\prod.yaml", `config/"/../prod.yaml`, "config/.../../prod.yaml",
+		"config/x/./../prod.yaml", "config/x/.//../prod.yaml", ".env/./x/./..",
 		"config%2fprod.yaml", "@config/prod.yaml", "config/prod.yaml/x/..", "config/PROD~1.YAM", "config/prod.yaml::$DATA", "config/prod.yaml.", "config/prod.yaml ", "config./prod.yaml",
 	}
 	usual := []string{"a.go", "./a.go", "../a.go", "../../b/a.go", "/a b/c.d/.e", `C:\p\a.go`, "a/./b.go", "a//b.go", ".github/x", "a..b", `a"b`, "100%", "..a/b", "a~"}

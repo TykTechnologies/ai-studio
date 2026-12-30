@@ -258,7 +258,7 @@ func (c *compiler) permissions() error {
 		c.Wrote(l.field, p.Enforcement)
 		if l.priority == allow {
 			if files {
-				c.out.Partial(l.field, "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. If there is no such file, it can edit another one whose path ends in the same way. Its file tools do not leave the project, whatever a rule allows.")
+				c.out.Partial(l.field, "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Gemini CLI can also find another file than the one that is written. Its file tools do not leave the project, whatever a rule allows.")
 			}
 			if commands {
 				c.out.Partial(l.field, "Gemini CLI still asks before a command that writes to a file with > or contains another command, such as $(...).")
@@ -359,7 +359,7 @@ const anything = `[^\x00]*`
 // forbids or asks comes with another one for all of these.
 const oddPath = `(?i)\x00"file_path":"` + anything + `(?:` +
 	`%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|` +
-	name + `\.*[/\\]+\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|` +
+	name + `\.*[/\\][/\\.]*\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|` +
 	name + `[ .]+(?:[/\\]|"\x00)|` +
 	`[/\\]\.?"\x00)`
 
