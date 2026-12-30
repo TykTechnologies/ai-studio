@@ -261,12 +261,15 @@ func (r *Recorder) handle(s *shard, c *Call) {
 	thread := threadOf(c)
 	entry, next, err := build(cfg, c, s.state.get(thread))
 	if err == nil && pins && len(entry.Blocks) <= contextledger.MaxBlocks {
-		entry.Tools, entry.AgentType, entry.SpanID = toolSightings(cfg.key, entry.Blocks), c.AgentType, c.SpanID
+		entry.AgentType, entry.SpanID = c.AgentType, c.SpanID
+		entry.Tools, err = toolSightings(cfg.key, entry.Blocks)
 		if len(entry.Tools) > 0 && c.Caller != nil {
 			entry.IntegrityCaller = c.Caller()
 		}
 	}
 	switch {
+	case errors.Is(err, contextledger.ErrTooLarge):
+		metrics.RecordLedgerCall("too_large")
 	case errors.Is(err, contextledger.ErrNotCovered):
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:
@@ -285,22 +288,22 @@ func (r *Recorder) handle(s *shard, c *Call) {
 // for. As the blocks, they come with the first call of a thread and when they
 // change, not with every call. What a tool search finds counts once it is sent
 // to the model.
-func toolSightings(key *contextledger.Key, blocks []Block) []models.ToolSighting {
+func toolSightings(key *contextledger.Key, blocks []Block) ([]models.ToolSighting, error) {
 	content := make([]contextledger.Block, 0, len(blocks))
 	for _, b := range blocks {
 		if b.Part != contextledger.PartOutput {
 			content = append(content, b.Content)
 		}
 	}
-	defs := contextledger.Definitions(content, contextledger.MaxBlocks)
-	if len(defs) == 0 {
-		return nil
+	defs, err := contextledger.Definitions(content, contextledger.MaxBlocks)
+	if err != nil || len(defs) == 0 {
+		return nil, err
 	}
 	out := make([]models.ToolSighting, len(defs))
 	for i, d := range defs {
 		out[i] = models.ToolSighting{Server: d.Server, Tool: d.Tool, HashVersion: contextledger.PinVersion, Hash: raw(key.Pin(d)), Flags: d.Flags}
 	}
-	return out
+	return out, nil
 }
 
 // threadOf is the thread a call belongs to. The client declares the session id,
