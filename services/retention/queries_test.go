@@ -222,6 +222,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/vcs_reference_store.go", noReport, "unreferenced", "asks only whether a call still names the repository"},
 	{"performance/framework/testutil.go", noReport, "NewBenchmarkDB", "a test database"},
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
+	{"proxy/budget_log_only.go", noReport, "record", "writes"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
 	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal lateRecords addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},

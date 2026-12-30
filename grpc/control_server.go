@@ -1472,6 +1472,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		Str("app_name", app.Name).
 		Msg("AI Studio control server: token validation successful")
 
+	if err := models.ReadAppBudgetModes(s.db, &app); err != nil {
+		logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: reading the mode of the App's budget failed during token validation")
+		return nil, status.Error(codes.Internal, "token validation failed")
+	}
 	response := &pb.TokenValidationResponse{
 		Valid:     true,
 		AppId:     uint32(app.ID),
@@ -1483,7 +1487,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 
 	// The App for pull-on-miss sync (its namespace was checked above).
 	{
-		response.App = s.convertAppToProto(&app)
+		if response.App, err = s.convertAppToProto(&app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: converting the App failed during token validation")
+			return nil, status.Error(codes.Internal, "token validation failed")
+		}
 
 		logger.Log.Debug().
 			Uint("app_id", app.ID).
@@ -2160,6 +2167,11 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	// what FilterIds carries).
 	filterOrderIndex := map[uint]int32{}
 
+	budgetModes, err := readEdgeBudgetModes(s.db)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the budgets' modes: %w", err)
+	}
+
 	// Convert LLMs to protobuf with complete configuration
 	for _, llm := range llms {
 		// Same slug the proxy routes /llm/.../{slug}/ by; edges look the LLM
@@ -2178,7 +2190,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		// Handle optional monthly budget
 		var monthlyBudget float64
 		if llm.MonthlyBudget != nil {
-			monthlyBudget = *llm.MonthlyBudget
+			monthlyBudget = configured(*llm.MonthlyBudget, budgetModes.of(models.BudgetScopeLLM, llm.ID))
 		}
 
 		// Resolve secret references for microgateway
@@ -2330,8 +2342,8 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
 	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
 		appIDs := make([]uint, len(chunk))
-		for i, a := range chunk {
-			appIDs[i] = a.ID
+		for i := range chunk {
+			appIDs[i] = chunk[i].ID
 		}
 		var resources []models.AppPluginResource
 		if err := s.db.Where("app_id IN ?", appIDs).
@@ -2353,12 +2365,6 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			llmIDs[i] = uint32(llm.ID)
 		}
 
-		// Handle optional monthly budget
-		var monthlyBudget float64
-		if app.MonthlyBudget != nil {
-			monthlyBudget = *app.MonthlyBudget
-		}
-
 		// Serialize metadata to JSON string
 		var metadataJSON string
 		if app.Metadata != nil {
@@ -2375,7 +2381,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 
 		// Calculate current period usage from llm_chat_records for budget sync to edge
 		var currentPeriodUsage float64
-		if monthlyBudget > 0 {
+		if app.MonthlyBudget != nil && *app.MonthlyBudget > 0 { // also of a log-only budget
 			// Calculate budget period using app's BudgetStartDate (handles mid-period resets)
 			now := time.Now()
 			periodStart, periodEnd := calculateBudgetPeriod(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
@@ -2409,6 +2415,10 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			datasourceIDs[i] = uint32(ds.ID)
 		}
 
+		monthlyBudget := 0.0
+		if app.MonthlyBudget != nil {
+			monthlyBudget = configured(*app.MonthlyBudget, budgetModes.ofApp(app.ID))
+		}
 		pbApp := &pb.AppConfig{
 			Id:                  uint32(app.ID),
 			Name:                app.Name,
@@ -3973,7 +3983,14 @@ func appSemanticRouterIDs(app *models.App) []uint32 {
 
 // convertAppToProto converts a models.App to a pb.AppConfig for pull-on-miss sync.
 // Note: CurrentPeriodUsage is set to 0 - the edge tracks budget locally via analytics.
-func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
+// It fails if the App has a budget and the caller has not read its mode
+// (models.ReadAppBudgetModes).
+func (s *ControlServer) convertAppToProto(app *models.App) (*pb.AppConfig, error) {
+	monthlyBudget, err := configuredApp(app)
+	if err != nil {
+		return nil, err
+	}
+
 	// Get associated LLM IDs
 	llmIDs := make([]uint32, len(app.LLMs))
 	for i, llm := range app.LLMs {
@@ -3992,11 +4009,6 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		datasourceIDs[i] = uint32(ds.ID)
 	}
 
-	// Handle optional monthly budget
-	var monthlyBudget float64
-	if app.MonthlyBudget != nil {
-		monthlyBudget = *app.MonthlyBudget
-	}
 
 	// Serialize metadata to JSON string
 	var metadataJSON string
@@ -4043,7 +4055,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Agent: agentAppConfig(app),
 	}
 	s.setAppProject(out, app)
-	return out
+	return out, nil
 }
 
 // SetGovernedMetadataReader wires the governed metadata service so gateway-visible

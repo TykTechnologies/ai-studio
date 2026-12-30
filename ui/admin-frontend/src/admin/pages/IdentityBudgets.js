@@ -201,7 +201,7 @@ const BudgetDialog = ({ budget, noun, users, taken, onClose, onChanged }) => {
             helperText={START_DATE_HELP[period]}
             InputLabelProps={{ shrink: true }}
           />
-          <BudgetAlertThresholds alerts={alerts} testId="identity-alert-thresholds" />
+          <BudgetAlertThresholds alerts={alerts} testId="identity-alert-thresholds" pushed={false} />
         </Stack>
       </DialogContent>
       <DialogActions>

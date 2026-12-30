@@ -42,7 +42,7 @@ func TestSnapshot_ProjectsLeaveTheDefaultUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	beforeSum, err := ComputeSnapshotChecksum(before)
 	require.NoError(t, err)
-	plainBefore, err := proto.MarshalOptions{Deterministic: true}.Marshal(server.convertAppToProto(plain))
+	plainBefore, err := proto.MarshalOptions{Deterministic: true}.Marshal(appProto(t, server, plain))
 	require.NoError(t, err)
 
 	src := &fakeProjects{apps: map[uint]projects.AppProject{
@@ -57,17 +57,17 @@ func TestSnapshot_ProjectsLeaveTheDefaultUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, beforeSum, afterSum, "the default leaves the checksum unchanged")
 
-	plainAfter, err := proto.MarshalOptions{Deterministic: true}.Marshal(server.convertAppToProto(plain))
+	plainAfter, err := proto.MarshalOptions{Deterministic: true}.Marshal(appProto(t, server, plain))
 	require.NoError(t, err)
 	assert.Equal(t, plainBefore, plainAfter, "an App without a project encodes as before")
 
-	got := server.convertAppToProto(pinned)
+	got := appProto(t, server, pinned)
 	assert.Equal(t, uint32(pid), got.ProjectId)
 	assert.Equal(t, "ENG-1", got.ProjectCode)
 	assert.True(t, got.ProjectArchived)
 	assert.False(t, got.ManagedByProject, "a pinned App is not a member App")
 	pinned.ManagedByProject = true
-	assert.True(t, server.convertAppToProto(pinned).ManagedByProject, "a member App says so, for the edge's archived check")
+	assert.True(t, appProto(t, server, pinned).ManagedByProject, "a member App says so, for the edge's archived check")
 	pinned.ManagedByProject = false
 	for _, a := range after.Apps {
 		if a.Id == uint32(pinned.ID) {
@@ -138,7 +138,7 @@ func TestSetAppProject_AgentTypes(t *testing.T) {
 	src := &fakeProjects{apps: map[uint]projects.AppProject{app.ID: p}}
 	server.SetProjects(src)
 	encoded := func() []byte {
-		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(server.convertAppToProto(app))
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(appProto(t, server, app))
 		require.NoError(t, err)
 		return b
 	}
@@ -180,7 +180,7 @@ func TestAppConfig_CarriesTheKind(t *testing.T) {
 		}
 		for kind, app := range apps {
 			assert.Equal(t, kind, sent[uint32(app.ID)], "snapshot")
-			assert.Equal(t, kind, server.convertAppToProto(app).Kind, "single App")
+			assert.Equal(t, kind, appProto(t, server, app).Kind, "single App")
 		}
 	}
 	t.Run("without a projects service", check)

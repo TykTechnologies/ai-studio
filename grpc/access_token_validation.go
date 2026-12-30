@@ -118,6 +118,17 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 		clientUserID = uint32(*client.UserID)
 	}
 
+	if err := models.ReadAppBudgetModes(s.db.WithContext(ctx), &app); err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("Reading the mode of the App's budget for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+
+	appConfig, err := s.convertAppToProto(&app)
+	if err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("Converting the App of an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+
 	log.Debug().Uint("token_id", token.ID).Uint("app_id", app.ID).Msg("Access token validated for an edge")
 	return &pb.AccessTokenValidationResponse{
 		Valid: true,
@@ -135,7 +146,7 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			Identity:  token.Identity,
 			SignIn:    signInBindingPB(token.SignInBinding, policyChecksums(s.db.WithContext(ctx), token.SignInBinding)),
 		},
-		App: s.convertAppToProto(&app),
+		App: appConfig,
 		Client: &pb.OAuthClientConfig{
 			Id:               uint32(client.ID),
 			ClientId:         client.ClientID,

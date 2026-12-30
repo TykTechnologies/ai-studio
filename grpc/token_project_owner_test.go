@@ -117,10 +117,10 @@ func TestEdgeAppConfig_ProjectOwnedAppHasNoUser(t *testing.T) {
 
 	stored, err := svc.GetAppByID(agent.ID)
 	require.NoError(t, err)
-	assert.Zero(t, server.convertAppToProto(stored).UserId, "App sync: no user owner for the project's agent")
+	assert.Zero(t, appProto(t, server, stored).UserId, "App sync: no user owner for the project's agent")
 	ownStored, err := svc.GetAppByID(own.ID)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(creator.ID), server.convertAppToProto(ownStored).UserId)
+	assert.Equal(t, uint32(creator.ID), appProto(t, server, ownStored).UserId)
 
 	resp, err := server.ValidateToken(edgeCtx("default"), &pb.TokenValidationRequest{Token: stored.Credential.Secret, EdgeId: "edge-1"})
 	require.NoError(t, err)

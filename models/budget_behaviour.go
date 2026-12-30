@@ -74,6 +74,57 @@ func (b *BudgetBehaviour) BeforeSave(*gorm.DB) error {
 	return nil
 }
 
+// LatestProjectMembers is the query for app_id and member_id of each App that has
+// the budget of a project member: its latest membership in its project, as the
+// budget check takes it.
+func LatestProjectMembers(db *gorm.DB) *gorm.DB {
+	return db.Model(&App{}).Joins("JOIN project_members m ON m.app_id = apps.id AND m.project_id = apps.project_id").
+		Where("apps.managed_by_project = ? AND apps.monthly_budget IS NOT NULL", true).
+		Select("apps.id AS app_id, MAX(m.id) AS member_id").Group("apps.id")
+}
+
+// ReadAppBudgetModes sets BudgetLogOnly of apps, with at most two queries for all
+// of them. A member App's own budget is that of the latest membership.
+func ReadAppBudgetModes(db *gorm.DB, apps ...*App) error {
+	var own, member []uint
+	for _, a := range apps {
+		if a.MonthlyBudget == nil {
+			continue
+		}
+		if a.ManagedByProject {
+			member = append(member, a.ID)
+		} else {
+			own = append(own, a.ID)
+		}
+	}
+	logOnly := map[uint]bool{}
+	read := func(q *gorm.DB, column string) error {
+		var ids []uint
+		err := q.Pluck(column, &ids).Error
+		for _, id := range ids {
+			logOnly[id] = true
+		}
+		return err
+	}
+	if len(own) > 0 {
+		if err := read(db.Model(&BudgetBehaviour{}).Where("mode = ? AND scope = ? AND scope_id IN ?", BudgetModeLogOnly, BudgetScopeApp, own), "scope_id"); err != nil {
+			return err
+		}
+	}
+	if len(member) > 0 {
+		latest := LatestProjectMembers(db).Where("apps.id IN ?", member)
+		if err := read(db.Table("(?) AS latest", latest).Joins("JOIN budget_behaviours b ON b.scope = ? AND b.scope_id = latest.member_id AND b.mode = ?",
+			BudgetScopeProjectMember, BudgetModeLogOnly), "latest.app_id"); err != nil {
+			return err
+		}
+	}
+	for _, a := range apps {
+		on := logOnly[a.ID]
+		a.BudgetLogOnly = &on
+	}
+	return nil
+}
+
 // Scopes of a SessionCap.
 const (
 	SessionCapProject   = "project"    // Project.ID, in decimal

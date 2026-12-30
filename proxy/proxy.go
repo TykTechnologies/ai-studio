@@ -197,6 +197,9 @@ type Proxy struct {
 	// nativeCreates bounds the native creates in flight (native_create.go).
 	nativeCreatesOnce sync.Once
 	nativeCreates     chan struct{}
+
+	// logOnlyBudgets records the hits of budgets in log-only mode.
+	logOnlyBudgets logOnlyBudgets
 }
 
 type Config struct {
@@ -622,10 +625,12 @@ func (p *Proxy) Stop(ctx context.Context) error {
 	server := p.server
 	p.serverMu.Unlock()
 	if server == nil {
+		p.logOnlyBudgets.flush()
 		DrainShadowGuardrails(ctx)
 		return nil
 	}
 	err := server.Shutdown(ctx)
+	p.logOnlyBudgets.flush()
 	DrainShadowGuardrails(ctx)
 	return err
 }
@@ -3132,8 +3137,10 @@ func (p *Proxy) waitForAnalyzers() {
 // has finished, or ctx is done. It runs after the response is sent, so a host
 // shutting down calls it after draining its HTTP server and before stopping
 // whatever the analysis records into (the analytics handler, data collection
-// plugins such as the edge's analytics pulse).
+// plugins such as the edge's analytics pulse). The hits of log-only budgets
+// not recorded yet are recorded first.
 func (p *Proxy) WaitForAnalytics(ctx context.Context) error {
+	p.logOnlyBudgets.flush()
 	done := make(chan struct{})
 	go func() {
 		p.analyzers.Wait()

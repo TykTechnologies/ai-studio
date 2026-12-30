@@ -42,6 +42,15 @@ func (s *EdgeService) EdgesWithoutLogOnlyFilters(ctx context.Context, namespace 
 	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityLogOnlyFilters)
 }
 
+// EdgesWithoutLogOnlyBudgets lists the edges, as
+// EdgesWithoutIdentityRequirements does, that did not report
+// models.EdgeCapabilityLogOnlyBudgets: they enforce a budget that is put in
+// log-only mode until they get their configuration again, and do not enforce
+// one that is switched back until then either.
+func (s *EdgeService) EdgesWithoutLogOnlyBudgets(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityLogOnlyBudgets)
+}
+
 // edgesWithoutCapability lists the edges, other than disconnected ones, that
 // would receive a resource of namespace and did not report capability.
 func (s *EdgeService) edgesWithoutCapability(ctx context.Context, namespace, capability string) ([]OlderProjectEdge, error) {

@@ -129,7 +129,8 @@ func TestControlServer_SnapshotCarriesBudgetPeriod(t *testing.T) {
 	}
 	require.NotNil(t, gotApp)
 	assert.Equal(t, "weekly", gotApp.BudgetPeriod)
-	assert.Equal(t, "weekly", server.convertAppToProto(&app).BudgetPeriod, "pull-on-miss carries it too")
+	require.NoError(t, models.ReadAppBudgetModes(server.db, &app))
+	assert.Equal(t, "weekly", appProto(t, server, &app).BudgetPeriod, "pull-on-miss carries it too")
 
 	llmByID := map[uint32]*pb.LLMConfig{}
 	for _, l := range snapshot.Llms {

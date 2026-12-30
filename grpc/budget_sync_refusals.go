@@ -4,7 +4,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
@@ -30,35 +29,6 @@ func edgeRefusals(src EdgeBudgetSource) (map[uint32]string, map[uint32]budget.Bl
 		}
 	}
 	return blocks, budgets, err
-}
-
-// edgeSettings returns the settings of budgets that change a refusal.
-func (s *BudgetSyncService) edgeSettings() (*budget.EdgeSettings, error) {
-	out := &budget.EdgeSettings{}
-	var rows []models.BudgetBehaviour
-	if err := s.db.Where("mode <> '' OR action <> ?", models.BudgetActionBlock).Order("id").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		if r.Mode == models.BudgetModeEnforce && r.Action == models.BudgetActionBlock {
-			continue // the default
-		}
-		out.Budgets = append(out.Budgets, budget.EdgeBudgetSettings{Scope: r.Scope, ScopeID: r.ScopeID, Mode: r.Mode, BudgetExhaustion: r.BudgetExhaustion})
-	}
-	// The latest membership of each App, as Studio's budget check takes it.
-	var members []struct{ AppID, MemberID uint }
-	if err := s.db.Model(&models.App{}).Joins("JOIN project_members m ON m.app_id = apps.id AND m.project_id = apps.project_id").
-		Where("apps.managed_by_project = ? AND apps.monthly_budget IS NOT NULL", true).
-		Select("apps.id AS app_id, MAX(m.id) AS member_id").Group("apps.id").Scan(&members).Error; err != nil {
-		return nil, err
-	}
-	if len(members) > 0 {
-		out.Members = make(map[uint32]uint, len(members))
-		for _, m := range members {
-			out.Members[uint32(m.AppID)] = m.MemberID
-		}
-	}
-	return out, nil
 }
 
 // SetIdentityAlerts has the leader hand every budget per signed-in user and

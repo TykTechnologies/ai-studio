@@ -76,5 +76,5 @@ func TestSnapshot_AgentTracingSettings(t *testing.T) {
 	// The pull-on-miss App config carries the same settings.
 	var app models.App
 	require.NoError(t, db.Preload("LLMs").First(&app, apps[0].ID).Error)
-	assert.Equal(t, byApp[uint32(apps[0].ID)], server.convertAppToProto(&app).Tracing)
+	assert.Equal(t, byApp[uint32(apps[0].ID)], appProto(t, server, &app).Tracing)
 }
