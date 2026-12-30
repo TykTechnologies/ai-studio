@@ -1,13 +1,14 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtemplate"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -15,34 +16,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupIsolatedPostgresService opens DATABASE_URL in a fresh schema (dropped
-// afterwards) with enough connections for real concurrency. Skipped unless
-// DATABASE_URL is set.
+// setupIsolatedPostgresService opens a migrated database of the test's own on
+// the server of DATABASE_URL (dropped afterwards) with enough connections for
+// real concurrency. Skipped unless DATABASE_URL is set.
 func setupIsolatedPostgresService(t *testing.T) *Service {
 	t.Helper()
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("DATABASE_URL not set - skipping PostgreSQL tests")
 	}
-	admin, err := gorm.Open(postgres.Open(url), &gorm.Config{})
-	if err != nil {
+	dsn, err := pgtest.CopyDSN(t, url)
+	if errors.Is(err, pgtemplate.ErrConnect) {
 		t.Skipf("Failed to connect to PostgreSQL: %v", err)
 	}
-	pgtest.CloseAtEnd(t, admin)
-	schema := fmt.Sprintf("svc_emb_%d", time.Now().UnixNano())
-	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
-	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
-	sep := "?"
-	if strings.Contains(url, "?") {
-		sep = "&"
-	}
-	db, err := gorm.Open(postgres.Open(url+sep+"search_path="+schema), &gorm.Config{})
+	require.NoError(t, err)
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	pgtest.CloseAtEnd(t, db)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(pgtest.MaxConns)
-	require.NoError(t, models.InitModels(db))
+	require.NoError(t, models.RegisterJoinModels(db))
 	return NewService(db)
 }
 

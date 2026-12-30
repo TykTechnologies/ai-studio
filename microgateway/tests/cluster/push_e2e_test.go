@@ -7,10 +7,8 @@ package cluster
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -27,6 +25,7 @@ import (
 	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
@@ -42,7 +41,8 @@ const (
 )
 
 // studioDB opens one handle on the shared Studio database per replica:
-// SQLite in a temp file, or a fresh schema on DATABASE_URL.
+// SQLite in a temp file, or a database of its own on the server of
+// DATABASE_URL.
 type studioDB struct {
 	open func(t *testing.T) *gorm.DB
 	// name is "sqlite" or "postgres"; postgres is set for the latter,
@@ -83,31 +83,17 @@ func forEachStudioDB(t *testing.T, body func(t *testing.T, sdb studioDB)) {
 		return
 	}
 	t.Run("postgres", func(t *testing.T) {
-		admin, err := gorm.Open(postgres.Open(base), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		dsn, err := pgtest.CopyDSN(t, base)
 		require.NoError(t, err)
-		schema := fmt.Sprintf("push_e2e_%d", time.Now().UnixNano())
-		require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
-		t.Cleanup(func() {
-			admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
-			if s, err := admin.DB(); err == nil {
-				s.Close()
-			}
-		})
-		u, err := url.Parse(base)
-		require.NoError(t, err)
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		var once sync.Once
 		body(t, studioDB{name: "postgres", postgres: true, open: func(t *testing.T) *gorm.DB {
-			db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				if s, err := db.DB(); err == nil {
 					s.Close()
 				}
 			})
-			once.Do(func() { require.NoError(t, models.InitModels(db)) })
+			require.NoError(t, models.RegisterJoinModels(db))
 			return db
 		}})
 	})
