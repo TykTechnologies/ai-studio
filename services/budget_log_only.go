@@ -113,13 +113,16 @@ func (s *Service) LogOnlyBudgetHits(ctx context.Context, scope models.BudgetScop
 
 // AppliesBudgetLogOnly reports whether a budget of scope can be put in
 // log-only mode: teams and projects have an enforcement setting instead, and
-// a build that would go on refusing must not offer the mode.
+// a build that would go on refusing must not offer the mode. Edges go on when
+// the budget service does not say which budget a block is of (EdgeRefuser):
+// the budget sync cannot take out those of a log-only budget.
 func (s *Service) AppliesBudgetLogOnly(scope models.BudgetScope) bool {
 	if scope == models.BudgetScopeTeam || scope == models.BudgetScopeProject {
 		return false
 	}
-	_, ok := s.Budget.(budget.LogOnlyChecker)
-	return ok
+	_, checks := s.Budget.(budget.LogOnlyChecker)
+	_, refuses := s.Budget.(budget.EdgeRefuser)
+	return checks && refuses
 }
 
 // budgetModeChanged makes the configuration of edges out of date: an App or

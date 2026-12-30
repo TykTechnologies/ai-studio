@@ -194,12 +194,18 @@ func TestBudgetSettings_CommunityAnswers402(t *testing.T) {
 	}
 }
 
-// logOnlyBudgets is a budget service that applies log-only mode.
-type logOnlyBudgets struct{ budget.Service }
+// logOnlyChecks is a budget service that applies log-only mode, but does not
+// say which budget blocks an App on edges.
+type logOnlyChecks struct{ budget.Service }
 
-func (logOnlyBudgets) CheckBudgetLogOnly(*models.App, *models.LLM) ([]*budget.Refusal, error) {
+func (logOnlyChecks) CheckBudgetLogOnly(*models.App, *models.LLM) ([]*budget.Refusal, error) {
 	return nil, nil
 }
+
+// logOnlyBudgets is a budget service that applies log-only mode.
+type logOnlyBudgets struct{ logOnlyChecks }
+
+func (logOnlyBudgets) EdgeRefusals() (map[uint]error, error) { return nil, nil }
 
 func TestBudgetSettings_Mode(t *testing.T) {
 	withEnterpriseBudgets(t)
@@ -212,19 +218,22 @@ func TestBudgetSettings_Mode(t *testing.T) {
 	noMode := map[string]bool{"team": true, "project": true}
 	logOnly := map[string]any{"mode": models.BudgetModeLogOnly}
 
-	// A build that would go on refusing takes no log-only mode.
+	// A build that would go on refusing, itself or on edges, takes no log-only
+	// mode.
 	real := api.service.Budget
-	api.service.Budget = struct{ budget.Service }{real}
-	for name, p := range paths {
-		got := budgetSettingsOf(t, do("GET", p[0], nil))
-		assert.False(t, got.ModeAvailable, name)
-		if !noMode[name] {
-			w := do("PATCH", p[0], logOnly)
-			assert.Equal(t, http.StatusConflict, w.Code, "%s: %s", name, w.Body.String())
+	for _, svc := range []budget.Service{struct{ budget.Service }{real}, logOnlyChecks{real}} {
+		api.service.Budget = svc
+		for name, p := range paths {
+			got := budgetSettingsOf(t, do("GET", p[0], nil))
+			assert.False(t, got.ModeAvailable, "%T: %s", svc, name)
+			if !noMode[name] {
+				w := do("PATCH", p[0], logOnly)
+				assert.Equal(t, http.StatusConflict, w.Code, "%T: %s: %s", svc, name, w.Body.String())
+			}
 		}
 	}
 
-	api.service.Budget = logOnlyBudgets{real}
+	api.service.Budget = logOnlyBudgets{logOnlyChecks{real}}
 	for name, p := range paths {
 		if noMode[name] {
 			w := do("PATCH", p[0], logOnly)
