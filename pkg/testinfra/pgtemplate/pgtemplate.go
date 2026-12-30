@@ -12,6 +12,8 @@
 // empty: a query that names public instead of the current schema must fail in
 // a test, as it does for a Studio with a DATABASE_SCHEMA of its own.
 //
+// The role in the DSN needs CREATEDB, and the server is Postgres 13 or later.
+//
 // # Names and leftovers
 //
 // Databases are called pgtest_<owner>_t<n> (templates) and pgtest_<owner>_<n>
@@ -34,6 +36,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,7 +153,7 @@ func (tp *Template) on(s *server, base string) (string, error) {
 func (tp *Template) prepare(s *server, name, base string) (err error) {
 	defer func() { // a panic must not leave later tests to try again
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic: %v", r)
+			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
 		}
 	}()
 	dsn, err := onDatabase(base, name)
@@ -310,6 +313,9 @@ func (s *server) exec(sql string) error {
 			if errors.As(err, &pgErr) && pgErr.Code == "55006" && try < 5 {
 				continue
 			}
+			if pgErr != nil && pgErr.Code == "42501" {
+				return fmt.Errorf("%s: %w: the role in the DSN needs CREATEDB (ALTER ROLE ... CREATEDB)", sql, err)
+			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", sql, err)
 			}
@@ -332,8 +338,10 @@ func (s *server) connect(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConnect, err)
 	}
-	// Before the first database is made: see sweep.
-	if _, err := conn.Exec(ctx, fmt.Sprintf("SELECT pg_advisory_lock(%d, %d)", lockClass, owner)); err != nil {
+	// Before the first database is made: see sweep. Shared, as the process can
+	// have a second connection to the server, with another role or host name,
+	// which must not wait for the first.
+	if _, err := conn.Exec(ctx, fmt.Sprintf("SELECT pg_advisory_lock_shared(%d, %d)", lockClass, owner)); err != nil {
 		conn.Close(ctx)
 		return fmt.Errorf("the lock of this test process: %w", err)
 	}

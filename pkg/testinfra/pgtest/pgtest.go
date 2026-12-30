@@ -2,7 +2,7 @@
 // when DATABASE_URL names a Postgres server, Postgres in a database of its own
 // (dropped afterwards) with enough connections for real concurrency. That
 // database is a copy of one that models.InitModels migrated once per test
-// binary (pkg/testinfra/pgtemplate).
+// binary (pkg/testinfra/pgtemplate). The role in DATABASE_URL needs CREATEDB.
 //
 // SQLite hides the behaviours the external_id work depends on (FOR UPDATE,
 // partial unique indexes under concurrent inserts, sequences), so idempotency

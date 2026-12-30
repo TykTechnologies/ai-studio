@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -131,6 +132,9 @@ func TestFailedMigrationIsRemembered_Postgres(t *testing.T) {
 				_, err := tp.Copy(t, dsn)
 				assert.ErrorContains(t, err, "broken migration")
 				assert.NotErrorIs(t, err, ErrConnect)
+				if name == "panic" {
+					assert.ErrorContains(t, err, "pgtemplate_test.go", "the stack")
+				}
 			}
 			assert.Equal(t, 1, runs)
 			assert.False(t, exists(t, connect(t, dsn), template))
@@ -163,6 +167,33 @@ func TestMigrationWithoutAConnectionIsTriedAgain_Postgres(t *testing.T) {
 		assert.Equal(t, 1, value[int](t, connect(t, copied), "SELECT count(*) FROM probe"))
 	}
 	assert.Equal(t, 3, runs)
+}
+
+// A role that may not create databases is told so. The process has two
+// connections to the server here, one per role, and neither waits for the other.
+func TestRoleWithoutCreateDB_Postgres(t *testing.T) {
+	dsn := base(t)
+	_, err := Empty(t, dsn)
+	require.NoError(t, err)
+	admin := connect(t, dsn)
+	role := fmt.Sprintf("pgtest_role_%d", owner)
+	exec(t, admin, "CREATE ROLE "+role+" LOGIN NOCREATEDB PASSWORD 'secret'")
+	t.Cleanup(func() { exec(t, admin, "DROP ROLE "+role) })
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.User = url.UserPassword(role, "secret")
+	s, err := serverOf(u.String())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if s.conn != nil {
+			s.conn.Close(context.Background())
+		}
+	})
+
+	_, err = Empty(t, u.String())
+	assert.ErrorContains(t, err, "permission denied to create database")
+	assert.ErrorContains(t, err, "needs CREATEDB")
+	assert.NotErrorIs(t, err, ErrConnect, "no reason to skip")
 }
 
 // A server that is down is not remembered as a failed migration.
