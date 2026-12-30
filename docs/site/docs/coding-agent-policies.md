@@ -1,6 +1,6 @@
 # Coding Agent Policies
 
-A **policy** says what Claude Code and Codex may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings. The API calls a policy with its versions a **policy pack**.
+A **policy** says what Claude Code, Codex and OpenCode may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings. The API calls a policy with its versions a **policy pack**.
 
 | | Edition |
 |---|---|
@@ -137,7 +137,9 @@ A pack can be assigned in three places. The first match applies, and packs are n
 2. the project, for every agent type (`project_id` only);
 3. the agent type everywhere (`agent_type` only).
 
-AI Studio has settings for Claude Code and Codex only. A policy can't be assigned to OpenCode yet. For any other agent type an assignment changes nothing on the machine.
+AI Studio has settings for Claude Code, Codex and OpenCode. For any other agent type an assignment changes nothing on the machine.
+
+**OpenCode gets its settings only from [files for managed machines](#files-for-managed-machines).** AI Studio does not send them after sign-in, and the Portal has no setup for OpenCode, so the Community Edition has no way to install them. An assignment to OpenCode alone changes nothing on the machine: install the files, and again for each new version. Read [what a policy cannot lock on OpenCode](#opencode) first.
 
 **Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
 
@@ -166,16 +168,16 @@ Developers can also [set up an agent themselves in the Portal](./coding-agent-se
 This needs the Enterprise Edition and the permission to publish policies. On the policy's **Versions** tab, open the menu of a version and select **Files for managed machines**. Choose:
 
 - the agent type and the platform
-- whether the agent gets its settings **from AI Studio after sign-in**, and the files hold only the rest, or whether they are **all on the machine**
+- whether the agent gets its settings **from AI Studio after sign-in**, and the files hold only the rest, or whether they are **all on the machine**. For OpenCode they are always all on the machine
 - optionally a project, if the policy sends the project with each request
 
 You get a zip file. Its `README.txt` says how to deploy it, and what the agent does not enforce.
 
-| Platform | Claude Code | Codex |
-|---|---|---|
-| macOS | A configuration profile | A configuration profile |
-| Windows | A `.reg` file and a Group Policy template | Files with `install.ps1` |
-| Linux | Files with `install.sh` | Files with `install.sh` |
+| Platform | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| macOS | A configuration profile | A configuration profile | A configuration profile |
+| Windows | A `.reg` file and a Group Policy template | Files with `install.ps1` | A `.reg` file and a Group Policy template |
+| Linux | Files with `install.sh` | Files with `install.sh` | Files with `install.sh` |
 
 - **The install scripts don't overwrite settings that did not come from AI Studio.** Move those into the policy first, then run `install.sh --replace` or `install.ps1 -Replace`.
 - **Signing the macOS profile:** set `MDM_SIGNING_CERT_PATH` (PEM: the certificate, then its chain) and `MDM_SIGNING_KEY_PATH` (PEM: its RSA or ECDSA key). AI Studio reads them at each download, so a renewed certificate needs no restart. If neither is set, the profile is not signed. If only one is set, or the certificate has expired, the download fails.
@@ -365,19 +367,19 @@ Claude Code can also get the policy through `tyk-ai`, with the [policy helper](.
 
 Agents differ in what they can lock. This table is for a locked section in the machine file.
 
-| Section | Claude Code | Codex |
-|---|---|---|
-| `gateway` | Yes | Yes |
-| `credential` | Gateway sign-in: yes. Other modes: in part | Yes |
-| `models` | Allowed and denied models | The gateway decides |
-| `models.default` | Default only | Default only |
-| `mcp` | Allowed and denied servers | Allowed servers |
-| `permissions` | Yes | Ask about or deny commands, deny reading files |
-| `hooks` | Yes | Yes |
-| `client_version` | Yes | None |
-| `telemetry` | Yes; with the gateway sign-in only in served settings | Yes |
-| `sandbox` | In part | In part |
-| `headers` | Yes | Yes, except `hints` |
+| Section | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| `gateway` | Yes | Yes | **No.** Other providers are blocked, another address is not |
+| `credential` | Gateway sign-in: yes. Other modes: in part | Yes | **No** |
+| `models` | Allowed and denied models | The gateway decides | The gateway decides |
+| `models.default` | Default only | Default only | Default only |
+| `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name only |
+| `permissions` | Yes | Ask about or deny commands, deny reading files | Ask or deny, commands by their text; file rules only for OpenCode's read and edit tools |
+| `hooks` | Yes | Yes | None |
+| `client_version` | Yes | None | None |
+| `telemetry` | Yes; with the gateway sign-in only in served settings | Yes | None |
+| `sandbox` | In part | In part | None |
+| `headers` | Yes | Yes, except `hints` | Default only, without `hints` |
 
 "The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
 
@@ -409,6 +411,28 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **URLs with a `*`.** Under a pattern with `*`, Codex refuses URLs that contain `%` or two dots in a row; use the exact URL for those. A `*` in the host stands only for a part of the host. A pattern without a path, such as `https://*.example.com`, allows only URLs without a path, so end it with `/*`.
 
 Names with a URL or a command were tested with Codex 0.180.0, against local stand-ins for the MCP servers.
+
+### OpenCode
+
+> **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address. In our tests, OpenCode did not ask before it did so. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
+
+A policy that locks one of them must be confirmed for OpenCode when you assign it, when you download the files, and when you publish a new version of an assigned policy. The preview and the publish dialog also warn when nothing is locked.
+
+- **A rule against reading a file does not keep its content from OpenCode.** With a rule such as `read:**/.env`, OpenCode refuses to open the file with its read tool, but its search still shows the content, and so does `cat .env` in the shell. In the same way, a rule against writing covers OpenCode's own tools for editing files, not the shell. Such a locked rule must be confirmed too.
+- **Command rules compare the command's text.** They don't catch a command inside another shell or a script, such as `sh -c "…"`.
+- **Plugins.** A locked list of MCP servers, or a locked rule that asks or denies, blocks every OpenCode plugin, also those the user installed.
+- **OpenCode 2.6 or later.** OpenCode 1 does not start with these settings: it reports that the configuration is invalid. This was tested with OpenCode 1.19.6 on Linux.
+
+**To remove the settings from a machine:** if OpenCode should no longer have a policy, first remove the assignment. That alone changes nothing on the machine. Then:
+
+- **macOS:** remove the configuration profile.
+- **Windows:** delete the value `Config` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\opencode`. If you used the Group Policy template, set its policy **Managed settings** to **Not configured** instead.
+- **Linux:** delete `opencode.json` and `tyk-ai-policy.json` in `/etc/opencode`.
+
+We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the configuration profile, installed by hand) and Windows Server 2025 (the `.reg` file, and the Group Policy template in the local policy editor). Not tested:
+
+- OpenCode's interactive screen, so neither its question for a rule that asks, nor whether it asks before it uses the address in a repository's settings. We ran OpenCode without that screen, and it did not ask
+- a roll-out with device management, a Windows domain or Intune
 
 ## See also
 
