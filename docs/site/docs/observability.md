@@ -153,7 +153,7 @@ conventions, and keep their own names:
 | `aistudio_tool_calls_total` | `tool_name`, `app_id` | Tool / MCP invocations |
 | `aistudio_agent_tokens_total` | `agent_type`, `request_class`, `vendor`, `type` | Tokens of calls with a known agent type. See [Agent token metric](#agent-token-metric) |
 | `aistudio_agent_sessions_not_recorded_total` | | [Coding sessions](./coding-agents.md#coding-sessions) that could not be stored. The usage of their calls is recorded |
-| `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognized coding agent that were malformed and ignored |
+| `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognized coding agent that were malformed and ignored, and unusable [`X-Tyk-Vcs-*` headers](./coding-agent-repository-cost.md#send-the-repository) of any client |
 | `aistudio_agent_types_not_listed_total` | | Unknown agent types left out of the [catalog](./coding-agents.md#agent-types) because the discovered list was full |
 | `aistudio_agent_type_calls_dropped_total` | | Calls not counted in the agent type catalog because too many different types came at once. Their usage is recorded |
 | `aistudio_decision_questions_total` | `vendor`, `model`, `outcome` | Questions put to [decision models](./decision-models.md); `outcome` is `answered` or `refused` |
@@ -613,6 +613,13 @@ The hop span of a call from a [recognized coding agent](./coding-agents.md) also
 | `tyk.session.autonomy` | `interactive` or `autonomous` |
 
 The agent type and version are in `tyk.identity.agent_type.*`. `gen_ai.conversation.id` is also set for other clients that send `X-Tyk-Session-Id`.
+
+If a client [names the repository it works on](./coding-agent-repository-cost.md), its span also has these, whether or not it is a recognized coding agent:
+
+| Attribute | Value |
+|---|---|
+| `vcs.repository.url.full` | The repository's address, without credentials |
+| `vcs.ref.head.revision` | The revision, if the client named one |
 
 If you also export [agent traces](./agent-tracing.md#opentelemetry-export), some IDs differ between the two:
 

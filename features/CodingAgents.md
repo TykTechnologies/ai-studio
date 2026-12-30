@@ -15,6 +15,7 @@ What a session's context was made of: [ContextLedger.md](ContextLedger.md).
 | Columns on chat records | `models/agent_call.go` (`AgentCall`), next to `AnalyticsIdentity` |
 | Sessions | `models/work_unit.go`, `work_unit_store.go`; written by `analytics/sessions.go` |
 | Session figures | `models/session_usage.go`, `api/coding_session_handlers.go` |
+| Repositories | `pkg/vcsref` (headers, cleaning), `models/vcs_reference.go`, `vcs_reference_store.go`, `repository_usage.go`, `analytics/repositories.go`, `services/ledger/repositories.go`, `api/repository_usage_handlers.go` |
 | Agent type catalog | `models/agent_type.go`, `agent_type_sighting.go`, `services/agent_type_service.go`, `analytics/agent_types.go`, `api/agent_type_handlers.go` |
 | Custom types on edges | `grpc/snapshot_agent_types.go`, `microgateway/internal/services/custom_agent_types.go` |
 | Span attributes | `pkg/agentident/agentspan`, `pkg/authidentity/identityspan` |
@@ -96,6 +97,27 @@ The proxy log lists read `agent_version_flag`, `agent_type_mismatch` and `manage
 
 What the context of a session was made of and cost, its tool calls, screening hits and insights are in [ContextCost.md](ContextCost.md) (Enterprise).
 
+## Repositories
+
+**Jira:** TAS-114. **User docs:** `docs/site/docs/coding-agent-repository-cost.md`. In both editions, with tracing off.
+
+The client says which repository it works on, with `X-Tyk-Vcs-Type`, `X-Tyk-Vcs-Repository` and `X-Tyk-Vcs-Revision`. It is a claim: nothing verifies it, and no policy, budget or access decision reads it.
+
+- **Cleaning:** `vcsref.Clean` runs on the edge and again on the hub. An address that could still have a credential after cleaning is refused, not repaired. Never log what a client sent, nor put it in an error: only what `Clean` returns. An `X-Tyk-Vcs-*` header never goes to a vendor.
+- **Storage:** `vcs_repositories` has each address once. A chat record has its ID and the revision. `work_unit_repositories` has the first and last revision per session and repository. A repository that nothing refers to is deleted by the leader once it was first seen longer ago than `AGENT_TRACING_METADATA_RETENTION_DAYS` (a day at least), also with tracing off.
+- **Spend comes first:** if a repository can't be stored, the call is stored without it.
+- **Before chat records are deleted**, `repository_usage_daily` gets their sums per UTC day, repository and currency, in the transaction that seals the day. Late calls are added when they are deleted. At most 10,000 repositories a day are kept apart, the most expensive ones. The rest go to repository ID 0 (`other`), so the totals stay right.
+- **Lookups** by session or revision read chat records only. After a deletion they say `incomplete`. A lookup by repository also says so once any day has an `other` row, because the repository may be in it.
+- **Currency:** the daily table takes 8 characters. A longer name gets a short one (`ShortCurrency`).
+- **Spans:** `vcs.repository.url.full` and `vcs.ref.head.revision` (`pkg/vcsref/vcsspan`). Clients choose the values, so they must never become metric labels.
+
+| Route | Permission |
+|---|---|
+| `GET /analytics/repository-usage` | `analytics` read; at most 1,000 rows |
+| `GET /analytics/session-usage` | `analytics` read; `session_id` also needs `proxy-logs` read |
+
+Studio stores no path, diff, commit message or pull request. Which commits belong to a pull request is for the caller to join.
+
 ## Agent type catalog
 
 - **Status:** `builtin` (seeded at start, existing rows are never changed), `custom`, `discovered`. Writing to a discovered type makes it custom.
@@ -127,4 +149,4 @@ Three known differences to the agent trace, kept on purpose:
 
 ## Schema versions
 
-80 the `agent_types` and `work_units` tables and the chat record columns, 83 `last_seen_version` and `request_count`. Both are additive.
+80 the `agent_types` and `work_units` tables and the chat record columns, 83 `last_seen_version` and `request_count`, 101 the repository tables and columns. All are additive.

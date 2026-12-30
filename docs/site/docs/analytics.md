@@ -80,7 +80,7 @@ Administrators typically access analytics data via dashboards within the Tyk AI 
 
 Records also store who each request was for and which agent made it. `GET /api/v1/analytics/identity-usage` reports spend and tokens per agent, user or agent type. See [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
-The cost of coding agents, per agent type and per session, is under **Coding agents → Coding sessions**. See [Coding Agents](./coding-agents.md#coding-sessions).
+The cost of coding agents, per agent type and per session, is under **Coding agents → Coding sessions**. See [Coding Agents](./coding-agents.md#coding-sessions). That page also shows the [cost by repository](./coding-agent-repository-cost.md), if the clients name it.
 
 ### LLM performance
 
