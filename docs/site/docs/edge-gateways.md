@@ -118,7 +118,7 @@ These travel in the snapshot too, but they are not in the checksum. Changing one
 - **MCP OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
 
 ::: warning Microgateways older than 2.4
-They learn of new MCP access tokens and OAuth clients only with their next configuration: when you push, or when they restart. Until then they also go on accepting the MCP access tokens of a suspended or revoked agent that have not expired. AI Studio does not show them as Pending for either. Push after you suspend or revoke an agent, or upgrade them. See [MCP OAuth](./mcp-oauth.md).
+They learn of new MCP access tokens and OAuth clients only with their next configuration: when you push, or when they restart or reconnect to AI Studio. Until then they also go on accepting the MCP access tokens of a suspended or revoked agent that have not expired. AI Studio does not show them as Pending for either. Push after you suspend or revoke an agent, or upgrade them. See [MCP OAuth](./mcp-oauth.md).
 :::
 
 ### Trusted prompt templates
@@ -150,7 +150,7 @@ Two properties keep the checksum meaningful:
 
 **Credentials** (App keys) are **not** pulled during the initial configuration snapshot. Instead, Microgateways use a **pull-on-miss** caching strategy:
 
-1. When a gateway receives a request with an unknown access token, it contacts AI Studio to validate and fetch the credential.
+1. When a gateway receives a request with an unknown key, it contacts AI Studio to validate and fetch the credential.
 2. The credential is then cached locally for subsequent requests.
 3. This ensures the admin retains ongoing control. From 2.3, when a key is created, regenerated, activated, deactivated or deleted, or its App is activated or deactivated, AI Studio tells every connected edge at once (the `credential.changed` event, carried to the edges of every replica), and the edge drops what it cached for that key: a revoked key is refused within about a second on a connected edge. An edge that is not connected when the change is made learns of it when its cache entry expires (`EDGE_TOKEN_CACHE_TTL`) or at the next pull-on-miss. The event names the key only by the hash edges hold for it, and needs `MICROGATEWAY_ENCRYPTION_KEY` set on AI Studio.
 
