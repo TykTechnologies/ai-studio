@@ -53,8 +53,9 @@ const (
 	LeverBudget      = "budget"
 	LeverCompression = "compression"
 	// LeverToolRule finds the tool calls that a rule of a policy matches. rule is
-	// one about MCP tools (package permission), and outcome is deny or ask. It has
+	// in the grammar of package permission, and outcome is deny or ask. It has
 	// WhatIfLever.Matches and no figures: what an agent does instead is not known.
+	// Rules about commands and files need captured content (ReadsContent).
 	LeverToolRule = "tool_rule"
 )
 
@@ -182,7 +183,7 @@ func CheckWhatIf(scope models.WhatIfScope, levers []models.WhatIfLever) error {
 // RunWhatIf calculates a run from its scope and the ids and parameters of its
 // levers, and fills in the rest of them, its baseline, currency and prices. It
 // stores nothing.
-func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error {
+func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult, inputs ToolInputs) error {
 	if err := CheckWhatIf(run.Scope, run.Levers); err != nil {
 		return err
 	}
@@ -222,7 +223,7 @@ func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error
 	if err := s.readRaw(ctx, db); err != nil {
 		return err
 	}
-	if err := s.matchRules(ctx, db); err != nil {
+	if err := s.matchRules(ctx, db, inputs); err != nil {
 		return fmt.Errorf("%s: %w", LeverToolRule, err)
 	}
 	run.Levers, run.Baseline, run.Currency = levers, s.baseline, s.currency

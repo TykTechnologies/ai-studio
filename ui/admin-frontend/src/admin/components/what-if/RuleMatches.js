@@ -4,7 +4,7 @@ import { Alert, Button, Link, Table, TableBody, TableContainer, TableHead, Table
 import { formatTime } from "../coding-agents/format";
 import { formatTokens } from "../agent-tracing/sessionFilters";
 import { StyledTableCell, StyledTableHeaderCell, StyledTableRow } from "../../styles/sharedStyles";
-import { reasonText } from "./levers";
+import { reasonText, uncheckedText } from "./levers";
 
 const Calls = ({ session, name }) => {
   const all = session.matched + session.not_evaluable;
@@ -26,7 +26,7 @@ const Calls = ({ session, name }) => {
               <StyledTableCell sx={{ whiteSpace: "nowrap" }}>{formatTime(c.at)}</StyledTableCell>
               <StyledTableCell>{c.tool}</StyledTableCell>
               <StyledTableCell>{c.call_id}</StyledTableCell>
-              <StyledTableCell>{c.not_evaluable ? "Not evaluable" : "Matches"}</StyledTableCell>
+              <StyledTableCell>{c.not_evaluable ? "Not checked" : "Matches"}</StyledTableCell>
             </StyledTableRow>
           ))}
         </TableBody>
@@ -40,15 +40,52 @@ const Calls = ({ session, name }) => {
   );
 };
 
-const summary = ({ matched, tool_calls: tools, checked_calls: checked }, partial) => {
-  if (matched > 0) return `The rule matches ${formatTokens(matched)} of ${formatTokens(tools)} calls of MCP tools.`;
+const DONE = { deny: "would have been blocked", ask: "would have needed a confirmation" };
+
+const summary = ({ matched, tool_calls: tools, not_evaluable: unchecked, checked_calls: checked }, partial, outcome) => {
+  const done = DONE[outcome] || "match the rule";
+  if (matched > 0 || unchecked > 0) return `Of ${formatTokens(tools)} tool calls, ${formatTokens(matched)} ${done}.`;
   return partial
-    ? `No matches in the ${formatTokens(checked)} calls that were checked.`
-    : `The rule matches none of the ${formatTokens(tools)} calls of MCP tools.`;
+    ? `No tool calls in the ${formatTokens(checked)} model calls that were checked ${done}.`
+    : `None of the ${formatTokens(tools)} tool calls ${done}.`;
 };
 
+/** The calls that the rule may match: how many, why, and what becomes of them. */
+const Unchecked = ({ matches, outcome }) => (
+  <Alert severity="warning" sx={{ mt: 2 }}>
+    <Typography>
+      Not checked: {formatTokens(matches.not_evaluable)} of {formatTokens(matches.tool_calls)} tool calls. The rule may match them too.
+    </Typography>
+    {matches.reasons.length > 0 && (
+      <Table size="small" aria-label="Calls that were not checked">
+        <TableHead>
+          <TableRow>
+            <StyledTableHeaderCell>Why</StyledTableHeaderCell>
+            <StyledTableHeaderCell align="right">Calls</StyledTableHeaderCell>
+            <StyledTableHeaderCell>{outcome === "deny" ? "With a normal rule" : "With the rule"}</StyledTableHeaderCell>
+            {outcome === "deny" && <StyledTableHeaderCell>With &quot;Block when a check fails&quot;</StyledTableHeaderCell>}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {matches.reasons.map(({ reason, calls }) => {
+            const text = uncheckedText(reason);
+            return (
+              <StyledTableRow key={reason}>
+                <StyledTableCell>{text.why}</StyledTableCell>
+                <StyledTableCell align="right">{formatTokens(calls)}</StyledTableCell>
+                <StyledTableCell>{text.normal}</StyledTableCell>
+                {outcome === "deny" && <StyledTableCell>{text.closed}</StyledTableCell>}
+              </StyledTableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    )}
+  </Alert>
+);
+
 /** The recorded tool calls that a rule matches: the matches of a tool_rule lever. */
-const RuleMatches = ({ matches }) => {
+const RuleMatches = ({ matches, outcome }) => {
   const [open, setOpen] = useState([]);
   const partial = matches.incomplete.length > 0 || matches.checked_calls < matches.calls;
   const toggle = (i) => setOpen((old) => (old.includes(i) ? old.filter((o) => o !== i) : [...old, i]));
@@ -61,12 +98,8 @@ const RuleMatches = ({ matches }) => {
           {matches.incomplete.map((reason) => ` ${reasonText(reason)}`)}
         </Alert>
       )}
-      <Typography>{summary(matches, partial)}</Typography>
-      {matches.not_evaluable > 0 && (
-        <Typography variant="body2" color="text.secondary">
-          For {formatTokens(matches.not_evaluable)} more, the records do not tell whether it matches.
-        </Typography>
-      )}
+      <Typography>{summary(matches, partial, outcome)}</Typography>
+      {matches.not_evaluable > 0 && <Unchecked matches={matches} outcome={outcome} />}
       {matches.sessions.length > 0 && (
         <TableContainer sx={{ mt: 2 }}>
           <Table size="small" aria-label="Sessions with matches">
@@ -74,7 +107,7 @@ const RuleMatches = ({ matches }) => {
               <TableRow>
                 <StyledTableHeaderCell>Session</StyledTableHeaderCell>
                 <StyledTableHeaderCell align="right">Matches</StyledTableHeaderCell>
-                <StyledTableHeaderCell align="right">Not evaluable</StyledTableHeaderCell>
+                <StyledTableHeaderCell align="right">Not checked</StyledTableHeaderCell>
                 <StyledTableHeaderCell />
               </TableRow>
             </TableHead>

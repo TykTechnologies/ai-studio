@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 )
 
@@ -105,7 +107,7 @@ func TestWhatIfRuns(t *testing.T) {
 		Items: []models.WhatIfItem{{Name: "jira", Blocks: 1, Tokens: 9, CostNanos: 25e7}}, ItemCount: 1}, {ID: "compression", Skipped: models.WhatIfNotAvailable}}
 	asked := time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC)
 	stored.Levers = append(stored.Levers, models.WhatIfLever{ID: "tool_rule", Level: "ledger", Matches: &models.WhatIfMatches{Calls: 3, CheckedCalls: 2, ToolCalls: 5,
-		Matched: 1, NotEvaluable: 1, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2, Sessions: []models.WhatIfMatchedSession{
+		Matched: 1, NotEvaluable: 1, Reasons: []models.WhatIfUnclear{{Reason: models.WhatIfInputNotCaptured, Calls: 1}}, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2, Sessions: []models.WhatIfMatchedSession{
 			{SessionRollupID: rollup.ID, Matched: 1, Calls: []models.WhatIfMatchedCall{{RecordID: 8, At: asked, Tool: "mcp__jira__delete"}}},
 			{NotEvaluable: 1, Calls: []models.WhatIfMatchedCall{{RecordID: 9, At: asked, Tool: "ReadMcpResourceTool", NotEvaluable: true}}}}}})
 	stored.Prices = []models.ModelPrice{{ID: 4, ModelName: "large", Vendor: "anthropic", CPT: 5e-6, CPIT: 1e-6, CacheWritePT: 1.25e-6, CacheWrite1hPT: 2e-6, CacheReadPT: 1e-7}}
@@ -118,7 +120,7 @@ func TestWhatIfRuns(t *testing.T) {
 	assert.Equal(t, []WhatIfResultItem{{"jira", 1, 9, 0.25}}, done.Levers[0].Items)
 	assert.Nil(t, done.Levers[1].Projected, "not a saving of 0")
 	assert.Nil(t, done.Levers[1].Matches)
-	assert.Equal(t, &WhatIfMatches{Calls: 3, CheckedCalls: 2, ToolCalls: 5, Matched: 1, NotEvaluable: 1, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2,
+	assert.Equal(t, &WhatIfMatches{Calls: 3, CheckedCalls: 2, ToolCalls: 5, Matched: 1, NotEvaluable: 1, Reasons: []WhatIfUnclear{{models.WhatIfInputNotCaptured, 1}}, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2,
 		Sessions: []WhatIfMatchedSession{{SessionID: &unit, Matched: 1, Calls: []WhatIfMatchedCall{{8, asked, "mcp__jira__delete", false}}},
 			{NotEvaluable: 1, Calls: []WhatIfMatchedCall{{9, asked, "ReadMcpResourceTool", true}}}}}, done.Levers[2].Matches)
 	for _, r := range list(ben).Data {
@@ -185,6 +187,77 @@ func TestWhatIfRoutes_NeedAnalyticsOfAllApps(t *testing.T) {
 		assert.Empty(t, e.projectRole, route)
 		for name, g := range callers {
 			assert.Equal(t, name == "global", routeGatePasses(g, e.permissions(nil), e.inWorkspace), "%s: %s", route, name)
+		}
+	}
+}
+
+// inputs is agent tracing with captured content.
+type inputs struct {
+	agenttracing.Service
+	err    error
+	viewer *agenttracing.Viewer
+}
+
+func (i *inputs) ToolInputs(_ context.Context, v agenttracing.Viewer, _ uint, _ [][]byte, _ string, _ agenttracing.AccessMeta, _ func([]byte, agenttracing.ToolInput)) error {
+	i.viewer = &v
+	return i.err
+}
+
+// A rule about commands or files is only for those who may read captured content,
+// and so are its results.
+func TestWhatIfRuns_ToolInputs(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("Enterprise")
+	}
+	f := newWorkspaceFixture(t)
+	ana := &models.User{Email: "ana@example.test", Name: "Ana"}
+	require.NoError(t, f.db.Create(ana).Error)
+	do := func(h gin.HandlerFunc, id uint, body string, perms ...authz.Permission) *httptest.ResponseRecorder {
+		c, w := f.ctx(nil, "")
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		c.Set("user", ana)
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(id)}}
+		authz.WithContext(c, authz.NewContext(ana.ID, false, func() (authz.Set, error) { return authz.NewSet(perms...), nil }))
+		h(c)
+		c.Writer.WriteHeaderNow()
+		return w
+	}
+	ask := func(rule string, perms ...authz.Permission) *httptest.ResponseRecorder {
+		w := do(f.api.createWhatIfRun, 0, `{"name":"x","start_date":"2026-12-01","end_date":"2026-12-02","levers":[{"id":"tool_rule","params":{"rule":"`+rule+`","outcome":"deny"}}]}`, perms...)
+		require.NoError(t, f.db.Model(&models.WhatIfResult{}).Where("1 = 1").Update("status", models.WhatIfDone).Error)
+		return w
+	}
+	analytics, content := authz.Read("analytics"), authz.Read("trace-content")
+	assert.Equal(t, http.StatusAccepted, ask("mcp:jira/*", analytics).Code)
+	assert.Equal(t, http.StatusForbidden, ask("shell:git *", analytics).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, ask("shell:git *", analytics, content).Code, "tracing is off")
+	tracing := &inputs{Service: agenttracing.Unavailable()}
+	f.api.service.AgentTracing = tracing
+	assert.Equal(t, http.StatusForbidden, ask("read:/etc/**", analytics).Code)
+	assert.Nil(t, tracing.viewer)
+	tracing.err = agenttracing.ErrAuditUnavailable
+	assert.Equal(t, http.StatusServiceUnavailable, ask("shell:git *", analytics, content).Code)
+	tracing.err = nil
+	assert.Equal(t, http.StatusAccepted, ask("shell:git *", analytics, content).Code)
+	assert.Equal(t, []any{ana.ID, true}, []any{tracing.viewer.UserID, tracing.viewer.CanReadContent})
+
+	found := &models.WhatIfMatches{Calls: 1, CheckedCalls: 1, ToolCalls: 1, Matched: 1}
+	done := models.WhatIfResult{Name: "x", CreatedBy: ana.ID, Status: models.WhatIfDone, Levers: []models.WhatIfLever{
+		{ID: "tool_rule", Level: contextledger.LevelPayload, Matches: found}, {ID: "tool_rule", Level: contextledger.LevelLedger, Matches: found}}}
+	require.NoError(t, f.db.Create(&done).Error)
+	for _, may := range []bool{true, false} {
+		perms := []authz.Permission{analytics}
+		if may {
+			perms = append(perms, content)
+		}
+		var one WhatIfRunResponse
+		require.NoError(t, json.Unmarshal(do(f.api.getWhatIfRun, done.ID, "", perms...).Body.Bytes(), &one))
+		var all WhatIfRunList
+		require.NoError(t, json.Unmarshal(do(f.api.listWhatIfRuns, 0, "", perms...).Body.Bytes(), &all))
+		require.Equal(t, done.ID, all.Data[0].ID)
+		for _, levers := range [][]WhatIfLeverResult{one.Data.Levers, all.Data[0].Levers} {
+			require.Len(t, levers, 2)
+			assert.Equal(t, []bool{may, !may, true, false}, []bool{levers[0].Matches != nil, levers[0].MatchesWithheld, levers[1].Matches != nil, levers[1].MatchesWithheld})
 		}
 	}
 }

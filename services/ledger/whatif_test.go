@@ -50,7 +50,7 @@ func agentSession(h *hub, id, tool string, defined ...string) *gateway {
 func whatIf(t *testing.T, db *gorm.DB, scope models.WhatIfScope, levers ...models.WhatIfLever) models.WhatIfResult {
 	t.Helper()
 	run := models.WhatIfResult{Scope: scope, Levers: levers}
-	require.NoError(t, RunWhatIf(t.Context(), db, &run))
+	require.NoError(t, RunWhatIf(t.Context(), db, &run, nil))
 	require.Len(t, run.Levers, len(levers))
 	return run
 }

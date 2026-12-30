@@ -23,7 +23,7 @@ import apiClient from "../../utils/apiClient";
 import { listAll } from "../../utils/listAll";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
-import { LEVERS } from "./levers";
+import { LEVERS, readsContent } from "./levers";
 
 const MAX_SESSIONS = 20;
 
@@ -75,7 +75,7 @@ const sessionText = (s, catalog) =>
  * retentionDays is how long the details of calls are kept, once it is known.
  */
 const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
-  const { canAnywhere } = usePermissions();
+  const { can, canAnywhere } = usePermissions();
   const readsProjects = canAnywhere(P.PROJECTS_READ);
   const readsPrices = canAnywhere(P.MODEL_PRICES_READ);
   const catalog = useAgentTypeCatalog();
@@ -129,7 +129,9 @@ const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
   const applies = (l) => !l.unavailable && !(by === "period" ? l.sessionsOnly : l.periodOnly);
   const active = LEVERS.filter((l) => applies(l) && levers.includes(l.id));
   const filled = active.every((l) => l.fields.every((f) => String(params[l.id][f.name]).trim() !== ""));
-  const complete = name.trim() !== "" && active.length > 0 && filled && (by === "period" || chosen.length > 0);
+  const needsContent = active.some((l) => l.id === "tool_rule") && readsContent(params.tool_rule.rule);
+  const refused = needsContent && !can(P.TRACE_CONTENT_READ);
+  const complete = !refused && name.trim() !== "" && active.length > 0 && filled && (by === "period" || chosen.length > 0);
 
   const save = async () => {
     setSaving(true);
@@ -269,6 +271,13 @@ const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
                     </TextField>
                   ))}
                 </Stack>
+              )}
+              {on && l.id === "tool_rule" && needsContent && (
+                <Alert severity={refused ? "error" : "info"} sx={{ ml: 4, mt: 1 }}>
+                  {refused
+                    ? "Rules about commands and files need the captured content of the calls, which you may not read."
+                    : "The rule is checked with the captured content of the calls. The audit log says for which sessions you read it."}
+                </Alert>
               )}
             </Box>
           );

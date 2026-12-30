@@ -49,6 +49,23 @@ type ContentService interface {
 	GetConfig(ctx context.Context, v Viewer) (any, error)
 }
 
+// ToolInput is the captured input of a tool call.
+type ToolInput struct {
+	Content []byte
+	// Truncated: Content is not all of it. Redacted: parts of it were replaced.
+	Truncated, Redacted bool
+}
+
+// ToolInputReader is implemented by a Service that can read the inputs of many
+// tool calls for a calculation.
+type ToolInputReader interface {
+	// ToolInputs calls each with the captured input of spans of an App, in any
+	// order and not for a span without one. What it gets must not be kept. Like
+	// every content read, it writes its audit records first, one for each session;
+	// purpose is a part of them. Without spans it only says whether it could read.
+	ToolInputs(ctx context.Context, v Viewer, appID uint, spanIDs [][]byte, purpose string, m AccessMeta, each func(spanID []byte, in ToolInput)) error
+}
+
 func (s communityService) GetPayload(context.Context, Viewer, uint, []byte, PayloadQuery, AccessMeta) (any, error) {
 	return nil, s.err
 }

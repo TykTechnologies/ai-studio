@@ -14,8 +14,9 @@ jest.mock("../utils/apiClient", () => ({
 }));
 let mockEnterprise = true;
 let mockAdmin = false;
+let mockContent = true;
 jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: mockEnterprise, loading: false }) }));
-jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => p !== "*" || mockAdmin, canAnywhere: () => true }) }));
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => (p === "*" ? mockAdmin : p !== "trace-content:read" || mockContent), canAnywhere: () => true }) }));
 
 const figures = (over = {}) => ({
   calls: 10, covered_calls: 8, uncached_tokens: 100, cache_read_tokens: 200, cache_write_tokens: 50, output_tokens: 20, cost: 4, left_out: [], ...over,
@@ -45,6 +46,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockEnterprise = true;
   mockAdmin = false;
+  mockContent = true;
   const session = { id: 7, agent_type: "codex", user_name: "Dev", started_at: "2026-12-22T10:00:00Z" };
   routes = {
     "/analytics/what-if": { data: [run(), run({ id: 6, name: "Ben's", own: false, created_by_name: "Ben", shared: true })], meta: { total_count: 2 }, retention_days: 7 },
@@ -162,7 +164,7 @@ it("asks for a tool rule over a period", async () => {
 });
 
 const matches = (over = {}) => ({
-  calls: 10, checked_calls: 10, tool_calls: 6, matched: 0, not_evaluable: 0, incomplete: [], sessions: [], session_count: 0, ...over,
+  calls: 10, checked_calls: 10, tool_calls: 6, matched: 0, not_evaluable: 0, reasons: [], incomplete: [], sessions: [], session_count: 0, ...over,
 });
 const showRule = async (over, skipped = "") => {
   routes["/analytics/what-if/5"] = {
@@ -182,14 +184,14 @@ const showRule = async (over, skipped = "") => {
 it("shows the sessions and calls that a rule matches", async () => {
   const at = "2026-12-02T03:04:05Z";
   await showRule({
-    matched: 2, not_evaluable: 1, session_count: 60,
+    matched: 2, not_evaluable: 1, reasons: [{ reason: "input_not_captured", calls: 1 }], session_count: 60,
     sessions: [
       { session_id: 7, matched: 2, not_evaluable: 0, calls: [{ call_id: 81, at, tool: "mcp__jira__delete_issue", not_evaluable: false }] },
       { session_id: null, matched: 0, not_evaluable: 1, calls: [{ call_id: 90, at, tool: "ReadMcpResourceTool", not_evaluable: true }] },
     ],
   });
-  expect(screen.getByText("The rule matches 2 of 6 calls of MCP tools.")).toBeInTheDocument();
-  expect(screen.getByText(/For 1 more, the records do not tell whether it matches\./)).toBeInTheDocument();
+  expect(screen.getByText("Of 6 tool calls, 2 would have been blocked.")).toBeInTheDocument();
+  expect(screen.getByText("Not checked: 1 of 6 tool calls. The rule may match them too.")).toBeInTheDocument();
   expect(screen.queryByText(/Not all calls were checked/)).not.toBeInTheDocument();
   expect(screen.getByText("The first 2 of 60 sessions.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Session 7" })).toHaveAttribute("href", "/admin/coding-sessions/7");
@@ -201,7 +203,7 @@ it("shows the sessions and calls that a rule matches", async () => {
   expect(within(calls).getByText("Matches")).toBeInTheDocument();
   expect(screen.getByText("The last 1 of 2.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Show calls/ }));
-  expect(screen.getByText("Not evaluable", { selector: "table table td" })).toBeInTheDocument();
+  expect(screen.getByText("Not checked", { selector: "table table td" })).toBeInTheDocument();
 });
 
 it("never shows a partial answer as no matches", async () => {
@@ -211,8 +213,8 @@ it("never shows a partial answer as no matches", async () => {
   expect(alert).toHaveTextContent("There are more calls than one calculation looks at.");
   expect(alert).toHaveTextContent("The details of the calls are no longer kept.");
   expect(alert).toHaveTextContent("Checked 4 of 10 model calls.");
-  expect(screen.getByText("No matches in the 4 calls that were checked.")).toBeInTheDocument();
-  expect(screen.queryByText(/The rule matches/)).not.toBeInTheDocument();
+  expect(screen.getByText("No tool calls in the 4 model calls that were checked would have been blocked.")).toBeInTheDocument();
+  expect(screen.queryByText(/^None of/)).not.toBeInTheDocument();
 });
 
 it("says so too when calls were never recorded in detail", async () => {
@@ -222,8 +224,54 @@ it("says so too when calls were never recorded in detail", async () => {
 
 it("shows that a rule matches nothing when all calls were checked", async () => {
   await showRule({});
-  expect(screen.getByText("The rule matches none of the 6 calls of MCP tools.")).toBeInTheDocument();
+  expect(screen.getByText("None of the 6 tool calls would have been blocked.")).toBeInTheDocument();
   expect(screen.queryByText(/^Not all calls were checked/)).not.toBeInTheDocument();
+});
+
+const rows = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+
+it("says what happens to calls that were not checked", async () => {
+  const reasons = [{ reason: "input_redacted", calls: 3 }, { reason: "hook_undecided", calls: 2 }, { reason: "no_hook", calls: 1 }];
+  await showRule({ not_evaluable: 6, reasons });
+  expect(screen.getByText("Of 6 tool calls, 0 would have been blocked.")).toBeInTheDocument();
+  expect(screen.queryByText(/^None of/)).not.toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: 'With "Block when a check fails"' })).toBeInTheDocument();
+  expect(rows().map(([, ...rest]) => rest)).toEqual([
+    ["3", "Checked on the developer's machine. If that is not possible: not blocked", "Checked on the developer's machine. If that is not possible: blocked"],
+    ["2", "Not blocked", "Blocked"],
+    ["1", "Not blocked", "Not blocked"],
+  ]);
+});
+
+it("hides what was found in captured content from those who may not read it", async () => {
+  routes["/analytics/what-if/5"] = {
+    data: run({ levers: [lever({ id: "tool_rule", params: { rule: "shell:git *", outcome: "ask" }, level: "payload", baseline: null, projected: null, matches: null, matches_withheld: true })] }),
+  };
+  renderAt("/admin/what-if/5");
+  expect(await screen.findByText("The result comes from captured content, which you may not read.")).toBeInTheDocument();
+  expect(screen.queryByText(/^Not calculated/)).not.toBeInTheDocument();
+});
+
+it("asks for a rule about commands only with the right to read captured content", async () => {
+  const open = async () => {
+    const view = renderAt("/admin/what-if");
+    await screen.findByRole("table", { name: "Saved calculations" });
+    change("Name", "T");
+    fireEvent.click(screen.getByLabelText("Leave out unused MCP tools"));
+    fireEvent.click(screen.getByLabelText("Try a tool rule"));
+    change(/^Rule/, "shell:git push*");
+    return view;
+  };
+  const view = await open();
+  expect(screen.getByText(/The audit log says for which sessions you read it\./)).toBeInTheDocument();
+  expect(calculate()).toBeEnabled();
+  view.unmount();
+  mockContent = false;
+  await open();
+  expect(screen.getByText(/which you may not read\./)).toBeInTheDocument();
+  expect(calculate()).toBeDisabled();
+  change(/^Rule/, "mcp:jira/*");
+  expect(calculate()).toBeEnabled();
 });
 
 it("says why a rule was not checked", async () => {

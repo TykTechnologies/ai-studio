@@ -19,7 +19,7 @@ import (
 
 // Which recorded tool calls a rule of a policy would have stopped. The raw ledger
 // has the name of every tool that a model asked for, which is all that a rule
-// about MCP tools needs. A model call counts as checked when its row is there: the
+// about MCP tools needs. The others need the call's input too (whatif_input.go). A model call counts as checked when its row is there: the
 // tools it asked for are then known, whatever became of the calls before it.
 
 // ruleLimit is how much of the ledger one run looks at, for all its rules.
@@ -46,13 +46,15 @@ type toolRule struct {
 	Outcome toolrule.Outcome `json:"outcome"`
 
 	set    *toolrule.Set
+	kind   permission.Kind
 	server string // that the rule names
 	known  map[string]judgement
 }
 
 type judgement struct {
-	mcp     bool
+	about   bool // the call is of the rule's kind
 	verdict ruleVerdict
+	reason  models.WhatIfReason // of ruleUnclear
 }
 
 // ruleVerdict is what a rule says about a tool call.
@@ -64,11 +66,16 @@ const (
 	ruleUnclear // not evaluable
 )
 
-func (*toolRule) ID() string                 { return LeverToolRule }
-func (*toolRule) Level() contextledger.Level { return contextledger.LevelLedger }
+func (*toolRule) ID() string { return LeverToolRule }
+func (t *toolRule) Level() contextledger.Level {
+	if t.readsInput() {
+		return contextledger.LevelPayload
+	}
+	return contextledger.LevelLedger
+}
 
 func (t *toolRule) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
-	s.rules = append(s.rules, &ruleRun{toolRule: t, out: out, found: map[models.SessionKey]*models.WhatIfMatchedSession{}})
+	s.rules = append(s.rules, &ruleRun{toolRule: t, out: out, unclear: map[models.WhatIfReason]int64{}, found: map[models.SessionKey]*models.WhatIfMatchedSession{}})
 	return nil
 }
 
@@ -81,10 +88,7 @@ func (t *toolRule) prepare() error {
 	if err != nil {
 		return err
 	}
-	if parsed.Kind != permission.MCP {
-		return errors.New("only rules about MCP tools (mcp:server/tool) can be calculated")
-	}
-	t.server, t.known = parsed.Server, map[string]judgement{}
+	t.kind, t.server, t.known = parsed.Kind, parsed.Server, map[string]judgement{}
 	t.set, err = toolrule.NewSet([]toolrule.Rule{{ID: "rule", Rule: t.Rule, Outcome: t.Outcome}})
 	return err
 }
@@ -93,30 +97,31 @@ func (t *toolRule) prepare() error {
 // which the ledger does not have.
 var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
 
-// judge says whether a tool belongs to an MCP server, and what the rule says about
-// a call of it. It is what the hook on a developer's machine would have said, or
-// ruleUnclear.
-func (t *toolRule) judge(tool string) (mcp bool, verdict ruleVerdict) {
+// judge says whether a tool belongs to an MCP server, and what a rule about MCP
+// tools says about a call of it. It is what the hook on a developer's machine would
+// have said, or ruleUnclear.
+func (t *toolRule) judge(tool string) judgement {
 	if j, ok := t.known[tool]; ok {
-		return j.mcp, j.verdict
+		return j
 	}
 	var calls [][2]string
-	hooked := false
+	hooked, reason := false, models.WhatIfNoHook
 	switch rest, ok := strings.CutPrefix(tool, "mcp__"); {
 	case ok:
 		// Codex sends the server as a namespace: mcp__server/tool. Its hook gets
 		// mcp__server__tool.
 		hooked, calls = true, splits(strings.Replace(rest, "/", "__", 1), "__")
 	case slices.Contains(resourceTools, tool):
-		calls = [][2]string{{t.server, tool}}
+		calls, reason = [][2]string{{t.server, tool}}, models.WhatIfInputNotCaptured
 	default:
-		// Another agent's name for it, or a server that the vendor connects to: no
-		// hook sees the call.
+		// Another agent's name for it, or a server that the vendor connects to, whose
+		// calls no hook sees.
 		calls = slices.Concat(splits(tool, "__"), splits(tool, "/"))
 		if rest, ok := strings.CutPrefix(tool, "mcp_"); ok {
 			calls = append(calls, splits(rest, "_")...)
 		}
 	}
+	verdict := ruleSilent
 	for _, c := range calls {
 		d := t.set.Evaluate(toolrule.Call{Kind: permission.MCP, Server: c[0], Tool: c[1]})
 		switch {
@@ -126,11 +131,14 @@ func (t *toolRule) judge(tool string) (mcp bool, verdict ruleVerdict) {
 			verdict = ruleUnclear
 		}
 	}
-	mcp = verdict != ruleSilent || contextledger.MCPServer(tool) != "" || slices.Contains(resourceTools, tool)
-	if len(t.known) < 10_000 { // models can make names up
-		t.known[tool] = judgement{mcp, verdict}
+	out := judgement{about: verdict != ruleSilent || contextledger.MCPServer(tool) != "" || slices.Contains(resourceTools, tool), verdict: verdict}
+	if verdict == ruleUnclear {
+		out.reason = reason
 	}
-	return mcp, verdict
+	if len(t.known) < 10_000 { // models can make names up
+		t.known[tool] = out
+	}
+	return out
 }
 
 // splits are the servers and tools that name can stand for: the separator can also
@@ -149,15 +157,19 @@ type ruleRun struct {
 	*toolRule
 	out     *models.WhatIfLever
 	matches models.WhatIfMatches
+	unclear map[models.WhatIfReason]int64
 	found   map[models.SessionKey]*models.WhatIfMatchedSession
 }
 
-func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool string) {
-	mcp, verdict := r.judge(tool)
-	if mcp {
+func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool *askedTool) {
+	j, ok := tool.verdicts[r]
+	if !ok {
+		j = r.judge(tool.name)
+	}
+	if j.about {
 		r.matches.ToolCalls++
 	}
-	if verdict == ruleSilent {
+	if j.verdict == ruleSilent {
 		return
 	}
 	s := r.found[key]
@@ -165,21 +177,25 @@ func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool 
 		s = &models.WhatIfMatchedSession{}
 		r.found[key] = s
 	}
-	if verdict == ruleMatches {
+	if j.verdict == ruleMatches {
 		r.matches.Matched++
 		s.Matched++
 	} else {
 		r.matches.NotEvaluable++
+		r.unclear[j.reason]++
 		s.NotEvaluable++
 	}
 	if len(s.Calls) < maxWhatIfItems {
-		s.Calls = append(s.Calls, models.WhatIfMatchedCall{RecordID: record.ID, At: record.TimeStamp.UTC(), Tool: tool, NotEvaluable: verdict == ruleUnclear})
+		s.Calls = append(s.Calls, models.WhatIfMatchedCall{RecordID: record.ID, At: record.TimeStamp.UTC(), Tool: tool.name, NotEvaluable: j.verdict == ruleUnclear})
 	}
 }
 
 // ruleScan reads the tool calls of a scope for its rules, newest first.
 type ruleScan struct {
+	ctx     context.Context
 	db      *gorm.DB
+	inputs  ToolInputs
+	keys    map[int32]*contextledger.Key // of the ledger; nil if no rule reads inputs
 	rules   []*ruleRun
 	in      func(*models.LLMChatRecord) bool // whether a record is one of the scope's
 	left    int                              // calls that can still be read
@@ -189,7 +205,7 @@ type ruleScan struct {
 var errRowLimit = errors.New("too many calls")
 
 // matchRules fills in the results of the rules.
-func (s *whatIfScope) matchRules(ctx context.Context, db *gorm.DB) error {
+func (s *whatIfScope) matchRules(ctx context.Context, db *gorm.DB, inputs ToolInputs) error {
 	if len(s.rules) == 0 {
 		return nil
 	}
@@ -199,10 +215,18 @@ func (s *whatIfScope) matchRules(ctx context.Context, db *gorm.DB) error {
 	}
 	// The days before kept go at any moment, their blocks before their calls.
 	kept := time.Now().UTC().AddDate(0, 0, -days).Truncate(24 * time.Hour)
-	scan := &ruleScan{rules: s.rules, left: ruleLimits.calls}
+	scan := &ruleScan{rules: s.rules, inputs: inputs, left: ruleLimits.calls}
+	if slices.ContainsFunc(s.rules, func(r *ruleRun) bool { return r.readsInput() }) {
+		if inputs == nil {
+			return ErrNoToolInputs
+		}
+		if scan.keys, err = models.LedgerKeys(db); err != nil {
+			return err
+		}
+	}
 	limited, cancel := context.WithTimeout(ctx, ruleLimits.time)
 	defer cancel()
-	scan.db = db.WithContext(limited)
+	scan.ctx, scan.db = limited, db.WithContext(limited)
 	read, count := scan.period, s.periodCalls
 	if s.period == nil {
 		read, count = scan.sessions, s.sessionCalls
@@ -240,6 +264,12 @@ func (s *whatIfScope) finishRules(db *gorm.DB, calls, checked int64, incomplete 
 		}
 		m := r.matches
 		m.Calls, m.CheckedCalls, m.Incomplete, m.SessionCount = calls, checked, incomplete, len(r.found)
+		for reason, n := range r.unclear {
+			m.Reasons = append(m.Reasons, models.WhatIfUnclear{Reason: reason, Calls: n})
+		}
+		slices.SortFunc(m.Reasons, func(a, b models.WhatIfUnclear) int {
+			return cmp.Or(cmp.Compare(b.Calls, a.Calls), cmp.Compare(a.Reason, b.Reason))
+		})
 		keys := slices.SortedFunc(maps.Keys(r.found), func(a, b models.SessionKey) int {
 			x, y := r.found[a], r.found[b]
 			return cmp.Or(cmp.Compare(y.Matched, x.Matched), cmp.Compare(y.NotEvaluable, x.NotEvaluable), y.Calls[0].At.Compare(x.Calls[0].At),
@@ -337,7 +367,7 @@ func (c *ruleScan) period(s *whatIfScope, kept time.Time) error {
 func (c *ruleScan) read(q *gorm.DB) error {
 	var calls []models.LedgerCall
 	if err := q.Select("call_id", "called_at", "request_id", "app_id", "user_id", "session_id", "llm_id",
-		"uncached_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens").
+		"key_id", "uncached_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens").
 		Order("called_at DESC, call_id DESC").Limit(c.left + 1).Find(&calls).Error; err != nil || len(calls) == 0 {
 		return err
 	}
@@ -362,11 +392,26 @@ func (c *ruleScan) read(q *gorm.DB) error {
 		l.covered[string(calls[i].CallID)] = &call{LedgerCall: &calls[i]}
 	}
 	l.match(calls, records)
+	mine := records[:0]
+	var tools []*askedTool
 	for _, r := range records {
 		of := l.of[r]
 		if of == nil || !c.in(r) {
 			continue
 		}
+		mine = append(mine, r)
+		for _, tool := range asked[string(of.CallID)] {
+			tool.call, tool.agent = of.LedgerCall, agentTypeOf(r)
+			tools = append(tools, tool)
+		}
+	}
+	if c.keys != nil {
+		if err := c.judgeInputs(tools); err != nil {
+			return err
+		}
+	}
+	for _, r := range mine {
+		of := l.of[r]
 		c.checked++
 		key := models.SessionKey{AppID: of.AppID, UserID: of.UserID, SessionID: of.SessionID}
 		for _, tool := range asked[string(of.CallID)] {
@@ -381,17 +426,17 @@ func (c *ruleScan) read(q *gorm.DB) error {
 	return nil
 }
 
-// asked are the names of the tools that each call's answer asked for.
-func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]string, error) {
+// asked are the tools that each call's answer asked for.
+func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]*askedTool, error) {
 	var rows []models.LedgerBlock
-	out := map[string][]string{}
+	out := map[string][]*askedTool{}
 	for some := range slices.Chunk(calls, 500) {
 		ids := make([][]byte, len(some))
 		for i := range some {
 			ids[i] = some[i].CallID
 		}
 		// called_at leaves out the partitions of other days.
-		if err := c.db.Select("call_id", "name").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", ids,
+		if err := c.db.Select("call_id", "name", "tool_ref").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", ids,
 			some[len(some)-1].CalledAt, some[0].CalledAt, contextledger.PartOutput, contextledger.KindToolCall).
 			Order("call_id, ordinal").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 			return nil, err
@@ -400,7 +445,7 @@ func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]string, error)
 			return nil, errRowLimit
 		}
 		for _, b := range rows {
-			out[string(b.CallID)] = append(out[string(b.CallID)], b.Name)
+			out[string(b.CallID)] = append(out[string(b.CallID)], &askedTool{name: b.Name, ref: string(b.ToolRef)})
 		}
 		rows = nil
 	}

@@ -46,15 +46,18 @@ export const LEVERS = [
   {
     id: "tool_rule",
     name: "Try a tool rule",
-    help: "Lists the recorded calls of MCP tools that a rule of a policy matches. Costs are not calculated.",
+    help: "Lists the recorded tool calls that a rule of a policy matches. Costs are not calculated.",
     details: true,
     fields: [
-      { name: "rule", label: "Rule", initial: "", hint: "mcp:server/tool, such as mcp:jira/delete_*" },
+      { name: "rule", label: "Rule", initial: "", hint: "Such as mcp:jira/delete_*, shell:git push*, read:**/.env or write:/etc/**" },
       { name: "outcome", label: "Outcome", initial: "deny", options: { deny: "Deny", ask: "Ask" } },
     ],
   },
   { id: "compression", name: "Compress the context", help: "Not available yet.", unavailable: true, fields: [] },
 ];
+
+/** Whether a tool rule is about commands or files, which only captured content has. */
+export const readsContent = (rule) => /^\s*(shell|read|write)\s*:/i.test(rule);
 
 export const leverOf = (id) => LEVERS.find((l) => l.id === id) || { id, name: id, fields: [] };
 
@@ -88,6 +91,27 @@ const REASONS = {
 };
 export const reasonText = (reason, params) =>
   reason === "model_not_used" && params?.from ? `No calls of the model ${params.from} in this scope.` : REASONS[reason] || reason;
+
+/**
+ * Why a rule was not checked for a call: what is missing here, and what happens to
+ * such a call with a normal and with a fail-closed deny rule. known: the hook on the
+ * developer's machine has what is missing.
+ */
+const UNCHECKED = {
+  input_not_captured: { why: "What the call does was not captured.", known: true },
+  input_truncated: { why: "Only a part of what the call does was captured.", known: true },
+  input_redacted: { why: "Parts of what the call does were removed from the captured content.", known: true },
+  place_unknown: { why: "It depends on the folder or the operating system, which are not recorded.", known: true },
+  hook_undecided: { why: "The rule cannot be decided for what the call does, also not on the developer's machine." },
+  no_hook: { why: "The agent has no hook that checks this call, or it is not known.", unseen: true },
+};
+export const uncheckedText = (reason) => {
+  const { why, known, unseen } = UNCHECKED[reason] || { why: reason };
+  if (unseen) return { why, normal: "Not blocked", closed: "Not blocked" };
+  return known
+    ? { why, normal: "Checked on the developer's machine. If that is not possible: not blocked", closed: "Checked on the developer's machine. If that is not possible: blocked" }
+    : { why, normal: "Not blocked", closed: "Blocked" };
+};
 
 /** The data a lever is calculated from, or would need. */
 const LEVELS = {

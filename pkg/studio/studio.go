@@ -56,6 +56,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/agentintegrity"
 	"github.com/TykTechnologies/midsommar/v2/services/developercosts"
@@ -1098,7 +1099,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	s.stopDeveloperCosts = developercosts.StartRoller(s.db, studioLeader{lease: s.leadership})
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
-	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
+	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership}, ledger.ToolInputsOf(s.db, service.Authz(), func() agenttracing.Service { return service.AgentTracing }))
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full

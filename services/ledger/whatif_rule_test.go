@@ -288,19 +288,18 @@ func TestWhatIfRule_Names(t *testing.T) {
 	} {
 		l, err := leverOf(LeverToolRule, toolRuleOf(c.rule).Params)
 		require.NoError(t, err, c.rule)
-		mcp, got := l.(*toolRule).judge(c.tool)
-		assert.Equal(t, []any{c.mcp, c.want}, []any{mcp, got}, "%s on %s", c.rule, c.tool)
+		got := l.(*toolRule).judge(c.tool)
+		assert.Equal(t, []any{c.mcp, c.want}, []any{got.about, got.verdict}, "%s on %s", c.rule, c.tool)
 	}
 }
 
 func TestCheckWhatIf_Rule(t *testing.T) {
-	require.NoError(t, CheckWhatIf(theDay(), []models.WhatIfLever{toolRuleOf("mcp:jira/*"), {ID: LeverToolRule, Params: map[string]any{"rule": "mcp:*/x", "outcome": "ask"}}}))
+	require.NoError(t, CheckWhatIf(theDay(), []models.WhatIfLever{toolRuleOf("mcp:jira/*"), {ID: LeverToolRule, Params: map[string]any{"rule": "mcp:*/x", "outcome": "ask"}}, toolRuleOf("shell:git *"), toolRuleOf("read:~/.ssh/**")}))
 	for name, params := range map[string]map[string]any{
 		"none":       nil,
 		"no outcome": {"rule": "mcp:jira/*"},
 		"allow":      {"rule": "mcp:jira/*", "outcome": "allow"},
 		"grammar":    {"rule": "jira", "outcome": "deny"},
-		"not a tool": {"rule": "shell:git *", "outcome": "deny"},
 		"too long":   {"rule": "mcp:jira/" + strings.Repeat("x", 255), "outcome": "deny"},
 	} {
 		assert.ErrorIs(t, CheckWhatIf(theDay(), []models.WhatIfLever{{ID: LeverToolRule, Params: params}}), ErrInvalidWhatIf, name)

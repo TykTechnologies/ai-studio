@@ -125,14 +125,22 @@ const LeverResult = ({ lever, currency }) => {
   const title = leverText(lever);
   const level = lever.level && (
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-      {lever.projected || lever.matches ? "Calculated from" : "Works with"} {levelText(lever.level)}.
+      {lever.projected || lever.matches || lever.matches_withheld ? "Calculated from" : "Works with"} {levelText(lever.level)}.
     </Typography>
   );
   if (lever.matches) {
     return (
       <Section title={title}>
         {level}
-        <RuleMatches matches={lever.matches} />
+        <RuleMatches matches={lever.matches} outcome={lever.params?.outcome} />
+      </Section>
+    );
+  }
+  if (lever.matches_withheld) {
+    return (
+      <Section title={title}>
+        {level}
+        <Alert severity="info">The result comes from captured content, which you may not read.</Alert>
       </Section>
     );
   }

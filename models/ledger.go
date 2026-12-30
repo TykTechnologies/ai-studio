@@ -701,6 +701,17 @@ const (
 	WhatIfTimeLimit     WhatIfReason = "time_limit" // it took too long to look at all calls
 )
 
+// Why a rule cannot be decided for a tool call. With the first four, the hook on
+// the developer's machine knows what is missing here.
+const (
+	WhatIfInputNotCaptured WhatIfReason = "input_not_captured"
+	WhatIfInputTruncated   WhatIfReason = "input_truncated"
+	WhatIfInputRedacted    WhatIfReason = "input_redacted"
+	WhatIfPlaceUnknown     WhatIfReason = "place_unknown"  // it depends on the working or home folder, or the system
+	WhatIfHookUndecided    WhatIfReason = "hook_undecided" // the hook cannot decide it either
+	WhatIfNoHook           WhatIfReason = "no_hook"        // no hook sees the call
+)
+
 // WhatIfLever is a lever of a run and what it comes to. Each is calculated on
 // its own, so the savings of two do not add up.
 type WhatIfLever struct {
@@ -734,16 +745,24 @@ type WhatIfMatches struct {
 	// calls are known. What the others asked for is in no other number here.
 	Calls        int64 `json:"calls"`
 	CheckedCalls int64 `json:"checked_calls"`
-	// ToolCalls are the MCP tool calls in the checked ones: the rule matches
+	// ToolCalls are the tool calls of the rule's kind in the checked ones: it matches
 	// Matched of them, and cannot be decided for NotEvaluable.
 	ToolCalls    int64 `json:"tool_calls"`
 	Matched      int64 `json:"matched"`
 	NotEvaluable int64 `json:"not_evaluable"`
+	// Reasons say why, for each of the NotEvaluable, most frequent first.
+	Reasons []WhatIfUnclear `json:"reasons,omitempty"`
 	// Incomplete is why calls that were recorded in detail once were not checked.
 	Incomplete []WhatIfReason `json:"incomplete,omitempty"`
 	// Sessions are those with most matches, and SessionCount how many there are.
 	Sessions     []WhatIfMatchedSession `json:"sessions,omitempty"`
 	SessionCount int                    `json:"session_count"`
+}
+
+// WhatIfUnclear are tool calls that a rule cannot be decided for.
+type WhatIfUnclear struct {
+	Reason WhatIfReason `json:"reason"`
+	Calls  int64        `json:"calls"`
 }
 
 // WhatIfMatchedSession is a session with tool calls that a rule matches or cannot
