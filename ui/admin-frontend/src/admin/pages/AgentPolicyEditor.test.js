@@ -402,6 +402,20 @@ describe("AgentPolicyEditor publish", () => {
       expect(sent("rollouts").map((body) => JSON.parse(body))).toEqual([{ policy: policies[1], group_ids: [5], confirmed_agent_types: [] }]);
     });
 
+    it("says that teams make no difference for files on the machine", async () => {
+      const codex = agent({ agent_type: "codex" });
+      const opencode = agent({ agent_type: "opencode", warnings: [{ code: "exposes", field: "credential.mode", message: "The credential is not locked." }] });
+      preview = () => answer({ current_version: "1", agents: [codex, opencode] });
+      await renderEditor();
+      const dialog = await openDialog();
+      const shown = within(await dialog.findByTestId("publish-opencode"));
+      expect(shown.queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+      fireEvent.click(await dialog.findByLabelText("Some teams first"));
+      expect(shown.getByText(/Teams make no difference here/)).toBeInTheDocument();
+      expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+      expect(within(dialog.getByTestId("publish-codex")).queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+    });
+
     it("is not offered in the Community Edition, without teams or before the first version", async () => {
       const offered = async () => {
         const dialog = await openDialog();

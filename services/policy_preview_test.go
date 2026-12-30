@@ -454,12 +454,12 @@ func TestPolicyPreview_OpenCodeAssignment(t *testing.T) {
 	require.NoError(t, err)
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: []string{opencode}}))
 	require.NoError(t, err)
+	assert.True(t, p.Agents[0].Assigned)
+	assert.Equal(t, emit.Machine, p.Agents[0].Delivery)
 	_, _, err = s.Rollback("eng", "1", 1)
-	require.NoError(t, err)
-	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{}))
-	require.NoError(t, err)
-	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex}, agentTypes(p))
-	assert.False(t, p.Agents[0].Assigned || p.Agents[1].Assigned)
+	require.NoError(t, err, "nothing is locked there")
+	_, _, err = s.Rollback("eng", "2", 1)
+	assert.Equal(t, []string{opencode}, needed(t, err))
 	for _, a := range existing {
 		_, err = s.Unassign(a.ID)
 		require.NoError(t, err)
@@ -602,7 +602,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	_, err = s.Publish("eng", doc("static"), 1)
 	require.NoError(t, err)
 	_, _, err = s.Rollback("eng", "1", 1)
-	assert.Equal(t, both, needed(t, err))
+	assert.Equal(t, all, needed(t, err))
 }
 
 // One policy goes to both agents, but each only gets a default model that its
