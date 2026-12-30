@@ -29980,7 +29980,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.",
+                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces (edges get the change within minutes, without a push). An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -30676,40 +30676,6 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/projects/{id}/pending-push": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "The project's member Apps and pinned Apps (deleted ones included) changed since the last push of an edge namespace they reach, with the change and the namespaces. Push with the pending-changes push, limited to the project's Workspace. Enterprise.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "projects"
-                ],
-                "summary": "List a project's Apps waiting for a push",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Project ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/api.ProjectPendingPushBody"
                         }
                     }
                 }
@@ -51504,14 +51470,6 @@ const docTemplate = `{
                 }
             }
         },
-        "api.ProjectPendingPushBody": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "$ref": "#/definitions/projects.PendingPush"
-                }
-            }
-        },
         "api.ProjectRolesBody": {
             "type": "object",
             "properties": {
@@ -60464,10 +60422,6 @@ const docTemplate = `{
                     "description": "OverBudget and Blocking count the listed projects with that flag.",
                     "type": "integer"
                 },
-                "pending_pushes": {
-                    "description": "PendingPushes counts the listed projects with an App change no edge\nhas yet (MemberApps.PendingProjectCounts): an administrator's push\nis pending, and each project's pending-push view lists the Apps.",
-                    "type": "integer"
-                },
                 "projects": {
                     "type": "array",
                     "items": {
@@ -60489,59 +60443,6 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "number"
                     }
-                }
-            }
-        },
-        "projects.PendingApp": {
-            "type": "object",
-            "properties": {
-                "app_id": {
-                    "type": "integer"
-                },
-                "at": {
-                    "type": "string"
-                },
-                "change": {
-                    "description": "Change is created, updated or deleted (services.PendingChange*), as\nof the latest change among Namespaces; At is when.",
-                    "type": "string"
-                },
-                "member": {
-                    "description": "Member: a member App; otherwise an ordinary App pinned to the project.",
-                    "type": "boolean"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "namespaces": {
-                    "description": "Namespaces are the edge namespaces (canonical) that have not had it.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "projects.PendingPush": {
-            "type": "object",
-            "properties": {
-                "apps": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/projects.PendingApp"
-                    }
-                },
-                "namespaces": {
-                    "description": "Namespaces lists every namespace with a pending App (canonical,\nsorted).",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "workspace_id": {
-                    "type": "integer"
                 }
             }
         },

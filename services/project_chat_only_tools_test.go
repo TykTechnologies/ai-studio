@@ -160,7 +160,7 @@ func memberAppsFollowAToolsAccess(t *testing.T, svc *Service) {
 	}
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appIDs[3]), "a removed member's App waits for a rejoin")
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, plain.ID))
-	assert.EqualValues(t, 3, moved(), "the changed Apps show in pending changes")
+	assert.EqualValues(t, 3, moved(), "the changed Apps' updated_at moves")
 	var first models.App
 	require.NoError(t, db.First(&first, appIDs[0]).Error)
 	assert.Empty(t, first.GuardrailCapability, "an attested capability does not outlive the change")

@@ -17,8 +17,8 @@ import (
 )
 
 // Asset fan-out (DESIGN D6, section 6): a project's asset change reaches
-// every member App in the projects service's transaction, and waits for an
-// administrator's push to reach edges.
+// every member App in the projects service's transaction. Like any App
+// change it reaches edges without a push, within minutes.
 
 // memberAppJoins are the App join tables an asset set replaces, with the
 // asset column and the ids of the set for each.
@@ -139,8 +139,7 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 		ids = append(ids, a.ID)
 	}
 	now := time.Now()
-	// updated_at puts the Apps in pending changes (and on edges as Pending
-	// once the snapshot is recomputed). UpdateColumn: no hooks, no
+	// updated_at moves, as on any App change. UpdateColumn: no hooks, no
 	// guarded-column writes.
 	if err := tx.Model(&models.App{}).Where("id IN ?", ids).UpdateColumn("updated_at", now).Error; err != nil {
 		return nil, err
@@ -433,117 +432,4 @@ func (s *Service) EdgeReach(_ context.Context, appIDs []uint) (int, []string, er
 	}
 	sort.Strings(namespaces)
 	return n, namespaces, nil
-}
-
-// PendingProjectApps lists the project's Apps (member and pinned, deleted
-// ones included) that changed since the reference point of an edge
-// namespace they reach: the namespace's last push, or an in-sync edge's
-// ack, as pending changes measures it (projects.MemberApps).
-func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]projects.PendingApp, error) {
-	out := []projects.PendingApp{}
-	byProject, err := s.pendingAppsByProject([]uint{projectID})
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range byProject[projectID] {
-		out = append(out, *p)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].At.Equal(out[j].At) {
-			return out[i].At.After(out[j].At)
-		}
-		return out[i].AppID < out[j].AppID
-	})
-	return out, nil
-}
-
-// PendingProjectCounts counts, for each of the projects (nil: every
-// project), its Apps that PendingProjectApps lists, in one query per edge
-// namespace however many projects there are. A project with none is left
-// out (projects.MemberApps).
-func (s *Service) PendingProjectCounts(_ context.Context, projectIDs []uint) (map[uint]int, error) {
-	out := map[uint]int{}
-	if projectIDs != nil && len(projectIDs) == 0 {
-		return out, nil
-	}
-	byProject, err := s.pendingAppsByProject(projectIDs)
-	if err != nil {
-		return nil, err
-	}
-	for id, apps := range byProject {
-		if len(apps) > 0 {
-			out[id] = len(apps)
-		}
-	}
-	return out, nil
-}
-
-// pendingAppsByProject is PendingProjectApps for the projects (nil: every
-// project), by project and then App.
-func (s *Service) pendingAppsByProject(projectIDs []uint) (map[uint]map[uint]*projects.PendingApp, error) {
-	out := map[uint]map[uint]*projects.PendingApp{}
-	edges, err := s.edgeNamespaces()
-	if err != nil || len(edges) == 0 {
-		return out, err
-	}
-	sync := s.SyncStatusService
-	if sync == nil {
-		sync = NewSyncStatusService(s.DB)
-	}
-	for _, ns := range edges {
-		since, _, err := sync.pendingSince(ns)
-		if err != nil {
-			return nil, err
-		}
-		q := s.DB.Unscoped().Model(&models.App{}).
-			Select("id", "project_id", "name", "managed_by_project", "created_at", "updated_at", "deleted_at").
-			Where("(namespace = '' OR namespace IN ?)", models.NamespaceAliases(ns))
-		if projectIDs == nil {
-			q = q.Where("project_id IS NOT NULL")
-		} else {
-			q = q.Where("project_id IN ?", projectIDs)
-		}
-		if since == nil {
-			q = q.Where("deleted_at IS NULL")
-		} else {
-			q = q.Where("(updated_at > ? OR deleted_at > ?)", *since, *since)
-		}
-		var rows []struct {
-			ID               uint
-			ProjectID        uint
-			Name             string
-			ManagedByProject bool
-			CreatedAt        time.Time
-			UpdatedAt        time.Time
-			DeletedAt        gorm.DeletedAt
-		}
-		if err := q.Scan(&rows).Error; err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			row := pendingChangeRow{CreatedAt: changeTime{Time: r.CreatedAt, Valid: true}, UpdatedAt: changeTime{Time: r.UpdatedAt, Valid: true}}
-			if r.DeletedAt.Valid {
-				row.DeletedAt = changeTime{Time: r.DeletedAt.Time, Valid: true}
-			}
-			change, ok := classifyPendingChange(row, since)
-			if !ok {
-				continue
-			}
-			byApp := out[r.ProjectID]
-			if byApp == nil {
-				byApp = map[uint]*projects.PendingApp{}
-				out[r.ProjectID] = byApp
-			}
-			p := byApp[r.ID]
-			if p == nil {
-				p = &projects.PendingApp{AppID: r.ID, Name: r.Name, Member: r.ManagedByProject}
-				byApp[r.ID] = p
-			}
-			if p.At.IsZero() || change.at.After(p.At) {
-				p.Change, p.At = change.kind, change.at
-			}
-			p.Namespaces = append(p.Namespaces, ns)
-		}
-	}
-	return out, nil
 }

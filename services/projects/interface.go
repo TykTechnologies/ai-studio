@@ -94,7 +94,7 @@ type Asset struct {
 const AssetLeftOutChatOnly = "chat_only"
 
 // AssetImpact is the preview of an asset change: the member Apps it would
-// update and the edges that would need a push.
+// update, those of them that reach edges, and in which namespaces.
 type AssetImpact struct {
 	MemberApps int      `json:"member_apps"`
 	EdgeApps   int      `json:"edge_apps"`
@@ -292,11 +292,6 @@ type OrgOverview struct {
 	OverBudget int                  `json:"over_budget"`
 	Blocking   int                  `json:"blocking"`
 	Projects   []ProjectOverviewRow `json:"projects"`
-
-	// PendingPushes counts the listed projects with an App change no edge
-	// has yet (MemberApps.PendingProjectCounts): an administrator's push
-	// is pending, and each project's pending-push view lists the Apps.
-	PendingPushes int `json:"pending_pushes"`
 }
 
 // ProjectOverviewRow is one project's line in the organisation overview.
@@ -431,8 +426,6 @@ type Service interface {
 	GetAssets(ctx context.Context, actor *models.User, projectID uint) ([]Asset, error)
 	SetAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) ([]Asset, error)
 	PreviewAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) (*AssetImpact, error)
-	// PendingPush lists the project's Apps with changes no edge has yet.
-	PendingPush(ctx context.Context, actor *models.User, projectID uint) (*PendingPush, error)
 
 	// Invites.
 	ListInvites(ctx context.Context, actor *models.User, projectID uint, status string) ([]models.ProjectInvite, error)

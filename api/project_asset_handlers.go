@@ -8,21 +8,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Asset change preview and the pending-push view (DESIGN D6, section 6).
-// The push itself is the existing pending-changes push.
+// Asset change preview (DESIGN section 6).
 
 // ProjectAssetImpactBody is the response of POST /projects/{id}/assets/impact.
 type ProjectAssetImpactBody struct {
 	Data *projects.AssetImpact `json:"data"`
 }
 
-// ProjectPendingPushBody is the response of GET /projects/{id}/pending-push.
-type ProjectPendingPushBody struct {
-	Data *projects.PendingPush `json:"data"`
-}
-
 // @Summary Preview a change to a project's assets
-// @Description What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.
+// @Description What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces (edges get the change within minutes, without a push). An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json
@@ -61,32 +55,10 @@ func (a *API) previewProjectAssets(c *gin.Context) {
 	c.JSON(http.StatusOK, ProjectAssetImpactBody{Data: impact})
 }
 
-// @Summary List a project's Apps waiting for a push
-// @Description The project's member Apps and pinned Apps (deleted ones included) changed since the last push of an edge namespace they reach, with the change and the namespaces. Push with the pending-changes push, limited to the project's Workspace. Enterprise.
-// @Tags projects
-// @Produce json
-// @Param id path int true "Project ID"
-// @Success 200 {object} ProjectPendingPushBody
-// @Router /projects/{id}/pending-push [get]
-// @Security BearerAuth
-func (a *API) getProjectPendingPush(c *gin.Context) {
-	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
-	if !ok {
-		return
-	}
-	pending, err := a.service.ProjectsService().PendingPush(c.Request.Context(), actingUser(c), p.ID)
-	if err != nil {
-		writeProjectError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, ProjectPendingPushBody{Data: pending})
-}
-
-// registerProjectAssetRoutes adds the asset preview and pending-push routes.
+// registerProjectAssetRoutes adds the asset preview route.
 func (a *API) registerProjectAssetRoutes(ws *permRouter) {
 	// Reads, also open to the project's Coordinators and Leads (DESIGN
 	// section 10): a Lead previews the change they may make.
 	coordinator := ws.ProjectRole(authz.ProjectCoordinator)
 	coordinator.POST("/projects/:id/assets/impact", authz.Read("projects"), a.previewProjectAssets)
-	coordinator.GET("/projects/:id/pending-push", authz.Read("projects"), a.getProjectPendingPush)
 }
