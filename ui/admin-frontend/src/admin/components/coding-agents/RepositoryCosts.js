@@ -38,7 +38,7 @@ const RepositoryCosts = ({ start, end }) => {
   return (
     <Section title="Cost by repository">
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        All calls in the period whose client named a repository, for every App, user and agent.
+        All calls of coding agents in the period that name a repository, for every App, user and agent.
       </Typography>
       {error && <Alert severity="error">{error}</Alert>}
       {usage.rows && rows.length === 0 && (

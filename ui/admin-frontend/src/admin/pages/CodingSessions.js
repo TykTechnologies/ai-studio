@@ -31,8 +31,8 @@ import { P } from "../rbac/permissions";
 import { usePermissions } from "../context/PermissionsContext";
 
 // Sessions of coding agents (TAS-83), in both editions, and what each agent
-// type and repository cost. The filters are in the URL, except the session id: it is the
-// client's own text.
+// type and repository cost. The filters are in the URL, except the session id:
+// it is the client's own text.
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NUMBER = /^\d+$/;
