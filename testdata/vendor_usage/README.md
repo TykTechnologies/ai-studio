@@ -7,8 +7,9 @@ Answers of the usage and cost APIs of Anthropic, OpenAI, GitHub Copilot and Grok
 Each file is one request and its answer:
 - `source`: where the shape comes from. `recorded`: seen in a real answer. `published example`: copied from the vendor's example. `from the docs`: built from the vendor's description, because there was no example or no real answer.
 - `verified`: `true` only for `recorded`.
+- `recorded`: the day on which the real answer was seen. Files that were not recorded don't have it.
 - `docs`, `note`: the vendor's page, and anything that differs from the real answer.
-- `request`, `response`: `response.body` is the JSON body; `response.body_text` is used when the body is not one JSON document.
+- `request`, `response`: `request.path` is a path on the vendor's API. In the files for the Copilot report download it is a whole URL, because the download is on another host. `response.body` is the JSON body; `response.body_text` is used when the body is not one JSON document.
 
 | Folder | Checked against the real service |
 |---|---|
