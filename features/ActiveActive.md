@@ -896,6 +896,16 @@ Files: `proto/config_sync.proto`, `proto/common.proto`,
    `EDGE_CREDENTIAL_SYNC=full` logs that and stays on demand, and a
    Community hub answers the RPC as unavailable. The hashing itself
    (items 1, 6 and 8) is in both editions.
+   **App edits need no push** (2.4, `microgateway/internal/services/app_refresh.go`):
+   what an App may use is live, what it points to is staged. On demand, the
+   validation of an App's key brings the App every `EDGE_TOKEN_CACHE_TTL`; for
+   the other credentials (identity provider, WAG and MCP tokens) `GetAppByID`
+   asks for the App (`ProvisionTokenClient.app_id`) at the same interval. The
+   answer goes through `storeApps`, the fingerprinted store of the sync, so an
+   unchanged App is not written. A refusal that names the App means the
+   namespace has no such App: the edge drops its copy, unless an edge plugin
+   stored it (no `kind`). Both paths store every grant of the App, but not its
+   tracing settings or plugin resources: those wait for a push.
 7. **Compatibility.** An old hub answers `Unimplemented`: the edge logs it
    and stays on demand. An old edge never calls the RPC. Combined with
    Phase 3, the synced list is what a restarted edge validates against.
