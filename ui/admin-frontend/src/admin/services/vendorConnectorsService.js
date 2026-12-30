@@ -23,3 +23,16 @@ export const setVendorConnectorPaused = (id, paused) => apiClient.post(path(id, 
 export const testVendorConnector = async (id) => (await apiClient.post(path(id, "test"))).data;
 
 export const runVendorConnector = (id) => apiClient.post(path(id, "run"));
+
+// Which Studio user a vendor's user is, for vendors that report user names.
+const identityPath = (vendor, id) => `/vendor-identities/${encodeURIComponent(vendor)}${id ? `/${encodeURIComponent(id)}` : ""}`;
+
+/** A page of a vendor's users: { data, total, unmapped }. */
+export const listVendorIdentities = async (vendor, params) => (await apiClient.get(identityPath(vendor), { params })).data;
+
+export const setVendorIdentity = (vendor, id, email) => apiClient.put(identityPath(vendor, id), { email });
+
+export const deleteVendorIdentity = (vendor, id) => apiClient.delete(identityPath(vendor, id));
+
+/** Maps many users: { mapped, unchanged, refused: [{ line, reason }] }. */
+export const importVendorIdentities = async (vendor, csv) => (await apiClient.post(identityPath(vendor, "import"), { csv })).data;

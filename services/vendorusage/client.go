@@ -19,10 +19,12 @@ import (
 
 const (
 	requestTimeout = time.Minute
-	maxAttempts    = 4
+	// fileTimeout is for a file, which can be much larger.
+	fileTimeout = 10 * time.Minute
+	maxAttempts = 4
 	// maxWait is the longest that a run waits before it asks again.
 	maxWait = 2 * time.Minute
-	// maxAnswer is the largest answer that is read.
+	// maxAnswer is the largest answer that is read, except a file.
 	maxAnswer = 64 << 20
 	maxReason = 200
 )
@@ -64,7 +66,12 @@ func (e *StatusError) Error() string {
 // and returns the answer's body. It tries again after a 429, a 5xx or a failed
 // connection. Its errors name neither the URL nor the key.
 func (a *Account) Do(req *http.Request) ([]byte, http.Header, error) {
-	client := netguard.Exemption{}.HTTPClient(requestTimeout)
+	return a.do(req, maxAnswer, requestTimeout)
+}
+
+// do is Do for an answer of at most this size, with this time for each attempt.
+func (a *Account) do(req *http.Request, most int, timeout time.Duration) ([]byte, http.Header, error) {
+	client := netguard.Exemption{}.HTTPClient(timeout)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	pause := a.wait
 	if pause == nil {
@@ -85,7 +92,7 @@ func (a *Account) Do(req *http.Request) ([]byte, http.Header, error) {
 			req.Body = body
 		}
 		a.last = time.Now()
-		body, header, err := a.once(client, req)
+		body, header, err := a.once(client, req, most)
 		if err == nil {
 			return body, header, nil
 		}
@@ -94,7 +101,7 @@ func (a *Account) Do(req *http.Request) ([]byte, http.Header, error) {
 		switch _, refused := netguard.Refusal(err); {
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()
-		case refused || errors.Is(err, errTooLarge):
+		case refused || errors.Is(err, errTooLarge) || errors.Is(err, errEmpty):
 			return nil, nil, err
 		case errors.As(err, &status) && status.Status != http.StatusTooManyRequests && status.Status < 500:
 			return nil, nil, err
@@ -113,24 +120,29 @@ func (a *Account) Do(req *http.Request) ([]byte, http.Header, error) {
 	}
 }
 
-var errTooLarge = errors.New("the answer is too large")
+var (
+	errTooLarge = errors.New("the answer is too large")
+	errEmpty    = errors.New("the answer is empty")
+)
 
-func (a *Account) once(client *http.Client, req *http.Request) ([]byte, http.Header, error) {
+func (a *Account) once(client *http.Client, req *http.Request, most int) ([]byte, http.Header, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, a.connectionError(err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(most)+1))
 	switch {
 	case err != nil:
 		return nil, nil, a.connectionError(err)
-	case len(body) > maxAnswer:
+	case len(body) > most:
 		return nil, nil, errTooLarge
 	case resp.StatusCode/100 == 3:
 		return nil, nil, &StatusError{Status: resp.StatusCode, Reason: "a redirect, which is not followed"}
 	case resp.StatusCode/100 != 2:
 		return nil, resp.Header, &StatusError{Status: resp.StatusCode, Reason: a.clean(reason(body))}
+	case len(body) == 0 && resp.StatusCode != http.StatusNoContent:
+		return nil, nil, errEmpty
 	}
 	return body, resp.Header, nil
 }

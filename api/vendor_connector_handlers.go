@@ -70,6 +70,9 @@ type VendorConnectorVendor struct {
 	KeyHelp string              `json:"key_help"`
 	Notes   []string            `json:"notes"`
 	Config  []vendorusage.Field `json:"config"`
+	// NoEmail: the vendor reports user names, which are mapped to Studio users
+	// with /vendor-identities.
+	NoEmail bool `json:"no_email"`
 }
 
 // VendorConnectorsResponse is the answer of GET /vendor-connectors.
@@ -179,7 +182,7 @@ func (a *API) listVendorConnectors(c *gin.Context) {
 		if fields == nil {
 			fields = []vendorusage.Field{}
 		}
-		out.Vendors = append(out.Vendors, VendorConnectorVendor{ID: v.ID, Name: v.Name, KeyHelp: v.KeyHelp, Notes: v.Notes, Config: fields})
+		out.Vendors = append(out.Vendors, VendorConnectorVendor{ID: v.ID, Name: v.Name, KeyHelp: v.KeyHelp, Notes: v.Notes, Config: fields, NoEmail: v.NoEmail})
 	}
 	c.JSON(http.StatusOK, out)
 }
