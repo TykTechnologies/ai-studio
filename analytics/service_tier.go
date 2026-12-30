@@ -3,7 +3,6 @@ package analytics
 import (
 	"time"
 
-	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -53,8 +52,11 @@ type ServiceTierUsage struct {
 // one tier (ServiceTierNone for records without one). Edge traffic is
 // included: the pulse carries the tier.
 func GetServiceTierUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID *uint, tier *string) (*ServiceTierUsage, error) {
-	q := db.Model(&models.LLMChatRecord{}).
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
+	q := src.Query
 	if llmID != nil {
 		q = q.Where("llm_id = ?", *llmID)
 	}
@@ -81,7 +83,7 @@ func GetServiceTierUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID
 		Cost           float64
 	}
 	if err := q.
-		Select(tierExpr + " AS service_tier, vendor, name AS model, currency, COUNT(*) AS requests, " +
+		Select(tierExpr + " AS service_tier, vendor, name AS model, currency, " + src.Requests() + " AS requests, " +
 			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(response_tokens), 0) AS response_tokens, " +
 			"COALESCE(SUM(total_tokens), 0) AS total_tokens, COALESCE(SUM(cost), 0) AS cost").
 		Group(tierExpr + ", vendor, name, currency").

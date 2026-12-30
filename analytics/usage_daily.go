@@ -2,14 +2,25 @@ package analytics
 
 import (
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// readUsage is models.ReadUsage for a report with a start and an end. There a
+// zero end is a date like any other, before every record, not an open side.
+func readUsage(db *gorm.DB, start, end time.Time) (models.UsageRows, error) {
+	src, err := models.ReadUsage(db, start, end)
+	if err == nil && !start.Before(end) {
+		src.Query = src.Query.Where("1 = 0").Session(&gorm.Session{})
+	}
+	return src, err
+}
+
 // SummariseUsage sums the chat records that q selects, per UTC day and
 // dimensions. The parts of the cost are at today's prices
-// (costBreakdownColumns). q's conditions name columns with their table: it also
+// (costBreakdownSQL). q's conditions name columns with their table: it also
 // joins the prices.
 func SummariseUsage(q *gorm.DB) ([]models.UsageDaily, error) {
 	day := models.UTCDaySQL(q)
@@ -17,7 +28,7 @@ func SummariseUsage(q *gorm.DB) ([]models.UsageDaily, error) {
 		day + " AS utc_day",
 		models.EarliestSQL(q, "llm_chat_records.time_stamp") + " AS first",
 		models.LatestSQL(q, "llm_chat_records.time_stamp") + " AS last",
-		costBreakdownColumns,
+		costBreakdownSQL(false),
 	}
 	group := []string{day}
 	for _, dimension := range models.UsageDimensionColumns {

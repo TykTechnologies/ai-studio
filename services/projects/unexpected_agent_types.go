@@ -108,8 +108,11 @@ func UnexpectedAgentTypes(db *gorm.DB, start, end time.Time) ([]UnexpectedAgentT
 	return out, nil
 }
 
+// unexpectedCalls reads the chat records only: the summaries of sealed days
+// don't have the mismatch. The report is on the last days, which are never
+// sealed (services.Service.NotifyUnexpectedAgentTypes).
 func unexpectedCalls(db *gorm.DB, start, end time.Time) *gorm.DB {
-	return records(db, Range{Start: start, End: end}).
+	return db.Model(&models.LLMChatRecord{}).Where("time_stamp >= ? AND time_stamp < ?", start, end).
 		Where(models.UnexpectedAgentTypeSQL + " AND agent_type_id <> ''").
 		Where(models.NotOwnCallSQL(""))
 }

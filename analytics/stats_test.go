@@ -25,6 +25,8 @@ func setupStatsTest(t *testing.T) *gorm.DB {
 		&models.ProxyLog{},
 		&models.ToolCallRecord{},
 		&models.ModelPrice{},
+		&models.UsageDaily{},
+		&models.UsageDailyState{},
 	)
 	assert.NoError(t, err)
 

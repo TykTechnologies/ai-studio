@@ -36,10 +36,18 @@ func GetAppActivity(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]*AppA
 	if len(appIDs) == 0 {
 		return out, nil
 	}
+	src, err := models.ReadUsage(db, time.Time{}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	requests := "1"
+	if src.Sealed {
+		requests = "llm_chat_records.requests"
+	}
 	var rows []appActivityRow
-	err := db.Model(&models.LLMChatRecord{}).
-		Select("app_id, MAX(time_stamp) AS last_access, "+
-			"SUM(CASE WHEN time_stamp >= ? THEN 1 ELSE 0 END) AS requests", since).
+	err = src.Query.
+		Select("app_id, "+models.LatestSQL(db, "time_stamp")+" AS last_access, "+
+			"SUM(CASE WHEN ? THEN "+requests+" ELSE 0 END) AS requests", models.TimeRange(db, "time_stamp", since, time.Time{})).
 		Where("app_id IN ?", appIDs).
 		Group("app_id").
 		Scan(&rows).Error
@@ -70,6 +78,9 @@ type AppSpendWindow struct {
 // each app's figures with budget.SplitCurrency. One query for every app: each
 // app contributes an (app_id, start) predicate, so a user with twenty apps
 // costs one round trip rather than twenty. Apps with no records are absent.
+//
+// It reads the chat records only, as budget enforcement does: a start must be
+// that of a current budget period, which retention keeps (services/retention).
 func GetAppSpending(db *gorm.DB, windows []AppSpendWindow, end time.Time) (map[uint]map[string]float64, error) {
 	out := make(map[uint]map[string]float64, len(windows))
 	if len(windows) == 0 {
