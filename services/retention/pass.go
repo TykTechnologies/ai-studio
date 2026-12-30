@@ -1,0 +1,489 @@
+package retention
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+const (
+	// workTime is how long a pass works on one task (work), without its waits.
+	workTime = 5 * time.Minute
+	// sealAtOnce is how many days are sealed before the wait for reports, which
+	// is one for all of them.
+	sealAtOnce = 31
+	// The pauses between batches let other writers have their turn: SQLite has
+	// only one at a time, and those that wait look again after some time.
+	postgresPause = 20 * time.Millisecond
+	sqlitePause   = 50 * time.Millisecond
+)
+
+// errStopped is why a task stops with more to do: not a failure.
+var errStopped = errors.New("stopped")
+
+// Run is what a pass did with a data set.
+type Run struct {
+	models.RetentionRun
+	// Repeated is set for a failure that removed nothing and has the same cause
+	// and days as the last one stored. It isn't stored again.
+	Repeated bool
+}
+
+// Purge is one pass: it deletes what has expired, and adds the late chat records
+// to the summaries of their days. leads says whether this replica is the leader,
+// and is asked before every batch.
+//
+// A run is returned, and stored in retention_runs, for each data set where
+// something was due, was removed or failed. The error is for the pass as a whole.
+// It is ErrClock, which is already logged, when the clock can't be trusted:
+// nothing is sealed or deleted then, but late records are still added.
+func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
+	if !leads() {
+		return nil, nil
+	}
+	u := s.unheld()
+	// Only the leader has runs, so these are of one that stopped.
+	if err := u.db.WithContext(ctx).Model(&models.RetentionRun{}).Where("outcome = ?", models.RetentionRunning).
+		Update("outcome", models.RetentionInterrupted).Error; err != nil {
+		return nil, err
+	}
+	settings, err := u.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sealedBefore, err := models.SealedBefore(u.db.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
+		return nil, nil // everything is kept
+	}
+
+	var runs []Run
+	do := func(s *Service, dataset models.RetentionDataset, method string, task func(ctx context.Context, w *work) error) {
+		if run, ok := s.do(ctx, leads, dataset, method, task); ok {
+			runs = append(runs, run)
+		}
+	}
+	p, clock := u.pass(ctx)
+	if clock != nil && !errors.Is(clock, ErrClock) {
+		return nil, clock
+	}
+	if clock == nil {
+		for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
+			do(p, dataset, models.RetentionBatch, func(ctx context.Context, w *work) error { return p.purgeEvents(ctx, w, dataset) })
+		}
+		do(p, models.RetentionChatRecords, models.RetentionBatch, p.purgeChatRecords)
+	}
+	late := u
+	if clock == nil {
+		late = p // a jump of the clock during the pass doesn't move its time
+	}
+	do(late, models.RetentionChatRecords, models.RetentionLate, late.purgeLate)
+	return runs, clock
+}
+
+// work is a task of a pass: deleting from one data set, or adding late records.
+type work struct {
+	s     *Service
+	leads func() bool
+	run   models.RetentionRun
+	until time.Duration // uptime
+	due   bool          // there was something to do
+}
+
+// do does a task and stores its run. ok is false when there was nothing to do.
+func (s *Service) do(ctx context.Context, leads func() bool, dataset models.RetentionDataset, method string, task func(context.Context, *work) error) (run Run, ok bool) {
+	start := s.clock()
+	now := s.now().UTC()
+	w := &work{s: s, leads: leads, until: start.uptime + workTime, run: models.RetentionRun{
+		Dataset: dataset, Method: method, Cutoff: now, StartedAt: now, Outcome: models.RetentionRunning,
+	}}
+	err := task(ctx, w)
+	switch {
+	case err == nil:
+		w.run.Outcome = models.RetentionDone
+	case errors.Is(err, errStopped) || ctx.Err() != nil:
+		w.run.Outcome = models.RetentionStopped
+	default:
+		w.run.Outcome, w.run.Error = models.RetentionFailed, err.Error()
+	}
+	if w.run.Outcome != models.RetentionFailed && !w.due && w.run.RowsRemoved == 0 {
+		return Run{}, false
+	}
+	w.run.DurationMS = (s.clock().uptime - start.uptime).Milliseconds()
+	run = Run{RetentionRun: w.run}
+	// Also when Studio stops.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store(ctx, &run); err != nil {
+		logger.Errorf("Retention: storing the run of %s (%s, %d rows removed): %v", dataset, run.Outcome, run.RowsRemoved, err)
+	}
+	return run, true
+}
+
+func (s *Service) store(ctx context.Context, run *Run) error {
+	db := s.db.WithContext(ctx)
+	if run.ID != 0 {
+		return db.Model(&run.RetentionRun).Select("duration_ms", "outcome", "error").Updates(&run.RetentionRun).Error
+	}
+	if run.Outcome == models.RetentionFailed {
+		var last []models.RetentionRun
+		if err := db.Where("dataset = ? AND method = ?", run.Dataset, run.Method).Order("id DESC").Limit(1).Find(&last).Error; err != nil {
+			return err
+		}
+		if len(last) > 0 && problem(last[0].Error) == problem(run.Error) {
+			run.Repeated = true
+			return nil
+		}
+	}
+	return db.Create(&run.RetentionRun).Error
+}
+
+var numbers = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d+`)
+
+// problem is the text of a failure without its numbers, which can grow while the
+// problem stays the same. Its days stay in it.
+func problem(text string) string {
+	return numbers.ReplaceAllStringFunc(text, func(n string) string {
+		if strings.Contains(n, "-") {
+			return n
+		}
+		return "#"
+	})
+}
+
+// next is asked before every batch: may it go on?
+func (w *work) next() error {
+	if !w.leads() || w.s.clock().uptime >= w.until {
+		return errStopped
+	}
+	return nil
+}
+
+// pause waits, which is not work.
+func (w *work) pause(ctx context.Context, d time.Duration) error {
+	before := w.s.clock().uptime
+	err := w.s.wait(ctx, d)
+	w.until += w.s.clock().uptime - before
+	return err
+}
+
+// betweenBatches lets other writers go first.
+func (w *work) betweenBatches(ctx context.Context) error {
+	if isPostgres(w.s.db) {
+		return w.pause(ctx, postgresPause)
+	}
+	return w.pause(ctx, sqlitePause)
+}
+
+// cutoff returns the UTC midnight before which a data set has expired, by its
+// setting or its minimum period; ok is false when everything is kept.
+func (s *Service) cutoff(ctx context.Context, dataset models.RetentionDataset) (cutoff time.Time, ok bool, err error) {
+	settings, err := s.Settings(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	i := slices.IndexFunc(settings, func(r models.RetentionSetting) bool { return r.Dataset == dataset })
+	setting := settings[i]
+	if setting.RetentionDays == nil || *setting.RetentionDays <= 0 || dataset == models.RetentionComplianceEvents && setting.ConfirmedAt == nil {
+		return time.Time{}, false, nil
+	}
+	limits, err := s.Limits(ctx, dataset)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	days := max(*setting.RetentionDays, limits.Minimum)
+	s.watch.mu.Lock()
+	raised := 0
+	if days > *setting.RetentionDays {
+		raised = days
+	}
+	if raised != 0 && s.watch.raised[dataset] != raised {
+		logger.Warnf("Retention: %s are kept for %d days instead of the %d that are set%s", dataset, days, *setting.RetentionDays, limits.because())
+	}
+	s.watch.raised[dataset] = raised
+	s.watch.mu.Unlock()
+
+	now := s.now()
+	if isPostgres(s.db) {
+		var database time.Time
+		if err := s.db.WithContext(ctx).Raw("SELECT now()").Scan(&database).Error; err != nil {
+			return time.Time{}, false, err
+		}
+		if database.Before(now) {
+			now = database
+		}
+	}
+	return models.UTCDay(now).AddDate(0, 0, -days), true, nil
+}
+
+// purgeEvents deletes the expired proxy logs or compliance events.
+func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.RetentionDataset) error {
+	cutoff, ok, err := s.cutoff(ctx, dataset)
+	if err != nil || !ok {
+		return err
+	}
+	w.run.Cutoff = cutoff
+	for {
+		if err := w.next(); err != nil {
+			return err
+		}
+		// The setting is in the statement: when it was changed, nothing more goes.
+		n, err := s.deleteEventsBatch(ctx, dataset, cutoff, &w.run)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return s.countKept(ctx, dataset, cutoff)
+		}
+		if err := w.betweenBatches(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// purgeChatRecords seals the days that have expired and deletes their records. A
+// day that can't be sealed keeps the ones after it from being sealed; one whose
+// count is wrong keeps only its own records.
+func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
+	cutoff, ok, err := s.cutoff(ctx, models.RetentionChatRecords)
+	if err != nil || !ok {
+		return err
+	}
+	w.run.Cutoff = cutoff
+	_, unsealed, err := s.NextUnsealed(ctx, cutoff)
+	if err != nil {
+		return err
+	}
+	var settled Settled
+	if unsealed {
+		w.due = true
+		if err := w.next(); err != nil {
+			return err
+		}
+		// While a transaction that writes chat records stays open, nothing is
+		// sealed or deleted.
+		before := s.clock().uptime
+		if settled, err = s.Settle(ctx); err != nil {
+			return err
+		}
+		w.until += s.clock().uptime - before // a wait
+	}
+	var failed []error
+	// First what an earlier pass has left.
+	stop := s.purgeDays(ctx, w, cutoff, &failed)
+	for unsealed && stop == nil {
+		var sealed int
+		sealed, unsealed, err = s.sealDays(ctx, w, cutoff, settled)
+		if errors.Is(err, errStopped) || ctx.Err() != nil {
+			stop = err // the next pass deletes the records of the days just sealed
+			break
+		}
+		if err != nil {
+			failed, unsealed = append(failed, err), false
+		}
+		if sealed == 0 {
+			break
+		}
+		// A second more, as the statement compares with the end of the minute.
+		if stop = w.pause(ctx, reportTime+time.Second); stop == nil {
+			stop = s.purgeDays(ctx, w, cutoff, &failed)
+		}
+	}
+	if stop == nil {
+		stop = s.countKept(ctx, models.RetentionChatRecords, cutoff)
+	}
+	return joined(failed, stop)
+}
+
+// joined returns the failures, each once, or else why the task stopped.
+func joined(failed []error, stop error) error {
+	if len(failed) == 0 {
+		return stop
+	}
+	if stop != nil && !errors.Is(stop, errStopped) {
+		failed = append(failed, stop)
+	}
+	var texts []string
+	for _, err := range failed {
+		if text := err.Error(); !slices.Contains(texts, text) {
+			texts = append(texts, text)
+		}
+	}
+	return errors.New(strings.Join(texts, "; "))
+}
+
+// sealDays seals up to sealAtOnce days, oldest first. more is true when there may
+// be others. The error is that of a day that can't be sealed, or of next.
+func (s *Service) sealDays(ctx context.Context, w *work, cutoff time.Time, settled Settled) (sealed int, more bool, err error) {
+	for sealed < sealAtOnce {
+		if err := w.next(); err != nil {
+			return sealed, true, err
+		}
+		day, ok, err := s.NextUnsealed(ctx, cutoff)
+		if err != nil || !ok {
+			return sealed, false, err
+		}
+		if err := s.Seal(ctx, day, settled); err != nil {
+			if errors.Is(err, ErrNotExpired) { // the setting was changed
+				err = nil
+			}
+			return sealed, false, err
+		}
+		sealed++
+		// Before anything is deleted, all of the day's records are there. When
+		// Studio stops after the first batch, that can't be shown any more: from
+		// then on it is what is left and usage_daily_state.purged that add up.
+		if _, err := s.checkDay(ctx, day); err != nil {
+			return sealed, false, err
+		}
+	}
+	return sealed, true, nil
+}
+
+// purgeDays deletes the records of the sealed days before cutoff, and adds the
+// days that it can't to failed. It returns why it stopped before the end.
+func (s *Service) purgeDays(ctx context.Context, w *work, cutoff time.Time, failed *[]error) error {
+	days, err := s.sealedDays(ctx, cutoff)
+	if err != nil {
+		return err
+	}
+	for _, day := range days {
+		err := s.purgeDay(ctx, w, day)
+		if mismatch := (*CountError)(nil); errors.As(err, &mismatch) {
+			*failed = append(*failed, err)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// purgeDay checks the count of a sealed day and deletes its records. It is the
+// only caller of deleteSealedBatch.
+func (s *Service) purgeDay(ctx context.Context, w *work, day time.Time) error {
+	if err := w.next(); err != nil {
+		return err
+	}
+	left, err := s.checkDay(ctx, day)
+	if err != nil {
+		return err
+	}
+	for left > 0 {
+		if err := w.next(); err != nil {
+			return err
+		}
+		n, err := s.deleteSealedBatch(ctx, day, &w.run)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			// Records that stay (countKept), the setting was changed, or another
+			// replica has just deleted them.
+			return nil
+		}
+		if err := w.betweenBatches(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sealedDays returns the sealed days before cutoff that have records.
+func (s *Service) sealedDays(ctx context.Context, cutoff time.Time) ([]time.Time, error) {
+	db := s.db.WithContext(ctx)
+	var states []models.UsageDailyState
+	if err := db.Where("day < ?", cutoff).Order("day").Find(&states).Error; err != nil || len(states) == 0 {
+		return nil, err
+	}
+	var texts []string
+	end := models.UTCDay(states[len(states)-1].Day).AddDate(0, 0, 1)
+	if err := db.Unscoped().Model(&models.LLMChatRecord{}).Where(models.TimeRange(db, "time_stamp", time.Time{}, end)).
+		Distinct().Pluck("CAST("+models.UTCDaySQL(db)+" AS text)", &texts).Error; err != nil {
+		return nil, err
+	}
+	var days []time.Time
+	for _, state := range states {
+		if slices.Contains(texts, models.UTCDay(state.Day).Format(time.DateOnly)) {
+			days = append(days, models.UTCDay(state.Day))
+		}
+	}
+	return days, nil
+}
+
+// purgeLate adds the late chat records to the summaries.
+func (s *Service) purgeLate(ctx context.Context, w *work) error {
+	sealedBefore, err := models.SealedBefore(s.db.WithContext(ctx))
+	if err != nil || sealedBefore.IsZero() {
+		return err
+	}
+	w.run.Cutoff = sealedBefore
+	first := true
+	_, err = s.addLate(ctx, &w.run, func() error {
+		w.due = true
+		if !first {
+			if err := w.betweenBatches(ctx); err != nil {
+				return err
+			}
+		}
+		first = false
+		return w.next()
+	})
+	if errors.Is(err, errMoved) || errors.Is(err, errJustSealed) {
+		return errStopped
+	}
+	return err
+}
+
+// countKept counts the records that are never deleted, because they have no time,
+// or, before cutoff, no usable time at which they were stored. It logs the number
+// when it changes.
+func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time) error {
+	db := s.db.WithContext(ctx)
+	noTime := db.Table(string(dataset)).Where("time_stamp IS NULL")
+	if !isPostgres(db) {
+		// Nor one that SQLite can't read. These conditions use the index. One that
+		// begins like a time ("2026-13-45") counts from when it would expire.
+		noTime = db.Table(string(dataset)).Where("time_stamp IS NULL OR time_stamp < '0' OR time_stamp >= ':' OR time_stamp < ? AND "+sqliteUTC("time_stamp")+" IS NULL", cutoff.Format(time.DateOnly))
+	}
+	stored := "r.created_at IS NULL"
+	if !isPostgres(db) {
+		stored = sqliteUTC("r.created_at") + " IS NULL"
+	}
+	expired := models.TimeRange(db, "r.time_stamp", time.Time{}, cutoff)
+	notStored := db.Table(string(dataset) + " r").Where(expired)
+	if dataset == models.RetentionChatRecords {
+		later := "r.created_at > s.sealed_at"
+		if !isPostgres(db) {
+			later = sqliteUTC("r.created_at") + " > " + sqliteUTC("s.sealed_at")
+		}
+		notStored = notStored.Joins("JOIN usage_daily_state s ON s.through_id >= r.id AND s.day = " + stateDaySQL(db)).Where("(" + stored + " OR " + later + ")")
+	} else {
+		notStored = notStored.Where(stored)
+	}
+	var kept int64
+	for _, q := range []*gorm.DB{noTime, notStored} {
+		var n int64
+		if err := q.Count(&n).Error; err != nil {
+			return err
+		}
+		kept += n
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	if s.watch.kept[dataset] != kept {
+		s.watch.kept[dataset] = kept
+		logger.Warnf("Retention: %d rows of %s are never deleted, as they have no usable time_stamp or created_at", kept, dataset)
+	}
+	return nil
+}

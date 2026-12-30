@@ -20,6 +20,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // sealDay is the day the tests seal.
@@ -30,8 +31,18 @@ func ptr[T any](v T) *T { return &v }
 // sealService is a Service that doesn't wait.
 func sealService(db *gorm.DB) *Service {
 	s := New(db, performance(35))
+	keep(db, models.RetentionChatRecords, ptr(36))
 	s.wait = func(context.Context, time.Duration) error { return nil }
+	s.lateAfter = 0
 	return s
+}
+
+// keep stores a period, whatever the minimum is; nil keeps everything.
+func keep(db *gorm.DB, dataset models.RetentionDataset, days *int) {
+	row := models.RetentionSetting{Dataset: dataset, RetentionDays: days, ConfirmedAt: ptr(time.Now())}
+	if err := db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+		panic(err)
+	}
 }
 
 // seal settles, and seals the given days.
@@ -60,6 +71,27 @@ func record(at time.Time) models.LLMChatRecord {
 		AppID: 7, LLMID: 3, UserID: 5, Vendor: "openai", Name: "gpt-4o", Currency: "USD", InteractionType: models.ProxyInteraction,
 		PromptTokens: 100, ResponseTokens: 50, TotalTokens: 150, Cost: 30, TimeStamp: at,
 	}
+}
+
+// inRepository makes a record that of a coding agent in a repository.
+func inRepository(t *testing.T, db *gorm.DB, id uint, r models.LLMChatRecord) models.LLMChatRecord {
+	t.Helper()
+	require.NoError(t, db.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.VCSRepository{ID: id, Type: "git", URL: fmt.Sprint("https://github.com/acme/shop", id)}).Error)
+	r.SessionID, r.VCSRepositoryID = "s", &id
+	return r
+}
+
+// repositoryRequests are the calls per repository, around sealDay.
+func repositoryRequests(t *testing.T, db *gorm.DB) map[string]int64 {
+	t.Helper()
+	rows, err := models.RepositoryUsages(db, sealDay.AddDate(0, 0, -5), sealDay.AddDate(0, 0, 5), 100)
+	require.NoError(t, err)
+	out := map[string]int64{}
+	for _, r := range rows {
+		assert.Equal(t, r.Requests*150, r.TotalTokens, r.URL)
+		out[strings.TrimPrefix(r.URL, "https://github.com/acme/")] = r.Requests
+	}
+	return out
 }
 
 func store(t *testing.T, db *gorm.DB, records ...models.LLMChatRecord) {
@@ -335,6 +367,12 @@ func crashAt(t *testing.T, db *gorm.DB) (at func(n int), moments func() int) {
 	require.NoError(t, c.Query().After("*").Register("test:after", moment))
 	require.NoError(t, c.Delete().Before("*").Register("test:before", moment))
 	require.NoError(t, c.Delete().After("*").Register("test:after", moment))
+	require.NoError(t, c.Update().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Update().After("*").Register("test:after", moment))
+	require.NoError(t, c.Raw().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Raw().After("*").Register("test:after", moment))
+	// Its rows are read after the callbacks: the next moment is the one after.
+	require.NoError(t, c.Row().Before("*").Register("test:before", moment))
 	return func(n int) { crash, seen = n, 0 }, func() int { return seen }
 }
 
@@ -343,6 +381,10 @@ func crashAt(t *testing.T, db *gorm.DB) (at func(n int), moments func() int) {
 func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		fixture(t, db)
+		call := record(sealDay.Add(2 * time.Hour))
+		store(t, db, inRepository(t, db, 1, call), inRepository(t, db, 1, call), inRepository(t, db, 2, call))
+		repositories := map[string]int64{"shop1": 2, "shop2": 1}
+		require.Equal(t, repositories, repositoryRequests(t, db))
 		ctx := context.Background()
 		s := sealService(db)
 		at, moments := crashAt(t, db)
@@ -363,10 +405,13 @@ func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 			crashes++
 			require.ErrorIs(t, err, errCrash, "moment %d", n)
 			require.Zero(t, count(t, db, &models.UsageDaily{}), "moment %d", n)
+			require.Zero(t, count(t, db, &models.RepositoryUsageDaily{}), "moment %d", n)
 			require.Zero(t, count(t, db, &models.UsageDailyState{}), "moment %d", n)
 		}
 		assert.Greater(t, crashes, 6)
 		assert.Equal(t, before, report(t, db))
+		assert.EqualValues(t, 2, count(t, db, &models.RepositoryUsageDaily{}))
+		assert.Equal(t, repositories, repositoryRequests(t, db))
 
 		// Stopped after the seal, or halfway through the deletion.
 		sealed := summaries(t, db)
@@ -375,8 +420,10 @@ func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 		assert.Equal(t, sealed, summaries(t, db))
 		deleteSealed(t, db)
 
+		assert.Equal(t, repositories, repositoryRequests(t, db))
+
 		late := record(sealDay.Add(time.Hour))
-		store(t, db, late, late)
+		store(t, db, inRepository(t, db, 1, late), inRepository(t, db, 3, late))
 		records := count(t, db, &models.LLMChatRecord{})
 		crashes = 0
 		for n := 1; ; n++ {
@@ -393,6 +440,7 @@ func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 			require.ErrorIs(t, err, errCrash, "moment %d", n)
 			require.Zero(t, moved)
 			require.Equal(t, sealed, summaries(t, db), "moment %d", n)
+			require.Equal(t, repositories, repositoryRequests(t, db), "moment %d", n)
 			require.Equal(t, records, count(t, db, &models.LLMChatRecord{}), "moment %d", n)
 		}
 		assert.Greater(t, crashes, 6)
@@ -401,6 +449,7 @@ func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 		want.Requests, want.Tokens, want.Cost = want.Requests+2, want.Tokens+300, want.Cost+60
 		before[key] = want
 		assert.Equal(t, before, report(t, db))
+		assert.Equal(t, map[string]int64{"shop1": 3, "shop2": 1, "shop3": 1}, repositoryRequests(t, db))
 	})
 }
 
@@ -484,7 +533,7 @@ func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
 
 		searches := 0
 		require.NoError(t, db.Callback().Query().After("*").Register("test:other", func(tx *gorm.DB) {
-			if !strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+			if sql := tx.Statement.SQL.String(); !strings.Contains(sql, "NOT EXISTS") || strings.Contains(sql, "id IN") {
 				return
 			}
 			if searches++; searches > 1 {
@@ -496,7 +545,7 @@ func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
 			}
 			// All of the first batch, and a part of the second.
 			for batch := range slices.Chunk(found[:other], lateBatch) {
-				moved, err := s.addLateBatch(ctx, batch)
+				moved, err := s.addLateBatch(ctx, batch, nil)
 				assert.NoError(t, err)
 				assert.EqualValues(t, len(batch), moved)
 			}
@@ -585,6 +634,9 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	store(t, db, later)
 	require.NoError(t, db.Unscoped().Model(&models.LLMChatRecord{}).Select("MAX(id)").Scan(&later.ID).Error)
 	require.Greater(t, later.ID, early.ID)
+	ids, err := readIDs(db)
+	require.NoError(t, err)
+	settled := Settled{ThroughID: later.ID, server: ids.Server}
 
 	// The first one stops when its checks are done.
 	reached, release := make(chan struct{}), make(chan struct{})
@@ -600,7 +652,7 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	}))
 	start := func(day time.Time) chan error {
 		done := make(chan error, 1)
-		go func() { done <- s.Seal(ctx, day, later.ID) }()
+		go func() { done <- s.Seal(ctx, day, settled) }()
 		return done
 	}
 	first := start(next)
@@ -644,13 +696,15 @@ func TestSeal_RecordAfterSettle_Postgres(t *testing.T) {
 		ctx := context.Background()
 		s := sealService(db)
 		noon := sealDay.Add(12 * time.Hour)
-		store(t, db, record(noon), record(noon))
+		call := inRepository(t, db, 1, record(noon))
+		store(t, db, call, call)
 		through, err := s.Settle(ctx)
 		require.NoError(t, err)
-		store(t, db, record(noon))
+		store(t, db, call)
 		require.NoError(t, s.Seal(ctx, sealDay, through))
 		requests := func() int64 { return report(t, db)["2026-10-02 gpt-4o 5 NULL"].Requests }
 		assert.EqualValues(t, 2, requests())
+		assert.Equal(t, map[string]int64{"shop1": 2}, repositoryRequests(t, db))
 
 		deleteSealed(t, db)
 		assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}))
@@ -658,6 +712,7 @@ func TestSeal_RecordAfterSettle_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, moved)
 		assert.EqualValues(t, 3, requests())
+		assert.Equal(t, map[string]int64{"shop1": 3}, repositoryRequests(t, db))
 		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
 	})
 }
@@ -723,7 +778,7 @@ func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
 	}
 	through, err := s.Settle(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, high, through)
+	assert.Equal(t, high, through.ThroughID)
 	require.NoError(t, s.Seal(ctx, sealDay, through))
 	key := "2026-10-02 gpt-4o 5 NULL"
 	assert.EqualValues(t, 2, report(t, db)[key].Requests)
@@ -829,15 +884,17 @@ func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
 	})
 }
 
-// SQLite has one writer at a time. The reads that take long, the sum of a day
-// and the search for late records, must not keep the others waiting.
+// SQLite has one writer at a time. The reads that take long must not keep the
+// others waiting: the sum of a day, its count, and the searches for records of
+// days that are passed over and for late ones.
 func TestSeal_WritersGoOn(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	s := sealService(db)
 	store(t, db, record(sealDay.Add(time.Hour)))
+	reads := []string{"utc_day", "vcs_repository_id IS NOT NULL", "SELECT count(*) FROM `llm_chat_records`", "time_stamp IS NOT NULL", "NOT EXISTS"}
 	var during []string
 	require.NoError(t, db.Callback().Query().After("*").Register("test:write", func(tx *gorm.DB) {
-		for _, read := range []string{"utc_day", "NOT EXISTS"} {
+		for _, read := range reads {
 			if strings.Contains(tx.Statement.SQL.String(), read) && !slices.Contains(during, read) {
 				during = append(during, read)
 				// The connection waits 10 s for the write lock, then fails.
@@ -851,7 +908,7 @@ func TestSeal_WritersGoOn(t *testing.T) {
 	moved, err := s.AddLate(context.Background())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
-	assert.Equal(t, []string{"utc_day", "NOT EXISTS"}, during)
+	assert.Equal(t, reads, during)
 }
 
 func TestSeal_OldestFirst_Postgres(t *testing.T) {
@@ -948,4 +1005,50 @@ func TestSettle_Cancelled(t *testing.T) {
 	}
 	_, err := s.Settle(context.Background())
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// After a failover to a standby that missed the last commits, Postgres gives
+// their ids out again. A record of an unsealed day that gets the id of one that
+// AddLate has found is not late: it stays, and its day can be sealed.
+func TestSeal_LateIDGivenOutAgain_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		next := sealDay.AddDate(0, 0, 1)
+		store(t, db, record(sealDay.Add(time.Hour)))
+		seal(t, s, sealDay)
+		deleteSealed(t, db)
+		lost, late, recent := inRepository(t, db, 1, record(sealDay.Add(2*time.Hour))), inRepository(t, db, 2, record(sealDay.Add(3*time.Hour))), inRepository(t, db, 3, record(next.Add(time.Hour)))
+		require.NoError(t, db.Create(&lost).Error)
+		require.NoError(t, db.Create(&late).Error)
+
+		var failover sync.Once
+		require.NoError(t, db.Callback().Query().After("*").Register("test:failover", func(tx *gorm.DB) {
+			if !strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+				return
+			}
+			failover.Do(func() {
+				assert.Len(t, *tx.Statement.Dest.(*[]uint), 2)
+				assert.NoError(t, db.Unscoped().Delete(&lost).Error)
+				recent.ID = lost.ID
+				assert.NoError(t, db.Create(&recent).Error)
+			})
+		}))
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, moved)
+		var left []uint
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Pluck("id", &left).Error)
+		assert.Equal(t, []uint{recent.ID}, left)
+		want := map[string]usage{
+			"2026-10-02 gpt-4o 5 NULL": {Requests: 2, Tokens: 300, Cost: 60},
+			"2026-10-03 gpt-4o 5 NULL": {Requests: 1, Tokens: 150, Cost: 30},
+		}
+		assert.Equal(t, want, report(t, db))
+		repositories := map[string]int64{"shop2": 1, "shop3": 1}
+		assert.Equal(t, repositories, repositoryRequests(t, db))
+		seal(t, s, next)
+		assert.Equal(t, want, report(t, db))
+		assert.Equal(t, repositories, repositoryRequests(t, db))
+	})
 }
