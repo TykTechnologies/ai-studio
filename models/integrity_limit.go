@@ -32,8 +32,9 @@ const IntegrityAlertClosed = "closed"
 // says the App has too many changes: Status and what follows it. The versions
 // left out are stored as all others are, and have their alert when they are seen
 // on a day with room for it. It is no IntegrityAlert, because that one is about one
-// version and is unique for it; this one is about an App. The row goes with its App, or once the App brought
-// nothing new for as long as versions are kept (PruneIntegrityAlertLimits).
+// version and is unique for it; this one is about an App. The row goes with its
+// App, or once the App brought nothing new for as long as versions are kept
+// (PruneIntegrityAlertLimits).
 type IntegrityAlertLimit struct {
 	Kind      IntegrityKind `json:"kind" gorm:"primaryKey;size:32"`
 	Namespace string        `json:"namespace" gorm:"primaryKey;size:255"`
@@ -340,8 +341,12 @@ func (t versionTable) deleteLimits(tx *gorm.DB, which func(*gorm.DB) *gorm.DB) (
 		Order(namespace + ", app_id").Find(&rows).Error; err != nil {
 		return 0, err
 	}
-	for _, l := range rows {
-		if err := tx.Where("kind = ? AND namespace = ? AND app_id = ?", l.Kind, l.Namespace, l.AppID).Delete(&IntegrityAlertLimit{}).Error; err != nil {
+	for batch := range slices.Chunk(rows, 100) {
+		keys := tx.Where("namespace = ? AND app_id = ?", batch[0].Namespace, batch[0].AppID)
+		for _, l := range batch[1:] {
+			keys = keys.Or("namespace = ? AND app_id = ?", l.Namespace, l.AppID)
+		}
+		if err := tx.Where("kind = ?", t.kind).Where(keys).Delete(&IntegrityAlertLimit{}).Error; err != nil {
 			return 0, err
 		}
 	}

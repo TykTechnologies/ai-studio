@@ -492,6 +492,35 @@ func TestIntegrityAlertLimit_DeleteOrder_Postgres(t *testing.T) {
 	}
 }
 
+// The prune deletes in batches, and only idle rows: not those of an App that are
+// idle in another namespace, or for the other kind.
+func TestPruneIntegrityAlertLimits_Batches_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		now := time.Now().UTC()
+		old := now.AddDate(0, 0, -200)
+		var rows []models.IntegrityAlertLimit
+		used := map[models.IntegrityKind]string{models.IntegrityToolDefinition: "a", models.IntegrityInstructionFile: "b"}
+		for kind := range used {
+			for app := range uint(601) {
+				for _, namespace := range []string{"a", "b"} {
+					l := models.IntegrityAlertLimit{Kind: kind, Namespace: namespace, AppID: app + 1, Day: old, ActiveAt: old}
+					if app%100 == 0 && namespace == used[kind] {
+						l.ActiveAt = now
+					}
+					rows = append(rows, l)
+				}
+			}
+		}
+		require.NoError(t, db.CreateInBatches(rows, 200).Error)
+		require.NoError(t, models.PruneIntegrityAlertLimits(db, now))
+		assert.EqualValues(t, 2*7, count(t, db, "integrity_alert_limits"))
+		for kind, namespace := range used {
+			assert.EqualValues(t, 7, count(t, db.Where("kind = ? AND namespace = ? AND app_id % 100 = 1", kind, namespace), "integrity_alert_limits"))
+		}
+	})
+}
+
 // A row that is in use again when the prune gets its lock stays.
 func TestPruneIntegrityAlertLimits_UsedAgain_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
