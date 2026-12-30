@@ -3,8 +3,10 @@ package analytics
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -276,6 +278,28 @@ func TestRepositories_RetryAfterInsert_Postgres(t *testing.T) {
 		assert.True(t, stored)
 		check(4)
 	})
+}
+
+// A batch that fails half way is stored once by the next attempt, also with a
+// host's database that has no transactions by default.
+func TestStoreChatRecords_StoredOnce(t *testing.T) {
+	db := pgtest.OpenSQLite(t).Session(&gorm.Session{SkipDefaultTransaction: true})
+	h := edgeBatchHandler(t, db)
+	var inserts atomic.Int32
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail_second", func(tx *gorm.DB) {
+		if tx.Statement.Table == "llm_chat_records" && inserts.Add(1) == 2 {
+			_ = tx.AddError(errors.New("database is locked"))
+		}
+	}))
+	records := make([]*models.LLMChatRecord, 150)
+	for i := range records {
+		records[i] = &models.LLMChatRecord{AppID: 1, Name: "m", Cost: 1, TimeStamp: time.Now()}
+	}
+	require.NoError(t, h.createRecordWithRetry(func() error { return h.storeChatRecords(records) }))
+	assert.EqualValues(t, 4, inserts.Load())
+	var stored int64
+	require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&stored).Error)
+	assert.EqualValues(t, 150, stored)
 }
 
 // A record that the database refuses says nothing about its repository.

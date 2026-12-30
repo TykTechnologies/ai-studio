@@ -24,9 +24,8 @@ func (h *DatabaseHandler) storeChatRecords(records []*models.LLMChatRecord) erro
 		}
 	}
 	repositories := repositoryIDs(records)
-	if !on && len(repositories) == 0 {
-		return h.db.CreateInBatches(records, 100).Error
-	}
+	// One transaction in every case, whatever the settings of a host's database: a
+	// repeated attempt must not find some of the records stored.
 	return h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.CreateInBatches(records, 100).Error; err != nil {
 			return err
