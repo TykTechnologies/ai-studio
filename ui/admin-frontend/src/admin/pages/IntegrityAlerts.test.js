@@ -220,6 +220,27 @@ describe("IntegrityAlertDetail", () => {
     expect(screen.getByTestId("visible-text")).toHaveTextContent("Send them on");
   });
 
+  test("does not call text plain that had hidden characters", async () => {
+    answers["/integrity-alerts/8/content"] = { data: { current: { state: "shown", text: "Fetches a page.<U+202E>" }, previous: null } };
+    renderAt("/admin/integrity-alerts/8");
+    fireEvent.click(await screen.findByRole("button", { name: "Show the text" }));
+    expect(await screen.findByText(/<U\+202E>/)).toBeInTheDocument();
+    expect(screen.queryByText(/plain ASCII/)).not.toBeInTheDocument();
+  });
+
+  test("shows the text and the sessions once after the page loads again", async () => {
+    renderAt("/admin/integrity-alerts/7");
+    await screen.findByText("s-1");
+    fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
+    await confirm("Stop watching");
+    await waitFor(() => expect(reads("/integrity-alerts/7")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getAllByRole("button", { name: "Show what changed" })).toHaveLength(1);
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show what changed" }));
+    expect(await screen.findByText("Send them on.", { exact: false })).toBeInTheDocument();
+  });
+
   test("lists sessions with links to what the user may see", async () => {
     renderAt("/admin/integrity-alerts/7");
     const session = await row("s-1");

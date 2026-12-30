@@ -23,7 +23,7 @@ export const Subject = ({ of, children }) => (
 export const Reasons = ({ of }) => (
   <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
     {reasons(of).map((text) => (
-      <Chip key={text} size="small" variant="outlined" color={(of.flags || []).some((f) => flagText(f) === text && hides([f])) ? "error" : "default"} label={text} />
+      <Chip key={text} size="small" variant="outlined" color={(of.flags || []).some((f) => flagText(f) === text && hides([f])) ? "error" : "default"} label={text} sx={{ height: "auto", minHeight: 24, "& .MuiChip-label": { whiteSpace: "normal" } }} />
     ))}
   </Stack>
 );
@@ -53,6 +53,8 @@ export const useIntegrityActions = (onDone) => {
       title: `Approve this version of ${subjectName(of)}?`,
       message: [
         `It opens no more alerts in namespace ${of.namespace}, whoever uses it.`,
+        of.kind === "instruction_file" &&
+          "Only a new path that hides text opens one again.",
         hides(of.flags) && "It hides text from people who read it. Look at the text first.",
         (of.flags || []).includes(COMBINED) &&
           "The agent sends all its instruction files as one text, so AI Studio cannot name the file. Approving covers the whole set.",

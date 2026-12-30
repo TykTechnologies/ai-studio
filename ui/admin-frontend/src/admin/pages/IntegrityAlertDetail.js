@@ -181,9 +181,9 @@ const IntegrityAlertDetail = () => {
           {notWatchedText(alert.watch) && <Field label="Watching">{notWatchedText(alert.watch)}</Field>}
         </Grid>
         <Heading>{alert.previous_version_id ? "What changed" : "Text"}</Heading>
-        <VersionContent key={alert.id} alertId={alert.id} compare={!!alert.previous_version_id} />
+        <VersionContent key={`text ${alert.id}`} alertId={alert.id} compare={!!alert.previous_version_id} />
         <Heading>Sessions</Heading>
-        <Sessions key={alert.id} alert={alert} catalog={catalog} />
+        <Sessions key={`sessions ${alert.id}`} alert={alert} catalog={catalog} />
       </ContentBox>
       {dialog}
     </>

@@ -1,12 +1,20 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { Alert, Button, CircularProgress, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Typography } from "@mui/material";
 import { useLoaded } from "../agent-policies/useAgentPolicies";
 import { DiffView } from "../apps/promptTemplates/PromptTemplateReview";
 import { diffParts } from "../apps/promptTemplates/templateDiff";
-import VisibleText from "../apps/promptTemplates/VisibleText";
+import { VisibleRun, monoBlockSx } from "../apps/promptTemplates/VisibleText";
 import { apiError } from "../coding-agents/format";
 import { integrityService } from "../../services/integrityService";
 import { NO_TEXT } from "./integrityText";
+
+// Without the summary of VisibleText: the server writes hidden characters out, such
+// as <U+202E>, so it would call them plain ASCII.
+const Text = ({ children }) => (
+  <Box component="pre" sx={monoBlockSx} data-testid="visible-text">
+    <VisibleRun text={children} />
+  </Box>
+);
 
 const Diff = ({ before, after }) => {
   const diff = useMemo(() => diffParts([{ const: before }], [{ const: after }]), [before, after]);
@@ -16,7 +24,7 @@ const Diff = ({ before, after }) => {
         <Alert severity="info" sx={{ mb: 1 }}>
           The versions differ too much to compare. This is the new one.
         </Alert>
-        <VisibleText text={after} />
+        <Text>{after}</Text>
       </>
     );
   }
@@ -51,7 +59,7 @@ const Loaded = ({ alertId }) => {
           There is no text of the approved version to compare with. {NO_TEXT[previous.state]}
         </Alert>
       )}
-      <VisibleText text={current.text || ""} />
+      <Text>{current.text || ""}</Text>
     </>
   );
 };
