@@ -5,11 +5,16 @@ const hint = (rule, outcome = "deny") => ruleHints({ rule, outcome }).join("\n")
 describe("tool rule hints", () => {
   it("suggests a pattern for an option at any place", () => {
     expect(hint("shell:git push --force*")).toContain("shell:git push *--force*");
-    expect(hint("shell:rm -rf *", "ask")).toContain("shell:rm *-rf*");
     for (const fine of ["shell:git push *--force*", "shell:git push *", "shell:npm run build", "shell:git-lfs", "shell:", ""]) {
       expect(hint(fine)).toBe("");
     }
     expect(hint("shell:git push --force*", "allow")).toBe("");
+  });
+
+  it("suggests a second rule for a short option, which can be part of a name", () => {
+    expect(hint("shell:git push -f*")).toMatch(/add a second rule: shell:git push \* -f\*$/);
+    expect(hint("shell:rm -rf *", "ask")).toMatch(/add a second rule: shell:rm \* -rf\*$/);
+    expect(hint("shell:git push * -f*")).toBe("");
   });
 
   it("says what a read rule does not cover", () => {

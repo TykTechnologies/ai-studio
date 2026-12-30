@@ -83,9 +83,13 @@ export const ruleHints = ({ rule, outcome }) => {
   }
   // An option right after other words, at the end of the pattern.
   const [, before, option] = (kind === "shell" && /^([^*]*[^*\s]) (--?[A-Za-z][\w-]*)( ?\*)?$/.exec(pattern)) || [];
-  return option
-    ? [`This misses ${option} after other words, such as ${before} … ${option}. To cover it anywhere, use shell:${before} *${option}*`]
-    : [];
+  if (!option) return [];
+  const misses = `This misses ${option} after other words, such as ${before} … ${option}.`;
+  // *-f* would also match the name my-feature. With the space it does not match
+  // the option right after the command, so that needs both rules.
+  return option.startsWith("--")
+    ? [`${misses} To cover it anywhere, use shell:${before} *${option}*`]
+    : [`${misses} To cover it there too, add a second rule: shell:${before} * ${option}*`];
 };
 
 /**
