@@ -118,6 +118,7 @@ import AgentPolicies from "./pages/AgentPolicies";
 import AgentPolicyDetail from "./pages/AgentPolicyDetail";
 import AgentPolicyEditor from "./pages/AgentPolicyEditor";
 import PolicyStatus from "./pages/PolicyStatus";
+import ToolDecisions from "./pages/ToolDecisions";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -275,6 +276,7 @@ const mainAdminRoutes = [
   { path: "agent-policies/:id", element: <AgentPolicyDetail />, permission: P.POLICY_PACKS_READ },
   { path: "agent-policies/:id/edit", element: <AgentPolicyEditor />, permission: P.POLICY_PACKS_PUBLISH },
   { path: "policy-status", element: <PolicyStatus />, permission: P.POLICY_PACKS_READ },
+  { path: "tool-decisions", element: <ToolDecisions />, permission: P.TOOL_DECISIONS_READ },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },

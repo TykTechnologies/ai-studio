@@ -119,6 +119,12 @@ type PolicyClientStatus struct {
 	// ReportedETag is the ETag the client sent with its last request. It is
 	// only the client's word, and State does not depend on it.
 	ReportedETag string `json:"reported_etag,omitempty"`
+	// RulesVersion is the policy version of the tool rules that the client last
+	// fetched, "" for no rules. It is null if it never fetched any.
+	RulesVersion *string `json:"rules_version"`
+	// LastUploadAt is when the client last sent decisions of tool rules, to a
+	// few minutes. It is null if it never did.
+	LastUploadAt *time.Time `json:"last_upload_at"`
 	// LastSeenAt is when the client last asked for its policy or a token.
 	LastSeenAt time.Time `json:"last_seen_at"`
 }
@@ -209,7 +215,7 @@ func ListPolicyClients(db *gorm.DB, f PolicyClientFilter, offset, limit int) ([]
 func policyClientStatus(c models.PolicyClient, a *models.AgentPolicyAssignment, state PolicyState) PolicyClientStatus {
 	s := PolicyClientStatus{ID: c.FamilyID, UserID: c.UserID, AgentType: c.AgentType, ProjectID: c.ProjectID, State: state,
 		Served: policyVersionRef(c.ServedPackID, c.ServedVersion), ServedVia: c.ServedVia, ServedAt: c.ServedAt,
-		ReportedETag: c.ReportedETag, LastSeenAt: c.TokenIssuedAt}
+		ReportedETag: c.ReportedETag, RulesVersion: c.BundleVersion, LastUploadAt: c.LastUploadAt, LastSeenAt: c.TokenIssuedAt}
 	if c.ServedAt != nil && c.ServedAt.After(s.LastSeenAt) {
 		s.LastSeenAt = *c.ServedAt
 	}

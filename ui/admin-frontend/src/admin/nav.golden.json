@@ -132,6 +132,12 @@
           "permission": "policy-packs:read"
         },
         {
+          "id": "tool-decisions",
+          "text": "Tool decisions",
+          "path": "/admin/tool-decisions",
+          "permission": "tool-decisions:read"
+        },
+        {
           "id": "context-cost",
           "text": "Context cost",
           "path": "/admin/context-cost",

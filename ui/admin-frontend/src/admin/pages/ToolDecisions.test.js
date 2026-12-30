@@ -1,0 +1,149 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import testTheme from "../utils/testTheme";
+import ToolDecisions from "./ToolDecisions";
+import apiClient from "../utils/apiClient";
+
+jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+let mockGranted = () => true;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
+let mockEnterprise = true;
+jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: mockEnterprise }) }));
+
+const at = "2026-12-01T10:00:00Z";
+const decisions = [
+  { decision_id: "a", decided_at: at, user_id: 1, user_name: "Ada", user_email: "ada@example.com", agent_type: "claude_code", session_id: "s-1", tool_kind: "shell", pack_id: "eng", pack_version: "2", rule_id: "rm", outcome: "deny", mode: "enforce", gap: "" },
+  { decision_id: "b", decided_at: at, user_id: 2, agent_type: "codex", session_id: "", tool_kind: "mcp", mcp_server: "jira", tool: "get_issue", pack_id: "eng", pack_version: "2", rule_id: "jira", outcome: "ask", mode: "log_only", gap: "" },
+  { decision_id: "c", decided_at: at, user_id: 3, agent_type: "codex", session_id: "", tool_kind: "shell", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "not_evaluable" },
+  { decision_id: "d", decided_at: at, user_id: 4, agent_type: "codex", session_id: "", tool_kind: "read", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "later" },
+];
+let answer;
+
+const Url = () => <output data-testid="url">{useLocation().search}</output>;
+const renderAt = (search = "") =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={[`/admin/tool-decisions${search}`]}>
+        <ToolDecisions />
+        <Url />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+const requests = () =>
+  apiClient.get.mock.calls.filter(([url]) => url === "/tool-decisions").map(([, { params: { from, ...rest } }]) => ({ days: Math.round((Date.now() - new Date(from)) / 864e5), ...rest }));
+const last = async (n) => {
+  await waitFor(() => expect(requests()).toHaveLength(n));
+  return requests()[n - 1];
+};
+const row = (name) => screen.findByRole("row", { name: new RegExp(name) });
+const choose = async (label, option) => {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockGranted = () => true;
+  mockEnterprise = true;
+  answer = () => Promise.resolve({ data: { data: decisions, next_cursor: null } });
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/tool-decisions") return answer();
+    if (url === "/agent-types") return Promise.resolve({ data: { data: [{ id: "claude_code", name: "Claude Code" }] } });
+    return Promise.resolve({ data: { data: [{ id: "1", attributes: { name: "Ada" } }] } });
+  });
+});
+
+describe("ToolDecisions", () => {
+  it("shows what was decided", async () => {
+    renderAt();
+    const ada = await row("Ada");
+    expect(within(ada).getByText("Deny")).toBeInTheDocument();
+    expect(within(ada).getByText("eng, version 2")).toBeInTheDocument();
+    expect(await within(ada).findByText("Claude Code")).toBeInTheDocument();
+    const mcp = await row("User 2");
+    expect(within(mcp).getByText("jira/get_issue")).toBeInTheDocument();
+    expect(within(mcp).getByText("Would ask")).toBeInTheDocument();
+    expect(within(mcp).getByText(/nothing was applied/)).toBeInTheDocument();
+    const gap = await row("User 3");
+    expect(within(gap).getByText("No rule decided")).toBeInTheDocument();
+    expect(within(gap).getByText(/could not check this call in full/)).toBeInTheDocument();
+    expect(within(await row("User 4")).getByText("Not fully checked: later")).toBeInTheDocument();
+    expect(requests()).toEqual([{ days: 1 }]);
+  });
+
+  it("filters by everything the API has a filter for", async () => {
+    renderAt("?range=7d&later=1");
+    await row("Ada");
+    expect(await last(1)).toEqual({ days: 7 });
+    await screen.findByRole("combobox", { name: "User" });
+    await choose("User", "Ada");
+    expect(await last(2)).toEqual({ days: 7, user_id: "1" });
+    await choose("Agent type", "Claude Code");
+    await last(3);
+    await choose("Outcome", "Deny");
+    await last(4);
+    await choose("Check", "Not fully checked");
+    expect(await last(5)).toEqual({ days: 7, user_id: "1", agent_type: "claude_code", outcome: "deny", gap: "any" });
+    await row("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Only session s-1" }));
+    await last(6);
+    await row("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Only rule rm of eng" }));
+    expect(await last(7)).toEqual({ days: 7, user_id: "1", agent_type: "claude_code", outcome: "deny", gap: "any", session_id: "s-1", pack_id: "eng", rule_id: "rm" });
+    fireEvent.change(screen.getByLabelText("Rule ID"), { target: { value: " dd " } });
+    fireEvent.blur(screen.getByLabelText("Rule ID"));
+    expect(await last(8)).toMatchObject({ rule_id: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await last(9)).toEqual({ days: 7 });
+    expect(screen.getByTestId("url")).toHaveTextContent("?range=7d");
+  });
+
+  it("pages by the cursor, and starts again with other filters", async () => {
+    answer = () => Promise.resolve({ data: { data: decisions, next_cursor: `c${requests().length}` } });
+    renderAt();
+    const press = async (name) => {
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name }));
+    };
+    await row("Ada");
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await press("Next");
+    expect(await last(2)).toEqual({ days: 1, cursor: "c1" });
+    await press("Next");
+    expect(await last(3)).toEqual({ days: 1, cursor: "c2" });
+    await press("Previous");
+    expect(await last(4)).toEqual({ days: 1, cursor: "c1" });
+    await choose("Outcome", "Ask");
+    expect(await last(5)).toEqual({ days: 1, outcome: "ask" });
+    expect(screen.getByText("Page 1")).toBeInTheDocument();
+  });
+
+  it("does not ask for users without the permission", async () => {
+    mockGranted = (p) => p === "tool-decisions:read";
+    renderAt();
+    await row("User 2");
+    expect(screen.queryByRole("combobox", { name: "User" })).not.toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an error, not an empty list, and loads again", async () => {
+    const good = answer;
+    answer = () => Promise.reject({ response: { status: 503, data: { errors: [{ detail: "The search took too long." }] } } });
+    renderAt();
+    expect(await screen.findByText("The search took too long.")).toBeInTheDocument();
+    expect(screen.queryByText("No decisions in this time")).not.toBeInTheDocument();
+    answer = good;
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(await row("Ada")).toBeInTheDocument();
+  });
+
+  it("shows the upgrade panel in the Community Edition and asks for nothing", async () => {
+    mockEnterprise = false;
+    renderAt();
+    expect(await screen.findByText("Learn More About Enterprise")).toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});

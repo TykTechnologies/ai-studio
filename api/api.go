@@ -1294,6 +1294,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/policy-signing-keys", authz.FullAdmin, sic, a.listPolicySigningKeys)
 	v1.POST("/policy-signing-keys", authz.FullAdmin, sic, a.createPolicySigningKey)
 	v1.POST("/policy-signing-keys/:id/activate", authz.FullAdmin, sic, a.activatePolicySigningKey)
+	v1.GET("/tool-decisions", authz.Read("tool-decisions"), sic, a.listToolDecisions)
 
 	// Policy packs of coding agents (TAS-100). Publishing and rolling back
 	// change what runs on developers' machines, so they need publish.

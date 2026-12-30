@@ -3,6 +3,7 @@ import { Alert, Box, Button, Checkbox, FormControlLabel, IconButton, Stack, Swit
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import Section from "../common/Section";
 import { useEdition } from "../../context/EditionContext";
+import { MAX_REASON, NEW_RULE, canBlockUnchecked, changeRule, idProblem, ruleHints, uncheckedWarning } from "./toolRules";
 import { SECTIONS, SERVER_KINDS, fits, lookup, sectionFits, serverKind, setIn, toLines, unknownKeys } from "./policyDocument";
 
 const Choice = ({ options, value, onChange, ...props }) => (
@@ -46,7 +47,7 @@ const Rows = ({ label, value = [], onChange, added, addLabel, children }) => (
         // eslint-disable-next-line react/no-array-index-key
         <Box key={i} sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, flex: 1, minWidth: 0 }}>
-            {children(row, (next) => onChange(value.map((old, j) => (j === i ? next : old))))}
+            {children(row, (next) => onChange(value.map((old, j) => (j === i ? next : old))), i)}
           </Box>
           <IconButton aria-label={`Remove ${label} ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
             <DeleteIcon />
@@ -114,7 +115,100 @@ const Select = ({ field, value, onChange }) => {
   );
 };
 
+/**
+ * The rules. The decision log names a rule by its ID, so the ID of a rule in the
+ * published version, base, is fixed.
+ */
+const ToolRules = ({ field, value = [], base, onChange }) => {
+  // IDs that were given here to a rule while no other had them: they can be the
+  // same as a published one that was removed, also halfway through typing.
+  const given = useRef(new Set());
+  const published = Array.isArray(base) ? base.map((r) => r?.id) : [];
+  const isFixed = (i) => {
+    const { id } = value[i];
+    return published.includes(id) && !given.current.has(id) && value.findIndex((r) => r.id === id) === i;
+  };
+  const change = (i, patch) => {
+    const next = changeRule(value, i, patch, isFixed(i));
+    const { id } = next[i];
+    if (id !== value[i].id && !value.some((r) => r.id === id)) given.current.add(id);
+    onChange(next);
+  };
+  return (
+    <Rows label={field.label} value={value} onChange={onChange} added={NEW_RULE} addLabel="Add rule">
+      {(rule, _, i) => {
+        const fixed = isFixed(i);
+        const problem = idProblem(value, i);
+        const tooLong = (rule.reason || "").length > MAX_REASON;
+        return (
+          <>
+            <TextField
+              size="small"
+              fullWidth
+              label="Rule"
+              helperText="Such as shell:git push *--force*, read:**/.env, write:~/.ssh/** or mcp:jira/delete_*."
+              value={rule.rule}
+              onChange={(e) => change(i, { rule: e.target.value })}
+            />
+            {ruleHints(rule).map((hint) => (
+              <Alert key={hint} severity="info" sx={{ width: "100%" }}>
+                {hint}
+              </Alert>
+            ))}
+            <TextField
+              size="small"
+              label="ID"
+              error={problem !== ""}
+              helperText={problem || (fixed ? "Fixed, as it is published." : "Fixed once it is published.")}
+              value={rule.id}
+              disabled={fixed}
+              onChange={(e) => change(i, { id: e.target.value })}
+              sx={{ minWidth: 240 }}
+            />
+            <Choice label="Outcome" options={field.outcomes} value={rule.outcome} onChange={(outcome) => change(i, { outcome })} sx={{ minWidth: 180 }} />
+            <Choice
+              label="Mode"
+              options={field.modes}
+              value={rule.mode ?? "enforce"}
+              onChange={(mode) => change(i, { mode })}
+              helperText={rule.mode === "log_only" ? "Records what it would do, and does nothing." : undefined}
+              sx={{ minWidth: 180 }}
+            />
+            <TextField
+              size="small"
+              fullWidth
+              multiline
+              label="Reason (optional)"
+              error={tooLong}
+              helperText={tooLong ? `At most ${MAX_REASON} characters.` : "What the agent and its user are told."}
+              value={rule.reason ?? ""}
+              onChange={(e) => change(i, { reason: e.target.value })}
+            />
+            {(canBlockUnchecked(rule) || rule.on_unavailable === "deny") && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={rule.on_unavailable === "deny"}
+                    onChange={(e) => change(i, { on_unavailable: e.target.checked ? "deny" : undefined })}
+                  />
+                }
+                label="Block when a check fails"
+              />
+            )}
+            {canBlockUnchecked(rule) && (
+              <Alert severity="warning" sx={{ width: "100%" }}>
+                {uncheckedWarning(rule)}
+              </Alert>
+            )}
+          </>
+        );
+      }}
+    </Rows>
+  );
+};
+
 const INPUTS = {
+  rules: ToolRules,
   text: ({ field, value = "", onChange }) => (
     <TextField
       size="small"
@@ -213,7 +307,7 @@ const INPUTS = {
 
 const LISTS = ["lines", "servers", "required"];
 
-const Field = ({ field, section, onChange }) => {
+const Field = ({ field, section, base, onChange }) => {
   if (!fits(field, section)) {
     return (
       <Alert severity="info">
@@ -226,7 +320,7 @@ const Field = ({ field, section, onChange }) => {
   if (!field.only) {
     // An empty list says the same as none.
     const change = (next) => onChange(LISTS.includes(field.kind) && next.length === 0 ? undefined : next);
-    return <Input field={field} value={value} onChange={change} />;
+    return <Input field={field} value={value} base={lookup(base, field.path).value} onChange={change} />;
   }
   // Here an empty list allows nothing, and none allows everything.
   return (
@@ -240,7 +334,8 @@ const Field = ({ field, section, onChange }) => {
   );
 };
 
-const PolicySection = ({ def, section, onChange }) => {
+const PolicySection = ({ def, doc, base, onChange }) => {
+  const section = doc[def.key];
   const { isEnterprise } = useEdition();
   const removed = useRef(null);
   const start = (!isEnterprise && def.communityStart) || def.start;
@@ -260,6 +355,8 @@ const PolicySection = ({ def, section, onChange }) => {
       onChange({ ...(section ?? removed.current ?? start), enforcement: next });
     }
   };
+  const unavailable = def.enterprise && !isEnterprise;
+  const notice = def.notice?.(doc);
   const unknown = unknownKeys(section, [["enforcement"], ...def.fields.map((f) => f.path)]);
   return (
     <Section
@@ -272,7 +369,7 @@ const PolicySection = ({ def, section, onChange }) => {
           slotProps={{ select: { native: true }, htmlInput: { "aria-label": `${def.title}: enforcement` } }}
           options={[
             ["none", "Not managed"],
-            ["default", "Default, users may change it"],
+            ["default", unavailable ? "Default (Enterprise)" : "Default, users may change it", unavailable],
             ["lock", isEnterprise ? "Locked" : "Locked (Enterprise)", !isEnterprise],
           ]}
           value={state}
@@ -283,11 +380,13 @@ const PolicySection = ({ def, section, onChange }) => {
     >
       {section !== undefined && (
         <Stack spacing={2}>
+          {notice && <Alert severity="warning">{notice}</Alert>}
           {def.fields.map((field) => (
             <Field
               key={field.path.join(".")}
               field={field}
               section={section}
+              base={base}
               onChange={(value) => onChange(setIn(section, field.path, value))}
             />
           ))}
@@ -302,9 +401,9 @@ const PolicySection = ({ def, section, onChange }) => {
 
 /**
  * The sections of a policy document. It only replaces what the user edits;
- * what it cannot show stays in the document.
+ * what it cannot show stays in the document. base is the published version.
  */
-const PolicyForm = ({ doc, onChange }) => {
+const PolicyForm = ({ doc, base, onChange }) => {
   const unknown = unknownKeys(doc, [["schema_version"], ...SECTIONS.map((s) => [s.key])]);
   return (
     <Stack spacing={2}>
@@ -315,7 +414,8 @@ const PolicyForm = ({ doc, onChange }) => {
         <PolicySection
           key={def.key}
           def={def}
-          section={doc[def.key]}
+          doc={doc}
+          base={base?.[def.key]}
           onChange={(section) => onChange(setIn(doc, [def.key], section))}
         />
       ))}

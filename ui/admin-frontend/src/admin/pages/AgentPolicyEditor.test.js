@@ -177,6 +177,78 @@ describe("AgentPolicyEditor form", () => {
     expect(JSON.parse(json().value).mcp).toEqual({ allow: [{ url: "https://a" }, { command: ["run"], name: "c" }] });
   });
 
+  it("edits tool rules, with an ID from the rule and log-only mode first", async () => {
+    await renderEditor();
+    fireEvent.change(section("tool_rules").getByLabelText(/enforcement$/), { target: { value: "lock" } });
+    const rules = section("tool_rules");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    expect(rules.getByText(/^Needed/)).toBeInTheDocument();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push --force*" } });
+    expect(rules.getByLabelText("ID")).toHaveValue("git-push-force");
+    expect(rules.getByText(/use shell:git push \*--force\*/)).toBeInTheDocument();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push *--force*" } });
+    expect(rules.queryByText(/This misses/)).not.toBeInTheDocument();
+    expect(rules.queryByLabelText("Block when a check fails")).not.toBeInTheDocument();
+    const saved = () => {
+      openJSON();
+      const { tool_rules } = JSON.parse(json().value);
+      openForm();
+      return tool_rules;
+    };
+    const rule = { id: "git-push-force", rule: "shell:git push *--force*", outcome: "deny", mode: "log_only" };
+    expect(saved()).toEqual({ enforcement: "lock", rules: [rule] });
+
+    fireEvent.change(section("tool_rules").getByLabelText("Mode"), { target: { value: "enforce" } });
+    expect(section("tool_rules").getByText(/blocks ordinary commands.*35%.*37%.*74% on Windows.*log-only mode first/)).toBeInTheDocument();
+    fireEvent.click(section("tool_rules").getByLabelText("Block when a check fails"));
+    fireEvent.change(section("tool_rules").getByLabelText("ID"), { target: { value: "no-force" } });
+    fireEvent.change(section("tool_rules").getByLabelText("Reason (optional)"), { target: { value: "No." } });
+    fireEvent.change(section("tool_rules").getByLabelText("Rule"), { target: { value: "shell:git push *-f*" } });
+    expect(saved().rules).toEqual([{ ...rule, id: "no-force", rule: "shell:git push *-f*", mode: "enforce", reason: "No.", on_unavailable: "deny" }]);
+
+    // AI Studio refuses it for any other rule, so it goes.
+    fireEvent.change(section("tool_rules").getByLabelText("Outcome"), { target: { value: "ask" } });
+    expect(section("tool_rules").queryByLabelText("Block when a check fails")).not.toBeInTheDocument();
+    expect(saved().rules[0]).not.toHaveProperty("on_unavailable");
+  });
+
+  it("fixes the ID of a published tool rule, and refuses it to others", async () => {
+    const rule = { id: "rm", rule: "shell:rm *", outcome: "deny", mode: "enforce", on_unavailable: "allow" };
+    policies[1] = { schema_version: 1, tool_rules: { rules: [rule] } };
+    await renderEditor();
+    const rules = section("tool_rules");
+    expect(rules.getByLabelText("ID")).toBeDisabled();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:rm -r *" } });
+    expect(rules.getByLabelText("ID")).toHaveValue("rm");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    const id = () => rules.getAllByLabelText("ID").at(-1);
+    fireEvent.change(id(), { target: { value: "rm" } });
+    expect(rules.getByText("Another rule has this ID.")).toBeInTheDocument();
+    expect(id()).toBeEnabled();
+    fireEvent.change(id(), { target: { value: "-rm" } });
+    expect(rules.getByText(/^Letters, digits/)).toBeInTheDocument();
+    // Without the published rule, its ID is free while someone types past it.
+    fireEvent.click(rules.getByRole("button", { name: "Remove Tool rules 1" }));
+    fireEvent.change(id(), { target: { value: "rm" } });
+    expect(id()).toBeEnabled();
+  });
+
+  it("asks for a locked sandbox with tool rules", async () => {
+    policies[1] = { schema_version: 1, tool_rules: { rules: [] }, sandbox: { mode: "workspace_write" } };
+    await renderEditor();
+    expect(section("tool_rules").getByText(/For Codex, also lock the Sandbox section/)).toBeInTheDocument();
+    fireEvent.change(section("sandbox").getByLabelText(/enforcement$/), { target: { value: "lock" } });
+    expect(section("tool_rules").queryByText(/For Codex/)).not.toBeInTheDocument();
+  });
+
+  it("offers no tool rules in the Community Edition", async () => {
+    mockEnterprise = false;
+    await renderEditor();
+    for (const name of ["Default (Enterprise)", "Locked (Enterprise)"]) {
+      expect(section("tool_rules").getByRole("option", { name })).toBeDisabled();
+    }
+  });
+
   it("offers no locks in the Community Edition, and shows what AI Studio says", async () => {
     mockEnterprise = false;
     preview = () => refuse(402, "Locks need Enterprise.");

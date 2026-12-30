@@ -1,16 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -140,6 +144,147 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 func toolDecisionsFailed(c *gin.Context, agentType string, err error) {
 	slog.Error("tool rules: decisions could not be stored", "agent_type", agentType, "error", err)
 	c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The decisions could not be stored. Send them again later."})
+}
+
+const (
+	// defaultDecisionRange is how far back the list goes without a from.
+	defaultDecisionRange = 24 * time.Hour
+	maxDecisionsPage     = 200
+	// decisionsTimeout ends a search that finds little in many decisions.
+	decisionsTimeout = 20 * time.Second
+)
+
+// ToolDecisionResponse is a decision with the user it is of.
+type ToolDecisionResponse struct {
+	models.ToolDecision
+	// The user's name and address, only for callers that may read users.
+	UserName  string `json:"user_name,omitempty"`
+	UserEmail string `json:"user_email,omitempty"`
+}
+
+// @Summary List decisions of tool rules
+// @Description What the tool rules decided about the calls of coding agents, the newest first (Enterprise). It is what the clients reported. It never has the command, a path or the arguments. Users are named only for callers that may read users.
+// @Tags policy-packs
+// @Produce json
+// @Param from query string false "Decided at this time (RFC 3339) or later; if missing, a day before to, or a day ago"
+// @Param to query string false "Decided before this time (RFC 3339); a day from now if missing"
+// @Param user_id query int false "Only this user's"
+// @Param agent_type query string false "Only this agent type"
+// @Param session_id query string false "Only this session, as the client named it"
+// @Param pack_id query string false "Only rules of this policy pack"
+// @Param rule_id query string false "Only this rule"
+// @Param outcome query string false "Only this outcome; none is the calls that no rule decided" Enums(allow, deny, ask, none)
+// @Param gap query string false "any: the rules could not decide in full; none: they could; or one gap, such as not_evaluable"
+// @Param limit query int false "Decisions per page, 50 if missing and at most 200"
+// @Param cursor query string false "next_cursor of the previous page"
+// @Success 200 {object} map[string][]ToolDecisionResponse "{data: [decision], next_cursor}"
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse
+// @Router /tool-decisions [get]
+// @Security BearerAuth
+func (a *API) listToolDecisions(c *gin.Context) {
+	f, after, limit, err := toolDecisionQuery(c, time.Now())
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), decisionsTimeout)
+	defer cancel()
+	db := a.config.DB.WithContext(ctx)
+	rows, next, err := toolrules.List(db, f, after, limit)
+	users := map[uint]models.User{}
+	if err == nil && authz.Can(c, authz.Read("users")) {
+		users, err = decisionUsers(db, rows)
+	}
+	switch {
+	case err != nil && ctx.Err() != nil:
+		jsonError(c, http.StatusServiceUnavailable, "Service Unavailable", "The search took too long. Choose a shorter time, or add a user, a session or an outcome.")
+		return
+	case err != nil:
+		slog.Error("tool rules: the decisions could not be read", "error", err)
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("The decisions could not be read"))
+		return
+	}
+	out := make([]ToolDecisionResponse, len(rows))
+	for i, d := range rows {
+		out[i] = ToolDecisionResponse{ToolDecision: d, UserName: users[d.UserID].Name, UserEmail: users[d.UserID].Email}
+	}
+	var cursor *string
+	if next != nil {
+		s := next.String()
+		cursor = &s
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out, "next_cursor": cursor})
+}
+
+func decisionUsers(db *gorm.DB, rows []models.ToolDecision) (map[uint]models.User, error) {
+	var ids []uint
+	for _, d := range rows {
+		ids = append(ids, d.UserID)
+	}
+	slices.Sort(ids)
+	var found []models.User
+	if err := db.Select("id", "name", "email").Where("id IN ?", slices.Compact(ids)).Find(&found).Error; err != nil {
+		return nil, err
+	}
+	users := map[uint]models.User{}
+	for _, u := range found {
+		users[u.ID] = u
+	}
+	return users, nil
+}
+
+// toolDecisionQuery reads the parameters of listToolDecisions.
+func toolDecisionQuery(c *gin.Context, now time.Time) (f toolrules.Filter, after *toolrules.Cursor, limit int, err error) {
+	bad := func(name string) (toolrules.Filter, *toolrules.Cursor, int, error) {
+		return toolrules.Filter{}, nil, 0, errors.New("Invalid " + name)
+	}
+	f = toolrules.Filter{AgentType: c.Query("agent_type"), SessionID: c.Query("session_id"), PackID: c.Query("pack_id"), RuleID: c.Query("rule_id"), Gap: c.Query("gap")}
+	// A client's clock may run ahead by as much.
+	f.To = now.Add(24 * time.Hour)
+	if v := c.Query("to"); v != "" {
+		if f.To, err = time.Parse(time.RFC3339, v); err != nil {
+			return bad("to")
+		}
+		f.From = f.To.Add(-defaultDecisionRange)
+	} else {
+		f.From = now.Add(-defaultDecisionRange)
+	}
+	if v := c.Query("from"); v != "" {
+		if f.From, err = time.Parse(time.RFC3339, v); err != nil {
+			return bad("from")
+		}
+	}
+	if v := c.Query("user_id"); v != "" {
+		id, err := strconv.ParseUint(v, 10, 32)
+		if err != nil || id == 0 {
+			return bad("user_id")
+		}
+		f.UserID = uint(id)
+	}
+	if v := c.Query("outcome"); v != "" {
+		if !slices.Contains([]string{"allow", "deny", "ask", "none"}, v) {
+			return bad("outcome")
+		}
+		if v == "none" {
+			v = ""
+		}
+		f.Outcome = &v
+	}
+	limit = 50
+	if v := c.Query("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > maxDecisionsPage {
+			return bad("limit")
+		}
+	}
+	if v := c.Query("cursor"); v != "" {
+		if after, err = toolrules.ParseCursor(v); err != nil {
+			return bad("cursor")
+		}
+	}
+	return f, after, limit, nil
 }
 
 // PolicySigningKeyResponse is a key that signs tool rules, without its private
