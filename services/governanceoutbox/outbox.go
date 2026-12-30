@@ -60,8 +60,8 @@ func Add(tx *gorm.DB, topic string, subjectID uint, now time.Time, payload func(
 
 // Handler does something with an event. It can get one again, after a failure or
 // a crash, and has to know it by its id. It has to stop when ctx ends. Its error is
-// stored and logged: no email address, nor anything else about a person, may be in
-// it.
+// stored and logged: it may name a person by id only, never by email address or
+// name.
 type Handler func(context.Context, eventbridge.Event) error
 
 // ToBus publishes on the event bus. It has to be the last handler: the bus
