@@ -2160,6 +2160,11 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	// what FilterIds carries).
 	filterOrderIndex := map[uint]int32{}
 
+	budgetModes, err := readEdgeBudgetModes(s.db)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the budgets' modes: %w", err)
+	}
+
 	// Convert LLMs to protobuf with complete configuration
 	for _, llm := range llms {
 		// Same slug the proxy routes /llm/.../{slug}/ by; edges look the LLM
@@ -2178,7 +2183,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		// Handle optional monthly budget
 		var monthlyBudget float64
 		if llm.MonthlyBudget != nil {
-			monthlyBudget = *llm.MonthlyBudget
+			monthlyBudget = configured(*llm.MonthlyBudget, budgetModes.of(models.BudgetScopeLLM, llm.ID))
 		}
 
 		// Resolve secret references for microgateway
@@ -2375,7 +2380,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 
 		// Calculate current period usage from llm_chat_records for budget sync to edge
 		var currentPeriodUsage float64
-		if monthlyBudget > 0 {
+		if app.MonthlyBudget != nil && *app.MonthlyBudget > 0 { // also of a log-only budget
 			// Calculate budget period using app's BudgetStartDate (handles mid-period resets)
 			now := time.Now()
 			periodStart, periodEnd := calculateBudgetPeriod(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
@@ -2415,7 +2420,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			Description:         app.Description,
 			OwnerEmail:          "", // AI Studio doesn't have owner email field yet
 			IsActive:            edgeAppActive(&app),
-			MonthlyBudget:       monthlyBudget,
+			MonthlyBudget:       configured(monthlyBudget, budgetModes.ofApp(app.ID)),
 			BudgetStartDate:     budgetStartDate,
 			BudgetPeriod:        app.BudgetPeriod,
 			Metadata:            metadataJSON,
@@ -3996,6 +4001,11 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 	var monthlyBudget float64
 	if app.MonthlyBudget != nil {
 		monthlyBudget = *app.MonthlyBudget
+		if logOnly, err := appBudgetLogOnly(s.db, app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
+		} else if logOnly {
+			monthlyBudget = 0
+		}
 	}
 
 	// Serialize metadata to JSON string

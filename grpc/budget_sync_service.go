@@ -95,6 +95,11 @@ type BudgetSyncPayload struct {
 	IdentityBudgets  []budget.IdentityBudgetData `json:"identity_budgets,omitempty"`
 	IdentityIncluded bool                        `json:"identity_included,omitempty"`
 
+	// LogOnlyIdentityBudgets are the identity budgets in log-only mode, which
+	// belong to the set too. They are apart, and the App and LLM budgets in
+	// that mode only in Settings, because an older edge would enforce them.
+	LogOnlyIdentityBudgets []budget.IdentityBudgetData `json:"log_only_identity_budgets,omitempty"`
+
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation rewrote stored costs. AppBudgets then names every App
 	// (unspent ones too), and edges take its figures, and LLMBudgets', as
@@ -376,15 +381,24 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	var llmBlocks map[uint32]string
 	var blockBudgets, llmBlockBudgets map[uint32]budget.BlockingBudget
 	var settings *budget.EdgeSettings
-	var identityBudgets []budget.IdentityBudgetData
+	var identityBudgets, logOnlyIdentityBudgets []budget.IdentityBudgetData
 	blocksIncluded, llmIncluded, identityIncluded := false, false, false
 	src, _ := s.budgetSource.Load().(EdgeBudgetSource)
+	var modes *edgeBudgetModes
 	if src != nil {
+		var modesErr error
+		if modes, modesErr = readEdgeBudgetModes(s.db); modesErr != nil {
+			// Without them a log-only budget could be sent as one to enforce.
+			logger.Log.Error().Err(modesErr).Msg("Failed to read the budget settings; keeping edges' last budgets and blocks")
+		}
+	}
+	if modes != nil {
+		settings = modes.settings
 		found, foundBudgets, err := edgeRefusals(src)
 		// LLM budgets are sent only when computed; a failure leaves the
 		// edges' LLM state alone and does not hold back the App blocks.
 		var llmErr error
-		if llmBudgets, llmBlocks, llmBlockBudgets, llmErr = s.llmBudgets(now); llmErr != nil {
+		if llmBudgets, llmBlocks, llmBlockBudgets, llmErr = s.llmBudgets(now, modes); llmErr != nil {
 			logger.Log.Error().Err(llmErr).Msg("Failed to compute LLM budget usage; keeping edges' last LLM set")
 		} else {
 			llmIncluded = true
@@ -396,16 +410,14 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		} else {
 			identityIncluded = true
 			s.raiseIdentityAlerts(identityBudgets)
-		}
-		var settingsErr error
-		if settings, settingsErr = s.edgeSettings(); settingsErr != nil {
-			logger.Log.Error().Err(settingsErr).Msg("Failed to read the budget settings; keeping edges' last ones")
+			identityBudgets, logOnlyIdentityBudgets = modes.splitIdentity(identityBudgets)
 		}
 		if err != nil {
 			logger.Log.Error().Err(err).Msg("Failed to compute budget blocks; keeping edges' last set")
 		} else {
 			blocksIncluded = true
 			blocks, blockBudgets = found, foundBudgets
+			modes.dropOwnBlocks(blocks, blockBudgets)
 			// An App budget whose period mixes currencies cannot be
 			// enforced; edges refuse it, as Studio does.
 			for _, app := range apps {
@@ -420,6 +432,10 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 					}
 				}
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
+					if set := modes.ofApp(app.ID); set != nil && set.Mode == models.BudgetModeLogOnly {
+						set.Block = budget.MixedCurrencyError(appBudgetScope(app), bc).Error()
+						continue
+					}
 					if _, ok := blocks[uint32(app.ID)]; !ok {
 						blocks[uint32(app.ID)] = budget.MixedCurrencyError(appBudgetScope(app), bc).Error()
 					}
@@ -491,6 +507,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		SequenceNumber:    sequence,
 		SpendRecalculated: recalculated,
 	}
+	payload.LogOnlyIdentityBudgets = logOnlyIdentityBudgets
 
 	// Publish via event bridge (DirDown = control to edges)
 	if err := eventbridge.PublishDown(s.eventBus, "control", BudgetSyncTopic, payload); err != nil {
@@ -510,8 +527,9 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 // llmBudgets returns the spend of every LLM with a monthly budget in its
 // budget period, and the LLMs edges must refuse (with the budgets that are
 // used up), as Studio's own budget check does: a budget of 0 allows nothing,
-// and a spent one refuses (ap6).
-func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData, map[uint32]string, map[uint32]budget.BlockingBudget, error) {
+// and a spent one refuses (ap6). A log-only budget is sent as none, with its
+// limit in modes.
+func (s *BudgetSyncService) llmBudgets(now time.Time, modes *edgeBudgetModes) (map[uint32]AppBudgetData, map[uint32]string, map[uint32]budget.BlockingBudget, error) {
 	var llms []models.LLM
 	if err := s.db.Select("id", "monthly_budget", "budget_start_date", "budget_period").
 		Where("monthly_budget IS NOT NULL").Find(&llms).Error; err != nil {
@@ -533,6 +551,14 @@ func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData,
 		// The reason names the LLM's period; monthly (and unset) keeps
 		// the text edges and clients have always seen.
 		scope := "LLM " + string(budget.PeriodKind(llm.BudgetPeriod).Effective()) + " budget"
+		if set := modes.of(models.BudgetScopeLLM, llm.ID); set != nil && set.Mode == models.BudgetModeLogOnly {
+			none := 0.0
+			usages[uint32(llm.ID)] = AppBudgetData{Usage: dollars, PeriodStart: u.start, PeriodEnd: u.end, Limit: &none}
+			if budget.MixedCurrency(u.byCurrency) {
+				set.Block = budget.MixedCurrencyError(scope, u.byCurrency).Error()
+			}
+			continue
+		}
 		switch limit := *llm.MonthlyBudget; {
 		case limit <= 0:
 			blocks[uint32(llm.ID)] = scope + " exceeded (budget is 0)"

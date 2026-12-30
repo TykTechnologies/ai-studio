@@ -1,7 +1,7 @@
 import React from "react";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import BudgetAlertThresholds, { formatThresholds, parseThresholds, useBudgetAlerts } from "./BudgetAlertThresholds";
+import BudgetAlertThresholds, { formatThresholds, olderEdgesText, parseThresholds, useBudgetAlerts } from "./BudgetAlertThresholds";
 import apiClient from "../../utils/apiClient";
 
 jest.mock("../../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
@@ -114,5 +114,76 @@ describe("BudgetAlertThresholds", () => {
     rerender(<Host path="" />);
     expect(screen.queryByTestId("budget-alert-thresholds")).toBeNull();
     expect(apiClient.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("budget mode", () => {
+  beforeEach(() => jest.clearAllMocks());
+  const withMode = (mode, more = {}) => {
+    const s = settings([]);
+    Object.assign(s.data.data, { mode, mode_available: true, some_edges_without_log_only_budgets: false }, more);
+    return s;
+  };
+  const select = () => screen.findByTestId("budget-alert-thresholds-mode");
+  const old = { some_edges_without_log_only_budgets: true, edges_without_log_only_budgets: [{ edge_id: "eu-1" }] };
+
+  it("saves only what changed", async () => {
+    apiClient.get.mockResolvedValue(withMode("enforce"));
+    render(<Host />);
+    expect(await select()).toHaveValue("enforce");
+    fireEvent.change(await select(), { target: { value: "log_only" } });
+    expect(alerts.dirty).toBe(true);
+    expect(screen.getByText(/Nothing is refused/)).toBeInTheDocument();
+    apiClient.patch.mockResolvedValue(withMode("log_only"));
+    await act(async () => expect(await alerts.save()).toBeNull());
+    expect(apiClient.patch).toHaveBeenCalledWith("/apps/3/budget-settings", { mode: "log_only" });
+    expect(alerts.dirty).toBe(false);
+
+    await type("50");
+    apiClient.patch.mockResolvedValue(withMode("log_only"));
+    await act(async () => expect(await alerts.save()).toBeNull());
+    expect(apiClient.patch).toHaveBeenLastCalledWith("/apps/3/budget-settings", { alert_thresholds: [50] });
+  });
+
+  it("shows how many requests would have been refused", async () => {
+    apiClient.get.mockResolvedValue(withMode("log_only", { log_only_hits: { count: 12, period_start: "2026-12-01T12:00:00Z" } }));
+    const { unmount } = render(<Host />);
+    expect(await screen.findByTestId("budget-alert-thresholds-mode-hits")).toHaveTextContent(/^12 requests would have been refused since/);
+    unmount();
+    apiClient.get.mockResolvedValue(withMode("log_only"));
+    render(<Host />);
+    expect(await screen.findByTestId("budget-alert-thresholds-mode-hits")).toHaveTextContent("No request would have been refused");
+  });
+
+  it.each([
+    ["enforce", "log_only"],
+    ["log_only", "enforce"],
+  ])("explains older Microgateways on a switch from %s to %s", async (from, to) => {
+    apiClient.get.mockResolvedValue(withMode(from, old));
+    render(<Host />);
+    fireEvent.change(await select(), { target: { value: to } });
+    const text = screen.getByTestId("budget-alert-thresholds-mode-older-edges");
+    expect(text).toHaveTextContent("eu-1");
+    expect(text).toHaveTextContent(/still refuse requests after a switch to log-only/);
+    expect(text).toHaveTextContent(/do not enforce the budget after a switch back/);
+  });
+
+  it("says nothing about older Microgateways while the budget is enforced", async () => {
+    apiClient.get.mockResolvedValue(withMode("enforce", old));
+    render(<Host />);
+    await select();
+    expect(screen.queryByTestId("budget-alert-thresholds-mode-older-edges")).toBeNull();
+  });
+
+  it("names no Microgateways it was not told, and no push where none is needed", () => {
+    expect(olderEdgesText([], true)).toMatch(/^Some connected Microgateways/);
+    expect(olderEdgesText([{ edge_id: "eu-1" }], false)).not.toMatch(/push/);
+  });
+
+  it("is not shown for a budget without a mode", async () => {
+    apiClient.get.mockResolvedValue(settings([]));
+    render(<Host />);
+    await field();
+    expect(screen.queryByTestId("budget-alert-thresholds-mode")).toBeNull();
   });
 });

@@ -559,8 +559,12 @@ func New(opts Options) (_ *Studio, err error) {
 	// Stored compliance events that name a guardrail alert raise it on the
 	// bus (guardrail.alert.<name>), and those that record a block, a
 	// quarantine or a judge softening raise an outcome event
-	// (guardrail.outcome.*), for webhooks and plugins.
-	analytics.SetComplianceEventsStored(service.PublishGuardrailEvents)
+	// (guardrail.outcome.*), for webhooks and plugins. Those of budgets in
+	// log-only mode are counted.
+	analytics.SetComplianceEventsStored(func(events []*models.ComplianceEvent) {
+		service.PublishGuardrailEvents(events)
+		service.CountLogOnlyBudgetHits(events)
+	})
 	// Exceptions lapse after expires_after_days without a hit; the sweep
 	// lapses those of apps the hub never serves (edge traffic only), so
 	// edges become pending and drop them.

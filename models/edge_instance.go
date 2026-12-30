@@ -123,6 +123,12 @@ const EdgeCapabilityExpectedAgentTypes = "expected_agent_types_v1"
 // on the filter.
 const EdgeCapabilityLogOnlyFilters = "log_only_filters_v1"
 
+// EdgeCapabilityLogOnlyBudgets: the edge lets requests over a log-only budget
+// through and reports them. An edge without it is never told of such a budget:
+// it neither enforces nor reports it, and Studio names the edge in the budget's
+// settings.
+const EdgeCapabilityLogOnlyBudgets = "log_only_budgets_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

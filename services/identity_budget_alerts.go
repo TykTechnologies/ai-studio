@@ -57,7 +57,7 @@ func (s *Service) RaiseIdentityBudgetAlerts(all []budget.IdentityBudgetData) {
 					continue
 				}
 				if !sent {
-					s.raiseIdentityBudgetAlert(a.notifier, id, b, threshold)
+					s.raiseIdentityBudgetAlert(a.notifier, id, b, threshold, settings.Mode == models.BudgetModeLogOnly)
 				}
 			}
 			done[id] = true
@@ -75,17 +75,21 @@ func (s *Service) notificationSent(id string) (bool, error) {
 	return n > 0, err
 }
 
-func (s *Service) raiseIdentityBudgetAlert(notifier *NotificationService, id string, b budget.IdentityBudgetData, threshold int) {
+func (s *Service) raiseIdentityBudgetAlert(notifier *NotificationService, id string, b budget.IdentityBudgetData, threshold int, logOnly bool) {
 	name, who := s.identityBudgetName(b.Scope, b.Key), "user"
 	if b.Scope == models.IdentityBudgetAgentType {
 		who = "agent type"
+	}
+	mode := models.BudgetModeEnforce
+	if logOnly {
+		mode = models.BudgetModeLogOnly
 	}
 	period, end := string(b.Period.Effective()), b.PeriodEnd.Add(time.Second)
 	if notifier != nil {
 		title := fmt.Sprintf("%s Budget Alert: %s at %d%% Usage", strings.ToUpper(who[:1])+who[1:], name, threshold)
 		err := notifier.NotifyTemplate(id, title, "identity_budget_alert.tmpl", map[string]any{
 			"Title": title, "Who": who, "Name": name, "Threshold": threshold, "CurrentUsage": b.Usage, "Budget": b.Limit,
-			"Period": period, "StartDate": b.PeriodStart, "EndDate": b.PeriodEnd,
+			"Period": period, "StartDate": b.PeriodStart, "EndDate": b.PeriodEnd, "LogOnly": logOnly,
 		}, models.NotifyAdmins, NotifyOptions{Link: "/admin/identity-budgets"})
 		if err != nil {
 			logger.Errorf("budget alert %s: notifying administrators: %v", id, err)
@@ -94,7 +98,7 @@ func (s *Service) raiseIdentityBudgetAlert(notifier *NotificationService, id str
 	if s.EventBus != nil {
 		err := eventbridge.PublishLocal(s.EventBus, "control", budget.TopicIdentityThreshold, map[string]any{
 			"budget_id": b.ID, "scope": b.Scope, "key": b.Key, "name": name, "threshold": threshold, "spent": b.Usage, "budget": b.Limit,
-			"period": period, "period_start": b.PeriodStart.UTC().Format(time.RFC3339), "period_end": end.UTC().Format(time.RFC3339),
+			"mode": mode, "period": period, "period_start": b.PeriodStart.UTC().Format(time.RFC3339), "period_end": end.UTC().Format(time.RFC3339),
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
 		})
 		if err != nil {

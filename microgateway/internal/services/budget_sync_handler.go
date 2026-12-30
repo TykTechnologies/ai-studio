@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -89,6 +90,10 @@ type BudgetSyncPayload struct {
 	// gateway's set is left alone.
 	IdentityBudgets  []budget.IdentityBudgetData `json:"identity_budgets,omitempty"`
 	IdentityIncluded bool                        `json:"identity_included,omitempty"`
+
+	// LogOnlyIdentityBudgets are the budgets of that set that Settings have in
+	// log-only mode.
+	LogOnlyIdentityBudgets []budget.IdentityBudgetData `json:"log_only_identity_budgets,omitempty"`
 
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation on the control plane rewrote stored costs: this sync's
@@ -450,7 +455,7 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 
 	h.identityRecalculated = h.identityRecalculated || payload.SpendRecalculated
 	if payload.IdentityIncluded {
-		h.syncIdentityBudgets(payload.IdentityBudgets, h.identityRecalculated)
+		h.syncIdentityBudgets(slices.Concat(payload.IdentityBudgets, payload.LogOnlyIdentityBudgets), h.identityRecalculated)
 		h.identityRecalculated = false
 	}
 

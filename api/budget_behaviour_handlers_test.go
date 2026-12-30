@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -81,7 +82,8 @@ func TestBudgetSettings_API(t *testing.T) {
 				`{"alert_thresholds":[1,2,3,4,5,6,7,8,9,10,11]}`: "at most 10",
 				`{"alert_thresholds":[50.5]}`:                    "malformed",
 				`{"alert_thresholds":"50"}`:                      "malformed",
-				`{"mode":"log_only"}`:                            "malformed",
+				`{"mode":"off"}`:                                 "mode must be",
+				`{"action":"downgrade"}`:                         "malformed",
 			} {
 				w := do("PATCH", path, json.RawMessage(body))
 				assert.Equal(t, http.StatusBadRequest, w.Code, body)
@@ -189,5 +191,95 @@ func TestBudgetSettings_CommunityAnswers402(t *testing.T) {
 	}
 	for _, scope := range []models.BudgetScope{models.BudgetScopeApp, models.BudgetScopeTeam} {
 		assert.False(t, api.service.AppliesBudgetBehaviour(scope))
+	}
+}
+
+// logOnlyBudgets is a budget service that applies log-only mode.
+type logOnlyBudgets struct{ budget.Service }
+
+func (logOnlyBudgets) CheckBudgetLogOnly(*models.App, *models.LLM) ([]*budget.Refusal, error) {
+	return nil, nil
+}
+
+func TestBudgetSettings_Mode(t *testing.T) {
+	withEnterpriseBudgets(t)
+	api, admin, member := setupAuthzAPI(t)
+	api.service.Projects = &roleSpy{db: api.service.DB}
+	paths := budgetSettingsPaths(t, api)
+	do := func(method, path string, body any) *httptest.ResponseRecorder {
+		return apitest.PerformAuthRequest(api.router, method, "/api/v1"+path, body, admin.APIKey)
+	}
+	noMode := map[string]bool{"team": true, "project": true}
+	logOnly := map[string]any{"mode": models.BudgetModeLogOnly}
+
+	// A build that would go on refusing takes no log-only mode.
+	real := api.service.Budget
+	api.service.Budget = struct{ budget.Service }{real}
+	for name, p := range paths {
+		got := budgetSettingsOf(t, do("GET", p[0], nil))
+		assert.False(t, got.ModeAvailable, name)
+		if !noMode[name] {
+			w := do("PATCH", p[0], logOnly)
+			assert.Equal(t, http.StatusConflict, w.Code, "%s: %s", name, w.Body.String())
+		}
+	}
+
+	api.service.Budget = logOnlyBudgets{real}
+	for name, p := range paths {
+		if noMode[name] {
+			w := do("PATCH", p[0], logOnly)
+			assert.Equal(t, http.StatusBadRequest, w.Code, name)
+			assert.Contains(t, w.Body.String(), "enforcement setting", name)
+			got := budgetSettingsOf(t, do("GET", p[0], nil))
+			assert.Empty(t, got.Mode, name)
+			assert.False(t, got.ModeAvailable, name)
+			continue
+		}
+		got := budgetSettingsOf(t, do("GET", p[0], nil))
+		assert.Equal(t, models.BudgetModeEnforce, got.Mode, name)
+		assert.True(t, got.ModeAvailable, name)
+		assert.Nil(t, got.LogOnlyHits, name)
+		require.NotNil(t, got.SomeEdgesWithoutLogOnlyBudgets, name)
+		assert.False(t, *got.SomeEdgesWithoutLogOnlyBudgets, name)
+
+		got = budgetSettingsOf(t, do("PATCH", p[0], logOnly))
+		assert.Equal(t, models.BudgetModeLogOnly, got.Mode, name)
+		got = budgetSettingsOf(t, do("PATCH", p[0], map[string]any{"alert_thresholds": []int{50}}))
+		assert.Equal(t, models.BudgetModeLogOnly, got.Mode, "%s: a mode that is not sent stays", name)
+	}
+
+	// An older Microgateway, and the hits, are shown.
+	var app models.App
+	require.NoError(t, api.service.DB.First(&app, "name = ?", "A").Error)
+	require.NoError(t, api.service.DB.Create(&models.EdgeInstance{EdgeID: "old", Status: models.EdgeStatusConnected}).Error)
+	api.service.CountLogOnlyBudgetHits([]*models.ComplianceEvent{{
+		EventType: budget.LogOnlyEvent, FilterScope: budget.LogOnlyEventScope, TimeStamp: time.Now(),
+		Metadata: fmt.Sprintf(`{"budget_scope":"app","budget_id":%d,"hits":3}`, app.ID),
+	}})
+	got := budgetSettingsOf(t, do("GET", paths["app"][0], nil))
+	require.NotNil(t, got.LogOnlyHits)
+	assert.EqualValues(t, 3, got.LogOnlyHits.Count)
+	assert.True(t, *got.SomeEdgesWithoutLogOnlyBudgets)
+	require.Len(t, got.EdgesWithoutLogOnlyBudgets, 1)
+	assert.Equal(t, "old", got.EdgesWithoutLogOnlyBudgets[0].EdgeID)
+	assert.Equal(t, models.BudgetModeEnforce, budgetSettingsOf(t, do("PATCH", paths["app"][0], map[string]any{"mode": "enforce"})).Mode)
+
+	// A Lead sets the thresholds of a member's budget, not its mode, and is
+	// not told which Microgateways there are.
+	var p models.Project
+	require.NoError(t, api.service.DB.First(&p, "budget_code = ?", "P-1").Error)
+	api.service.Projects = &roleSpy{db: api.service.DB, roles: map[uint]map[uint]string{member.ID: {p.ID: models.ProjectRoleLead}}}
+	for _, name := range []string{"member", "agent"} {
+		for _, body := range []map[string]any{{"mode": "enforce"}, {"mode": "log_only"}, {"mode": "enforce", "alert_thresholds": []int{70}}} {
+			w := apitest.PerformAuthRequest(api.router, "PATCH", "/api/v1"+paths[name][0], body, member.APIKey)
+			assert.Equal(t, http.StatusForbidden, w.Code, "%s %v: %s", name, body, w.Body.String())
+			assert.Equal(t, authz.CodeProjectRoleLimit, decodeErrorCode(t, w.Body.Bytes()))
+		}
+		w := apitest.PerformAuthRequest(api.router, "PATCH", "/api/v1"+paths[name][0], map[string]any{"alert_thresholds": []int{60}}, member.APIKey)
+		got := budgetSettingsOf(t, w)
+		assert.Equal(t, models.BudgetModeLogOnly, got.Mode, "%s: unchanged", name)
+		assert.Equal(t, []int{60}, got.AlertThresholds)
+		assert.True(t, *got.SomeEdgesWithoutLogOnlyBudgets)
+		assert.Empty(t, got.EdgesWithoutLogOnlyBudgets)
 	}
 }

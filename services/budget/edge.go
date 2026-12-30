@@ -36,6 +36,13 @@ type EdgeBudgetSettings struct {
 	ScopeID uint               `json:"scope_id"`
 	Mode    string             `json:"mode,omitempty"`
 	models.BudgetExhaustion
+	// Limit is the amount of an App, LLM or project member budget with a mode,
+	// nil without a budget. It holds over the edge's configuration, which says
+	// 0 (none) for a log-only budget and may be older than the mode.
+	Limit *float64 `json:"limit,omitempty"`
+	// Block is why a log-only budget would refuse whatever the spend says: its
+	// spend is in several currencies.
+	Block string `json:"block,omitempty"`
 }
 
 // EdgeRefuser is implemented by budget and team budget services that say which
