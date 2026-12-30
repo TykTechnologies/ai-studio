@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -286,6 +287,41 @@ func TestPruneVCSRepositories_Held_Postgres(t *testing.T) {
 	}
 	require.NoError(t, pruner.Commit().Error)
 	assert.Empty(t, <-got)
+}
+
+// So it is on SQLite, also when the transaction has not written anything before.
+func TestPruneVCSRepositories_HeldSQLite(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	now := time.Now().UTC()
+	storeRepositories(t, db, 1, 1, now.Add(-time.Hour))
+	// A connection whose transactions lock nothing when they begin.
+	var file string
+	require.NoError(t, db.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file).Error)
+	deferred, err := gorm.Open(sqlite.Open(file+"?_busy_timeout=10000"), &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := deferred.DB()
+	require.NoError(t, err)
+	defer conn.Close()
+	writer := deferred.Begin()
+	defer writer.Rollback()
+	held, err := models.HoldVCSRepositories(writer, []uint{1})
+	require.NoError(t, err)
+	assert.Equal(t, map[uint]bool{1: true}, held)
+	pruned := make(chan int64, 1)
+	go func() {
+		n, err := models.PruneVCSRepositories(db, now, nil)
+		assert.NoError(t, err)
+		pruned <- n
+	}()
+	select {
+	case <-pruned:
+		t.Error("it did not wait for the transaction")
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, writer.Create(vcsCall(2, "s", 1, "r", 0)).Error)
+	require.NoError(t, writer.Commit().Error)
+	assert.Zero(t, <-pruned)
 }
 
 // A call that is stored after the pruner looked keeps its repository.

@@ -89,7 +89,7 @@ func (s *repositories) hold(tx *gorm.DB, ids []uint) error {
 	if err != nil {
 		return err
 	}
-	if len(held) < len(ids) {
+	if slices.ContainsFunc(ids, func(id uint) bool { return !held[id] }) {
 		return &repositoriesGoneError{ids: len(ids), held: held}
 	}
 	return nil
@@ -97,7 +97,9 @@ func (s *repositories) hold(tx *gorm.DB, ids []uint) error {
 
 // store runs fn, which stores records and calls hold in one transaction. If a
 // repository is gone, it is created again; if one is gone again, its records are
-// stored without it, which is no reason to lose spend.
+// stored without it, which is no reason to lose spend. Each further round has fewer
+// repositories, so it ends. fn can run several times: it assigns the ids of all
+// other rows it stores anew.
 func (s *repositories) store(records []*models.LLMChatRecord, fn func() error) error {
 	err := fn()
 	for first := true; ; first = false {

@@ -99,10 +99,16 @@ func VCSRepositoryIDs(db *gorm.DB, refs []vcsref.Reference) (map[string]uint, er
 // HoldVCSRepositories returns which of the repositories, by id, are stored, and
 // keeps PruneVCSRepositories from deleting them until tx ends. Who writes a
 // reference to one calls it in the same transaction: an id read before can be of
-// a repository that is gone by now. On SQLite, call it after a write, which keeps
-// every other writer out.
+// a repository that is gone by now.
 func HoldVCSRepositories(tx *gorm.DB, ids []uint) (map[uint]bool, error) {
 	held := make(map[uint]bool, len(ids))
+	if len(ids) > 0 && tx.Dialector.Name() != "postgres" {
+		// SQLite has no row locks. A write, of no row too, keeps every other writer
+		// out until tx ends.
+		if err := tx.Exec("UPDATE vcs_repositories SET id = id WHERE 0").Error; err != nil {
+			return nil, err
+		}
+	}
 	for chunk := range slices.Chunk(ids, repositoryBatch) {
 		var found []uint
 		if err := tx.Model(&VCSRepository{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
@@ -149,6 +155,7 @@ func PruneVCSRepositories(db *gorm.DB, before time.Time, next func() bool) (dele
 		if len(unused) == 0 {
 			continue
 		}
+		var n int64
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			if tx.Dialector.Name() == "postgres" {
 				// One that is held is in use. The delete looks for references
@@ -161,11 +168,12 @@ func PruneVCSRepositories(db *gorm.DB, before time.Time, next func() bool) (dele
 				unused = locked
 			}
 			res := unreferenced(tx).Where("id IN ?", unused).Delete(&VCSRepository{})
-			deleted += res.RowsAffected
+			n = res.RowsAffected
 			return res.Error
 		}); err != nil {
 			return deleted, err
 		}
+		deleted += n
 	}
 	return deleted, nil
 }
