@@ -21,6 +21,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 )
 
+// seededUsers is how many developers seed.sql creates.
+const seededUsers = 10000
+
 type options struct {
 	url       string
 	rate      float64
@@ -44,13 +47,22 @@ func main() {
 	flag.StringVar(&o.url, "url", "http://localhost:8080", "Studio")
 	flag.Float64Var(&o.rate, "rate", 579, "decisions per second")
 	flag.IntVar(&o.batch, "batch", 60, "decisions per upload")
-	flag.IntVar(&o.users, "users", 10000, "developers, each with a token from seed.sql")
+	flag.IntVar(&o.users, "users", seededUsers, "developers, each with a token from seed.sql")
 	flag.IntVar(&o.inflight, "inflight", 2000, "uploads at a time; more are counted as not sent")
 	flag.DurationVar(&o.duration, "for", time.Minute, "how long")
 	flag.Float64Var(&o.deny, "deny", 0.01, "share of denied calls")
 	flag.Float64Var(&o.gap, "gap", 0.32, "share of calls that the rules could not decide in full")
 	flag.BoolVar(&o.oneUser, "one-user", false, "all uploads are of one developer")
 	flag.Parse()
+	if o.rate <= 0 || o.inflight < 1 {
+		log.Fatal("-rate and -inflight must be above 0")
+	}
+	if o.batch < 1 || o.batch > toolrules.MaxBatch {
+		log.Fatalf("-batch must be from 1 to %d", toolrules.MaxBatch)
+	}
+	if o.users < 1 || o.users > seededUsers {
+		log.Fatalf("-users must be from 1 to %d, the developers in seed.sql", seededUsers)
+	}
 	if err := run(o); err != nil {
 		log.Fatal(err)
 	}
@@ -177,11 +189,12 @@ func report(o options, results []result, notSent int, took time.Duration) {
 			latency = append(latency, r.latency)
 		}
 	}
+	slices.Sort(latency)
+	slices.Sort(lag)
 	at := func(d []time.Duration, q float64) string {
 		if len(d) == 0 {
 			return "-"
 		}
-		slices.Sort(d)
 		return d[min(len(d)-1, int(q*float64(len(d))))].Round(100 * time.Microsecond).String()
 	}
 	var answers []string
