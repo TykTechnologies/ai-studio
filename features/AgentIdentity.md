@@ -73,7 +73,7 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 ## On the Microgateway
 
-- **Snapshot:** `agent_apps` carries each agent App, whatever its status, with its approved bindings (`grpc/snapshot_agents.go`). It is in the checksum.
+- **Snapshot:** `agent_apps` carries each agent App, whatever its status, with its approved bindings (`grpc/snapshot_agents.go`). It is not in the checksum, so a change never marks edges Pending: the same list travels live with the token binding table, and the heartbeat's `agents_hash` repairs a missed one.
 - **Status push:** the suspended list travels with the token binding table (debounced by 1 s) and wins over the snapshot (`microgateway/internal/services/agent_apps.go`). The heartbeat's `agent_status_hash` repairs a missed push.
 - **Older edges** have no registry. The hub sends them a suspended agent as an inactive App.
 - **Resolution** (`pkg/agentregistry`): the verified actor's binding, else the client's, else the App itself when it is an agent. A subject that is bound as an agent is refused with `invalid_token`. So is a token for a user whose client is bound as an Entra agent, when it lacks the claims of an agent or they name none ([TokenAuth.md](TokenAuth.md)).
