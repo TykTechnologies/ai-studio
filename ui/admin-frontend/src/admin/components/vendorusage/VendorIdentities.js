@@ -30,7 +30,8 @@ import {
 } from "../../services/vendorConnectorsService";
 import { PrimaryButton } from "../../styles/sharedStyles";
 
-const label = (identity) => identity.name || `User ${identity.id}`;
+// A vendor can give a name again to another account, so the id is shown too.
+const label = ({ id, name }) => (name ? `${name} (ID ${id})` : `User ${id}`);
 
 // IdentityDialog says which Studio user a vendor's user is.
 const IdentityDialog = ({ vendor, identity, onClose, onSaved }) => {

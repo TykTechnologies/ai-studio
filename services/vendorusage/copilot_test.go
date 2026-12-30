@@ -224,11 +224,13 @@ func TestCopilot_KeyConfigAndTest(t *testing.T) {
 // Only 204 says that there was no use.
 func TestCopilot_EmptyAnswer(t *testing.T) {
 	netguardtest.AllowInternal(t)
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
 	defer server.Close()
 	a := &Account{Key: "k", URL: server.URL, Config: map[string]string{organizationField: "o"}, wait: noWait}
 	_, err := copilot.Fetch(context.Background(), a, dec1)
-	assert.ErrorContains(t, err, "the answer is empty")
+	assert.ErrorIs(t, err, errEmpty)
+	assert.Equal(t, 1, asked, "it is not tried again")
 }
 
 // Only a file can be larger than other answers.

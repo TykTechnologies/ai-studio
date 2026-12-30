@@ -101,7 +101,7 @@ func (a *Account) do(req *http.Request, most int, timeout time.Duration) ([]byte
 		switch _, refused := netguard.Refusal(err); {
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()
-		case refused || errors.Is(err, errTooLarge):
+		case refused || errors.Is(err, errTooLarge) || errors.Is(err, errEmpty):
 			return nil, nil, err
 		case errors.As(err, &status) && status.Status != http.StatusTooManyRequests && status.Status < 500:
 			return nil, nil, err
@@ -120,7 +120,10 @@ func (a *Account) do(req *http.Request, most int, timeout time.Duration) ([]byte
 	}
 }
 
-var errTooLarge = errors.New("the answer is too large")
+var (
+	errTooLarge = errors.New("the answer is too large")
+	errEmpty    = errors.New("the answer is empty")
+)
 
 func (a *Account) once(client *http.Client, req *http.Request, most int) ([]byte, http.Header, error) {
 	resp, err := client.Do(req)
@@ -139,7 +142,7 @@ func (a *Account) once(client *http.Client, req *http.Request, most int) ([]byte
 	case resp.StatusCode/100 != 2:
 		return nil, resp.Header, &StatusError{Status: resp.StatusCode, Reason: a.clean(reason(body))}
 	case len(body) == 0 && resp.StatusCode != http.StatusNoContent:
-		return nil, nil, errors.New("the answer is empty")
+		return nil, nil, errEmpty
 	}
 	return body, resp.Header, nil
 }

@@ -36,9 +36,9 @@ describe("VendorIdentities", () => {
     expect(await screen.findByTestId("vendor-identity-1")).toHaveTextContent(/octo-ana.*2026-12-27.*Ana \(ana@example.com\)/);
     expect(screen.getByTestId("vendor-identity-2")).toHaveTextContent("Not set");
     expect(screen.getByLabelText("Only without a Studio user (1)")).not.toBeChecked();
-    expect(screen.queryByLabelText("Remove the Studio user of octo-ben")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Remove the Studio user of octo-ben (ID 2)")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("Set the Studio user of octo-ben"));
+    fireEvent.click(screen.getByLabelText("Set the Studio user of octo-ben (ID 2)"));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(within(dialog).getByText("Enter an email address.")).toBeInTheDocument();
@@ -52,7 +52,7 @@ describe("VendorIdentities", () => {
     expect(apiClient.put).toHaveBeenLastCalledWith(`${path}/2`, { email: "ben@example.com" });
     expect(apiClient.get).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(screen.getByLabelText("Remove the Studio user of octo-ana"));
+    fireEvent.click(screen.getByLabelText("Remove the Studio user of octo-ana (ID 1)"));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith(`${path}/1`));
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(3));
   });
@@ -86,18 +86,27 @@ describe("VendorIdentities", () => {
     let slow;
     apiClient.get.mockImplementationOnce(() => new Promise((resolve) => (slow = resolve)));
     renderIt();
-    fireEvent.click(screen.getByLabelText(/^Only without/));
     respond([ben]);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
-    await act(async () => slow({ data: { data: [], total: 0, unmapped: 0 } }));
-    expect(await screen.findByTestId("vendor-identity-1")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/^Only without/));
+    expect(await screen.findByTestId("vendor-identity-2")).toBeInTheDocument();
+    await act(async () => slow({ data: { data: [ana], total: 1, unmapped: 0 } }));
+    expect(screen.getByTestId("vendor-identity-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("vendor-identity-1")).not.toBeInTheDocument();
+  });
+
+  test("two accounts with the same name can be told apart", async () => {
+    respond([ana, { ...ben, name: ana.name }]);
+    renderIt();
+    expect(await screen.findByTestId("vendor-identity-1")).toHaveTextContent("octo-ana (ID 1)");
+    fireEvent.click(screen.getByLabelText("Set the Studio user of octo-ana (ID 2)"));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Studio user of octo-ana (ID 2)");
   });
 
   test("an action that ends after a new search shows that search", async () => {
     let removed;
     apiClient.delete.mockImplementationOnce(() => new Promise((resolve) => (removed = resolve)));
     renderIt();
-    fireEvent.click(await screen.findByLabelText("Remove the Studio user of octo-ana"));
+    fireEvent.click(await screen.findByLabelText("Remove the Studio user of octo-ana (ID 1)"));
     fireEvent.click(screen.getByLabelText(/^Only without/));
     await waitFor(() => expect(lastParams().unmapped).toBe(true));
     await act(async () => removed({}));

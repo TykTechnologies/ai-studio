@@ -312,9 +312,11 @@ func ImportAccounts(db *gorm.DB, vendor string, file io.Reader) (*ImportResult, 
 				ids[a.Name] = append(ids[a.Name], a.ID)
 			}
 		}
-		emails := make([]string, len(lines))
-		for i, l := range lines {
-			emails[i] = l.email
+		var emails []string
+		for _, l := range lines {
+			if len(ids[l.name]) == 1 {
+				emails = append(emails, l.email)
+			}
 		}
 		people, err := usersByEmail(tx, emails)
 		if err != nil {
