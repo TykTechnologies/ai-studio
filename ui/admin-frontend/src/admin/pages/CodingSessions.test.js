@@ -129,6 +129,10 @@ describe("Cost by repository", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
     expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(screen.getByText(/Only the most expensive repositories/)).toBeInTheDocument();
+
+    // Another period starts with a few again.
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-12-02" } });
+    expect(await screen.findByRole("button", { name: "Show all 12" })).toBeInTheDocument();
   });
 
   it("tells none from an error", async () => {

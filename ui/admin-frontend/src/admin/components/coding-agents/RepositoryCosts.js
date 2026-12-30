@@ -17,6 +17,7 @@ const RepositoryCosts = ({ start, end }) => {
 
   useEffect(() => {
     let current = true;
+    setAll(false);
     codingSessionService
       .usageByRepository({ start_date: start, end_date: end })
       .then((res) => {
