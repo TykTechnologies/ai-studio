@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/microgateway_management"
 	"github.com/rs/zerolog/log"
@@ -349,6 +350,11 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 			return fmt.Errorf("failed to clear the app's kind: %w", err)
 		}
 
+		// The grants below are the plugin's, not those the control plane's
+		// guardrail capability was attested for: the strictest applies, until
+		// the control plane's next word on the App.
+		app.CurrentGuardrailCapability = string(guardrails.CapabilityActing)
+
 		// Upsert the app record. Unscoped: a config sync may have retired
 		// (soft-deleted) the App; storing it brings it back.
 		if upsertErr := tx.Unscoped().Where("id = ?", req.AppId).
@@ -366,6 +372,8 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 				"metadata":          app.Metadata,
 				"updated_at":        app.UpdatedAt,
 				"deleted_at":        nil,
+
+				"current_guardrail_capability": app.CurrentGuardrailCapability,
 			}).
 			FirstOrCreate(app).Error; upsertErr != nil {
 			return fmt.Errorf("failed to upsert app: %w", upsertErr)

@@ -178,6 +178,15 @@ type App struct {
 	// acted on (MemberKey).
 	Kind string `gorm:"size:32;not null;default:''" json:"-"`
 
+	// CurrentGuardrailCapability is the App's guardrail capability as the
+	// control plane had it with the grants stored here (read_only, read_tools
+	// or acting), written in the same transaction as they are. The guardrails
+	// apply the stricter of it and the pushed one (services.
+	// strictestCapability). "" is not known: an App stored before this
+	// column, or by an older control plane, whose Apps leave a known value as
+	// it is, except in a snapshot, which always replaces it.
+	CurrentGuardrailCapability string `gorm:"size:16;not null;default:''" json:"-"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`

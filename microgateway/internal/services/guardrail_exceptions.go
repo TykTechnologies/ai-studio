@@ -5,9 +5,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 )
 
@@ -21,15 +23,54 @@ import (
 // exception retired or changed on the hub keeps applying here until the edge
 // applies the next snapshot. A snapshot with none removes the source, so
 // requests are screened exactly as before exceptions existed.
+//
+// The capability does not wait for a snapshot when it gets stricter: an App
+// reaches the edge without a push, with its current capability
+// (database.App.CurrentGuardrailCapability), and the stricter of the two
+// applies. A looser one takes effect with the next snapshot.
+
+// strictestCapability is the capability the guardrails apply for an App: the
+// stricter of the pushed one, of the snapshot last applied, and the one the
+// App was last stored with. It is read from the database for each request that
+// needs it, so it holds after a restart and for edges that share a database.
+// An App that is not there (a retired one is not), or a failed read, is acting.
+func strictestCapability(ctx context.Context, db *gorm.DB, appID uint, pushed guardrails.Capability) guardrails.Capability {
+	if pushed.Effective() == guardrails.CapabilityActing {
+		return pushed // nothing is stricter
+	}
+	var stored []string
+	if err := db.WithContext(ctx).Model(&database.App{}).Where("id = ?", appID).
+		Pluck("current_guardrail_capability", &stored).Error; err != nil {
+		log.Warn().Err(err).Uint("app_id", appID).Msg("Could not read an App's guardrail capability; treating it as acting")
+		return guardrails.CapabilityActing
+	}
+	if len(stored) == 0 {
+		return guardrails.CapabilityActing
+	}
+	if stored[0] == "" { // not known, which is not the same as unattested
+		return pushed
+	}
+	return guardrails.Stricter(pushed, guardrails.Capability(stored[0]))
+}
 
 // edgeExceptionSource serves one applied snapshot's exceptions.
 type edgeExceptionSource struct {
+	db    *gorm.DB
 	byApp map[uint]*guardrails.AppExceptions
 }
 
-// AppExceptions implements scripting.ExceptionSource.
-func (s *edgeExceptionSource) AppExceptions(_ context.Context, appID uint) *guardrails.AppExceptions {
-	return s.byApp[appID]
+// AppExceptions implements scripting.ExceptionSource. An exception outside
+// the floor of a capability that got stricter since the snapshot is not left
+// out: the guardrails ignore it, and record that they did.
+func (s *edgeExceptionSource) AppExceptions(ctx context.Context, appID uint) *guardrails.AppExceptions {
+	app := s.byApp[appID]
+	if app == nil {
+		return nil
+	}
+	return &guardrails.AppExceptions{
+		Capability: strictestCapability(ctx, s.db, appID, app.Capability),
+		Exceptions: app.Exceptions,
+	}
 }
 
 // Hit implements scripting.ExceptionSource: the hit is reported to the hub
@@ -42,8 +83,8 @@ func (s *edgeExceptionSource) Hit(id uint) {
 
 // installGuardrailExceptions registers the snapshot's exceptions as the
 // guardrails' exception source, or none when it has none.
-func installGuardrailExceptions(cfgs []*pb.GuardrailExceptionConfig) {
-	src := &edgeExceptionSource{byApp: map[uint]*guardrails.AppExceptions{}}
+func installGuardrailExceptions(db *gorm.DB, cfgs []*pb.GuardrailExceptionConfig) {
+	src := &edgeExceptionSource{db: db, byApp: map[uint]*guardrails.AppExceptions{}}
 	for _, c := range cfgs {
 		if c == nil || c.Id == 0 || c.AppId == 0 || c.FilterId == 0 {
 			continue
@@ -148,18 +189,19 @@ func (c *exceptionHitCounts) RequeueCounts(counts map[uint32]uint32) {
 // (scripting.CapabilitySource), which counts in the checksum, so a
 // capability attested, lowered or reset on the hub marks the edge pending.
 type edgeCapabilitySource struct {
+	db    *gorm.DB
 	byApp map[uint]guardrails.Capability
 }
 
 // AppCapability implements scripting.CapabilitySource.
-func (s *edgeCapabilitySource) AppCapability(_ context.Context, appID uint) guardrails.Capability {
-	return s.byApp[appID]
+func (s *edgeCapabilitySource) AppCapability(ctx context.Context, appID uint) guardrails.Capability {
+	return strictestCapability(ctx, s.db, appID, s.byApp[appID])
 }
 
 // installGuardrailCapabilities registers the snapshot's capabilities, or
 // none (every app unattested). An unknown value is left out (acting).
-func installGuardrailCapabilities(cfgs []*pb.AppGuardrailCapabilityConfig) {
-	src := &edgeCapabilitySource{byApp: map[uint]guardrails.Capability{}}
+func installGuardrailCapabilities(db *gorm.DB, cfgs []*pb.AppGuardrailCapabilityConfig) {
+	src := &edgeCapabilitySource{db: db, byApp: map[uint]guardrails.Capability{}}
 	for _, c := range cfgs {
 		if c == nil || c.AppId == 0 {
 			continue
