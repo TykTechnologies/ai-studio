@@ -375,7 +375,7 @@ Alerts need the alert action, so a filter that blocks raises none. Whatever its 
 There are two ways to see what a guardrail finds before it acts:
 
 - **[Log-only mode](./filters.md#log-only-mode)** (from 2.4) keeps the actions as you configured them and records which of them would have applied. To go live, you only change the mode. Use this one to try out a guardrail.
-- **[Shadow](#shadow-don-t-wait)** is for a guardrail that is only meant to log: all its actions are `log`, and the traffic doesn't wait for it.
+- **[Shadow](#shadow-don-t-wait)** is for a guardrail that is only meant to log: all its actions are `log` or `alert`. The traffic doesn't wait for it, as in log-only mode.
 
 ### Shadow (don't wait)
 

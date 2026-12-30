@@ -217,6 +217,7 @@ The admin UI shows objects with a `managed_by` as externally managed (below).
 ### Filters and guardrails (Enterprise)
 
 - `kind` is `script` (the default) or `guardrail`; a guardrail's `config` holds its provider settings. The stored configuration is normalized, so re-applying the same configuration is a no-op.
+- `mode` is `enforce` (the default) or `log_only`. Leave it out, and a [log-only filter](./filters.md#log-only-mode) enforces from the next apply.
 - An unknown provider or invalid configuration is a 400, with nothing written.
 
 ### Teams (Enterprise)

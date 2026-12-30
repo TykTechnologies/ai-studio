@@ -832,7 +832,7 @@ output := {
 
 ## Log-only mode
 
-From 2.4, any filter can run in log-only mode, so that you can try it on real traffic before it blocks or changes anything. The filter runs as configured and records what it would have done as [compliance events](#compliance-event-reporting). The traffic goes on as if the filter were not attached, even when the filter fails or runs out of time.
+From 2.4, any filter can run in log-only mode, so that you can try it on real traffic before it blocks or changes anything. The filter runs as configured and records what it would have done as [compliance events](#compliance-event-reporting). The traffic goes on as if the filter were not attached, even when the filter fails or runs out of time. **So what the filter should block or redact reaches the vendor**, and the [proxy log](#filters-and-proxy-logs) if it stores bodies.
 
 It works for scripts and for [guardrails](./guardrails.md), on LLM requests, LLM responses (streams included), chats and tool calls. Filters are an Enterprise feature.
 
@@ -857,7 +857,7 @@ Open **Compliance** to see the events. The description of each one starts with "
 | Event type | Meaning |
 |---|---|
 | `filter.log_only` | A script would have blocked the traffic or rewritten it. |
-| `guardrail.…` | The guardrail's own events, as when it enforces. |
+| `guardrail.*` | The guardrail's own events, as when it enforces. |
 | `filter.error` | The filter failed or ran out of time, so it checked nothing. |
 | `filter.unscreened` | The filter was not given the traffic, for example because an answer was too large. |
 
@@ -881,22 +881,22 @@ A guardrail in log-only mode raises no `guardrail.outcome.*` events, as it did n
 
 ### What is not checked
 
-Log-only response filters read a copy of the answer. The gateway limits how much it does for them, so that a filter on trial can't slow down the traffic. These answers go out as usual and are recorded as `filter.unscreened`:
+Log-only response filters read a copy of the answer. The gateway limits how much it does for them, so that a filter on trial can't slow down the traffic. These answers go out as usual. For scripts and guardrails, they are recorded as `filter.unscreened`:
 
 - An answer over the gateway's [response size limit](./proxy.md#large-answers), 50 MiB by default.
 - An answer that comes while the gateway process already holds 256 MiB for these checks, or runs 64 of them.
 - The part of an answer that is left when its check has run for 30 seconds.
 - Streams of Bedrock's `invoke-with-response-stream`.
 
-One answer takes two to three times its size of the 256 MiB while it is checked. If you raise `GATEWAY_MAX_RESPONSE_SIZE` on a Microgateway far above the default, expect very large answers to be recorded as not checked.
+While an answer is checked, it counts toward the 256 MiB with two to three times its size. If you raise `GATEWAY_MAX_RESPONSE_SIZE` on a Microgateway far above the default, expect very large answers to be recorded as not checked.
 
 **All log-only guardrails**, for responses too, also share the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). A check that doesn't fit is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`.
 
-**Very large answers aren't checked.** The check is dropped, even when the pool is empty, if it needs more than half of `GUARDRAIL_SHADOW_QUEUE_BYTES`: 32 MiB with the default setting. The text to check and the raw body count together, so an answer that is itself smaller than 32 MiB can be too large. To notice this, look for `guardrail.unscanned` events with the reason `shadow_dropped`. To have larger answers checked, raise the setting.
+**Very large answers aren't checked.** The check is dropped, even when the pool is empty, if it needs more than half of `GUARDRAIL_SHADOW_QUEUE_BYTES`: 32 MiB with the default setting. The text to check and the raw body count together, so an answer that is itself smaller than 32 MiB can be too large. To notice this, look for `guardrail.unscanned` events with the reason `shadow_dropped`. To have larger answers checked, raise the setting. The half is for everything of one App that is waiting, so while other checks of the App wait, smaller answers can be dropped too.
 
 ### Edge gateways
 
-A Microgateway from before 2.4 doesn't know log-only mode and would enforce the filter. AI Studio therefore sends log-only filters to a namespace only when every Microgateway in it supports them. As long as one older Microgateway is there and isn't disconnected, **no** Microgateway in that namespace gets its log-only filters. The filter's page then shows a warning. It names the older Microgateways if you have the `edges:read` permission.
+A Microgateway from before 2.4 doesn't know log-only mode and would enforce the filter. AI Studio therefore sends log-only filters to a namespace only when every Microgateway in it that isn't disconnected supports them. As long as there is an older one, **no** Microgateway in that namespace gets its log-only filters. The filter's page then shows a warning. It names the older Microgateways if you have the `edges:read` permission.
 
 Upgrade or remove the older Microgateways to run the filter there. Within about two minutes, the namespace's configuration has the log-only filters again, and its Microgateways show as pending. Push the configuration to them.
 

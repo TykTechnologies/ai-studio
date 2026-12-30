@@ -100,7 +100,7 @@ The configuration checksum includes objects that need to be synchronized to edge
 - **LLM Configurations** - AI provider settings and credentials
 - **Tools** - REST API tool configurations with OpenAPI specs and encrypted auth keys
 - **Datasources** - Vector store configurations with encrypted connection strings and embedder credentials
-- **Filters** - Request/response processing rules ([log-only filters](./filters.md#edge-gateways) only if every edge in the namespace supports them)
+- **Filters** - Request/response processing rules ([log-only filters](./filters.md#edge-gateways) only if every edge in the namespace that isn't disconnected supports them)
 - **Plugins** - Gateway plugin configurations
 - **Model Prices** - Cost tracking configurations
 - **Model Routers** - Request routing rules (Enterprise)
@@ -654,7 +654,7 @@ Edges keep some keys unique: LLM and tool slugs, model price model and vendor pa
 
 Attachments that an edge does not receive are handled the same way. An edge receives the filters and plugins of its own namespace and the global ones, and nothing filed under another namespace. So:
 
-- An LLM or tool attached to a filter or plugin that the edge does not receive is left out, and never serves without it. For example, a global LLM using a filter or plugin filed under another namespace is left out on that namespace's edges.
+- An LLM or tool attached to a filter or plugin that the edge does not receive is left out, and never serves without it. For example, a global LLM using a filter or plugin filed under another namespace is left out on that namespace's edges. The exception is a [log-only filter](./filters.md#edge-gateways) that AI Studio holds back: the LLM or tool serves without it.
 - An endpoint (tool, datasource, router or plugin endpoint) whose auth plugin the edge does not receive is left out, instead of falling back to App keys.
 - A plugin left out because of this takes the LLMs that run it along.
 - Deactivating or deleting a filter or plugin detaches it, as before. It does not leave anything out.
