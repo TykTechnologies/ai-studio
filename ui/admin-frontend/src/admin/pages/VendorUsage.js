@@ -275,36 +275,38 @@ const VendorUsage = () => {
                         </TableCell>
                         {(canWrite || canDelete || canExecute) && (
                           <TableCell align="right">
-                            {canExecute && (
-                              <>
-                                <Button size="small" disabled={busy} onClick={() => test(c)} aria-label={`Test ${c.name}`}>
-                                  Test
+                            <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 1 }}>
+                              {canExecute && (
+                                <>
+                                  <Button size="small" disabled={busy} onClick={() => test(c)} aria-label={`Test ${c.name}`}>
+                                    Test
+                                  </Button>
+                                  <Button size="small" disabled={busy || c.paused} onClick={() => run(c)} aria-label={`Run ${c.name} now`}>
+                                    Run now
+                                  </Button>
+                                </>
+                              )}
+                              {canWrite && (
+                                <>
+                                  <Button size="small" disabled={busy} onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    disabled={busy}
+                                    onClick={() => pause(c)}
+                                    aria-label={`${c.paused ? "Resume" : "Pause"} ${c.name}`}
+                                  >
+                                    {c.paused ? "Resume" : "Pause"}
+                                  </Button>
+                                </>
+                              )}
+                              {canDelete && (
+                                <Button size="small" color="error" disabled={busy} onClick={() => setRemoving(c)} aria-label={`Delete ${c.name}`}>
+                                  Delete
                                 </Button>
-                                <Button size="small" disabled={busy || c.paused} onClick={() => run(c)} aria-label={`Run ${c.name} now`}>
-                                  Run now
-                                </Button>
-                              </>
-                            )}
-                            {canWrite && (
-                              <>
-                                <Button size="small" disabled={busy} onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
-                                  Edit
-                                </Button>
-                                <Button
-                                  size="small"
-                                  disabled={busy}
-                                  onClick={() => pause(c)}
-                                  aria-label={`${c.paused ? "Resume" : "Pause"} ${c.name}`}
-                                >
-                                  {c.paused ? "Resume" : "Pause"}
-                                </Button>
-                              </>
-                            )}
-                            {canDelete && (
-                              <Button size="small" color="error" disabled={busy} onClick={() => setRemoving(c)} aria-label={`Delete ${c.name}`}>
-                                Delete
-                              </Button>
-                            )}
+                              )}
+                            </Box>
                           </TableCell>
                         )}
                       </TableRow>
