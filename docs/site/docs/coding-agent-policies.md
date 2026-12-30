@@ -98,12 +98,12 @@ Open **Coding agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
 2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
-3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
+3. Select **Publish**. This makes the policy the next version and the current one, unless you [choose some teams first](#publish-to-some-teams-first). There are no saved drafts.
 4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
 
-You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it or to roll back. Assigning needs a full administrator, because it changes what runs on developers' machines.
+You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it, to roll back, or to start, complete or cancel a rollout. Assigning needs a full administrator, because it changes what runs on developers' machines.
 
-**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign or download. For a download, only the reasons that concern its platform count.
+**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign, download, or start or complete a rollout. For a download, only the reasons that concern its platform count.
 
 ### With the API
 
@@ -142,7 +142,7 @@ AI Studio has settings for Claude Code, Codex and OpenCode. For any other agent 
 
 **OpenCode gets its settings only from [files for managed machines](#files-for-managed-machines).** AI Studio does not send them after sign-in, and the Portal has no setup for OpenCode, so the Community Edition has no way to install them. An assignment to OpenCode alone changes nothing on the machine: install the files, and again for each new version. Read [what a policy cannot lock on OpenCode](#opencode) first.
 
-**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
+**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version; only a [rollout](#publish-to-some-teams-first) gives some teams another one. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
 
 ```bash
 curl -X POST $API/policy-packs/engineering/rollback -H "$AUTH" -H "Content-Type: application/json" \
@@ -159,7 +159,7 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 In the Enterprise Edition, you can give a new version to some teams before everyone else gets it. This is a **rollout**.
 
-1. In the publish dialog, choose **Some teams first**, select the teams and click **Start rollout**. You see this choice if the policy already has a current version, there are teams, and you may read teams.
+1. In the publish dialog, choose **Some teams first**, select the teams and click **Start rollout**. You see this choice if the policy already has a current version, there are teams, and you may read them (`groups` read).
 2. The members of these teams get the new version. Everyone else stays on the current one. The policy's page shows who gets what.
 3. When you are satisfied, click **Complete rollout**: the version becomes the current one, for everyone. Or click **Cancel rollout**: the teams go back to the current version. The new version stays in the list of versions either way.
 

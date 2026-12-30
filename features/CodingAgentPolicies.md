@@ -12,7 +12,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 | Permission rule grammar | `pkg/agentpolicy/permission` |
 | Packs, versions, assignments | `models`, `services/policy_pack_service.go`, `api/policy_pack_handlers.go` |
 | Which pack applies | `models.ResolveAgentPolicy` |
-| Staged rollouts | `models/policy_rollout.go`, `services/policy_rollout_service.go`, `api/policy_rollout_handlers.go`, `components/agent-policies/PolicyRollout.js` |
+| Staged rollouts | `models/policy_rollout.go`, `services/policy_rollout_service.go`, `api/policy_rollout_handlers.go`, `ui/admin-frontend/src/admin/components/agent-policies/PolicyRollout.js` |
 | Emitter framework, and one emitter per agent | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex`, `emit/opencode` |
 | Preview, and the confirmation of what an agent does not enforce | `services/policy_preview.go` |
 | Files for managed machines (Enterprise) | `services/policy_mdm_pack.go`, `services/mdmpack`, `enterprise/features/mdm_packs` |
@@ -24,7 +24,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 
 ## Rules
 
-1. **Versions are immutable.** An assignment follows the pack's current version, so publishing and rolling back change the policy of everyone it is assigned to. `Assign`, `Publish`, `Rollback` and `Delete` lock the pack's row first.
+1. **Versions are immutable.** An assignment follows the pack's current version, so publishing and rolling back change the policy of everyone it is assigned to. Only an active [rollout](#staged-rollouts-tas-113-enterprise) gives some teams another version. `Assign`, `Publish`, `Rollback` and `Delete` lock the pack's row first.
 2. **One pack applies.** Agent type in the project, then the project, then the agent type everywhere. Packs are never merged.
 3. **An assigned pack that cannot be read is an error, never "no policy".** `ResolveAgentPolicy` does not fall back to a less specific assignment.
 4. **Locks are Enterprise.** `ValidatePolicy` refuses them in the Community Edition with a `PolicyLockError` (402). The Community Edition has no sign-in and serves nothing either, so there `policyDelivery` is `user`, and `reportAssigned` refuses each credential mode but `static` (no `credential` section counts as `static`), with a confirmation.
@@ -37,7 +37,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 `policy_rollouts` gives the members of some teams a version before it is the pack's current one. `ResolveAgentPolicy` first finds the assignment, and then the version: the rollout's for a member of one of its teams, whichever assignment applies, else the current one.
 
 - A pack has at most one active rollout; a unique index keeps it so. While there is one, `Publish` and `StartRollout` answer with a `PolicyRolloutActiveError` (409).
-- Every change of a rollout locks the pack's row first and changes its `updated_at`. Signed tool rules take their time from it, so those from after the change replace those from before, also with a lower version.
+- Every change of a rollout locks the pack's row first and changes its `updated_at`. The signed tool rules bundle (`services/toolrules`) takes its time from it, so a bundle from after the change replaces one from before, also with a lower version.
 - `Rollback` and `Delete` end an active rollout in their own transaction. `Delete` ends it as cancelled, without a user on the rollout; the audit record of the deletion names the user.
 - `StartRollout` refuses while a live replica's `agentpolicy.Format` is below 2. Nothing checks this later.
 - The Community Edition answers 402 to starting one. It lists and cancels a rollout that is there, and completes it if the version has no locked section (else 402).
