@@ -484,7 +484,7 @@ func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
 
 		searches := 0
 		require.NoError(t, db.Callback().Query().After("*").Register("test:other", func(tx *gorm.DB) {
-			if !strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+			if sql := tx.Statement.SQL.String(); !strings.Contains(sql, "NOT EXISTS") || strings.Contains(sql, "id IN") {
 				return
 			}
 			if searches++; searches > 1 {
@@ -948,4 +948,47 @@ func TestSettle_Cancelled(t *testing.T) {
 	}
 	_, err := s.Settle(context.Background())
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// After a failover to a standby that missed the last commits, Postgres gives
+// their ids out again. A record of an unsealed day that gets the id of one that
+// AddLate has found is not late: it stays, and its day can be sealed.
+func TestSeal_LateIDGivenOutAgain_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := sealService(db)
+		next := sealDay.AddDate(0, 0, 1)
+		store(t, db, record(sealDay.Add(time.Hour)))
+		seal(t, s, sealDay)
+		deleteSealed(t, db)
+		lost, late, recent := record(sealDay.Add(2*time.Hour)), record(sealDay.Add(3*time.Hour)), record(next.Add(time.Hour))
+		require.NoError(t, db.Create(&lost).Error)
+		require.NoError(t, db.Create(&late).Error)
+
+		var failover sync.Once
+		require.NoError(t, db.Callback().Query().After("*").Register("test:failover", func(tx *gorm.DB) {
+			if !strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+				return
+			}
+			failover.Do(func() {
+				assert.Len(t, *tx.Statement.Dest.(*[]uint), 2)
+				assert.NoError(t, db.Unscoped().Delete(&lost).Error)
+				recent.ID = lost.ID
+				assert.NoError(t, db.Create(&recent).Error)
+			})
+		}))
+		moved, err := s.AddLate(ctx)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, moved)
+		var left []uint
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Pluck("id", &left).Error)
+		assert.Equal(t, []uint{recent.ID}, left)
+		want := map[string]usage{
+			"2026-10-02 gpt-4o 5 NULL": {Requests: 2, Tokens: 300, Cost: 60},
+			"2026-10-03 gpt-4o 5 NULL": {Requests: 1, Tokens: 150, Cost: 30},
+		}
+		assert.Equal(t, want, report(t, db))
+		seal(t, s, next)
+		assert.Equal(t, want, report(t, db))
+	})
 }

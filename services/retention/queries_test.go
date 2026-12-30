@@ -223,7 +223,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"performance/framework/testutil.go", noReport, "NewBenchmarkDB", "a test database"},
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
-	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal lateRecords addLateBatch", "makes the summaries"},
+	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal whereLate addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},
 	{"tools/gendata/gendata.go", noReport, "main dropTables", "makes test data"},
 }

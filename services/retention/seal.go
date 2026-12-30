@@ -246,24 +246,29 @@ func (s *Service) AddLate(ctx context.Context) (int64, error) {
 	return total, nil
 }
 
-// lateRecords returns the ids of the late records. They stay late: the day of
-// each is sealed, or is before a sealed one and so can't be any more. The search
-// is slow, so it is done once, and outside the transactions, as in Seal.
+// lateRecords returns the ids of the late records. The search is slow, so it is
+// done once, and outside the transactions, as in Seal.
 func (s *Service) lateRecords(ctx context.Context) (ids []uint, err error) {
 	db := s.db.WithContext(ctx)
 	sealedBefore, err := models.SealedBefore(db)
 	if err != nil || sealedBefore.IsZero() {
 		return nil, err
 	}
+	err = whereLate(db, sealedBefore).Pluck("id", &ids).Error
+	return ids, err
+}
+
+// whereLate selects the late records, given what models.SealedBefore returns:
+// the day of each is sealed without it, or is before a sealed one and so can't
+// be sealed any more.
+func whereLate(db *gorm.DB, sealedBefore time.Time) *gorm.DB {
 	day := models.UTCDaySQL(db)
 	if db.Dialector.Name() != "postgres" {
 		day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
 	}
-	err = db.Unscoped().Model(&models.LLMChatRecord{}).
+	return db.Unscoped().Model(&models.LLMChatRecord{}).
 		Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).
-		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = "+day+" AND s.through_id >= llm_chat_records.id)").
-		Pluck("id", &ids).Error
-	return ids, err
+		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = " + day + " AND s.through_id >= llm_chat_records.id)")
 }
 
 // addLateBatch moves those of the late records that are still there, and returns
@@ -277,11 +282,13 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, e
 		// guarantees that a record is added once is the check of the number of
 		// deleted records below.
 		var last []models.UsageDailyState
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
 			return err
 		}
+		// Late is checked again: a record stays late, but after a failover that
+		// lost it, a new record can have its id.
 		var ids []uint
-		if err := tx.Unscoped().Model(&models.LLMChatRecord{}).Where("id IN ?", late).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		if err := whereLate(tx, models.UTCDay(last[0].Day).AddDate(0, 0, 1)).Where("id IN ?", late).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 			return err
 		}
 		rows, err := analytics.SummariseUsage(tx.Where("llm_chat_records.id IN ?", ids))
