@@ -212,7 +212,7 @@ export const SECTIONS = [
     notice: (doc) =>
       doc.sandbox?.enforcement === "lock"
         ? undefined
-        : "For Codex, also lock the Sandbox section. Without that, an agent may be able to keep these rules from being checked.",
+        : "For Codex, also lock the Sandbox section. Tool rules for Codex rely on it.",
     fields: [{ path: ["rules"], kind: "rules", label: "Tool rules", outcomes: OUTCOMES, modes: MODES }],
   },
   {

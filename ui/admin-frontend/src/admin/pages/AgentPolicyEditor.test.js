@@ -203,8 +203,8 @@ describe("AgentPolicyEditor form", () => {
     fireEvent.click(section("tool_rules").getByLabelText("Block when a check fails"));
     fireEvent.change(section("tool_rules").getByLabelText("ID"), { target: { value: "no-force" } });
     fireEvent.change(section("tool_rules").getByLabelText("Reason (optional)"), { target: { value: "No." } });
-    fireEvent.change(section("tool_rules").getByLabelText("Rule"), { target: { value: "shell:git push *-f*" } });
-    expect(saved().rules).toEqual([{ ...rule, id: "no-force", rule: "shell:git push *-f*", mode: "enforce", reason: "No.", on_unavailable: "deny" }]);
+    fireEvent.change(section("tool_rules").getByLabelText("Rule"), { target: { value: "shell:git push * -f*" } });
+    expect(saved().rules).toEqual([{ ...rule, id: "no-force", rule: "shell:git push * -f*", mode: "enforce", reason: "No.", on_unavailable: "deny" }]);
 
     // AI Studio refuses it for any other rule, so it goes.
     fireEvent.change(section("tool_rules").getByLabelText("Outcome"), { target: { value: "ask" } });
@@ -236,7 +236,7 @@ describe("AgentPolicyEditor form", () => {
   it("asks for a locked sandbox with tool rules", async () => {
     policies[1] = { schema_version: 1, tool_rules: { rules: [] }, sandbox: { mode: "workspace_write" } };
     await renderEditor();
-    expect(section("tool_rules").getByText(/For Codex, also lock the Sandbox section/)).toBeInTheDocument();
+    expect(section("tool_rules").getByText("For Codex, also lock the Sandbox section. Tool rules for Codex rely on it.")).toBeInTheDocument();
     fireEvent.change(section("sandbox").getByLabelText(/enforcement$/), { target: { value: "lock" } });
     expect(section("tool_rules").queryByText(/For Codex/)).not.toBeInTheDocument();
   });
