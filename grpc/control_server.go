@@ -2334,9 +2334,12 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	// and group them by app ID for O(1) lookup
 	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
 	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
-		appIDs := make([]uint, len(chunk))
-		for i, a := range chunk {
-			appIDs[i] = a.ID
+		appIDs, chunkApps := make([]uint, len(chunk)), make([]*models.App, len(chunk))
+		for i := range chunk {
+			appIDs[i], chunkApps[i] = chunk[i].ID, &chunk[i]
+		}
+		if err := models.ReadAppBudgetModes(s.db, chunkApps...); err != nil {
+			return nil, fmt.Errorf("failed to read the modes of the Apps' budgets: %w", err)
 		}
 		var resources []models.AppPluginResource
 		if err := s.db.Where("app_id IN ?", appIDs).
@@ -2356,12 +2359,6 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		llmIDs := make([]uint32, len(app.LLMs))
 		for i, llm := range app.LLMs {
 			llmIDs[i] = uint32(llm.ID)
-		}
-
-		// Handle optional monthly budget
-		var monthlyBudget float64
-		if app.MonthlyBudget != nil {
-			monthlyBudget = *app.MonthlyBudget
 		}
 
 		// Serialize metadata to JSON string
@@ -2420,7 +2417,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			Description:         app.Description,
 			OwnerEmail:          "", // AI Studio doesn't have owner email field yet
 			IsActive:            edgeAppActive(&app),
-			MonthlyBudget:       configured(monthlyBudget, budgetModes.ofApp(app.ID)),
+			MonthlyBudget:       configuredApp(&app),
 			BudgetStartDate:     budgetStartDate,
 			BudgetPeriod:        app.BudgetPeriod,
 			Metadata:            metadataJSON,
@@ -3997,17 +3994,9 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		datasourceIDs[i] = uint32(ds.ID)
 	}
 
-	// Handle optional monthly budget
-	var monthlyBudget float64
-	if app.MonthlyBudget != nil {
-		monthlyBudget = *app.MonthlyBudget
-		if app.BudgetLogOnly == nil {
-			if err := models.ReadAppBudgetModes(s.db, app); err != nil {
-				logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
-			}
-		}
-		if app.BudgetLogOnly != nil && *app.BudgetLogOnly {
-			monthlyBudget = 0
+	if app.MonthlyBudget != nil && app.BudgetLogOnly == nil {
+		if err := models.ReadAppBudgetModes(s.db, app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
 		}
 	}
 
@@ -4036,7 +4025,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Description:        app.Description,
 		OwnerEmail:         "", // AI Studio doesn't have owner email field yet
 		IsActive:           edgeAppActive(app),
-		MonthlyBudget:      monthlyBudget,
+		MonthlyBudget:      configuredApp(app),
 		BudgetStartDate:    budgetStartDate,
 		BudgetPeriod:       app.BudgetPeriod,
 		Metadata:           metadataJSON,

@@ -218,13 +218,10 @@ func TestCredentialSync_LogOnlyBudgets(t *testing.T) {
 	rows, err := server.CredentialSyncRows(context.Background(), 0, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, rows, len(want))
-	var queries int
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }))
-	t.Cleanup(func() { _ = db.Callback().Query().Remove("test:count") })
 	for _, r := range rows {
+		assert.NotNil(t, r.App.BudgetLogOnly, "read with the page, so not again for %s", r.App.Name)
 		assert.Equal(t, want[r.App.Name], server.AppConfig(r.App).MonthlyBudget, r.App.Name)
 	}
-	assert.Zero(t, queries, "none per App")
 }
 
 // An older edge ignores what it does not know of the settings.

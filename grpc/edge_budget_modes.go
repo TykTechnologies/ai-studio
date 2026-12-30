@@ -36,9 +36,8 @@ func readEdgeBudgetModes(db *gorm.DB) (*edgeBudgetModes, error) {
 		AppID, MemberID uint
 		Budget          *float64
 	}
-	if err := db.Model(&models.App{}).Joins("JOIN project_members m ON m.app_id = apps.id AND m.project_id = apps.project_id").
-		Where("apps.managed_by_project = ? AND apps.monthly_budget IS NOT NULL", true).
-		Select("apps.id AS app_id, MAX(m.id) AS member_id, MAX(apps.monthly_budget) AS budget").Group("apps.id").Scan(&members).Error; err != nil {
+	if err := models.LatestProjectMembers(db).
+		Select("apps.id AS app_id, MAX(m.id) AS member_id, MAX(apps.monthly_budget) AS budget").Scan(&members).Error; err != nil {
 		return nil, err
 	}
 	limits := map[budgetScopeID]*float64{}
@@ -112,7 +111,16 @@ func (m *edgeBudgetModes) ofApp(appID uint) *budget.EdgeBudgetSettings {
 	return m.of(models.BudgetScopeApp, appID)
 }
 
-// configured returns the budget of an App or LLM as its configuration on edges
+// configuredApp returns the budget of an App whose mode was read
+// (models.ReadAppBudgetModes) as its configuration on edges has it, like configured.
+func configuredApp(app *models.App) float64 {
+	if app.MonthlyBudget == nil || (app.BudgetLogOnly != nil && *app.BudgetLogOnly) {
+		return 0
+	}
+	return *app.MonthlyBudget
+}
+
+// configured returns the budget of an LLM as its configuration on edges
 // has it: 0, none, in log-only mode.
 func configured(amount float64, set *budget.EdgeBudgetSettings) float64 {
 	if set != nil && set.Mode == models.BudgetModeLogOnly {
