@@ -890,7 +890,7 @@ Log-only response filters read a copy of the answer. The gateway limits how much
 
 One answer takes two to three times its size of the 256 MiB while it is checked. If you raise `GATEWAY_MAX_RESPONSE_SIZE` on a Microgateway far above the default, expect very large answers to be recorded as not checked.
 
-Log-only guardrails on requests, tool calls and chats use the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). When it is full, the check is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`.
+**All log-only guardrails**, for responses too, also share the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). A check that doesn't fit is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`. One App can use at most half of the pool's `GUARDRAIL_SHADOW_QUEUE_BYTES`, which is 32 MiB by default. So a guardrail never checks a very large answer, even when the pool is empty and the answer is well below the response size limit. To have larger ones checked, raise that setting.
 
 ### Edge gateways
 
@@ -901,12 +901,14 @@ Upgrade or remove the older Microgateways to run the filter there. Within about 
 Log-only mode needs AI Studio as the control plane. It isn't available with a Microgateway's own control mode.
 
 ::: warning Upgrade every AI Studio replica first
-An AI Studio replica from before 2.4 doesn't know log-only mode either. It enforces a log-only filter itself, and so does a Microgateway that gets its configuration from that replica. Set filters to log-only only after every replica runs 2.4. Before you roll back to an older release, detach the log-only filters.
+An AI Studio replica from before 2.4 doesn't know log-only mode either. It enforces a log-only filter itself, and so does a Microgateway that gets its configuration from that replica. Set filters to log-only only after every replica runs 2.4. Before you roll back to an older release, detach the log-only filters and push the configuration to your edge gateways.
 :::
 
 ### Start enforcing
 
 Look at the events for a while, including those with `not_checked`. When the filter does what you want, change its mode to **Enforce** and push the configuration to your edge gateways.
+
+If the LLM is used for OpenAI batches, files that were uploaded before a request filter changed its mode must be uploaded again, because the filter didn't screen them for real. See [Tool results](./guardrails.md#tool-results).
 
 ---
 
