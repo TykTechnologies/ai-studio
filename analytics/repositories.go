@@ -1,6 +1,9 @@
 package analytics
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
@@ -14,7 +17,8 @@ const maxCachedRepositories = 10_000
 
 // repositories sets the repository and revision of chat records before they are
 // written (vcs_repository_id, vcs_revision), from what their caller said. A
-// repository's id never changes, so only a new one costs a write.
+// repository's id never changes, so only a new one costs a write. But one that
+// nothing refers to is deleted some day, so what stores the records runs in store.
 type repositories struct {
 	db  *gorm.DB
 	ids *lrucache.Cache[uint]
@@ -61,4 +65,55 @@ func (s *repositories) stamp(records ...*models.LLMChatRecord) {
 			rec.VCSRepositoryID, rec.VCSRevision = &id, rec.VCS.Revision
 		}
 	}
+}
+
+// errRepositoryGone is what hold returns when a repository was deleted since its
+// id was read.
+var errRepositoryGone = errors.New("a repository was deleted since its id was read")
+
+// hold keeps the repositories of records, which tx stored, until tx ends.
+func (s *repositories) hold(tx *gorm.DB, records []*models.LLMChatRecord) error {
+	ids := repositoryIDs(records)
+	if len(ids) == 0 {
+		return nil
+	}
+	held, err := models.HoldVCSRepositories(tx, ids)
+	if err != nil {
+		return err
+	}
+	if len(held) < len(ids) {
+		return errRepositoryGone
+	}
+	return nil
+}
+
+// store runs fn, which stores records and calls hold in one transaction. If a
+// repository is gone, it is created again; if that happens twice, the records are
+// stored without repositories, which is no reason to lose spend.
+func (s *repositories) store(records []*models.LLMChatRecord, fn func() error) error {
+	err := fn()
+	for again := true; errors.Is(err, errRepositoryGone); again = false {
+		for _, r := range records {
+			if r != nil {
+				s.ids.Remove(r.VCS.Repository)
+				r.ID, r.VCSRepositoryID, r.VCSRevision = 0, nil, "" // the insert was rolled back
+			}
+		}
+		if again {
+			s.stamp(records...)
+		}
+		err = fn()
+	}
+	return err
+}
+
+// repositoryIDs are the repositories of records, sorted.
+func repositoryIDs(records []*models.LLMChatRecord) (ids []uint) {
+	for _, r := range records {
+		if r != nil && r.VCSRepositoryID != nil {
+			ids = append(ids, *r.VCSRepositoryID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }

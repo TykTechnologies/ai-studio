@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
@@ -12,6 +13,10 @@ import (
 
 // errRepositoryAddress does not say which address: it can hold a credential.
 var errRepositoryAddress = errors.New("not a repository address that can be stored")
+
+// repositoryBatch is how many repositories one step of PruneVCSRepositories
+// looks at.
+const repositoryBatch = 500
 
 // BeforeSave cleans the address, whoever writes the row.
 func (r *VCSRepository) BeforeSave(*gorm.DB) error {
@@ -89,4 +94,75 @@ func VCSRepositoryIDs(db *gorm.DB, refs []vcsref.Reference) (map[string]uint, er
 	}
 	// Read back: another replica may have been first.
 	return out, find(missing)
+}
+
+// HoldVCSRepositories returns which of the repositories, by id, are stored, and
+// keeps PruneVCSRepositories from deleting them until tx ends. Who writes a
+// reference to one calls it in the same transaction: an id read before can be of
+// a repository that is gone by now. On SQLite, call it after a write, which keeps
+// every other writer out.
+func HoldVCSRepositories(tx *gorm.DB, ids []uint) (map[uint]bool, error) {
+	held := make(map[uint]bool, len(ids))
+	for chunk := range slices.Chunk(ids, repositoryBatch) {
+		var found []uint
+		if err := tx.Model(&VCSRepository{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range found {
+			held[id] = true
+		}
+	}
+	return held, nil
+}
+
+// unreferenced are the repositories that no chat record, session or daily
+// summary names. Any other table that gets a repository_id belongs here too.
+func unreferenced(db *gorm.DB) *gorm.DB {
+	q := db.Model(&VCSRepository{})
+	for _, column := range []string{"llm_chat_records.vcs_repository_id", "work_unit_repositories.repository_id", "repository_usage_daily.repository_id"} {
+		table, _, _ := strings.Cut(column, ".")
+		q = q.Where("NOT EXISTS (SELECT 1 FROM " + table + " WHERE " + column + " = vcs_repositories.id)")
+	}
+	return q
+}
+
+// PruneVCSRepositories deletes the repositories created before a time that
+// nothing refers to, and returns how many. Clients name repositories, so the
+// addresses must not stay longer than the calls they came with. A call for one
+// that arrives meanwhile keeps it, or has it created again
+// (HoldVCSRepositories).
+func PruneVCSRepositories(db *gorm.DB, before time.Time) (deleted int64, err error) {
+	for last := uint(0); ; {
+		var ids, unused []uint
+		if err := db.Model(&VCSRepository{}).Where("id > ? AND created_at < ?", last, before.UTC()).Order("id").Limit(repositoryBatch).Pluck("id", &ids).Error; err != nil {
+			return deleted, err
+		}
+		if len(ids) == 0 {
+			return deleted, nil
+		}
+		last = ids[len(ids)-1]
+		if err := unreferenced(db).Where("id IN ?", ids).Pluck("id", &unused).Error; err != nil {
+			return deleted, err
+		}
+		if len(unused) == 0 {
+			continue
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if tx.Dialector.Name() == "postgres" {
+				// One that is held is in use. The delete looks for references
+				// again, with the locks.
+				locked := []uint{}
+				if err := tx.Model(&VCSRepository{}).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+					Where("id IN ?", unused).Order("id").Pluck("id", &locked).Error; err != nil {
+					return err
+				}
+				unused = locked
+			}
+			res := unreferenced(tx).Where("id IN ?", unused).Delete(&VCSRepository{})
+			deleted += res.RowsAffected
+			return res.Error
+		}); err != nil {
+			return deleted, err
+		}
+	}
 }

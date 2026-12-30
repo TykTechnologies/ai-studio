@@ -18,11 +18,14 @@ func (h *DatabaseHandler) storeChatRecords(records []*models.LLMChatRecord) erro
 			logRollsNotRequested(err, records, nil)
 		}
 	}
-	if !on {
+	if !on && len(repositoryIDs(records)) == 0 {
 		return h.db.CreateInBatches(records, 100).Error
 	}
 	return h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.CreateInBatches(records, 100).Error; err != nil {
+			return err
+		}
+		if err := h.repositories.hold(tx, records); err != nil || !on {
 			return err
 		}
 		tryRolls(tx, records, nil, func(sp *gorm.DB) error {

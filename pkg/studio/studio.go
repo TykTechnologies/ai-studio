@@ -245,6 +245,8 @@ type Studio struct {
 	stopLedger, stopDictionary func()
 	// stopIntegrity stops the retention of integrity alerts' sessions.
 	stopIntegrity func()
+	// stopRepositories stops the retention of repositories nothing refers to.
+	stopRepositories func()
 	// stopToolDecisions stops the retention of tool decisions.
 	stopToolDecisions func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
@@ -1057,6 +1059,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
 	s.stopIntegrity = ledger.StartIntegrityRetention(s.db, studioLeader{lease: s.leadership}, s.conf.AgentTracing.MetadataRetentionDays)
+	s.stopRepositories = ledger.StartRepositoryRetention(s.db, studioLeader{lease: s.leadership}, s.conf.AgentTracing.MetadataRetentionDays)
 	if s.stopToolDecisions, err = toolrules.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
 		logger.Errorf("Tool decisions: retention not started: %v", err)
 	}
@@ -1202,6 +1205,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	if s.stopLedgerRoller != nil {
 		s.stopLedgerRoller()
+	}
+	if s.stopRepositories != nil {
+		s.stopRepositories()
 	}
 	if s.stopIntegrity != nil {
 		s.stopIntegrity()

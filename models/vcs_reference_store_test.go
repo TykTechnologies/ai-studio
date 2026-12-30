@@ -90,11 +90,22 @@ func vcsCall(user uint, session string, repository uint, revision string, second
 	return r
 }
 
+// storeRepositories creates the repositories from id to to.
+func storeRepositories(t *testing.T, db *gorm.DB, from, to uint, created time.Time) {
+	t.Helper()
+	var rows []*models.VCSRepository
+	for id := from; id <= to; id++ {
+		rows = append(rows, &models.VCSRepository{ID: id, Type: "git", URL: fmt.Sprint(shop, id), CreatedAt: created})
+	}
+	require.NoError(t, db.CreateInBatches(rows, 100).Error)
+}
+
 // A session's calls are split by repository, and each keeps the revision of its
 // first and last call, however the calls are batched and in whatever order the
 // batches arrive.
 func TestRecordSessions_Repositories_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		storeRepositories(t, db, 7, 9, sessionT0)
 		calls := func(user uint) []*models.LLMChatRecord {
 			return []*models.LLMChatRecord{
 				vcsCall(user, "s", 7, "a1", 0), vcsCall(user, "s", 8, "b1", 5), vcsCall(user, "s", 7, "a2", 10),
@@ -148,6 +159,8 @@ func TestRecordSessions_Repositories_Postgres(t *testing.T) {
 // Clients name the repositories, so a batch keeps a bounded number of them.
 func TestSessionBatch_RepositoriesAreBounded_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		storeRepositories(t, db, 1, 300, sessionT0)
+		storeRepositories(t, db, 1000, 1049, sessionT0)
 		var b models.SessionBatch
 		for i := range uint(300) {
 			b.Add(vcsCall(2, "s", i+1, "r", int(i)))
@@ -196,5 +209,97 @@ func TestVCSColumns_Postgres(t *testing.T) {
 			slices.Sort(got)
 			assert.Equal(t, want, strings.Join(got, " "), table)
 		}
+	})
+}
+
+// What nothing refers to goes once it is old, in batches; whatever is referred to
+// stays, however old.
+func TestPruneVCSRepositories_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC()
+		before := now.AddDate(0, 0, -30)
+		storeRepositories(t, db, 1, 1200, before.Add(-time.Hour))
+		storeRepositories(t, db, 2001, 2002, before.Add(time.Hour))
+		require.NoError(t, db.Create(vcsCall(2, "s", 3, "r", 0)).Error)
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{vcsCall(2, "s", 700, "r", 0)}))
+		require.NoError(t, db.Create(&models.RepositoryUsageDaily{Day: before, RepositoryID: 1200, Currency: "USD"}).Error)
+
+		deleted, err := models.PruneVCSRepositories(db, before)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1197, deleted)
+		left := func() (ids []uint) {
+			require.NoError(t, db.Model(&models.VCSRepository{}).Order("id").Pluck("id", &ids).Error)
+			return ids
+		}
+		assert.Equal(t, []uint{3, 700, 1200, 2001, 2002}, left())
+
+		// The last reference is gone.
+		require.NoError(t, db.Exec("DELETE FROM work_unit_repositories").Error)
+		deleted, err = models.PruneVCSRepositories(db, before)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+		assert.Equal(t, []uint{3, 1200, 2001, 2002}, left())
+
+		// A session does not get one that is gone.
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{vcsCall(2, "late", 700, "r", 0), vcsCall(2, "late", 3, "r", 1)}))
+		var of []uint
+		require.NoError(t, db.Model(&models.WorkUnitRepository{}).Where("work_unit_id = ?", sessionUnit(t, db, 1, 2, "late").ID).Pluck("repository_id", &of).Error)
+		assert.Equal(t, []uint{3}, of)
+	})
+}
+
+// A repository that a transaction holds is not deleted, and one that is being
+// deleted is gone for who comes next.
+func TestPruneVCSRepositories_Held_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	now := time.Now().UTC()
+	storeRepositories(t, db, 1, 2, now.Add(-time.Hour))
+	writer := db.Begin()
+	defer writer.Rollback()
+	held, err := models.HoldVCSRepositories(writer, []uint{1, 99})
+	require.NoError(t, err)
+	assert.Equal(t, map[uint]bool{1: true}, held)
+	deleted, err := models.PruneVCSRepositories(db, now)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	require.NoError(t, writer.Create(vcsCall(2, "s", 1, "r", 0)).Error)
+	require.NoError(t, writer.Commit().Error)
+	deleted, err = models.PruneVCSRepositories(db, now)
+	require.NoError(t, err)
+	assert.Zero(t, deleted)
+
+	storeRepositories(t, db, 5, 5, now)
+	pruner := db.Begin()
+	defer pruner.Rollback()
+	require.NoError(t, pruner.Delete(&models.VCSRepository{}, 5).Error)
+	got := make(chan map[uint]bool, 1)
+	go func() {
+		held, err := models.HoldVCSRepositories(db, []uint{5})
+		assert.NoError(t, err)
+		got <- held
+	}()
+	select {
+	case <-got:
+		t.Fatal("it did not wait for the delete")
+	case <-time.After(200 * time.Millisecond):
+	}
+	require.NoError(t, pruner.Commit().Error)
+	assert.Empty(t, <-got)
+}
+
+// A call that is stored after the pruner looked keeps its repository.
+func TestPruneVCSRepositories_UsedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC()
+		storeRepositories(t, db, 1, 2, now.Add(-time.Hour))
+		require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("a_call", func(tx *gorm.DB) {
+			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Create(vcsCall(2, "s", 1, "r", 0)).Error)
+		}))
+		deleted, err := models.PruneVCSRepositories(db, now)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+		var left []uint
+		require.NoError(t, db.Model(&models.VCSRepository{}).Pluck("id", &left).Error)
+		assert.Equal(t, []uint{1}, left)
 	})
 }

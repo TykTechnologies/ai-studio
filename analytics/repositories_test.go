@@ -2,6 +2,8 @@ package analytics
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,7 +12,9 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const shopURL = "https://github.com/acme/shop"
@@ -79,4 +83,125 @@ func TestRepositories_FailureKeepsTheRecord(t *testing.T) {
 	h.repositories.stamp(next, nil)
 	assert.NotNil(t, next.VCSRepositoryID)
 	assert.Equal(t, "a", next.VCSRevision)
+}
+
+func vcsRecord(repository string) *models.LLMChatRecord {
+	return &models.LLMChatRecord{AppID: 1, Name: "m", TimeStamp: time.Now(), VCS: vcsref.Reference{Type: "git", Repository: repository, Revision: "a"}}
+}
+
+// danglingRecords counts the records whose repository is not stored.
+func danglingRecords(t *testing.T, db *gorm.DB) (n int64) {
+	t.Helper()
+	require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("vcs_repository_id NOT IN (SELECT id FROM vcs_repositories)").Count(&n).Error)
+	return n
+}
+
+// A repository that was deleted while this process still knew its id is created
+// again, for a call of Studio's own gateway and for one of an edge.
+func TestRepositories_DeletedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		gone := func() {
+			t.Helper()
+			h.repositories.stamp(vcsRecord(shopURL), vcsRecord(shopURL+"2"))
+			require.NoError(t, db.Exec("DELETE FROM vcs_repositories WHERE url = ?", shopURL).Error)
+		}
+		check := func(name string, want int) {
+			t.Helper()
+			var recs []models.LLMChatRecord
+			require.Eventually(t, func() bool { return db.Order("id").Find(&recs).Error == nil && len(recs) == want }, 10*time.Second, 10*time.Millisecond, name)
+			for _, r := range recs {
+				assert.Equal(t, r.VCSRepositoryID != nil, r.VCSRevision == "a", name)
+			}
+			assert.Zero(t, danglingRecords(t, db), name)
+			require.NotNil(t, recs[want-1].VCSRepositoryID, name)
+			require.NoError(t, db.Exec("DELETE FROM llm_chat_records").Error)
+		}
+		gone()
+		h.RecordChatRecord(context.Background(), vcsRecord(shopURL))
+		check("one", 1)
+		gone()
+		h.RecordChatRecordsBatch(context.Background(), []*models.LLMChatRecord{{AppID: 1, Name: "m", TimeStamp: time.Now()}, vcsRecord(shopURL + "2"), vcsRecord(shopURL)})
+		check("batch", 3)
+		gone()
+		b := testEdgeBatch("k")
+		b.ChatRecords = append(b.ChatRecords, vcsRecord(shopURL))
+		stored, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+		assert.True(t, stored)
+		check("edge", 2)
+	})
+}
+
+// If it is gone each time, the record is stored without one.
+func TestRepositories_AlwaysGone(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := edgeBatchHandler(t, db)
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register("delete_repositories", func(tx *gorm.DB) {
+		if tx.Statement.Table == "llm_chat_records" {
+			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM vcs_repositories").Error)
+		}
+	}))
+	b := testEdgeBatch("k")
+	b.ChatRecords = append(b.ChatRecords, vcsRecord(shopURL))
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	assert.True(t, stored)
+	var recs []models.LLMChatRecord
+	require.NoError(t, db.Order("id").Find(&recs).Error)
+	require.Len(t, recs, 2)
+	assert.Nil(t, recs[1].VCSRepositoryID)
+	assert.Empty(t, recs[1].VCSRevision)
+	assert.EqualValues(t, 1500, recs[0].Cost)
+}
+
+// Replicas store calls, and one deletes repositories all the time: no call loses
+// its repository.
+func TestRepositories_PrunedWhileStored_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	const replicas, batches = 3, 40
+	stop := make(chan struct{})
+	var pruning, storing sync.WaitGroup
+	var deleted int64
+	pruning.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			n, err := models.PruneVCSRepositories(db, time.Now().Add(time.Hour))
+			assert.NoError(t, err)
+			deleted += n
+		}
+	})
+	for r := range replicas {
+		h := edgeBatchHandler(t, db)
+		storing.Go(func() {
+			for i := range batches {
+				b := testEdgeBatch(fmt.Sprint(r, "-", i))
+				b.ChatRecords = nil
+				for n := range 5 {
+					b.ChatRecords = append(b.ChatRecords, vcsRecord(fmt.Sprint(shopURL, (n+i)%7)))
+				}
+				_, err := h.RecordEdgeBatch(context.Background(), b)
+				assert.NoError(t, err)
+				if i%4 == 3 { // the retention of chat records
+					assert.NoError(t, db.Exec("DELETE FROM llm_chat_records").Error)
+					assert.NoError(t, db.Exec("DELETE FROM work_unit_repositories").Error)
+				}
+			}
+		})
+	}
+	storing.Wait()
+	close(stop)
+	pruning.Wait()
+	assert.NotZero(t, deleted)
+	assert.Zero(t, danglingRecords(t, db))
+	h := edgeBatchHandler(t, db)
+	b := testEdgeBatch("last")
+	b.ChatRecords = []*models.LLMChatRecord{vcsRecord(shopURL + "1")}
+	_, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	assert.Zero(t, danglingRecords(t, db))
 }

@@ -265,8 +265,9 @@ func (h *DatabaseHandler) startWorker() {
 			h.teams.stamp(record)
 			h.agentTypes.flag(record)
 			h.repositories.stamp(record)
-			err := h.createRecordWithRetry(func() error {
-				return h.storeChatRecords([]*models.LLMChatRecord{record})
+			one := []*models.LLMChatRecord{record}
+			err := h.repositories.store(one, func() error {
+				return h.createRecordWithRetry(func() error { return h.storeChatRecords(one) })
 			})
 			if err != nil {
 				logger.Log.Warn().
@@ -313,8 +314,8 @@ func (h *DatabaseHandler) startWorker() {
 			h.agentTypes.flag(records...)
 			h.repositories.stamp(records...)
 			startTime := time.Now()
-			err := h.createRecordWithRetry(func() error {
-				return h.storeChatRecords(records)
+			err := h.repositories.store(records, func() error {
+				return h.createRecordWithRetry(func() error { return h.storeChatRecords(records) })
 			})
 			processingTime := time.Since(startTime)
 

@@ -121,7 +121,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	stored := false
 	refused := 0
 	var alerts, fileAlerts int64
-	err := h.createRecordWithRetry(func() error {
+	store := func() error {
 		stored, refused, alerts, fileAlerts = false, 0, 0, 0
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
@@ -156,6 +156,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				}
 				refused += n
 			}
+			if err := h.repositories.hold(tx, b.ChatRecords); err != nil {
+				return err
+			}
 			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
 			if err != nil {
 				return err
@@ -184,7 +187,8 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			stored = true
 			return nil
 		})
-	})
+	}
+	err := h.repositories.store(b.ChatRecords, func() error { return h.createRecordWithRetry(store) })
 	if err != nil {
 		return false, err
 	}
