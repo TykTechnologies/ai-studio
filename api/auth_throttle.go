@@ -42,6 +42,9 @@ var (
 	// Uploads of tool decisions, each of up to toolrules.MaxBatch.
 	limitDecisionsPerIP   = authLimit{"tool-decisions-ip", 3000, time.Minute}
 	limitDecisionsPerUser = authLimit{"tool-decisions-user", 60, time.Minute}
+	// The decisions in them: as many as 50 agents with a call each second. The
+	// 86,400 that one such agent makes in a day offline take half an hour.
+	limitToolDecisionsPerUser = authLimit{"tool-decision-count-user", 3000, time.Minute}
 )
 
 // A nil *authThrottle counts nothing and refuses nothing.
@@ -121,6 +124,27 @@ func (t *authThrottle) giveBack(c *gin.Context, checks ...throttleCheck) {
 			slog.Warn("Auth throttle unavailable", "limit", ch.limit.Name, "error", err)
 		}
 	}
+}
+
+// spend counts n events for key, all or none. If they do not fit, it returns how
+// long to wait before trying again. It fails open, as take does.
+func (t *authThrottle) spend(ctx context.Context, l authLimit, key string, n int) (time.Duration, bool) {
+	if t == nil || n == 0 {
+		return 0, true
+	}
+	before, err := t.count(ctx, l, key, n)
+	if err != nil {
+		slog.Warn("Auth throttle unavailable", "limit", l.Name, "error", err)
+		return 0, true
+	}
+	if before+n <= l.Max {
+		return 0, true
+	}
+	if _, err := t.count(ctx, l, key, -n); err != nil {
+		slog.Warn("Auth throttle unavailable", "limit", l.Name, "error", err)
+	}
+	wait := time.Duration(n) * l.Window / time.Duration(l.Max)
+	return max(wait.Truncate(time.Second), time.Second), false
 }
 
 // refuse answers 429 with the same body for every key, so a refusal does

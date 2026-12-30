@@ -80,6 +80,7 @@ type ToolDecisionsInput struct {
 
 // handleToolDecisions stores what the tool rules decided on a developer's
 // machine. The client keeps a batch until it gets a 200, and may send it again.
+// After a 429 nothing of it was stored, and Retry-After says when to send it.
 // On a 400 or 413 it gets the same answer every time.
 //
 // @Summary Upload decisions of tool rules
@@ -104,7 +105,8 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if l, ok := a.authThrottle.take(c, throttleCheck{limitDecisionsPerUser, "user:" + strconv.FormatUint(uint64(token.UserID), 10)}); !ok {
+	userKey := "user:" + strconv.FormatUint(uint64(token.UserID), 10)
+	if l, ok := a.authThrottle.take(c, throttleCheck{limitDecisionsPerUser, userKey}); !ok {
 		refuseThrottled(c, l)
 		return
 	}
@@ -124,7 +126,22 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		appID = *token.AppID
 	}
 	now := time.Now()
-	out, err := toolrules.Save(a.config.DB.WithContext(c.Request.Context()), toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}, in.Decisions, now)
+	db := a.config.DB.WithContext(c.Request.Context())
+	from := toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}
+	if wait, ok := a.authThrottle.spend(c.Request.Context(), limitToolDecisionsPerUser, userKey, len(in.Decisions)); !ok {
+		if err := toolrules.ReportLimited(db, from, now); err != nil {
+			slog.Warn("tool rules: an upload over the limit could not be reported", "user_id", from.UserID, "error", err)
+		}
+		c.Header("Retry-After", strconv.Itoa(int(wait/time.Second)))
+		c.JSON(http.StatusTooManyRequests, ErrorResponse{
+			Errors: []struct {
+				Title  string `json:"title"`
+				Detail string `json:"detail"`
+			}{{Title: "Too Many Requests", Detail: "Too many decisions. None of this upload was stored. Send it again later."}},
+		})
+		return
+	}
+	out, err := toolrules.Save(db, from, in.Decisions, now)
 	if err != nil {
 		toolDecisionsFailed(c, agentType, err)
 		return

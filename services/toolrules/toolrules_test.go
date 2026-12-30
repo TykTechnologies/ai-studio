@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -417,7 +418,7 @@ func TestSave_Postgres(t *testing.T) {
 			assert.Equal(t, uint(7), e.UserID)
 			assert.Contains(t, e.Metadata, `"session_id":"s"`)
 		}
-		assert.Equal(t, map[string]int{EventDenied: 2, EventWouldDeny: 1, EventGap: 1}, types)
+		assert.Equal(t, map[string]int{EventDenied: 1, EventWouldDeny: 1, EventGap: 1}, types, "the two denies are one event")
 		assert.Equal(t, "eng@3#no-force-push", events[0].FilterName)
 	})
 }
@@ -437,6 +438,150 @@ func TestSave_SameID_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.ComplianceEvent{}).Order("event_type").Pluck("event_type", &types).Error)
 		assert.Equal(t, []string{EventDenied, EventGap}, types)
 	})
+}
+
+// eventsOf returns the compliance events, each as type, name and count.
+func eventsOf(t *testing.T, db *gorm.DB) []string {
+	t.Helper()
+	var events []models.ComplianceEvent
+	require.NoError(t, db.Order("id").Find(&events).Error)
+	var out []string
+	for _, e := range events {
+		var meta struct{ Count int }
+		require.NoError(t, json.Unmarshal([]byte(e.Metadata), &meta))
+		out = append(out, fmt.Sprintf("%s %s %d", e.EventType, e.FilterName, meta.Count))
+	}
+	return out
+}
+
+// Repeats of a user, rule and outcome are one event with a count, for a while.
+func TestSave_GroupsEvents_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		tables(t, db)
+		now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+		n := 0
+		save := func(from Client, now time.Time, change func(d *Decision), times int) {
+			t.Helper()
+			var batch []*Decision
+			for range times {
+				n++
+				d := report(fmt.Sprintf("decision-%012d", n), now.Add(time.Duration(n)*time.Millisecond))
+				change(d)
+				batch = append(batch, d)
+			}
+			got, err := Save(db, from, batch, now)
+			require.NoError(t, err)
+			require.Equal(t, times, got.Stored)
+			_, err = Save(db, from, batch, now.Add(time.Second)) // sent again, it does not count
+			require.NoError(t, err)
+		}
+		same := func(*Decision) {}
+		first, second := Client{UserID: 7, AgentType: models.AgentTypeCodex}, Client{UserID: 8, AgentType: models.AgentTypeCodex}
+		save(first, now, same, 3)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.SessionID = "other" }, 2)
+		save(second, now.Add(time.Minute), same, 1)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.RuleID = "no-reset" }, 2)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.Mode = "log_only" }, 2)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "runs_code" }, 2)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "work_limit" }, 1)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.DecidedAt = d.DecidedAt.AddDate(0, 0, -1) }, 1)
+		save(first, now.Add(eventWindow+time.Minute), same, 4)
+		assert.Equal(t, []string{
+			"tool_rule.denied eng@3#no-force-push 5",
+			"tool_rule.denied eng@3#no-force-push 1", // of another user
+			"tool_rule.denied eng@3#no-reset 2",
+			"tool_rule.would_deny eng@3#no-force-push 2",
+			"tool_rule.gap tool rules 2",
+			"tool_rule.gap tool rules 1",             // for another reason
+			"tool_rule.denied eng@3#no-force-push 1", // on another day
+			"tool_rule.denied eng@3#no-force-push 4", // later
+		}, eventsOf(t, db))
+
+		var e models.ComplianceEvent
+		require.NoError(t, db.Order("id").First(&e).Error)
+		assert.Equal(t, "A tool rule denied 5 shell calls of codex", e.Description)
+		assert.WithinDuration(t, now, e.TimeStamp, time.Second, "of the first")
+		var meta map[string]any
+		require.NoError(t, json.Unmarshal([]byte(e.Metadata), &meta))
+		last, err := time.Parse(time.RFC3339Nano, meta["last_at"].(string))
+		require.NoError(t, err)
+		assert.WithinDuration(t, now.Add(time.Minute), last, time.Second)
+		assert.NotContains(t, meta, "session_id", "they are of several sessions")
+		assert.Equal(t, "shell", meta["tool_kind"])
+	})
+}
+
+// The client chooses the names of rules, so they don't make a new event each.
+func TestSave_ManyRules(t *testing.T) {
+	db := openDB(t)
+	now := time.Now().UTC()
+	for i := range 4 {
+		var batch []*Decision
+		for j := range MaxBatch {
+			d := report(fmt.Sprintf("decision-%d-%012d", i, j), now)
+			d.RuleID = fmt.Sprintf("r-%d-%d", i, j)
+			d.DecidedAt = now.AddDate(0, 0, -i)
+			batch = append(batch, d)
+		}
+		_, err := Save(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, batch, now)
+		require.NoError(t, err)
+	}
+	_, err := Save(db, Client{UserID: 8, AgentType: models.AgentTypeCodex}, []*Decision{report("other-00000000000", now)}, now)
+	require.NoError(t, err)
+	events := eventsOf(t, db)
+	require.Len(t, events, maxEvents+2)
+	var rest models.ComplianceEvent
+	require.NoError(t, db.Order("id").Offset(maxEvents).First(&rest).Error)
+	assert.WithinDuration(t, now, rest.TimeStamp, time.Second, "it has decisions of several days")
+	assert.Equal(t, fmt.Sprintf("tool_rule.denied tool rules %d", 4*MaxBatch-maxEvents), events[maxEvents], "the rest")
+	assert.Equal(t, "tool_rule.denied eng@3#no-force-push 1", events[maxEvents+1], "the other user's is there")
+}
+
+// Uploads of a user at the same time lose no count.
+func TestSave_AtOnce_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	tables(t, db)
+	now := time.Now().UTC()
+	from := Client{UserID: 7, AgentType: models.AgentTypeCodex}
+	_, err := Save(db, from, []*Decision{report("first-00000000000", now)}, now)
+	require.NoError(t, err)
+	errs := make(chan error)
+	for i := range 8 {
+		go func() {
+			other := report(fmt.Sprintf("reset-%012d", i), now)
+			other.RuleID = "no-reset"
+			_, err := Save(db, from, []*Decision{other, report(fmt.Sprintf("push-%012d", i), now)}, now)
+			errs <- err
+		}()
+	}
+	for range 8 {
+		require.NoError(t, <-errs)
+	}
+	counts := map[string]int{}
+	for _, e := range eventsOf(t, db) {
+		var kind, name string
+		var n int
+		_, err := fmt.Sscan(e, &kind, &name, &n)
+		require.NoError(t, err)
+		counts[name] += n
+	}
+	assert.Equal(t, map[string]int{"eng@3#no-force-push": 9, "eng@3#no-reset": 8}, counts)
+}
+
+// Being over the limit is one event a day.
+func TestReportLimited(t *testing.T) {
+	db := openDB(t)
+	now := time.Now().UTC()
+	first, second := Client{UserID: 7, AgentType: models.AgentTypeCodex}, Client{UserID: 8, AgentType: models.AgentTypeCodex}
+	for _, tc := range []struct {
+		from Client
+		at   time.Time
+	}{{first, now}, {first, now.Add(time.Hour)}, {second, now}, {first, now.Add(25 * time.Hour)}} {
+		require.NoError(t, ReportLimited(db, tc.from, tc.at))
+	}
+	var users []uint
+	require.NoError(t, db.Model(&models.ComplianceEvent{}).Where("event_type = ?", EventLimited).Order("id").Pluck("user_id", &users).Error)
+	assert.Equal(t, []uint{7, 8, 7}, users)
 }
 
 // The client chooses the names in a decision, so none of them is a label: each
