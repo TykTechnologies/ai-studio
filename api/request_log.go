@@ -9,10 +9,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// redactedQueryParams are the OAuth values gin's request log must not show
-// (TAS-89 QA D4, C-L5): authorization codes, PKCE values and state.
+// redactedQueryParams are values gin's request log must not show
+// (TAS-89 QA D4, C-L5): OAuth authorization codes, PKCE values and state.
 // /oauth/authorize and the OAuth callbacks carry them in the query.
-var redactedQueryParams = []string{"code", "code_challenge", "code_verifier", "state"}
+// repository is an address that a script may have from git, with a credential.
+var redactedQueryParams = []string{"code", "code_challenge", "code_verifier", "state", "repository"}
 
 // secretQueryKeyParts mark any other secret-like query key: a key that
 // contains one of them is redacted too. This covers client_secret,

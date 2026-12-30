@@ -79,6 +79,19 @@ func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 	return out, err
 }
 
+// SessionsStartedAt is when the first of the sessions with these work unit ids
+// started, their child sessions included, at any depth: the calls that
+// SessionUsages adds up are not older. A child can be older than its parent, when
+// it named the parent late.
+func SessionsStartedAt(db *gorm.DB, workUnitIDs []uint) (time.Time, error) {
+	var first []WorkUnit
+	err := db.Raw(sessionTreeSQL+` SELECT w.started_at FROM work_units w WHERE w.id IN (SELECT id FROM tree) ORDER BY w.started_at LIMIT 1`, workUnitIDs).Scan(&first).Error
+	if err != nil || len(first) == 0 {
+		return time.Time{}, err
+	}
+	return first[0].StartedAt, nil
+}
+
 // SessionTurns returns how many user prompts the calls of the sessions with
 // these work unit ids name, their sub-agents' own sessions not included. A
 // session is left out when its harness names no turns.

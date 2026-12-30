@@ -56,8 +56,10 @@ type SessionUsageLookup struct {
 	// Usage has one entry per currency. Each call counts once.
 	Usage []CodingSessionUsage `json:"usage"`
 	// CodingSessionIDs are the sessions, as in /analytics/coding-sessions/{id}:
-	// those that were asked for, or made the calls. At most 100.
+	// those that were asked for, or made the calls. At most 100: Truncated is set
+	// when there are more. The usage is that of all.
 	CodingSessionIDs []uint `json:"coding_session_ids"`
+	Truncated        bool   `json:"truncated"`
 	// Incomplete says that calls that could belong to it are deleted by now, so
 	// the usage can be too low, or missing: it is not zero cost.
 	Incomplete bool `json:"incomplete"`
@@ -191,12 +193,8 @@ func (a *API) getSessionUsage(c *gin.Context) {
 		return
 	}
 	ids := make([]uint, len(units))
-	first := units[0].StartedAt
 	for i, u := range units {
 		ids[i] = u.ID
-		if u.StartedAt.Before(first) {
-			first = u.StartedAt
-		}
 	}
 	// The same id in several Apps, or of several users, is several sessions. None
 	// of them is a sub-agent's of another, so no call is in two.
@@ -205,7 +203,12 @@ func (a *API) getSessionUsage(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the session's usage")
 		return
 	}
-	a.answerLookup(c, usage, ids, func(purgedBefore time.Time) bool { return first.Before(purgedBefore) })
+	first, err := models.SessionsStartedAt(db, ids)
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the session's start")
+		return
+	}
+	a.answerLookup(c, SessionUsageLookup{CodingSessionIDs: ids}, usage, func(purgedBefore time.Time) bool { return first.Before(purgedBefore) })
 }
 
 // repositoryLookup answers for a repository. The address is never in an error:
@@ -229,11 +232,12 @@ func (a *API) repositoryLookup(c *gin.Context, repository string, revision *stri
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the repository's usage")
 		return
 	}
-	a.answerLookup(c, found.Usage, found.Sessions, func(time.Time) bool { return found.Purged })
+	a.answerLookup(c, SessionUsageLookup{CodingSessionIDs: append([]uint{}, found.Sessions...), Truncated: found.MoreSessions}, found.Usage, func(time.Time) bool { return found.Purged })
 }
 
-func (a *API) answerLookup(c *gin.Context, usage []models.SessionUsage, sessions []uint, incomplete func(purgedBefore time.Time) bool) {
-	out := SessionUsageLookup{Usage: []CodingSessionUsage{}, CodingSessionIDs: append([]uint{}, sessions...)}
+// answerLookup adds the usage to out, and what is deleted.
+func (a *API) answerLookup(c *gin.Context, out SessionUsageLookup, usage []models.SessionUsage, incomplete func(purgedBefore time.Time) bool) {
+	out.Usage = []CodingSessionUsage{}
 	purgedBefore, err := models.SealedBefore(a.service.DB.WithContext(c.Request.Context()))
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")

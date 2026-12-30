@@ -118,6 +118,13 @@ func TestSessionUsage(t *testing.T) {
 		assert.True(t, tomorrow.Equal(*purged.PurgedBefore), query)
 	}
 	assert.False(t, get(withLogs, "repository="+usageRepository+"3").Incomplete, "never seen")
+	require.NoError(t, f.db.Create(&models.RepositoryUsageDaily{Day: models.UTCDay(at), RepositoryID: models.OtherRepositories, Currency: "USD"}).Error)
+	assert.True(t, get(withLogs, "repository="+usageRepository+"3").Incomplete, "it can be one of the others")
+
+	// Only a sub-agent's call is deleted.
+	require.NoError(t, f.db.Exec("UPDATE work_units SET started_at = ? WHERE id <> ?", tomorrow.Add(time.Hour), sub).Error)
+	assert.True(t, get(analyticsOnly, "coding_session_id="+uintStr(main)).Incomplete)
+	assert.False(t, get(analyticsOnly, "coding_session_id="+uintStr(nobody)).Incomplete)
 }
 
 func TestRepositoryUsage(t *testing.T) {

@@ -71,7 +71,7 @@ func TestSeal_Repositories_Postgres(t *testing.T) {
 		assert.False(t, lookup(3).Purged)
 
 		// The summary keeps the repositories, the unsealed calls theirs.
-		_, err = models.PruneVCSRepositories(db, time.Now().Add(time.Hour))
+		_, err = models.PruneVCSRepositories(db, time.Now().Add(time.Hour), nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, count(t, db, &models.VCSRepository{}))
 

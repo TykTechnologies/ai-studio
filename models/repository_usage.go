@@ -182,10 +182,13 @@ func RepositoryUsages(db *gorm.DB, from, to time.Time, limit int) ([]RepositoryU
 // whichever session made it, so sessions with the same calls add up to it.
 type RevisionUsage struct {
 	Usage []SessionUsage // WorkUnitID is not set
-	// Sessions are the ids of the sessions, at most limit.
-	Sessions []uint
-	// Purged says that calls for the repository, maybe at this revision, are
-	// deleted: only their sum per repository and day is left.
+	// Sessions are the ids of the sessions, at most limit; MoreSessions says
+	// that there are others.
+	Sessions     []uint
+	MoreSessions bool
+	// Purged says that calls for the repository could be deleted, maybe at this
+	// revision: only their sum per repository and day is left, or that of
+	// OtherRepositories, which this one may be in.
 	Purged bool
 }
 
@@ -193,24 +196,38 @@ type RevisionUsage struct {
 // be clean (vcsref.CleanURL). A nil revision is any; an empty one is the calls
 // that named none.
 func UsageOfRevision(db *gorm.DB, repository string, revision *string, limit int) (out RevisionUsage, err error) {
-	var ids []uint
-	if err := db.Model(&VCSRepository{}).Where("url = ?", repository).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	var sums []uint
+	if err := db.Model(&VCSRepository{}).Where("url = ?", repository).Pluck("id", &sums).Error; err != nil {
 		return out, err
 	}
-	var purged int64
-	if err := db.Model(&RepositoryUsageDaily{}).Where("repository_id = ?", ids[0]).Limit(1).Count(&purged).Error; err != nil {
-		return out, err
+	if len(sums) > 0 {
+		if err := out.read(db, sums[0], revision, limit); err != nil {
+			return out, err
+		}
 	}
-	out.Purged = purged > 0
-	where, args := "r.vcs_repository_id = ? AND "+sessionCallWhereSQL, []any{ids[0]}
+	// Last: a call that is moved into a sum meanwhile is in the usage or shows here.
+	var purged []uint
+	err = db.Model(&RepositoryUsageDaily{}).Where("repository_id IN ?", append(sums, OtherRepositories)).Limit(1).Pluck("repository_id", &purged).Error
+	out.Purged = len(purged) > 0
+	return out, err
+}
+
+// read reads the usage and the sessions of the calls that are stored.
+func (out *RevisionUsage) read(db *gorm.DB, repository uint, revision *string, limit int) error {
+	where, args := "r.vcs_repository_id = ? AND "+sessionCallWhereSQL, []any{repository}
 	if revision != nil {
 		where, args = where+" AND COALESCE(r.vcs_revision, '') = ?", append(args, *revision)
 	}
 	if err := db.Raw("SELECT "+sessionUsageSQL+" FROM llm_chat_records r WHERE "+where+" GROUP BY 1 ORDER BY 1", args...).Scan(&out.Usage).Error; err != nil {
-		return out, err
+		return err
 	}
-	err = db.Raw(`SELECT w.id FROM work_units w WHERE w.type = 'session' AND (w.app_id, w.user_id, w.external_key) IN (
+	if err := db.Raw(`SELECT w.id FROM work_units w WHERE w.type = 'session' AND (w.app_id, w.user_id, w.external_key) IN (
 			SELECT r.app_id, COALESCE(r.identity_user_id, 0), r.session_id FROM llm_chat_records r WHERE r.session_id <> '' AND `+where+`)
-		ORDER BY w.id LIMIT ?`, append(args, limit)...).Scan(&out.Sessions).Error
-	return out, err
+		ORDER BY w.id LIMIT ?`, append(args, limit+1)...).Scan(&out.Sessions).Error; err != nil {
+		return err
+	}
+	if out.MoreSessions = len(out.Sessions) > limit; out.MoreSessions {
+		out.Sessions = out.Sessions[:limit]
+	}
+	return nil
 }

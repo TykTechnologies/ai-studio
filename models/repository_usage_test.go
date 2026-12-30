@@ -73,10 +73,36 @@ func TestUsageOfRevision_Postgres(t *testing.T) {
 		limited, err := models.UsageOfRevision(db, shop+"1", nil, 1)
 		require.NoError(t, err)
 		assert.Len(t, limited.Sessions, 1)
+		assert.True(t, limited.MoreSessions)
+		assert.False(t, of(1, nil).MoreSessions)
 
 		require.NoError(t, db.Create(&models.RepositoryUsageDaily{Day: sessionT0.AddDate(0, 0, -9), RepositoryID: 2, Currency: "USD"}).Error)
 		assert.True(t, of(2, nil).Purged)
 		assert.False(t, of(1, nil).Purged)
+		assert.False(t, of(99, nil).Purged)
+
+		// Any could be in the sum of others, also one that is not stored any more.
+		require.NoError(t, db.Create(&models.RepositoryUsageDaily{Day: sessionT0.AddDate(0, 0, -9), RepositoryID: models.OtherRepositories, Currency: "USD"}).Error)
+		assert.True(t, of(1, nil).Purged)
+		assert.True(t, of(99, nil).Purged)
+	})
+}
+
+// A sub-agent's session that named its parent late can be older than it.
+func TestSessionsStartedAt_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		storeCalls(t, db, sessionCall(1, 2, "main", "", 0))
+		storeCalls(t, db, sessionCall(1, 2, "child", "", -7200))
+		storeCalls(t, db, sessionCall(1, 2, "child", "main", 60))
+		storeCalls(t, db, sessionCall(1, 2, "unrelated", "", -9000))
+		main := sessionUnit(t, db, 1, 2, "main")
+		require.True(t, main.StartedAt.After(sessionT0.Add(-7200*time.Second)), "else this shows nothing")
+		at, err := models.SessionsStartedAt(db, []uint{main.ID})
+		require.NoError(t, err)
+		assert.True(t, sessionT0.Add(-7200*time.Second).Equal(at), at)
+		at, err = models.SessionsStartedAt(db, []uint{99})
+		require.NoError(t, err)
+		assert.True(t, at.IsZero())
 	})
 }
 
