@@ -1,4 +1,5 @@
 import { NEW_POLICY, SECTIONS, fits, format, lookup, parse, sectionFits, setIn, toLines, unknownKeys } from "./policyDocument";
+import { ID_PATTERN, MAX_ID, MAX_REASON } from "./toolRules";
 import schema from "../../../../../../pkg/agentpolicy/policy_v1.schema.json";
 
 const field = (section, path) => SECTIONS.find((s) => s.key === section).fields.find((f) => f.path.join(".") === path);
@@ -61,6 +62,15 @@ describe("policyDocument", () => {
     expect(toLines(" a \n\n b c\n")).toEqual(["a", "b c"]);
   });
 
+  it("tells tool rules that the form cannot show", () => {
+    const rules = field("tool_rules", "rules");
+    const ok = { id: "a", rule: "shell:a", outcome: "deny" };
+    expect(fits(rules, { rules: [ok, { ...ok, reason: "a\nb", mode: "log_only", on_unavailable: "allow" }] })).toBe(true);
+    for (const bad of [{ id: "a", rule: "shell:a" }, { ...ok, outcome: "later" }, { ...ok, mode: "later" }, { ...ok, on_unavailable: "ask" }, { ...ok, later: 1 }, { ...ok, id: 1 }, { ...ok, rule: "a\nb" }]) {
+      expect(fits(rules, { rules: [bad] })).toBe(false);
+    }
+  });
+
   it("keeps the tool rules and the MCP mode through an edit in the form", () => {
     const tool_rules = {
       enforcement: "lock",
@@ -68,7 +78,7 @@ describe("policyDocument", () => {
     };
     const text = JSON.stringify({ schema_version: 1, tool_rules, mcp: { mode: "log_only", deny: [{ name: "a" }] } });
     const { doc } = parse(text);
-    expect(unknownKeys(doc, [["schema_version"], ...SECTIONS.map((s) => [s.key])])).toEqual(["tool_rules"]);
+    expect(unknownKeys(doc, [["schema_version"], ...SECTIONS.map((s) => [s.key])])).toEqual([]);
     let next = setIn(doc, ["models"], { default: "m", enforcement: "default" });
     next = setIn(next, ["mcp"], setIn(next.mcp, ["deny"], [{ name: "b" }]));
     next = setIn(next, ["models"], undefined);
@@ -77,7 +87,7 @@ describe("policyDocument", () => {
 
   it("has a field for everything in the schema, except what is only in the JSON view", () => {
     expect(parse(NEW_POLICY).doc).toEqual({ schema_version: 1 });
-    const { schema_version: _, tool_rules: __, ...sections } = schema.properties;
+    const { schema_version: _, ...sections } = schema.properties;
     const jsonOnly = ["mcp.mode"];
     expect(SECTIONS.map((s) => s.key)).toEqual(Object.keys(sections));
     SECTIONS.forEach((s) => {
@@ -98,5 +108,13 @@ describe("policyDocument", () => {
     expect(field("hooks", "commands").events.map(([id]) => id)).toEqual(
       schema.properties.hooks.properties.commands.items.properties.event.enum,
     );
+    const { id, outcome, reason, mode, on_unavailable, ...others } = schema.properties.tool_rules.properties.rules.items.properties;
+    expect(Object.keys(others)).toEqual(["rule"]);
+    const rules = field("tool_rules", "rules");
+    expect(rules.outcomes.map(([o]) => o).sort()).toEqual([...outcome.enum].sort());
+    expect(rules.modes.map(([m]) => m).sort()).toEqual([...schema.definitions.ruleMode.enum].sort());
+    expect(mode.$ref).toBe("#/definitions/ruleMode");
+    expect(on_unavailable.enum).toEqual(["allow", "deny"]);
+    expect([ID_PATTERN.source, MAX_ID, MAX_REASON]).toEqual([id.pattern, id.maxLength, reason.maxLength]);
   });
 });

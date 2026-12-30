@@ -79,6 +79,11 @@ func TestEvaluate_Shell(t *testing.T) {
 		rule, command string
 		want          Outcome
 	}{
+		// What the editor suggests for a short option (toolRules.js).
+		{"deny shell:git push * -f*", "git push origin main -f", Deny},
+		{"deny shell:git push * -f*", "git push origin my-feature", ""},
+		{"deny shell:git push * -f*", "git push -f", ""},
+		{"deny shell:git push -f*", "git push -f", Deny},
 		{force, "git push --force", Deny},
 		{force, "git push origin main --force", Deny},
 		{force, "git push", ""},

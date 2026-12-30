@@ -1,6 +1,8 @@
 // The policy document (pkg/agentpolicy/policy_v1.schema.json) as the editor
 // handles it. AI Studio checks it; nothing here decides if it is valid.
 
+import { MODES, OUTCOMES } from "./toolRules";
+
 export const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const format = (doc) => JSON.stringify(doc, null, 2);
@@ -99,6 +101,18 @@ const FITS = {
         isText(h.command) &&
         (h.timeout_seconds === undefined || Number.isInteger(h.timeout_seconds))
     ),
+  rules: (v, field) =>
+    Array.isArray(v) &&
+    v.every(
+      (r) =>
+        hasOnly(r, ["id", "rule", "outcome", "reason", "mode", "on_unavailable"]) &&
+        isLine(r.id) &&
+        isLine(r.rule) &&
+        field.outcomes.some(([outcome]) => outcome === r.outcome) &&
+        (r.reason === undefined || isText(r.reason)) &&
+        (r.mode === undefined || field.modes.some(([mode]) => mode === r.mode)) &&
+        [undefined, "allow", "deny"].includes(r.on_unavailable)
+    ),
 };
 
 export const fits = (field, section) => {
@@ -186,6 +200,20 @@ export const SECTIONS = [
       { path: ["ask"], kind: "lines", label: "Ask", help: RULES },
       { path: ["deny"], kind: "lines", label: "Deny", help: RULES },
     ],
+  },
+  {
+    key: "tool_rules",
+    title: "Tool rules",
+    description:
+      "Rules that AI Studio's own hook checks before the agent uses a tool, and records. Deny wins over ask, and ask over allow. A call that no rule matches is left to the agent's own permissions.",
+    enterprise: true,
+    start: { rules: [] },
+    // Shown while the section is in use.
+    notice: (doc) =>
+      doc.sandbox?.enforcement === "lock"
+        ? undefined
+        : "For Codex, also lock the Sandbox section. Tool rules for Codex rely on it.",
+    fields: [{ path: ["rules"], kind: "rules", label: "Tool rules", outcomes: OUTCOMES, modes: MODES }],
   },
   {
     key: "hooks",

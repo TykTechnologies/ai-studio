@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Tab, Tabs, TextField, Typography } from "@mui/material";
 import PolicyForm from "../components/agent-policies/PolicyForm";
@@ -41,6 +41,7 @@ const AgentPolicyEditor = () => {
 
   const details = `/admin/agent-policies/${encodeURIComponent(id)}`;
   const { doc } = text === null ? {} : parse(text);
+  const base = useMemo(() => (data ? parse(data.text).doc : undefined), [data]);
 
   return (
     <>
@@ -79,7 +80,7 @@ const AgentPolicyEditor = () => {
               )}
               {view === "form" &&
                 (isObject(doc) ? (
-                  <PolicyForm doc={doc} onChange={(next) => setText(format(next))} />
+                  <PolicyForm doc={doc} base={base} onChange={(next) => setText(format(next))} />
                 ) : (
                   <Alert severity="info">The form cannot show this policy. Edit it in the JSON view.</Alert>
                 ))}

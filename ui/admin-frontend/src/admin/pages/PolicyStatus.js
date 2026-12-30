@@ -43,6 +43,12 @@ const policyVersion = (ref) =>
     "None"
   );
 
+/** The version of the tool rules a client has: null is that it never asked. */
+const rulesVersion = (version) => {
+  if (version === null || version === undefined) return "Never fetched";
+  return version ? `Version ${version}` : "No rules";
+};
+
 /** Which assignment applies to the user of a sign-in. */
 const assignedTo = (target, teams) => {
   if (!target) return "";
@@ -129,6 +135,16 @@ const PolicyStatusList = () => {
           {/* The note says it better for unknown; for the others it adds to the hint. */}
           {!(c.note && c.state === "unknown") && <Details>{STATES[c.state]?.hint}</Details>}
           {c.note && <Details>{c.note}</Details>}
+        </>
+      ),
+    },
+    {
+      field: "tool_rules",
+      headerName: "Tool rules",
+      renderCell: (c) => (
+        <>
+          {rulesVersion(c.rules_version)}
+          <Details>{c.last_upload_at ? `Last decisions sent ${formatTime(c.last_upload_at)}` : "No decisions sent"}</Details>
         </>
       ),
     },

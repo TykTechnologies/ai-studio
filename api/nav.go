@@ -147,6 +147,8 @@ func adminNav(in navInputs) []NavItem {
 	},
 		// Which policy version each sign-in was served (TAS-102).
 		when(in.enterprise && in.readsUsers, page("policy-status", "Policy status", "/admin/policy-status", r("policy-packs"))),
+		// What the tool rules decided (TAS-109).
+		when(in.enterprise, page("tool-decisions", "Tool decisions", "/admin/tool-decisions", r("tool-decisions"))),
 		// From the context ledger, which only the Enterprise Edition has.
 		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
 		when(in.enterprise, page("what-if", "What-if", "/admin/what-if", r("analytics"))),
