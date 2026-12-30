@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -135,6 +136,33 @@ func TestFailedMigrationIsRemembered_Postgres(t *testing.T) {
 			assert.False(t, exists(t, connect(t, dsn), template))
 		})
 	}
+}
+
+// A migration that had no connection fails its own test only: the next one
+// migrates again.
+func TestMigrationWithoutAConnectionIsTriedAgain_Postgres(t *testing.T) {
+	dsn := base(t)
+	var runs int
+	tp := New(func(dsn string) error {
+		runs++
+		switch runs {
+		case 1:
+			return fmt.Errorf("migrating: %w", &pgconn.PgError{Code: "53300", Message: "sorry, too many clients already"})
+		case 2:
+			return migrateProbe("postgres://u:p@127.0.0.1:1/x?sslmode=disable")
+		}
+		return migrateProbe(dsn)
+	})
+	for range 2 {
+		_, err := tp.Copy(t, dsn)
+		require.Error(t, err)
+	}
+	for range 2 {
+		copied, err := tp.Copy(t, dsn)
+		require.NoError(t, err)
+		assert.Equal(t, 1, value[int](t, connect(t, copied), "SELECT count(*) FROM probe"))
+	}
+	assert.Equal(t, 3, runs)
 }
 
 // A server that is down is not remembered as a failed migration.

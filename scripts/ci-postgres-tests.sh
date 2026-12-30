@@ -60,7 +60,7 @@ SUITES=$(cat <<'EOF'
 # Studio's Postgres-specific tests, and pkg/testinfra/pgtest's own. The
 # concurrent index builds (proxy_logs window index) run on Postgres here;
 # elsewhere they skip.
-studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory|TestProxyLogWindowIndex_|TestConcurrentIndexBuilds_||./models/ ./services/ ./services/projects/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
+studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory|TestProxyLogWindowIndex_|TestConcurrentIndexBuilds_||./models/ ./services/ ./services/projects/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/ ./pkg/testinfra/pgtemplate/
 # The pricing regression suite: price changes against recorded history.
 pricing|.||TestPricingRegression||./proxy/ ./api/
 # The performance timings and attempt markers the proxy records (TAS-135):

@@ -27,9 +27,12 @@ package pgtemplate
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -88,7 +91,8 @@ func New(migrate func(dsn string) error) *Template {
 // and returns its DSN: base with another database and with Schema as its
 // search_path.
 // The copy is dropped when the test ends, also when connections to it are
-// left. A transaction that is still open by then fails the test. Cleanups run last in, first out: open pools after Copy.
+// left. A transaction that is still open by then fails the test. Cleanups run
+// last in, first out: open pools after Copy.
 //
 // What a migration does to a gorm handle rather than to the database
 // (models.RegisterJoinModels) is not in the copy.
@@ -117,8 +121,8 @@ func Empty(t testing.TB, base string) (dsn string, err error) {
 // that run in parallel wait for the one that makes it.
 //
 // A failed migration is remembered: it would fail again for every later test,
-// after seconds each, so they all get its error at once. A server that could
-// not be reached is tried again by the next test.
+// after seconds each, so they all get its error at once. Without a connection
+// (the server is down or has none free for a moment) the next test tries again.
 func (tp *Template) on(s *server, base string) (string, error) {
 	tp.mu.Lock()
 	defer tp.mu.Unlock()
@@ -134,6 +138,9 @@ func (tp *Template) on(s *server, base string) (string, error) {
 	if err != nil {
 		err = fmt.Errorf("the template database (made once per test binary, for all of its tests): %w", err)
 		_ = s.exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
+		if noConnection(err) {
+			return "", err
+		}
 		name = ""
 	}
 	tp.made[s] = made{name, err}
@@ -158,6 +165,22 @@ func (tp *Template) prepare(s *server, name, base string) (err error) {
 	}
 	// Nobody can connect by mistake and block the copies.
 	return s.exec("ALTER DATABASE " + name + " ALLOW_CONNECTIONS false")
+}
+
+// noConnection reports whether err is about the connection, not about what was
+// run on it.
+func noConnection(err error) bool {
+	var connectErr *pgconn.ConnectError
+	var opErr *net.OpError
+	if errors.Is(err, ErrConnect) || errors.As(err, &connectErr) || errors.As(err, &opErr) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	// too_many_connections, connection_exception, and a session or server that
+	// was shut down.
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) &&
+		(pgErr.Code == "53300" || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57P"))
 }
 
 func createSchema(dsn string) error {
