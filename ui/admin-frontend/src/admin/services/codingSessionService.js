@@ -84,6 +84,13 @@ export const codingSessionService = {
     return response.data;
   },
 
+  // Usage by repository and currency, most expensive first: { rows, truncated }.
+  // A row with other is the sum of repositories that are not kept apart.
+  usageByRepository: async (params) => {
+    const response = await apiClient.get("/analytics/repository-usage", { params });
+    return { rows: response.data?.rows || [], truncated: Boolean(response.data?.truncated) };
+  },
+
   // Usage by agent type as the catalog lists it: { rows, truncated }.
   usageByAgentType: async (params) => {
     const response = await apiClient.get("/analytics/identity-usage", {
