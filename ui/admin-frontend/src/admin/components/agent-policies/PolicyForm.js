@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Alert, Box, Button, Checkbox, FormControlLabel, IconButton, Stack, Switch, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Checkbox, Divider, FormControlLabel, IconButton, Stack, Switch, TextField, Typography } from "@mui/material";
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import Section from "../common/Section";
 import { useEdition } from "../../context/EditionContext";
@@ -36,17 +36,18 @@ const Lines = ({ value = [], onChange, ...props }) => {
   );
 };
 
-const Rows = ({ label, value = [], onChange, added, addLabel, children }) => (
+/** tall: each row has several lines, so a line parts them. */
+const Rows = ({ label, value = [], onChange, added, addLabel, tall, children }) => (
   <Box role="group" aria-label={label}>
     <Typography variant="body2" sx={{ mb: 1 }}>
       {label}
     </Typography>
-    <Stack spacing={2}>
+    <Stack spacing={tall ? 3 : 2} divider={tall ? <Divider /> : undefined}>
       {value.map((row, i) => (
         // Rows have no identity of their own.
         // eslint-disable-next-line react/no-array-index-key
         <Box key={i} sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, flex: 1, minWidth: 0 }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, rowGap: tall ? 2 : 1, flex: 1, minWidth: 0 }}>
             {children(row, (next) => onChange(value.map((old, j) => (j === i ? next : old))), i)}
           </Box>
           <IconButton aria-label={`Remove ${label} ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
@@ -135,7 +136,7 @@ const ToolRules = ({ field, value = [], base, onChange }) => {
     onChange(next);
   };
   return (
-    <Rows label={field.label} value={value} onChange={onChange} added={NEW_RULE} addLabel="Add rule">
+    <Rows label={field.label} value={value} onChange={onChange} added={NEW_RULE} addLabel="Add rule" tall>
       {(rule, _, i) => {
         const fixed = isFixed(i);
         const problem = idProblem(value, i);
@@ -150,9 +151,15 @@ const ToolRules = ({ field, value = [], base, onChange }) => {
               value={rule.rule}
               onChange={(e) => change(i, { rule: e.target.value })}
             />
-            {ruleHints(rule).map((hint) => (
-              <Alert key={hint} severity="info" sx={{ width: "100%" }}>
-                {hint}
+            {ruleHints(rule).map(({ text, suggested }) => (
+              <Alert key={text} severity="info" sx={{ width: "100%", "& .MuiAlert-message": { minWidth: 0 } }}>
+                {text}
+                {/* On a line of its own that does not break: its spaces matter. */}
+                {suggested && (
+                  <Box component="code" sx={{ display: "block", whiteSpace: "pre", overflowX: "auto", mt: 0.5 }}>
+                    {suggested}
+                  </Box>
+                )}
               </Alert>
             ))}
             <TextField
@@ -195,7 +202,7 @@ const ToolRules = ({ field, value = [], base, onChange }) => {
                 label="Block when a check fails"
               />
             )}
-            {canBlockUnchecked(rule) && (
+            {rule.on_unavailable === "deny" && (
               <Alert severity="warning" sx={{ width: "100%" }}>
                 {uncheckedWarning(rule)}
               </Alert>

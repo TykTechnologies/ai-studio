@@ -1,6 +1,8 @@
 import { ID_PATTERN, MAX_ID, changeRule, idProblem, ruleHints, suggestId, uncheckedWarning } from "./toolRules";
 
-const hint = (rule, outcome = "deny") => ruleHints({ rule, outcome }).join("\n");
+const hint = (rule, outcome = "deny") => ruleHints({ rule, outcome })
+  .map(({ text, suggested = "" }) => `${text} ${suggested}`.trim())
+  .join("\n");
 
 describe("tool rule hints", () => {
   it("suggests a pattern for an option at any place", () => {
@@ -33,9 +35,9 @@ describe("tool rule hints", () => {
     }
   });
 
-  it("quotes shares only for shell rules", () => {
-    expect(uncheckedWarning({ rule: "shell:rm *" })).toContain("35%");
-    expect(uncheckedWarning({ rule: "read:**/.env" })).not.toContain("%");
+  it("speaks of commands only for shell rules", () => {
+    expect(uncheckedWarning({ rule: "shell:rm *" })).toContain("those that contain code");
+    expect(uncheckedWarning({ rule: "read:**/.env" })).not.toContain("commands");
   });
 });
 

@@ -68,18 +68,18 @@ export const changeRule = (rules, i, change, fixed) => {
 const RUNS_OTHERS =
   /^(ssh|su|xargs|watch|screen|tmux|parallel|script|chroot|nsenter|wsl|bunx|(npm|pnpm) exec|(docker|podman|nerdctl)( compose)? (exec|run)|kubectl exec)( |\*|$)/;
 
-/** What the author of a rule should know, one sentence or two each. */
+/** What the author of a rule should know: a text of a sentence or two, and the rule it suggests, if any. */
 export const ruleHints = ({ rule, outcome }) => {
   const [, kind, pattern] = /^(shell|read):(.*)$/s.exec(rule) || [];
   if (outcome === "allow") {
     return kind === "shell" && pattern.includes("*") && RUNS_OTHERS.test(pattern)
       ? [
-          "This command runs other commands, which the check cannot follow. With a wildcard the rule does not allow it: the agent asks as usual. Only a rule for the exact command allows it.",
+          { text: "This command runs other commands, which the check cannot follow. With a wildcard the rule does not allow it: the agent asks as usual. Only a rule for the exact command allows it." },
         ]
       : [];
   }
   if (kind === "read") {
-    return ["This covers the agent's file tools, not a shell command that reads the file, such as cat. Add a shell rule for those."];
+    return [{ text: "This covers the agent's file tools, not a shell command that reads the file, such as cat. Add a shell rule for those." }];
   }
   // An option right after other words, at the end of the pattern.
   const [, before, option] = (kind === "shell" && /^([^*]*[^*\s]) (--?[A-Za-z][\w-]*)( ?\*)?$/.exec(pattern)) || [];
@@ -88,15 +88,13 @@ export const ruleHints = ({ rule, outcome }) => {
   // *-f* would also match the name my-feature. With the space it does not match
   // the option right after the command, so that needs both rules.
   return option.startsWith("--")
-    ? [`${misses} To cover it anywhere, use shell:${before} *${option}*`]
-    : [`${misses} To cover it there too, add a second rule: shell:${before} * ${option}*`];
+    ? [{ text: `${misses} To cover it anywhere, use:`, suggested: `shell:${before} *${option}*` }]
+    : [{ text: `${misses} To cover it there too, add a second rule:`, suggested: `shell:${before} * ${option}*` }];
 };
 
-/**
- * What blocking unchecked calls costs. The shares are of 2,418 shell commands
- * that agents ran on one project, read by the check as each client sends them.
- */
+/** What blocking unchecked calls costs. */
 export const uncheckedWarning = ({ rule }) =>
-  rule.startsWith("shell:")
-    ? 'This also blocks ordinary commands that cannot be fully checked, such as python3 -c "…". In our sample of real agent commands that was about 35% for Claude Code and 37% for Codex on Linux and macOS, and up to 74% on Windows. Try the rule in log-only mode first.'
-    : "This also blocks ordinary calls that cannot be fully checked. Try the rule in log-only mode first.";
+  (rule.startsWith("shell:")
+    ? "This also blocks commands that can't be fully checked, such as those that contain code. That is a large share of ordinary commands, and most of them on Windows."
+    : "This also blocks ordinary calls that can't be fully checked.") +
+  ' Run the rule in log only first, and look at its "not fully checked" entries in the decision log.';

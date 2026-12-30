@@ -185,7 +185,7 @@ describe("AgentPolicyEditor form", () => {
     expect(rules.getByText(/^Needed/)).toBeInTheDocument();
     fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push --force*" } });
     expect(rules.getByLabelText("ID")).toHaveValue("git-push-force");
-    expect(rules.getByText(/use shell:git push \*--force\*/)).toBeInTheDocument();
+    expect(rules.getByText("shell:git push *--force*")).toBeInTheDocument();
     fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push *--force*" } });
     expect(rules.queryByText(/This misses/)).not.toBeInTheDocument();
     expect(rules.queryByLabelText("Block when a check fails")).not.toBeInTheDocument();
@@ -199,8 +199,9 @@ describe("AgentPolicyEditor form", () => {
     expect(saved()).toEqual({ enforcement: "lock", rules: [rule] });
 
     fireEvent.change(section("tool_rules").getByLabelText("Mode"), { target: { value: "enforce" } });
-    expect(section("tool_rules").getByText(/blocks ordinary commands.*35%.*37%.*74% on Windows.*log-only mode first/)).toBeInTheDocument();
+    expect(section("tool_rules").queryByText(/large share/)).not.toBeInTheDocument();
     fireEvent.click(section("tool_rules").getByLabelText("Block when a check fails"));
+    expect(section("tool_rules").getByText(/large share of ordinary commands, and most of them on Windows.*Run the rule in log only first/)).toBeInTheDocument();
     fireEvent.change(section("tool_rules").getByLabelText("ID"), { target: { value: "no-force" } });
     fireEvent.change(section("tool_rules").getByLabelText("Reason (optional)"), { target: { value: "No." } });
     fireEvent.change(section("tool_rules").getByLabelText("Rule"), { target: { value: "shell:git push * -f*" } });
