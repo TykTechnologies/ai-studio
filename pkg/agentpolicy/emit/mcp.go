@@ -52,7 +52,7 @@ func (m Marker) MCPLogOnly(p *agentpolicy.Policy) {
 	}
 	m.Wrote(MCPMode, p.MCP.Enforcement)
 	m.out.Warn(WarnRequires, MCPMode, "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. "+
-		"Each developer has to sign in once with tyk-ai login. Until then, the hook cannot tell which calls these are.")
+		"Each developer has to sign in once with tyk-ai login. Until then, it goes by the lists of the installed machine pack, and AI Studio does not get the records.")
 	var open []string
 	for _, e := range slices.Concat(p.MCP.Allow, p.MCP.Deny) {
 		if decidedByName(e, p.MCP.Required) {

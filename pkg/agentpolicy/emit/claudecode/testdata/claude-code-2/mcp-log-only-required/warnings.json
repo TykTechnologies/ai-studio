@@ -11,13 +11,18 @@
   {
     "code": "requires",
     "field": "mcp.mode",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
     "platform": "windows",
     "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
   },
   {
     "code": "requires",
     "field": "mcp.mode",
-    "message": "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. Each developer has to sign in once with tyk-ai login. Until then, the hook cannot tell which calls these are."
+    "message": "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. Each developer has to sign in once with tyk-ai login. Until then, it goes by the lists of the installed machine pack, and AI Studio does not get the records."
   },
   {
     "code": "partial",
