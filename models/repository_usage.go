@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -187,10 +188,25 @@ func RepositoryUsages(db *gorm.DB, from, to time.Time, limit int) ([]RepositoryU
 		columns += ", " + sum.Column // in the order of records: UNION goes by it
 		totals += ", SUM(u." + sum.Column + ") AS " + sum.Column
 	}
+	// Sealed days have the short name of a long currency (ShortCurrency): its full
+	// one is in the price, also when that is deleted.
+	var long []string
+	if err := db.Unscoped().Model(&ModelPrice{}).Distinct("currency").Where("LENGTH(currency) > 8").Pluck("currency", &long).Error; err != nil {
+		return nil, err
+	}
+	var names []any
+	if len(long) > 0 {
+		full := "CASE currency"
+		for _, currency := range long {
+			full += " WHEN ? THEN ?"
+			names = append(names, ShortCurrency(currency), currency)
+		}
+		columns = strings.Replace(columns, "currency", full+" ELSE currency END AS currency", 1)
+	}
 	records := db.Model(&LLMChatRecord{}).Where(repositoryCallSQL).Where(TimeRange(db, "llm_chat_records.time_stamp", since, to)).
 		Select(repositoryUsageSQL).Group("1, 2")
 	days := db.Model(&RepositoryUsageDaily{}).Where("day >= ? AND day < ? AND day < ?", from.UTC(), to.UTC(), sealedBefore).
-		Select(columns)
+		Select(columns, names...)
 	out := []RepositoryUsage{}
 	err = db.Table("(? UNION ALL ?) AS u", records, days).Joins("LEFT JOIN vcs_repositories v ON v.id = u.repository_id").
 		Select(totals).

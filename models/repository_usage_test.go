@@ -201,6 +201,26 @@ func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
 		var stored []string
 		require.NoError(t, db.Model(&models.RepositoryUsageDaily{}).Pluck("currency", &stored).Error)
 		assert.ElementsMatch(t, want, stored)
+
+		// A report over both kinds of days has one row for each, with its name, as
+		// long as there was a price in it.
+		for _, currency := range []string{"company credits A", "company credits B"} {
+			price := &models.ModelPrice{ModelName: currency, Vendor: "v", Currency: currency}
+			require.NoError(t, db.Create(price).Error)
+			require.NoError(t, db.Delete(price).Error)
+		}
+		require.NoError(t, db.Create(&models.UsageDailyState{Day: day, SealedAt: day}).Error)
+		next := vcsCall(2, "s", 1, "a", 24*3600)
+		next.Currency = "company credits A"
+		require.NoError(t, db.Create(next).Error)
+		both, err := models.RepositoryUsages(db, day, day.AddDate(0, 0, 2), 10)
+		require.NoError(t, err)
+		requests := map[string]int64{}
+		for _, r := range both {
+			requests[r.Currency] += r.Requests
+		}
+		assert.Len(t, both, 3)
+		assert.Equal(t, map[string]int64{"company credits A": 2, "company credits B": 1, "USD": 1}, requests)
 	})
 }
 
