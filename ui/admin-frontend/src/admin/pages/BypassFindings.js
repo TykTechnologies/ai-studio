@@ -1,6 +1,6 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Alert, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
 import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
@@ -75,6 +75,62 @@ const Filter = ({ label, value, options, onChange }) => (
     ))}
   </TextField>
 );
+
+const CREDENTIALS = { app_key: "App key", external_token: "External token" };
+
+/** Agents' calls that can't carry a verified policy: a category of their own, and no findings. */
+const UnverifiableCalls = ({ catalog }) => {
+  const { data, error, reload } = useLoaded(bypassFindingsService.unverifiableCalls);
+  useEffect(() => {
+    if (!data?.pending || error) return undefined;
+    const again = setTimeout(reload, 5000);
+    return () => clearTimeout(again);
+  }, [data, error, reload]);
+  return (
+    <Box component="section" aria-labelledby="unverifiable-calls" sx={{ mt: 5 }}>
+      <Typography id="unverifiable-calls" variant="headingMedium" component="h2" sx={{ mb: 1 }}>
+        Calls with an App key or an external token
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        These calls went through the gateway, but can&apos;t carry a verified policy, because only an agent&apos;s own sign-in to AI
+        Studio says which policy it has. They are not findings. &quot;App key&quot; also covers users&apos; own keys and credentials that an
+        authentication plugin accepted.
+        {data?.pending && " AI Studio is counting them, which can take a minute."}
+        {data?.from && ` The days from ${data.from} to ${data.to} (UTC), counted ${formatTime(data.counted_at)}.`}
+        {data?.more && " Only the agents with the most calls are listed."}
+      </Typography>
+      {error ? (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={reload}>
+              Reload
+            </Button>
+          }
+        >
+          {apiError(error, "Could not load these calls.")}
+        </Alert>
+      ) : (
+        <DataTable
+          ariaLabel="Calls with an App key or an external token"
+          columns={[
+            { field: "agent_type", headerName: "Agent", renderCell: (c) => agentTypeName(c.agent_type, catalog) },
+            {
+              field: "credential",
+              headerName: "Credential",
+              renderCell: (c) => CREDENTIALS[c.credential] || c.credential,
+            },
+            { field: "calls", headerName: "Calls", renderCell: (c) => c.calls.toLocaleString() },
+            { field: "last_seen_on", headerName: "Last seen (UTC)" },
+          ]}
+          data={(data?.rows || []).map((c) => ({ ...c, id: `${c.credential} ${c.agent_type}` }))}
+          loading={!data || data.pending}
+          emptyMessage="No such calls"
+        />
+      )}
+    </Box>
+  );
+};
 
 const Findings = () => {
   const canWrite = usePermissions().can(P.VENDOR_USAGE_WRITE);
@@ -212,6 +268,7 @@ const Findings = () => {
           }}
         />
       )}
+      {!id && <UnverifiableCalls catalog={catalog} />}
     </>
   );
 };

@@ -20,7 +20,7 @@ func TestBypassFindings_CommunityEdition(t *testing.T) {
 		t.Skip("Community Edition")
 	}
 	api, _ := setupTestAPI(t)
-	for _, r := range [][2]string{{"GET", "/api/v1/bypass-findings"}, {"PUT", "/api/v1/bypass-findings/1/status"}} {
+	for _, r := range [][2]string{{"GET", "/api/v1/bypass-findings"}, {"GET", "/api/v1/bypass-findings/unverifiable-calls"}, {"PUT", "/api/v1/bypass-findings/1/status"}} {
 		w := performRequest(api.router, r[0], r[1], gin.H{"status": "acknowledged"})
 		assert.Equal(t, http.StatusPaymentRequired, w.Code)
 		assert.Contains(t, w.Body.String(), authz.CodeEnterpriseRequired)
@@ -89,4 +89,28 @@ func TestBypassFindings(t *testing.T) {
 	f.call(http.StatusNotFound, writes, "PUT", "/bypass-findings/99/status", gin.H{"status": "open"}, nil)
 	f.call(http.StatusNotFound, writes, "PUT", "/bypass-findings/x/status", gin.H{"status": "open"}, nil)
 	assert.Len(t, f.trail.changes, 3)
+}
+
+func TestUnverifiableCalls(t *testing.T) {
+	f := newIntegrityFixture(t)
+	reads, none := f.reader("reads", "vendor-usage:read"), f.reader("none", "users:read")
+	yesterday := models.UTCDay(time.Now()).Add(-time.Hour)
+	require.NoError(t, f.db.Create(&models.LLMChatRecord{TimeStamp: yesterday, InteractionType: models.ProxyInteraction,
+		AnalyticsIdentity: models.AnalyticsIdentity{CredentialType: "app_secret", AgentTypeID: "codex"}}).Error)
+	var got struct {
+		Data []UnverifiableCallsResponse
+		Meta UnverifiableCallsMeta
+	}
+	require.Eventually(t, func() bool {
+		got.Meta = UnverifiableCallsMeta{}
+		f.call(http.StatusOK, reads, "GET", "/bypass-findings/unverifiable-calls", nil, &got)
+		return !got.Meta.Pending
+	}, 10*time.Second, 10*time.Millisecond)
+	last := yesterday.Format(time.DateOnly)
+	require.NotNil(t, got.Meta.CountedAt)
+	assert.WithinDuration(t, time.Now(), *got.Meta.CountedAt, time.Minute)
+	got.Meta.CountedAt = nil
+	assert.Equal(t, []UnverifiableCallsResponse{{Credential: "app_key", AgentType: "codex", Calls: 1, LastSeenOn: last}}, got.Data)
+	assert.Equal(t, UnverifiableCallsMeta{From: yesterday.AddDate(0, 0, -6).Format(time.DateOnly), To: last}, got.Meta)
+	f.call(http.StatusForbidden, none, "GET", "/bypass-findings/unverifiable-calls", nil, nil)
 }

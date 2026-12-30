@@ -47,6 +47,30 @@ type BypassFindingResponse struct {
 	AcknowledgedAt *time.Time     `json:"acknowledged_at"`
 }
 
+// UnverifiableCallsResponse are an agent type's calls with a credential that can't
+// carry a verified policy.
+type UnverifiableCallsResponse struct {
+	// Credential is app_key or external_token.
+	Credential string `json:"credential"`
+	AgentType  string `json:"agent_type"`
+	Calls      int64  `json:"calls"`
+	// LastSeenOn is a UTC day, as 2026-12-31.
+	LastSeenOn string `json:"last_seen_on"`
+}
+
+// UnverifiableCallsMeta says which UTC days were counted, both included.
+type UnverifiableCallsMeta struct {
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// CountedAt is when the calls were counted.
+	CountedAt *time.Time `json:"counted_at,omitempty"`
+	// More says that only those with the most calls are listed.
+	More bool `json:"more"`
+	// Pending says that the calls are being counted, and there is no count yet:
+	// ask again in a few seconds.
+	Pending bool `json:"pending"`
+}
+
 // BypassStatusInput is the body of PUT /bypass-findings/{id}/status.
 type BypassStatusInput struct {
 	Status string `json:"status" binding:"required"`
@@ -143,6 +167,32 @@ func (a *API) listBypassFindings(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out, "meta": meta})
+}
+
+// @Summary Count agent calls that cannot carry a verified policy
+// @Description Calls of coding agents through the gateways with an App key or an external token in the last seven whole UTC days, per agent type, the most calls first. Each replica counts them once a day, on the first request: meta.pending says that it has no count yet, and meta.from and meta.to say which days were counted. They are no findings: only an agent's own sign-in names its policy (Enterprise).
+// @Tags vendor-usage
+// @Produce json
+// @Success 200 {object} map[string]interface{} "{data: [UnverifiableCallsResponse], meta: UnverifiableCallsMeta}"
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /bypass-findings/unverifiable-calls [get]
+// @Security BearerAuth
+func (a *API) listUnverifiableCalls(c *gin.Context) {
+	count, err := a.unverifiableCounts.Get(c.Request.Context(), a.service.DB, time.Now())
+	if err != nil {
+		integrityError(c, err)
+		return
+	}
+	if count == nil {
+		c.JSON(http.StatusOK, gin.H{"data": []UnverifiableCallsResponse{}, "meta": UnverifiableCallsMeta{Pending: true}})
+		return
+	}
+	out := make([]UnverifiableCallsResponse, len(count.Calls))
+	for i, u := range count.Calls {
+		out[i] = UnverifiableCallsResponse{Credential: u.Credential, AgentType: u.AgentType, Calls: u.Calls, LastSeenOn: u.LastOn.Format(time.DateOnly)}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out, "meta": UnverifiableCallsMeta{From: count.From.Format(time.DateOnly), To: count.To.AddDate(0, 0, -1).Format(time.DateOnly), CountedAt: &count.At, More: count.More}})
 }
 
 // @Summary Acknowledge a bypass finding

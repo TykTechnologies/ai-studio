@@ -25,6 +25,14 @@ const rows = [
   { ...finding, id: 6, type: "old_client", vendor: undefined, actor: undefined, user: { id: 7 }, detail: "0.9.1, 0.9.2" },
 ];
 
+const unverifiable = {
+  data: [
+    { credential: "app_key", agent_type: "claude_code", calls: 1234, last_seen_on: "2026-12-09" },
+    { credential: "external_token", agent_type: "claude_code", calls: 5, last_seen_on: "2026-12-08" },
+  ],
+  meta: { from: "2026-12-03", to: "2026-12-09", counted_at: "2026-12-10T06:00:00Z", more: false },
+};
+
 const renderAt = (path) =>
   render(
     <ThemeProvider theme={testTheme}>
@@ -45,6 +53,7 @@ beforeEach(() => {
   mockWrite = true;
   mockEnterprise = true;
   apiClient.get.mockImplementation((url) =>
+    url === "/bypass-findings/unverifiable-calls" ? Promise.resolve({ data: unverifiable }) :
     Promise.resolve({ data: url === "/bypass-findings" ? { data: rows, meta: { total_count: rows.length } } : { data: [{ id: "claude_code", name: "Claude Code" }] } }),
   );
   apiClient.put.mockResolvedValue({ data: {} });
@@ -83,6 +92,40 @@ test("says when a change fails", async () => {
   await menu("Ben");
   fireEvent.click(screen.getByRole("menuitem", { name: "Acknowledge" }));
   expect(await screen.findByText("Not now")).toBeInTheDocument();
+});
+
+test("shows calls that can't carry a verified policy apart from the findings", async () => {
+  renderAt("/admin/bypass-findings");
+  const section = within(screen.getByRole("region", { name: "Calls with an App key or an external token" }));
+  const key = await section.findByRole("row", { name: /App key/ });
+  await waitFor(() => expect(key).toHaveTextContent("Claude Code"));
+  [/1.?234/, "2026-12-09"].forEach((t) => expect(key).toHaveTextContent(t));
+  expect(section.getByRole("row", { name: /External token/ })).toHaveTextContent("2026-12-08");
+  expect(section.getByText(/authentication plugin accepted\. The days from 2026-12-03 to 2026-12-09 \(UTC\), counted .*2026/)).toBeInTheDocument();
+  expect(section.queryByText(/with the most calls/)).toBeNull();
+});
+
+test("asks again while these calls are being counted", async () => {
+  const get = apiClient.get.getMockImplementation();
+  let answers = 0;
+  apiClient.get.mockImplementation((url) => {
+    if (!url.endsWith("/unverifiable-calls")) return get(url);
+    answers += 1;
+    return answers === 1 ? Promise.resolve({ data: { data: [], meta: { more: false, pending: true } } }) : get(url);
+  });
+  renderAt("/admin/bypass-findings");
+  expect(await screen.findByText(/AI Studio is counting them/)).toBeInTheDocument();
+  expect(screen.queryByText("No such calls")).toBeNull();
+  expect(await screen.findByRole("row", { name: /External token/ }, { timeout: 8000 })).toBeInTheDocument();
+  expect(screen.queryByText(/AI Studio is counting them/)).toBeNull();
+}, 15000);
+
+test("says when these calls can't be loaded, and still shows the findings", async () => {
+  const get = apiClient.get.getMockImplementation();
+  apiClient.get.mockImplementation((url) => (url.endsWith("/unverifiable-calls") ? Promise.reject(new Error("x")) : get(url)));
+  renderAt("/admin/bypass-findings");
+  expect(await screen.findByText("Could not load these calls.")).toBeInTheDocument();
+  expect(await row("Ben")).toBeInTheDocument();
 });
 
 test("a link opens one finding, whatever its status", async () => {
