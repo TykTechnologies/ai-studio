@@ -13,6 +13,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident/agentspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref/vcsspan"
 )
 
 // startProxySpan gives one LLM proxy hop its span and returns the request
@@ -52,7 +54,8 @@ func startProxySpan(r *http.Request, llm *models.LLM) (*http.Request, trace.Span
 
 // liveSpanAttributes are the live span's metadata attributes; it never
 // carries content. An authenticated request also gets its identity
-// (contract section 8), its place in its coding agent's session and the allow
+// (contract section 8), its place in its coding agent's session, the repository
+// that agent works on and the allow
 // decision: a handler runs only once authentication has let the request
 // through.
 func liveSpanAttributes(r *http.Request, llm *models.LLM) []attribute.KeyValue {
@@ -65,6 +68,9 @@ func liveSpanAttributes(r *http.Request, llm *models.LLM) []attribute.KeyValue {
 		out = append(out, identityspan.Attributes(id, id.AgentName)...)
 		out = append(out, attribute.String(identityspan.AttrDecision, identityspan.DecisionAllow))
 		out = append(out, agentspan.Attributes(agentident.CallFrom(r.Context()))...)
+		if ref, ok := vcsref.From(r.Context()); ok {
+			out = append(out, vcsspan.Attributes(ref)...)
+		}
 	}
 	return out
 }

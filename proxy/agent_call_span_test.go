@@ -280,3 +280,47 @@ func TestAgentSpan_BadHeaders(t *testing.T) {
 		}
 	}
 }
+
+// The live span names the repository a client says it works on, without what its
+// address had besides, on an authenticated request, and no revision without a
+// repository.
+func TestLiveSpan_VCSReference(t *testing.T) {
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	headers := func(kv ...string) http.Header {
+		out := http.Header{}
+		for i := 0; i < len(kv); i += 2 {
+			out.Set(kv[i], kv[i+1])
+		}
+		return out
+	}
+	vcs := func(attrs map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range attrs {
+			assert.NotContains(t, v, vcsSecret, k)
+			if strings.HasPrefix(k, "vcs.") {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct{ headers, want []string }{
+		"reference":       {vcsHeaders, []string{"vcs.repository.url.full", "https://github.com/acme/shop", "vcs.ref.head.revision", "a1 (main)"}},
+		"no revision":     {vcsHeaders[:4], []string{"vcs.repository.url.full", "https://github.com/acme/shop"}},
+		"none":            {nil, nil},
+		"only a revision": {vcsHeaders[4:], nil},
+		"refused":         {[]string{"X-Tyk-Vcs-Repository", "https://ci:1/" + vcsSecret + "@github.com/acme/shop", "X-Tyk-Vcs-Revision", "a1"}, nil},
+	} {
+		want := map[string]string{}
+		for i := 0; i < len(c.want); i += 2 {
+			want[c.want[i]] = c.want[i+1]
+		}
+		got, _ := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, headers(c.headers...))
+		assert.Equal(t, want, vcs(got), name)
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/chat/completions", nil)
+	r.Header = headers(vcsHeaders...)
+	for _, kv := range liveSpanAttributes(r, &models.LLM{Vendor: models.OPENAI}) {
+		assert.False(t, strings.HasPrefix(string(kv.Key), "vcs."), "not authenticated")
+	}
+}
