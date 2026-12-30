@@ -26,17 +26,21 @@ const (
 // as in SessionUsages.
 var repositoryCallSQL = "llm_chat_records.vcs_repository_id IS NOT NULL AND " + NotOwnCallSQL("llm_chat_records.")
 
+// repositorySums are the UsageSums that RepositoryUsageDaily has too.
+var repositorySums = slices.DeleteFunc(slices.Clone(UsageSums), func(s UsageSum) bool {
+	return !slices.Contains([]string{"requests", "prompt_tokens", "response_tokens", "total_tokens",
+		"cache_write_prompt_tokens", "cache_write_1h_prompt_tokens", "cache_read_prompt_tokens", "cost"}, s.Column)
+})
+
 // repositoryUsageSQL are the sums of chat records in the columns of
 // RepositoryUsageDaily. A currency can be any text in a record.
-const repositoryUsageSQL = `llm_chat_records.vcs_repository_id AS repository_id, SUBSTR(COALESCE(NULLIF(llm_chat_records.currency, ''), 'USD'), 1, 8) AS currency,
-	COUNT(*) AS requests,
-	COALESCE(SUM(llm_chat_records.prompt_tokens), 0) AS prompt_tokens,
-	COALESCE(SUM(llm_chat_records.response_tokens), 0) AS response_tokens,
-	COALESCE(SUM(llm_chat_records.total_tokens), 0) AS total_tokens,
-	COALESCE(SUM(llm_chat_records.cache_write_prompt_tokens), 0) AS cache_write_prompt_tokens,
-	COALESCE(SUM(llm_chat_records.cache_write_1h_prompt_tokens), 0) AS cache_write_1h_prompt_tokens,
-	COALESCE(SUM(llm_chat_records.cache_read_prompt_tokens), 0) AS cache_read_prompt_tokens,
-	COALESCE(SUM(llm_chat_records.cost), 0) AS cost`
+var repositoryUsageSQL = func() string {
+	sql := "llm_chat_records.vcs_repository_id AS repository_id, SUBSTR(COALESCE(NULLIF(llm_chat_records.currency, ''), 'USD'), 1, 8) AS currency"
+	for _, sum := range repositorySums {
+		sql += ", COALESCE(SUM(" + sum.Record + "), 0) AS " + sum.Column
+	}
+	return sql
+}()
 
 // add adds the usage of o.
 func (r *RepositoryUsageDaily) add(o *RepositoryUsageDaily) {
@@ -136,9 +140,8 @@ func AddRepositoryUsage(tx *gorm.DB, rows []RepositoryUsageDaily) error {
 		return nil
 	}
 	var set clause.Set
-	for _, column := range []string{"requests", "prompt_tokens", "response_tokens", "total_tokens", "cache_write_prompt_tokens",
-		"cache_write_1h_prompt_tokens", "cache_read_prompt_tokens", "cost"} {
-		set = append(set, clause.Assignment{Column: clause.Column{Name: column}, Value: gorm.Expr("repository_usage_daily." + column + " + excluded." + column)})
+	for _, sum := range repositorySums {
+		set = append(set, clause.Assignment{Column: clause.Column{Name: sum.Column}, Value: gorm.Expr("repository_usage_daily." + sum.Column + " + excluded." + sum.Column)})
 	}
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "day"}, {Name: "repository_id"}, {Name: "currency"}}, DoUpdates: set}).
 		CreateInBatches(add, 500).Error
@@ -152,9 +155,9 @@ type RepositoryUsage struct {
 }
 
 // RepositoryUsages returns the usage per repository and currency in [from, to),
-// most expensive first, at most limit rows. Sealed days come from
-// repository_usage_daily, whole, and the others from the chat records, as in
-// ReadUsage. Calls without a repository are not in it.
+// most expensive first, at most limit rows. from and to are the starts of UTC
+// days: sealed days come from repository_usage_daily, whole, and the others from
+// the chat records. Calls without a repository are not in it.
 func RepositoryUsages(db *gorm.DB, from, to time.Time, limit int) ([]RepositoryUsage, error) {
 	sealedBefore, err := SealedBefore(db)
 	if err != nil {
@@ -164,15 +167,18 @@ func RepositoryUsages(db *gorm.DB, from, to time.Time, limit int) ([]RepositoryU
 	if since.Before(sealedBefore) {
 		since = sealedBefore
 	}
+	columns, totals := "repository_id, currency", "COALESCE(v.id, 0) AS repository_id, u.currency, COALESCE(v.url, '') AS url"
+	for _, sum := range repositorySums {
+		columns += ", " + sum.Column // in the order of records: UNION goes by it
+		totals += ", SUM(u." + sum.Column + ") AS " + sum.Column
+	}
 	records := db.Model(&LLMChatRecord{}).Where(repositoryCallSQL).Where(TimeRange(db, "llm_chat_records.time_stamp", since, to)).
 		Select(repositoryUsageSQL).Group("1, 2")
 	days := db.Model(&RepositoryUsageDaily{}).Where("day >= ? AND day < ? AND day < ?", from.UTC(), to.UTC(), sealedBefore).
-		Select("repository_id, currency, requests, prompt_tokens, response_tokens, total_tokens, cache_write_prompt_tokens, cache_write_1h_prompt_tokens, cache_read_prompt_tokens, cost")
+		Select(columns)
 	out := []RepositoryUsage{}
 	err = db.Table("(? UNION ALL ?) AS u", records, days).Joins("LEFT JOIN vcs_repositories v ON v.id = u.repository_id").
-		Select(`COALESCE(v.id, 0) AS repository_id, u.currency, COALESCE(v.url, '') AS url, SUM(u.requests) AS requests, SUM(u.prompt_tokens) AS prompt_tokens,
-			SUM(u.response_tokens) AS response_tokens, SUM(u.total_tokens) AS total_tokens, SUM(u.cache_write_prompt_tokens) AS cache_write_prompt_tokens,
-			SUM(u.cache_write_1h_prompt_tokens) AS cache_write_1h_prompt_tokens, SUM(u.cache_read_prompt_tokens) AS cache_read_prompt_tokens, SUM(u.cost) AS cost`).
+		Select(totals).
 		Group("v.id, u.currency, v.url").Order("cost DESC, 1, u.currency").Limit(limit).Find(&out).Error
 	return out, err
 }
@@ -215,8 +221,12 @@ func UsageOfRevision(db *gorm.DB, repository string, revision *string, limit int
 // read reads the usage and the sessions of the calls that are stored.
 func (out *RevisionUsage) read(db *gorm.DB, repository uint, revision *string, limit int) error {
 	where, args := "r.vcs_repository_id = ? AND "+sessionCallWhereSQL, []any{repository}
-	if revision != nil {
-		where, args = where+" AND COALESCE(r.vcs_revision, '') = ?", append(args, *revision)
+	switch {
+	case revision == nil:
+	case *revision == "":
+		where += " AND COALESCE(r.vcs_revision, '') = ''"
+	default: // the index on the repository and the revision can serve it
+		where, args = where+" AND r.vcs_revision = ?", append(args, *revision)
 	}
 	if err := db.Raw("SELECT "+sessionUsageSQL+" FROM llm_chat_records r WHERE "+where+" GROUP BY 1 ORDER BY 1", args...).Scan(&out.Usage).Error; err != nil {
 		return err
