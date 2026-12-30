@@ -45,16 +45,16 @@ func TestPolicyPreview(t *testing.T) {
 	// A new pack: everything is a change, and nothing is assigned.
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(draft), ProjectID: &project.ID}))
 	require.NoError(t, err)
-	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex}, agentTypes(p))
+	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}, agentTypes(p))
 	assert.Empty(t, p.CurrentVersion)
-	delivery, note := emit.Served, ""
+	delivery, note := map[string]emit.Delivery{models.AgentTypeClaudeCode: emit.Served, models.AgentTypeCodex: emit.Served, models.AgentTypeOpenCode: emit.Machine}, ""
 	if !config.IsEnterprise() {
-		delivery, note = emit.User, CommunityPolicyNote
+		delivery, note = map[string]emit.Delivery{models.AgentTypeClaudeCode: emit.User, models.AgentTypeCodex: emit.User, models.AgentTypeOpenCode: emit.User}, CommunityPolicyNote
 	}
 	assert.Equal(t, note, p.Note)
 	assert.Len(t, p.Checksum, 64)
 	for _, a := range p.Agents {
-		assert.Equal(t, delivery, a.Delivery, a.AgentType)
+		assert.Equal(t, delivery[a.AgentType], a.Delivery, a.AgentType)
 		assert.NotEmpty(t, a.Files, a.AgentType)
 		assert.NotEmpty(t, a.Changes, a.AgentType)
 		assert.False(t, a.Assigned || a.NeedsConfirmation, a.AgentType)
@@ -103,7 +103,7 @@ func TestPolicyPreview(t *testing.T) {
 	require.NoError(t, err)
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
 	require.NoError(t, err)
-	require.Len(t, p.Agents, 3)
+	require.Len(t, p.Agents, 4)
 	assert.Equal(t, strings.TrimSpace(note+" "+WholeProjectNote), p.Note, "it is assigned to a project too")
 	for _, a := range p.Agents {
 		if a.AgentType == models.AgentTypeGeneric {
@@ -197,8 +197,8 @@ func TestPolicyConfirmation(t *testing.T) {
 		"the user can loosen it":   {sandbox, []models.AgentPolicyAssignment{{AgentType: claude}}, nil, []string{claude}},
 		"confirmed":                {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{codex}, nil},
 		"another one is confirmed": {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{claude}, []string{codex}},
-		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex}},
-		"not offered yet":          {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, nil, nil},
+		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, opencode}},
+		"OpenCode":                 {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, nil, []string{opencode}},
 		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
 		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
@@ -207,7 +207,7 @@ func TestPolicyConfirmation(t *testing.T) {
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["shell:curl *"],"enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"may not work": {`{"schema_version":1,"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex}},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, opencode}},
 		"may not work, without a lock": {`{"schema_version":1,"permissions":{"deny":["read:.env"]}}`,
 			[]models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: codex}}, nil, []string{codex}},
 	} {
@@ -233,6 +233,9 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 	codes := map[emit.WarningCode]bool{
 		notEnforced: true, notLockable: true,
 		partial: false, alwaysLocked: false, requires: false,
+		// It does if the section is locked, also about a field that restricts
+		// nothing: see TestPolicyConfirmation_OpenCodeGateway.
+		emit.WarnExposes:     true,
 		emit.WarnUnsupported: false, emit.WarnIgnored: false, emit.WarnUnsupportedVersion: false,
 		emit.WarnNotWritten: false, emit.WarnRecommended: false, mayFail: true,
 	}
@@ -252,7 +255,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		require.NoError(t, err)
 		want, ok := codes[emit.WarningCode(code)]
 		assert.True(t, ok, "%s: does it ask for a confirmation?", code)
-		assert.Equal(t, want, unenforced(emit.WarningCode(code)) || emit.WarningCode(code) == mayFail, code)
+		assert.Equal(t, want, unenforced(emit.WarningCode(code)) || emit.WarningCode(code) == emit.WarnExposes || emit.WarningCode(code) == mayFail, code)
 		return true
 	})
 	assert.Equal(t, len(codes), declared)
@@ -325,7 +328,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete_*"]}`: {
 			"claude_code": {},
 			"codex":       {"permissions.deny": {notEnforced, partial, mayFail}},
-			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {requires, partial, requires}},
+			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {notEnforced, partial, requires}},
 		},
 	} {
 		for agentType, want := range want {
@@ -405,7 +408,7 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 		assert.Equal(t, before, state(), name)
 		require.NoError(t, run(types...), name)
 	}
-	all := []string{models.AgentTypeClaudeCode, codex}
+	all := []string{models.AgentTypeClaudeCode, codex, models.AgentTypeOpenCode}
 	_, err := s.Publish("eng", []byte(policySandbox), 1)
 	require.NoError(t, err, "assigned nowhere")
 	step("assign", all, func(c ...string) error { _, err := s.Assign("", &project.ID, "eng", c...); return err })
@@ -427,53 +430,30 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 	}
 }
 
-// OpenCode is not offered yet. An assignment that it has stays as it is, and
-// gets in the way of nothing.
-func TestPolicyPreview_NotOffered(t *testing.T) {
+// An assignment to OpenCode counts like any other, also one from a release
+// that did not offer policies for it.
+func TestPolicyPreview_OpenCodeAssignment(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
 	db := pgtest.OpenSQLite(t)
 	s, project := policyFixture(t, db)
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
-	doc := `{"schema_version":1,"sandbox":{"mode":"workspace_write"}}`
-	if config.IsEnterprise() {
-		doc = policySandbox
-	}
-	_, err = s.Publish("eng", []byte(doc), 1)
+	_, err = s.Publish("eng", []byte(`{"schema_version":1}`), 1)
 	require.NoError(t, err)
-	refused := func(err error) {
-		t.Helper()
-		var input *PolicyPackInputError
-		require.ErrorAs(t, err, &input)
-		assert.Equal(t, `policies for agent type "opencode" are not offered yet`, input.Msg)
-	}
-	for _, types := range [][]string{{models.AgentTypeOpenCode}, {models.AgentTypeCodex, models.AgentTypeOpenCode}} {
-		_, err = s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: types}))
-		refused(err)
-	}
-	_, err = s.Assign(models.AgentTypeOpenCode, nil, "eng", models.AgentTypeOpenCode)
-	refused(err)
-	_, err = s.Assign(models.AgentTypeOpenCode, &project.ID, "eng")
-	refused(err)
-	require.NoError(t, models.EnsureSignInClients(db))
-	_, err = NewSignInClientService(db).AssignPolicy(models.AgentTypeOpenCode, nil, "eng", "1")
-	var signIn *SignInValidationError
-	require.ErrorAs(t, err, &signIn)
-	assert.Contains(t, signIn.Msg, "not offered yet")
-
+	opencode := models.AgentTypeOpenCode
 	existing := []models.AgentPolicyAssignment{
-		{AgentType: models.AgentTypeOpenCode, PackID: "eng", PackVersion: "1"},
-		{AgentType: models.AgentTypeOpenCode, ProjectID: &project.ID, PackID: "eng", PackVersion: "1"},
+		{AgentType: opencode, PackID: "eng", PackVersion: "1"},
+		{AgentType: opencode, ProjectID: &project.ID, PackID: "eng", PackVersion: "1"},
 	}
 	require.NoError(t, db.Create(&existing).Error)
-	_, err = s.Assign(models.AgentTypeOpenCode, nil, "eng")
-	require.NoError(t, err, "the same again")
-	_, err = s.Create("other", "Other", "")
+
+	_, err = s.Publish("eng", []byte(policySandbox), 1)
+	assert.Equal(t, []string{opencode}, needed(t, err))
+	_, err = s.Publish("eng", []byte(policySandbox), 1, opencode)
 	require.NoError(t, err)
-	_, err = s.Publish("other", []byte(`{"schema_version":1}`), 1)
-	require.NoError(t, err)
-	_, err = s.Assign(models.AgentTypeOpenCode, nil, "other")
-	refused(err)
-	_, err = s.Publish("eng", []byte(doc), 1)
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: []string{opencode}}))
 	require.NoError(t, err)
 	_, _, err = s.Rollback("eng", "1", 1)
 	require.NoError(t, err)
@@ -485,9 +465,51 @@ func TestPolicyPreview_NotOffered(t *testing.T) {
 		_, err = s.Unassign(a.ID)
 		require.NoError(t, err)
 	}
-	left, err := s.Assignments("eng")
-	require.NoError(t, err)
-	assert.Empty(t, left)
+}
+
+// Nothing locks the gateway or the credential on OpenCode. A policy that locks
+// them has to be confirmed, and one that does not says so too.
+func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("only the Enterprise Edition has locks")
+	}
+	const gateway, credential = "gateway.base_urls.openai_responses", "credential.mode"
+	exposed := func(ws []emit.Warning) (out []emit.Field) {
+		for _, w := range ws {
+			if w.Code == emit.WarnExposes {
+				out = append(out, w.Field)
+				assert.Contains(t, w.Message, "not locked")
+				assert.Contains(t, w.Message, "another address")
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		gateway, credential string
+		notEnforced         []emit.Field
+	}{
+		{"default", "default", nil},
+		{"lock", "default", []emit.Field{gateway}},
+		{"default", "lock", []emit.Field{credential}},
+		{"lock", "lock", []emit.Field{gateway, credential}},
+	} {
+		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"gateway":{"enforcement":"` + tc.gateway + `","base_urls":{"openai_responses":"https://gw.example.com/v1"}},
+			"credential":{"enforcement":"` + tc.credential + `","mode":"helper"}}`))
+		require.NoError(t, err)
+		for _, agentType := range policyEmitters.AgentTypes() {
+			r, _ := reportPolicy(emit.Input{
+				Policy: policy, AgentType: agentType, Delivery: policyDelivery(agentType),
+				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType),
+			})
+			if agentType != models.AgentTypeOpenCode {
+				assert.Empty(t, exposed(r.Warnings), agentType)
+				continue
+			}
+			assert.ElementsMatch(t, []emit.Field{gateway, credential}, exposed(r.Warnings), "%+v", tc)
+			assert.ElementsMatch(t, tc.notEnforced, exposed(r.NotEnforced), "%+v", tc)
+			assert.Equal(t, len(tc.notEnforced) > 0, r.NeedsConfirmation, "%+v", tc)
+		}
+	}
 }
 
 // Assigned to a whole project, the pack is in force for every agent type, and
@@ -516,7 +538,8 @@ func TestPolicyPreview_WholeProject(t *testing.T) {
 	assert.True(t, p.Agents[0].Assigned)
 	assert.False(t, p.Agents[0].NeedsConfirmation)
 	assert.Equal(t, emit.ErrNoEmitter.Error(), p.Agents[0].Refused)
-	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex. ")
+	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, opencode. ")
+	assert.Contains(t, p.Note, "AI Studio does not send opencode its settings")
 
 	// A refused draft takes away the settings of the current version.
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: []string{models.AgentTypeCodex},
@@ -543,7 +566,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
-	both := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex}
+	all := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}
 	doc := func(mode string) []byte {
 		return []byte(`{"schema_version":1,"credential":{"mode":"` + mode + `"},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`)
 	}
@@ -551,7 +574,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	for _, mode := range []string{"gateway_login", "helper", "oauth"} {
 		p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc(mode)}))
 		require.NoError(t, err)
-		require.Equal(t, both, agentTypes(p))
+		require.Equal(t, all, agentTypes(p))
 		for _, a := range p.Agents {
 			assert.Contains(t, a.Refused, "needs the Enterprise Edition", "%s: %s", mode, a.AgentType)
 			assert.True(t, a.NeedsConfirmation, a.AgentType)
@@ -560,7 +583,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	}
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc("static")}))
 	require.NoError(t, err)
-	for i, file := range []string{"settings.json", "config.toml"} {
+	for i, file := range []string{"settings.json", "config.toml", "opencode.json"} {
 		assert.Empty(t, p.Agents[i].Refused)
 		require.Len(t, p.Agents[i].Files, 1)
 		assert.Equal(t, file, p.Agents[i].Files[0].Name)
@@ -569,14 +592,14 @@ func TestPolicyPreview_Community(t *testing.T) {
 	// Assigning and publishing ask first.
 	_, err = s.Publish("eng", doc("helper"), 1)
 	require.NoError(t, err, "not assigned")
-	for _, agentType := range both {
+	for _, agentType := range all {
 		_, err = s.Assign(agentType, nil, "eng")
 		assert.Equal(t, []string{agentType}, needed(t, err))
 		_, err = s.Assign(agentType, nil, "eng", agentType)
 		require.NoError(t, err)
 	}
 	_, err = s.Publish("eng", doc("oauth"), 1)
-	assert.Equal(t, both, needed(t, err))
+	assert.Equal(t, all, needed(t, err))
 	_, err = s.Publish("eng", doc("static"), 1)
 	require.NoError(t, err)
 	_, _, err = s.Rollback("eng", "1", 1)
@@ -596,7 +619,7 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 	} {
 		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"models":{"default":"` + tc.model + `"}}`))
 		require.NoError(t, err)
-		for _, agentType := range policyAgentTypes {
+		for _, agentType := range policyEmitters.AgentTypes() {
 			for _, delivery := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
 				name := tc.model + " " + agentType + " " + string(delivery)
 				r, res := reportPolicy(emit.Input{

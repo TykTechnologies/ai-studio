@@ -17,10 +17,19 @@ import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
 import { useEdition } from "../../context/EditionContext";
 import { teamText } from "./assignmentText";
+import { isMachineOnly } from "./machineOnly";
 import { fetchProjects, fetchTeams, useLoaded } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
 const ALL = "all";
+
+const howItArrives = (agentType, catalog, isEnterprise) => {
+  if (!isMachineOnly(agentType)) return "The assignment follows the policy: agents get each new version once it is published.";
+  const name = agentTypeName(agentType, catalog);
+  return isEnterprise
+    ? `AI Studio does not send ${name} its settings. Install the files for managed machines, and again for each new version.`
+    : `AI Studio does not send ${name} its settings, and the Portal has no setup for it. Files for managed machines need the Enterprise Edition.`;
+};
 
 /** Assigns the current version of policy. onAssigned gets the assignment. */
 const AssignDialog = ({ policy, catalog, onClose, onAssigned }) => {
@@ -164,7 +173,7 @@ const AssignDialog = ({ policy, catalog, onClose, onAssigned }) => {
                 </Alert>
               )}
               <Typography variant="body2" color="text.secondary">
-                The assignment follows the policy: agents get each new version once it is published.
+                {howItArrives(agentType, catalog, isEnterprise)}
               </Typography>
             </Stack>
           )}

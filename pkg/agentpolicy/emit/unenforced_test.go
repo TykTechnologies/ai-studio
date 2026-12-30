@@ -77,8 +77,12 @@ func TestLockedEntries(t *testing.T) {
 			policy := func(enforcement string) string {
 				return fmt.Sprintf(`{"schema_version":1,"%s":{"enforcement":"%s",%s}}`, section, enforcement, body)
 			}
+			openCode := tc.want.openCode
+			if openCode == enforced && (strings.HasPrefix(entry, "read:") || strings.HasPrefix(entry, "write:")) {
+				openCode = warned // its file rules are for its file tools only
+			}
 			for e, want := range map[emit.Emitter]string{
-				claudecode.Emitter{}: tc.want.claude, codex.Emitter{}: tc.want.codex, opencode.Emitter{}: tc.want.openCode,
+				claudecode.Emitter{}: tc.want.claude, codex.Emitter{}: tc.want.codex, opencode.Emitter{}: openCode,
 			} {
 				for _, d := range []emit.Delivery{emit.Machine, emit.Served} {
 					t.Run(fmt.Sprintf("%s/%s/%s/%s", e.Name(), d, tc.field, entry), func(t *testing.T) {

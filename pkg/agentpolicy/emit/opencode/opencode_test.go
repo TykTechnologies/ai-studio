@@ -122,13 +122,13 @@ func TestCredentialModes(t *testing.T) {
 	assert.Equal(t, IdentityID, r.provider("tyk")["identity"])
 	for _, mode := range []string{"gateway_login", "oauth"} {
 		got, r = identity(mode)
-		assert.Empty(t, r.warnings["credential.mode"])
+		assert.Equal(t, []emit.WarningCode{emit.WarnExposes}, r.warnings["credential.mode"])
 		assert.Equal(t, object{"type": "oidc", "name": providerName, "issuer": signIn, "client_id": "opencode", "scope": "llm"}, got)
 	}
 	got, r = identity("static")
 	assert.Nil(t, got)
 	assert.Equal(t, []any{StaticKeyEnv}, r.provider("tyk")["env"])
-	assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings["credential.mode"])
+	assert.ElementsMatch(t, []emit.WarningCode{emit.WarnExposes, emit.WarnRequires}, r.warnings["credential.mode"])
 
 	// Without the gateway there is nowhere to send a credential.
 	r = mustCompile(t, emit.Machine, `"credential":{"mode":"helper"},"models":{"default":"m"},"headers":{"project":true,"agent_type":true}`)
@@ -178,15 +178,18 @@ func TestGatewayIsNotLockable(t *testing.T) {
 	for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
 		r := mustCompile(t, d, gw+","+section)
 		assert.Equal(t, []string{"deny provider.use *", "allow provider.use tyk"}, r.rules(SettingsFile, "policies"), d)
-		for _, f := range []emit.Field{field, "credential.mode", "headers.project"} {
-			assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings[f], "%s %s", d, f)
+		for _, f := range []emit.Field{field, "credential.mode"} {
+			assert.ElementsMatch(t, []emit.WarningCode{emit.WarnExposes, emit.WarnNotLockable}, r.warnings[f], "%s %s", d, f)
 		}
-		assert.Contains(t, r.messages, overridable)
+		assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["headers.project"], d)
+		assert.Contains(t, r.messages, exposedGateway)
+		assert.Contains(t, r.messages, exposedCredential)
 
 		r = mustCompile(t, d, `"gateway":{"base_urls":{"openai_responses":"https://gw/v1"}},`+section)
 		assert.Empty(t, r.rules(SettingsFile, "policies"), d)
-		assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings[field], d)
-		assert.Contains(t, r.messages, overridable)
+		assert.Equal(t, []emit.WarningCode{emit.WarnExposes}, r.warnings[field], d)
+		assert.Contains(t, r.messages, exposedGateway, "%s: also where nothing is locked", d)
+		assert.Contains(t, r.messages, exposedCredential, d)
 	}
 }
 
@@ -404,7 +407,7 @@ func TestPermissions(t *testing.T) {
 	assert.Contains(t, r.messages, "mcp:jira.eu/delete_* applies to more than it says.")
 	assert.Contains(t, r.messages, "starts with jira_")
 	assert.Equal(t, []emit.WarningCode{emit.WarnPartial}, mustCompile(t, emit.Machine, `"permissions":{"allow":["mcp:jira/*"]}`).warnings["permissions.allow"])
-	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnRequires, emit.WarnRequires}, r.warnings["permissions.deny"], "commands, file tools only, and where it starts")
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnNotEnforced, emit.WarnRequires}, r.warnings["permissions.deny"], "commands, file tools only, and where it starts")
 
 	// The last match wins, so the order is from the weakest to the strongest.
 	r = mustCompile(t, emit.Machine, `"permissions":{`+lists+`}`)

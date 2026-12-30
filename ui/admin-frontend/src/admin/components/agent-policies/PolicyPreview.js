@@ -3,7 +3,7 @@ import { Alert, Box, CircularProgress, Tab, Tabs, Typography } from "@mui/materi
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName } from "../coding-agents/format";
 import ChangeList from "./ChangeList";
-import WarningList from "./WarningList";
+import WarningList, { exposures } from "./WarningList";
 import { parse } from "./policyDocument";
 
 const DELAY = 500;
@@ -53,7 +53,9 @@ const Heading = ({ children }) => (
 const isIn = (list, w) => (list || []).some((o) => o.code === w.code && o.field === w.field && o.message === w.message);
 
 const AgentPreview = ({ agent, currentVersion }) => {
-  const others = (agent.warnings || []).filter((w) => !isIn(agent.not_enforced, w) && !isIn(agent.may_fail, w));
+  const rest = (agent.warnings || []).filter((w) => !isIn(agent.not_enforced, w) && !isIn(agent.may_fail, w));
+  const exposed = exposures(rest);
+  const others = rest.filter((w) => !exposed.includes(w));
   return (
     <Box data-testid={`preview-${agent.agent_type}`}>
       <Typography variant="body2" color="text.secondary">
@@ -74,6 +76,12 @@ const AgentPreview = ({ agent, currentVersion }) => {
         <Alert severity="warning" sx={{ mt: 1 }}>
           The agent may not work:
           <WarningList warnings={agent.may_fail} />
+        </Alert>
+      )}
+      {exposed.length > 0 && (
+        <Alert severity="warning" sx={{ mt: 1 }}>
+          No policy can lock this:
+          <WarningList warnings={exposed} />
         </Alert>
       )}
       {others.length > 0 && (

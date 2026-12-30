@@ -438,6 +438,18 @@ describe("AgentPolicyEditor publish", () => {
     expect(sent("versions")).toHaveLength(1);
   });
 
+  it("says in the preview and before publishing what the policy cannot lock", async () => {
+    const exposes = { code: "exposes", field: "credential.mode", message: "The credential is not locked." };
+    const opencode = agent({ agent_type: "opencode", warnings: [exposes] });
+    preview = () => answer({ current_version: "1", agents: [opencode] });
+    await renderEditor();
+    const shown = within(await screen.findByTestId("preview-opencode", undefined, { timeout: 3000 }));
+    expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+    expect(shown.getAllByText(/The credential is not locked/)).toHaveLength(1);
+    const dialog = await openDialog();
+    expect(within(await dialog.findByTestId("publish-opencode")).getByRole("alert")).toHaveTextContent("The credential is not locked.");
+  });
+
   it("asks for a confirmation if an agent may not work with the policy", async () => {
     const blocked = { code: "may_fail", field: "permissions.deny", message: "It needs a sandbox on Windows." };
     const codex = agent({ agent_type: "codex", warnings: [blocked], may_fail: [blocked] });
