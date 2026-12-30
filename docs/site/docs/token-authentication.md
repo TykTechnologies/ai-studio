@@ -29,7 +29,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 |---|---|
 | Name, Slug | The slug identifies the issuer in logs, metrics and traces. |
 | Issuer URL | The token's `iss`, https. A trailing slash is ignored when matching. Accepts a secret reference (`$SECRET/NAME`). |
-| JWKS URI | Where the signing keys are, https. Leave it empty to discover it from `<issuer>/.well-known/openid-configuration`. Accepts a secret reference. |
+| JWKS URI | Where the signing keys are, https. Leave it empty to discover it from `<issuer>/.well-known/openid-configuration`. That document's `issuer` must match the issuer URL (a trailing slash is ignored), or no keys are fetched. If they differ, first check that the issuer URL is the `iss` of the provider's tokens. If it is, set the JWKS URI to the address the provider documents for its keys; don't copy it from a document you didn't expect. Accepts a secret reference. |
 | Audience | The token's `aud` must contain it: the value your identity provider issues for the APIs behind AI Studio. Required unless **Accept tokens for any audience** is on. Two issuers can share an issuer URL and be told apart by audience. |
 | Accept tokens for any audience | Lets the audience stay empty, so a token the identity provider issued for any of its services, not only for AI Studio, is accepted. Leave it off and set an audience unless the provider puts no usable `aud` in its tokens. Issuers saved without an audience before 2.4.0 have it on. |
 | Tenant claim | The claim holding the client's tenant. Default `tid`. |
