@@ -178,7 +178,7 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 ### Give a team its own policy
 
-In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own for that agent type.
+In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own, for that agent type or for all agent types.
 
 **Priority** decides for someone in several of these teams: the lowest number wins. Per agent type, each team needs a number of its own, from 1 to 10000, and one that is taken is refused. Leave it empty to put a new team last, or to keep the number the team has.
 
@@ -332,7 +332,7 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 
 **To make the fallback pack:**
 
-1. Add a second policy with the content of yours, and don't assign it. Give it `"credential": {"enforcement": "lock", "mode": "static"}`. In `gateway`, give the address that ends in `/llm/call/{slug}` for Claude Code and `/llm/call/{slug}/v1` for Codex. An address with `/x/claude-code` doesn't exist on 2.3.
+1. Add a second policy with the content of yours, and don't assign it. Give it `"credential": {"enforcement": "lock", "mode": "static"}`. In `gateway.base_urls`, set `anthropic` for Claude Code to the address that ends in `/llm/call/{slug}`, and `openai_responses` for Codex to the one that ends in `/llm/call/{slug}/v1`. `{slug}` is the LLM's name in its address. An address with `/x/claude-code` doesn't exist on 2.3.
 2. Publish it, and download its [files for managed machines](#files-for-managed-machines) with **All on the machine**, for each agent and platform.
 3. Save the pack and the JSON of your policies outside AI Studio. For the JSON, open **Edit policy** and copy it, or use `GET /policy-packs/{id}/versions/{version}`. You need the JSON when you upgrade again.
 
