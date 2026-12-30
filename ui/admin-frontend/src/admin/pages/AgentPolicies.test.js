@@ -356,21 +356,26 @@ describe("AgentPolicyDetail", () => {
     ]);
   });
 
+  const machines = "Install the files for managed machines, and again for each new version.";
+  const portal = "Users of copilot copy them from the setup in the Portal, and again for each new version.";
+  const community = "Files for managed machines need the Enterprise Edition.";
   it.each([
-    [true, "AI Studio does not send OpenCode its settings. Install the files for managed machines, and again for each new version."],
-    [false, "AI Studio does not send OpenCode its settings, and the Portal has no setup for it. Files for managed machines need the Enterprise Edition."],
-  ])("says how OpenCode gets the policy (Enterprise Edition: %s)", async (enterprise, text) => {
+    ["OpenCode", true, `AI Studio does not send OpenCode its settings. ${machines}`],
+    ["OpenCode", false, `AI Studio does not send OpenCode its settings. The Portal has no setup for OpenCode. ${community}`],
+    ["copilot", true, `AI Studio does not send copilot its settings. ${machines}`],
+    ["copilot", false, `AI Studio does not send copilot its settings. ${portal} ${community}`],
+    ["All agent types of a project", true,
+      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, Grok Build and OpenCode their settings. ${machines}`],
+    ["All agent types of a project", false,
+      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, Grok Build and OpenCode their settings. ${portal} The Portal has no setup for Grok Build and OpenCode. ${community}`],
+  ])("says how %s gets the policy (Enterprise Edition: %s)", async (agentType, enterprise, text) => {
     mockEnterprise = enterprise;
-    apiClient.post.mockImplementation(() => answer({ agents: [{ agent_type: "codex" }, { agent_type: "opencode" }] }));
+    apiClient.post.mockImplementation(() => answer({ agents: [{ agent_type: "codex" }, { agent_type: "copilot" }, { agent_type: "opencode" }] }));
     await openAssign();
     pick("Agent type", "codex");
-    expect(screen.getByText(/agents get each new version once it is published/)).toBeInTheDocument();
-    pick("Agent type", "All agent types of a project");
-    const all = text.replace("OpenCode its", "OpenCode and Grok Build their").replace("for it.", "for them.");
-    expect(screen.getByText(`The assignment follows the policy: agents get each new version once it is published. ${all}`)).toBeInTheDocument();
-    pick("Agent type", "OpenCode");
+    expect(screen.getByText("The assignment follows the policy: agents get each new version once it is published.")).toBeInTheDocument();
+    pick("Agent type", agentType);
     expect(screen.getByText(text)).toBeInTheDocument();
-    expect(screen.queryByText(/agents get each new version once it is published/)).not.toBeInTheDocument();
   });
 
   it("does not assign a version that was published meanwhile", async () => {

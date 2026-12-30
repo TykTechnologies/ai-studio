@@ -1,0 +1,54 @@
+{
+  "allowedMcpServers": [
+    {
+      "serverName": "wiki"
+    },
+    {
+      "serverUrl": "https://*.example.com/mcp"
+    }
+  ],
+  "deniedMcpServers": [
+    {
+      "serverName": "bad"
+    }
+  ],
+  "permissions": {
+    "allow": [
+      "Shell(make *)"
+    ],
+    "ask": [
+      "Shell(git push *)",
+      "PowerShell(git push *)"
+    ],
+    "deny": [
+      "Shell(rm -rf *)",
+      "PowerShell(rm -rf *)",
+      "Read(**/.env)",
+      "Read(~/.ssh/**)",
+      "Edit(//etc/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "userPolicy": {
+      "network": {
+        "allowedHosts": [
+          "github.com",
+          "*.example.com"
+        ],
+        "blockedHosts": [
+          "evil.example.com"
+        ]
+      }
+    }
+  },
+  "telemetry": {
+    "capture": {
+      "prompts": true
+    },
+    "enabled": true,
+    "endpoint": "https://otel.example.com",
+    "lockCaptureContent": true,
+    "protocol": "http/protobuf"
+  }
+}

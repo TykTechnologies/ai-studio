@@ -45,7 +45,37 @@ func TestSources(t *testing.T) {
 	assert.ElementsMatch(t, []string{ClaudeCode, Codex, OpenCode}, ids)
 	dirs, err := fs.Glob(os.DirFS("."), "*/schema.json")
 	require.NoError(t, err)
-	assert.Len(t, dirs, len(ids), "a schema without an entry in sources.json")
+	ours, err := own()
+	require.NoError(t, err)
+	assert.Len(t, dirs, len(ids)+len(ours), "a schema without an entry in sources.json or own.json")
+}
+
+// Every schema that we wrote names its vendor and what it was written from.
+func TestOwn(t *testing.T) {
+	list, err := own()
+	require.NoError(t, err)
+	var ids []string
+	for _, s := range list {
+		ids = append(ids, s.ID)
+		vendor, err := Own(s.ID)
+		require.NoError(t, err)
+		assert.NotEmpty(t, vendor)
+		assert.NotEmpty(t, s.Docs)
+		assert.NotEmpty(t, s.Written)
+		assert.Equal(t, "CC-BY-4.0", s.License, "check a new license before committing the schema")
+		notice, err := files.ReadFile(s.ID + "/NOTICE")
+		require.NoError(t, err)
+		assert.Contains(t, string(notice), s.License)
+		skipped, err := Skipped(s.ID)
+		require.NoError(t, err)
+		assert.Empty(t, skipped)
+	}
+	assert.Equal(t, []string{Copilot, CopilotUser}, ids)
+	for _, id := range []string{ClaudeCode, Codex, OpenCode} {
+		vendor, err := Own(id)
+		require.NoError(t, err)
+		assert.Empty(t, vendor, id)
+	}
 }
 
 func TestValidate(t *testing.T) {
@@ -81,6 +111,14 @@ func TestValidate(t *testing.T) {
 		{"opencode wrong type", OpenCode, `{"model":3}`, nil, "model: Invalid type"},
 		{"opencode model of another schema", OpenCode, `{"small_model":"tyk/any-name"}`, nil, ""},
 		{"opencode model of another schema, wrong type", OpenCode, `{"small_model":3}`, nil, "small_model: Invalid type"},
+		{"copilot", Copilot, `{"permissions":{"deny":["Shell(rm *)"]},"allowedMcpServers":[{"serverName":"a/b"}],"deniedMcpServers":[{"serverName":"a b"}]}`, nil, ""},
+		{"copilot parentheses in a rule", Copilot, `{"permissions":{"deny":["Shell(echo (a))"]}}`, nil, "permissions.deny.0"},
+		{"copilot unknown kind of rule", Copilot, `{"permissions":{"deny":["Mcp(a)"]}}`, nil, "permissions.deny.0"},
+		{"copilot two matchers", Copilot, `{"allowedMcpServers":[{"serverName":"a","serverUrl":"https://a"}]}`, nil, "allowedMcpServers.0"},
+		{"copilot space in an allowed name", Copilot, `{"allowedMcpServers":[{"serverName":"a b"}]}`, nil, "allowedMcpServers.0"},
+		{"copilot login pin", Copilot, `{"forceLoginOrgs":["a"]}`, nil, "forceLoginOrgs: not a setting"},
+		{"copilot user", CopilotUser, `{"providers":[{"name":"a","baseUrl":"https://a"}],"models":[{"id":"m/n","provider":"a"}]}`, nil, ""},
+		{"copilot user, a key in the file", CopilotUser, `{"providers":[{"name":"a","baseUrl":"https://a","apiKey":"k"}]}`, nil, "apiKey"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := Validate(tc.schema, []byte(tc.doc), tc.uncovered)

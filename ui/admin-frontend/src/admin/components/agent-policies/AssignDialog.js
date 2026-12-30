@@ -17,7 +17,7 @@ import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
 import { useEdition } from "../../context/EditionContext";
 import { teamText } from "./assignmentText";
-import { MACHINE_ONLY, isMachineOnly } from "./machineOnly";
+import { MACHINE_ONLY, PORTAL_SETUP, isMachineOnly } from "./machineOnly";
 import { fetchProjects, fetchTeams, useLoaded } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
@@ -25,14 +25,24 @@ const ALL = "all";
 
 const FOLLOWS = "The assignment follows the policy: agents get each new version once it is published.";
 
+const join = (names) => [names.slice(0, -1).join(", "), names[names.length - 1]].filter(Boolean).join(" and ");
+
 const howItArrives = (agentType, catalog, isEnterprise) => {
-  if (agentType !== ALL && !isMachineOnly(agentType)) return FOLLOWS;
-  const names = (agentType === ALL ? MACHINE_ONLY : [agentType]).map((t) => agentTypeName(t, catalog)).join(" and ");
-  const one = agentType !== ALL;
-  const text = isEnterprise
-    ? `AI Studio does not send ${names} ${one ? "its" : "their"} settings. Install the files for managed machines, and again for each new version.`
-    : `AI Studio does not send ${names} ${one ? "its" : "their"} settings, and the Portal has no setup for ${one ? "it" : "them"}. Files for managed machines need the Enterprise Edition.`;
-  return one ? text : `${FOLLOWS} ${text}`;
+  const all = agentType === ALL;
+  if (!all && !isMachineOnly(agentType)) return FOLLOWS;
+  const types = all ? MACHINE_ONLY : [agentType];
+  const names = (list) => join(list.map((t) => agentTypeName(t, catalog)));
+  let text = `AI Studio does not send ${names(types)} ${all ? "their" : "its"} settings.`;
+  if (isEnterprise) {
+    text += " Install the files for managed machines, and again for each new version.";
+  } else {
+    const setup = types.filter((t) => PORTAL_SETUP.includes(t));
+    const none = types.filter((t) => !PORTAL_SETUP.includes(t));
+    if (setup.length > 0) text += ` Users of ${names(setup)} copy them from the setup in the Portal, and again for each new version.`;
+    if (none.length > 0) text += ` The Portal has no setup for ${names(none)}.`;
+    text += " Files for managed machines need the Enterprise Edition.";
+  }
+  return all ? `${FOLLOWS} ${text}` : text;
 };
 
 /** Assigns the current version of policy. onAssigned gets the assignment. */

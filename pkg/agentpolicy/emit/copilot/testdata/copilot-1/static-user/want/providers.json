@@ -1,0 +1,15 @@
+{
+  "providers": [
+    {
+      "apiKeyCommand": "printenv TYK_API_KEY",
+      "baseUrl": "https://gw.example.com/v1",
+      "headers": {
+        "X-Tyk-Agent-Type": "copilot",
+        "X-Tyk-Project": "ACME"
+      },
+      "name": "tyk-chat",
+      "type": "openai",
+      "wireApi": "completions"
+    }
+  ]
+}

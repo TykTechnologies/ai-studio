@@ -225,7 +225,7 @@ func TestPolicyClients_Project(t *testing.T) {
 		require.NoError(t, err)
 		p := models.Project{Name: "Atlas", BudgetCode: "atlas"}
 		require.NoError(t, db.Create(&p).Error)
-		own, err := s.packs.Assign("", &p.ID, "team")
+		own, err := s.packs.Assign("", &p.ID, "team", models.AgentTypeCopilot)
 		require.NoError(t, err)
 		now := time.Now().UTC()
 		require.NoError(t, db.Create(&models.PolicyClient{FamilyID: "f", UserID: s.user.ID, AgentType: models.AgentTypeClaudeCode, ProjectID: &p.ID,

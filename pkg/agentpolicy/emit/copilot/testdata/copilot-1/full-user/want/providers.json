@@ -1,0 +1,37 @@
+{
+  "models": [
+    {
+      "id": "gpt-6-sol",
+      "provider": "tyk"
+    },
+    {
+      "id": "claude-opus-5-6",
+      "maxOutputTokens": 32000,
+      "provider": "tyk-anthropic"
+    }
+  ],
+  "providers": [
+    {
+      "apiKeyCommand": "tyk-ai token --agent copilot --studio \"https://studio.example.com\"",
+      "baseUrl": "https://gw.example.com/llm/v1",
+      "headers": {
+        "X-Tyk-Agent-Type": "copilot",
+        "X-Tyk-Project": "ACME"
+      },
+      "name": "tyk",
+      "type": "openai",
+      "wireApi": "responses"
+    },
+    {
+      "apiKeyCommand": "tyk-ai token --agent copilot --studio \"https://studio.example.com\"",
+      "baseUrl": "https://gw.example.com/ai/claude/v1",
+      "headers": {
+        "X-Tyk-Agent-Type": "copilot",
+        "X-Tyk-Project": "ACME"
+      },
+      "name": "tyk-anthropic",
+      "type": "openai",
+      "wireApi": "completions"
+    }
+  ]
+}

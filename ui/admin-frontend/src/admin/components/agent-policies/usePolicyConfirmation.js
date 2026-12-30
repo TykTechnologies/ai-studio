@@ -38,7 +38,7 @@ const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
               )}
               {r.may_fail?.length > 0 && (
                 <>
-                  <Typography variant="body2">The agent may not work:</Typography>
+                  <Typography variant="body2">This can stop agents from working:</Typography>
                   <WarningList warnings={r.may_fail} />
                 </>
               )}

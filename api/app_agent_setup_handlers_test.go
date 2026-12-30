@@ -69,7 +69,7 @@ func TestAppAgentSetup(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var body AgentSetupsBody
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	require.Len(t, body.Data, 2)
+	require.Len(t, body.Data, 3)
 	claude := body.Data[0]
 	assert.Len(t, claude.Providers, 2, "not the one of no App")
 	require.Len(t, claude.Files, 1, claude.Unavailable)

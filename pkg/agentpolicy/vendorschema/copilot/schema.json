@@ -1,0 +1,246 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GitHub Copilot managed-settings.json",
+  "description": "GitHub publishes no schema. Tyk wrote this one from GitHub's documentation (see NOTICE), for the settings that AI Studio writes. A setting that is missing here can still be one that the client has.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "A rule of one selector: Shell, PowerShell, Read, Edit or Domain. The client refuses to start with any other name, with an empty rule, and with parentheses inside a rule.",
+            "pattern": "^(Shell|PowerShell|Read|Edit|Domain)\\([^()]+\\)$"
+          }
+        },
+        "ask": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "A rule of one selector: Shell, PowerShell, Read, Edit or Domain. The client refuses to start with any other name, with an empty rule, and with parentheses inside a rule.",
+            "pattern": "^(Shell|PowerShell|Read|Edit|Domain)\\([^()]+\\)$"
+          }
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "A rule of one selector: Shell, PowerShell, Read, Edit or Domain. The client refuses to start with any other name, with an empty rule, and with parentheses inside a rule.",
+            "pattern": "^(Shell|PowerShell|Read|Edit|Domain)\\([^()]+\\)$"
+          }
+        },
+        "disableBypassPermissionsMode": {
+          "const": "disable"
+        },
+        "disableAssistedPermissionsMode": {
+          "type": "boolean"
+        }
+      }
+    },
+    "allowedMcpServers": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverName": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_./-]+$"
+              }
+            },
+            "required": [
+              "serverName"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverUrl": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "serverUrl"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverCommand": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "serverCommand"
+            ]
+          }
+        ],
+        "description": "Exactly one matcher."
+      }
+    },
+    "deniedMcpServers": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverName": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "serverName"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverUrl": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "serverUrl"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serverCommand": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "serverCommand"
+            ]
+          }
+        ],
+        "description": "Exactly one matcher."
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?://"
+        },
+        "protocol": {
+          "enum": [
+            "http/json",
+            "http/protobuf"
+          ]
+        },
+        "capture": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "identity": {
+              "type": "boolean"
+            },
+            "prompts": {
+              "type": "boolean"
+            },
+            "responses": {
+              "type": "boolean"
+            },
+            "toolArguments": {
+              "type": "boolean"
+            },
+            "toolOutput": {
+              "type": "boolean"
+            },
+            "policyDetail": {
+              "type": "boolean"
+            }
+          }
+        },
+        "lockCaptureContent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allowBypass": {
+          "type": "boolean"
+        },
+        "userPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "network": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowOutbound": {
+                  "type": "boolean"
+                },
+                "allowLocalNetwork": {
+                  "type": "boolean"
+                },
+                "allowedHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "A host name, *.example.com for its subdomains, an IP address or a CIDR block, without scheme, path or port.",
+                    "pattern": "^[^/\\s]+(/[0-9]{1,3})?$"
+                  }
+                },
+                "blockedHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "A host name, *.example.com for its subdomains, an IP address or a CIDR block, without scheme, path or port.",
+                    "pattern": "^[^/\\s]+(/[0-9]{1,3})?$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "failIfUnavailable": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

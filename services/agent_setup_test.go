@@ -57,9 +57,10 @@ func (f *setupFixture) setups(t *testing.T) (claude, codex AgentSetup) {
 	t.Helper()
 	out, err := AgentSetups(f.db, f.in)
 	require.NoError(t, err)
-	require.Len(t, out, 2)
+	require.Len(t, out, 3)
 	assert.Equal(t, models.AgentTypeClaudeCode, out[0].AgentType)
 	assert.Equal(t, models.AgentTypeCodex, out[1].AgentType)
+	assert.Equal(t, models.AgentTypeCopilot, out[2].AgentType)
 	for _, s := range out {
 		assert.Contains(t, s.Notice, "not enforced")
 		assert.Equal(t, s.Unavailable != "", len(s.Files) == 0 && (s.ProviderID != 0 || len(s.Providers) < 2), "%+v", s)
@@ -69,6 +70,87 @@ func (f *setupFixture) setups(t *testing.T) (claude, codex AgentSetup) {
 	}
 	assert.Contains(t, out[0].Notice, "claude -p")
 	return out[0], out[1]
+}
+
+// copilot is the setup of Copilot, after the checks of setups.
+func (f *setupFixture) copilot(t *testing.T) AgentSetup {
+	t.Helper()
+	f.setups(t)
+	out, err := AgentSetups(f.db, f.in)
+	require.NoError(t, err)
+	return out[2]
+}
+
+// Copilot takes providers of both formats, only offers the models in its
+// files, and has several of them.
+func TestAgentSetupCopilot(t *testing.T) {
+	f := newSetupFixture(t)
+	assert.Contains(t, f.copilot(t).Unavailable, "with the OpenAI or Anthropic format")
+
+	claude := f.provider(t, "Claude", models.ANTHROPIC)
+	require.NoError(t, f.db.Model(&models.LLM{}).Where("id = ?", claude).Update("default_model", "claude-opus-5-6").Error)
+	s := f.copilot(t)
+	require.Len(t, s.Files, 2, s.Unavailable)
+	assert.Equal(t, "~/.copilot/providers.json", s.Files[0].Path)
+	assert.JSONEq(t, `{
+		"providers": [{
+			"name": "tyk-anthropic", "type": "openai", "wireApi": "completions", "baseUrl": "https://gw.example.com/ai/claude/v1",
+			"apiKeyCommand": "tyk-ai token --agent copilot --studio \"https://studio.example.com\"",
+			"headers": {"X-Tyk-Agent-Type": "copilot", "X-Tyk-Project": "ALPHA"}
+		}],
+		"models": [{"id": "claude-opus-5-6", "provider": "tyk-anthropic", "maxOutputTokens": 32000}]
+	}`, s.Files[0].Content)
+	assert.Equal(t, "~/.copilot/settings.json", s.Files[1].Path)
+	assert.JSONEq(t, `{"model": "tyk-anthropic/claude-opus-5-6"}`, s.Files[1].Content)
+	assert.Equal(t, `tyk-ai login --agent copilot --studio "https://studio.example.com"`, s.SignInCommand)
+	assert.Empty(t, s.SetupCommand, "tyk-ai setup does not write these files")
+	assert.Empty(t, s.KeyEnv)
+	assert.Contains(t, warningText(s), "without prompt caching and extended thinking, so long sessions cost more")
+
+	// The gateway takes an App's key in Claude's own format.
+	f.in.NoSignIn = true
+	s = f.copilot(t)
+	require.Len(t, s.Files, 2, s.Unavailable)
+	assert.Contains(t, s.Files[0].Content, `"baseUrl": "https://gw.example.com/llm/call/claude"`)
+	assert.Contains(t, s.Files[0].Content, `"type": "anthropic"`)
+	assert.Equal(t, "TYK_API_KEY", s.KeyEnv)
+	f.in.NoSignIn = false
+
+	// Two formats: the user picks the provider, and that decides.
+	gpt := f.provider(t, "GPT", models.OPENAI)
+	s = f.copilot(t)
+	assert.Len(t, s.Providers, 2)
+	assert.Empty(t, s.Files)
+	f.in.ProviderID = gpt
+	s = f.copilot(t)
+	require.Len(t, s.Files, 1, "the provider has no default model")
+	assert.Contains(t, s.Files[0].Content, `"baseUrl": "https://gw.example.com/llm/call/gpt/v1"`)
+	assert.Contains(t, warningText(s), "The policy names no model")
+
+	// The policy's own model and address win, and a denied default stays out.
+	f.in.ProviderID = claude
+	f.assign(t, `{"schema_version":1,"models":{"allow":["claude-haiku-5-5"]}}`)
+	s = f.copilot(t)
+	require.Len(t, s.Files, 1)
+	assert.NotContains(t, s.Files[0].Content, "claude-opus-5-6")
+	assert.Contains(t, s.Files[0].Content, "claude-haiku-5-5")
+	assert.Contains(t, warningText(s), "Copilot has no list of allowed models")
+	f.assign(t, `{"schema_version":1,"models":{"deny":["claude-opus-5-6"]}}`)
+	s = f.copilot(t)
+	require.Len(t, s.Files, 1, s.Unavailable)
+	assert.NotContains(t, s.Files[0].Content, "claude-opus-5-6")
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"static"},"gateway":{"base_urls":{"openai":"https://own.example.com/v1"}},"models":{"default":"m"}}`)
+	s = f.copilot(t)
+	assert.Empty(t, s.Providers)
+	require.Len(t, s.Files, 2, s.Unavailable)
+	assert.Contains(t, s.Files[0].Content, `"apiKeyCommand": "printenv TYK_API_KEY"`)
+	assert.Equal(t, "TYK_API_KEY", s.KeyEnv)
+	assert.Contains(t, warningText(s), "in plain text", "on Windows")
+
+	for _, mode := range []string{"gateway_login", "oauth"} {
+		f.assign(t, `{"schema_version":1,"credential":{"mode":"`+mode+`"}}`)
+		assert.Contains(t, f.copilot(t).Unavailable, "does not have. Ask your administrator to set the token helper", mode)
+	}
 }
 
 func warningText(s AgentSetup) string {

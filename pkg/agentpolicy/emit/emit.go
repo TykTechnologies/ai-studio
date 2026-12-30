@@ -813,6 +813,11 @@ func (d Document) file() (File, error) {
 		if len(skipped) > 0 {
 			out.Unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
 		}
+		if vendor, err := vendorschema.Own(d.Schema); err != nil {
+			return File{}, err
+		} else if vendor != "" {
+			out.Unchecked = vendor + " publishes no schema for this file. It was checked against our own, which we wrote from " + vendor + "'s documentation."
+		}
 	}
 	content, err := d.Format.Encode(settings)
 	if err != nil {
