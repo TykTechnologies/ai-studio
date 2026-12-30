@@ -1,0 +1,112 @@
+[
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "credential.mode",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.agent_type",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.project",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules. Write a tool rule for the server's tools instead."
+  },
+  {
+    "code": "unsupported",
+    "field": "mcp.required",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. The gateway enforces its own model list."
+  },
+  {
+    "code": "unsupported",
+    "field": "models.default",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "permissions.allow",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "permissions.ask",
+    "message": "The agent has no such setting, so it can do what the policy lists here without asking. For Grok Build, AI Studio only installs the hook for tool rules. Write a tool rule instead."
+  },
+  {
+    "code": "not_enforced",
+    "field": "permissions.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules. Write a tool rule instead."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.mode",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.enabled",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.endpoint",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.log_prompts",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  }
+]

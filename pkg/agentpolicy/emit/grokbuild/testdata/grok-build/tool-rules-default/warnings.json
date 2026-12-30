@@ -1,0 +1,54 @@
+[
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, tool calls run unchecked. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "platform": "windows",
+    "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
+  },
+  {
+    "code": "always_locked",
+    "field": "tool_rules.rules",
+    "message": "The policy lets the user change this, but the user cannot turn the hook for these rules off. In the terminal, they can add hooks of their own, which can change a call. To prevent that, lock the section."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "In the desktop app, hooks of the user and of a repository run too, also if the section is locked, and they can change a call. In our tests with shell commands and MCP calls, they could not allow what the rules deny."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The rules apply on the machine that has these files, not to cloud agents. We tested the desktop app 3.36.19 on macOS, with shell commands and MCP calls only, and the terminal command grok 1.0.122 on Linux and macOS."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "We have not tested rules for reading, changing and searching files in the desktop app. There, these rules rely on what its documentation says: \"env\". Try them before you rely on them."
+  },
+  {
+    "code": "not_enforced",
+    "field": "tool_rules.rules",
+    "platform": "windows",
+    "message": "Tool rules do not apply to the terminal command grok on Windows, for which we found no place for hooks that the user cannot change. They only apply to the desktop app there, which we have not tested on Windows."
+  },
+  {
+    "code": "not_enforced",
+    "field": "tool_rules.rules",
+    "message": "Rules for reading files do not apply to the desktop app's inline completions (Tab), which can still read these files."
+  }
+]

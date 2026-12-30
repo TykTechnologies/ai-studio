@@ -48,6 +48,7 @@ const (
 // denies the call: that is what clients take it for.
 func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
 	sync := fs.Bool("sync", false, "fetch the tool rules and upload the decisions, instead of deciding")
+	failClosed := fs.Bool("fail-closed", false, "the agent's settings say that a call is blocked if this hook fails")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: tyk-ai hook [flags] <%s>\n\nThe agent runs it, with the event on standard input.\n\n", strings.Join(hook.Agents, "|"))
 		fs.PrintDefaults()
@@ -64,7 +65,7 @@ func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error
 	if *sync {
 		return a.sync(ctx, agent)
 	}
-	if code := a.hook(ctx, agent); code != hook.ExitOK {
+	if code := a.hook(ctx, agent, *failClosed); code != hook.ExitOK {
 		return exitCode(code)
 	}
 	return nil
@@ -83,9 +84,10 @@ func (a *app) cache(agent, studio string) hook.Cache {
 	return hook.Cache{Dir: a.rulesDir(agent, studio), Login: id}
 }
 
-func (a *app) hook(ctx context.Context, agent string) int {
+func (a *app) hook(ctx context.Context, agent string, failClosed bool) int {
 	r := hook.Check(hook.Options{Agent: agent, In: a.stdin, SeedPath: a.seedFor(agent), Now: a.logins.Now, Deadline: a.started.Add(hook.Budget),
 		Cache: func(studio string) hook.Cache { return a.cache(agent, studio) }})
+	r.FailClosed = failClosed
 	code := hook.Answer(agent, r, a.stdout, a.stderr)
 	if r.Seed == nil {
 		return code

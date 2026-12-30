@@ -788,6 +788,24 @@ func TestHook_Usage(t *testing.T) {
 	assert.Equal(t, 0, code)
 }
 
+// TestHook_FailClosed: the flag of the desktop app's command reaches the answer.
+func TestHook_FailClosed(t *testing.T) {
+	f := newHookFixture(t)
+	at := f.now.Add(-time.Hour).Truncate(time.Second)
+	bundle, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "grok_build", IssuedAt: at, ExpiresAt: at.Add(toolrule.Lifetime), Keys: f.public}, "k", f.key)
+	require.NoError(t, err)
+	seed, err := json.Marshal(toolrule.Seed{Studio: f.studio.URL, Keys: f.public, Bundle: bundle})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "grok_build.json"), seed, 0o600))
+	const call = `{"hook_event_name":"beforeShellExecution","conversation_id":"c","command":"make x","cwd":"/w"}`
+	code, out, errOut := f.run(call, "hook", "--fail-closed", "grok-build")
+	assert.Equal(t, 0, code, errOut)
+	assert.Equal(t, `{"permission":"allow"}`+"\n", out)
+	code, out, errOut = f.run(call, "hook", "grok-build")
+	assert.Equal(t, 0, code, errOut)
+	assert.Empty(t, out)
+}
+
 // TestNoRules: without a seed file, no other command starts anything or leaves
 // a file.
 func TestNoRules(t *testing.T) {

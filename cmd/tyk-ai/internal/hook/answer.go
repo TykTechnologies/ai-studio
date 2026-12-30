@@ -24,6 +24,13 @@ func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 	case r.Err != nil:
 		_, _ = io.WriteString(stderr, "tyk-ai: "+oneLine(r.Err.Error())+"\n")
 		return ExitFailed
+	case outcome == "" && r.FailClosed && agent == GrokBuild && r.Event.form != terminal && !r.Event.SessionStart:
+		// The app's documentation says that it blocks a call if a hook that must
+		// not fail prints nothing. An allow could keep the app from asking the
+		// user, so no other hook gives one for a call without a decision. A deny
+		// or an ask of another hook still counts.
+		_ = json.NewEncoder(stdout).Encode(answer(r.Event.form, toolrule.Allow, ""))
+		return ExitOK
 	case outcome == "":
 		return ExitOK
 	case outcome == toolrule.Ask && (agent == Codex || r.Event.form == desktopTool):

@@ -55,6 +55,10 @@ type Result struct {
 	// Seed is nil if there is none.
 	Seed  *Seed
 	Event Event
+	// FailClosed: the client blocks the call if the hook fails, as its settings
+	// for the hook say. The rules can be of another day than those. Check does
+	// not set it.
+	FailClosed bool
 	// Unread: the event was not understood, so neither is how its client reads
 	// an answer.
 	Unread bool

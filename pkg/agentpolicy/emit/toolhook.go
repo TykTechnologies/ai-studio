@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
@@ -27,8 +28,8 @@ const NewPackForHook = "The hook is only in the machine's files, not in the sett
 // hook does is in the installed settings.
 const FailsClosedLater = "The machine's files say that a call is blocked if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, install its new machine pack too. Until then, calls still run when the hook fails."
 
-// toolHookTimeout is far more than the hook takes, in seconds.
-const toolHookTimeout = 10
+// ToolHookTimeout is far more than the hook takes, in seconds.
+const ToolHookTimeout = 10
 
 // ToolHook is how an agent runs AI Studio's own hook.
 type ToolHook struct {
@@ -51,7 +52,7 @@ func (h ToolHook) Add(events map[string]any, p *agentpolicy.Policy, windows bool
 	}
 	entry := func(onFailure string) map[string]any {
 		hook := h.Command(toolrule.ProgramPath(goos), windows)
-		hook["type"], hook["timeout"] = "command", toolHookTimeout
+		hook["type"], hook["timeout"] = "command", ToolHookTimeout
 		if onFailure != "" {
 			hook["onFailure"] = onFailure
 		}
@@ -74,7 +75,8 @@ func FailsClosed(p *agentpolicy.Policy) bool {
 }
 
 // ToolHookWarnings says what the hook of in.Policy needs on the machine.
-func ToolHookWarnings(in Input, out *Output) {
+// failsClosedLater is FailsClosedLater, or what the agent has in its place.
+func ToolHookWarnings(in Input, out *Output, failsClosedLater string) {
 	field := ToolRules
 	if in.Policy.ToolRules == nil {
 		field = "mcp.mode"
@@ -92,19 +94,21 @@ func ToolHookWarnings(in Input, out *Output) {
 	out.Warn(WarnRequires, field, text)
 	out.Warn(WarnRequires, field, NewPackForHook)
 	if FailsClosed(in.Policy) {
-		out.Warn(WarnRequires, field, FailsClosedLater)
+		out.Warn(WarnRequires, field, failsClosedLater)
 	}
 	if in.Platform == "" {
 		out.WarnWindows(WarnRequires, field, "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows.")
 	}
 }
 
-// AskIDs are the ids of the enforced rules of p that ask, in quotes.
-func AskIDs(p *agentpolicy.Policy) string {
+// AskIDs are the ids of the enforced rules of p that ask, in quotes, without
+// those of the kinds in except.
+func AskIDs(p *agentpolicy.Policy, except ...permission.Kind) string {
 	var ids []string
 	if p.ToolRules != nil {
 		for _, r := range p.ToolRules.Rules {
-			if r.Outcome == agentpolicy.RuleAsk && r.Mode == agentpolicy.ModeEnforce {
+			kind, _, _ := strings.Cut(r.Rule, ":")
+			if r.Outcome == agentpolicy.RuleAsk && r.Mode == agentpolicy.ModeEnforce && !slices.Contains(except, permission.Kind(kind)) {
 				ids = append(ids, fmt.Sprintf("%q", r.ID))
 			}
 		}

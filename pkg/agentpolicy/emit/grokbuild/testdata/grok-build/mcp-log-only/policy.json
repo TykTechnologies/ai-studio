@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "mcp": {
+    "enforcement": "lock",
+    "mode": "log_only",
+    "allow": [
+      {
+        "name": "wiki"
+      }
+    ]
+  }
+}
