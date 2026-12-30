@@ -430,7 +430,7 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
  * `awaitingPortalApproval` shows the banner for an agent registered in the
  * portal whose SPIFFE ID or generated key awaits approval, or whose pending
  * client is gone. `onApprovalShown(shown)` says whether the banner is there,
- * once that is known.
+ * once the client was loaded or could not be.
  */
 export const AppTokenClientPanel = ({
   appId,
@@ -450,11 +450,10 @@ export const AppTokenClientPanel = ({
   const { binding } = client;
   const changed = !sameClient(client.draft, toDraft(binding));
   const pendingClient = binding?.approval_status === PENDING;
-  const known = client.ready && !client.loadError;
   const approvalShown = pendingClient || (awaitingPortalApproval && client.ready);
   useEffect(() => {
-    if (known) onApprovalShown?.(approvalShown);
-  }, [known, approvalShown, onApprovalShown]);
+    if (client.ready) onApprovalShown?.(approvalShown);
+  }, [client.ready, approvalShown, onApprovalShown]);
 
   const save = async () => {
     setSaved(false);

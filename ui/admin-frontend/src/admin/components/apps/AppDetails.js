@@ -165,7 +165,7 @@ const AppDetails = () => {
   const canReadProxyLogs = can(P.PROXY_LOGS_READ);
   const [app, setApp] = useState(null);
   const [credential, setCredential] = useState(null);
-  // Whether the OAuth client section offers to approve the App; null until known.
+  // Whether the OAuth client section offers to approve the App; null while it loads.
   const [approvalShown, setApprovalShown] = useState(null);
   const [user, setUser] = useState(null);
   const [llms, setLLMs] = useState([]);

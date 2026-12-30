@@ -50,7 +50,7 @@ func (h *SyncStatusHandlers) GetSyncStatus(c *gin.Context) {
 
 // GetPendingChanges handles GET /api/v1/sync/pending-changes?namespace=default
 // @Summary Preview what a push would change
-// @Description List the gateway-visible objects created, updated or deleted in a namespace since its last configuration push. Use "global" (or omit) for the global namespace. Each change names its owning Workspace (none for plugins, model prices, OAuth clients and access tokens), and by_workspace / unattributed_total count every change. With workspace_id, outside_total and stained report the changes a push limited to that Workspace would carry from outside it: changes owned by another Workspace, and plugin and model price changes (OAuth clients and access tokens never count).
+// @Description List the gateway-visible objects created, updated or deleted in a namespace since its last configuration push. Use "global" (or omit) for the global namespace. Each change names its owning Workspace (none for plugins and model prices), and by_workspace / unattributed_total count every change. With workspace_id, outside_total and stained report the changes a push limited to that Workspace would carry from outside it: changes owned by another Workspace, and plugin and model price changes.
 // @Tags sync
 // @Param namespace query string false "Namespace (default: global)"
 // @Param workspace_id query int false "Workspace to report the stain for"

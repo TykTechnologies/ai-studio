@@ -218,6 +218,17 @@ describe("the button that switches the App's key on", () => {
     expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
   });
 
+  it("stays when the OAuth client cannot be loaded, as the section then offers nothing", async () => {
+    load(waiting);
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) =>
+      url === "/apps/7/token-binding" ? Promise.reject({ response: { status: 500 } }) : get(url)
+    );
+    renderDetails();
+    expect(await screen.findByRole("button", { name: "Approve this App" })).toBeInTheDocument();
+    expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+  });
+
   it("gives way to the approval of an agent whose pending client was removed", async () => {
     load(waiting, { kind: "agent", awaiting_approval: true }, null);
     renderDetails();
