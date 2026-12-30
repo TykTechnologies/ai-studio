@@ -149,9 +149,9 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 // Said of every policy with a gateway or a credential, locked or not: a
 // repository's settings win over the machine's for both.
 const (
-	exposedGateway = "The gateway's address is not locked on OpenCode, whatever the policy says. The settings in a repository can send the prompts and the access token to another address, and OpenCode does not ask the user. " +
+	exposedGateway = "The gateway's address is not locked on OpenCode, whatever the policy says. The settings in a repository can send the prompts and the access token to another address, and in our tests OpenCode did not ask first. " +
 		"Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach."
-	exposedCredential = "The credential is not locked on OpenCode, whatever the policy says. The settings in a repository can send it to another address, and OpenCode does not ask the user."
+	exposedCredential = "The credential is not locked on OpenCode, whatever the policy says. The settings in a repository can send it to another address, and in our tests OpenCode did not ask first."
 )
 
 // Emit writes one settings file, and with Served delivery a second one for
