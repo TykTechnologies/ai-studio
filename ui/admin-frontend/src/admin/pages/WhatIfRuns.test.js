@@ -147,6 +147,90 @@ it("offers the models that have a price, and text fields without the prices", as
   expect(screen.queryByRole("combobox", { name: "Use" })).not.toBeInTheDocument();
 });
 
+it("asks for a tool rule over a period", async () => {
+  renderAt("/admin/what-if");
+  await screen.findByRole("table", { name: "Saved calculations" });
+  change("Name", "T");
+  fireEvent.click(screen.getByLabelText("Leave out unused MCP tools"));
+  fireEvent.click(screen.getByLabelText("Try a tool rule"));
+  expect(screen.getByText(/The details of a call can be looked at for 7 days only\./)).toBeInTheDocument();
+  expect(calculate()).toBeDisabled();
+  change(/^Rule/, " mcp:jira/delete_* ");
+  fireEvent.click(calculate());
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0].levers).toEqual([{ id: "tool_rule", params: { rule: "mcp:jira/delete_*", outcome: "deny" } }]);
+});
+
+const matches = (over = {}) => ({
+  calls: 10, checked_calls: 10, tool_calls: 6, matched: 0, not_evaluable: 0, incomplete: [], sessions: [], session_count: 0, ...over,
+});
+const showRule = async (over, skipped = "") => {
+  routes["/analytics/what-if/5"] = {
+    data: run({
+      levers: [
+        lever({
+          id: "tool_rule", params: { rule: "mcp:jira/delete_*", outcome: "deny" }, level: "ledger", skipped, baseline: null, projected: null,
+          matches: skipped ? null : matches(over),
+        }),
+      ],
+    }),
+  };
+  renderAt("/admin/what-if/5");
+  await screen.findByRole("heading", { name: "Try a tool rule (Rule: mcp:jira/delete_*, Outcome: Deny)" });
+};
+
+it("shows the sessions and calls that a rule matches", async () => {
+  const at = "2026-12-02T03:04:05Z";
+  await showRule({
+    matched: 2, not_evaluable: 1, session_count: 60,
+    sessions: [
+      { session_id: 7, matched: 2, not_evaluable: 0, calls: [{ call_id: 81, at, tool: "mcp__jira__delete_issue", not_evaluable: false }] },
+      { session_id: null, matched: 0, not_evaluable: 1, calls: [{ call_id: 90, at, tool: "ReadMcpResourceTool", not_evaluable: true }] },
+    ],
+  });
+  expect(screen.getByText("The rule matches 2 of 6 calls of MCP tools.")).toBeInTheDocument();
+  expect(screen.getByText(/For 1 more, the records do not tell whether it matches\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Not all calls were checked/)).not.toBeInTheDocument();
+  expect(screen.getByText("The first 2 of 60 sessions.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Session 7" })).toHaveAttribute("href", "/admin/coding-sessions/7");
+  expect(screen.queryByText("mcp__jira__delete_issue")).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: /^Show calls/ })[0]);
+  const calls = screen.getByRole("table", { name: "Calls of session 7" });
+  expect(calls).toHaveTextContent("mcp__jira__delete_issue");
+  expect(calls).toHaveTextContent("81");
+  expect(within(calls).getByText("Matches")).toBeInTheDocument();
+  expect(screen.getByText("The last 1 of 2.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Show calls/ }));
+  expect(screen.getByText("Not evaluable", { selector: "table table td" })).toBeInTheDocument();
+});
+
+it("never shows a partial answer as no matches", async () => {
+  await showRule({ checked_calls: 4, incomplete: ["row_limit", "raw_expired"] });
+  const alert = screen.getByText(/^Not all calls were checked/);
+  expect(alert).toHaveTextContent("Not all calls were checked, so there can be more matches.");
+  expect(alert).toHaveTextContent("There are more calls than one calculation looks at.");
+  expect(alert).toHaveTextContent("The details of the calls are no longer kept.");
+  expect(alert).toHaveTextContent("Checked 4 of 10 model calls.");
+  expect(screen.getByText("No matches in the 4 calls that were checked.")).toBeInTheDocument();
+  expect(screen.queryByText(/The rule matches/)).not.toBeInTheDocument();
+});
+
+it("says so too when calls were never recorded in detail", async () => {
+  await showRule({ checked_calls: 9 });
+  expect(screen.getByText(/^Not all calls were checked/)).toHaveTextContent("Checked 9 of 10 model calls.");
+});
+
+it("shows that a rule matches nothing when all calls were checked", async () => {
+  await showRule({});
+  expect(screen.getByText("The rule matches none of the 6 calls of MCP tools.")).toBeInTheDocument();
+  expect(screen.queryByText(/^Not all calls were checked/)).not.toBeInTheDocument();
+});
+
+it("says why a rule was not checked", async () => {
+  await showRule({}, "time_limit");
+  expect(screen.getByText("Not calculated. It took too long to look at all calls. Choose a shorter period or fewer sessions.")).toBeInTheDocument();
+});
+
 it("asks for nothing in the Community Edition", async () => {
   mockEnterprise = false;
   renderAt("/admin/what-if");

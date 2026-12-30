@@ -103,6 +103,11 @@ func TestWhatIfRuns(t *testing.T) {
 		{SessionRollupID: rollup.ID, Calls: 1, Reason: models.WhatIfCurrency}, {SessionRollupID: 999, Reason: models.WhatIfSessionGone}}}
 	stored.Levers = []models.WhatIfLever{{ID: "unused_mcp_tools", Level: "ledger", Baseline: &stored.Baseline, Projected: &models.WhatIfTotals{CostNanos: 25e7},
 		Items: []models.WhatIfItem{{Name: "jira", Blocks: 1, Tokens: 9, CostNanos: 25e7}}, ItemCount: 1}, {ID: "compression", Skipped: models.WhatIfNotAvailable}}
+	asked := time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC)
+	stored.Levers = append(stored.Levers, models.WhatIfLever{ID: "tool_rule", Level: "ledger", Matches: &models.WhatIfMatches{Calls: 3, CheckedCalls: 2, ToolCalls: 5,
+		Matched: 1, NotEvaluable: 1, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2, Sessions: []models.WhatIfMatchedSession{
+			{SessionRollupID: rollup.ID, Matched: 1, Calls: []models.WhatIfMatchedCall{{RecordID: 8, At: asked, Tool: "mcp__jira__delete"}}},
+			{NotEvaluable: 1, Calls: []models.WhatIfMatchedCall{{RecordID: 9, At: asked, Tool: "ReadMcpResourceTool", NotEvaluable: true}}}}}})
 	stored.Prices = []models.ModelPrice{{ID: 4, ModelName: "large", Vendor: "anthropic", CPT: 5e-6, CPIT: 1e-6, CacheWritePT: 1.25e-6, CacheWrite1hPT: 2e-6, CacheReadPT: 1e-7}}
 	require.NoError(t, f.db.Save(&stored).Error)
 	done := run(do(f.api.getWhatIfRun, ben, sessions.ID, ""), http.StatusOK)
@@ -112,6 +117,16 @@ func TestWhatIfRuns(t *testing.T) {
 	assert.Equal(t, 0.25, done.Levers[0].Projected.Cost)
 	assert.Equal(t, []WhatIfResultItem{{"jira", 1, 9, 0.25}}, done.Levers[0].Items)
 	assert.Nil(t, done.Levers[1].Projected, "not a saving of 0")
+	assert.Nil(t, done.Levers[1].Matches)
+	assert.Equal(t, &WhatIfMatches{Calls: 3, CheckedCalls: 2, ToolCalls: 5, Matched: 1, NotEvaluable: 1, Incomplete: []models.WhatIfReason{models.WhatIfRowLimit}, SessionCount: 2,
+		Sessions: []WhatIfMatchedSession{{SessionID: &unit, Matched: 1, Calls: []WhatIfMatchedCall{{8, asked, "mcp__jira__delete", false}}},
+			{NotEvaluable: 1, Calls: []WhatIfMatchedCall{{9, asked, "ReadMcpResourceTool", true}}}}}, done.Levers[2].Matches)
+	for _, r := range list(ben).Data {
+		if r.ID == sessions.ID {
+			require.NotNil(t, r.Levers[2].Matches)
+			assert.Equal(t, []any{int64(1), []WhatIfMatchedSession{}}, []any{r.Levers[2].Matches.Matched, r.Levers[2].Matches.Sessions}, "a list has counts only")
+		}
+	}
 	price := WhatIfPrice{ModelName: "large", Vendor: "anthropic", CPT: 5e-6, CPIT: 1e-6, CacheWritePT: 1.25e-6, CacheWrite1hPT: 2e-6, CacheReadPT: 1e-7, Currency: "USD"}
 	assert.Equal(t, []any{[]WhatIfPrice{}, true}, []any{done.Prices, done.PricesWithheld}, "not without the right to read model prices, also for its user")
 	// read is a run as a user with these permissions gets it.

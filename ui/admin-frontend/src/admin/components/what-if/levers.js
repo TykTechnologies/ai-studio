@@ -1,6 +1,7 @@
 // The levers of a what-if run, as in services/ledger/whatif.go. fields are their
 // parameters; sessionsOnly and periodOnly say where they apply. priced fields are
-// chosen from the model prices, by those who may read them.
+// chosen from the model prices, by those who may read them. details: it looks at
+// single calls, also in a period.
 export const LEVERS = [
   {
     id: "unused_mcp_tools",
@@ -42,6 +43,16 @@ export const LEVERS = [
       { name: "per", label: "For each", initial: "day", options: { day: "Day", month: "Month" } },
     ],
   },
+  {
+    id: "tool_rule",
+    name: "Try a tool rule",
+    help: "Lists the recorded calls of MCP tools that a rule of a policy matches. Costs are not calculated.",
+    details: true,
+    fields: [
+      { name: "rule", label: "Rule", initial: "", hint: "mcp:server/tool, such as mcp:jira/delete_*" },
+      { name: "outcome", label: "Outcome", initial: "deny", options: { deny: "Deny", ask: "Ask" } },
+    ],
+  },
   { id: "compression", name: "Compress the context", help: "Not available yet.", unavailable: true, fields: [] },
 ];
 
@@ -72,6 +83,8 @@ const REASONS = {
   too_many_tools: "There are too many tools to tell which were not used.",
   session_gone: "The breakdown of the session is gone.",
   currency: "The cost is in another currency.",
+  row_limit: "There are more calls than one calculation looks at. Choose a shorter period or fewer sessions.",
+  time_limit: "It took too long to look at all calls. Choose a shorter period or fewer sessions.",
 };
 export const reasonText = (reason, params) =>
   reason === "model_not_used" && params?.from ? `No calls of the model ${params.from} in this scope.` : REASONS[reason] || reason;

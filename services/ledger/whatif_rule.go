@@ -1,0 +1,433 @@
+package ledger
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// Which recorded tool calls a rule of a policy would have stopped. The raw ledger
+// has the name of every tool that a model asked for, which is all that a rule
+// about MCP tools needs. A model call counts as checked when its row is there: the
+// tools it asked for are then known, whatever became of the calls before it.
+
+// ruleLimit is how much of the ledger one run looks at, for all its rules.
+type ruleLimit struct {
+	calls int
+	time  time.Duration
+}
+
+var ruleLimits = ruleLimit{500_000, 5 * time.Minute}
+
+const (
+	// ruleWindow is how much of a period is read at a time. The index by time on
+	// Postgres (BRIN) finds a window, and does not sort.
+	ruleWindow = 15 * time.Minute
+	// ruleSlack is how long before its chat record a call can have started.
+	ruleSlack = time.Hour
+	// maxRuleBlocks are the tool calls in one read.
+	maxRuleBlocks = 200_000
+)
+
+// toolRule is LeverToolRule.
+type toolRule struct {
+	Rule    string           `json:"rule"`
+	Outcome toolrule.Outcome `json:"outcome"`
+
+	set    *toolrule.Set
+	server string // that the rule names
+	known  map[string]judgement
+}
+
+type judgement struct {
+	mcp     bool
+	verdict ruleVerdict
+}
+
+// ruleVerdict is what a rule says about a tool call.
+type ruleVerdict int
+
+const (
+	ruleSilent ruleVerdict = iota
+	ruleMatches
+	ruleUnclear // not evaluable
+)
+
+func (*toolRule) ID() string                 { return LeverToolRule }
+func (*toolRule) Level() contextledger.Level { return contextledger.LevelLedger }
+
+func (t *toolRule) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out *models.WhatIfLever) error {
+	s.rules = append(s.rules, &ruleRun{toolRule: t, out: out, found: map[models.SessionKey]*models.WhatIfMatchedSession{}})
+	return nil
+}
+
+// prepare checks the parameters.
+func (t *toolRule) prepare() error {
+	if t.Outcome != toolrule.Deny && t.Outcome != toolrule.Ask {
+		return errors.New("outcome must be deny or ask")
+	}
+	parsed, err := permission.Parse(t.Rule)
+	if err != nil {
+		return err
+	}
+	if parsed.Kind != permission.MCP {
+		return errors.New("only rules about MCP tools (mcp:server/tool) can be calculated")
+	}
+	t.server, t.known = parsed.Server, map[string]judgement{}
+	t.set, err = toolrule.NewSet([]toolrule.Rule{{ID: "rule", Rule: t.Rule, Outcome: t.Outcome}})
+	return err
+}
+
+// resourceTools read the resources of an MCP server that their arguments name,
+// which the ledger does not have.
+var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
+
+// judge says whether a tool belongs to an MCP server, and what the rule says about
+// a call of it. It is what the hook on a developer's machine would have said, or
+// ruleUnclear.
+func (t *toolRule) judge(tool string) (mcp bool, verdict ruleVerdict) {
+	if j, ok := t.known[tool]; ok {
+		return j.mcp, j.verdict
+	}
+	var calls [][2]string
+	hooked := false
+	switch rest, ok := strings.CutPrefix(tool, "mcp__"); {
+	case ok:
+		// Codex sends the server as a namespace: mcp__server/tool. Its hook gets
+		// mcp__server__tool.
+		hooked, calls = true, splits(strings.Replace(rest, "/", "__", 1), "__")
+	case slices.Contains(resourceTools, tool):
+		calls = [][2]string{{t.server, tool}}
+	default:
+		// Another agent's name for it, or a server that the vendor connects to: no
+		// hook sees the call.
+		calls = slices.Concat(splits(tool, "__"), splits(tool, "/"))
+		if rest, ok := strings.CutPrefix(tool, "mcp_"); ok {
+			calls = append(calls, splits(rest, "_")...)
+		}
+	}
+	for _, c := range calls {
+		d := t.set.Evaluate(toolrule.Call{Kind: permission.MCP, Server: c[0], Tool: c[1]})
+		switch {
+		case d.Outcome == t.Outcome && hooked:
+			verdict = ruleMatches // of several servers that it can be, one is enough for the hook
+		case verdict == ruleSilent && (d.Outcome == t.Outcome || d.Gap != ""):
+			verdict = ruleUnclear
+		}
+	}
+	mcp = verdict != ruleSilent || contextledger.MCPServer(tool) != "" || slices.Contains(resourceTools, tool)
+	if len(t.known) < 10_000 { // models can make names up
+		t.known[tool] = judgement{mcp, verdict}
+	}
+	return mcp, verdict
+}
+
+// splits are the servers and tools that name can stand for: the separator can also
+// be a part of either.
+func splits(name, separator string) (out [][2]string) {
+	for i := 1; i+len(separator) < len(name); i++ {
+		if name[i:i+len(separator)] == separator {
+			out = append(out, [2]string{name[:i], name[i+len(separator):]})
+		}
+	}
+	return out
+}
+
+// ruleRun is a rule and what it found so far.
+type ruleRun struct {
+	*toolRule
+	out     *models.WhatIfLever
+	matches models.WhatIfMatches
+	found   map[models.SessionKey]*models.WhatIfMatchedSession
+}
+
+func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool string) {
+	mcp, verdict := r.judge(tool)
+	if mcp {
+		r.matches.ToolCalls++
+	}
+	if verdict == ruleSilent {
+		return
+	}
+	s := r.found[key]
+	if s == nil {
+		s = &models.WhatIfMatchedSession{}
+		r.found[key] = s
+	}
+	if verdict == ruleMatches {
+		r.matches.Matched++
+		s.Matched++
+	} else {
+		r.matches.NotEvaluable++
+		s.NotEvaluable++
+	}
+	if len(s.Calls) < maxWhatIfItems {
+		s.Calls = append(s.Calls, models.WhatIfMatchedCall{RecordID: record.ID, At: record.TimeStamp.UTC(), Tool: tool, NotEvaluable: verdict == ruleUnclear})
+	}
+}
+
+// ruleScan reads the tool calls of a scope for its rules, newest first.
+type ruleScan struct {
+	db      *gorm.DB
+	rules   []*ruleRun
+	in      func(*models.LLMChatRecord) bool // whether a record is one of the scope's
+	left    int                              // calls that can still be read
+	checked int64
+}
+
+var errRowLimit = errors.New("too many calls")
+
+// matchRules fills in the results of the rules.
+func (s *whatIfScope) matchRules(ctx context.Context, db *gorm.DB) error {
+	if len(s.rules) == 0 {
+		return nil
+	}
+	days, err := retentionDays(ctx, db)
+	if err != nil {
+		return err
+	}
+	// The days before kept go at any moment, their blocks before their calls.
+	kept := time.Now().UTC().AddDate(0, 0, -days).Truncate(24 * time.Hour)
+	scan := &ruleScan{rules: s.rules, left: ruleLimits.calls}
+	limited, cancel := context.WithTimeout(ctx, ruleLimits.time)
+	defer cancel()
+	scan.db = db.WithContext(limited)
+	read, count := scan.period, s.periodCalls
+	if s.period == nil {
+		read, count = scan.sessions, s.sessionCalls
+	}
+	calls, old, incomplete, err := count(db, kept)
+	if err != nil {
+		return err
+	}
+	switch err := read(s, kept); {
+	case err == nil:
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case limited.Err() != nil:
+		incomplete = append(incomplete, models.WhatIfTimeLimit)
+	case errors.Is(err, errRowLimit):
+		incomplete = append(incomplete, models.WhatIfRowLimit)
+	default:
+		return err
+	}
+	calls = max(calls, scan.checked) // the rollups can be a little behind
+	if old && scan.checked < calls {
+		incomplete = append(incomplete, models.WhatIfRawExpired)
+	}
+	return s.finishRules(db, calls, scan.checked, incomplete)
+}
+
+func (s *whatIfScope) finishRules(db *gorm.DB, calls, checked int64, incomplete []models.WhatIfReason) error {
+	for _, r := range s.rules {
+		if checked == 0 { // which is not the same as no matches
+			r.out.Skipped = models.WhatIfNoCalls
+			if len(incomplete) > 0 {
+				r.out.Skipped = incomplete[len(incomplete)-1]
+			}
+			continue
+		}
+		m := r.matches
+		m.Calls, m.CheckedCalls, m.Incomplete, m.SessionCount = calls, checked, incomplete, len(r.found)
+		keys := slices.SortedFunc(maps.Keys(r.found), func(a, b models.SessionKey) int {
+			x, y := r.found[a], r.found[b]
+			return cmp.Or(cmp.Compare(y.Matched, x.Matched), cmp.Compare(y.NotEvaluable, x.NotEvaluable), y.Calls[0].At.Compare(x.Calls[0].At),
+				cmp.Compare(a.AppID, b.AppID), cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.SessionID, b.SessionID))
+		})
+		for _, key := range keys[:min(len(keys), maxWhatIfItems)] {
+			var ids []uint
+			if err := ofSession(db.Model(&models.LedgerSessionRollup{}), requestOf(key)).Limit(1).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			one := *r.found[key]
+			if len(ids) > 0 {
+				one.SessionRollupID = ids[0]
+			}
+			m.Sessions = append(m.Sessions, one)
+		}
+		r.out.Matches = &m
+	}
+	return nil
+}
+
+// periodCalls are the calls of the period in all currencies. old says that some are
+// from before kept.
+func (s *whatIfScope) periodCalls(db *gorm.DB, kept time.Time) (calls int64, old bool, _ []models.WhatIfReason, err error) {
+	sum := func(f TotalsFilter) (n int64, err error) {
+		return n, f.days(db).Select("COALESCE(SUM(calls), 0)").Scan(&n).Error
+	}
+	if calls, err = sum(*s.period); err != nil || !s.period.From.Before(kept) {
+		return calls, false, nil, err
+	}
+	before := *s.period
+	if before.To.After(kept) {
+		before.To = kept
+	}
+	n, err := sum(before)
+	return calls, n > 0, nil, err
+}
+
+func (s *whatIfScope) sessionCalls(db *gorm.DB, kept time.Time) (calls int64, old bool, incomplete []models.WhatIfReason, err error) {
+	for i := range s.chosen {
+		one := &s.chosen[i]
+		var n int64
+		if err := requestOf(sessionOf(one)).Records(db).Count(&n).Error; err != nil {
+			return 0, false, nil, err
+		}
+		calls += n
+		old = old || one.RawExpiredOn != nil || one.StartedAt.Before(kept)
+	}
+	if s.gone {
+		incomplete = append(incomplete, models.WhatIfSessionGone)
+	}
+	return calls, old, incomplete, nil
+}
+
+func sessionOf(r *models.LedgerSessionRollup) models.SessionKey {
+	return models.SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}
+}
+
+func (c *ruleScan) sessions(s *whatIfScope, kept time.Time) error {
+	c.in = func(*models.LLMChatRecord) bool { return true }
+	for i := range s.chosen {
+		if err := c.read(ofSession(c.db, requestOf(sessionOf(&s.chosen[i]))).Where("called_at >= ?", kept)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *ruleScan) period(s *whatIfScope, kept time.Time) error {
+	f := s.period
+	c.in = func(r *models.LLMChatRecord) bool {
+		return !r.TimeStamp.Before(f.From) && r.TimeStamp.Before(f.To) &&
+			(f.ProjectID == nil || valueOf(r.ProjectID) == *f.ProjectID) && (f.AgentType == nil || agentTypeOf(r) == *f.AgentType)
+	}
+	from, to := f.From.Add(-ruleSlack), f.To
+	if from.Before(kept) {
+		from = kept
+	}
+	if soon := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2); to.After(soon) {
+		to = soon
+	}
+	for ; from.Before(to); to = to.Add(-ruleWindow) {
+		start := to.Add(-ruleWindow)
+		if start.Before(from) {
+			start = from
+		}
+		if err := c.read(c.db.Where("called_at >= ? AND called_at < ?", start, to)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// read gives the rules the tool calls of the model calls that q selects.
+func (c *ruleScan) read(q *gorm.DB) error {
+	var calls []models.LedgerCall
+	if err := q.Select("call_id", "called_at", "request_id", "app_id", "user_id", "session_id", "llm_id",
+		"uncached_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens").
+		Order("called_at DESC, call_id DESC").Limit(c.left + 1).Find(&calls).Error; err != nil || len(calls) == 0 {
+		return err
+	}
+	over := len(calls) > c.left
+	if over {
+		calls = calls[:c.left]
+	}
+	c.left -= len(calls)
+	if len(calls) == 0 {
+		return errRowLimit
+	}
+	asked, err := c.asked(calls)
+	if err != nil {
+		return err
+	}
+	records, err := c.records(calls)
+	if err != nil {
+		return err
+	}
+	l := &ledger{covered: map[string]*call{}, of: map[*models.LLMChatRecord]*call{}}
+	for i := range calls {
+		l.covered[string(calls[i].CallID)] = &call{LedgerCall: &calls[i]}
+	}
+	l.match(calls, records)
+	for _, r := range records {
+		of := l.of[r]
+		if of == nil || !c.in(r) {
+			continue
+		}
+		c.checked++
+		key := models.SessionKey{AppID: of.AppID, UserID: of.UserID, SessionID: of.SessionID}
+		for _, tool := range asked[string(of.CallID)] {
+			for _, rule := range c.rules {
+				rule.add(key, r, tool)
+			}
+		}
+	}
+	if over {
+		return errRowLimit
+	}
+	return nil
+}
+
+// asked are the names of the tools that each call's answer asked for.
+func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]string, error) {
+	var rows []models.LedgerBlock
+	out := map[string][]string{}
+	for some := range slices.Chunk(calls, 500) {
+		ids := make([][]byte, len(some))
+		for i := range some {
+			ids[i] = some[i].CallID
+		}
+		// called_at leaves out the partitions of other days.
+		if err := c.db.Select("call_id", "name").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", ids,
+			some[len(some)-1].CalledAt, some[0].CalledAt, contextledger.PartOutput, contextledger.KindToolCall).
+			Order("call_id, ordinal").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if len(rows) == maxRuleBlocks {
+			return nil, errRowLimit
+		}
+		for _, b := range rows {
+			out[string(b.CallID)] = append(out[string(b.CallID)], b.Name)
+		}
+		rows = nil
+	}
+	return out, nil
+}
+
+// records are the chat records of calls, newest first.
+func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatRecord, err error) {
+	seen := map[string]bool{}
+	var ids []string
+	for i := range calls {
+		if id := calls[i].RequestID; id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for some := range slices.Chunk(ids, 500) {
+		var rows []*models.LLMChatRecord
+		if err := c.db.Select("id", "request_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source",
+			"prompt_tokens", "response_tokens", "cache_read_prompt_tokens", "cache_write_prompt_tokens").
+			Where("request_id IN ?", some).Where(models.NotOwnCallSQL("")).Find(&rows).Error; err != nil {
+			return nil, fmt.Errorf("reading chat records: %w", err)
+		}
+		out = append(out, rows...)
+	}
+	slices.SortFunc(out, func(a, b *models.LLMChatRecord) int {
+		return cmp.Or(b.TimeStamp.Compare(a.TimeStamp), cmp.Compare(b.ID, a.ID))
+	})
+	return out, nil
+}

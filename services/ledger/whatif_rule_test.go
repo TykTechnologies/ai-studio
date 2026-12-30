@@ -1,0 +1,308 @@
+package ledger
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+func toolRuleOf(pattern string) models.WhatIfLever {
+	return models.WhatIfLever{ID: LeverToolRule, Params: map[string]any{"rule": pattern, "outcome": "deny"}}
+}
+
+// asksFor is a model's answer that calls these tools.
+func asksFor(tools ...string) obj {
+	var content []obj
+	for i, name := range tools {
+		content = append(content, obj{"type": "tool_use", "id": fmt.Sprint("t", i, name), "name": name, "input": obj{"secret": "do not keep"}})
+	}
+	return obj{"role": "assistant", "content": content}
+}
+
+// named gives the requests of a gateway ids of their own, as real ones have.
+func named(g *gateway) sessionRows {
+	rows := g.arrived()
+	for i := range rows.records {
+		rows.records[i].RequestID = g.id + "-" + rows.records[i].RequestID
+	}
+	for i := range rows.calls {
+		rows.calls[i].RequestID = g.id + "-" + rows.calls[i].RequestID
+	}
+	return rows
+}
+
+func (h *hub) recordID(request string) uint {
+	h.t.Helper()
+	var r models.LLMChatRecord
+	require.NoError(h.t, h.db.Select("id").Where("request_id = ?", request).First(&r).Error)
+	return r.ID
+}
+
+// matched are the calls of a result, as "record tool", and "?" for those that are
+// not evaluable.
+func matched(m *models.WhatIfMatches) map[uint][]string {
+	out := map[uint][]string{}
+	for _, s := range m.Sessions {
+		for _, c := range s.Calls {
+			text := fmt.Sprint(c.RecordID, " ", c.Tool)
+			if c.NotEvaluable {
+				text += "?"
+			}
+			out[s.SessionRollupID] = append(out[s.SessionRollupID], text)
+		}
+	}
+	return out
+}
+
+func TestWhatIfRule_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := newHub(t, db)
+		noNetwork(t)
+		ask := user("go")
+		a := h.session("a")
+		a.at = today().Add(time.Hour)
+		first := asksFor("mcp__jira__delete_issue", "Read", "mcp__jira__search")
+		a.call(ask, first)
+		// What was asked for before comes again in every request.
+		again := asksFor("mcp__jira/delete_issue", "mcp__jira__delete_issue")
+		a.call(ask, first, toolResult("t0mcp__jira__delete_issue", "x"), again)
+		// After a compaction, and from a gateway that restarted.
+		a.restart(1)
+		a.call(user("summary"), first, toolResult("t0mcp__jira__delete_issue", "x"), assistant("done"))
+		b := h.session("b")
+		b.at = today().Add(2 * time.Hour)
+		b.call(ask, asksFor("mcp__wiki__delete_page", "mcp__jira__search"))
+		c := h.session("c")
+		c.at = today().Add(3 * time.Hour)
+		c.call(ask, asksFor("mcp__jira__delete_board"))
+		for _, g := range []*gateway{a, b, c} {
+			h.put(named(g))
+		}
+		h.work()
+		id := map[string]uint{}
+		for _, s := range []string{"a", "b", "c"} {
+			rollup, _ := h.stored(s)
+			id[s] = rollup.ID
+		}
+		call := func(request, tool string) string { return fmt.Sprint(h.recordID(request), " ", tool) }
+		inA := []string{call("a-req-2", "mcp__jira/delete_issue"), call("a-req-2", "mcp__jira__delete_issue"), call("a-req-1", "mcp__jira__delete_issue")}
+
+		run := whatIf(t, db, theDay(), toolRuleOf("mcp:jira/delete_*"), toolRuleOf("mcp:*/delete_*"), toolRuleOf("mcp:mail/*"))
+		l := run.Levers[0]
+		require.NotNil(t, l.Matches)
+		assert.Equal(t, contextledger.LevelLedger, l.Level)
+		assert.Equal(t, []any{models.WhatIfReason(""), (*models.WhatIfTotals)(nil), (*models.WhatIfTotals)(nil)}, []any{l.Skipped, l.Baseline, l.Projected}, "it has no costs")
+		m := *l.Matches
+		assert.Equal(t, map[uint][]string{id["a"]: inA, id["c"]: {call("c-req-1", "mcp__jira__delete_board")}}, matched(&m))
+		assert.Equal(t, []int64{5, 5, 7, 4, 0}, []int64{m.Calls, m.CheckedCalls, m.ToolCalls, m.Matched, m.NotEvaluable})
+		assert.Equal(t, 2, m.SessionCount)
+		assert.Equal(t, id["a"], m.Sessions[0].SessionRollupID, "most matches first")
+		assert.Empty(t, m.Incomplete)
+		assert.Equal(t, 3, run.Levers[1].Matches.SessionCount)
+		none := run.Levers[2].Matches
+		require.NotNil(t, none)
+		assert.Equal(t, []any{int64(0), int64(5), []models.WhatIfMatchedSession(nil)}, []any{none.Matched, none.CheckedCalls, none.Sessions})
+
+		// Sessions that were chosen, one of them gone.
+		run = whatIf(t, db, models.WhatIfScope{SessionRollupIDs: []uint{id["b"], id["a"], 9999}}, toolRuleOf("mcp:jira/delete_*"))
+		m = *run.Levers[0].Matches
+		assert.Equal(t, map[uint][]string{id["a"]: inA}, matched(&m))
+		assert.Equal(t, []int64{4, 4, 3}, []int64{m.Calls, m.CheckedCalls, m.Matched})
+		assert.Equal(t, []models.WhatIfReason{models.WhatIfSessionGone}, m.Incomplete)
+
+		// The filters of a period are those of its calls.
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("request_id = ?", "a-req-2").Update("project_id", 7).Error)
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			return models.RequestLedgerRoll(tx, models.SessionKey{AppID: 1, UserID: 2, SessionID: "a"}, today(), h.at)
+		}))
+		h.work()
+		project := uint(7)
+		m = *whatIf(t, db, theDay(func(s *models.WhatIfScope) { s.ProjectID = &project }), toolRuleOf("mcp:jira/delete_*")).Levers[0].Matches
+		assert.Equal(t, map[uint][]string{id["a"]: inA[:2]}, matched(&m))
+		assert.Equal(t, []int64{1, 1}, []int64{m.Calls, m.CheckedCalls})
+		l = whatIf(t, db, theDay(func(s *models.WhatIfScope) { s.AgentType = "codex" }), toolRuleOf("mcp:jira/*")).Levers[0]
+		assert.Equal(t, models.WhatIfNoCalls, l.Skipped)
+		assert.Nil(t, l.Matches, "not 0 blocked")
+	})
+}
+
+// A result that is not of all calls says so.
+func TestWhatIfRule_Incomplete(t *testing.T) {
+	setup := func(t *testing.T) (*hub, *gateway) {
+		h := newHub(t, pgtest.OpenSQLite(t))
+		g := h.session("a")
+		g.at = today().Add(time.Hour)
+		for range 4 { // each in another window
+			g.at = g.at.Add(2 * ruleWindow)
+			g.call(user("go"), asksFor("mcp__jira__delete_issue"))
+		}
+		return h, g
+	}
+	limits := func(t *testing.T, rows int, d time.Duration) {
+		old := ruleLimits
+		ruleLimits = ruleLimit{rows, d}
+		t.Cleanup(func() { ruleLimits = old })
+	}
+	deleteIssue := toolRuleOf("mcp:jira/delete_*")
+	both := func(t *testing.T, h *hub, check func(*testing.T, models.WhatIfLever)) {
+		h.work()
+		rollup, _ := h.stored("a")
+		for name, scope := range map[string]models.WhatIfScope{"period": theDay(), "session": {SessionRollupIDs: []uint{rollup.ID}}} {
+			t.Run(name, func(t *testing.T) { check(t, whatIf(t, h.db, scope, deleteIssue).Levers[0]) })
+		}
+	}
+
+	t.Run("lost calls", func(t *testing.T) {
+		h, g := setup(t)
+		g.lost = map[uint]bool{2: true}
+		h.put(named(g))
+		both(t, h, func(t *testing.T, l models.WhatIfLever) {
+			assert.Equal(t, []int64{4, 3, 3}, []int64{l.Matches.Calls, l.Matches.CheckedCalls, l.Matches.Matched}, "the answers of the others are known")
+		})
+	})
+	t.Run("rows", func(t *testing.T) {
+		h, g := setup(t)
+		h.put(named(g))
+		limits(t, 3, time.Minute)
+		both(t, h, func(t *testing.T, l models.WhatIfLever) {
+			assert.Equal(t, []int64{4, 3, 3}, []int64{l.Matches.Calls, l.Matches.CheckedCalls, l.Matches.Matched})
+			assert.Equal(t, []models.WhatIfReason{models.WhatIfRowLimit}, l.Matches.Incomplete)
+			assert.Equal(t, h.recordID("a-req-4"), l.Matches.Sessions[0].Calls[0].RecordID, "the newest are checked")
+		})
+	})
+	t.Run("time", func(t *testing.T) {
+		h, g := setup(t)
+		h.put(named(g))
+		limits(t, 100, 0)
+		both(t, h, func(t *testing.T, l models.WhatIfLever) {
+			assert.Equal(t, models.WhatIfTimeLimit, l.Skipped)
+			assert.Nil(t, l.Matches, "not 0 blocked")
+		})
+	})
+	t.Run("retention", func(t *testing.T) {
+		h, g := setup(t)
+		old := h.session("old")
+		old.at = today().AddDate(0, 0, -20)
+		old.call(user("go"), asksFor("mcp__jira__delete_issue"))
+		h.put(named(g))
+		h.put(named(old))
+		h.work()
+		days := func(s *models.WhatIfScope) { from := today().AddDate(0, 0, -30); s.From = &from }
+		// Blocks go before their calls: for a while there are calls without them.
+		require.NoError(t, h.db.Exec("DELETE FROM ledger_blocks WHERE called_at < ?", today()).Error)
+		m := whatIf(t, h.db, theDay(days), deleteIssue).Levers[0].Matches
+		assert.Equal(t, []int64{5, 4, 4}, []int64{m.Calls, m.CheckedCalls, m.Matched})
+		assert.Equal(t, []models.WhatIfReason{models.WhatIfRawExpired}, m.Incomplete)
+		rollup, _ := h.stored("old")
+		l := whatIf(t, h.db, models.WhatIfScope{SessionRollupIDs: []uint{rollup.ID}}, deleteIssue).Levers[0]
+		assert.Equal(t, models.WhatIfRawExpired, l.Skipped)
+		assert.Nil(t, l.Matches)
+	})
+}
+
+// A call belongs to the day of its chat record, as in the daily figures.
+func TestWhatIfRule_EdgeOfPeriod(t *testing.T) {
+	h := newHub(t, pgtest.OpenSQLite(t))
+	g := h.session("a") // starts three minutes before midnight
+	for range 4 {
+		g.call(user("go"), asksFor("mcp__jira__delete_issue"))
+	}
+	h.put(named(g))
+	h.work()
+	yesterdays := func(s *models.WhatIfScope) { from, to := yesterday(), today(); s.From, s.To = &from, &to }
+	for name, want := range map[string]struct {
+		scope    models.WhatIfScope
+		requests []string
+	}{"yesterday": {theDay(yesterdays), []string{"a-req-2", "a-req-1"}}, "today": {theDay(), []string{"a-req-4", "a-req-3"}}} {
+		m := whatIf(t, h.db, want.scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+		require.NotNil(t, m, name)
+		assert.Equal(t, []int64{2, 2, 2}, []int64{m.Calls, m.CheckedCalls, m.Matched}, name)
+		for i, request := range want.requests {
+			assert.Equal(t, h.recordID(request), m.Sessions[0].Calls[i].RecordID, name)
+		}
+		assert.Empty(t, m.Incomplete, name)
+	}
+}
+
+// Long lists are cut, and their counts are not.
+func TestWhatIfRule_Lists(t *testing.T) {
+	h := newHub(t, pgtest.OpenSQLite(t))
+	g := h.session("a")
+	g.at = today().Add(time.Hour)
+	many := make([]string, maxWhatIfItems+5)
+	for i := range many {
+		many[i] = "mcp__jira__delete_issue"
+	}
+	g.call(user("go"), asksFor(many...))
+	h.put(named(g))
+	for i := range maxWhatIfItems {
+		g := h.session(fmt.Sprint("s", i))
+		g.at = today().Add(2 * time.Hour)
+		g.call(user("go"), asksFor("mcp__jira__delete_issue"))
+		h.put(named(g))
+	}
+	h.work()
+	m := whatIf(t, h.db, theDay(), toolRuleOf("mcp:jira/*")).Levers[0].Matches
+	assert.Equal(t, int64(2*maxWhatIfItems+5), m.Matched)
+	assert.Equal(t, maxWhatIfItems+1, m.SessionCount)
+	assert.Len(t, m.Sessions, maxWhatIfItems)
+	assert.Equal(t, int64(maxWhatIfItems+5), m.Sessions[0].Matched)
+	assert.Len(t, m.Sessions[0].Calls, maxWhatIfItems)
+}
+
+func TestWhatIfRule_Names(t *testing.T) {
+	const yes, no, unclear = ruleMatches, ruleSilent, ruleUnclear
+	for _, c := range []struct {
+		rule, tool string
+		mcp        bool
+		want       ruleVerdict
+	}{
+		{"mcp:jira/delete_*", "mcp__jira__delete_issue", true, yes},
+		{"mcp:jira/delete_*", "mcp__jira/delete_issue", true, yes},
+		{"mcp:jira/delete_*", "mcp__jira__search", true, no},
+		{"mcp:my.server/*", "mcp__my_server__x", true, yes},
+		// The hook denies when any of the servers that it can be is denied.
+		{"mcp:a/*", "mcp__a__b__c", true, yes},
+		{"mcp:a__b/*", "mcp__a__b__c", true, yes},
+		{"mcp:b/*", "mcp__a__b__c", true, no},
+		// The arguments name the server, and the ledger does not have them.
+		{"mcp:jira/*", "ReadMcpResourceTool", true, unclear},
+		{"mcp:jira/delete_*", "ReadMcpResourceTool", true, no},
+		// Tools whose calls no hook decides about: of another agent, or run by the vendor.
+		{"mcp:jira/*", "jira__search", true, unclear},
+		{"mcp:jira/*", "mcp_jira_search", true, unclear},
+		{"mcp:jira/*", "jira/search", true, unclear},
+		{"mcp:jira/delete_*", "mcp_jira_search", true, no},
+		{"mcp:jira/*", "Read", false, no},
+		{"mcp:*/*", "Read", false, no},
+		{"mcp:*/*", "mcp__jira", true, no},
+	} {
+		l, err := leverOf(LeverToolRule, toolRuleOf(c.rule).Params)
+		require.NoError(t, err, c.rule)
+		mcp, got := l.(*toolRule).judge(c.tool)
+		assert.Equal(t, []any{c.mcp, c.want}, []any{mcp, got}, "%s on %s", c.rule, c.tool)
+	}
+}
+
+func TestCheckWhatIf_Rule(t *testing.T) {
+	require.NoError(t, CheckWhatIf(theDay(), []models.WhatIfLever{toolRuleOf("mcp:jira/*"), {ID: LeverToolRule, Params: map[string]any{"rule": "mcp:*/x", "outcome": "ask"}}}))
+	for name, params := range map[string]map[string]any{
+		"none":       nil,
+		"no outcome": {"rule": "mcp:jira/*"},
+		"allow":      {"rule": "mcp:jira/*", "outcome": "allow"},
+		"grammar":    {"rule": "jira", "outcome": "deny"},
+		"not a tool": {"rule": "shell:git *", "outcome": "deny"},
+		"too long":   {"rule": "mcp:jira/" + strings.Repeat("x", 255), "outcome": "deny"},
+	} {
+		assert.ErrorIs(t, CheckWhatIf(theDay(), []models.WhatIfLever{{ID: LeverToolRule, Params: params}}), ErrInvalidWhatIf, name)
+	}
+}

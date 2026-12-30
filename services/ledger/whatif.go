@@ -52,6 +52,10 @@ const (
 	// LeverBudget stops the calls of a UTC day or month once they cost amount.
 	LeverBudget      = "budget"
 	LeverCompression = "compression"
+	// LeverToolRule finds the tool calls that a rule of a policy matches. rule is
+	// one about MCP tools (package permission), and outcome is deny or ask. It has
+	// WhatIfLever.Matches and no figures: what an agent does instead is not known.
+	LeverToolRule = "tool_rule"
 )
 
 // lever is a change to recorded calls.
@@ -102,6 +106,12 @@ func leverOf(id string, params map[string]any) (lever, error) {
 	case LeverCompression:
 		err = readParams(params, &struct{}{})
 		l = compression{}
+	case LeverToolRule:
+		t := &toolRule{}
+		if err = readParams(params, t); err == nil {
+			err = t.prepare()
+		}
+		l = t
 	default:
 		return nil, fmt.Errorf("%w: no lever %q", ErrInvalidWhatIf, id)
 	}
@@ -193,7 +203,12 @@ func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error
 		}
 		out := &levers[i]
 		*out = models.WhatIfLever{ID: asked.ID, Params: asked.Params, Level: l.Level()}
+		_, isRule := l.(*toolRule) // it has nothing to do with costs and coverage
 		switch {
+		case isRule:
+			if err := l.apply(ctx, db, s, out); err != nil {
+				return fmt.Errorf("%s: %w", asked.ID, err)
+			}
 		case l.Level() == contextledger.LevelLedger && s.sessions == nil:
 			out.Skipped = models.WhatIfNeedsSessions
 		case s.baseline.CoveredCalls == 0:
@@ -206,6 +221,9 @@ func RunWhatIf(ctx context.Context, db *gorm.DB, run *models.WhatIfResult) error
 	}
 	if err := s.readRaw(ctx, db); err != nil {
 		return err
+	}
+	if err := s.matchRules(ctx, db); err != nil {
+		return fmt.Errorf("%s: %w", LeverToolRule, err)
 	}
 	run.Levers, run.Baseline, run.Currency = levers, s.baseline, s.currency
 	run.Prices = slices.SortedFunc(maps.Values(s.prices), func(a, b models.ModelPrice) int { return cmp.Compare(a.ID, b.ID) })
@@ -227,6 +245,11 @@ type whatIfScope struct {
 	recorded    map[string]cacheWrites     // by model, see hourWrites
 	prices      map[uint]models.ModelPrice // those that divided a cost
 	raw         []rawLever
+	rules       []*ruleRun
+	// chosen are the sessions of the scope in every currency, and gone says that
+	// some have no rollup any more.
+	chosen []models.LedgerSessionRollup
+	gone   bool
 }
 
 // rawLever is what a lever does with the raw ledgers of the sessions. All levers
@@ -264,6 +287,7 @@ func loadSessions(db *gorm.DB, scope models.WhatIfScope) (*whatIfScope, error) {
 	}
 	s := newWhatIfScope(currencies)
 	s.sessions = []models.LedgerSessionRollup{}
+	s.chosen, s.gone = found, len(found) < len(scope.SessionRollupIDs)
 	var others []models.LedgerUsage
 	for _, id := range scope.SessionRollupIDs {
 		i := slices.IndexFunc(found, func(f models.LedgerSessionRollup) bool { return f.ID == id })

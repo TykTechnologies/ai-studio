@@ -224,6 +224,7 @@ const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
           const note = !l.unavailable && !usable && (l.sessionsOnly
               ? ` Only for single sessions: it needs the details of single calls, which are kept for ${keptFor(retentionDays)} only.`
               : " Only for a period.");
+          const kept = l.details && ` The details of a call can be looked at for ${keptFor(retentionDays)} only.`;
           return (
             <Box key={l.id} sx={{ mb: 1 }}>
               <FormControlLabel
@@ -239,6 +240,7 @@ const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
               <Typography variant="body2" color="text.secondary" sx={{ ml: 4 }}>
                 {l.help}
                 {note}
+                {kept}
               </Typography>
               {on && l.fields.length > 0 && (
                 <Stack direction="row" spacing={2} useFlexGap sx={{ ml: 4, mt: 1, flexWrap: "wrap" }}>
@@ -251,6 +253,7 @@ const WhatIfForm = ({ sessionIds, retentionDays, onCreated }) => {
                       size="small"
                       id={`what-if-${l.id}-${f.name}`}
                       label={f.label}
+                      helperText={f.hint}
                       select={Boolean(f.options)}
                       type={f.number && !f.options ? "number" : undefined}
                       value={params[l.id][f.name]}

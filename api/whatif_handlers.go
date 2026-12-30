@@ -44,7 +44,8 @@ type WhatIfInput struct {
 type WhatIfLeverInput struct {
 	// ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing
 	// (from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget
-	// (amount, per: day or month) or compression, which is not available yet.
+	// (amount, per: day or month), tool_rule (rule: mcp:server/tool as in a policy,
+	// outcome: deny or ask) or compression, which is not available yet.
 	ID     string         `json:"id"`
 	Params map[string]any `json:"params"`
 }
@@ -87,8 +88,8 @@ type WhatIfLeverResult struct {
 	Level contextledger.Level `json:"level" swaggertype:"string"`
 	// Skipped is why it was not applied, "" when it was: not_available,
 	// needs_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,
-	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools
-	// or currency. It has no figures then.
+	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools,
+	// currency, session_gone, row_limit or time_limit. It has no figures then.
 	Skipped models.WhatIfReason `json:"skipped" swaggertype:"string"`
 	// QualityUnknown says that nothing here tells whether the answers would do.
 	QualityUnknown bool `json:"quality_unknown"`
@@ -100,6 +101,46 @@ type WhatIfLeverResult struct {
 	// most, or days on which a budget was reached.
 	Items     []WhatIfResultItem `json:"items"`
 	ItemCount int                `json:"item_count"`
+	// Matches is the result of tool_rule, which has no figures, and null for others.
+	Matches *WhatIfMatches `json:"matches"`
+}
+
+// WhatIfMatches are the recorded tool calls that a rule of a policy matches.
+type WhatIfMatches struct {
+	// Calls are the model calls of the scope, and CheckedCalls those whose tool
+	// calls are known. The other numbers are only of these.
+	Calls        int64 `json:"calls"`
+	CheckedCalls int64 `json:"checked_calls"`
+	// ToolCalls are calls of MCP tools. NotEvaluable are those that the rule may
+	// match: the records do not tell.
+	ToolCalls    int64 `json:"tool_calls"`
+	Matched      int64 `json:"matched"`
+	NotEvaluable int64 `json:"not_evaluable"`
+	// Incomplete is why some calls were not checked: raw_expired, session_gone,
+	// row_limit or time_limit. Then there can be more matches.
+	Incomplete []models.WhatIfReason `json:"incomplete" swaggertype:"array,string"`
+	// Sessions are the 50 of SessionCount with most matches.
+	Sessions     []WhatIfMatchedSession `json:"sessions"`
+	SessionCount int                    `json:"session_count"`
+}
+
+// WhatIfMatchedSession is a session with tool calls that a rule matches, or may
+// match.
+type WhatIfMatchedSession struct {
+	// SessionID is null for a session whose breakdown is gone or not made yet.
+	SessionID    *uint `json:"session_id"`
+	Matched      int64 `json:"matched"`
+	NotEvaluable int64 `json:"not_evaluable"`
+	// Calls are the last 50 of them, newest first.
+	Calls []WhatIfMatchedCall `json:"calls"`
+}
+
+// WhatIfMatchedCall is a tool call that a model asked for.
+type WhatIfMatchedCall struct {
+	CallID       uint      `json:"call_id"` // of the model call
+	At           time.Time `json:"at"`
+	Tool         string    `json:"tool"`
+	NotEvaluable bool      `json:"not_evaluable"`
 }
 
 // WhatIfResultItem is what a lever saves on a tool or MCP server, or what was
@@ -262,6 +303,13 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 			projects = append(projects, *r.Scope.ProjectID)
 		}
 		rollupIDs = append(rollupIDs, r.Scope.SessionRollupIDs...)
+		for _, l := range r.Levers {
+			if details && l.Matches != nil {
+				for _, s := range l.Matches.Sessions {
+					rollupIDs = append(rollupIDs, s.SessionRollupID)
+				}
+			}
+		}
 	}
 	userNames, err := models.AgentTraceNames(db, "user", users)
 	if err != nil {
@@ -296,6 +344,27 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 		}
 		return f
 	}
+	matches := func(m *models.WhatIfMatches) *WhatIfMatches {
+		if m == nil {
+			return nil
+		}
+		o := &WhatIfMatches{Calls: m.Calls, CheckedCalls: m.CheckedCalls, ToolCalls: m.ToolCalls, Matched: m.Matched, NotEvaluable: m.NotEvaluable,
+			Incomplete: append([]models.WhatIfReason{}, m.Incomplete...), Sessions: []WhatIfMatchedSession{}, SessionCount: m.SessionCount}
+		if !details {
+			return o
+		}
+		for _, s := range m.Sessions {
+			one := WhatIfMatchedSession{Matched: s.Matched, NotEvaluable: s.NotEvaluable, Calls: []WhatIfMatchedCall{}}
+			if id, ok := sessions[s.SessionRollupID]; ok {
+				one.SessionID = &id
+			}
+			for _, call := range s.Calls {
+				one.Calls = append(one.Calls, WhatIfMatchedCall{call.RecordID, call.At, call.Tool, call.NotEvaluable})
+			}
+			o.Sessions = append(o.Sessions, one)
+		}
+		return o
+	}
 	out := make([]WhatIfRun, len(runs))
 	for i, r := range runs {
 		run := WhatIfRun{ID: r.ID, Name: r.Name, CreatedBy: r.CreatedBy, CreatedByName: userNames[r.CreatedBy], Own: r.CreatedBy == currentUserID(c), Shared: r.Shared,
@@ -325,7 +394,7 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 		}
 		for _, l := range r.Levers {
 			lever := WhatIfLeverResult{ID: l.ID, Params: l.Params, Level: l.Level, Skipped: l.Skipped, QualityUnknown: l.QualityUnknown,
-				Baseline: figures(l.Baseline), Projected: figures(l.Projected), Items: []WhatIfResultItem{}, ItemCount: l.ItemCount}
+				Baseline: figures(l.Baseline), Projected: figures(l.Projected), Items: []WhatIfResultItem{}, ItemCount: l.ItemCount, Matches: matches(l.Matches)}
 			if details {
 				for _, item := range l.Items {
 					lever.Items = append(lever.Items, WhatIfResultItem{item.Name, item.Blocks, item.Tokens, float64(item.CostNanos) / ledgerNanos})

@@ -87,7 +87,8 @@ func TestWhatIf_Postgres(t *testing.T) {
 		both := models.WhatIfScope{SessionRollupIDs: []uint{rollupA.ID, rollupB.ID}}
 
 		unused := models.WhatIfLever{ID: LeverUnusedMCP}
-		run := whatIf(t, db, both, truncateTo100, unused, models.WhatIfLever{ID: LeverCompression})
+		run := whatIf(t, db, both, truncateTo100, unused, models.WhatIfLever{ID: LeverCompression}, toolRuleOf("mcp:jira/*"))
+		assert.Equal(t, int64(2), run.Levers[3].Matches.Matched)
 		assert.Equal(t, "USD", run.Currency)
 		assert.Equal(t, []int64{6, 6, rollupA.CostNanos + rollupB.CostNanos}, []int64{run.Baseline.Calls, run.Baseline.CoveredCalls, run.Baseline.CostNanos})
 		require.Len(t, run.Prices, 1)
