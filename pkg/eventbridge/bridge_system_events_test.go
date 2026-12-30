@@ -80,7 +80,8 @@ func TestBridge_EdgeAcceptsSystemEventsFromControl(t *testing.T) {
 // publish), as it drops system.* (midsommar-clean-9u1j.55, .66). So is
 // credential.changed and oauth.tokens.revoked, which Studio raises from its
 // own credential and token writes, and the spend anomaly and
-// agent governance events (cost.anomaly.*, agent.governance.*), which only its outboxes raise.
+// agent governance events (cost.anomaly.*, agent.governance.*), which only its outboxes raise,
+// and the budget alerts. The other budget topic, budget.sync, passes.
 func TestBridge_ControlDropsGuardrailAlertsFromEdges(t *testing.T) {
 	bus := NewBus()
 	stream := newMockStream()
@@ -106,14 +107,18 @@ func TestBridge_ControlDropsGuardrailAlertsFromEdges(t *testing.T) {
 	stream.toRecv <- &EventFrame{ID: "1e", Topic: "oauth.tokens.revoked", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 	stream.toRecv <- &EventFrame{ID: "1d", Topic: "cost.anomaly.opened", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 	stream.toRecv <- &EventFrame{ID: "1f", Topic: "agent.governance.integrity_alert.opened", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
+	for _, topic := range []string{"budget.identity.threshold", "budget.project.member_threshold", "budget.team.over_allocated"} {
+		stream.toRecv <- &EventFrame{ID: topic, Topic: topic, Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
+	}
+	stream.toRecv <- &EventFrame{ID: "3", Topic: BudgetSyncTopic, Origin: "edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 	stream.toRecv <- &EventFrame{ID: "2", Topic: "metrics.report", Origin: "edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 
 	require.Eventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(topics) >= 1
+		return len(topics) >= 2
 	}, time.Second, 10*time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, []string{"metrics.report"}, topics)
+	assert.Equal(t, []string{BudgetSyncTopic, "metrics.report"}, topics)
 }

@@ -367,6 +367,17 @@ func (b *Bridge) remoteToLocal(ctx context.Context) {
 				}
 				continue
 			}
+			if b.isControl && IsBudgetAlertTopic(ev.Topic) {
+				if n := b.droppedSystem.Add(1); n == 1 || n%100 == 0 {
+					log.Warn().
+						Str("node_id", b.nodeID).
+						Str("topic", ev.Topic).
+						Str("origin", ev.Origin).
+						Uint64("dropped", n).
+						Msg("Dropped a budget alert (budget.identity.*, budget.project.*, budget.team.*) sent by an edge; only Studio raises those")
+				}
+				continue
+			}
 			if b.isControl && IsGuardrailTopic(ev.Topic) {
 				if n := b.droppedSystem.Add(1); n == 1 || n%100 == 0 {
 					log.Warn().

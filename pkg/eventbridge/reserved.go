@@ -37,6 +37,22 @@ func IsAgentGovernanceTopic(topic string) bool {
 	return strings.HasPrefix(topic, AgentGovernanceTopicPrefix)
 }
 
+// Prefixes of the budget alert topics (services/budget, services/projects,
+// services/team_budget). Only Studio's budget services raise them; they are
+// reserved like the spend anomaly topics. budget.sync, which Studio sends to
+// edges, is not one of them.
+const (
+	IdentityBudgetTopicPrefix = "budget.identity."
+	ProjectBudgetTopicPrefix  = "budget.project."
+	TeamBudgetTopicPrefix     = "budget.team."
+)
+
+// IsBudgetAlertTopic reports a budget alert topic.
+func IsBudgetAlertTopic(topic string) bool {
+	return strings.HasPrefix(topic, IdentityBudgetTopicPrefix) || strings.HasPrefix(topic, ProjectBudgetTopicPrefix) ||
+		strings.HasPrefix(topic, TeamBudgetTopicPrefix)
+}
+
 // IsGuardrailAlertTopic reports a guardrail alert topic.
 func IsGuardrailAlertTopic(topic string) bool {
 	return strings.HasPrefix(topic, GuardrailAlertTopicPrefix)
@@ -75,7 +91,7 @@ const IdentityDenialTopic = "identity.denied"
 
 // PluginPublishRefusal returns why a plugin may not publish an event on
 // topic, or "" when it may: guardrail alerts and outcomes, spend anomaly
-// events, agent governance events, credential.changed and oauth.tokens.revoked are raised by AI
+// events, agent governance events, budget alerts, credential.changed and oauth.tokens.revoked are raised by AI
 // Studio only, and tokenauth.user.provision and identity.denied are sent by edges only. Both
 // plugin event servers (Studio's and the gateway's) refuse with it.
 func PluginPublishRefusal(topic string) string {
@@ -90,6 +106,8 @@ func PluginPublishRefusal(topic string) string {
 		return "topics under " + CostAnomalyTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	case IsAgentGovernanceTopic(topic):
 		return "topics under " + AgentGovernanceTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
+	case IsBudgetAlertTopic(topic):
+		return "topics under " + IdentityBudgetTopicPrefix + ", " + ProjectBudgetTopicPrefix + " and " + TeamBudgetTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	}
 	return ""
 }
