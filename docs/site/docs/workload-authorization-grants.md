@@ -97,7 +97,7 @@ There is no refresh token. For a new token, the agent presents a new grant.
 | `scope` | Only `llm`, which is also the default. |
 | `resource` | The URL the token is for. It must be under AI Studio's `PROXY_URL` or `AGENT_GATEWAY_URL`. Leave it out for a Microgateway at any other address, because AI Studio doesn't know that address. It doesn't limit where the token works. |
 
-While an enabled issuer accepts grants, `/.well-known/oauth-authorization-server` lists `urn:ietf:params:oauth:grant-profile:wag` in `authorization_grant_profiles_supported`.
+While an enabled issuer accepts grants, `/.well-known/oauth-authorization-server` lists `urn:ietf:params:oauth:grant-profile:wag` in `authorization_grant_profiles_supported`. Its `scopes_supported` doesn't list `llm`, because clients that sign users in can't request that scope there. Don't choose the scope from this list: ask for `llm` or leave `scope` out.
 
 ### What the grant must contain
 
@@ -140,6 +140,8 @@ The answer has `error` and `error_description`:
 | 400 `invalid_request` | The assertion parameter must be sent once. | Send one `assertion`. |
 | 400 `invalid_request` | Missing required parameters: assertion, client authentication | `assertion` is missing, or its `typ` is not `oauth-wag+jwt`. The agent doesn't need client authentication. The log has no entry for this. |
 | 400 `unsupported_grant_type` | grant_type must be 'authorization_code' or 'refresh_token' | No enabled issuer accepts grants, or AI Studio is the Community Edition. |
+| 429 `temporarily_unavailable` | Too many requests. Try again later. | Wait for the seconds in `Retry-After`. |
+| 503 `temporarily_unavailable` | The database is not available; try again shortly. | Wait for the seconds in `Retry-After`. AI Studio couldn't reach its database. |
 | 503 `temporarily_unavailable` | The assertion could not be checked; try again. | AI Studio couldn't fetch the issuer's keys. Use **Test connection** on the issuer. |
 | 500 `server_error` | Failed to process the assertion. | See the AI Studio log. |
 
