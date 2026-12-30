@@ -376,3 +376,65 @@ func TestRepositories_PrunedWhileStored_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, danglingRecords(t, db))
 }
+
+// A call that does not say on what it works has the working copy that was
+// reported for its session, also before the session was known.
+func TestRepositories_FromReports_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		user := uint(2)
+		call := func(session, repository string) *models.LLMChatRecord {
+			rec := &models.LLMChatRecord{AppID: 1, Name: "m", TimeStamp: time.Now()}
+			if repository != "" {
+				rec = vcsRecord(repository)
+			}
+			rec.SessionID, rec.IdentityUserID = session, &user
+			return rec
+		}
+		require.NoError(t, models.SaveVCSReport(db, models.VCSReport{AppID: 1, UserID: user, SessionID: "s", Type: "hg", Repository: shopURL, Revision: "reported"}, time.Now()))
+		records := func() []*models.LLMChatRecord {
+			judge, other, nobody := call("s", ""), call("other", ""), call("s", "")
+			judge.InteractionType, nobody.IdentityUserID = models.GuardrailJudgeInteraction, nil
+			return []*models.LLMChatRecord{call("s", ""), call("s", shopURL+"2"), judge, other, nobody}
+		}
+
+		var recs []models.LLMChatRecord
+		check := func(name string) {
+			t.Helper()
+			require.Eventually(t, func() bool { return db.Order("id").Find(&recs).Error == nil && len(recs) == 5 }, 10*time.Second, 10*time.Millisecond, name)
+			url := func(r models.LLMChatRecord) (out string) {
+				if r.VCSRepositoryID != nil {
+					require.NoError(t, db.Model(&models.VCSRepository{}).Where("id = ?", *r.VCSRepositoryID).Pluck("url", &out).Error)
+				}
+				return out + " " + r.VCSRevision
+			}
+			var got []string
+			for _, r := range recs {
+				got = append(got, url(r))
+			}
+			assert.Equal(t, []string{shopURL + " reported", shopURL + "2 a", " ", " ", " "}, got, name)
+			require.NoError(t, db.Exec("DELETE FROM llm_chat_records").Error)
+		}
+		for _, r := range records() {
+			h.RecordChatRecord(context.Background(), r)
+		}
+		check("one by one")
+		h.RecordChatRecordsBatch(context.Background(), records())
+		check("batch")
+		b := testEdgeBatch("k")
+		b.ChatRecords = records()
+		_, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+		check("edge")
+		require.Eventually(t, func() bool {
+			var of []models.WorkUnitRepository
+			return db.Find(&of).Error == nil && len(of) == 2
+		}, 10*time.Second, 20*time.Millisecond, "the session has both")
+
+		// Reports that cannot be read cost only the reference.
+		require.NoError(t, db.Migrator().DropTable(&models.VCSReport{}))
+		h.RecordChatRecord(context.Background(), call("s", ""))
+		require.Eventually(t, func() bool { return db.Find(&recs).Error == nil && len(recs) == 1 }, 10*time.Second, 10*time.Millisecond)
+		assert.Nil(t, recs[0].VCSRepositoryID)
+	})
+}

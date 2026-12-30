@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,79 @@ func (r *VCSReport) BeforeSave(*gorm.DB) error {
 	r.Revision, _ = vcsref.CleanRevision(r.Revision)
 	r.Repository, _ = vcsref.CleanURL(r.Repository)
 	return nil
+}
+
+const (
+	// VCSReportLife is how long a report counts after it came, or after a call
+	// of its session last needed it (SessionVCSReports).
+	VCSReportLife = 24 * time.Hour
+	// MaxVCSReports is how many reports a user has per App. The client names the
+	// sessions, so a further one takes the place of the user's oldest.
+	MaxVCSReports = 1000
+)
+
+// SaveVCSReport stores r, received at now, in place of an earlier one of the
+// session. One without a repository only removes that.
+func SaveVCSReport(db *gorm.DB, r VCSReport, now time.Time) error {
+	r.ID, r.ReceivedAt, r.ExpiresAt = 0, now.UTC(), now.UTC().Add(VCSReportLife)
+	own := db.Where("app_id = ? AND user_id = ?", r.AppID, r.UserID)
+	if r.Repository == "" {
+		return own.Where("session_id = ?", r.SessionID).Delete(&VCSReport{}).Error
+	}
+	if err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"type", "repository", "revision", "received_at", "expires_at"}),
+	}).Create(&r).Error; err != nil {
+		return err
+	}
+	var over []uint
+	if err := db.Model(&VCSReport{}).Where("app_id = ? AND user_id = ?", r.AppID, r.UserID).
+		Order("expires_at DESC, id DESC").Offset(MaxVCSReports).Limit(MaxVCSReports).Pluck("id", &over).Error; err != nil || len(over) == 0 {
+		return err
+	}
+	return db.Where("id IN ?", over).Delete(&VCSReport{}).Error
+}
+
+// SessionVCSReports returns the reports of sessions that count at now, and keeps
+// them for as long as the sessions have calls.
+func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[SessionKey]vcsref.Reference, error) {
+	now = now.UTC()
+	out := map[SessionKey]vcsref.Reference{}
+	var ending []uint
+	for chunk := range slices.Chunk(sessions, sessionChunk) {
+		wanted := map[SessionKey]bool{}
+		apps, users, ids := map[uint]bool{}, map[uint]bool{}, map[string]bool{}
+		for _, k := range chunk {
+			wanted[k], apps[k.AppID], users[k.UserID], ids[k.SessionID] = true, true, true, true
+		}
+		var found []VCSReport
+		if err := db.Where("app_id IN ? AND user_id IN ? AND session_id IN ? AND expires_at > ?",
+			slices.Collect(maps.Keys(apps)), slices.Collect(maps.Keys(users)), slices.Collect(maps.Keys(ids)), now).Find(&found).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range found {
+			k := SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}
+			if !wanted[k] {
+				continue
+			}
+			out[k] = vcsref.Reference{Type: r.Type, Repository: r.Repository, Revision: r.Revision}
+			if r.ExpiresAt.Sub(now) < VCSReportLife/2 {
+				ending = append(ending, r.ID)
+			}
+		}
+	}
+	for chunk := range slices.Chunk(ending, sessionChunk) {
+		if err := db.Model(&VCSReport{}).Where("id IN ?", chunk).UpdateColumn("expires_at", now.Add(VCSReportLife)).Error; err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// PruneVCSReports deletes the reports that do not count any more at now.
+func PruneVCSReports(db *gorm.DB, now time.Time) (deleted int64, err error) {
+	res := db.Where("expires_at <= ?", now.UTC()).Delete(&VCSReport{})
+	return res.RowsAffected, res.Error
 }
 
 // DeleteUserVCSReports deletes the reports of a user, with the user.
