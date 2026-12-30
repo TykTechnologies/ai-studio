@@ -162,13 +162,16 @@ func TestIntegrityAlertLimit_Postgres(t *testing.T) {
 // An open alert counts for its own tool or file name only, however the texts of
 // others are put together.
 func TestIntegrityAlertLimit_AlikeNames_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		migrateFiles(t, db)
-		f := floods["tool definitions"]
+	eachFlood(t, func(t *testing.T, db *gorm.DB, f flood) {
 		now := time.Now().UTC()
-		named := func(server, tool string, n int) *models.LedgerCallRows {
+		named := func(first, second string, n int) *models.LedgerCallRows {
 			c := f.call(1, n, n+1, now)
-			c.Tools[0].Server, c.Tools[0].Tool, c.Tools[0].Flags = server, tool, nil
+			if len(c.Tools) > 0 {
+				c.Tools[0].Server, c.Tools[0].Tool, c.Tools[0].Flags = first, second, nil
+			} else {
+				namespace := models.CanonicalNamespace(first)
+				c.Call.EdgeNamespace, c.Files[0].Name = &namespace, second
+			}
 			return c
 		}
 		pairs := [][2]string{{"a", "bc"}, {"ab", "c"}, {"a1:b", "c"}, {"a", "b1:c"}, {"é", "x"}, {"", "a"}, {"a", ""}}
@@ -176,7 +179,18 @@ func TestIntegrityAlertLimit_AlikeNames_Postgres(t *testing.T) {
 			f.see(t, db, now, named(p[0], p[1], 100+i))
 		}
 		require.NoError(t, db.Exec("UPDATE "+f.table+" SET status = ?, approved_at = ?", models.IntegrityApproved, now).Error)
-		f.see(t, db, now, f.call(1, 0, alertsPerDay+1, now))
+		require.NoError(t, db.Exec("UPDATE integrity_alerts SET status = ?", models.IntegrityApproved).Error)
+		namespaces := map[string]bool{}
+		for _, p := range pairs { // each namespace has a limit of its own
+			c := named(p[0], p[1], 0)
+			if namespaces[*c.Call.EdgeNamespace] {
+				continue
+			}
+			namespaces[*c.Call.EdgeNamespace] = true
+			many := f.call(1, 0, alertsPerDay+1, now)
+			many.Call.EdgeNamespace = c.Call.EdgeNamespace
+			f.see(t, db, now, many)
+		}
 		for i, p := range pairs {
 			assert.Equal(t, opened{1, 0}, f.see(t, db, now, named(p[0], p[1], 200+i)), p)
 			assert.Equal(t, opened{}, f.see(t, db, now, named(p[0], p[1], 300+i)), p)
@@ -629,7 +643,9 @@ func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
 			}
 			require.NotEmpty(t, open)
 			for _, plan := range open {
-				for _, scan := range regexp.MustCompile(`.* on `+f.table+`.*`).FindAllString(plan, -1) {
+				scans := regexp.MustCompile(`.* on `+f.table+`.*`).FindAllString(plan, -1)
+				assert.Len(t, scans, 2, plan)
+				for _, scan := range scans {
 					assert.Contains(t, scan, f.table+"_pkey", "only versions by id:\n"+plan)
 				}
 			}
