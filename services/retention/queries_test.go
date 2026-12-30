@@ -224,7 +224,11 @@ var queries = []struct{ file, class, functions, why string }{
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
 	{"proxy/budget_log_only.go", noReport, "record", "writes"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
-	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal lateRecords addLateBatch", "makes the summaries"},
+	{"services/retention/clock.go", noReport, "newestRecord", "when the last record was stored"},
+	{"services/retention/ids.go", noReport, "var readIDs", "how ids are given out"},
+	{"services/retention/pass.go", noReport, "sealedDays", "what is left to delete"},
+	{"services/retention/purge.go", noReport, "deleteSealedBatch countDay checkDay", "deletes what has expired"},
+	{"services/retention/seal.go", noReport, "writers firstRecord Seal whereLate addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},
 	{"tools/gendata/gendata.go", noReport, "main dropTables", "makes test data"},
 }

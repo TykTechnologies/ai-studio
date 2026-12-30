@@ -514,7 +514,10 @@ const (
 	// 105: idx_tool_decisions_rule (partial, models.ConcurrentIndexes;
 	//     midsommar-clean-p9x9.80, TAS-109): the decisions of one tool rule.
 	//     Additive.
-	SchemaVersion          = 105
+	// 106: usage_daily_state.records and purged (defaulted 0;
+	//     midsommar-clean-7hvz.3, TAS-108): the check before sealed chat
+	//     records are deleted. Additive: no older code writes the table.
+	SchemaVersion          = 106
 	MinReaderSchemaVersion = 94
 )
 
