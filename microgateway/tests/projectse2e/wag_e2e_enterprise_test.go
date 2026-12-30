@@ -268,7 +268,7 @@ func TestE2E_WorkloadAuthorizationGrant(t *testing.T) {
 		}
 		return code == http.StatusForbidden
 	}, 10*time.Second, 50*time.Millisecond, "the App's budget is spent")
-	assert.Contains(t, body, "budget exceeded")
+	assert.Contains(t, body, `"budget_exceeded"`)
 	code, body = e.post(t, second.token, rest, chat())
 	assert.Equal(t, http.StatusOK, code, "the other agent has its own App and budget: %s", body)
 	require.Eventually(t, func() bool { return priced() == served+1 }, 10*time.Second, 20*time.Millisecond, "every served request is reported")

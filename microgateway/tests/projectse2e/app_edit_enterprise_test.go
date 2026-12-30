@@ -112,7 +112,7 @@ func TestE2E_AppEditsNeedNoPush(t *testing.T) {
 	for _, c := range clients {
 		assert.Eventually(t, func() bool {
 			_, body := e.post(t, c.token, "/llm/rest/"+models.LLMRouteSlug(second.Name)+"/v1/chat/completions", chat())
-			return strings.Contains(body, "budget exceeded")
+			return strings.Contains(body, `"budget_exceeded"`)
 		}, 5*ttl, 50*time.Millisecond, c.name+": its budget is spent")
 		// The reset starts a period at the current second; spend is
 		// counted from there.

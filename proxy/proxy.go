@@ -904,48 +904,6 @@ func budgetDenial(err error, exceededMsg string) (int, string) {
 	return http.StatusForbidden, exceededMsg
 }
 
-// budgetDenialError is the OpenAI error for a budget refusal: the reason
-// when a budget is spent, and only that the check could not run otherwise,
-// since the cause of that is a database error.
-func budgetDenialError(status int, msg string, err error) *APIError {
-	apiErr := &APIError{Message: msg, Type: oaiErrorType(status), Code: "budget_check_unavailable"}
-	if errors.Is(err, services.ErrAppInactive) {
-		apiErr.Code = "app_inactive"
-		apiErr.Message = services.AppInactiveMessage
-		return apiErr
-	}
-	if status == http.StatusForbidden {
-		apiErr.Code = "budget_exceeded"
-		if detail := strings.TrimPrefix(err.Error(), "budget exceeded: "); detail != "" {
-			apiErr.Message = msg + ": " + detail
-		}
-	}
-	return apiErr
-}
-
-// respondBudgetDenial answers a budget refusal. A direct caller of the
-// pass-through gets the usual error body. The /ai/ loopback hop gets an OpenAI
-// envelope stating the reason, so the outer hop can relay it (see
-// respondPolicyBlock).
-func respondBudgetDenial(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
-	if r.Header.Get(hdrInternalHop) == "" {
-		// A spent budget's reason is written for the caller; a check that
-		// could not run is a database error and stays in the log.
-		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
-			respondWithReason(w, status, msg, err)
-			return
-		}
-		respondWithError(w, status, msg, err, false)
-		return
-	}
-	log.Error().Ctx(r.Context()).
-		Fields([]any{"client_message", msg, "status", status, "error", err}).
-		Msg("api client error")
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(OAIErrorResponse{Error: budgetDenialError(status, msg, err)})
-}
-
 // upstreamGuardedTransport is the shared transport for all upstream LLM
 // requests. Its dialer enforces the internal-network policy on the exact IP
 // being connected (post-DNS), so a DNS answer that changes between validation
@@ -1116,14 +1074,6 @@ func respondWithError(w http.ResponseWriter, status int, message string, err err
 	}
 	slog.Error("api client error", "message", message, "status", status, "error", err)
 	writeErrorResponse(w, ErrorResponse{Status: status, Message: message}, wwwAuthenticate)
-}
-
-// respondWithReason is respondWithError for an error whose text is written
-// for the caller (a spent budget's reason), which goes in the body's error
-// field. Never pass it an error from a transport, a driver or the database.
-func respondWithReason(w http.ResponseWriter, status int, message string, reason error) {
-	slog.Error("api client error", "message", message, "status", status, "error", reason)
-	writeErrorResponse(w, ErrorResponse{Status: status, Message: message, Error: reason.Error()}, false)
 }
 
 func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthenticate bool) {
@@ -1299,7 +1249,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			p.analyzeResponse(llm, app, status, []byte(fmt.Sprintf(`{"error":%q}`, msg+": "+err.Error())), reqBody, r)
 		})
 		respStatus = status
-		respondBudgetDenial(w, r, status, msg, err)
+		respondBudgetDenial(w, r, llm.Vendor, status, msg, err)
 		return
 	}
 	rlc := p.checkRateLimit(w, r, llm, app)
@@ -2349,7 +2299,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeStreamingResponse(llm, app, r, status, []byte(fmt.Sprintf(`{"error":%q}`, msg+": "+err.Error())), reqBody, nil, time.Now(), "")
 		})
 		respStatus = status
-		respondBudgetDenial(w, r, status, msg, err)
+		respondBudgetDenial(w, r, llm.Vendor, status, msg, err)
 		return
 	}
 	rlc := p.checkRateLimit(w, r, llm, app)
