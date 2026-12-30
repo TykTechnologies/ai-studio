@@ -112,8 +112,9 @@ Any create, update, or delete operation on these objects triggers a checksum rec
 
 ### What reaches edges without a push
 
-These travel in the snapshot too, but they are not in the checksum. Changing one never marks an edge **Pending**, and with a Microgateway on 2.4 or later you don't need to push:
+These travel in the snapshot too, but they are not in the checksum. Changing one doesn't mark an edge **Pending** (except for an App's tools and data sources), and with a Microgateway on 2.4 or later you don't need to push:
 
+- **Apps** - an App's access, budget and other settings, with a few exceptions. See [Why changes wait for a push](#why-changes-wait-for-a-push).
 - **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. AI Studio sends a change to connected edges within a second or two. An edge that missed one gets it after its next heartbeat.
 - **MCP OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
 
@@ -127,7 +128,7 @@ The approved prompt templates of the Apps an edge serves (the snapshot's Apps: a
 
 - **Until the next push an edge keeps its old templates.** A template retired or deleted on AI Studio still exempts its constants on an edge that has not applied the new snapshot; one approved since is not yet used there (its messages are scored whole). Push after approving or retiring a template that matters.
 - **Lapsing.** A template that has gone `expires_after_days` without a match is left out of the next snapshot. Edges report the templates that matched in their heartbeats (every 30 seconds), and AI Studio records those matches, so a template used only through edges does not lapse.
-- **Apps learnt by pull-on-miss** (created after the edge's snapshot) have no templates on that edge until the next push: their messages are scored whole.
+- **Apps an edge fetched on their first use** (created after the edge's snapshot) have no templates on that edge until the next push: their messages are scored whole.
 - Templates are held in memory on the edge; an edge always starts from a snapshot, so they are never stale across a restart. With no templates the edge screens requests exactly as before.
 
 ### Guardrail exceptions
@@ -147,6 +148,8 @@ Two properties keep the checksum meaningful:
 ### Apps and Credentials
 
 **Apps** are synced as part of the configuration snapshot but are **not** included in the checksum calculation. This is because Apps change frequently (users create and update them regularly), and including them in the checksum would cause unnecessary sync churn. App associations (LLM access, tool access, datasource access) are included in the snapshot to enable access control on edges.
+
+After the snapshot, an edge asks AI Studio for an App the first time it is used, and again every `EDGE_TOKEN_CACHE_TTL` (5 minutes by default) while it is in use, so edits arrive without a push. While AI Studio doesn't answer, the edge serves the App it has. An App that was deleted, or moved to another namespace, is no longer served after the next check.
 
 **Credentials** (App keys) are **not** pulled during the initial configuration snapshot. Instead, Microgateways use a **pull-on-miss** caching strategy:
 
@@ -221,11 +224,37 @@ When any edge gateways are out of sync, a warning banner appears at the top of t
 
 ### Push reminder after saving
 
-When you save something the edges use (an LLM provider, filter, tool, data source, app, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges on 2.4 or later get those within seconds, without a push.
+When you save something the edges use (an LLM provider, filter, tool, data source, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges on 2.4 or later get those within seconds, without a push.
 
 ## Pushing Configuration
 
-Configuration changes are pushed to edge gateways on-demand (not automatically) to ensure administrators maintain control over when changes are deployed.
+### Why changes wait for a push
+
+A push is how you decide when a change goes live. Saving a model, tool, filter, plugin or router in AI Studio only **stages** it for edge gateways. You can prepare several changes, review them together, and push them at a time that suits you. Until then, connected edges keep serving what you last pushed.
+
+Two kinds of change don't wait, because a push would get in the way:
+
+| What you change | When connected edges use it | Why |
+|---|---|---|
+| **Keys and emergency stops:** switching an App or its key off or on; suspending, reactivating or revoking an agent | Within seconds | Stopping access can't wait for a deployment. |
+| **Apps:** creating, editing or deleting one, including its access to models, tools, data sources and routers, its budget and its rate limit | A new App: on its first use. An edit: within 5 minutes by default | An App says who may use what is already live. It doesn't put anything new live. |
+| **Everything else:** models, tools, data sources, filters, plugins, model and semantic routers, model prices | After you push | It changes what the gateway does, so you decide when. |
+
+**Apps can only use what you have pushed.** If you give an App access to a new model, the App's edit arrives without a push, but edges refuse the model until you push it.
+
+**The 5 minutes** is `EDGE_TOKEN_CACHE_TTL` on the Microgateway. It is the same however the client signs in: with the App's key, or with a token from an identity provider, a [workload authorization grant](./workload-authorization-grants.md) or [MCP OAuth](./mcp-oauth.md). With [full credential sync](#full-credential-sync-enterprise), App edits arrive with the next sync instead, usually within a heartbeat (30 seconds).
+
+**Some App settings do wait for a push:** [guardrail exceptions and the App's guardrail capability](#guardrail-exceptions), [trusted prompt templates](#trusted-prompt-templates), the App's tracing settings, and the resources that plugins add to an App. A change to tracing or plugin resources does not show edges as **Pending**, so push after you change one.
+
+**An edge that restarts or reconnects takes the latest saved configuration**, pushed or not. Don't save a change that must not go live yet if an edge could restart in the meantime.
+
+::: tip An App can still be listed as a pending change
+AI Studio lists edited Apps among the pending changes, and giving an App a tool or data source, or removing one, can show edges as **Pending** and bring up the reminder to push. The App's edit reaches connected edges without the push all the same.
+:::
+
+::: warning AI Studio or Microgateways older than 2.4
+Both need 2.4 for this. Before 2.4, only clients that use the App's key get an App's edits without a push, and with full credential sync only the App's models and its own settings follow, not its tools, data sources and routers. Push after you edit an App.
+:::
 
 ### Push Configuration Modal
 
