@@ -104,7 +104,10 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 | Governance | Audit trail | `audit` | read | Global | sensitive |
 |  | Compliance | `compliance` | read | Global |  |
 |  | Metadata schemas | `metadata` | read, write, delete, publish | Global |  |
+|  | Policy packs | `policy-packs` | read, write, delete, publish | Global | grants access |
 |  | Agent types | `agent-types` | read, write, delete | Global |  |
+|  | Tool decisions | `tool-decisions` | read | Global |  |
+|  | Agent integrity | `agent-integrity` | read, write | Global |  |
 |  | Vendor usage | `vendor-usage` | read, write, delete, execute | Global | sensitive, grants access |
 |  | Log exports | `exports` | read, write | Global | sensitive |
 |  | Webhooks | `webhooks` | read, write, delete, execute | Global | sensitive, grants access |
@@ -123,7 +126,7 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Data catalogues | `data-catalogues` | read, write, delete | Owned |  |
 |  | Tool catalogues | `tool-catalogues` | read, write, delete | Owned |  |
 
-Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies` and `policy-packs`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history`, `exports` and `vendor-usage`. Owner and Administrator have everything.
+Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content`, `tool-decisions` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies`, `policy-packs` and `agent-integrity`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content`, `tool-decisions` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history`, `exports`, `tool-decisions` and `vendor-usage`. Owner and Administrator have everything.
 
 ## API
 

@@ -205,7 +205,9 @@ This is also true with a [policy](./coding-agent-policies.md#opencode) on the ma
 | `tyk-ai token --agent <tool> --studio <url>` | Prints a valid token, and renews it when needed |
 | `tyk-ai logout --agent <tool> --studio <url>` | Ends the sign-in in AI Studio and deletes it here |
 
-`<tool>` is `claude-code`, `codex`, `opencode` or `generic`. Each tool has its own sign-in on each AI Studio.
+`<tool>` is `claude-code`, `codex`, `opencode`, `grok-build`, `copilot`, `gemini-cli` or `generic`. **Each tool needs its own `tyk-ai login`, on each machine and for each AI Studio.**
+
+For Grok Build, GitHub Copilot and Gemini CLI, the sign-in only tells AI Studio who uses the tool. It doesn't send their model requests through a Microgateway.
 
 Name the helper in the machine file, as shown in [Use a token helper instead](./coding-agent-policies.md#use-a-token-helper-instead). **Put the gateway's address in that file too**, so that a project's own settings cannot send requests elsewhere. This matters most in CI and with `claude -p`. For Claude Code, don't combine the helper with `forceLoginMethod`.
 
@@ -220,7 +222,7 @@ Things to know:
 
 ## Gemini CLI and other tools
 
-AI Studio has no sign-in for Gemini CLI. If a tool lets you set the gateway's address and a key, you can use a stored key:
+Gemini CLI can't sign in to a gateway through AI Studio. If a tool lets you set the gateway's address and a key, you can use a stored key:
 
 - **Address:** `https://<gateway>/llm/call/<llm-slug>` for the vendor's own API, or one of the [OpenAI-compatible endpoints](./proxy.md).
 - **Key:** the key of the user's App. In a project, use the user's project key or, if it is enabled, their [personal key](./projects-members.md#personal-key).
@@ -229,7 +231,7 @@ Google AI endpoints accept the App key where a Google client sends its own, in t
 
 A stored key does not expire by itself. Give it an App of its own with only the models the tool needs and a budget, so that you can switch it off without affecting anything else.
 
-Cursor and GitHub Copilot are not covered by this guide.
+This guide doesn't cover how to send the model requests of Cursor or GitHub Copilot through a gateway.
 
 ## CI and other unattended jobs
 

@@ -36,6 +36,7 @@ A policy is a JSON document. Every section is optional, and a missing section le
 | `models` | The models offered, and the default |
 | `mcp` | MCP servers that are allowed, denied or set up for everyone |
 | `permissions` | Commands, files and MCP tools to allow, ask about or deny |
+| `tool_rules` | [Tool rules](./coding-agent-tool-rules.md) that AI Studio checks itself, the same for every agent, and records (Enterprise). They aren't applied yet |
 | `hooks` | Commands the agent runs on its events |
 | `client_version` | The versions of the agent that may be used |
 | `telemetry` | OpenTelemetry export by the agent |
