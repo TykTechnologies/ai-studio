@@ -8,6 +8,10 @@
 // The package imports no Studio package, so models' own tests and the
 // microgateway's can use it. Most Studio tests want pkg/testinfra/pgtest.
 //
+// The tables are in a schema called Schema, not in public, which is there and
+// empty: a query that names public instead of the current schema must fail in
+// a test, as it does for a Studio with a DATABASE_SCHEMA of its own.
+//
 // # Names and leftovers
 //
 // Databases are called pgtest_<owner>_t<n> (templates) and pgtest_<owner>_<n>
@@ -35,6 +39,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// Schema is the schema of every database made here, and the whole search_path
+// of its DSN.
+const Schema = "pgtest_schema"
 
 // ErrConnect is in the error of a server that cannot be reached.
 var ErrConnect = errors.New("cannot connect to PostgreSQL")
@@ -69,14 +77,15 @@ type made struct {
 }
 
 // New returns a Template that migrate prepares. migrate opens the database at
-// dsn itself and must close its connections: a database that has any cannot be
-// copied.
+// dsn itself, whose search_path is Schema, and must close its connections: a
+// database that has any cannot be copied.
 func New(migrate func(dsn string) error) *Template {
 	return &Template{migrate: migrate, made: map[*server]made{}}
 }
 
 // Copy makes a copy of the template on the server of base, a postgres:// URL,
-// and returns its DSN: base with another database and without a search_path.
+// and returns its DSN: base with another database and with Schema as its
+// search_path.
 // The copy is dropped when the test ends, also when connections to it are
 // left. Cleanups run last in, first out: open pools after Copy.
 //
@@ -95,15 +104,12 @@ func (tp *Template) Copy(t testing.TB, base string) (dsn string, err error) {
 	return s.create(t, base, template)
 }
 
-// Empty is Copy of a database with nothing in it.
+var empty = New(func(string) error { return nil })
+
+// Empty is Copy of a database with nothing in it but the empty Schema.
 func Empty(t testing.TB, base string) (dsn string, err error) {
 	t.Helper()
-	s, err := serverOf(base)
-	if err != nil {
-		return "", err
-	}
-	// Not template1, the default: that one can have connections.
-	return s.create(t, base, "template0")
+	return empty.Copy(t, base)
 }
 
 // on returns the name of the template on s and makes it on first use. Tests
@@ -119,6 +125,7 @@ func (tp *Template) on(s *server, base string) (string, error) {
 		return m.name, m.err
 	}
 	name := fmt.Sprintf("pgtest_%d_t%d", owner, seq.Add(1))
+	// Not from template1, the default: that one can have connections.
 	if err := s.exec("CREATE DATABASE " + name + " TEMPLATE template0"); err != nil {
 		return "", err
 	}
@@ -142,11 +149,26 @@ func (tp *Template) prepare(s *server, name, base string) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := createSchema(dsn); err != nil {
+		return err
+	}
 	if err := tp.migrate(dsn); err != nil {
 		return err
 	}
 	// Nobody can connect by mistake and block the copies.
 	return s.exec("ALTER DATABASE " + name + " ALLOW_CONNECTIONS false")
+}
+
+func createSchema(dsn string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), statementTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, "CREATE SCHEMA "+Schema)
+	return err
 }
 
 // server is this process's connection to one Postgres server.
@@ -283,8 +305,8 @@ func sweep(ctx context.Context, conn *pgx.Conn) {
 	}
 }
 
-// onDatabase returns base with another database. The search_path goes: it
-// names a schema of base's own database.
+// onDatabase returns base with another database, on Schema alone whatever
+// search_path base has.
 func onDatabase(base, name string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -292,7 +314,7 @@ func onDatabase(base, name string) (string, error) {
 	}
 	u.Path = "/" + name
 	q := u.Query()
-	q.Del("search_path")
+	q.Set("search_path", Schema)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

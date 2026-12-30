@@ -188,6 +188,23 @@ func tablesOf(t *testing.T, db *gorm.DB) (tables []string) {
 	return tables
 }
 
+// The tables are not in public, so that a query that names public instead of
+// the current schema fails.
+func TestTablesAreNotInPublic_Postgres(t *testing.T) {
+	for name, db := range map[string]*gorm.DB{"a copy": OpenPostgres(t, 2), "an empty database": OpenEmptyPostgres(t, 2)} {
+		require.NoError(t, db.Exec("CREATE TABLE made_by_a_test (n int)").Error)
+		var schema string
+		require.NoError(t, db.Raw("SELECT current_schema()").Scan(&schema).Error)
+		assert.NotEqual(t, "public", schema, name)
+		assert.Contains(t, tablesOf(t, db), "made_by_a_test", name)
+		var public, tables int
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_namespace WHERE nspname = 'public'").Scan(&public).Error)
+		assert.Equal(t, 1, public, "%s has the schema public", name)
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace").Scan(&tables).Error)
+		assert.Zero(t, tables, "public of %s", name)
+	}
+}
+
 // What one test writes is in no other copy, and URL leads to the test's own.
 func TestCopiesAreIsolated_Postgres(t *testing.T) {
 	a, b := OpenPostgres(t, 2), OpenPostgres(t, 2)

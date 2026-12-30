@@ -105,7 +105,8 @@ var studioSchema = pgtemplate.New(func(dsn string) error {
 // least 2: one would serialise the work and hide what concurrency tests look
 // for; at most MaxConns), all kept when idle, and up to 10 of them opened
 // before it returns (WarmPool). A test that needs more connections to the
-// database takes its DSN from URL: DATABASE_URL names another one.
+// database takes its DSN from URL: DATABASE_URL names another one. The tables
+// are in a schema of their own, not in public (pgtemplate.Schema).
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
 	db := openPostgres(t, maxConns, studioSchema.Copy)
@@ -148,8 +149,8 @@ func openPostgres(t testing.TB, maxConns int, create func(t testing.TB, base str
 	return db
 }
 
-// URL returns the DSN db was opened with, for a test that opens more
-// connections to the same database.
+// URL returns the DSN db was opened with, its schema included, for a test that
+// opens more connections to the same database.
 func URL(t testing.TB, db *gorm.DB) string {
 	t.Helper()
 	d, ok := db.Dialector.(*postgres.Dialector)

@@ -102,7 +102,9 @@ func TestCopiesAreIsolated_Postgres(t *testing.T) {
 func TestEmpty_Postgres(t *testing.T) {
 	dsn, err := Empty(t, base(t))
 	require.NoError(t, err)
-	assert.Zero(t, value[int](t, connect(t, dsn), "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"))
+	conn := connect(t, dsn)
+	assert.Equal(t, Schema, value[string](t, conn, "SELECT current_schema()"))
+	assert.Zero(t, value[int](t, conn, "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public', current_schema())"))
 }
 
 // A failed migration runs once; every test gets its error, and nothing is left.
