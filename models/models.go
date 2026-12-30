@@ -234,6 +234,7 @@ func InitModels(db *gorm.DB) error {
 		&InstructionFileVersion{},
 		&IntegrityAlert{},
 		&IntegrityAlertSession{},
+		&IntegrityAlertLimit{},
 		&VendorConnector{},
 		&VendorUsageDay{},
 		&VendorIdentity{},

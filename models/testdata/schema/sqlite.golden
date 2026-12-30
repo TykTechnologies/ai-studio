@@ -1178,6 +1178,7 @@ TABLE instruction_file_versions
   column `hash_version` integer NOT NULL DEFAULT 1
   column `key_id` integer NOT NULL DEFAULT 0
   column `content_hash` blob NOT NULL
+  column `confidence` text NOT NULL DEFAULT "high"
   column `status` text NOT NULL DEFAULT "pending"
   column `flags` text
   column `first_seen_at` datetime NOT NULL
@@ -1186,7 +1187,30 @@ TABLE instruction_file_versions
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
+  index CREATE INDEX idx_instruction_file_versions_approved ON instruction_file_versions (namespace, name) WHERE status = 'approved'
+  index CREATE INDEX idx_instruction_file_versions_call ON instruction_file_versions (last_app_id, last_span_id)
+  index CREATE INDEX idx_instruction_file_versions_call_seen ON instruction_file_versions (last_seen_at) WHERE last_span_id IS NOT NULL
+  index CREATE INDEX idx_instruction_file_versions_status_seen ON instruction_file_versions (status, last_seen_at)
   index CREATE UNIQUE INDEX `idx_instruction_file_versions_version` ON `instruction_file_versions`(`namespace`,`name`,`hash_version`,`key_id`,`content_hash`)
+TABLE integrity_alert_limits
+  column `kind` text
+  column `namespace` text
+  column `app_id` integer
+  column `day` date NOT NULL
+  column `opened` integer NOT NULL DEFAULT 0
+  column `active_at` datetime NOT NULL
+  column `status` text NOT NULL DEFAULT ""
+  column `flags` text
+  column `raised_at` datetime
+  column `left_out` integer NOT NULL DEFAULT 0
+  column `left_out_to` integer NOT NULL DEFAULT 0
+  column `first_at` datetime
+  column `last_at` datetime
+  column `closed_by` integer NOT NULL DEFAULT 0
+  column `closed_at` datetime
+  constraint PRIMARY KEY (`kind`,`namespace`,`app_id`)
+  autoindex origin=pk unique=1 (kind, namespace, app_id)
+  index CREATE INDEX `idx_integrity_alert_limits_app` ON `integrity_alert_limits`(`app_id`)
 TABLE integrity_alert_sessions
   column `alert_id` integer
   column `app_id` integer
@@ -1198,6 +1222,7 @@ TABLE integrity_alert_sessions
   column `end_user` text NOT NULL DEFAULT ""
   column `on_behalf_of` text NOT NULL DEFAULT ""
   column `path_hash` blob
+  column `hiding_path` numeric NOT NULL DEFAULT false
   column `confidence` text NOT NULL DEFAULT ""
   column `seen_at` datetime NOT NULL
   constraint PRIMARY KEY (`alert_id`,`app_id`,`user_id`,`session_id`)
@@ -1471,6 +1496,7 @@ TABLE ledger_settings
   column `classifier_sample` real NOT NULL
   column `session_days_from` date
   column `archive` text NOT NULL DEFAULT ""
+  column `require_approved_files` numeric NOT NULL DEFAULT false
   column `created_at` datetime
   column `updated_at` datetime
   constraint PRIMARY KEY (`id`)
@@ -3345,6 +3371,10 @@ TABLE tool_definition_pins
   column `approved_at` datetime
   column `last_app_id` integer NOT NULL DEFAULT 0
   column `last_span_id` blob
+  index CREATE INDEX idx_tool_definition_pins_approved ON tool_definition_pins (namespace, agent_type, wire_format, server, tool) WHERE status = 'approved'
+  index CREATE INDEX idx_tool_definition_pins_call ON tool_definition_pins (last_app_id, last_span_id)
+  index CREATE INDEX idx_tool_definition_pins_call_seen ON tool_definition_pins (last_seen_at) WHERE last_span_id IS NOT NULL
+  index CREATE INDEX idx_tool_definition_pins_status_seen ON tool_definition_pins (status, last_seen_at)
   index CREATE UNIQUE INDEX `idx_tool_definition_pins_version` ON `tool_definition_pins`(`namespace`,`agent_type`,`wire_format`,`server`,`tool`,`hash_version`,`key_id`,`definition_hash`)
 TABLE tool_dependencies
   column `tool_id` integer

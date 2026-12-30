@@ -132,6 +132,12 @@
           "permission": "policy-packs:read"
         },
         {
+          "id": "tool-decisions",
+          "text": "Tool decisions",
+          "path": "/admin/tool-decisions",
+          "permission": "tool-decisions:read"
+        },
+        {
           "id": "context-cost",
           "text": "Context cost",
           "path": "/admin/context-cost",
@@ -142,6 +148,12 @@
           "text": "What-if",
           "path": "/admin/what-if",
           "permission": "analytics:read"
+        },
+        {
+          "id": "vendor-usage",
+          "text": "Vendor usage",
+          "path": "/admin/vendor-usage",
+          "permission": "vendor-usage:read"
         }
       ]
     },

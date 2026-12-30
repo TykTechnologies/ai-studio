@@ -13,6 +13,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 )
 
+var oauthClientEndpoints = []string{
+	"/oauth/token", "/oauth/device_authorization", "/oauth/revoke",
+	"/x/claude-code/oauth/token", "/x/claude-code/oauth/device_authorization", "/x/claude-code/oauth/revoke",
+}
+
 // A handler's 500 becomes 503 database_unavailable with Retry-After when the
 // database was found unavailable during the request, and only then; other
 // statuses are left alone.
@@ -24,6 +29,12 @@ func TestDatabaseUnavailableMiddleware(t *testing.T) {
 		dbhold.NoteUnavailable()
 		c.JSON(http.StatusInternalServerError, gin.H{"errors": []gin.H{{"title": "Internal Server Error", "detail": "dial tcp: connection refused"}}})
 	})
+	for _, path := range oauthClientEndpoints {
+		r.GET(path, func(c *gin.Context) {
+			dbhold.NoteUnavailable()
+			c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error"})
+		})
+	}
 	r.GET("/fails", func(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "a bug"})
 	})
@@ -50,6 +61,14 @@ func TestDatabaseUnavailableMiddleware(t *testing.T) {
 	require.Len(t, body.Errors, 1)
 	assert.Equal(t, "database_unavailable", body.Errors[0].Code)
 	assert.NotContains(t, w.Body.String(), "connection refused", "the handler's body is replaced")
+
+	// An OAuth client library reads error, not errors.
+	for _, path := range oauthClientEndpoints {
+		w = get(path)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code, path)
+		assert.Equal(t, "5", w.Header().Get("Retry-After"), path)
+		assert.JSONEq(t, `{"error":"temporarily_unavailable","error_description":"The database is not available; try again shortly."}`, w.Body.String(), path)
+	}
 
 	// Unavailability seen before this request started does not count.
 	w = get("/fails")

@@ -27,6 +27,19 @@ export const agentPolicyService = {
     data(await apiClient.post(`${base(id)}/versions`, withPolicy(text, { confirmed_agent_types: confirmed }), JSON_BODY)),
   rollback: async (id, version, confirmed) =>
     data(await apiClient.post(`${base(id)}/rollback`, { version, confirmed_agent_types: confirmed })),
+  // Staged rollouts, newest first. Starting one needs the Enterprise Edition.
+  rollouts: async (id) => data(await apiClient.get(`${base(id)}/rollouts`)) || [],
+  startRollout: async (id, text, groupIds, confirmed) =>
+    data(
+      await apiClient.post(
+        `${base(id)}/rollouts`,
+        withPolicy(text, { group_ids: groupIds, confirmed_agent_types: confirmed }),
+        JSON_BODY,
+      ),
+    ),
+  completeRollout: async (id, rollout, confirmed) =>
+    data(await apiClient.post(`${base(id)}/rollouts/${rollout}/complete`, { confirmed_agent_types: confirmed })),
+  cancelRollout: async (id, rollout) => data(await apiClient.post(`${base(id)}/rollouts/${rollout}/cancel`)),
   // Of one policy, or of all; those of teams come last, by priority. The IDs of
   // the two kinds overlap, so each has a key.
   assignments: async (id) => {

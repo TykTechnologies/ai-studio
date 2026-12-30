@@ -24,7 +24,7 @@ import (
 
 func migrateIntegrity(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}))
+	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}, &models.IntegrityAlertLimit{}))
 }
 
 // toolCall is a call of a session that had version v of the tool search.
@@ -45,11 +45,12 @@ type integrity struct {
 
 func (i integrity) see(now time.Time, calls ...*models.LedgerCallRows) (opened int64) {
 	i.t.Helper()
+	var all models.IntegrityOpened
 	require.NoError(i.t, i.db.Transaction(func(tx *gorm.DB) (err error) {
-		opened, err = models.StoreToolDefinitions(tx, calls, now)
+		all, err = models.StoreToolDefinitions(tx, calls, now)
 		return err
 	}))
-	return opened
+	return all.Alerts
 }
 
 func (i integrity) pin(v byte) (p models.ToolDefinitionPin) {
@@ -189,7 +190,7 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Where("1 = 1").Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
 
 	var wg sync.WaitGroup
-	opened, errs := make([]int64, replicas), make([]error, replicas)
+	opened, errs := make([]models.IntegrityOpened, replicas), make([]error, replicas)
 	for r := range replicas {
 		wg.Go(func() {
 			errs[r] = db.Transaction(func(tx *gorm.DB) (err error) {
@@ -202,7 +203,7 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r := range replicas {
 		require.NoError(t, errs[r])
-		total += opened[r]
+		total += opened[r].Alerts
 	}
 	assert.EqualValues(t, tools, total)
 	var pins, alerts, sessions int64
@@ -388,12 +389,14 @@ func TestIntegrityVersionsGetNamespaces_Postgres(t *testing.T) {
 				require.NoError(t, db.Exec("CREATE UNIQUE INDEX "+index+" ON "+other+"."+table+" (namespace, id)").Error)
 			}
 		}
-		// The analytics' migration alone replaces the index of the table it has,
-		// and leaves the other as it was.
+		// The analytics' migration alone replaces the indexes of both tables.
 		require.NoError(t, models.MigrateAnalytics(db))
 		assert.True(t, db.Migrator().HasIndex(&models.ToolDefinitionPin{}, "idx_tool_definition_pins_version"))
 		assert.True(t, db.Migrator().HasIndex(&models.InstructionFileVersion{}, "idx_instruction_file_versions_version"))
 		assert.Error(t, db.Table("instruction_file_versions").Create(&file{Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}).Error, "there already")
+		inOther := models.InstructionFileVersion{Namespace: "x", Name: "CLAUDE.md", ContentHash: hash(1), IntegrityVersion: seen}
+		require.NoError(t, db.Create(&inOther).Error)
+		require.NoError(t, db.Delete(&inOther).Error)
 		i := integrity{t, db}
 		other := toolCall("s", 1, now)
 		namespace := "x"
@@ -711,4 +714,201 @@ func TestPurgeAgentTraceContent_WhileABatchIsStored_Postgres(t *testing.T) {
 	var row models.IntegrityAlertSession
 	require.NoError(t, db.First(&row).Error)
 	assert.Equal(t, "s", row.TraceSession)
+}
+
+// Rows of schema 102 get the column and indexes of 103, and stay as they are.
+func TestIntegrityTables_From102_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.InitModels(db))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.see(now, toolCall("a", 1, now, contextledger.FlagTags))
+		i.files(now, fileCall("a", 1, now, contextledger.FlagTags))
+		var before, after []models.IntegrityAlertSession
+		require.NoError(t, db.Order("alert_id").Find(&before).Error)
+		require.Len(t, before, 2)
+
+		versionIndexes(t, db)
+		indexes := map[any][]string{&models.ToolDefinitionPin{}: nil, &models.InstructionFileVersion{}: nil}
+		for model := range indexes {
+			table := "tool_definition_pins"
+			if _, ok := model.(*models.InstructionFileVersion); ok {
+				table = "instruction_file_versions"
+			}
+			for _, name := range []string{"status_seen", "call_seen", "call"} {
+				index := "idx_" + table + "_" + name
+				indexes[model] = append(indexes[model], index)
+				require.NoError(t, db.Migrator().DropIndex(model, index))
+			}
+		}
+		require.NoError(t, db.Exec("ALTER TABLE integrity_alert_sessions DROP COLUMN hiding_path").Error)
+		require.NoError(t, db.Exec("ALTER TABLE ledger_settings DROP COLUMN require_approved_files").Error)
+		require.NoError(t, db.Exec("ALTER TABLE instruction_file_versions DROP COLUMN confidence").Error)
+
+		require.NoError(t, models.InitModels(db))
+		versionIndexes(t, db)
+		if db.Dialector.Name() == "postgres" { // a new connection: this one has plans from before the upgrade
+			pool, err := db.DB()
+			require.NoError(t, err)
+			pool.SetMaxIdleConns(0)
+			pool.SetMaxIdleConns(1)
+		}
+		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
+		assert.Equal(t, before, after)
+		var confidence []string
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Pluck("confidence", &confidence).Error)
+		assert.Equal(t, []string{"high"}, confidence)
+		for model, names := range indexes {
+			for _, name := range names {
+				assert.True(t, db.Migrator().HasIndex(model, name), name)
+			}
+		}
+		assert.Zero(t, i.files(now, fileCall("a", 1, now, contextledger.FlagPath)))
+		require.NoError(t, db.Order("alert_id, app_id").Find(&after).Error)
+		assert.True(t, after[1].HidingPath)
+	})
+}
+
+// versionIndexes makes the ConcurrentIndexes of the tables of versions.
+func versionIndexes(t *testing.T, db *gorm.DB) {
+	for _, index := range models.ConcurrentIndexes {
+		if strings.HasPrefix(index.On, "ON tool_definition_pins ") || strings.HasPrefix(index.On, "ON instruction_file_versions ") {
+			require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, index))
+		}
+	}
+}
+
+// The retention and an erasure use the indexes that are there for them, on
+// tables with many versions.
+func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 1)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	versionIndexes(t, db)
+	require.NoError(t, db.Exec(`INSERT INTO instruction_file_versions (name, content_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id)
+		SELECT 'f', sha256(n::text::bytea), CASE WHEN n % 5 = 0 THEN 'pending' ELSE 'approved' END, '[]', now(), now() - n * interval '5 minutes', n % 50,
+			CASE WHEN n < 20000 THEN substr(sha256(n::text::bytea), 1, 8) END FROM generate_series(1, 60000) n`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO tool_definition_pins (agent_type, wire_format, server, tool, definition_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id)
+		SELECT 'a', 'w', 's', 't', content_hash, status, flags, first_seen_at, last_seen_at, last_app_id, last_span_id FROM instruction_file_versions`).Error)
+	require.NoError(t, db.Exec("ANALYZE").Error)
+	now := time.Now().UTC()
+	var statements []string
+	var most int64 // rows a query returned
+	plans := map[string]string{}
+	record := func(tx *gorm.DB) {
+		sql := tx.Statement.SQL.String()
+		if tx.Statement.Table != "instruction_file_versions" && tx.Statement.Table != "tool_definition_pins" || strings.HasPrefix(sql, "EXPLAIN") {
+			return
+		}
+		if strings.HasPrefix(sql, "SELECT") {
+			most = max(most, tx.RowsAffected)
+		}
+		var lines []string
+		rows, err := tx.Statement.ConnPool.QueryContext(t.Context(), "EXPLAIN "+sql, tx.Statement.Vars...)
+		require.NoError(t, err)
+		for rows.Next() {
+			var line string
+			require.NoError(t, rows.Scan(&line))
+			lines = append(lines, line)
+		}
+		require.NoError(t, rows.Close())
+		statements = append(statements, sql)
+		plans[sql] = strings.Join(lines, "\n")
+	}
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan", record))
+	require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("plan", record))
+	uses := func(index string) {
+		t.Helper()
+		for _, table := range []string{"tool_definition_pins", "instruction_file_versions"} {
+			at := slices.IndexFunc(statements, func(sql string) bool { return strings.Contains(plans[sql], "idx_"+table+"_"+index+" ") })
+			if assert.GreaterOrEqual(t, at, 0, "%s %s\n%v", table, index, plans) {
+				t.Log(plans[statements[at]])
+			}
+		}
+		clear(plans)
+		statements = nil
+	}
+	_, err := models.PruneToolDefinitionPins(db, now)
+	require.NoError(t, err)
+	_, err = models.PruneInstructionFiles(db, now)
+	require.NoError(t, err)
+	uses("status_seen")
+	_, err = models.PruneIntegritySessions(db, now.Add(-19000*5*time.Minute))
+	require.NoError(t, err)
+	uses("call_seen")
+	var left, forgotten int64
+	require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("last_span_id IS NOT NULL").Count(&left).Error)
+	require.NoError(t, db.Model(&models.InstructionFileVersion{}).Where("last_span_id IS NULL AND last_app_id = 0").Count(&forgotten).Error)
+	assert.InDelta(t, 19000, left, 1)
+	assert.Greater(t, forgotten, int64(500), "several batches")
+	clear(plans)
+	statements = nil
+	_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call"), []byte("another.")})
+	require.NoError(t, err)
+	uses("call")
+
+	// A call can have any number of them. No query returns more than a batch,
+	// unless the caller's transaction has to lock all of them in one order.
+	for _, inTransaction := range []bool{false, true} {
+		for _, table := range []string{"tool_definition_pins", "instruction_file_versions"} {
+			require.NoError(t, db.Exec("UPDATE "+table+" SET last_app_id = 7, last_span_id = 'one call' WHERE id IN (SELECT id FROM "+table+" LIMIT 1200)").Error)
+		}
+		if inTransaction {
+			assert.EqualValues(t, 500, most)
+			err = db.Transaction(func(tx *gorm.DB) error {
+				_, err := models.PurgeAgentTraceContent(tx, 7, [][]byte{[]byte("one call")})
+				return err
+			})
+		} else {
+			_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call")})
+		}
+		require.NoError(t, err)
+		for _, model := range []any{&models.ToolDefinitionPin{}, &models.InstructionFileVersion{}} {
+			require.NoError(t, db.Model(model).Where("last_span_id = ?", []byte("one call")).Count(&left).Error)
+			assert.Zero(t, left)
+		}
+	}
+}
+
+// Alerts that get the same flag are updated together, whenever they were opened
+// and closed.
+func TestIntegrityAlerts_OneUpdate_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.InitModels(db))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		const files = 40
+		var all []*models.LedgerCallRows
+		for n := range files {
+			c := fileCall("a", byte(n+1), now, contextledger.FlagTags)
+			assert.EqualValues(t, 1, i.files(now.Add(time.Duration(n)*time.Second), c))
+			all = append(all, c)
+		}
+		require.NoError(t, db.Exec("UPDATE integrity_alerts SET opened_at = ?", now.Add(-time.Hour)).Error)
+		var before []models.IntegrityAlert
+		require.NoError(t, db.Order("id").Find(&before).Error)
+		require.Len(t, before, files)
+		for n := range before { // each opened and closed at a time of its own
+			at := now.Add(time.Duration(n-files) * time.Minute)
+			require.NoError(t, db.Model(&before[n]).Updates(map[string]any{"opened_at": at, "closed_at": at, "closed_by": n, "status": models.IntegrityAlertApproved}).Error)
+		}
+		require.NoError(t, db.Order("id").Find(&before).Error)
+
+		updates := 0
+		require.NoError(t, db.Callback().Update().After("gorm:update").Register("count", func(tx *gorm.DB) {
+			if tx.Statement.Table == "integrity_alerts" {
+				updates++
+			}
+		}))
+		for _, c := range all {
+			c.Files[0].Flags = []string{contextledger.FlagTags, contextledger.FlagChanged}
+		}
+		assert.Zero(t, i.files(now, all...))
+		assert.Equal(t, 1, updates)
+		var after []models.IntegrityAlert
+		require.NoError(t, db.Order("id").Find(&after).Error)
+		for n := range before {
+			before[n].Flags = []string{contextledger.FlagChanged, contextledger.FlagTags}
+		}
+		assert.Equal(t, before, after, "nothing else changes")
+	})
 }

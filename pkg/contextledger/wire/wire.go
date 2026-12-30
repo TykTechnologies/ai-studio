@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -58,12 +60,22 @@ func ToProto(call *Call) *pb.LedgerCallProto {
 		}
 		p.Blocks[i] = out
 	}
-	if len(call.Tools) > 0 {
-		p.AgentType, p.SpanId, p.ToolPinVersion = call.AgentType, call.SpanID, uint32(call.Tools[0].HashVersion)
+	if len(call.Tools)+len(call.Files) > 0 {
+		p.AgentType, p.SpanId = call.AgentType, call.SpanID
 		p.TraceSession, p.EndUser, p.OnBehalfOf = call.TraceSession, call.EndUser, call.OnBehalfOf
+	}
+	if len(call.Tools) > 0 {
+		p.ToolPinVersion = uint32(call.Tools[0].HashVersion)
 		p.ToolDefinitions = make([]*pb.ToolDefinitionProto, len(call.Tools))
 		for i, t := range call.Tools {
 			p.ToolDefinitions[i] = &pb.ToolDefinitionProto{Server: t.Server, Tool: t.Tool, Hash: t.Hash, Flags: t.Flags}
+		}
+	}
+	if len(call.Files) > 0 {
+		p.InstructionFileVersion = uint32(call.Files[0].HashVersion)
+		p.InstructionFiles = make([]*pb.InstructionFileProto, len(call.Files))
+		for i, f := range call.Files {
+			p.InstructionFiles[i] = &pb.InstructionFileProto{Name: f.Name, Hash: f.Hash, PathHash: f.PathHash, Confidence: f.Confidence, Flags: f.Flags}
 		}
 	}
 	return p
@@ -71,39 +83,87 @@ func ToProto(call *Call) *pb.LedgerCallProto {
 
 const (
 	maxAgentType = 64 // ToolDefinitionPin.AgentType
-	maxFlags     = 8  // of a definition; PinVersion 1 has three
+	maxFlags     = 8  // of a definition or file; PinVersion 1 has three, FilesVersion 1 eight
 	maxFlag      = 32
 )
 
-// readTools gives c the tool definitions of p. What their columns do not take is
-// left out: the call's rows do not depend on it.
-func readTools(c *Call, p *pb.LedgerCallProto) {
+// readSightings gives c the tool definitions and instruction files of p. What
+// their columns do not take is left out: the call's rows do not depend on it.
+func readSightings(c *Call, p *pb.LedgerCallProto) {
 	r := reader{}
-	agentType, version := r.text("agent_type", p.AgentType, maxAgentType), r.number("tool_pin_version", p.ToolPinVersion, 1, math.MaxInt16)
-	if len(p.ToolDefinitions) == 0 || r.bad != "" {
+	agentType := r.text("agent_type", p.AgentType, maxAgentType)
+	if r.bad != "" {
 		return
 	}
-	for _, t := range p.ToolDefinitions[:min(len(p.ToolDefinitions), contextledger.MaxBlocks)] {
-		if len(t.GetFlags()) > maxFlags {
-			continue
-		}
-		r := reader{}
-		s := models.ToolSighting{Server: r.text("server", t.GetServer(), 255), Tool: r.text("tool", t.GetTool(), 255),
-			HashVersion: int16(version), Hash: r.hash("hash", t.GetHash())}
-		for _, f := range t.GetFlags() {
-			s.Flags = append(s.Flags, r.text("flags", f, maxFlag))
-		}
-		if r.bad == "" && s.Server+s.Tool != "" {
-			c.Tools = append(c.Tools, s)
-		}
-	}
-	if len(c.Tools) > 0 {
+	readTools(c, p)
+	readFiles(c, p)
+	if len(c.Tools)+len(c.Files) > 0 {
 		c.AgentType = agentType
 		if len(p.SpanId) == len(agenttrace.SpanID{}) {
 			c.SpanID = p.SpanId
 		}
 		c.IntegrityCaller = models.IntegrityCaller{TraceSession: models.BoundTraceIdentity(p.TraceSession),
 			EndUser: models.BoundTraceIdentity(p.EndUser), OnBehalfOf: models.BoundTraceIdentity(p.OnBehalfOf)}
+	}
+}
+
+// flags are the ones an edge can give. Any other has no meaning here, or is only
+// Studio's to give.
+func (r *reader) flags(v []string) (out []string) {
+	if len(v) > maxFlags {
+		r.fail("flags")
+		return nil
+	}
+	for _, f := range v {
+		out = append(out, r.text("flags", f, maxFlag))
+	}
+	return contextledger.KnownFlags(out)
+}
+
+func readFiles(c *Call, p *pb.LedgerCallProto) {
+	r := reader{}
+	version := r.number("instruction_file_version", p.InstructionFileVersion, 1, math.MaxInt16)
+	if r.bad != "" {
+		return
+	}
+	files := p.InstructionFiles
+	if n := len(files); n > contextledger.MaxFiles { // no edge of ours sends so many
+		files = contextledger.LimitFiles(slices.Clone(files), contextledger.MaxFiles, (*pb.InstructionFileProto).GetFlags)
+		log.Warn().Int("left_out", n-len(files)).Msg("Context ledger: an edge sent a call with too many instruction files; those that hide something stay")
+	}
+	for _, f := range files {
+		r := reader{}
+		s := models.FileSighting{Name: r.text("name", f.GetName(), 255), HashVersion: int16(version), Hash: r.hash("hash", f.GetHash()),
+			PathHash: r.hash("path_hash", f.GetPathHash()), Flags: r.flags(f.GetFlags()), Confidence: f.GetConfidence()}
+		// A directory must not get into the table.
+		if s.Name == "" || strings.ContainsAny(s.Name, `/\`) {
+			r.fail("name")
+		}
+		switch contextledger.Confidence(s.Confidence) {
+		case contextledger.ConfidenceHigh, contextledger.ConfidenceLow:
+		default:
+			r.fail("confidence")
+		}
+		if r.bad == "" {
+			s.Name = contextledger.VisibleName(s.Name) // an edge of ours sent it so
+			c.Files = append(c.Files, s)
+		}
+	}
+}
+
+func readTools(c *Call, p *pb.LedgerCallProto) {
+	r := reader{}
+	version := r.number("tool_pin_version", p.ToolPinVersion, 1, math.MaxInt16)
+	if r.bad != "" {
+		return
+	}
+	for _, t := range p.ToolDefinitions[:min(len(p.ToolDefinitions), contextledger.MaxBlocks)] {
+		r := reader{}
+		s := models.ToolSighting{Server: r.text("server", t.GetServer(), 255), Tool: r.text("tool", t.GetTool(), 255),
+			HashVersion: int16(version), Hash: r.hash("hash", t.GetHash()), Flags: r.flags(t.GetFlags())}
+		if r.bad == "" && s.Server+s.Tool != "" {
+			c.Tools = append(c.Tools, s)
+		}
 	}
 }
 
@@ -203,7 +263,7 @@ func FromProto(p *pb.LedgerCallProto, edgeID string) (*Call, error) {
 		return nil, fmt.Errorf("invalid %s", r.bad)
 	}
 	call := &Call{Call: &c, Blocks: blocks}
-	readTools(call, p)
+	readSightings(call, p)
 	return call, nil
 }
 

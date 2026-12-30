@@ -14,7 +14,7 @@ export const impactSummary = (impact) => {
   const ns = (impact.namespaces || []).map((n) => (n === '' ? 'global' : n));
   return `This change updates ${apps} now; ${edge} of them reach edge gateways${
     ns.length ? ` in ${ns.join(', ')}` : ''
-  }, which show Pending until an administrator pushes.`;
+  } and change there within 5 minutes by default, without a push.`;
 };
 
 const AssetChips = ({ title, list, color, testId }) =>
@@ -33,7 +33,7 @@ const AssetChips = ({ title, list, color, testId }) =>
  * AssetImpactDialog shows the preview of an asset change (POST
  * /projects/:id/assets/impact) before it is applied: how many member Apps it
  * updates, those that reach edges and their namespaces, and the assets added
- * and removed. Nothing is pushed to edges automatically.
+ * and removed.
  */
 const AssetImpactDialog = ({ open, impact, onConfirm, onCancel, saving = false }) => (
   <Dialog open={open} onClose={onCancel} maxWidth="sm" fullWidth data-testid="asset-impact-dialog">

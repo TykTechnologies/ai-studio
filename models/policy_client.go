@@ -136,7 +136,7 @@ func DeleteUserPolicyClients(db *gorm.DB, userID uint) error {
 }
 
 // AgentPolicies returns ResolveAgentPolicy for many targets, with the
-// assignments and the teams of userIDs read once. Any other user counts as
+// assignments, the rollouts and the teams of userIDs read once. Any other user counts as
 // being in no team. An assignment without a published pack is returned with
 // Invalid set, and none is nil.
 func AgentPolicies(db *gorm.DB, userIDs []uint) (func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment, error) {
@@ -149,17 +149,32 @@ func AgentPolicies(db *gorm.DB, userIDs []uint) (func(agentType string, projectI
 		return nil, err
 	}
 	rows = append(rows, ofTeams...)
-	if err := SetCurrentPolicyVersions(db, rows); err != nil {
+	packIDs := []string{}
+	for _, r := range rows {
+		packIDs = append(packIDs, r.PackID)
+	}
+	slices.Sort(packIDs)
+	packs, err := policiesInForce(db, slices.Compact(packIDs))
+	if err != nil {
 		return nil, err
 	}
+	var asked []uint // the teams that make a difference
+	for _, r := range ofTeams {
+		asked = append(asked, *r.GroupID)
+	}
+	for _, p := range packs {
+		asked = append(asked, p.teams...)
+	}
+	slices.Sort(asked)
+	asked = slices.Compact(asked)
 	teams := map[uint]map[uint]bool{}
-	if len(ofTeams) > 0 {
+	if len(asked) > 0 {
 		userIDs = slices.Clone(userIDs)
 		slices.Sort(userIDs)
 		for ids := range slices.Chunk(slices.Compact(userIDs), 500) {
 			var members []struct{ UserID, GroupID uint }
 			if err := db.Table("user_groups").Select("user_id, group_id").
-				Where("group_id IN (?)", db.Model(&AgentPolicyGroupAssignment{}).Select("group_id")).
+				Where("group_id IN ?", asked).
 				Where("user_id IN ?", ids).Find(&members).Error; err != nil {
 				return nil, err
 			}
@@ -175,6 +190,16 @@ func AgentPolicies(db *gorm.DB, userIDs []uint) (func(agentType string, projectI
 		if agentType == "" {
 			return nil
 		}
-		return applicablePolicy(rows, agentType, projectID, teams[userID])
+		a := applicablePolicy(rows, agentType, projectID, teams[userID])
+		if a == nil {
+			return nil
+		}
+		pack, out := packs[a.PackID], *a
+		version := pack.current
+		if slices.ContainsFunc(pack.teams, func(id uint) bool { return teams[userID][id] }) {
+			version = pack.staged
+		}
+		version.setOn(&out)
+		return &out
 	}, nil
 }

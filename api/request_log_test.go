@@ -29,7 +29,7 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	r.GET("/auth/verify-email", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	secrets := []string{"the-code", "the-challenge", "the-verifier", "the-state", "the-secret", "the-refresh", "the-access",
-		"the-reset-token", "the-verify-token", "the-api-key", "the-password"}
+		"the-reset-token", "the-verify-token", "the-api-key", "the-password", "the-git-token"}
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?response_type=code&client_id=abc"+
 		"&code=the-code&code_challenge=the-challenge&code_verifier=the-verifier&state=the-state"+
 		"&client_secret=the-secret&refresh_token=the-refresh&access_token=the-access&code_challenge_method=S256", nil))
@@ -38,6 +38,7 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/auth/verify-email?TOKEN=the-verify-token", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?api_key=the-api-key&Password=the-password&page=3", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?state=%zz-the-state", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?revision=a1&repository="+url.QueryEscape("https://ci:the-git-token@example.com/a"), nil))
 
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?next="+url.QueryEscape(
 		"/oauth/authorize?client_id=back&state=the-state&code_challenge=the-challenge"), nil))
@@ -54,6 +55,7 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	assert.Contains(t, log, "client_id%3Dback", "the page to come back to is shown")
 	assert.Contains(t, log, `"/other?next=%2Fadmin%2Fapps%3Ftab%3Dkeys"`)
 	assert.Contains(t, log, `"/auth/validate-reset-token?token=REDACTED"`)
+	assert.Contains(t, log, `"/other?repository=REDACTED&revision=a1"`)
 	assert.Contains(t, log, "page=3", "non-secret keys next to secret ones are kept")
 	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")
 }

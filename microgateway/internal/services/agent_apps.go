@@ -563,9 +563,17 @@ func agentAppFlagChanges(db *gorm.DB) (promoted, demoted []uint32, err error) {
 func setAgentAppFlags(tx *gorm.DB, ids []uint32, agent bool) error {
 	for start := 0; start < len(ids); start += agentFlagBatch {
 		end := min(start+agentFlagBatch, len(ids))
-		// UpdateColumn: updated_at is what the credential sync compares.
+		// Read first: an UPDATE of no rows drops every configuration cache too.
+		var differ []uint32
 		if err := tx.Unscoped().Model(&database.App{}).Where("id IN ? AND agent <> ?", ids[start:end], agent).
-			UpdateColumn("agent", agent).Error; err != nil {
+			Pluck("id", &differ).Error; err != nil {
+			return err
+		}
+		if len(differ) == 0 {
+			continue
+		}
+		// UpdateColumn: updated_at is what the credential sync compares.
+		if err := tx.Unscoped().Model(&database.App{}).Where("id IN ?", differ).UpdateColumn("agent", agent).Error; err != nil {
 			return err
 		}
 	}

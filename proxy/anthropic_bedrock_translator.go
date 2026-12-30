@@ -149,15 +149,15 @@ func anthropicSelectableModels(conf *models.LLM) []string {
 // the relay could read it, else with what the SDK made of the failure.
 func respondAnthropicAttemptFailure(w http.ResponseWriter, f attemptFailure, message string) {
 	status := f.statusOr(http.StatusBadGateway)
-	detail := message
+	detail, errType := message, anthropicErrorTypeFor(status)
 	switch {
 	case f.inner != nil:
-		detail = f.inner.Message
+		detail, errType = f.inner.Message, anthropicRefusalType(status, f.inner.Code)
 	case f.err != nil:
 		detail = fmt.Sprintf("%s: %s", message, f.err.Error())
 	}
 	f.applyHeaders(w.Header())
-	respondWithAnthropicError(w, status, anthropicErrorTypeFor(status), detail)
+	respondWithAnthropicError(w, status, errType, detail)
 }
 
 // anthropicErrorTypeFor is the Anthropic API's error type for an HTTP status.

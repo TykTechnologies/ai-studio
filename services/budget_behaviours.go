@@ -130,7 +130,6 @@ func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]mo
 func (s *Service) AppliesBudgetBehaviour(scope models.BudgetScope) bool {
 	var ok bool
 	switch scope {
-	case models.BudgetScopeIdentity: // no alerts yet
 	case models.BudgetScopeTeam:
 		_, ok = s.TeamBudget.(budget.BehaviourAware)
 	default:

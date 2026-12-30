@@ -73,6 +73,13 @@ func (s *LLMBudgetSpend) Spent(llmID uint, p budgetPeriodConfig) float64 {
 	return s.current(llmID, p, s.now()).spent
 }
 
+// periodEnd is the last second of the period Spent is about.
+func (s *LLMBudgetSpend) periodEnd(llmID uint, p budgetPeriodConfig) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current(llmID, p, s.now()).end
+}
+
 // Record adds a request's cost, in dollars, to the LLM's spend; p is
 // the LLM's configured period (see current).
 func (s *LLMBudgetSpend) Record(llmID uint, p budgetPeriodConfig, dollars float64) {

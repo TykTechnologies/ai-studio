@@ -293,6 +293,9 @@ Files: `pkg/studio/database.go`, `startup/connectivity.go`,
    unavailable, and a middleware answers a 500 written by a request that
    was running since then as 503 with `Retry-After: 5` and
    `errors[0].code` `database_unavailable`, dropping the handler's body.
+   The OAuth client endpoints (`token`, `device_authorization`, `revoke`)
+   answer such a 500 with `"error": "temporarily_unavailable"` instead, as RFC 6749 clients
+   expect.
    Only an exact 500 not yet written changes; nothing is buffered. The
    link between the error and the request is by time, not by request:
    during an outage another cause's genuine 500 reads as 503, which errs

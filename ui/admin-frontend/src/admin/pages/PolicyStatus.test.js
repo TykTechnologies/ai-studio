@@ -74,6 +74,22 @@ describe("PolicyStatus", () => {
     expect(within(cy).queryByText("Never")).not.toBeInTheDocument();
   });
 
+  it("shows the tool rules of each sign-in and when it last sent decisions", async () => {
+    answer = () =>
+      Promise.resolve({
+        data: { data: [{ ...clients[0], rules_version: null, last_upload_at: null }, { ...clients[1], rules_version: "", last_upload_at: null }, { ...clients[2], rules_version: "9", last_upload_at: seen }] },
+        headers: {},
+      });
+    renderAt();
+    const ada = await row("Ada");
+    expect(within(ada).getByText("Never fetched")).toBeInTheDocument();
+    expect(within(ada).getByText("No decisions sent")).toBeInTheDocument();
+    expect(within(await row("Bo")).getByText("No rules")).toBeInTheDocument();
+    const di = await row("Di");
+    expect(within(di).getByText("Version 9")).toBeInTheDocument();
+    expect(within(di).getByText(`Last decisions sent ${new Date(seen).toLocaleString()}`)).toBeInTheDocument();
+  });
+
   it("filters by the policy and the state in the URL", async () => {
     renderAt("?policy=eng&state=behind&page=2");
     await screen.findByText("Ada");

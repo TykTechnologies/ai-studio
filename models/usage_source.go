@@ -191,17 +191,10 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 		return UsageRows{Query: q.Session(&gorm.Session{})}, nil
 	}
 
-	records := []string{"id", "deleted_at", "requested_model", "time_stamp", "time_stamp AS first_at"}
-	summaries := []string{"NULL AS id", "NULL AS deleted_at", "NULL AS requested_model", "last_at AS time_stamp", "first_at"}
-	records = append(records, UsageDimensionColumns...)
-	summaries = append(summaries, UsageDimensionColumns...)
-	for _, sum := range UsageSums {
-		record := sum.Record
-		if record == "" {
-			record = "NULL"
-		}
-		records = append(records, record+" AS "+sum.Column)
-		summaries = append(summaries, sum.Column)
+	var records, summaries []string
+	for _, c := range usageColumns(db) {
+		records = append(records, c.record+" AS "+c.name)
+		summaries = append(summaries, c.summary+" AS "+c.name)
 	}
 	// Both sides are bound by the day read above: another one can be sealed
 	// before the report's query runs, and must not count twice.
@@ -218,6 +211,43 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 	sealed = inRange(sealed, "last_at", from, to)
 	q := db.Model(&LLMChatRecord{}).Table("(? UNION ALL ?) AS llm_chat_records", raw, sealed)
 	return UsageRows{Query: q.Session(&gorm.Session{}), Sealed: true}, nil
+}
+
+// usageColumn is a column of the combination that ReadUsage makes: its SQL for a
+// chat record and for a summary.
+type usageColumn struct{ name, record, summary string }
+
+func usageColumns(db *gorm.DB) []usageColumn {
+	columns := []usageColumn{
+		{"id", "id", "NULL"},
+		{"deleted_at", "deleted_at", "NULL"},
+		{"requested_model", "requested_model", "NULL"},
+		{"time_stamp", "time_stamp", "last_at"},
+		{"first_at", "time_stamp", "first_at"},
+	}
+	for _, name := range UsageDimensionColumns {
+		record := name
+		if db.Dialector.Name() == "postgres" && varcharDimensions[name] {
+			record = "CAST(" + name + " AS text)"
+		}
+		columns = append(columns, usageColumn{name, record, name})
+	}
+	for _, sum := range UsageSums {
+		record := sum.Record
+		if record == "" {
+			record = "NULL"
+		}
+		columns = append(columns, usageColumn{sum.Column, record, sum.Column})
+	}
+	return columns
+}
+
+// varcharDimensions are varchar in llm_chat_records and text in usage_daily.
+// Postgres applies a condition on a column within the parts of a UNION, where
+// it can use their indexes, only if the column has the same type in each. Else
+// it reads every row of the range first.
+var varcharDimensions = map[string]bool{
+	"budget_code": true, "request_kind": true, "service_tier": true, "agent_type_id": true, "agent_type_source": true,
 }
 
 // checkBare returns an error when db has conditions, joins or anything else that

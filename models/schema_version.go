@@ -499,7 +499,19 @@ const (
 	//     integrity_alert_sessions.trace_session, end_user and on_behalf_of
 	//     (defaulted), with indexes for an erasure and the retention.
 	//     Additive: no older code writes these tables.
-	SchemaVersion          = 102
+	// 103: ledger_settings.require_approved_files,
+	//     integrity_alert_sessions.hiding_path (defaulted false) and
+	//     instruction_file_versions.confidence (defaulted 'high'), and indexes
+	//     for the retention and an erasure on tool_definition_pins and
+	//     instruction_file_versions (models.ConcurrentIndexes)
+	//     (midsommar-clean-p9x9.13, TAS-111). Additive: no older code writes
+	//     instruction_file_versions.
+	// 104: integrity_alert_limits (new table; midsommar-clean-p9x9.77, TAS-111):
+	//     how many integrity alerts an App opened today, and its alert about too
+	//     many; and indexes on the approved rows of tool_definition_pins and
+	//     instruction_file_versions (models.ConcurrentIndexes). Additive: older
+	//     code opens alerts without a limit.
+	SchemaVersion          = 104
 	MinReaderSchemaVersion = 94
 )
 

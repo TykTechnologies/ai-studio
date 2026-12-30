@@ -184,7 +184,7 @@ func assertIdentityFieldsStored(t *testing.T, db *gorm.DB) {
 	day := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, db.AutoMigrate(&legacyIdentityChatRecord{}))
 	require.NoError(t, db.Create(&legacyIdentityChatRecord{AppID: 1, UserID: 3, OnBehalfOf: "old", Cost: 10000, Currency: "USD", TimeStamp: day}).Error)
-	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}, &models.ToolCallRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}, &models.ToolCallRecord{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 
 	agentCtx := &authidentity.IdentityContext{
 		AppID: 7, AgentID: "7", UserID: 118, CredentialType: authidentity.CredentialJWT,
@@ -269,7 +269,7 @@ func assertIdentityFieldsStored(t *testing.T, db *gorm.DB) {
 func TestIdentityUsageLeavesOutJudgeCalls(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 	day := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	add := func(typ models.InteractionType, app uint, tokens int, cost float64) *models.LLMChatRecord {
 		rec := &models.LLMChatRecord{AppID: app, TotalTokens: tokens, Cost: cost, Currency: "USD", TimeStamp: day, InteractionType: typ}
@@ -301,7 +301,7 @@ func TestIdentityUsageLeavesOutJudgeCalls(t *testing.T) {
 func TestIdentityUsageIsCapped(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 	old := identityUsageMaxRows
 	identityUsageMaxRows = 2
 	t.Cleanup(func() { identityUsageMaxRows = old })

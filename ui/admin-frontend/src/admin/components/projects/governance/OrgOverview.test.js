@@ -37,8 +37,6 @@ describe('OrgOverview', () => {
     expect(screen.getByTestId('tile-unattributed-value')).toHaveTextContent('$49.25');
     expect(screen.getByTestId('tile-over-budget-value')).toHaveTextContent('1');
     expect(screen.getByTestId('tile-over-budget')).toHaveTextContent('Blocking requests: 1');
-    // No pending-push figure in the response: no tile.
-    expect(screen.queryByTestId('tile-pending-pushes')).toBeNull();
 
     const apollo = screen.getByTestId('overview-row-3');
     expect(within(apollo).getByText('APL-100')).toBeInTheDocument();
@@ -67,14 +65,6 @@ describe('OrgOverview', () => {
     renderIt();
     expect(await screen.findByTestId('tile-in-projects')).toHaveTextContent('Projects you can read');
     expect(screen.queryByTestId('tile-unattributed')).toBeNull();
-  });
-
-  it('shows the pending pushes tile when the API reports the figure', async () => {
-    getOrgOverview.mockResolvedValue({ ...orgOverview, pending_pushes: 2 });
-    renderIt();
-    expect(await screen.findByTestId('tile-pending-pushes-value')).toHaveTextContent('2');
-    // pending_pushes counts projects, not Apps.
-    expect(screen.getByTestId('tile-pending-pushes')).toHaveTextContent('Projects with changes waiting for an edge push');
   });
 
   it('splits a mixed-currency range and warns', async () => {

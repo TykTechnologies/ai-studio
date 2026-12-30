@@ -146,11 +146,14 @@ func (a *App) Update(db *gorm.DB) error {
 	return db.Omit(omit...).Save(a).Error
 }
 
-// Delete an app, and its identity bindings (a soft-deleted App must not
-// keep its clients).
+// Delete an app, its identity bindings (a soft-deleted App must not
+// keep its clients) and the counts of its integrity alerts.
 func (a *App) Delete(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := DeleteAppBindings(tx, a.ID); err != nil {
+			return err
+		}
+		if err := deleteIntegrityAlertLimits(tx, a.ID); err != nil {
 			return err
 		}
 		return tx.Delete(a).Error

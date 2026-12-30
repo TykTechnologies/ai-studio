@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	ta "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -607,6 +608,8 @@ func TestOAuthMetadata_WAG(t *testing.T) {
 	f := approvedWAGFixture(t)
 	assert.Equal(t, []string{ta.WAGProfile}, metadata(f).AuthorizationGrantProfilesSupported)
 	assert.Contains(t, metadata(f).GrantTypesSupported, ta.JWTBearerGrantType)
+	assert.Equal(t, oauthscope.Advertised, metadata(f).ScopesSupported,
+		"llm stays out: a client that asks for every listed scope would be refused at /oauth/authorize")
 	require.NoError(t, f.db.Model(f.issuer).Update("enabled", false).Error)
 	assert.Empty(t, metadata(f).AuthorizationGrantProfilesSupported, "the issuer is disabled")
 	require.NoError(t, f.db.Model(f.issuer).Updates(map[string]any{"enabled": true, "accept_wag": false}).Error)

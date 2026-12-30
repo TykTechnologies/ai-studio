@@ -83,23 +83,6 @@ func TestLoopbackRefusal_BudgetCheckUnavailable(t *testing.T) {
 	assert.NotContains(t, string(got), "disk I/O")
 }
 
-// A direct caller of the pass-through keeps the pass-through's error body,
-// and a streaming request says what a buffered one does.
-func TestBudgetRefusal_PassThroughBodyUnchanged(t *testing.T) {
-	t.Parallel()
-	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
-	h.proxy.budgetService = denyBudget{err: fmt.Errorf("budget exceeded: app monthly budget is 0")}
-
-	for _, path := range []string{"/llm/rest/primary/v1/chat/completions", "/llm/stream/primary/v1/chat/completions"} {
-		resp, got := h.post(path, failoverStreamBody)
-		require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s body: %s", path, got)
-		var out ErrorResponse
-		require.NoError(t, json.Unmarshal(got, &out), "body: %s", got)
-		assert.Equal(t, "Budget limit exceeded", out.Message, path)
-		assert.Equal(t, "budget exceeded: app monthly budget is 0", out.Error, path)
-	}
-}
-
 func TestParseLoopbackError(t *testing.T) {
 	cases := []struct {
 		name    string

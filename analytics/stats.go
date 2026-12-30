@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"cmp"
 	"database/sql/driver"
 	"fmt"
 	"slices"
@@ -140,18 +141,20 @@ func (bs budgetStats) toBudgetUsage(entityType string) models.BudgetUsage {
 
 // GetChatRecordsPerDay returns the total number of chat records per day for a given time period
 func GetChatRecordsPerDay(db *gorm.DB, startDate, endDate *time.Time) (*ChartData, error) {
-	// TimeRange would take a zero date for an open side.
-	if startDate == nil || endDate == nil || !startDate.Before(*endDate) {
+	if startDate == nil || endDate == nil {
 		return &ChartData{Labels: []string{}, Data: []float64{}}, nil
+	}
+	src, err := readUsage(db, *startDate, *endDate)
+	if err != nil {
+		return nil, err
 	}
 	var results []struct {
 		Date  string
 		Count int64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as count").
-		Where(models.TimeRange(db, "time_stamp", *startDate, *endDate)).
+	err = src.Query.
+		Select(models.UTCDaySQL(db)+" as date, "+src.Requests()+" as count").
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -205,16 +208,19 @@ func GetToolCallsPerDay(db *gorm.DB, startDate, endDate time.Time) (*ChartData, 
 
 // GetChatRecordsPerUser returns the total number of chat records per user for a given time period
 func GetChatRecordsPerUser(db *gorm.DB, startDate, endDate time.Time) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		UserID uint
 		Count  int64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
-		Select("user_id, COUNT(*) as count").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
+	err = src.Query.
+		Select("user_id, "+src.Requests()+" as count").
 		Group("user_id").
-		Order("count DESC").
+		Order("count DESC, user_id").
 		Find(&results).Error
 
 	if err != nil {
@@ -234,6 +240,9 @@ func GetChatRecordsPerUser(db *gorm.DB, startDate, endDate time.Time) (*ChartDat
 	return chartData, nil
 }
 
+// modelNameSQL is a model as the charts name it.
+const modelNameSQL = "COALESCE(NULLIF(name, ''), 'Unknown')"
+
 // Helper function to get user name
 func getUserName(db *gorm.DB, userID uint) string {
 	strUserID := strconv.Itoa(int(userID))
@@ -242,21 +251,24 @@ func getUserName(db *gorm.DB, userID uint) string {
 
 // GetCostAnalysis returns the total cost per day for each currency and interaction type
 func GetCostAnalysis(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType) (map[string]*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date     string
 		Currency string
 		Cost     float64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db)+" as date, currency, SUM(cost) as cost").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+	query := src.Query.
+		Select(models.UTCDaySQL(db)+" as date, currency, SUM(cost) as cost")
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group(models.UTCDaySQL(db)+", currency").
+	err = query.Group(models.UTCDaySQL(db)+", currency").
 		Order("date, currency").
 		Find(&results).Error
 
@@ -282,21 +294,24 @@ func GetCostAnalysis(db *gorm.DB, startDate, endDate time.Time, interactionType 
 
 // GetMostUsedLLMModels returns the usage count for each LLM model
 func GetMostUsedLLMModels(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Name  string
 		Count int64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
-		Select("COALESCE(NULLIF(name, ''), 'Unknown') as name, COUNT(*) as count").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+	query := src.Query.
+		Select(modelNameSQL+" as name, "+src.Requests()+" as count")
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group("COALESCE(NULLIF(name, ''), 'Unknown')").
-		Order("count DESC").
+	err = query.Group(modelNameSQL).
+		Order("count DESC, "+modelNameSQL).
 		Limit(10).
 		Find(&results).Error
 
@@ -429,14 +444,17 @@ func GetToolOperationsUsageOverTime(db *gorm.DB, toolID uint, startDate, endDate
 
 // GetUniqueUsersPerDay returns the number of unique users per day
 func GetUniqueUsersPerDay(db *gorm.DB, startDate, endDate time.Time) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date  string
 		Count int64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
+	err = src.Query.
 		Select(models.UTCDaySQL(db)+" as date, COUNT(DISTINCT user_id) as count").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -460,21 +478,24 @@ func GetUniqueUsersPerDay(db *gorm.DB, startDate, endDate time.Time) (*ChartData
 
 // GetTokenUsagePerUser returns the total token usage for each user
 func GetTokenUsagePerUser(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		UserID uint
 		Tokens int64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
-		Select("user_id, SUM(total_tokens) as tokens").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+	query := src.Query.
+		Select("user_id, SUM(total_tokens) as tokens")
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group("user_id").
-		Order("tokens DESC").
+	err = query.Group("user_id").
+		Order("tokens DESC, user_id").
 		Limit(10).
 		Find(&results).Error
 
@@ -497,21 +518,24 @@ func GetTokenUsagePerUser(db *gorm.DB, startDate, endDate time.Time, interaction
 
 // GetTokenUsagePerApp returns the total token usage for each app
 func GetTokenUsagePerApp(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		AppID  uint
 		Tokens int64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
-		Select("app_id, SUM(total_tokens) as tokens").
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+	query := src.Query.
+		Select("app_id, SUM(total_tokens) as tokens")
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 
-	err := query.Group("app_id").
-		Order("tokens DESC").
+	err = query.Group("app_id").
+		Order("tokens DESC, app_id").
 		Limit(10).
 		Find(&results).Error
 
@@ -539,15 +563,19 @@ func getAppName(db *gorm.DB, appID uint) string {
 
 // GetTokenUsageForApp returns the token usage for a specific app over time
 func GetTokenUsageForApp(db *gorm.DB, startDate, endDate time.Time, appID uint) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date   string
 		Tokens int64
 		Cost   float64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
+	err = src.Query.
 		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
-		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
+		Where("app_id = ?", appID).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -613,14 +641,18 @@ func GetChatInteractionsForChat(db *gorm.DB, startDate, endDate time.Time, chatI
 
 // GetAppInteractionsOverTime returns the number of LLM interactions for a specific app over time
 func GetAppInteractionsOverTime(db *gorm.DB, startDate, endDate time.Time, appID uint) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date         string
 		Interactions int64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db)+" as date, COUNT(*) as interactions").
-		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
+	err = src.Query.
+		Select(models.UTCDaySQL(db)+" as date, "+src.Requests()+" as interactions").
+		Where("app_id = ?", appID).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -644,6 +676,10 @@ func GetAppInteractionsOverTime(db *gorm.DB, startDate, endDate time.Time, appID
 
 // GetModelUsage returns the usage statistics for a specific model over time
 func GetModelUsage(db *gorm.DB, startDate, endDate time.Time, modelName string) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date   string
 		Tokens int64
@@ -651,9 +687,9 @@ func GetModelUsage(db *gorm.DB, startDate, endDate time.Time, modelName string) 
 		Calls  int64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
-		Where("time_stamp >= ? AND time_stamp < ? AND name = ?", startDate, endDate, modelName).
+	err = src.Query.
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, "+src.Requests()+" as calls").
+		Where("name = ?", modelName).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -687,6 +723,10 @@ func GetModelUsage(db *gorm.DB, startDate, endDate time.Time, modelName string) 
 
 // GetVendorUsage returns the usage statistics for a specific vendor over time
 func GetVendorUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID *uint) (*ChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date   string
 		Tokens int64
@@ -694,15 +734,15 @@ func GetVendorUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, ll
 		Calls  int64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
-		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, COUNT(*) as calls").
-		Where("time_stamp >= ? AND time_stamp < ? AND vendor = ?", startDate, endDate, vendor)
+	query := src.Query.
+		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost, "+src.Requests()+" as calls").
+		Where("vendor = ?", vendor)
 
 	if llmID != nil {
 		query = query.Where("llm_id = ?", *llmID)
 	}
 
-	err := query.Debug().Group(models.UTCDaySQL(db)).
+	err = query.Debug().Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -737,6 +777,10 @@ func GetVendorUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, ll
 // modelName, when non-empty, restricts the series to a single model (matched on
 // the recorded model name, so an alias appears under its resolved name).
 func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, appID *uint, interactionType *models.InteractionType, modelName string) (*models.MultiAxisChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date             string
 		Tokens           int64
@@ -747,7 +791,7 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 		CacheReadTokens  int64
 	}
 
-	query := db.Model(&models.LLMChatRecord{}).
+	query := src.Query.
 		Select(models.UTCDaySQL(db)+` as date, 
 			SUM(total_tokens) as tokens, 
 			SUM(cost) as cost,
@@ -755,8 +799,7 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 			COALESCE(SUM(response_tokens), 0) as response_tokens,
 			COALESCE(SUM(COALESCE(cache_write_prompt_tokens, 0)), 0) as cache_write_tokens,
 			COALESCE(SUM(COALESCE(cache_read_prompt_tokens, 0)), 0) as cache_read_tokens
-		`).
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+		`)
 
 	if vendor != "" {
 		query = query.Where("vendor = ?", vendor)
@@ -771,10 +814,10 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 		query = query.Where("interaction_type = ?", *interactionType)
 	}
 	if modelName != "" {
-		query = query.Where("COALESCE(NULLIF(name, ''), 'Unknown') = ?", modelName)
+		query = query.Where(modelNameSQL+" = ?", modelName)
 	}
 
-	err := query.Group(models.UTCDaySQL(db)).
+	err = query.Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
 
@@ -833,15 +876,19 @@ func GetUsage(db *gorm.DB, startDate, endDate time.Time, vendor string, llmID, a
 
 // GetTokenUsageAndCostForApp returns the token usage and total cost for a specific app over time
 func GetTokenUsageAndCostForApp(db *gorm.DB, startDate, endDate time.Time, appID uint) (*models.MultiAxisChartData, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []struct {
 		Date   string
 		Tokens int64
 		Cost   float64
 	}
 
-	err := db.Model(&models.LLMChatRecord{}).
+	err = src.Query.
 		Select(models.UTCDaySQL(db)+" as date, SUM(total_tokens) as tokens, SUM(cost) as cost").
-		Where("time_stamp >= ? AND time_stamp < ? AND app_id = ?", startDate, endDate, appID).
+		Where("app_id = ?", appID).
 		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&results).Error
@@ -895,7 +942,7 @@ type VendorModelCost struct {
 	LastUsed     ScanTime `json:"lastUsed"`
 }
 
-// costBreakdownColumns are the prompt_cost, response_cost, cache_write_cost
+// costBreakdownSQL is the prompt_cost, response_cost, cache_write_cost
 // and cache_read_cost aggregates of GetTotalCostPerVendorAndModel.
 //
 // Each row's components are priced at today's price of the model the row was
@@ -917,7 +964,10 @@ type VendorModelCost struct {
 // all-zero row a lookup leaves behind, and the row was billed at the alias's
 // price. Reading only the reported model's price made every component of
 // such a row zero while its total was not.
-var costBreakdownColumns = func() string {
+//
+// A summary of a sealed day (sealed: models.UsageRows) has its components, at
+// the prices of when it was made.
+func costBreakdownSQL(sealed bool) string {
 	// reportedPriced mirrors proxy.unpriced: a row with all its rates zero
 	// (or no row) is no price.
 	reportedPriced := "(COALESCE(model_prices.cpt, 0) <> 0 OR COALESCE(model_prices.cpit, 0) <> 0 OR " +
@@ -944,6 +994,9 @@ var costBreakdownColumns = func() string {
 	list := fmt.Sprintf("((%s) + (%s) + (%s) + (%s)) * 10000", prompt, response, cacheWrite, cacheRead)
 	scale := fmt.Sprintf("COALESCE(llm_chat_records.cost / NULLIF(%s, 0), 1)", list)
 	column := func(component, name string) string {
+		if sealed {
+			return fmt.Sprintf("SUM(COALESCE(llm_chat_records.%s, (%s) * 10000 * %s, 0)) as %s", name, component, scale, name)
+		}
 		return fmt.Sprintf("SUM(COALESCE((%s) * 10000 * %s, 0)) as %s", component, scale, name)
 	}
 	return strings.Join([]string{
@@ -952,15 +1005,15 @@ var costBreakdownColumns = func() string {
 		column(cacheWrite, "cache_write_cost"),
 		column(cacheRead, "cache_read_cost"),
 	}, ",\n\t\t\t")
-}()
+}
 
-// joinPrices joins the prices costBreakdownColumns reads to a query of
+// joinPrices joins the prices costBreakdownSQL reads to a query of
 // llm_chat_records. A record has at most one of each.
 func joinPrices(q *gorm.DB) *gorm.DB {
 	return q.
 		Joins("LEFT JOIN model_prices ON model_prices.model_name = llm_chat_records.name AND model_prices.vendor = llm_chat_records.vendor").
 		// The price of the model the caller asked for, which the row was
-		// billed at when the reported model has none (costBreakdownColumns).
+		// billed at when the reported model has none (costBreakdownSQL).
 		// Only the breakdown reads it: the grouping, and so the rows
 		// returned, are unchanged.
 		Joins("LEFT JOIN model_prices AS requested_prices ON requested_prices.model_name = llm_chat_records.requested_model AND requested_prices.vendor = llm_chat_records.vendor AND llm_chat_records.requested_model <> '' AND llm_chat_records.requested_model <> llm_chat_records.name")
@@ -968,25 +1021,29 @@ func joinPrices(q *gorm.DB) *gorm.DB {
 
 // GetTotalCostPerVendorAndModel returns the total cost per vendor and model with detailed breakdowns
 func GetTotalCostPerVendorAndModel(db *gorm.DB, startDate, endDate time.Time, interactionType *models.InteractionType, llmID *uint) ([]VendorModelCost, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var results []VendorModelCost
 
-	query := joinPrices(db.Table("llm_chat_records")).
+	query := joinPrices(src.Query).
 		Select(`
 			COALESCE(NULLIF(llm_chat_records.name, ''), 'Unknown') as model,
 			model_prices.id as model_price_id,
 			llm_chat_records.vendor,
-			COUNT(*) as request_count,
+			`+src.Requests()+` as request_count,
 			COUNT(DISTINCT llm_chat_records.app_id) as app_count,
-			MAX(llm_chat_records.time_stamp) as last_used,
+			`+models.LatestSQL(db, "llm_chat_records.time_stamp")+` as last_used,
 			SUM(llm_chat_records.cost) as total_cost,
-			`+costBreakdownColumns+`,
+			`+costBreakdownSQL(src.Sealed)+`,
 			SUM(COALESCE(llm_chat_records.total_tokens, 0)) as total_tokens,
 			SUM(COALESCE(llm_chat_records.prompt_tokens, 0)) as prompt_tokens,
 			SUM(COALESCE(llm_chat_records.response_tokens, 0)) as response_tokens,
 			SUM(COALESCE(llm_chat_records.cache_write_prompt_tokens, 0)) as cache_write_tokens,
 			SUM(COALESCE(llm_chat_records.cache_read_prompt_tokens, 0)) as cache_read_tokens
 		`).
-		Where("llm_chat_records.time_stamp >= ? AND llm_chat_records.time_stamp < ? AND llm_chat_records.name IS NOT NULL", startDate, endDate)
+		Where("llm_chat_records.name IS NOT NULL")
 
 	if interactionType != nil {
 		query = query.Where("interaction_type = ?", *interactionType)
@@ -996,7 +1053,7 @@ func GetTotalCostPerVendorAndModel(db *gorm.DB, startDate, endDate time.Time, in
 		query = query.Where("llm_id = ?", *llmID)
 	}
 
-	err := query.Group("COALESCE(NULLIF(llm_chat_records.name, ''), 'Unknown'), model_prices.id, llm_chat_records.vendor").
+	err = query.Group("COALESCE(NULLIF(llm_chat_records.name, ''), 'Unknown'), model_prices.id, llm_chat_records.vendor").
 		Order("total_cost DESC").
 		Find(&results).Error
 
@@ -1039,6 +1096,10 @@ type ModelAppUsage struct {
 // Soft-deleted apps are still returned so historical usage stays attributable;
 // they are flagged rather than hidden.
 func GetAppsForModel(db *gorm.DB, startDate, endDate time.Time, llmID uint, modelName string, interactionType *models.InteractionType) ([]ModelAppUsage, error) {
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
 	var rows []struct {
 		AppID        uint
 		AppName      string
@@ -1052,7 +1113,11 @@ func GetAppsForModel(db *gorm.DB, startDate, endDate time.Time, llmID uint, mode
 		LastUsed     ScanTime
 	}
 
-	query := db.Table("llm_chat_records").
+	first := "llm_chat_records.time_stamp"
+	if src.Sealed {
+		first = "llm_chat_records.first_at"
+	}
+	query := src.Query.
 		Joins("LEFT JOIN apps ON apps.id = llm_chat_records.app_id").
 		Joins("LEFT JOIN users ON users.id = apps.user_id").
 		Select(`
@@ -1061,13 +1126,12 @@ func GetAppsForModel(db *gorm.DB, startDate, endDate time.Time, llmID uint, mode
 			CASE WHEN apps.deleted_at IS NULL THEN 0 ELSE 1 END as app_deleted,
 			COALESCE(apps.user_id, 0) as owner_user_id,
 			COALESCE(users.email, '') as owner_email,
-			COUNT(*) as request_count,
+			`+src.Requests()+` as request_count,
 			SUM(COALESCE(llm_chat_records.total_tokens, 0)) as total_tokens,
 			SUM(COALESCE(llm_chat_records.cost, 0)) as total_cost,
-			MIN(llm_chat_records.time_stamp) as first_used,
-			MAX(llm_chat_records.time_stamp) as last_used
+			`+models.EarliestSQL(db, first)+` as first_used,
+			`+models.LatestSQL(db, "llm_chat_records.time_stamp")+` as last_used
 		`).
-		Where("llm_chat_records.time_stamp >= ? AND llm_chat_records.time_stamp < ?", startDate, endDate).
 		Where("llm_chat_records.llm_id = ?", llmID).
 		Where("COALESCE(NULLIF(llm_chat_records.name, ''), 'Unknown') = ?", modelName)
 
@@ -1075,9 +1139,8 @@ func GetAppsForModel(db *gorm.DB, startDate, endDate time.Time, llmID uint, mode
 		query = query.Where("llm_chat_records.interaction_type = ?", *interactionType)
 	}
 
-	err := query.
+	err = query.
 		Group("llm_chat_records.app_id, apps.name, apps.deleted_at, apps.user_id, users.email").
-		Order("last_used DESC").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -1106,6 +1169,10 @@ func GetAppsForModel(db *gorm.DB, startDate, endDate time.Time, llmID uint, mode
 		}
 	}
 
+	// Here, as SQLite would compare the times as text.
+	slices.SortFunc(results, func(a, b ModelAppUsage) int {
+		return cmp.Or(b.LastUsed.Compare(a.LastUsed.Time), cmp.Compare(a.AppID, b.AppID))
+	})
 	return results, nil
 }
 
@@ -1182,18 +1249,23 @@ func GetBudgetUsage(db *gorm.DB, startDate, endDate *time.Time, llmID *uint) ([]
 	minDate := minTime(startOfMonth, endOfMonth, costStartDate, costEndDate)
 	maxDate := maxTime(startOfMonth, endOfMonth, costStartDate, costEndDate)
 
+	src, err := models.ReadUsage(db, minDate, maxDate)
+	if err != nil {
+		return nil, err
+	}
+	inCostRange := models.TimeRange(db, "time_stamp", costStartDate, costEndDate)
+
 	// Get LLM usage with proper handling of NULL and 0 values
-	llmQuery := db.Table("llm_chat_records").
+	llmQuery := src.Query.
 		Select(`
 			llm_chat_records.llm_id,
 			COALESCE(llms.name, NULLIF(llm_chat_records.vendor, ''), 'Unknown') AS name,
-			SUM(CASE WHEN time_stamp >= ? AND time_stamp < ? THEN COALESCE(cost, 0) ELSE 0 END) AS total_cost,
-			SUM(CASE WHEN time_stamp >= ? AND time_stamp < ? THEN COALESCE(total_tokens, 0) ELSE 0 END) AS total_tokens,
+			SUM(CASE WHEN ? THEN COALESCE(cost, 0) ELSE 0 END) AS total_cost,
+			SUM(CASE WHEN ? THEN COALESCE(total_tokens, 0) ELSE 0 END) AS total_tokens,
 			llms.monthly_budget,
 			llms.budget_start_date
-	`, costStartDate, costEndDate, costStartDate, costEndDate).
+	`, inCostRange, inCostRange).
 		Joins("LEFT JOIN llms ON llm_chat_records.llm_id = llms.id AND llms.deleted_at IS NULL").
-		Where("time_stamp >= ? AND time_stamp < ?", minDate, maxDate).
 		Group("llm_chat_records.llm_id, COALESCE(llms.name, NULLIF(llm_chat_records.vendor, ''), 'Unknown'), llms.monthly_budget, llms.budget_start_date")
 
 	if llmID != nil {
@@ -1216,19 +1288,18 @@ func GetBudgetUsage(db *gorm.DB, startDate, endDate *time.Time, llmID *uint) ([]
 	var appStats []budgetStats
 
 	// Get App usage with proper handling of NULL and 0 values
-	if err := db.Table("llm_chat_records").
+	if err := src.Query.
 		Select(`
         COALESCE(llm_chat_records.app_id, 0) AS llm_id,
         COALESCE(apps.name, 'Tyk AI Studio Chat') AS name,
-        SUM(CASE WHEN time_stamp >= ? AND time_stamp < ? THEN COALESCE(cost, 0) ELSE 0 END) AS total_cost,
-        SUM(CASE WHEN time_stamp >= ? AND time_stamp < ? THEN COALESCE(total_tokens, 0) ELSE 0 END) AS total_tokens,
+        SUM(CASE WHEN ? THEN COALESCE(cost, 0) ELSE 0 END) AS total_cost,
+        SUM(CASE WHEN ? THEN COALESCE(total_tokens, 0) ELSE 0 END) AS total_tokens,
         apps.monthly_budget,
         apps.budget_start_date,
         COALESCE(apps.user_id, 0) AS user_id,
         COALESCE(users.email, CASE WHEN apps.id IS NOT NULL THEN 'Unknown User' ELSE NULL END) AS user_email
-    `, costStartDate, costEndDate, costStartDate, costEndDate).
+    `, inCostRange, inCostRange).
 		Joins("LEFT JOIN apps ON llm_chat_records.app_id = apps.id AND apps.deleted_at IS NULL").
-		Where("time_stamp >= ? AND time_stamp < ?", minDate, maxDate).
 		Joins("LEFT JOIN users ON apps.user_id = users.id AND users.deleted_at IS NULL").
 		Group("COALESCE(llm_chat_records.app_id, 0), COALESCE(apps.name, 'Tyk AI Studio Chat'), apps.monthly_budget, apps.budget_start_date, COALESCE(apps.user_id, 0), user_email").
 		Find(&appStats).Error; err != nil {

@@ -25,8 +25,7 @@ export const TABS = ['Overview', 'Details', 'Members', 'Invites', 'Assets', 'Bud
 
 /**
  * One project (DESIGN section 12): Overview (governance, DESIGN 13.2),
- * Details, Members, Invites, Assets (edited with the impact preview, linking
- * pending pushes), Budget, Activity (its audit trail) and Settings
+ * Details, Members, Invites, Assets (edited with the impact preview), Budget, Activity (its audit trail) and Settings
  * (administrators). A Project Lead edits the assets they are entitled to and
  * the allocations; a Coordinator manages invites and members and reads the
  * rest.

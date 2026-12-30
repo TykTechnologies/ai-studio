@@ -88,6 +88,7 @@ type state struct {
 type remembered struct {
 	thread thread
 	heads  []*head // the last call is first
+	files  []knownFile
 }
 
 // threadOverhead is about what a thread takes besides its heads and ids: the
@@ -95,7 +96,7 @@ type remembered struct {
 const threadOverhead = 320
 
 func (r *remembered) size() int64 {
-	n := int64(threadOverhead + len(r.thread.session) + len(r.thread.id))
+	n := int64(threadOverhead+len(r.thread.session)+len(r.thread.id)) + int64(cap(r.files))*int64(unsafe.Sizeof(knownFile{}))
 	for _, h := range r.heads {
 		n += h.size()
 	}
@@ -137,6 +138,32 @@ func (s *state) add(t thread, h *head) {
 		r.heads = slices.Delete(r.heads, maxHeads, len(r.heads))
 	}
 	s.bytes += r.size()
+	s.evict()
+}
+
+// files are the versions of instruction files a thread had.
+func (s *state) files(t thread) []knownFile {
+	if e := s.threads[t]; e != nil {
+		return e.Value.(*remembered).files
+	}
+	return nil
+}
+
+// setFiles replaces them, if the thread is still remembered.
+func (s *state) setFiles(t thread, files []knownFile) {
+	e := s.threads[t]
+	if e == nil {
+		return
+	}
+	r := e.Value.(*remembered)
+	s.bytes -= r.size()
+	r.files = files
+	s.bytes += r.size()
+	s.evict()
+}
+
+// evict forgets the threads used longest ago until the others fit.
+func (s *state) evict() {
 	for s.bytes > s.max {
 		last := s.order.Back()
 		old := s.order.Remove(last).(*remembered)

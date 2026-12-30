@@ -82,6 +82,7 @@ func TestSnapshot_ContextLedger(t *testing.T) {
 	assert.EqualValues(t, contextledger.FPVersion, on.ContextLedger.FpVersion)
 	assert.EqualValues(t, 1, on.ContextLedger.KeyId)
 	assert.EqualValues(t, contextledger.PinVersion, on.ContextLedger.ToolPinVersion)
+	assert.EqualValues(t, contextledger.FilesVersion, on.ContextLedger.InstructionFileVersion)
 	var starter models.Taxonomy
 	require.NoError(t, db.Where("slug = ?", contextledger.StarterTaxonomy).First(&starter).Error)
 	assert.EqualValues(t, *starter.CurrentVersionID, on.ContextLedger.TaxonomyVersionId)

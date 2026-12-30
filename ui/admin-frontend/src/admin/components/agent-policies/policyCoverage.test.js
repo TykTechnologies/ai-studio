@@ -6,7 +6,7 @@ const typeInProject = row(1, "codex", 7);
 const wholeProject = row(2, "", 7);
 const studioWide = row(3, "codex", null);
 const names = {
-  catalog: [{ id: "codex", name: "Codex" }, { id: "claude_code", name: "Claude Code" }],
+  catalog: [{ id: "codex", name: "Codex" }, { id: "claude_code", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }],
   projectName: (id) => (id === 7 ? "Checkout" : `#${id}`),
   teamName: (id) => `team ${id}`,
   policyName: (id) => id.toUpperCase(),
@@ -26,6 +26,10 @@ it("takes the agent type in the project, then the project, then the agent type S
 it.each([
   ["the project's policy", typeInProject, [typeInProject, wholeProject, studioWide],
     [`Codex then gets "P2" in project Checkout, the project's policy for all agent types.`]],
+  ["what is on the machines, for OpenCode", row(1, "opencode", null), [row(1, "opencode", null), wholeProject],
+    ["OpenCode keeps the settings that are installed on the machines. AI Studio does not send them."]],
+  ["what is on the machines, for OpenCode in a team", ofTeam(3, "opencode", 4), [ofTeam(3, "opencode", 4), row(4, "opencode", null)],
+    ["OpenCode keeps the settings that are installed on the machines. AI Studio does not send them."]],
   ["the Studio-wide policy", typeInProject, [typeInProject, studioWide, row(4, "", 8)],
     [`Codex then gets "P3" in project Checkout, its Studio-wide policy.`]],
   ["nothing in the project", typeInProject, [typeInProject, row(4, "claude_code", null)],

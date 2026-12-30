@@ -233,6 +233,20 @@ func TestCatalogModels_AllowListAndPrices(t *testing.T) {
 	assert.Equal(t, "claude-2", open[0].Name)
 }
 
+// A database error, which has SQL in its text, is not shown to the user.
+func TestUserAppsUsageSummary_ErrorWithoutDetails(t *testing.T) {
+	api, db, service := setupTestAPIForCommonTests(t)
+	user := createTestUser(t, service)
+	_, err := service.CreateApp("Mine", "", user.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Migrator().DropTable(&models.UsageDailyState{}))
+
+	w := portalGet(t, api.getUserAppsUsageSummary, user)
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Failed to get the usage of your Apps")
+	assert.NotContains(t, w.Body.String(), "usage_daily_state")
+}
+
 func TestUserAppsUsageSummary(t *testing.T) {
 	api, db, service := setupTestAPIForCommonTests(t)
 	// Chat records live outside InitModels (the analytics writer migrates them).

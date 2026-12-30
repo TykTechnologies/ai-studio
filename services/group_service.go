@@ -172,7 +172,7 @@ func (s *Service) DeleteGroupNoEvent(id uint) error {
 
 	// Without its policy the members would get a looser one, or none, so an
 	// admin removes that first. The lock is for an assignment at the same time
-	// (AssignTeam); it lets members be added, which refers to the row too.
+	// (AssignTeam, StartRollout); it lets members be added, which refers to the row too.
 	// Another delete that was first leaves nothing to do, which is no error.
 	if err := lockRowsFor(tx, "NO KEY UPDATE").Select("id").Limit(1).Find(&models.Group{}, group.ID).Error; err != nil {
 		tx.Rollback()
@@ -186,6 +186,16 @@ func (s *Service) DeleteGroupNoEvent(id uint) error {
 	if policies > 0 {
 		tx.Rollback()
 		return ErrGroupHasPolicy
+	}
+	// The same goes for a version that the team gets before others.
+	staged, err := groupInRollout(tx, group.ID)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if staged {
+		tx.Rollback()
+		return ErrGroupInRollout
 	}
 
 	// Members lose any roles the team carried; capture them before the

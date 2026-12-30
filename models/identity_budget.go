@@ -68,11 +68,25 @@ func SaveIdentityBudget(db *gorm.DB, b *IdentityBudget) error {
 	}).Create(b).Error
 }
 
-// DeleteIdentityBudget deletes the budget of scope and key, and reports
-// whether there was one.
+// DeleteIdentityBudget deletes the budget of scope and key with its settings
+// (BudgetBehaviour) and BudgetLogOnlyHits, and reports whether there was one.
 func DeleteIdentityBudget(db *gorm.DB, scope, key string) (bool, error) {
-	res := db.Where("scope = ? AND identity_key = ?", scope, key).Delete(&IdentityBudget{})
-	return res.RowsAffected > 0, res.Error
+	found := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		b, err := GetIdentityBudget(tx, scope, key)
+		if err != nil || b == nil {
+			return err
+		}
+		for _, of := range []any{&BudgetBehaviour{}, &BudgetLogOnlyHit{}} {
+			if err := tx.Where("scope = ? AND scope_id = ?", BudgetScopeIdentity, b.ID).Delete(of).Error; err != nil {
+				return err
+			}
+		}
+		res := tx.Delete(b)
+		found = res.RowsAffected > 0
+		return res.Error
+	})
+	return found && err == nil, err
 }
 
 // DeleteUserIdentityBudget deletes a user's budget, with the user.

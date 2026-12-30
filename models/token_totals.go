@@ -25,6 +25,10 @@ const tokenTotalsSettleAfter = time.Minute
 // the rows added since, found by id. This relies on llm_chat_records rows
 // being insert-only (see LLMChatRecord).
 //
+// Retention deletes the rows of sealed days (services/retention). What was
+// counted stays counted. The first pass, after a start, adds the summaries of
+// those days, and leaves out their rows that are not deleted yet.
+//
 // Rows are folded into the settled totals only once they have been visible
 // for tokenTotalsSettleAfter, and until then are summed afresh on each read,
 // so a row whose transaction commits after rows with higher ids (several hub
@@ -63,6 +67,10 @@ func NewTokenTotals() *TokenTotals { return &TokenTotals{now: time.Now} }
 
 // Read returns the tokens of every llm_chat_records row, overall and by
 // interaction type.
+//
+// A record that arrives after its day was sealed can be deleted before it is
+// settled here. The total then drops by its tokens until the next start, which
+// reads them from the day's summary.
 func (t *TokenTotals) Read(db *gorm.DB) (all int64, byType map[InteractionType]int64, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -74,14 +82,18 @@ func (t *TokenTotals) Read(db *gorm.DB) (all int64, byType map[InteractionType]i
 	}
 
 	if !t.initialized {
-		sums, err := sumTokens(db, 0, maxID)
+		src, err := ReadUsage(db, time.Time{}, time.Time{})
+		if err != nil {
+			return 0, nil, err
+		}
+		sums, err := sumTokens(src, 0, maxID)
 		if err != nil {
 			return 0, nil, err
 		}
 		t.settled.add(sums)
 		t.settledID, t.pendingID, t.pendingAt, t.initialized = maxID, maxID, now, true
 	} else if t.pendingID > t.settledID && now.Sub(t.pendingAt) >= tokenTotalsSettleAfter {
-		sums, err := sumTokens(db, t.settledID, t.pendingID)
+		sums, err := sumTokens(UsageRows{Query: db.Model(&LLMChatRecord{})}, t.settledID, t.pendingID)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -92,7 +104,7 @@ func (t *TokenTotals) Read(db *gorm.DB) (all int64, byType map[InteractionType]i
 	total := tokenSums{}
 	total.add(t.settled)
 	if maxID > t.settledID {
-		recent, err := sumTokens(db, t.settledID, maxID)
+		recent, err := sumTokens(UsageRows{Query: db.Model(&LLMChatRecord{})}, t.settledID, maxID)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -107,15 +119,18 @@ func (t *TokenTotals) Read(db *gorm.DB) (all int64, byType map[InteractionType]i
 }
 
 // sumTokens sums total_tokens by interaction type for rows with
-// afterID < id <= uptoID.
-func sumTokens(db *gorm.DB, afterID, uptoID uint) (tokenSums, error) {
+// afterID < id <= uptoID, and the summaries in src, which have no id.
+func sumTokens(src UsageRows, afterID, uptoID uint) (tokenSums, error) {
 	var rows []struct {
 		InteractionType InteractionType
 		Total           int64
 	}
-	err := db.Model(&LLMChatRecord{}).
+	q := src.Query.Where("id > ? AND id <= ?", afterID, uptoID)
+	if src.Sealed {
+		q = src.Query.Where("((id > ? AND id <= ?) OR id IS NULL)", afterID, uptoID)
+	}
+	err := q.
 		Select("interaction_type, COALESCE(SUM(total_tokens), 0) AS total").
-		Where("id > ? AND id <= ?", afterID, uptoID).
 		Group("interaction_type").
 		Scan(&rows).Error
 	if err != nil {

@@ -184,7 +184,7 @@ func (c *compiler) permissions() error {
 			c.out.Warn(emit.WarnRequires, l.field, "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs.")
 		}
 		if files && l.effect != "allow" {
-			c.out.Warn(emit.WarnRequires, l.field, "OpenCode applies file rules to its file tools only. Searches and shell commands can still reach the files.")
+			c.out.Warn(emit.WarnNotEnforced, l.field, "OpenCode applies file rules to its file tools only. With a search or a shell command it can still do the same.")
 		}
 		if tools {
 			c.out.Partial(l.field, "OpenCode joins the names of an MCP server and its tool with a _. A rule for the server jira also matches a server whose name starts with jira_, if the rest fits.")

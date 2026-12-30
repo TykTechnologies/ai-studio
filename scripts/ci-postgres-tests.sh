@@ -152,6 +152,8 @@ ledger|.||_Postgres||./services/ledger/
 retention|.||_Postgres||./services/retention/
 # Tool rules of coding agents: decisions, their partitions and retention (TAS-109).
 toolrules|.||_Postgres||./services/toolrules/
+# The import of vendor usage, also by several replicas at once (TAS-112).
+vendorusage|.||_Postgres||./services/vendorusage/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget
@@ -198,9 +200,13 @@ ROOT_GOWORK=$ROOT/enterprise.work
 # measurement: it takes minutes with -race, and asserts response times.
 SKIP='^TestCredentialSync_FullSyncOf50000WhileValidating$'
 
-# For one package. go test's own limit is 10 minutes, which ./models/ comes
-# close to with four packages sharing the server; the job ends after 40.
+# For one package; go test's own limit is 10 minutes. The job ends after 60,
+# and the last packages start after about 40, so a longer limit for all of them
+# would let the job end first and lose the output of a test that hangs.
+# ./models/ takes about 20 minutes with four packages sharing the server. It
+# starts first (SLOW), so it can have more.
 TIMEOUT=20m
+MODELS_TIMEOUT=30m
 
 # --- Expand the suites into one run per package. ---------------------------
 linked=false
@@ -248,7 +254,8 @@ done
 
 # --- Run them. ----------------------------------------------------------------
 run_one() {
-	local i=$1 env=(DATABASE_URL="$(db_url "pg_t$i")") v tagflag=() runflag=()
+	local i=$1 env=(DATABASE_URL="$(db_url "pg_t$i")") v tagflag=() runflag=() timeout=$TIMEOUT
+	[[ ${pkgs[i]} != */midsommar/v2/models ]] || timeout=$MODELS_TIMEOUT
 	for v in ${vars[i]}; do
 		case $v in
 		*=own) env+=("${v%=own}=$(db_url "pg_t${i}_own")") ;;
@@ -259,7 +266,7 @@ run_one() {
 	[ -z "${runs[i]}" ] || runflag=(-run "${runs[i]}")
 	! root_ent "${dirs[i]}" "${tags[i]}" || env+=(GOWORK="$ROOT_GOWORK")
 	cd "${dirs[i]}" &&
-		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 -timeout "$TIMEOUT" -skip "$SKIP" "${runflag[@]}" "${pkgs[i]}" 2>&1 |
+		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 -timeout "$timeout" -skip "$SKIP" "${runflag[@]}" "${pkgs[i]}" 2>&1 |
 		"$TEE" tee "$OUT/run$i.json" >"$OUT/run$i.log"
 }
 

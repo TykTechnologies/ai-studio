@@ -25,11 +25,12 @@ export const formatThresholds = (thresholds) => {
 
 /**
  * The alert thresholds of one budget, kept apart from the form around it:
- * path is the budget's object ("/apps/3"), empty while there is none. applied
+ * path is the budget's object ("/apps/3"), empty while there is none, and url
+ * its settings where they are not below it. applied
  * is false until they are loaded, and stays false where the server does not
  * use them; the field is then not shown. save() answers an error text, or null.
  */
-export const useBudgetAlerts = (path) => {
+export const useBudgetAlerts = (path, url = path && `${path}/budget-settings`) => {
   const [settings, setSettings] = useState(null);
   const [text, setText] = useState("");
   const show = useCallback((data) => {
@@ -39,15 +40,15 @@ export const useBudgetAlerts = (path) => {
 
   useEffect(() => {
     show(null);
-    if (!path) return undefined;
+    if (!url) return undefined;
     let live = true;
-    Promise.resolve(apiClient.get(`${path}/budget-settings`))
+    Promise.resolve(apiClient.get(url))
       .then((r) => live && show(r?.data?.data ?? null))
       .catch(() => {}); // not licensed or not readable: not shown
     return () => {
       live = false;
     };
-  }, [path, show]);
+  }, [url, show]);
 
   return useMemo(() => {
     const applied = settings?.applied === true;
@@ -68,7 +69,7 @@ export const useBudgetAlerts = (path) => {
         if (!dirty) return null;
         if (error) return error;
         try {
-          const r = await apiClient.patch(`${path}/budget-settings`, { alert_thresholds: thresholds });
+          const r = await apiClient.patch(url, { alert_thresholds: thresholds });
           show(r.data.data);
           return null;
         } catch (err) {
@@ -76,7 +77,7 @@ export const useBudgetAlerts = (path) => {
         }
       },
     };
-  }, [settings, text, path, show]);
+  }, [settings, text, url, show]);
 };
 
 /** The field for useBudgetAlerts; nothing where the server does not use thresholds. */

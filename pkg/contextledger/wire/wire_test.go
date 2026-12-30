@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -43,6 +44,9 @@ func fullCall() *Call {
 		}},
 		Tools: []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: hash(16), Flags: []string{contextledger.FlagBidi}},
 			{Tool: "Read", HashVersion: 1, Hash: hash(17)}},
+		Files: []models.FileSighting{{Name: "CLAUDE.md", HashVersion: 2, Hash: hash(19), PathHash: hash(20), Confidence: "high",
+			Flags: []string{contextledger.FlagBidi, contextledger.FlagChanged, contextledger.FlagHidden, contextledger.FlagPartial, contextledger.FlagTags, contextledger.FlagCombined, contextledger.FlagCut}},
+			{Name: "style.md", HashVersion: 2, Hash: hash(21), PathHash: hash(22), Confidence: "low"}},
 		AgentType: "claude_code", SpanID: hash(18)[:8],
 		IntegrityCaller: models.IntegrityCaller{TraceSession: "declared", EndUser: "end user", OnBehalfOf: "subject"},
 	}
@@ -52,6 +56,11 @@ func send(t *testing.T, c *Call) *pb.LedgerCallProto {
 	t.Helper()
 	msg, err := proto.Marshal(ToProto(c))
 	require.NoError(t, err)
+	return unmarshal(t, msg)
+}
+
+func unmarshal(t *testing.T, msg []byte) *pb.LedgerCallProto {
+	t.Helper()
 	p := &pb.LedgerCallProto{}
 	require.NoError(t, proto.Unmarshal(msg, p))
 	return p
@@ -71,10 +80,15 @@ func TestRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, full, got)
 
+	full.Tools = nil // files alone say whose they are too
+	got, err = FromProto(send(t, full), "edge-1")
+	require.NoError(t, err)
+	assert.Equal(t, full, got)
+
 	// What a call does not have stays NULL.
 	first := fullCall()
 	c, b := first.Call, first.Blocks[0]
-	first.Tools, first.AgentType, first.SpanID, first.IntegrityCaller = nil, "", nil, models.IntegrityCaller{}
+	first.Tools, first.Files, first.AgentType, first.SpanID, first.IntegrityCaller = nil, nil, "", nil, models.IntegrityCaller{}
 	c.Delta, c.ParentCallID, c.KeptBlocks, c.ReasoningTokens, c.CacheMarkers = contextledger.DeltaFirst, nil, 0, nil, nil
 	c.StaticDigestReceived, c.ChainHashReceived, c.SettingsDigestReceived, c.PromptCacheKey, c.PromptCacheKeyReceived = nil, nil, nil, nil, nil
 	b.Part, b.ChainHash, b.ToolRef, b.ClassifierLLMID, b.Confidence = contextledger.PartOutput, nil, nil, nil, nil
@@ -121,6 +135,84 @@ func TestFromProto_ToolDefinitions(t *testing.T) {
 		assert.Len(t, got.Blocks, 1, name)
 		assert.Contains(t, []int{0, 8}, len(got.SpanID), name)
 	}
+}
+
+// Nor instruction files, of which a name must not be a path.
+func TestFromProto_InstructionFiles(t *testing.T) {
+	long := strings.Repeat("x", 256)
+	file := func(change func(f *pb.InstructionFileProto)) func(*pb.LedgerCallProto) {
+		return func(p *pb.LedgerCallProto) { change(p.InstructionFiles[0]) }
+	}
+	for name, c := range map[string]struct {
+		change func(p *pb.LedgerCallProto)
+		want   int
+	}{
+		"no version":     {func(p *pb.LedgerCallProto) { p.InstructionFileVersion = 0 }, 0},
+		"version":        {func(p *pb.LedgerCallProto) { p.InstructionFileVersion = 1 << 20 }, 0},
+		"no tools":       {func(p *pb.LedgerCallProto) { p.ToolDefinitions, p.ToolPinVersion = nil, 0 }, 2},
+		"nil":            {func(p *pb.LedgerCallProto) { p.InstructionFiles[0] = nil }, 1},
+		"no name":        {file(func(f *pb.InstructionFileProto) { f.Name = "" }), 1},
+		"long name":      {file(func(f *pb.InstructionFileProto) { f.Name = long }), 1},
+		"path":           {file(func(f *pb.InstructionFileProto) { f.Name = "work/CLAUDE.md" }), 1},
+		"Windows path":   {file(func(f *pb.InstructionFileProto) { f.Name = `C:\CLAUDE.md` }), 1},
+		"hash":           {file(func(f *pb.InstructionFileProto) { f.Hash = nil }), 1},
+		"path hash":      {file(func(f *pb.InstructionFileProto) { f.PathHash = []byte{1} }), 1},
+		"confidence":     {file(func(f *pb.InstructionFileProto) { f.Confidence = "sure" }), 1},
+		"flag":           {file(func(f *pb.InstructionFileProto) { f.Flags[0] = long[:33] }), 1},
+		"too many flags": {file(func(f *pb.InstructionFileProto) { f.Flags = strings.Split("a,b,c,d,e,f,g,h,i", ",") }), 1},
+	} {
+		p := send(t, fullCall())
+		c.change(p)
+		got, err := FromProto(p, "edge-1")
+		require.NoError(t, err, name)
+		assert.Len(t, got.Files, c.want, name)
+		assert.Len(t, got.Blocks, 1, name)
+		assert.Equal(t, "claude_code", got.AgentType, name)
+	}
+}
+
+// Administrators read the names, whatever an edge sent.
+func TestFromProto_InstructionFileNames(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles[0].Name, p.InstructionFiles[1].Name = "CLAUDE\u202e.md", "a\n\x1b[2K.md"
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	require.Len(t, got.Files, 2)
+	assert.Equal(t, "CLAUDE<U+202E>.md", got.Files[0].Name)
+	assert.Equal(t, "a<U+000A><U+001B>[2K.md", got.Files[1].Name)
+}
+
+// An edge gives only the flags it has: whether a file needs approval is for the
+// hub to say, and another word says nothing.
+func TestFromProto_Flags(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles[1].Flags = []string{models.FlagNotApproved, contextledger.FlagPath, "a\x1b[2K"}
+	p.ToolDefinitions[1].Flags = []string{models.FlagNotApproved}
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	require.Len(t, got.Files, 2)
+	require.Len(t, got.Tools, 2)
+	assert.Equal(t, []string{contextledger.FlagPath}, got.Files[1].Flags)
+	assert.Empty(t, got.Tools[1].Flags)
+}
+
+// The hub has the limit of an edge too: of more files it takes those that hide
+// something first, and the rest of the call.
+func TestFromProto_TooManyInstructionFiles(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles = p.InstructionFiles[:0]
+	hash := make([]byte, len(contextledger.Hash{}))
+	for i := range contextledger.MaxFiles + 10 {
+		p.InstructionFiles = append(p.InstructionFiles, &pb.InstructionFileProto{Name: fmt.Sprint(i, ".md"), Hash: hash, PathHash: hash, Confidence: "low"})
+	}
+	p.InstructionFiles[contextledger.MaxFiles+3].Flags = []string{contextledger.FlagTags}
+	p.InstructionFiles[contextledger.MaxFiles+9].Flags = []string{contextledger.FlagPath}
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	assert.Len(t, got.Blocks, 1)
+	require.Len(t, got.Files, contextledger.MaxFiles)
+	assert.Equal(t, []string{"0.md", "509.md", "515.md", "521.md"},
+		[]string{got.Files[0].Name, got.Files[509].Name, got.Files[510].Name, got.Files[511].Name})
 }
 
 func TestFromProto_Refuses(t *testing.T) {

@@ -205,7 +205,7 @@ func TestPolicyClients_Postgres(t *testing.T) {
 		assert.True(t, after.TokenIssuedAt.Equal(row.TokenIssuedAt))
 
 		// A project's assignment replaces the Studio-wide one, and back.
-		_, err = s.packs.Rollback("eng", "1")
+		_, _, err = s.packs.Rollback("eng", "1", 1)
 		require.NoError(t, err)
 		assert.Equal(t, PolicyStatePending, s.list(t, PolicyClientFilter{})[0].State)
 		RecordPolicyServed(db, token, "eng", "1", models.PolicyViaManagedSettings, "")

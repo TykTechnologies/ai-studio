@@ -1,0 +1,139 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/rbac"
+)
+
+type decisionPage struct {
+	Data []struct {
+		ID        string `json:"decision_id"`
+		UserName  string `json:"user_name"`
+		UserEmail string `json:"user_email"`
+	}
+	NextCursor *string `json:"next_cursor"`
+}
+
+func (p decisionPage) ids() string {
+	var out string
+	for _, d := range p.Data {
+		out += d.ID[:1]
+	}
+	return out
+}
+
+func TestToolDecisionsAPI(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for _, d := range []models.ToolDecision{
+		{DecisionID: "a-00000000000000", DecidedAt: now, UserID: f.member.ID, Outcome: "deny", PackID: "eng", RuleID: "rm"},
+		{DecisionID: "b-00000000000000", DecidedAt: now.Add(-time.Minute), UserID: f.member.ID, SessionID: "s", Gap: "not_evaluable"},
+		{DecisionID: "c-00000000000000", DecidedAt: now.Add(-2 * time.Minute), UserID: f.admin.ID, AgentType: models.AgentTypeCodex, Outcome: "ask"},
+		{DecisionID: "d-00000000000000", DecidedAt: now.Add(-3 * 24 * time.Hour), UserID: 99999, Outcome: "allow"},
+	} {
+		d.ReceivedAt, d.ToolKind = now, "shell"
+		require.NoError(t, db.Create(&d).Error)
+	}
+	get := func(query string) (int, decisionPage) {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decisions"+query, nil, f.admin.APIKey)
+		if w.Code == http.StatusOK {
+			assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
+		var out decisionPage
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return w.Code, out
+	}
+	at := func(ago time.Duration) string { return url.QueryEscape(now.Add(-ago).Format(time.RFC3339Nano)) }
+	week := "&from=" + at(7*24*time.Hour)
+	for query, want := range map[string]string{
+		"":                               "abc", // of the last day
+		"?" + week:                       "abcd",
+		"?to=" + at(24*time.Hour) + week: "d",
+		"?from=" + at(time.Minute):       "ab",
+		"?agent_type=codex":              "c",
+		"?session_id=s":                  "b",
+		"?pack_id=eng&rule_id=rm":        "a",
+		"?rule_id=other":                 "",
+		"?outcome=deny":                  "a",
+		"?outcome=none":                  "b",
+		"?outcome=ask":                   "c",
+		"?outcome=allow" + week:          "d",
+		"?gap=any":                       "b",
+		"?gap=none":                      "ac",
+		"?gap=not_evaluable":             "b",
+		"?user_id=99999" + week:          "d",
+	} {
+		code, out := get(query)
+		assert.Equal(t, http.StatusOK, code, query)
+		assert.Equal(t, want, out.ids(), query)
+		assert.Nil(t, out.NextCursor, query)
+	}
+	_, page := get("?limit=2")
+	assert.Equal(t, "ab", page.ids())
+	assert.Equal(t, f.member.Email, page.Data[0].UserEmail)
+	require.NotNil(t, page.NextCursor)
+	_, page = get("?limit=2&cursor=" + *page.NextCursor)
+	assert.Equal(t, "c", page.ids())
+	assert.Nil(t, page.NextCursor)
+
+	for _, query := range []string{"?from=x", "?to=yesterday", "?user_id=0", "?user_id=x", "?outcome=maybe", "?limit=0", "?limit=201", "?limit=abc", "?cursor=x",
+		"?from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z"} {
+		code, _ := get(query)
+		assert.Equal(t, http.StatusBadRequest, code, query)
+	}
+	assert.Equal(t, http.StatusForbidden, apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decisions", nil, f.member.APIKey).Code)
+	withDeviceGrant(t, false)
+	code, _ := get("")
+	assert.Equal(t, http.StatusPaymentRequired, code)
+}
+
+func TestToolDecisionsAPI_Rights(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("custom roles grant only in Enterprise")
+	}
+	withDeviceGrant(t, true)
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	now := time.Now().UTC()
+	require.NoError(t, db.Create(&models.ToolDecision{DecisionID: "a-00000000000000", DecidedAt: now, ReceivedAt: now, UserID: f.member.ID, ToolKind: "shell"}).Error)
+	for name, tc := range map[string]struct {
+		perms []string
+		want  int
+		email string
+	}{
+		"others":    {[]string{"policy-packs:read", "users:read", "compliance:read"}, http.StatusForbidden, ""},
+		"decisions": {[]string{"tool-decisions:read"}, http.StatusOK, ""},
+		"both":      {[]string{"tool-decisions:read", "users:read"}, http.StatusOK, f.member.Email},
+	} {
+		role := &models.Role{Name: name, Slug: name, Permissions: tc.perms}
+		require.NoError(t, db.Create(role).Error)
+		u := models.NewUser()
+		u.Email, u.Name, u.Password, u.EmailVerified = name+"@tyk.io", name, "hash", true
+		require.NoError(t, u.Create(db))
+		require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: u.ID, RoleID: role.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
+		w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decisions", nil, u.APIKey)
+		require.Equal(t, tc.want, w.Code, name)
+		if tc.want != http.StatusOK {
+			continue
+		}
+		var out decisionPage
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		require.Len(t, out.Data, 1)
+		assert.Equal(t, tc.email, out.Data[0].UserEmail, name)
+		assert.Equal(t, tc.email != "", out.Data[0].UserName != "", name)
+	}
+}

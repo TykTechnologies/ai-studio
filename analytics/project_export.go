@@ -44,17 +44,25 @@ const recordSumsSQL = "COALESCE(r.prompt_tokens, 0), COALESCE(r.response_tokens,
 	"COALESCE(r.cache_read_prompt_tokens, 0), COALESCE(r.cache_write_prompt_tokens, 0), " +
 	"COALESCE(r.total_tokens, 0), COALESCE(r.cost, 0)"
 
+// usageSumsSQL is recordSumsSQL for models.ReadUsage.
+var usageSumsSQL = strings.ReplaceAll(recordSumsSQL, "r.", "llm_chat_records.")
+
 // projectRecords is the filtered record query; the alias is r.
 func projectRecords(ctx context.Context, db *gorm.DB, f ProjectExportFilter) *gorm.DB {
 	q := db.WithContext(ctx).Table("llm_chat_records AS r").
 		Where("r.deleted_at IS NULL AND r.time_stamp >= ? AND r.time_stamp < ?", f.Start, f.End)
+	return f.projects(q, "r.project_id")
+}
+
+// projects narrows q to the projects of f. column is the record's project_id.
+func (f ProjectExportFilter) projects(q *gorm.DB, column string) *gorm.DB {
 	if f.ProjectIDs == nil {
-		return q.Where("r.project_id IS NOT NULL")
+		return q.Where(column + " IS NOT NULL")
 	}
 	if len(f.ProjectIDs) == 0 {
 		return q.Where("1 = 0")
 	}
-	return q.Where("r.project_id IN ?", f.ProjectIDs)
+	return q.Where(column+" IN ?", f.ProjectIDs)
 }
 
 // csvSafe neutralises cells a spreadsheet would read as a formula (names,
@@ -227,18 +235,26 @@ type chargebackSums struct {
 }
 
 // WriteChargeback writes spend per period × budget code (× member when
-// byMember) × currency. Records are read one at a time and summed per
-// group, so memory grows with the number of rows written, not with the
-// records. Periods are cut to the range: period_start and period_end are
-// the first and last day of the period inside it. A project whose code was
-// renamed has one row per code it was charged under.
+// byMember) × currency. Records, or the summaries of sealed days, are read one
+// at a time and summed per group, so memory grows with the number of rows
+// written, not with the records. Periods are cut to the range: period_start and
+// period_end are the first and last day of the period inside it. A project whose
+// code was renamed has one row per code it was charged under.
 func WriteChargeback(ctx context.Context, db *gorm.DB, f ProjectExportFilter, period string, byMember bool, w io.Writer) error {
 	if !ValidChargebackPeriod(period) {
 		return fmt.Errorf("unknown chargeback period %q", period)
 	}
-	rows, err := projectRecords(ctx, db, f).
-		Select("r.time_stamp, r.project_id, COALESCE(r.budget_code, '') AS budget_code, r.user_id, " +
-			recordCurrencySQL + " AS currency, " + recordSumsSQL).
+	src, err := readUsage(db.WithContext(ctx), f.Start, f.End)
+	if err != nil {
+		return err
+	}
+	requests := "1"
+	if src.Sealed {
+		requests = "llm_chat_records.requests"
+	}
+	rows, err := f.projects(src.Query, "project_id").
+		Select("time_stamp, project_id, COALESCE(budget_code, '') AS budget_code, user_id, " +
+			budget.CurrencySQL + " AS currency, " + requests + " AS requests, " + usageSumsSQL).
 		Rows()
 	if err != nil {
 		return err
@@ -247,18 +263,19 @@ func WriteChargeback(ctx context.Context, db *gorm.DB, f ProjectExportFilter, pe
 	projectIDs, userIDs := map[uint]bool{}, map[uint]bool{}
 	for rows.Next() {
 		var (
-			ts                                           time.Time
+			ts                                           ScanTime // text on SQLite when some days are sealed
 			projectID                                    *uint
 			code, currency                               string
 			userID                                       uint
+			requests                                     int64
 			prompt, response, cacheRead, cacheWrite, tot int64
 			cost                                         float64
 		)
-		if err := rows.Scan(&ts, &projectID, &code, &userID, &currency, &prompt, &response, &cacheRead, &cacheWrite, &tot, &cost); err != nil {
+		if err := rows.Scan(&ts, &projectID, &code, &userID, &currency, &requests, &prompt, &response, &cacheRead, &cacheWrite, &tot, &cost); err != nil {
 			rows.Close()
 			return err
 		}
-		k := chargebackKey{period: PeriodStart(period, ts), code: code, currency: currency}
+		k := chargebackKey{period: PeriodStart(period, ts.Time), code: code, currency: currency}
 		if projectID != nil {
 			k.projectID = *projectID
 			projectIDs[k.projectID] = true
@@ -272,7 +289,7 @@ func WriteChargeback(ctx context.Context, db *gorm.DB, f ProjectExportFilter, pe
 			s = &chargebackSums{}
 			sums[k] = s
 		}
-		s.requests++
+		s.requests += requests
 		s.prompt += prompt
 		s.response += response
 		s.cacheRead += cacheRead

@@ -476,6 +476,14 @@ func (s *ControlServer) SetEdgeBudgetSource(src EdgeBudgetSource) {
 	}
 }
 
+// SetIdentityAlerts has the budget sync raise the alerts of budgets per
+// signed-in user and agent type (Enterprise).
+func (s *ControlServer) SetIdentityAlerts(raise func([]budget.IdentityBudgetData)) {
+	if s.budgetSyncService != nil {
+		s.budgetSyncService.SetIdentityAlerts(raise)
+	}
+}
+
 // Start listens on the configured host and port and serves the gRPC control
 // server until Stop is called.
 func (s *ControlServer) Start() error {
