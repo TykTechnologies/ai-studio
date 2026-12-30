@@ -253,10 +253,10 @@ func TestIntegrityAlertLimit_Raised_Postgres(t *testing.T) {
 // Two replicas that store other versions of an App at once open no more than the
 // limit together, and do not wait for each other for ever.
 func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
 	for name, f := range floods {
 		t.Run(name, func(t *testing.T) {
-			db := pgtest.OpenPostgres(t, pgtest.MaxConns)
-			migrateFiles(t, db)
 			now := time.Now().UTC()
 			const replicas, batches, each = 4, 10, 60
 			results := make([]opened, replicas)
@@ -289,7 +289,7 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 				all.TooMany += r.TooMany
 			}
 			assert.Equal(t, opened{2*alertsPerDay + 5, 2}, all)
-			assert.EqualValues(t, 2*alertsPerDay+5, count(t, db, "integrity_alerts"))
+			assert.EqualValues(t, 2*alertsPerDay+5, count(t, db.Where("kind = ?", f.kind), "integrity_alerts"))
 			for _, app := range []uint{1, 2} {
 				l := f.limit(t, db, app)
 				assert.EqualValues(t, alertsPerDay, l.Opened)
@@ -302,10 +302,10 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 
 // Two replicas that open the alert of one version at once count it once.
 func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
 	for name, f := range floods {
 		t.Run(name, func(t *testing.T) {
-			db := pgtest.OpenPostgres(t, pgtest.MaxConns)
-			migrateFiles(t, db)
 			now := time.Now().UTC()
 			f.see(t, db, now, f.call(1, 0, 3, now))
 			require.NoError(t, db.Exec("DELETE FROM integrity_alerts").Error)
@@ -404,11 +404,11 @@ func TestAppDelete_IntegrityAlertLimits(t *testing.T) {
 // A client that floods one tool or file name does not make every later call read
 // all of its versions to find the approved one.
 func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 1)
+	migrateFiles(t, db)
+	versionIndexes(t, db)
 	for name, f := range floods {
 		t.Run(name, func(t *testing.T) {
-			db := pgtest.OpenPostgres(t, 1)
-			migrateFiles(t, db)
-			versionIndexes(t, db)
 			now := time.Now().UTC()
 			f.see(t, db, now, f.call(1, 0, 1, now))
 			require.NoError(t, db.Exec("UPDATE "+f.table+" SET status = 'approved', approved_at = now()").Error)
@@ -426,7 +426,7 @@ func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
 			require.NoError(t, db.Exec("ANALYZE").Error)
 
 			var approved []string
-			require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan", func(tx *gorm.DB) {
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan "+name, func(tx *gorm.DB) {
 				sql := tx.Statement.SQL.String()
 				if tx.Statement.Table != f.table || !strings.Contains(sql, "status = 'approved'") {
 					return
