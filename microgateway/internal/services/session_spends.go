@@ -98,9 +98,10 @@ func (s *SessionSpends) key(of budget.Session) (own, root sessionKey) {
 	if of.ParentID != "" {
 		root.id = models.BoundTraceIdentity(of.ParentID)
 	}
-	first := root
+	first, now := root, s.now()
 	for p := s.parents[root]; p != nil; p = s.parents[root] {
 		root.id = p.id
+		p.last = now // in use, though it may spend nothing itself
 	}
 	if p := s.parents[first]; p != nil {
 		p.id = root.id // the next walk is short
