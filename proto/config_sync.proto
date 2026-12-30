@@ -120,6 +120,11 @@ message ProvisionTokenClientRequest {
   // answer is READY, with the App, or REFUSED. An older control plane
   // answers REFUSED, as the request names no client.
   uint32 agent_app_id = 7;
+  // app_id asks for an App of any kind as it is now: one the edge serves for
+  // a token and has not refreshed for a while. The answer is READY, with the
+  // App (which may be inactive), or REFUSED when the edge's namespace has no
+  // such App. An older control plane answers REFUSED.
+  uint32 app_id = 8;
 }
 
 // ProvisionTokenClientResponse says what the edge does with the client.

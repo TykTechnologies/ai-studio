@@ -290,3 +290,42 @@ func TestProvisionTokenClient_AgentApp(t *testing.T) {
 		assert.Nil(t, resp.App, name)
 	}
 }
+
+// An edge asks for an App it serves for a token by its ID: it gets any kind of
+// App its namespace has, as it is now, also one that is switched off.
+func TestProvisionTokenClient_AppAsItIsNow(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	plain := tokenClientApp(t, db, "plain", "", models.TokenBindingApproved)
+	eu := tokenClientApp(t, db, "eu", "eu", models.TokenBindingApproved)
+	off := &models.App{Name: "off"}
+	require.NoError(t, off.Create(db))
+	require.NoError(t, db.Model(off).UpdateColumn("is_active", false).Error) // the column's default is true
+	gone := tokenClientApp(t, db, "gone", "", models.TokenBindingApproved)
+	require.NoError(t, db.Delete(gone).Error)
+	llm := &models.LLM{Name: "Granted", Vendor: models.OPENAI, Active: true}
+	require.NoError(t, db.Create(llm).Error)
+	require.NoError(t, db.Model(plain).Association("LLMs").Append(llm))
+
+	ask := func(id uint) *pb.ProvisionTokenClientResponse {
+		t.Helper()
+		resp, err := server.ProvisionTokenClient(edgeCtx("default"), &pb.ProvisionTokenClientRequest{AppId: uint32(id)})
+		require.NoError(t, err)
+		return resp
+	}
+	resp := ask(plain.ID)
+	require.Equal(t, pb.ProvisionTokenClientResponse_READY, resp.Status, resp.Reason)
+	assert.Equal(t, []uint32{uint32(llm.ID)}, resp.App.LlmIds)
+	require.NoError(t, db.Model(plain).Association("LLMs").Clear())
+	assert.Empty(t, ask(plain.ID).App.LlmIds)
+
+	resp = ask(off.ID)
+	require.Equal(t, pb.ProvisionTokenClientResponse_READY, resp.Status, resp.Reason)
+	assert.False(t, resp.App.IsActive)
+
+	for name, id := range map[string]uint{"another namespace": eu.ID, "deleted": gone.ID, "unknown": 99999} {
+		resp = ask(id)
+		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, name)
+		assert.Nil(t, resp.App, name)
+	}
+}

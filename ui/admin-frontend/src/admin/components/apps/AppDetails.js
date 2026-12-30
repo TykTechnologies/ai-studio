@@ -210,7 +210,6 @@ const AppDetails = () => {
     severity: "success",
   });
   const [resetBudgetDialogOpen, setResetBudgetDialogOpen] = useState(false);
-  const [resetBudgetSuccessDialogOpen, setResetBudgetSuccessDialogOpen] = useState(false);
 
   const {
     page,
@@ -467,8 +466,13 @@ const AppDetails = () => {
       fetchTokenUsageAndCost();
       fetchAppDetails();
 
-      // Show success dialog prompting user to update edge configurations
-      setResetBudgetSuccessDialogOpen(true);
+      // Edges bring the App again by themselves: no push is waiting.
+      setSnackbar({
+        open: true,
+        message:
+          "Budget period reset. Connected edge gateways apply it within 5 minutes by default; you don't need to push a configuration.",
+        severity: "success",
+      });
     } catch (error) {
       console.error("Error resetting budget", error);
       setSnackbar({
@@ -1310,25 +1314,6 @@ const AppDetails = () => {
         titleColor="text.warningDefault"
         backgroundColor="background.surfaceWarningDefault"
         borderColor="border.warningDefault"
-        primaryButtonComponent="primary"
-      />
-
-      <ConfirmationDialog
-        open={resetBudgetSuccessDialogOpen}
-        title="Budget Reset Successfully"
-        message="The budget period has been reset. To apply this change to edge gateways, you need to push a configuration update from the Edge Gateways page."
-        confirmText="Would you like to go to the Edge Gateways page now?"
-        buttonLabel="Go to Edge Gateways"
-        onConfirm={() => {
-          setResetBudgetSuccessDialogOpen(false);
-          navigate("/admin/edge-gateways");
-        }}
-        onCancel={() => setResetBudgetSuccessDialogOpen(false)}
-        iconName="hexagon-check"
-        iconColor="text.successDefault"
-        titleColor="text.successDefault"
-        backgroundColor="background.surfaceSuccessDefault"
-        borderColor="border.successDefault"
         primaryButtonComponent="primary"
       />
     </>

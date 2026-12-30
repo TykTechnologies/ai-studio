@@ -35,12 +35,13 @@ func (s *ControlServer) SetTokenClientProvisioner(p TokenClientProvisioner) {
 // auto-provisioned an App when the token's permissions match template
 // mappings (the provisioner matches them itself); a client whose App awaits
 // approval is PENDING. Anything else is REFUSED. A request with an
-// agent_app_id is for that agent App (readyAgentApp) and provisions nothing.
+// agent_app_id is for that agent App (readyAgentApp) and one with an app_id for
+// that App as it is now; neither provisions anything.
 func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
 	refused := func(reason string) (*pb.ProvisionTokenClientResponse, error) {
 		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: reason}, nil
 	}
-	if req.AgentAppId == 0 && (req.IssuerId == 0 || req.ClientId == "") {
+	if req.AgentAppId == 0 && req.AppId == 0 && (req.IssuerId == 0 || req.ClientId == "") {
 		return refused("the request names no issuer or client")
 	}
 	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
@@ -54,6 +55,21 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 		resp, err := s.readyAgentApp(namespace, req.AgentAppId)
 		if resp == nil && err == nil {
 			return refused("the agent App is not live for this edge's namespace")
+		}
+		return resp, err
+	}
+	if req.AppId != 0 {
+		// Whatever its state: an edge that holds the App must learn that it
+		// was switched off. It gets every App of its namespace with the
+		// configuration anyway.
+		if ok, err := s.tokenClientAppInNamespace(uint(req.AppId), namespace); err != nil {
+			return nil, err
+		} else if !ok {
+			return refused("this edge's namespace has no such App")
+		}
+		resp, err := s.readyApp(req.AppId)
+		if resp == nil && err == nil {
+			return refused("this edge's namespace has no such App")
 		}
 		return resp, err
 	}

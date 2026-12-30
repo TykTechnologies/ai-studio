@@ -357,7 +357,12 @@ type ProvisionTokenClientRequest struct {
 	// sent a live binding of (a workload's SPIFFE ID) and does not hold. The
 	// answer is READY, with the App, or REFUSED. An older control plane
 	// answers REFUSED, as the request names no client.
-	AgentAppId    uint32 `protobuf:"varint,7,opt,name=agent_app_id,json=agentAppId,proto3" json:"agent_app_id,omitempty"`
+	AgentAppId uint32 `protobuf:"varint,7,opt,name=agent_app_id,json=agentAppId,proto3" json:"agent_app_id,omitempty"`
+	// app_id asks for an App of any kind as it is now: one the edge serves for
+	// a token and has not refreshed for a while. The answer is READY, with the
+	// App (which may be inactive), or REFUSED when the edge's namespace has no
+	// such App. An older control plane answers REFUSED.
+	AppId         uint32 `protobuf:"varint,8,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -437,6 +442,13 @@ func (x *ProvisionTokenClientRequest) GetPermissions() []string {
 func (x *ProvisionTokenClientRequest) GetAgentAppId() uint32 {
 	if x != nil {
 		return x.AgentAppId
+	}
+	return 0
+}
+
+func (x *ProvisionTokenClientRequest) GetAppId() uint32 {
+	if x != nil {
+		return x.AppId
 	}
 	return 0
 }
@@ -7679,7 +7691,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"\x06SYNCED\x10\x01\x12\v\n" +
 	"\aREFUSED\x10\x02\x12\x11\n" +
-	"\rINVALID_TOKEN\x10\x03\"\xf8\x01\n" +
+	"\rINVALID_TOKEN\x10\x03\"\x8f\x02\n" +
 	"\x1bProvisionTokenClientRequest\x12\x17\n" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12%\n" +
 	"\x0eedge_namespace\x18\x02 \x01(\tR\redgeNamespace\x12\x1b\n" +
@@ -7688,7 +7700,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\tclient_id\x18\x05 \x01(\tR\bclientId\x12 \n" +
 	"\vpermissions\x18\x06 \x03(\tR\vpermissions\x12 \n" +
 	"\fagent_app_id\x18\a \x01(\rR\n" +
-	"agentAppId\"\x88\x02\n" +
+	"agentAppId\x12\x15\n" +
+	"\x06app_id\x18\b \x01(\rR\x05appId\"\x88\x02\n" +
 	"\x1cProvisionTokenClientResponse\x12I\n" +
 	"\x06status\x18\x01 \x01(\x0e21.microgateway.ProvisionTokenClientResponse.StatusR\x06status\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\x12)\n" +

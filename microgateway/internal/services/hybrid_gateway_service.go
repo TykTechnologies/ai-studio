@@ -92,6 +92,10 @@ type HybridGatewayService struct {
 	// (the app with its LLMs, tools and datasources: five or more queries).
 	// Invalidated by any configuration write; see database.GenCache.
 	apps *database.GenCache[uint, *database.App]
+
+	// appRefresh keeps the Apps of requests that present a token, not an
+	// App key, up to date (app_refresh.go).
+	appRefresh appRefresher
 }
 
 // NewHybridGatewayService creates a hybrid gateway service for edge instances.

@@ -1,0 +1,160 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/singleflight"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+)
+
+const (
+	// appRefreshTimeout bounds one question about an App.
+	appRefreshTimeout = 2 * time.Second
+	// appRefreshPause is how long no App is asked about after a question
+	// failed, so that a control plane that is away does not slow down every
+	// request.
+	appRefreshPause = 10 * time.Second
+	// appRefreshMax bounds the Apps remembered; beyond it the due ones are
+	// forgotten first.
+	appRefreshMax = 10000
+)
+
+// appRefresher remembers when this edge last asked the control plane about an
+// App.
+//
+// An App edit is live on edges without a push: an App key's validation brings
+// the App again after EDGE_TOKEN_CACHE_TTL. A request with an identity
+// provider's token, a Workload Authorization Grant's or an MCP access token
+// has no such validation, so its App is asked about here, at the same
+// interval. Without it a grant removed in Studio went on working until the
+// next push.
+type appRefresher struct {
+	flight singleflight.Group
+
+	mu     sync.Mutex
+	asked  map[uint]*appAsked
+	paused time.Time // no question before
+}
+
+type appAsked struct {
+	at         time.Time
+	refreshing bool // a refresh ahead of the TTL has been started
+}
+
+// GetAppByID returns the App of a request that presented a token, refreshed
+// from the control plane when it is due.
+func (h *HybridGatewayService) GetAppByID(id uint) (interface{}, error) {
+	h.refreshApp(id)
+	return h.DatabaseGatewayService.GetAppByID(id)
+}
+
+// refreshApp asks the control plane about the App when it was last asked more
+// than EDGE_TOKEN_CACHE_TTL ago, or never, and stores the answer; the request
+// waits. From refreshAheadFraction of the TTL on, one request starts that in
+// the background, so requests for an App in use do not wait. When the control
+// plane does not answer, the App this edge holds is served.
+func (h *HybridGatewayService) refreshApp(id uint) {
+	resolver, ok := h.edgeClient.(TokenClientResolver)
+	if !ok || id == 0 {
+		return
+	}
+	now := time.Now()
+	if h.credentials != nil && h.credentials.Trusted(now) {
+		return // full credential sync brings every changed App
+	}
+	var ttl time.Duration // without a token cache, keys are validated on every request too
+	if h.cacheConfig.TokenCacheEnabled {
+		ttl = h.cacheConfig.TokenCacheTTL
+	}
+
+	r := &h.appRefresh
+	r.mu.Lock()
+	if now.Before(r.paused) {
+		r.mu.Unlock()
+		return
+	}
+	if a := r.asked[id]; a != nil && now.Sub(a.at) < ttl {
+		ahead := !a.refreshing && now.Sub(a.at) >= time.Duration(float64(ttl)*refreshAheadFraction)
+		if ahead {
+			a.refreshing = true
+		}
+		r.mu.Unlock()
+		if ahead {
+			go h.fetchApp(resolver, id, ttl)
+		}
+		return
+	}
+	r.mu.Unlock()
+	h.fetchApp(resolver, id, ttl)
+}
+
+// fetchApp asks about the App, once for all requests that wait for it.
+func (h *HybridGatewayService) fetchApp(resolver TokenClientResolver, id uint, ttl time.Duration) {
+	_, _, _ = h.appRefresh.flight.Do(strconv.FormatUint(uint64(id), 10), func() (any, error) {
+		started := time.Now()
+		err := h.fetchAppOnce(resolver, id)
+		h.appRefresh.done(id, started, ttl, err)
+		if err != nil && h.warnings.Allow("app-refresh") {
+			log.Warn().Err(err).Uint("app_id", id).Msg("Could not refresh an App from the control plane; serving the App this gateway holds")
+		}
+		return nil, nil
+	})
+}
+
+func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uint) error {
+	ctx, cancel := context.WithTimeout(context.Background(), appRefreshTimeout)
+	defer cancel()
+	resp, err := resolver.ProvisionTokenClient(ctx, &pb.ProvisionTokenClientRequest{AppId: uint32(id)})
+	if err != nil {
+		return err
+	}
+	if resp.Status != pb.ProvisionTokenClientResponse_READY {
+		// The App is gone from this namespace, which ends its tokens in
+		// their own ways, or the control plane is older than this question.
+		log.Debug().Uint("app_id", id).Str("reason", resp.Reason).Msg("The control plane did not send an App this gateway asked about")
+		return nil
+	}
+	if resp.App == nil || resp.App.Id != uint32(id) {
+		return errors.New("the control plane answered with another App or none")
+	}
+	if err := storePulledApp(h.db, resp.App); err != nil {
+		return err
+	}
+	// After the commit: a lookup that ran during the store cached the old App.
+	database.BumpConfigGeneration()
+	return nil
+}
+
+// done records a question started at started.
+func (r *appRefresher) done(id uint, started time.Time, ttl time.Duration, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.paused = time.Now().Add(appRefreshPause)
+		if a := r.asked[id]; a != nil {
+			a.refreshing = false
+		}
+		return
+	}
+	if len(r.asked) >= appRefreshMax {
+		for k, a := range r.asked {
+			if started.Sub(a.at) >= ttl {
+				delete(r.asked, k)
+			}
+		}
+		if len(r.asked) >= appRefreshMax {
+			clear(r.asked)
+		}
+	}
+	if r.asked == nil {
+		r.asked = map[uint]*appAsked{}
+	}
+	r.asked[id] = &appAsked{at: started}
+}
