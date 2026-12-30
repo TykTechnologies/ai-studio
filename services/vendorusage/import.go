@@ -165,8 +165,12 @@ func (i *importer) importDays(ctx context.Context, c *models.VendorConnector) er
 	}
 	// What is new comes first.
 	for day := next; day.Before(today); day = day.AddDate(0, 0, 1) {
+		early := i.now().Before(day.AddDate(0, 0, 1).Add(v.Delay))
+		if early && v.Unsaid {
+			break
+		}
 		err := i.importDay(ctx, v, a, c, day, true)
-		if waits := errors.Is(err, ErrNotReady) || errors.Is(err, ErrNoData); waits && i.now().Before(day.AddDate(0, 0, 1).Add(v.Delay)) {
+		if waits := errors.Is(err, ErrNotReady) || errors.Is(err, ErrNoData); waits && early {
 			break // as it says
 		}
 		if err != nil {

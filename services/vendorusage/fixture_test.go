@@ -148,8 +148,11 @@ func sameRequest(t testing.TB, f fixture, r *http.Request, ignore ...string) {
 	}
 	assert.Equal(t, wanted, got)
 	for name, value := range f.Request.Headers {
-		if value != "<redacted>" {
-			assert.Equal(t, value, r.Header.Get(name), name)
+		start, _, redacted := strings.Cut(value, "<redacted>")
+		if got := r.Header.Get(name); redacted {
+			assert.True(t, len(got) > len(start) && strings.HasPrefix(got, start), name)
+		} else {
+			assert.Equal(t, value, got, name)
 		}
 	}
 }

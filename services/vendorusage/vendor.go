@@ -43,6 +43,9 @@ type Vendor struct {
 	Interval time.Duration
 	// Delay is how long after a day's end the vendor can take to have all of it.
 	Delay time.Duration
+	// Unsaid: the answer does not say whether it has the whole day, so a new day
+	// is not read before Delay. Otherwise Fetch returns ErrNotReady.
+	Unsaid bool
 	// Oldest is the first day that can be read today.
 	Oldest func(today time.Time) time.Time
 	// Corrected is the first day whose numbers can still change.
@@ -64,7 +67,7 @@ type Field struct {
 	Pattern *regexp.Regexp `json:"-"`
 }
 
-var vendors = []Vendor{anthropic}
+var vendors = []Vendor{anthropic, chatGPT, openAIPlatform}
 
 // Vendors are the vendors that a connector can be made for.
 func Vendors() []Vendor { return slices.Clone(vendors) }

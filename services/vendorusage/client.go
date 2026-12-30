@@ -33,6 +33,9 @@ type Account struct {
 	Config map[string]string
 	URL    string // of the API, without a slash at the end
 
+	// users are the email addresses by the vendor's id, once a run has read them.
+	users map[string]string
+
 	interval time.Duration
 	last     time.Time
 	wait     func(context.Context, time.Duration) error // except in tests, wait
