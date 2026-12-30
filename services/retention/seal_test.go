@@ -20,6 +20,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // sealDay is the day the tests seal.
@@ -30,8 +31,17 @@ func ptr[T any](v T) *T { return &v }
 // sealService is a Service that doesn't wait.
 func sealService(db *gorm.DB) *Service {
 	s := New(db, performance(35))
+	keep(db, models.RetentionChatRecords, ptr(36))
 	s.wait = func(context.Context, time.Duration) error { return nil }
 	return s
+}
+
+// keep stores a period, whatever the minimum is; nil keeps everything.
+func keep(db *gorm.DB, dataset models.RetentionDataset, days *int) {
+	row := models.RetentionSetting{Dataset: dataset, RetentionDays: days, ConfirmedAt: ptr(time.Now())}
+	if err := db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+		panic(err)
+	}
 }
 
 // seal settles, and seals the given days.
@@ -335,6 +345,12 @@ func crashAt(t *testing.T, db *gorm.DB) (at func(n int), moments func() int) {
 	require.NoError(t, c.Query().After("*").Register("test:after", moment))
 	require.NoError(t, c.Delete().Before("*").Register("test:before", moment))
 	require.NoError(t, c.Delete().After("*").Register("test:after", moment))
+	require.NoError(t, c.Update().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Update().After("*").Register("test:after", moment))
+	require.NoError(t, c.Raw().Before("*").Register("test:before", moment))
+	require.NoError(t, c.Raw().After("*").Register("test:after", moment))
+	// Its rows are read after the callbacks: the next moment is the one after.
+	require.NoError(t, c.Row().Before("*").Register("test:before", moment))
 	return func(n int) { crash, seen = n, 0 }, func() int { return seen }
 }
 
@@ -585,6 +601,9 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	store(t, db, later)
 	require.NoError(t, db.Unscoped().Model(&models.LLMChatRecord{}).Select("MAX(id)").Scan(&later.ID).Error)
 	require.Greater(t, later.ID, early.ID)
+	ids, err := readIDs(db)
+	require.NoError(t, err)
+	settled := Settled{ThroughID: later.ID, server: ids.Server}
 
 	// The first one stops when its checks are done.
 	reached, release := make(chan struct{}), make(chan struct{})
@@ -600,7 +619,7 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	}))
 	start := func(day time.Time) chan error {
 		done := make(chan error, 1)
-		go func() { done <- s.Seal(ctx, day, later.ID) }()
+		go func() { done <- s.Seal(ctx, day, settled) }()
 		return done
 	}
 	first := start(next)
@@ -723,7 +742,7 @@ func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
 	}
 	through, err := s.Settle(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, high, through)
+	assert.Equal(t, high, through.ThroughID)
 	require.NoError(t, s.Seal(ctx, sealDay, through))
 	key := "2026-10-02 gpt-4o 5 NULL"
 	assert.EqualValues(t, 2, report(t, db)[key].Requests)
@@ -829,15 +848,15 @@ func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
 	})
 }
 
-// SQLite has one writer at a time. The reads that take long, the sum of a day
-// and the search for late records, must not keep the others waiting.
+// SQLite has one writer at a time. The reads that take long, the sum of a day,
+// its count and the search for late records, must not keep the others waiting.
 func TestSeal_WritersGoOn(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	s := sealService(db)
 	store(t, db, record(sealDay.Add(time.Hour)))
 	var during []string
 	require.NoError(t, db.Callback().Query().After("*").Register("test:write", func(tx *gorm.DB) {
-		for _, read := range []string{"utc_day", "NOT EXISTS"} {
+		for _, read := range []string{"utc_day", "id <= ", "NOT EXISTS"} {
 			if strings.Contains(tx.Statement.SQL.String(), read) && !slices.Contains(during, read) {
 				during = append(during, read)
 				// The connection waits 10 s for the write lock, then fails.
@@ -851,7 +870,7 @@ func TestSeal_WritersGoOn(t *testing.T) {
 	moved, err := s.AddLate(context.Background())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
-	assert.Equal(t, []string{"utc_day", "NOT EXISTS"}, during)
+	assert.Equal(t, []string{"utc_day", "id <= ", "NOT EXISTS"}, during)
 }
 
 func TestSeal_OldestFirst_Postgres(t *testing.T) {

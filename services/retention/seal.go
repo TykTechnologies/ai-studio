@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
@@ -18,12 +19,15 @@ import (
 // (models.ReadUsage), and per repository in repository_usage_daily
 // (models.RepositoryUsages). In order:
 //
-//	through, err := s.Settle(ctx)                // once for any number of days
-//	day, ok, err := s.NextUnsealed(ctx, cutoff)  // oldest first
-//	err = s.Seal(ctx, day, through)
-//	// a minute later, when no report reads the sealed records any more:
-//	//   delete the day's records with an id up to usage_daily_state.through_id
-//	n, err := s.AddLate(ctx)
+//	p, err := s.pass(ctx)                        // checks the clock
+//	settled, err := p.Settle(ctx)                // once for any number of days
+//	day, ok, err := p.NextUnsealed(ctx, cutoff)  // oldest first
+//	err = p.Seal(ctx, day, settled)
+//	// a minute later, when no report reads the sealed records any more, for
+//	// every sealed day that has records left:
+//	left, err := p.checkDay(ctx, day)
+//	n, err := p.deleteSealedBatch(ctx, day)      // until it deletes none
+//	n, err := p.AddLate(ctx)
 //
 // Each step can be repeated, and the process can stop between any two. AddLate
 // has to run on every pass, not only after a seal: late records can come at any
@@ -45,6 +49,10 @@ var (
 	// ErrOutOfOrder is returned by Seal for a day with unsealed days before it,
 	// or sealed ones after it.
 	ErrOutOfOrder = errors.New("days are sealed oldest first")
+	// ErrNotExpired is returned by Seal for a day that the setting, or a minimum
+	// period, still keeps. Reports would be right, but AddLate would take each
+	// new record of the day.
+	ErrNotExpired = errors.New("the retention period of the day hasn't ended")
 )
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -58,47 +66,78 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// Settled is what Settle found.
+type Settled struct {
+	// ThroughID is an id up to which no new chat record can appear.
+	ThroughID uint
+	// server is where that is true: after a failover, another server can give
+	// the ids of commits it missed out again.
+	server time.Time
+}
+
 // Settle returns the highest chat record id there is now, once no record with
 // that id or a lower one can still appear: ids are given out before the
 // transaction commits. It takes settleTime.
-func (s *Service) Settle(ctx context.Context) (throughID uint, err error) {
+func (s *Service) Settle(ctx context.Context) (Settled, error) {
 	db := s.db.WithContext(ctx)
-	if err := db.Unscoped().Model(&models.LLMChatRecord{}).Select("COALESCE(MAX(id), 0)").Scan(&throughID).Error; err != nil {
-		return 0, err
+	ids, err := readIDs(db)
+	if err != nil {
+		return Settled{}, err
 	}
+	settled := Settled{ThroughID: ids.HighestID, server: ids.Server}
 	// Read after the id: a writer that isn't listed has committed, or got a
 	// higher id.
-	before, err := writers(db)
+	before, err := settled.writers(db)
 	if err != nil {
-		return 0, err
+		return Settled{}, err
 	}
 	if err := s.wait(ctx, settleTime); err != nil {
-		return 0, err
+		return Settled{}, err
 	}
-	after, err := writers(db)
+	after, err := settled.writers(db)
 	if err != nil {
-		return 0, err
+		return Settled{}, err
 	}
 	for _, w := range after {
 		if slices.Contains(before, w) {
-			return 0, fmt.Errorf("%w (%s, for more than %s)", ErrWriting, w, settleTime)
+			return Settled{}, fmt.Errorf("%w (%s, for more than %s)", ErrWriting, w, settleTime)
 		}
 	}
-	return throughID, nil
+	return settled, nil
 }
 
 // writers are the open transactions that write chat records. SQLite has one
 // writer at a time, so there an id is never visible before a lower one.
-func writers(db *gorm.DB) ([]string, error) {
-	var out []string
-	if db.Dialector.Name() != "postgres" {
+func (settled Settled) writers(db *gorm.DB) ([]string, error) {
+	if !isPostgres(db) {
 		return nil, nil
 	}
-	err := db.Raw(`SELECT DISTINCT virtualtransaction FROM pg_locks
-		WHERE locktype = 'relation' AND mode = 'RowExclusiveLock' AND granted
-		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-		AND relation = 'llm_chat_records'::regclass`).Scan(&out).Error
-	return out, err
+	// Which server answers is read with the list: a standby doesn't have the
+	// primary's writers, nor does the server after a failover.
+	var row struct {
+		Server  time.Time
+		Standby bool
+		Writers string
+	}
+	err := db.Raw(`SELECT pg_postmaster_start_time() AS server, pg_is_in_recovery() AS standby,
+		(SELECT COALESCE(string_agg(DISTINCT virtualtransaction, ' '), '') FROM pg_locks
+			WHERE locktype = 'relation' AND mode = 'RowExclusiveLock' AND granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND relation = 'llm_chat_records'::regclass) AS writers`).Scan(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	if err := settled.sameServer(row.Server, row.Standby); err != nil {
+		return nil, err
+	}
+	return strings.Fields(row.Writers), nil
+}
+
+func (settled Settled) sameServer(server time.Time, standby bool) error {
+	if standby || !server.Equal(settled.server) {
+		return fmt.Errorf("%w: the database server restarted or changed. The next pass tries again", ErrIDs)
+	}
+	return nil
 }
 
 // NextUnsealed returns the oldest unsealed UTC day that has chat records and
@@ -150,15 +189,19 @@ func firstRecord(db *gorm.DB, from, to time.Time) (*time.Time, error) {
 	return &rows[0].TimeStamp, nil
 }
 
-// Seal summarises the chat records of a UTC day with an id up to throughID,
-// which comes from Settle, and marks the day as sealed. It does nothing for a
-// day that is sealed already. A price change after it doesn't alter the day.
-func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error {
+// Seal summarises the chat records of an expired UTC day with an id up to
+// settled.ThroughID, and marks the day as sealed. It does nothing for a day that
+// is sealed already. A price change after it doesn't alter the day.
+func (s *Service) Seal(ctx context.Context, day time.Time, settled Settled) error {
 	day = models.UTCDay(day)
 	next := day.AddDate(0, 0, 1)
 	db := s.db.WithContext(ctx)
 	var sealed int64
 	if err := db.Model(&models.UsageDailyState{}).Where("day = ?", day).Count(&sealed).Error; err != nil || sealed > 0 {
+		return err
+	}
+	limits, err := s.Limits(ctx, models.RetentionChatRecords)
+	if err != nil {
 		return err
 	}
 	// Outside the transaction, which on SQLite keeps every other writer waiting.
@@ -167,29 +210,67 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 	// meanwhile, the rows are not used.
 	rows, err := analytics.SummariseUsage(db.
 		Where(models.TimeRange(db, "llm_chat_records.time_stamp", day, next)).
-		Where("llm_chat_records.id <= ?", throughID))
+		Where("llm_chat_records.id <= ?", settled.ThroughID))
 	if err != nil {
 		return err
 	}
 	repositories, err := models.SummariseRepositories(db.
 		Where(models.TimeRange(db, "llm_chat_records.time_stamp", day, next)).
-		Where("llm_chat_records.id <= ?", throughID))
+		Where("llm_chat_records.id <= ?", settled.ThroughID))
 	if err != nil {
 		return err
+	}
+	var records int64
+	for _, row := range rows {
+		records += row.Requests
+	}
+	// The count finds a record that the sum didn't: it would be deleted uncounted.
+	check := func(db *gorm.DB) error {
+		left, err := countDay(db, day, settled.ThroughID)
+		if err == nil && left != records {
+			err = &CountError{Day: day, Records: records, Left: left}
+		}
+		return err
+	}
+	if !isPostgres(db) {
+		// Outside the transaction, as the sum. Nothing gets in unseen between
+		// this and the seal: Settle saw every record up to ThroughID, and SQLite
+		// gives new ones higher ids. If its counter was set back, readIDs says so
+		// in the transaction, or, when it has caught up since, checkDay later.
+		if err := check(db); err != nil {
+			return err
+		}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		// One Seal at a time, so that the checks below see every sealed day. Else a
 		// day could be sealed while a later one is, and AddLate, in between, take
 		// its records for late and add them again. SQLite has one writer at a time.
-		if tx.Dialector.Name() == "postgres" {
+		if isPostgres(tx) {
 			if err := tx.Exec("LOCK TABLE usage_daily_state IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
 				return err
 			}
 		}
-		state := models.UsageDailyState{Day: day, ThroughID: throughID, SealedAt: time.Now().UTC()}
+		state := models.UsageDailyState{Day: day, ThroughID: settled.ThroughID, SealedAt: s.now().UTC(), Records: records}
 		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state)
 		if created.Error != nil || created.RowsAffected == 0 {
 			return created.Error
+		}
+		ids, err := readIDs(tx)
+		if err != nil {
+			return err
+		}
+		if err := settled.sameServer(ids.Server, ids.Standby); err != nil {
+			return err
+		}
+		if ids.LastID < settled.ThroughID {
+			return fmt.Errorf("%w: the last id given out is %d, after %d", ErrIDs, ids.LastID, settled.ThroughID)
+		}
+		var expired bool
+		if err := tx.Raw("SELECT ?", s.expired(tx, models.RetentionChatRecords, next, limits.Minimum)).Scan(&expired).Error; err != nil {
+			return err
+		}
+		if !expired {
+			return fmt.Errorf("sealing %s: %w", day.Format(time.DateOnly), ErrNotExpired)
 		}
 		sealedBefore, err := models.SealedBefore(tx)
 		if err != nil {
@@ -212,13 +293,29 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 				return fmt.Errorf("sealing %s: %w: there are records from %s", day.Format(time.DateOnly), ErrOutOfOrder, older.UTC().Format(time.RFC3339))
 			}
 		}
-		if len(rows) == 0 {
-			return nil
+		if isPostgres(tx) {
+			// A statement of its own, so it sees what was committed until now. A
+			// record can still be committed before the seal is, if Settle was
+			// wrong: checkDay finds that one.
+			if err := check(tx); err != nil {
+				return err
+			}
 		}
-		if err := tx.CreateInBatches(rows, insertBatch).Error; err != nil {
+		if len(rows) > 0 {
+			if err := tx.CreateInBatches(rows, insertBatch).Error; err != nil {
+				return err
+			}
+		}
+		if err := models.AddRepositoryUsage(tx, repositories); err != nil {
 			return err
 		}
-		return models.AddRepositoryUsage(tx, repositories)
+		// Last, and by the clock that deleteSealedBatch uses: the count can take
+		// longer than the minute it waits for reports.
+		sealedAt := any(s.now().UTC())
+		if isPostgres(tx) {
+			sealedAt = gorm.Expr("clock_timestamp()")
+		}
+		return tx.Model(&models.UsageDailyState{}).Where("day = ?", day).Update("sealed_at", sealedAt).Error
 	})
 }
 
@@ -231,6 +328,9 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 // sealed ones are deleted. As for those, that is at least a minute after Seal.
 // Until then reports leave late records out.
 func (s *Service) AddLate(ctx context.Context) (int64, error) {
+	if _, err := readIDs(s.db.WithContext(ctx)); err != nil {
+		return 0, err
+	}
 	late, err := s.lateRecords(ctx)
 	if err != nil {
 		return 0, err

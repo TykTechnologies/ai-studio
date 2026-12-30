@@ -171,6 +171,11 @@ type UsageDailyState struct {
 	// from. A record of the day with a higher one came later.
 	ThroughID uint      `gorm:"not null"`
 	SealedAt  time.Time `gorm:"not null"`
+	// Records is how many records the summary was made from, and Purged how many
+	// of them have been deleted since. The others are still in llm_chat_records.
+	// UsageDaily.Requests can't tell: late records are added to it.
+	Records int64 `gorm:"not null;default:0"`
+	Purged  int64 `gorm:"not null;default:0"`
 }
 
 // TableName pins the table name.
