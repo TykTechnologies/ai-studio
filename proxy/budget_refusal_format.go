@@ -43,9 +43,23 @@ func budgetRefusalReason(status int, msg string, err error) string {
 	return msg + ": " + detail
 }
 
+// codeBudgetCheckUnavailable is the code of a budget check that could not run.
+const codeBudgetCheckUnavailable = "budget_check_unavailable"
+
+// anthropicRefusalType is the Anthropic error type of a refusal with this
+// status and code. A budget check that could not run is an api_error, not the
+// overloaded_error of its 503: for that Claude Code may say that the API is at
+// capacity instead of showing the reason.
+func anthropicRefusalType(status int, code any) string {
+	if code == codeBudgetCheckUnavailable {
+		return "api_error"
+	}
+	return anthropicErrorTypeFor(status)
+}
+
 // budgetDenialError is the OpenAI error for a budget refusal.
 func budgetDenialError(status int, msg string, err error) *APIError {
-	code := "budget_check_unavailable"
+	code := codeBudgetCheckUnavailable
 	switch {
 	case errors.Is(err, services.ErrAppInactive):
 		code = "app_inactive"
@@ -81,7 +95,7 @@ func respondBudgetDenial(w http.ResponseWriter, r *http.Request, vendor models.V
 		body = map[string]any{
 			"type":   "error",
 			"status": status,
-			"error":  map[string]any{"type": anthropicErrorTypeFor(status), "message": apiErr.Message},
+			"error":  map[string]any{"type": anthropicRefusalType(status, apiErr.Code), "message": apiErr.Message},
 		}
 	case models.BEDROCK:
 		// The AWS JSON protocol: the message is top-level, and error is free

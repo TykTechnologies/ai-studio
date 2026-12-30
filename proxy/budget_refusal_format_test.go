@@ -118,7 +118,7 @@ func TestBudgetRefusal_CheckUnavailableVendorFormat(t *testing.T) {
 	want := map[models.Vendor]string{
 		models.OPENAI:    openAI,
 		models.OLLAMA:    openAI,
-		models.ANTHROPIC: `{"type":"error","status":503,"error":{"type":"overloaded_error","message":"` + reason + `"}}`,
+		models.ANTHROPIC: `{"type":"error","status":503,"error":{"type":"api_error","message":"` + reason + `"}}`,
 		models.GOOGLEAI:  google,
 		models.VERTEX:    google,
 		models.BEDROCK:   `{"status":503,"message":"` + reason + `"}`,
@@ -156,6 +156,38 @@ func TestBudgetRefusal_BridgesSayWhichBudgetAndWhen(t *testing.T) {
 				assert.Equal(t, "permission_error", got.Error.Type)
 			})
 		}
+	}
+}
+
+// On the Anthropic Messages bridge a check that could not run is an api_error,
+// as on /llm/, so that Claude Code shows the reason. A vendor's own 503 stays
+// an overloaded_error.
+func TestBudgetRefusal_CheckUnavailableOnTheMessagesBridge(t *testing.T) {
+	t.Parallel()
+	for _, b := range bedrockBridges {
+		if !b.anthropic {
+			continue
+		}
+		t.Run(b.name, func(t *testing.T) {
+			h, v := converseHarness(t, false)
+			v.fail(http.StatusServiceUnavailable, `{"message":"too busy"}`)
+			errorType := func() (string, string) {
+				resp, body := b.post(h)
+				require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+				var got struct {
+					Error struct{ Message, Type string }
+				}
+				require.NoError(t, json.Unmarshal(body, &got), "body: %s", body)
+				return got.Error.Type, got.Error.Message
+			}
+			typ, _ := errorType()
+			assert.Equal(t, "overloaded_error", typ, "the vendor's own overload")
+
+			h.proxy.budgetService = denyBudget{err: fmt.Errorf("%w: disk I/O error", services.ErrBudgetCheckUnavailable)}
+			typ, msg := errorType()
+			assert.Equal(t, "api_error", typ)
+			assert.Equal(t, "Budget check unavailable, retry shortly", msg)
+		})
 	}
 }
 
