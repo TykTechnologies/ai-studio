@@ -27,7 +27,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 2. **One pack applies.** Agent type in the project, then the project, then the agent type everywhere. Packs are never merged.
 3. **An assigned pack that cannot be read is an error, never "no policy".** `ResolveAgentPolicy` does not fall back to a less specific assignment.
 4. **Locks are Enterprise.** `ValidatePolicy` refuses them in the Community Edition with a `PolicyLockError` (402). The Community Edition has no sign-in and serves nothing either, so there `policyDelivery` is `user`, and `reportAssigned` refuses each credential mode but `static` (no `credential` section counts as `static`), with a confirmation.
-5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning. If a locked rule is not enforced, or the agent may not work with the policy (`may_fail`, locked or not), publishing, rolling back, assigning and downloading answer 409 until the agent type is in `confirmed_agent_types`. So do publishing, rolling back and assigning in the Community Edition for a refused credential mode (rule 4). A warning with a `platform` is left out of a machine pack for another one.
+5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning. If a locked rule is not enforced, or the agent may not work with the policy (`may_fail`, locked or not), publishing, rolling back, assigning and downloading answer 409 until the agent type is in `confirmed_agent_types`. So do publishing, rolling back and assigning in the Community Edition for a refused credential mode (rule 4). A warning with a `platform` is left out of a machine pack for another one. A warning with the code `exposes` says that a repository can send prompts or the credential elsewhere, whatever the policy locks (OpenCode). It is shown for every policy with a gateway or a credential, and needs the confirmation where that section is locked.
 6. **The setup in the Portal never holds a key.** It names the environment variable for it. It says that it is not enforced.
 7. **An MCP entry with a name and a URL or command needs both to match.** Only `mcp.allow` takes such entries. Codex checks both, Claude Code only the URL or command, with a warning. The Codex emitter has its own expression for allowed URL patterns (`allowExpression`), which is stricter than `emit.MatchServers`.
 
@@ -35,7 +35,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 
 | Delivery | Result |
 |---|---|
-| `machine` | A file an administrator places |
+| `machine` | A file an administrator places. The only delivery for OpenCode, whose settings AI Studio does not serve |
 | `served` | What AI Studio answers with, plus a machine file for what served settings cannot carry |
 | `user` | A file in the user's own configuration: defaults only |
 
