@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -104,6 +104,18 @@ describe("AppDetails Workspaces", () => {
     expect(await screen.findByRole("button", { name: "Edit app" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset Budget" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Approve this App" })).toBeInTheDocument();
+  });
+
+  // midsommar-clean-1obw4: edges bring the App again by themselves.
+  it("says a budget reset needs no push", async () => {
+    mockApp(Promise.resolve({ data: { data: app(2) } }));
+    apiClient.post.mockResolvedValue({ data: {} });
+    renderDetails();
+    fireEvent.click(await screen.findByRole("button", { name: "Reset Budget" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Reset Budget" }));
+    expect(await screen.findByText(/you don't need to push a configuration/)).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Go to Edge Gateways" })).not.toBeInTheDocument();
   });
 
   // midsommar-clean-6bg5.10: analytics and proxy logs are global. Without

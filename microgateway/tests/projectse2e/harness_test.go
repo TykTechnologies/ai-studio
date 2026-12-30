@@ -190,7 +190,7 @@ type hubEdge struct {
 	stopped bool
 }
 
-func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
+func startHubEdge(t *testing.T, id, controlAddr string, configure ...func(*config.Config)) *hubEdge {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "edge.db")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -210,6 +210,9 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 			ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 300 * time.Millisecond, SyncTimeout: 5 * time.Second,
 			TokenCacheEnabled: true, TokenCacheTTL: 5 * time.Minute, TokenCacheMaxSize: 100, TokenCacheCleanupInt: time.Minute,
 		},
+	}
+	for _, c := range configure {
+		c(cfg)
 	}
 	db, err := mgwdb.Connect(mgwdb.DatabaseConfig{Type: "sqlite", DSN: dbPath, MaxOpenConns: 10, MaxIdleConns: 5, LogLevel: "silent"})
 	require.NoError(t, err)
