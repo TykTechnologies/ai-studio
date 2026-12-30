@@ -19,6 +19,7 @@ const decisions = [
   { decision_id: "b", decided_at: at, user_id: 2, agent_type: "codex", session_id: "", tool_kind: "mcp", mcp_server: "jira", tool: "get_issue", pack_id: "eng", pack_version: "2", rule_id: "jira", outcome: "ask", mode: "log_only", gap: "" },
   { decision_id: "c", decided_at: at, user_id: 3, agent_type: "codex", session_id: "", tool_kind: "shell", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "not_evaluable" },
   { decision_id: "d", decided_at: at, user_id: 4, agent_type: "codex", session_id: "", tool_kind: "read", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "later" },
+  { decision_id: "e", decided_at: at, user_id: 5, agent_type: "codex", session_id: "", tool_kind: "read", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "__proto__" },
 ];
 let answer;
 
@@ -71,6 +72,7 @@ describe("ToolDecisions", () => {
     expect(within(gap).getByText("No rule decided")).toBeInTheDocument();
     expect(within(gap).getByText(/could not check this call in full/)).toBeInTheDocument();
     expect(within(await row("User 4")).getByText("Not fully checked: later")).toBeInTheDocument();
+    expect(within(await row("User 5")).getByText("Not fully checked: __proto__")).toBeInTheDocument();
     expect(requests()).toEqual([{ days: 1 }]);
   });
 

@@ -22,6 +22,8 @@ const GAP_TEXT = {
   not_evaluable: "The rules could not check this call in full.",
   rollback: "The machine had an older copy of the rules, so it used those installed with it.",
 };
+// A client chooses the name, which can be one that every object has.
+const gapText = (gap) => (Object.hasOwn(GAP_TEXT, gap) ? GAP_TEXT[gap] : `Not fully checked: ${gap}`);
 const COLORS = { allow: "success", deny: "error", ask: "warning" };
 
 const Title = () => (
@@ -178,7 +180,7 @@ const ToolDecisionList = () => {
         <>
           <Chip size="small" variant="outlined" color={(d.mode !== "log_only" && COLORS[d.outcome]) || "default"} label={outcomeLabel(d)} />
           {d.outcome && d.mode === "log_only" && <Details>Log only: nothing was applied.</Details>}
-          {d.gap && <Details>{GAP_TEXT[d.gap] || `Not fully checked: ${d.gap}`}</Details>}
+          {d.gap && <Details>{gapText(d.gap)}</Details>}
         </>
       ),
     },

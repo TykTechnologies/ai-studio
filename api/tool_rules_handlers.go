@@ -247,7 +247,10 @@ func (a *API) listToolDecisions(c *gin.Context) {
 }
 
 func decisionUsers(db *gorm.DB, rows []models.ToolDecision) (map[uint]models.User, error) {
-	var ids []uint
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]uint, 0, len(rows))
 	for _, d := range rows {
 		ids = append(ids, d.UserID)
 	}
@@ -283,6 +286,9 @@ func toolDecisionQuery(c *gin.Context, now time.Time) (f toolrules.Filter, after
 		if f.From, err = time.Parse(time.RFC3339, v); err != nil {
 			return bad("from")
 		}
+	}
+	if !f.From.Before(f.To) {
+		return bad("from: it is not before to")
 	}
 	if v := c.Query("user_id"); v != "" {
 		id, err := strconv.ParseUint(v, 10, 32)

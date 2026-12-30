@@ -90,7 +90,8 @@ func TestToolDecisionsAPI(t *testing.T) {
 	assert.Equal(t, "c", page.ids())
 	assert.Nil(t, page.NextCursor)
 
-	for _, query := range []string{"?from=x", "?to=yesterday", "?user_id=0", "?user_id=x", "?outcome=maybe", "?limit=0", "?limit=201", "?limit=abc", "?cursor=x"} {
+	for _, query := range []string{"?from=x", "?to=yesterday", "?user_id=0", "?user_id=x", "?outcome=maybe", "?limit=0", "?limit=201", "?limit=abc", "?cursor=x",
+		"?from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z"} {
 		code, _ := get(query)
 		assert.Equal(t, http.StatusBadRequest, code, query)
 	}
