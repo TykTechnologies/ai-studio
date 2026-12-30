@@ -65,6 +65,7 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"a deep expression": {shellRules, shell("echo $((" + strings.Repeat("(", 49_000) + "1" + strings.Repeat(")", 49_000) + "))")},
 		"many settings":     {shellRules, shell(strings.Repeat("a=b ", 24_000))},
 		"many tests":        {shellRules, shell(strings.Repeat("[[ -n a ]];", 9_000))},
+		"many [":            {shellRules, shell(strings.Repeat("a [xxxx;", 12_000))},
 		"many joined lines": {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
 		"many loops":        {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
 		"many comments":     {shellRules, shell(strings.Repeat("#\n", 49_000))},

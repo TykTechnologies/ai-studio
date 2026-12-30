@@ -21,6 +21,9 @@ type evaluated struct {
 	used, unnamed bool
 	// numbers are the variables of the text that is read now that have one.
 	numbers map[string]bool
+	// brackets: the text searched last has [[ in it.
+	searched string
+	brackets bool
 }
 
 const (
@@ -301,8 +304,13 @@ func (e *evaluated) declare(builtin string, args []word) {
 // test looks at the operators that compare numbers.
 func (e *evaluated) test(src string, words []word) {
 	test := has("test [ [[", words[0].text) || words[len(words)-1].text == "]]"
-	if !test && !strings.Contains(src, "[[") {
-		return
+	if !test {
+		if src != e.searched { // once for all its commands
+			e.searched, e.brackets = src, strings.Contains(src, "[[")
+		}
+		if !e.brackets {
+			return
+		}
 	}
 	value := func(i int) {
 		if i < len(words) {
