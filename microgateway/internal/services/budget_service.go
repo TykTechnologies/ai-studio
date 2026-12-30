@@ -147,15 +147,20 @@ func (s *DatabaseBudgetService) refusal(name string, scope models.BudgetScope, i
 // appRefusal is refusal for an App's own budget, which for a project member's
 // App is the member's allocation. The id is 0 when no sync has named the member.
 func (s *DatabaseBudgetService) appRefusal(appID uint, app budgetApp, end time.Time, err error) error {
-	period := string(budget.PeriodKind(app.budgetPeriod).Effective())
-	name, scope, id := "app "+period+" budget", models.BudgetScopeApp, appID
+	scope, id := models.BudgetScopeApp, appID
 	if member, ok := s.budgetDetails().member(appID); ok || app.projectMember {
 		scope, id = models.BudgetScopeProjectMember, member
 	}
+	return s.refusal(app.budgetName(), scope, id, end, err)
+}
+
+// budgetName is what refusals call the App's own budget.
+func (app budgetApp) budgetName() string {
+	period := string(budget.PeriodKind(app.budgetPeriod).Effective())
 	if app.projectMember {
-		name = period + " project allocation"
+		return period + " project allocation"
 	}
-	return s.refusal(name, scope, id, end, err)
+	return "app " + period + " budget"
 }
 
 // CheckIdentityBudget refuses a request of a verified user (0: none) and
@@ -232,7 +237,7 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	if set.Limit != nil {
 		limit, synced = *set.Limit, true
 	}
-	if synced && limit <= 0 && set.Mode != models.BudgetModeLogOnly {
+	if synced && limit <= 0 && set.Mode != models.BudgetModeLogOnly && !set.refusesAll() {
 		return 0, 0, nil
 	}
 	cfg, cfgErr := s.llmBudgetConfig(*llmID)
@@ -248,7 +253,12 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	if reason := wouldBlock(set, name); reason != "" {
 		return 0, 0, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period), errors.New("budget exceeded: "+reason))
 	}
-	// 0 is no limit here; a budget of 0 is refused through llm_blocks.
+	if set.refusesAll() { // with the text of its block
+		return 0, 0, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period),
+			fmt.Errorf("budget exceeded: %s exceeded (budget is 0)", name))
+	}
+	// 0 is no limit here; a budget of 0 is refused through llm_blocks, or by the
+	// settings, above.
 	if limit <= 0 {
 		return 0, 0, nil
 	}
@@ -403,6 +413,9 @@ func (s *DatabaseBudgetService) checkAppBudget(appID uint, app budgetApp, llmID 
 	periodStart, periodEnd := calculateBudgetPeriod(app.budgetPeriod, app.budgetStartDate, now)
 	if reason := wouldBlock(set, "App budget"); reason != "" {
 		return 0, 0, s.appRefusal(appID, app, periodEnd, errors.New("budget exceeded: "+reason))
+	}
+	if set.refusesAll() { // with the text of its block
+		return 0, 0, s.appRefusal(appID, app, periodEnd, fmt.Errorf("budget exceeded: %s is 0", app.budgetName()))
 	}
 	if monthlyBudget <= 0 {
 		return 0, 0, nil // No budget limit set

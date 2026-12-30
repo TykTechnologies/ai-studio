@@ -120,6 +120,46 @@ func TestBudgetSyncService_LogOnlyBudgets(t *testing.T) {
 	}
 }
 
+// A sync that cannot work out the blocks of a budget of 0 that enforces again
+// still says so in the settings: edges refuse by them.
+func TestBudgetSyncService_ZeroBudgetWithoutBlocks(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	require.NoError(t, s.db.AutoMigrate(&models.LLM{}))
+	zero := 0.0
+	app := models.App{Name: "zero", MonthlyBudget: &zero}
+	require.NoError(t, s.db.Create(&app).Error)
+	require.NoError(t, s.db.Create(&models.LLM{ID: 1, Name: "zero", MonthlyBudget: &zero}).Error)
+	src := &fakeEdgeRefuser{refusals: map[uint]error{}}
+	s.restart(src)
+	budgets := []budgetScopeID{{models.BudgetScopeApp, app.ID}, {models.BudgetScopeLLM, 1}}
+	set := func(mode string) {
+		for _, b := range budgets {
+			setBudgetMode(t, s.db, b.scope, b.id, mode)
+		}
+	}
+	set(models.BudgetModeLogOnly)
+	p, _ := s.sync()
+	assert.Empty(t, p.Blocks)
+	assert.Empty(t, p.LLMBlocks)
+
+	src.err = errors.New("db down")
+	require.NoError(t, s.db.Callback().Query().Before("gorm:query").Register("test:fail_llm_budgets", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]models.LLM); ok {
+			_ = tx.AddError(errors.New("db down"))
+		}
+	}))
+	set(models.BudgetModeEnforce)
+	p, _ = s.sync()
+	assert.False(t, p.BlocksIncluded)
+	assert.False(t, p.LLMIncluded)
+	got := limitsOf(p.Settings)
+	for _, b := range budgets {
+		require.NotNil(t, got[b].Limit, "%v", b)
+		assert.Zero(t, *got[b].Limit)
+		assert.Equal(t, models.BudgetModeEnforce, got[b].Mode)
+	}
+}
+
 // The refusal of a project keeps its text and budget when the allocation of the
 // App's member, 0, is in log-only mode.
 func TestBudgetSyncService_ProjectBlocksLogOnlyMember(t *testing.T) {

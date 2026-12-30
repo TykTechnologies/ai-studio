@@ -139,6 +139,81 @@ func TestBudgetLogOnly_OnTheEdge_Postgres(t *testing.T) {
 	})
 }
 
+// A budget of 0 that enforces again refuses with the settings alone, exactly as
+// with its block: the control plane may have failed to work out the blocks of
+// that sync.
+func TestBudgetOfZero_WithoutItsBlock_Postgres(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		x := newRefusalTest(t, db)
+		x.now = time.Now()
+		own, member := x.addApp(database.App{Name: "own"}), x.addApp(database.App{Name: "member", Kind: models.AppKindProjectMember})
+		agent, free := x.addApp(database.App{Name: "agent member"}), x.addApp(database.App{Name: "free"})
+		llm := x.llm.ID
+		payload := func(mode string) BudgetSyncPayload {
+			none := budget.EdgeBudgetSettings{Scope: models.BudgetScopeApp, ScopeID: free, Mode: mode}
+			return BudgetSyncPayload{Settings: &budget.EdgeSettings{
+				Members: map[uint32]uint{uint32(member): 31, uint32(agent): 32},
+				Budgets: []budget.EdgeBudgetSettings{none, modeOf(models.BudgetScopeApp, own, mode, 0), modeOf(models.BudgetScopeLLM, llm, mode, 0),
+					modeOf(models.BudgetScopeProjectMember, 31, mode, 0), modeOf(models.BudgetScopeProjectMember, 32, mode, 0)},
+			}}
+		}
+		logOnly := payload(models.BudgetModeLogOnly)
+		logOnly.BlocksIncluded, logOnly.LLMIncluded = true, true // empty: nothing refuses
+		logOnly.LLMBudgets = map[uint32]AppBudgetData{uint32(llm): {PeriodStart: x.from, PeriodEnd: x.to, Limit: limitOf(0)}}
+		x.syncOnly(logOnly)
+		for _, app := range []uint{own, member, agent} {
+			refusals, err := x.svc.CheckBudgetLogOnly(app, &llm)
+			require.NoError(t, err)
+			assert.Len(t, budgetsOf(t, refusals), 2, "the App's and the LLM's are recorded")
+		}
+		assert.NoError(t, x.svc.CheckLLMBudget(llm))
+
+		// refuses compares every refusal with the one of the block.
+		refuses := func(t *testing.T) {
+			t.Helper()
+			want := func(name string, scope models.BudgetScope, id uint) budget.Refusal {
+				return budget.Refusal{Budget: name, Scope: scope, ScopeID: id, ResetsAt: x.next, Mode: models.BudgetModeEnforce,
+					BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}
+			}
+			x.refused(x.check(own, nil, 0), "budget exceeded: app monthly budget is 0", want("app monthly budget", models.BudgetScopeApp, own))
+			x.refused(x.check(member, nil, 0), "budget exceeded: monthly project allocation is 0", want("monthly project allocation", models.BudgetScopeProjectMember, 31))
+			x.refused(x.check(agent, nil, 0), "budget exceeded: app monthly budget is 0", want("app monthly budget", models.BudgetScopeProjectMember, 32))
+			ofLLM := want("LLM monthly budget", models.BudgetScopeLLM, llm)
+			x.refused(x.check(free, &llm, 0), "budget exceeded: LLM monthly budget exceeded (budget is 0)", ofLLM)
+			x.refused(x.svc.CheckLLMBudget(llm), "budget exceeded: LLM monthly budget exceeded (budget is 0)", ofLLM)
+			assert.NoError(t, x.check(free, nil, 0), "a mode without an amount is no limit")
+		}
+		enforce := payload(models.BudgetModeEnforce)
+		x.syncOnly(enforce) // neither the App blocks nor the LLM blocks
+		refuses(t)
+		x.restart()
+		refuses(t)
+
+		enforce.BlocksIncluded, enforce.LLMIncluded = true, true
+		enforce.Blocks = map[uint32]string{uint32(own): "app monthly budget is 0", uint32(member): "monthly project allocation is 0", uint32(agent): "app monthly budget is 0"}
+		enforce.BlockBudgets = map[uint32]budget.BlockingBudget{
+			uint32(own):    {Budget: "app monthly budget", Scope: models.BudgetScopeApp, ScopeID: own, ResetsAt: x.next},
+			uint32(member): {Budget: "monthly project allocation", Scope: models.BudgetScopeProjectMember, ScopeID: 31, ResetsAt: x.next},
+			uint32(agent):  {Budget: "app monthly budget", Scope: models.BudgetScopeProjectMember, ScopeID: 32, ResetsAt: x.next},
+		}
+		enforce.LLMBlocks = map[uint32]string{uint32(llm): "LLM monthly budget exceeded (budget is 0)"}
+		enforce.LLMBlockBudgets = map[uint32]budget.BlockingBudget{uint32(llm): {Budget: "LLM monthly budget", Scope: models.BudgetScopeLLM, ScopeID: llm, ResetsAt: x.next}}
+		x.syncOnly(enforce)
+		refuses(t)
+
+		// Without a budget, nothing refuses.
+		open := payload(models.BudgetModeEnforce)
+		for i := range open.Settings.Budgets {
+			open.Settings.Budgets[i].Limit = nil
+		}
+		open.BlocksIncluded, open.LLMIncluded = true, true
+		x.syncOnly(open)
+		for _, app := range []uint{own, member, agent, free} {
+			assert.NoError(t, x.check(app, &llm, 0))
+		}
+	})
+}
+
 func TestIdentityBudgetLogOnly_OnTheEdge(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		x := newRefusalTest(t, db)

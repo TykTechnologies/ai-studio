@@ -100,6 +100,13 @@ func wouldBlock(s syncedSettings, name string) string {
 	return ""
 }
 
+// refusesAll reports whether the budget enforces an amount of 0. Its block says
+// so too, but a sync can bring the settings without the blocks, when the control
+// plane could not work them out.
+func (s syncedSettings) refusesAll() bool {
+	return s.Mode != models.BudgetModeLogOnly && s.Limit != nil && *s.Limit <= 0
+}
+
 // refusal is err, the refusal of a budget that is used up, with its details.
 func (b *BudgetDetails) refusal(of budget.BlockingBudget, err error) *budget.Refusal {
 	s := b.load().settings[budgetOwner{of.Scope, of.ScopeID}]
