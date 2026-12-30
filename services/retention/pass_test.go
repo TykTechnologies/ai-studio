@@ -35,6 +35,7 @@ func purger(t *testing.T, db *gorm.DB, pause func()) (*Service, *testClock) {
 	t.Helper()
 	notAtMidnight()
 	s, c := startStudio(t, db, 0)
+	s.lateAfter = New(db, performance(35)).lateAfter
 	require.NoError(t, s.Start(context.Background()))
 	between := 50 * time.Millisecond // enough for the writers that wait
 	if isPostgres(db) {

@@ -115,7 +115,7 @@ func TestDelete_Batches_Postgres(t *testing.T) {
 		require.NoError(t, db.Unscoped().Model(&models.LLMChatRecord{}).Order("id").Pluck("id", &left).Error)
 		assert.Equal(t, []uint{3, 4, 2*deleteBatch + 305}, left, "the days beside it, and the late one")
 		assert.Equal(t, reported, report(t, db))
-		moved, err := s.addLateNow(ctx)
+		moved, err := s.AddLate(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, moved)
 		assert.Zero(t, leftOf(t, s, day))
@@ -136,7 +136,7 @@ func TestDelete_ShortSealNotHiddenByLate_Postgres(t *testing.T) {
 		seal(t, s, day)
 		oldWithID(t, db, day, 2, day.Add(3*time.Hour)) // Settle was wrong
 		store(t, db, record(day.Add(time.Hour)))
-		moved, err := s.addLateNow(ctx)
+		moved, err := s.AddLate(ctx)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, moved)
 		assert.EqualValues(t, 4, summaries(t, db)[0].Requests, "as many as are left")
@@ -334,7 +334,7 @@ func TestDelete_IDsStartAgain_Postgres(t *testing.T) {
 			require.ErrorIs(t, err, ErrIDs, "step %d", i)
 			assert.ErrorContains(t, err, "the last id given out is 2, but 5 was in use before")
 		}
-		_, err = s.addLateNow(ctx)
+		_, err = s.AddLate(ctx)
 		require.NoError(t, err, "nothing is late (TestPurge_LateCounterSetBack)")
 		assert.EqualValues(t, 1, count(t, db, &models.UsageDailyState{}))
 		_, broken := s.Settle(ctx)
@@ -761,7 +761,7 @@ func TestSeal_RecordsAfterTheSearch_Postgres(t *testing.T) {
 		}))
 		require.NoError(t, s.Seal(ctx, day, settled))
 		require.True(t, done)
-		moved, err := s.addLateNow(ctx)
+		moved, err := s.AddLate(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, 4, moved)
 		requests := map[string]int64{}

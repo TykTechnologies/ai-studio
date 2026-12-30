@@ -37,11 +37,14 @@ type Service struct {
 	now   func() time.Time
 	clock func() reading // readClock, except in tests
 	watch *clockWatch
+	// lateAfter is how long after a seal AddLate moves nothing: reportTime,
+	// except in tests.
+	lateAfter time.Duration
 }
 
 // New returns the service. conf says how long performance rollups are kept.
 func New(db *gorm.DB, conf config.PerformanceConfig) *Service {
-	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock())}
+	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime}
 	s.now = func() time.Time { return s.clock().wall }
 	return s
 }

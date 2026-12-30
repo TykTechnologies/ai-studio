@@ -442,10 +442,10 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.Ret
 		}
 		repositories, err := models.SummariseRepositories(tx.Where("llm_chat_records.id IN ?", ids))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if err := models.AddRepositoryUsage(tx, repositories); err != nil {
-			return err
+			return 0, err
 		}
 		deleted := tx.Unscoped().Where("id IN ?", ids).Delete(&models.LLMChatRecord{})
 		if deleted.Error == nil && deleted.RowsAffected != int64(len(ids)) {
@@ -455,7 +455,7 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.Ret
 	})
 }
 
-// justSealed says whether at is within reportTime of now, by the clock that the
+// justSealed says whether at is within lateAfter of now, by the clock that the
 // deletion uses. A time further ahead is from a clock that was wrong, and must
 // not keep late records out for as long as that.
 func (s *Service) justSealed(db *gorm.DB, at time.Time) (bool, error) {
@@ -465,7 +465,7 @@ func (s *Service) justSealed(db *gorm.DB, at time.Time) (bool, error) {
 			return false, err
 		}
 	}
-	return now.Sub(at).Abs() <= reportTime, nil
+	return now.Sub(at).Abs() < s.lateAfter, nil
 }
 
 // addToSummary adds an inserted summary to the one with the same day and
