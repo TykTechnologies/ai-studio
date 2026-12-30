@@ -3,7 +3,9 @@ package retention
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,9 +36,9 @@ func purger(t *testing.T, db *gorm.DB, pause func()) (*Service, *testClock) {
 	notAtMidnight()
 	s, c := startStudio(t, db, 0)
 	require.NoError(t, s.Start(context.Background()))
-	between := sqlitePause
+	between := 50 * time.Millisecond // enough for the writers that wait
 	if isPostgres(db) {
-		between = postgresPause
+		between = 20 * time.Millisecond
 	}
 	s.wait = func(_ context.Context, d time.Duration) error {
 		switch d {
@@ -508,6 +510,7 @@ func TestPurge_LateCounterSetBack_Postgres(t *testing.T) {
 		day := ago(60)
 		old(t, db, day, 2)
 		seal(t, s, day)
+		sealedAgo(t, db, time.Hour)
 		deleteSealed(t, db)
 		keep(db, chats, nil)
 		old(t, db, day, lateBatch+5)
@@ -595,7 +598,7 @@ func TestPurge_RowsWithoutTime_Postgres(t *testing.T) {
 		old(t, db, ago(1), 1)
 		for _, dataset := range []models.RetentionDataset{logs, compliance} {
 			keep(db, dataset, ptr(40))
-			for range 4 {
+			for range 6 {
 				storeEvent(t, db, dataset, day, day)
 			}
 		}
@@ -609,8 +612,9 @@ func TestPurge_RowsWithoutTime_Postgres(t *testing.T) {
 		if !isPostgres(db) {
 			for _, table := range []string{"llm_chat_records", "proxy_logs", "compliance_events"} {
 				require.NoError(t, db.Exec("UPDATE "+table+" SET time_stamp = 'unknown' WHERE id = 4").Error)
+				require.NoError(t, db.Exec("UPDATE "+table+" SET time_stamp = '2020-13-45 00:00:00' WHERE id = 6").Error)
 			}
-			kept = map[models.RetentionDataset]int64{chats: 4, logs: 3, compliance: 3}
+			kept = map[models.RetentionDataset]int64{chats: 5, logs: 4, compliance: 4}
 		}
 		total := func() (n int64) {
 			src, err := models.ReadUsage(db, time.Time{}, time.Time{})
@@ -718,4 +722,160 @@ func TestPurge_SQLiteZones(t *testing.T) {
 	assert.EqualValues(t, 2, left(t, db, cutoff))
 	assert.EqualValues(t, 2, count(t, db, &models.ProxyLog{}))
 	assert.Empty(t, purge(t, s))
+}
+
+// A pass whose time is up when it has just sealed a day, and one of a new leader
+// right after a seal, leave late records alone. A seal with a time from a clock
+// that was far ahead doesn't.
+func TestPurge_LateWaitsAfterSeal_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, c := purger(t, db, nil)
+		day := ago(60)
+		old(t, db, day, 2)
+		old(t, db, ago(50), 2)
+		old(t, db, ago(1), 1)
+		// It comes while the first day is being sealed, which takes too long.
+		late := false
+		require.NoError(t, db.Callback().Create().After("*").Register("test:late", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*models.UsageDailyState); ok && !late {
+				late = true
+				c.uptime += workTime
+				r := record(day.Add(time.Hour))
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Create(&r).Error)
+			}
+		}))
+		stopped := []result{{chats, models.RetentionBatch, 0, models.RetentionStopped}, {chats, models.RetentionLate, 0, models.RetentionStopped}}
+		runs := purge(t, s)
+		require.True(t, late)
+		assert.Equal(t, stopped, results(runs))
+		assert.EqualValues(t, 3, left(t, db, day))
+
+		other, _ := purger(t, db, nil)
+		keep(db, chats, nil)
+		sealedAgo(t, db, time.Second)
+		waits := []result{{chats, models.RetentionLate, 0, models.RetentionStopped}}
+		assert.Equal(t, waits, results(purge(t, other)), "another leader")
+		sealedAgo(t, db, 50*time.Second)
+		assert.Equal(t, waits, results(purge(t, other)))
+		assert.EqualValues(t, 3, left(t, db, day))
+		sealedAgo(t, db, -48*time.Hour)
+		assert.Equal(t, []result{{chats, models.RetentionLate, 1, models.RetentionDone}}, results(purge(t, other)))
+	})
+}
+
+// A run that was cut off is closed also when nothing is to be deleted any more.
+func TestPurge_InterruptedThenOff(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, _ := purger(t, db, nil)
+	keep(db, chats, nil)
+	require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 5, Outcome: models.RetentionRunning}).Error)
+	assert.Empty(t, purge(t, s))
+	assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionInterrupted}}, storedRuns(t, db))
+}
+
+// The same problem with other numbers isn't stored again.
+func TestPurge_SameProblem_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		old(t, db, ago(50), 9)
+		for i, last := range []uint{2, 3, 4} {
+			setLastID(t, db, last)
+			runs := purge(t, s)
+			require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+			assert.Contains(t, runs[0].Error, fmt.Sprintf("the last id given out is %d,", last))
+			assert.Equal(t, i > 0, runs[0].Repeated)
+			assert.Len(t, storedRuns(t, db), 1)
+		}
+	})
+}
+
+func TestProblem(t *testing.T) {
+	assert.Equal(t, problem("2026-01-02 needs a repair: 5 were summed"), problem("2026-01-02 needs a repair: 17 were summed"))
+	assert.NotEqual(t, problem("2026-01-02 needs a repair"), problem("2026-01-03 needs a repair"))
+	assert.NotEqual(t, problem("no room"), problem("no power"))
+}
+
+// Events too: the lease and the time are looked at before each batch.
+func TestPurge_EventsStopBetweenBatches_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		leading := true
+		var pause func()
+		s, c := purger(t, db, func() { pause() })
+		keep(db, chats, nil)
+		for _, dataset := range []models.RetentionDataset{logs, compliance} {
+			keep(db, logs, nil)
+			keep(db, compliance, nil)
+			keep(db, dataset, ptr(40))
+			at := ago(50)
+			var rows any = ptr(slices.Repeat([]models.ProxyLog{{Model: gorm.Model{CreatedAt: at}, TimeStamp: at}}, 3*deleteBatch))
+			if dataset == compliance {
+				rows = ptr(slices.Repeat([]models.ComplianceEvent{{Model: gorm.Model{CreatedAt: at}, TimeStamp: at}}, 3*deleteBatch))
+			}
+			require.NoError(t, db.CreateInBatches(rows, 200).Error)
+			for i, stop := range []func(){
+				func() { leading = false },
+				func() { c.uptime += workTime },
+			} {
+				leading = true
+				pause = stop
+				if i == 1 { // a pause isn't work, so it has to pass in the batch
+					pause = func() {}
+					require.NoError(t, db.Callback().Create().After("*").Register("test:slow", func(tx *gorm.DB) {
+						if _, ok := tx.Statement.Dest.(*models.RetentionRun); ok {
+							stop()
+						}
+					}))
+				}
+				runs, err := s.Purge(context.Background(), func() bool { return leading })
+				require.NoError(t, err)
+				assert.Equal(t, []result{{dataset, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, results(runs), "%d", i)
+				var n int64
+				require.NoError(t, db.Table(string(dataset)).Count(&n).Error)
+				assert.EqualValues(t, (2-i)*deleteBatch, n)
+			}
+			require.NoError(t, db.Callback().Create().Remove("test:slow"))
+		}
+	})
+}
+
+// Late records that another replica has just added are no failure.
+func TestPurge_LateMovedByAnother_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 5)
+	s, _ := purger(t, db, nil)
+	day := ago(50)
+	old(t, db, day, 1)
+	purge(t, s)
+	old(t, db, day, 3)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	moved := false
+	require.NoError(t, db.Callback().Query().After("*").Register("test:moved", func(tx *gorm.DB) {
+		// The search in the batch's transaction has found them.
+		if sql := tx.Statement.SQL.String(); !moved && strings.Contains(sql, "NOT EXISTS") && strings.Contains(sql, "id IN") {
+			moved = true
+			_, err := pool.Exec("DELETE FROM llm_chat_records WHERE id = (SELECT MAX(id) FROM llm_chat_records)")
+			assert.NoError(t, err)
+		}
+	}))
+	runs := purge(t, s)
+	require.True(t, moved)
+	assert.Equal(t, []result{{chats, models.RetentionLate, 0, models.RetentionStopped}}, results(runs))
+	assert.Empty(t, runs[0].Error)
+	assert.Equal(t, []result{{chats, models.RetentionLate, 2, models.RetentionDone}}, results(purge(t, s)))
+}
+
+// When a day can't be sealed, the ones that this pass sealed before it still go.
+func TestPurge_SealedBeforeFailure(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, _ := purger(t, db, nil)
+	old(t, db, ago(60), 2)
+	old(t, db, ago(50), 3)
+	require.NoError(t, db.Callback().Create().Before("*").Register("test:fail", func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.([]models.UsageDaily); ok && models.UTCDay(rows[0].Day).Equal(ago(50)) {
+			_ = tx.AddError(errors.New("no room"))
+		}
+	}))
+	assert.Equal(t, []result{{chats, models.RetentionBatch, 2, models.RetentionFailed}}, results(purge(t, s)))
+	assert.Zero(t, left(t, db, ago(60)))
+	assert.EqualValues(t, 3, left(t, db, ago(50)))
 }

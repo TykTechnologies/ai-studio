@@ -618,7 +618,7 @@ func TestTokenTotals_AfterPurgeAndRestart_Postgres(t *testing.T) {
 		add(record(sealDay.AddDate(0, 0, 4)))
 		check("a new one")
 		add(record(sealDay))
-		moved, err := s.AddLate(ctx)
+		moved, err := s.addLateNow(ctx)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, moved)
 		assert.Equal(t, want, func() int64 { all, _, err := models.NewTokenTotals().Read(db); require.NoError(t, err); return all }(), "a late one, restarted")

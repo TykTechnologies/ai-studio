@@ -3,6 +3,7 @@ package retention
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,8 +31,8 @@ var errStopped = errors.New("stopped")
 // Run is what a pass did with a data set.
 type Run struct {
 	models.RetentionRun
-	// Repeated is set for a failure that is the same as in the pass before, and
-	// removed nothing. It isn't stored again.
+	// Repeated is set for a failure that removed nothing and has the same cause
+	// and days as the last one stored. It isn't stored again.
 	Repeated bool
 }
 
@@ -48,6 +49,11 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		return nil, nil
 	}
 	u := s.unheld()
+	// Only the leader has runs, so these are of one that stopped.
+	if err := u.db.WithContext(ctx).Model(&models.RetentionRun{}).Where("outcome = ?", models.RetentionRunning).
+		Update("outcome", models.RetentionInterrupted).Error; err != nil {
+		return nil, err
+	}
 	settings, err := u.Settings(ctx)
 	if err != nil {
 		return nil, err
@@ -58,11 +64,6 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	}
 	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
 		return nil, nil // everything is kept
-	}
-	// Only the leader has runs, so these are of one that stopped.
-	if err := u.db.WithContext(ctx).Model(&models.RetentionRun{}).Where("outcome = ?", models.RetentionRunning).
-		Update("outcome", models.RetentionInterrupted).Error; err != nil {
-		return nil, err
 	}
 
 	var runs []Run
@@ -81,7 +82,11 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		}
 		do(p, models.RetentionChatRecords, models.RetentionBatch, p.purgeChatRecords)
 	}
-	do(u, models.RetentionChatRecords, models.RetentionLate, u.purgeLate)
+	late := u
+	if clock == nil {
+		late = p // a jump of the clock during the pass doesn't move its time
+	}
+	do(late, models.RetentionChatRecords, models.RetentionLate, late.purgeLate)
 	return runs, clock
 }
 
@@ -134,12 +139,25 @@ func (s *Service) store(ctx context.Context, run *Run) error {
 		if err := db.Where("dataset = ? AND method = ?", run.Dataset, run.Method).Order("id DESC").Limit(1).Find(&last).Error; err != nil {
 			return err
 		}
-		if len(last) > 0 && last[0].Error == run.Error {
+		if len(last) > 0 && problem(last[0].Error) == problem(run.Error) {
 			run.Repeated = true
 			return nil
 		}
 	}
 	return db.Create(&run.RetentionRun).Error
+}
+
+var numbers = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d+`)
+
+// problem is the text of a failure without its numbers, which can grow while the
+// problem stays the same. Its days stay in it.
+func problem(text string) string {
+	return numbers.ReplaceAllStringFunc(text, func(n string) string {
+		if strings.Contains(n, "-") {
+			return n
+		}
+		return "#"
+	})
 }
 
 // next is asked before every batch: may it go on?
@@ -421,7 +439,7 @@ func (s *Service) purgeLate(ctx context.Context, w *work) error {
 		first = false
 		return w.next()
 	})
-	if errors.Is(err, errMoved) {
+	if errors.Is(err, errMoved) || errors.Is(err, errJustSealed) {
 		return errStopped
 	}
 	return err
@@ -434,8 +452,9 @@ func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset
 	db := s.db.WithContext(ctx)
 	noTime := db.Table(string(dataset)).Where("time_stamp IS NULL")
 	if !isPostgres(db) {
-		// Nor one that SQLite can't read. These conditions use the index.
-		noTime = db.Table(string(dataset)).Where("time_stamp IS NULL OR time_stamp < '0' OR time_stamp >= ':'")
+		// Nor one that SQLite can't read. These conditions use the index. One that
+		// begins like a time ("2026-13-45") counts from when it would expire.
+		noTime = db.Table(string(dataset)).Where("time_stamp IS NULL OR time_stamp < '0' OR time_stamp >= ':' OR time_stamp < ? AND "+sqliteUTC("time_stamp")+" IS NULL", cutoff.Format(time.DateOnly))
 	}
 	stored := "r.created_at IS NULL"
 	if !isPostgres(db) {

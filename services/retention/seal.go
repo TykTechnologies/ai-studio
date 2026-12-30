@@ -52,6 +52,9 @@ var (
 	// errMoved is returned when another replica was adding the same late records.
 	// None is lost, and the next pass finds what is left.
 	errMoved = errors.New("another replica added some of the late chat records meanwhile")
+	// errJustSealed is returned when reports can still be running that began
+	// before the last seal.
+	errJustSealed = errors.New("late chat records wait until a minute after a day was sealed")
 	// ErrNotExpired is returned by Seal for a day that the setting, or a minimum
 	// period, still keeps. Reports would be right, but AddLate would take each
 	// new record of the day.
@@ -185,6 +188,11 @@ func (s *Service) NextUnsealed(ctx context.Context, cutoff time.Time) (day time.
 func firstRecord(db *gorm.DB, from, to time.Time) (*time.Time, error) {
 	q := db.Unscoped().Model(&models.LLMChatRecord{}).Select("time_stamp").Where("time_stamp IS NOT NULL").
 		Where(models.TimeRange(db, "time_stamp", from, to))
+	if !isPostgres(db) {
+		// One that SQLite can't read ("2026-13-45") is never sealed. It must not
+		// hide the ones after it.
+		q = q.Where(sqliteUTC("time_stamp") + " IS NOT NULL")
+	}
 	var rows []models.LLMChatRecord
 	if err := q.Order("time_stamp").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return nil, err
@@ -338,8 +346,9 @@ func passedOver(db *gorm.DB, day time.Time) error {
 // summary; its records are late too.
 //
 // It reads every record before the last sealed day's end, so call it after the
-// sealed ones are deleted. As for those, that is at least a minute after Seal.
-// Until then reports leave late records out.
+// sealed ones are deleted. Until it has run, reports leave late records out. As
+// for the sealed ones, it moves none in the minute after a seal (errJustSealed):
+// a report that began before it could find them in neither place.
 func (s *Service) AddLate(ctx context.Context) (int64, error) {
 	return s.addLate(ctx, nil, func() error { return nil })
 }
@@ -407,6 +416,12 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.Ret
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
 			return 0, err
 		}
+		// Days are sealed in order, so the last one was sealed last.
+		if recent, err := s.justSealed(tx, last[0].SealedAt); err != nil {
+			return 0, err
+		} else if recent {
+			return 0, errJustSealed
+		}
 		if _, err := readIDs(tx); err != nil {
 			return 0, err
 		}
@@ -438,6 +453,19 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.Ret
 		}
 		return deleted.RowsAffected, deleted.Error
 	})
+}
+
+// justSealed says whether at is within reportTime of now, by the clock that the
+// deletion uses. A time further ahead is from a clock that was wrong, and must
+// not keep late records out for as long as that.
+func (s *Service) justSealed(db *gorm.DB, at time.Time) (bool, error) {
+	now := s.now()
+	if isPostgres(db) {
+		if err := db.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+			return false, err
+		}
+	}
+	return now.Sub(at).Abs() <= reportTime, nil
 }
 
 // addToSummary adds an inserted summary to the one with the same day and

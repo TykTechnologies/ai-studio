@@ -54,6 +54,24 @@ func seal(t *testing.T, s *Service, days ...time.Time) {
 	}
 }
 
+// addLateNow is AddLate as if the recent seals were from an hour ago. It writes
+// only those, so as not to wait for a lock that a test holds.
+func (s *Service) addLateNow(ctx context.Context) (int64, error) {
+	var states []models.UsageDailyState
+	if err := s.db.Find(&states).Error; err != nil {
+		return 0, err
+	}
+	for _, state := range states {
+		if s.now().Sub(state.SealedAt).Abs() > 2*reportTime {
+			continue
+		}
+		if err := s.db.Model(&models.UsageDailyState{}).Where("day = ?", state.Day).Update("sealed_at", s.now().UTC().Add(-time.Hour)).Error; err != nil {
+			return 0, err
+		}
+	}
+	return s.AddLate(ctx)
+}
+
 // deleteSealed does what the purge does after Seal.
 func deleteSealed(t *testing.T, db *gorm.DB) {
 	t.Helper()
@@ -397,7 +415,7 @@ func TestSeal_CrashBetweenSteps_Postgres(t *testing.T) {
 		crashes = 0
 		for n := 1; ; n++ {
 			at(n)
-			moved, err := s.AddLate(ctx)
+			moved, err := s.addLateNow(ctx)
 			done := moments() < n
 			at(0)
 			if done {
@@ -424,7 +442,7 @@ func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		ctx := context.Background()
 		s := sealService(db)
-		moved, err := s.AddLate(ctx)
+		moved, err := s.addLateNow(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, moved, "nothing sealed")
 
@@ -450,7 +468,7 @@ func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
 		// While the sealed records are still there, and by several at once.
 		moves := make([]int64, 4)
 		for _, err := range pgtest.Concurrently(len(moves), func(i int) (err error) {
-			moves[i], err = s.AddLate(ctx)
+			moves[i], err = s.addLateNow(ctx)
 			return err
 		}) {
 			require.NoError(t, err)
@@ -469,7 +487,7 @@ func TestSeal_LateRowCountedOnce_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, want, report(t, db))
 		deleteSealed(t, db)
-		moved, err = s.AddLate(ctx)
+		moved, err = s.addLateNow(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, moved)
 		assert.Equal(t, want, report(t, db))
@@ -517,7 +535,7 @@ func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
 				assert.EqualValues(t, len(batch), moved)
 			}
 		}))
-		moved, err := s.AddLate(ctx)
+		moved, err := s.addLateNow(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, records-other, moved)
 		assert.Equal(t, 1, searches)
@@ -558,7 +576,7 @@ func TestSeal_LateRowCountedOnceWithSealBetween_Postgres(t *testing.T) {
 	addLate := func() chan result {
 		done := make(chan result, 1)
 		go func() {
-			moved, err := s.AddLate(ctx)
+			moved, err := s.addLateNow(ctx)
 			done <- result{moved, err}
 		}()
 		return done
@@ -593,6 +611,7 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	s := sealService(db)
 	previous, next := sealDay.AddDate(0, 0, -1), sealDay.AddDate(0, 0, 1)
 	seal(t, s, previous)
+	sealedAgo(t, db, time.Hour)
 	writer := db.Begin()
 	t.Cleanup(func() { writer.Rollback() })
 	early := record(sealDay.Add(time.Hour))
@@ -632,7 +651,7 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	store(t, db, record(previous.Add(time.Hour)))
 	soon, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	moved, err := s.AddLate(soon)
+	moved, err := s.addLateNow(soon)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
 
@@ -648,7 +667,7 @@ func TestSeal_EarlierDayWhileLaterIsSealed_Postgres(t *testing.T) {
 	require.NoError(t, <-first)
 	require.ErrorIs(t, <-second, ErrOutOfOrder)
 
-	moved, err = s.AddLate(ctx)
+	moved, err = s.addLateNow(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
 	for _, day := range []string{"2026-10-01", "2026-10-02", "2026-10-03"} {
@@ -673,7 +692,7 @@ func TestSeal_RecordAfterSettle_Postgres(t *testing.T) {
 
 		deleteSealed(t, db)
 		assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}))
-		moved, err := s.AddLate(ctx)
+		moved, err := s.addLateNow(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, moved)
 		assert.EqualValues(t, 3, requests())
@@ -750,7 +769,7 @@ func TestSeal_InFlightTransaction_Postgres(t *testing.T) {
 	require.NoError(t, later.Commit().Error)
 	deleteSealed(t, db)
 	assert.EqualValues(t, 1, count(t, db, &models.LLMChatRecord{}))
-	moved, err := s.AddLate(ctx)
+	moved, err := s.addLateNow(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
 	assert.EqualValues(t, 3, report(t, db)[key].Requests)
@@ -797,7 +816,7 @@ func TestSeal_SQLiteZones(t *testing.T) {
 
 	// Late ones too.
 	store(t, db, record(sealDay.Add(30*time.Minute).In(west)), record(sealDay.Add(-30*time.Minute).In(east)))
-	moved, err := s.AddLate(ctx)
+	moved, err := s.addLateNow(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, moved)
 	want["2026-10-02 gpt-4o 5 NULL"], want["2026-10-01 gpt-4o 5 NULL"] = line(1), line(1)
@@ -827,7 +846,7 @@ func TestSeal_FirstAndLastAcrossZones_Postgres(t *testing.T) {
 			for _, at := range times {
 				store(t, db, record(at))
 			}
-			moved, err := s.AddLate(ctx)
+			moved, err := s.addLateNow(ctx)
 			require.NoError(t, err)
 			require.EqualValues(t, len(times), moved)
 		}
@@ -869,7 +888,7 @@ func TestSeal_WritersGoOn(t *testing.T) {
 	}))
 	seal(t, s, sealDay)
 	store(t, db, record(sealDay.Add(time.Hour)))
-	moved, err := s.AddLate(context.Background())
+	moved, err := s.addLateNow(context.Background())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, moved)
 	assert.Equal(t, reads, during)
@@ -951,7 +970,7 @@ func TestSeal_SessionTimeZone_Postgres(t *testing.T) {
 	assert.Equal(t, before, reports(), "both sealed, records deleted")
 
 	store(t, db, record(sealDay.Add(time.Hour)), record(next.Add(23*time.Hour)))
-	moved, err := s.AddLate(ctx)
+	moved, err := s.addLateNow(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, moved)
 	var days []string
@@ -998,7 +1017,7 @@ func TestSeal_LateIDGivenOutAgain_Postgres(t *testing.T) {
 				assert.NoError(t, db.Create(&recent).Error)
 			})
 		}))
-		moved, err := s.AddLate(ctx)
+		moved, err := s.addLateNow(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, moved)
 		var left []uint
