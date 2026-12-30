@@ -167,6 +167,11 @@ func TestVendorConnectorRoutes_Annotated(t *testing.T) {
 		"POST /api/v1/vendor-connectors/:id/resume": authz.Write("vendor-usage"),
 		"POST /api/v1/vendor-connectors/:id/test":   authz.Execute("vendor-usage"),
 		"POST /api/v1/vendor-connectors/:id/run":    authz.Execute("vendor-usage"),
+
+		"GET /api/v1/vendor-identities/:vendor":         authz.Read("vendor-usage"),
+		"PUT /api/v1/vendor-identities/:vendor/:id":     authz.Write("vendor-usage"),
+		"DELETE /api/v1/vendor-identities/:vendor/:id":  authz.Write("vendor-usage"),
+		"POST /api/v1/vendor-identities/:vendor/import": authz.Write("vendor-usage"),
 	} {
 		e, ok := api.routePerms[key]
 		require.True(t, ok, key)
