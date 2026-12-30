@@ -1,0 +1,35 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-30",
+  "note": "The last page: the list is read with after, the id of the last user.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/users?limit=1&after=user-ExampleAna0000000000",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "object": "organization.user",
+          "id": "user-ExampleBen0000000000",
+          "name": "Ben Example",
+          "email": "ben@example.com",
+          "role": "reader",
+          "added_at": 1796083200
+        }
+      ],
+      "first_id": "user-ExampleBen0000000000",
+      "last_id": "user-ExampleBen0000000000",
+      "has_more": false
+    }
+  }
+}
