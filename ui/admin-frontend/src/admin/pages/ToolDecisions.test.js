@@ -234,6 +234,17 @@ describe("ToolDecisions", () => {
     expect(await last(1)).toMatchObject({ days: 90, outcome: "deny" });
   });
 
+  it("keeps the range of a link whose filters are cleared before the time is known", async () => {
+    let known;
+    settings = new Promise((resolve) => (known = () => resolve({ retention_days: 90 })));
+    renderAt("?range=kept&outcome=deny");
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\?range=kept$/);
+    expect(requests()).toEqual([]);
+    known();
+    expect(await last(1)).toEqual({ days: 90 });
+  });
+
   it.each([
     ["30 days are kept", () => {}],
     ["the time is not known", () => (settings = Promise.reject(new Error("no")))],
