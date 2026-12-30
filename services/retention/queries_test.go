@@ -194,6 +194,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"services/performance/roller.go", recordsOnly, "rollNew maxIDs", "the performance roller (PerformanceRollups)"},
 	{"services/prices.go", recordsOnly, "recalculateChatRecordCosts chatRecordsPricedBySQL BackfillUnpricedHistory CountUnpricedHistory", "prices records; sealed days keep their cost"},
 	{"services/projects/unexpected_agent_types.go", recordsOnly, "unexpectedCalls", "the last 24 hours"},
+	{"services/toolrules/decisions.go", recordsOnly, "ReportLimited saveEvents", "a user's events of at most the last 24 hours, so as not to repeat them"},
 	{"services/spendanomaly/contributors.go", recordsOnly, "breakdown", "spend anomalies (SpendAnomalies)"},
 	{"services/spendanomaly/roller.go", recordsOnly, "rollNew maxChatRecordID recomputeQuery", "spend anomalies (SpendAnomalies)"},
 
@@ -220,7 +221,6 @@ var queries = []struct{ file, class, functions, why string }{
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
 	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal lateRecords addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},
-	{"services/toolrules/decisions.go", noReport, "Save newEvents", "writes"},
 	{"tools/gendata/gendata.go", noReport, "main dropTables", "makes test data"},
 }
 
