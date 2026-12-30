@@ -422,6 +422,34 @@ func TestDeleteUserDropsVCSReports(t *testing.T) {
 	}
 }
 
+// Deleting a user ends its vendor users' mappings, so that nobody gets their
+// use later, whoever has the email address then.
+func TestDeleteUserDropsVendorIdentities(t *testing.T) {
+	svc, _, _ := newTokenUserService(t, nil)
+	jo, al := newTokenUser(t, svc, "jo@example.com"), newTokenUser(t, svc, "al@example.com")
+	for id, u := range map[string]uint{"1": jo.ID, "2": jo.ID, "3": al.ID} {
+		require.NoError(t, svc.DB.Create(&models.VendorIdentity{Vendor: "github_copilot", Actor: id, UserID: u}).Error)
+	}
+
+	// Both or neither.
+	stop := errors.New("stop")
+	require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:stop", func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" {
+			_ = tx.AddError(stop)
+		}
+	}))
+	require.ErrorIs(t, svc.DeleteUser(jo), stop)
+	require.NoError(t, svc.DB.Callback().Delete().Remove("test:stop"))
+	var left []models.VendorIdentity
+	require.NoError(t, svc.DB.Find(&left).Error)
+	assert.Len(t, left, 3)
+
+	require.NoError(t, svc.DeleteUser(jo))
+	require.NoError(t, svc.DB.Find(&left).Error)
+	require.Len(t, left, 1)
+	assert.Equal(t, al.ID, left[0].UserID)
+}
+
 // A disabled issuer is refused whatever its subject's user (here an
 // enabled one).
 func TestResolveTokenUserDisabledIssuer(t *testing.T) {

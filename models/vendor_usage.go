@@ -118,7 +118,8 @@ type VendorUsageDay struct {
 func (VendorUsageDay) TableName() string { return "vendor_usage_days" }
 
 // VendorIdentity says which Studio user a vendor's user is, for vendors that
-// don't report an email address.
+// don't report an email address. Actor is the vendor's own id of the user, since a
+// user name can pass to someone else.
 type VendorIdentity struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	Vendor    string    `json:"vendor" gorm:"size:32;not null;uniqueIndex:idx_vendor_identities_actor,priority:1"`
@@ -130,6 +131,19 @@ type VendorIdentity struct {
 
 // TableName pins the table name.
 func (VendorIdentity) TableName() string { return "vendor_identities" }
+
+// VendorIdentityImport is what an import of mappings changed, for the audit
+// record. It is not a table.
+type VendorIdentityImport struct {
+	Vendor string
+	// Mappings are the changed ones: the Studio user's id by the vendor's id.
+	Mappings JSONMap
+}
+
+// DeleteUserVendorIdentities deletes the mappings to a user, with the user.
+func DeleteUserVendorIdentities(db *gorm.DB, userID uint) error {
+	return db.Where("user_id = ?", userID).Delete(&VendorIdentity{}).Error
+}
 
 // VendorSeatPrice is what an administrator says a vendor's seats cost, from a
 // day on until the next row of the vendor.

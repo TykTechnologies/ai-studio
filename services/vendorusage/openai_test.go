@@ -276,6 +276,8 @@ func TestOpenAI_KeyAndTest(t *testing.T) {
 	}
 }
 
+func noWait(context.Context, time.Duration) error { return nil }
+
 func one(f fixture) func(*http.Request) fixture { return func(*http.Request) fixture { return f } }
 
 func TestChatGPT_Day(t *testing.T) {

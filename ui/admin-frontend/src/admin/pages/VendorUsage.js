@@ -22,6 +22,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
+import VendorIdentities from "../components/vendorusage/VendorIdentities";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
 import { errorDetail } from "../services/teamBudgetsService";
@@ -316,6 +317,11 @@ const VendorUsage = () => {
               )}
             </Section>
           )}
+          {vendors
+            .filter((v) => v.no_email && connectors?.some((c) => c.vendor === v.id))
+            .map((v) => (
+              <VendorIdentities key={v.id} vendor={v} canWrite={canWrite} />
+            ))}
           {vendors.length > 0 && (
             <Section title="What the vendors report">
               <Stack spacing={2}>

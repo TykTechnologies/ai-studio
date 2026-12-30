@@ -671,6 +671,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 
+	// And which users of vendors the user is.
+	if err := models.DeleteUserVendorIdentities(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
 	if err := user.Delete(tx); err != nil {
 		tx.Rollback()
 		return err

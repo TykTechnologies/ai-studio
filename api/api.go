@@ -1256,6 +1256,10 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-connectors/:id/resume", authz.Write("vendor-usage"), a.resumeVendorConnector)
 	v1.POST("/vendor-connectors/:id/test", authz.Execute("vendor-usage"), a.testVendorConnector)
 	v1.POST("/vendor-connectors/:id/run", authz.Execute("vendor-usage"), a.runVendorConnector)
+	v1.GET("/vendor-identities/:vendor", authz.Read("vendor-usage"), a.listVendorIdentities)
+	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
+	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
+	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
 
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)

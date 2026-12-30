@@ -1,6 +1,7 @@
 package vendorusage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ const (
 	maxAttempts    = 4
 	// maxWait is the longest that a run waits before it asks again.
 	maxWait = 2 * time.Minute
-	// maxAnswer is the largest answer that is read.
+	// maxAnswer is the largest answer that is read, except a file.
 	maxAnswer = 64 << 20
 	maxReason = 200
 )
@@ -35,6 +36,9 @@ type Account struct {
 
 	// users are the email addresses by the vendor's id, once a run has read them.
 	users map[string]string
+
+	// largest is the largest answer of the next requests, 0 for maxAnswer.
+	largest int
 
 	interval time.Duration
 	last     time.Time
@@ -121,11 +125,12 @@ func (a *Account) once(client *http.Client, req *http.Request) ([]byte, http.Hea
 		return nil, nil, a.connectionError(err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	most := cmp.Or(a.largest, maxAnswer)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(most)+1))
 	switch {
 	case err != nil:
 		return nil, nil, a.connectionError(err)
-	case len(body) > maxAnswer:
+	case len(body) > most:
 		return nil, nil, errTooLarge
 	case resp.StatusCode/100 == 3:
 		return nil, nil, &StatusError{Status: resp.StatusCode, Reason: "a redirect, which is not followed"}

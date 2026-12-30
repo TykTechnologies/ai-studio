@@ -40,7 +40,7 @@ func leading() *leader {
 func migrate(t testing.TB, db *gorm.DB) *gorm.DB {
 	t.Helper()
 	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
-	require.NoError(t, db.AutoMigrate(&models.VendorConnector{}, &models.VendorUsageDay{}, &models.SecretReference{}, &models.User{}, &secrets.Secret{}))
+	require.NoError(t, db.AutoMigrate(&models.VendorConnector{}, &models.VendorUsageDay{}, &models.VendorIdentity{}, &models.SecretReference{}, &models.User{}, &secrets.Secret{}))
 	return db
 }
 
@@ -280,6 +280,7 @@ func TestImport_Unsaid(t *testing.T) {
 			}
 			for at, through := range [][2]string{{"2026-12-15 00:01", "2026-12-13"}, {"2026-12-15 23:59", "2026-12-13"}, {"2026-12-16 00:01", "2026-12-14"}} {
 				now.set(through[0])
+				now.at = now.at.Add(v.Delay - 24*time.Hour)
 				i.pass(context.Background())
 				got := reload(t, db, c.ID)
 				assert.Empty(t, got.LastError, "it is no failure")
@@ -572,7 +573,7 @@ func TestPeople(t *testing.T) {
 	add("again@example.com", "2026-01-01", "2026-12-05")
 	again := add("again@example.com", "2026-12-07", "")
 	add("gone@example.com", "2026-01-01", "2026-12-05")
-	p, err := LoadPeople(db, []string{"first@example.com", "again@example.com", "gone@example.com", "nobody@example.com"})
+	p, err := LoadPeople(db, "anthropic", []string{"first@example.com", "again@example.com", "gone@example.com", "nobody@example.com"})
 	require.NoError(t, err)
 	assert.Equal(t, first, p.UserID("first@example.com", day("2026-12-01")), "use from before a first account")
 	assert.Zero(t, p.UserID("again@example.com", day("2026-12-04")))
