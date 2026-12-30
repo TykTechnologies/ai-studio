@@ -402,6 +402,20 @@ describe("AgentPolicyEditor publish", () => {
       expect(sent("rollouts").map((body) => JSON.parse(body))).toEqual([{ policy: policies[1], group_ids: [5], confirmed_agent_types: [] }]);
     });
 
+    it("says that teams make no difference for files on the machine", async () => {
+      const codex = agent({ agent_type: "codex" });
+      const opencode = agent({ agent_type: "opencode", warnings: [{ code: "exposes", field: "credential.mode", message: "The credential is not locked." }] });
+      preview = () => answer({ current_version: "1", agents: [codex, opencode] });
+      await renderEditor();
+      const dialog = await openDialog();
+      const shown = within(await dialog.findByTestId("publish-opencode"));
+      expect(shown.queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+      fireEvent.click(await dialog.findByLabelText("Some teams first"));
+      expect(shown.getByText(/Teams make no difference here/)).toBeInTheDocument();
+      expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+      expect(within(dialog.getByTestId("publish-codex")).queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+    });
+
     it("is not offered in the Community Edition, without teams or before the first version", async () => {
       const offered = async () => {
         const dialog = await openDialog();
@@ -436,6 +450,18 @@ describe("AgentPolicyEditor publish", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("Version 6 is now the current version.")).toBeInTheDocument();
     expect(sent("versions")).toHaveLength(1);
+  });
+
+  it("says in the preview and before publishing what the policy cannot lock", async () => {
+    const exposes = { code: "exposes", field: "credential.mode", message: "The credential is not locked." };
+    const opencode = agent({ agent_type: "opencode", warnings: [exposes] });
+    preview = () => answer({ current_version: "1", agents: [opencode] });
+    await renderEditor();
+    const shown = within(await screen.findByTestId("preview-opencode", undefined, { timeout: 3000 }));
+    expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+    expect(shown.getAllByText(/The credential is not locked/)).toHaveLength(1);
+    const dialog = await openDialog();
+    expect(within(await dialog.findByTestId("publish-opencode")).getByRole("alert")).toHaveTextContent("The credential is not locked.");
   });
 
   it("asks for a confirmation if an agent may not work with the policy", async () => {

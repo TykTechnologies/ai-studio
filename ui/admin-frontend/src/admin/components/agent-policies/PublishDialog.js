@@ -20,8 +20,10 @@ import { PrimaryButton } from "../../styles/sharedStyles";
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName } from "../coding-agents/format";
 import ChangeList from "./ChangeList";
+import { isMachineOnly } from "./machineOnly";
 import { policyProblems } from "./PolicyPreview";
 import { useLoaded, useTeams } from "./useAgentPolicies";
+import WarningList, { exposures } from "./WarningList";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
 class OtherVersionError extends Error {}
@@ -135,6 +137,17 @@ const PublishDialog = ({ id, text, base, catalog, onClose, onPublished, onStarte
                     {agentTypeName(a.agent_type, catalog)}
                   </Typography>
                   {a.refused && <Typography variant="body2">It gets no settings: {a.refused}</Typography>}
+                  {staged && isMachineOnly(a.agent_type) && (
+                    <Typography variant="body2" sx={{ mb: 1 }}>
+                      Teams make no difference here: a machine gets the new version when you install its files there.
+                    </Typography>
+                  )}
+                  {exposures(a.warnings).length > 0 && (
+                    <Alert severity="warning" sx={{ mb: 1 }}>
+                      No policy can lock this:
+                      <WarningList warnings={exposures(a.warnings)} />
+                    </Alert>
+                  )}
                   <ChangeList changes={a.changes || []} currentVersion={current} />
                 </Box>
               ))}

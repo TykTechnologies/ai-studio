@@ -98,10 +98,18 @@ func TestPolicyMDMPack(t *testing.T) {
 		_, err = build(bad)
 		require.ErrorAs(t, err, &input, "%+v", bad)
 	}
-	_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux})
+	// Studio serves OpenCode nothing, so there is no pack for the rest.
+	_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux, Delivery: emit.Served})
 	require.ErrorAs(t, err, &input)
-	assert.Contains(t, input.Msg, "not offered yet")
+	assert.Contains(t, input.Msg, "AI Studio does not send opencode its settings")
 	assert.Len(t, b.got, 5, "nothing was built")
+	b.err = nil
+	for i, platform := range mdmpack.Platforms {
+		_, err = build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeOpenCode, Platform: platform, Delivery: emit.Machine})
+		require.NoError(t, err, platform)
+		require.Len(t, b.got, 6+i)
+		assert.Equal(t, emit.Machine, b.got[5+i].Delivery)
+	}
 }
 
 // A pack puts the policy in force, so it needs the same confirmation.
@@ -129,7 +137,7 @@ func TestPolicyMDMPack_Confirmation(t *testing.T) {
 	assert.Len(t, b.got, 1)
 
 	// An assignment to all agent types of a project changes nothing here.
-	_, err = s.Assign("", &project.ID, "eng", policyAgentTypes...)
+	_, err = s.Assign("", &project.ID, "eng", policyEmitters.AgentTypes()...)
 	require.NoError(t, err)
 	assert.Equal(t, []string{models.AgentTypeCodex}, needed(t, build()))
 	assert.Len(t, b.got, 1)
