@@ -3690,8 +3690,10 @@ type ContextLedgerConfig struct {
 	// The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
 	// 0, or a version the edge does not have: it sends none.
 	ToolPinVersion uint32 `protobuf:"varint,7,opt,name=tool_pin_version,json=toolPinVersion,proto3" json:"tool_pin_version,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The same for LedgerCallProto.instruction_files (contextledger.FilesVersion).
+	InstructionFileVersion uint32 `protobuf:"varint,8,opt,name=instruction_file_version,json=instructionFileVersion,proto3" json:"instruction_file_version,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ContextLedgerConfig) Reset() {
@@ -3769,6 +3771,13 @@ func (x *ContextLedgerConfig) GetClassifier() *LedgerClassifierConfig {
 func (x *ContextLedgerConfig) GetToolPinVersion() uint32 {
 	if x != nil {
 		return x.ToolPinVersion
+	}
+	return 0
+}
+
+func (x *ContextLedgerConfig) GetInstructionFileVersion() uint32 {
+	if x != nil {
+		return x.InstructionFileVersion
 	}
 	return 0
 }
@@ -5841,7 +5850,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\rbundle_source\x18\x05 \x01(\tR\fbundleSource\x12#\n" +
 	"\rstatic_bundle\x18\x06 \x01(\tR\fstaticBundle\x12.\n" +
 	"\x13bundle_endpoint_url\x18\a \x01(\tR\x11bundleEndpointUrl\x12\x1b\n" +
-	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xe5\x02\n" +
+	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\x9f\x03\n" +
 	"\x13ContextLedgerConfig\x12\x1d\n" +
 	"\n" +
 	"fp_version\x18\x01 \x01(\rR\tfpVersion\x12\x15\n" +
@@ -5852,7 +5861,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"classifier\x18\x06 \x01(\v2$.microgateway.LedgerClassifierConfigR\n" +
 	"classifier\x12(\n" +
-	"\x10tool_pin_version\x18\a \x01(\rR\x0etoolPinVersion\"\xcb\x01\n" +
+	"\x10tool_pin_version\x18\a \x01(\rR\x0etoolPinVersion\x128\n" +
+	"\x18instruction_file_version\x18\b \x01(\rR\x16instructionFileVersion\"\xcb\x01\n" +
 	"\x16LedgerClassifierConfig\x12\x15\n" +
 	"\x06llm_id\x18\x01 \x01(\rR\x05llmId\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x16\n" +

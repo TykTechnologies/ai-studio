@@ -29,6 +29,48 @@ import (
 // edgeNamespace is the one of the edge that sent a batch.
 var edgeNamespace = models.DefaultNamespace
 
+// An instruction file the database refuses costs neither the others of its batch,
+// nor the ledger's rows or the tool definitions.
+func TestRecordEdgeBatch_RefusedInstructionFiles_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		if e == pgtest.Postgres {
+			for _, name := range []string{"ledger_calls", "ledger_blocks"} {
+				require.NoError(t, db.Exec("CREATE TABLE "+name+"_all PARTITION OF "+name+" DEFAULT").Error)
+			}
+			require.NoError(t, db.Exec(`ALTER TABLE instruction_file_versions ADD CONSTRAINT refuse CHECK (name <> 'refused')`).Error)
+		} else {
+			require.NoError(t, db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON instruction_file_versions WHEN NEW.name = 'refused' BEGIN SELECT RAISE(ABORT, 'refused'); END`).Error)
+		}
+		id, err := uuid.NewV7()
+		require.NoError(t, err)
+		hash := bytes.Repeat([]byte{1}, 16)
+		b := testEdgeBatch("k1")
+		b.LedgerCalls = []*models.LedgerCallRows{{
+			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
+				KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+			Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash}},
+			Files: []models.FileSighting{ // flagged: each has an alert when it is stored
+				{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"},
+				{Name: "refused", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"},
+				{Name: "b.md", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"}},
+		}}
+		for _, first := range []bool{true, false} { // a repeat changes nothing
+			stored, err := h.RecordEdgeBatch(t.Context(), b)
+			require.NoError(t, err)
+			assert.Equal(t, first, stored)
+			var counts []int64
+			for _, model := range []any{&models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.InstructionFileVersion{},
+				&models.IntegrityAlert{}, &models.IntegrityAlertSession{}} {
+				var n int64
+				require.NoError(t, db.Model(model).Count(&n).Error)
+				counts = append(counts, n)
+			}
+			assert.Equal(t, []int64{1, 1, 2, 2, 2}, counts)
+		}
+	})
+}
+
 // A tool definition the database refuses costs neither the other definitions of
 // its batch, with their alerts, nor the ledger's rows or the usage. The edge does
 // not send the batch again.
@@ -285,7 +327,7 @@ func TestRecordEdgeBatch_FullDisk(t *testing.T) {
 // rows and at the definitions, so that the edge sends it again. A lock that is
 // gone by the next attempt costs nothing.
 func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
-	for _, table := range []string{"ledger_calls", "tool_definition_pins", "integrity_alerts"} {
+	for _, table := range []string{"ledger_calls", "tool_definition_pins", "instruction_file_versions", "integrity_alerts"} {
 		for name, c := range map[string]struct {
 			code   sqlite3.ErrNo
 			times  int
@@ -312,6 +354,7 @@ func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
 				Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
 					KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
 				Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}},
+				Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Confidence: "high"}},
 			}}
 			stored, err := h.RecordEdgeBatch(t.Context(), b)
 			assert.Equal(t, c.stored, stored, "%s %s", table, name)
@@ -320,7 +363,7 @@ func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
 			if c.stored {
 				want = 1
 			}
-			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.LLMChatRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.IntegrityAlert{}} {
+			for _, m := range []any{&models.EdgeAnalyticsBatch{}, &models.LLMChatRecord{}, &models.LedgerCall{}, &models.ToolDefinitionPin{}, &models.InstructionFileVersion{}, &models.IntegrityAlert{}} {
 				var n int64
 				require.NoError(t, db.Model(m).Count(&n).Error)
 				assert.Equal(t, want, n, "%s %s %T", table, name, m)

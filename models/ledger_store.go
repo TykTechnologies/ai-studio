@@ -23,7 +23,9 @@ type LedgerCallRows struct {
 	// StoreToolDefinitions, with what their pins need besides: AgentType is a
 	// CatalogAgentType.ID, "" when unknown, and SpanID the call's
 	// AgentTraceSpan, nil without one.
-	Tools     []ToolSighting
+	Tools []ToolSighting
+	// Files are its instruction files, for StoreInstructionFiles.
+	Files     []FileSighting
 	AgentType string
 	SpanID    []byte
 	IntegrityCaller

@@ -810,6 +810,12 @@ message LedgerCallProto {
   string trace_session = 43; // the session id the client declared to agent tracing
   string end_user = 44;      // personal data: never logged
   string on_behalf_of = 45;  // personal data: never logged
+
+  // The instruction files among the blocks (models.InstructionFileVersion), with
+  // agent_type and span_id. Sent only to a hub that asks for them with
+  // ContextLedgerConfig.instruction_file_version.
+  repeated InstructionFileProto instruction_files = 46;
+  uint32 instruction_file_version = 47; // the rules of their hashes; the key is key_id
 }
 
 // ToolDefinitionProto is a version of a tool's definition, without content.
@@ -818,6 +824,16 @@ message ToolDefinitionProto {
   string tool = 2;
   bytes hash = 3;
   repeated string flags = 4;
+}
+
+// InstructionFileProto is a version of an instruction file, such as CLAUDE.md,
+// without its content or directory.
+message InstructionFileProto {
+  string name = 1; // the base name
+  bytes hash = 2;
+  bytes path_hash = 3; // keyed as the content's
+  string confidence = 4; // how sure it is that the text is the file, and not pasted: high or low
+  repeated string flags = 5;
 }
 
 // CacheMarkerProto is a prompt cache breakpoint (contextledger.CacheMarker).

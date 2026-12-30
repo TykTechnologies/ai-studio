@@ -79,6 +79,7 @@ func applyContextLedger() {
 	}
 	if r := capture.Installed(); r != nil {
 		r.SetToolPins(appliedContextLedger.GetToolPinVersion() == contextledger.PinVersion)
+		r.SetInstructionFiles(appliedContextLedger.GetInstructionFileVersion() == contextledger.FilesVersion)
 		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()))
 	}
 }

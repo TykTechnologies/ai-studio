@@ -133,8 +133,8 @@ func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, e
 			return total, err
 		}
 	}
-	// Definitions first, as StoreToolDefinitions locks them: the caller may be in a
-	// transaction, and the other order can be a deadlock with a batch that is stored.
+	// Definitions and files first, as a stored batch locks them: the caller may be
+	// in a transaction, and the other order can be a deadlock with that batch.
 	if err := forgetIntegritySpans(db, appID, spanIDs); err != nil {
 		return total, err
 	}
