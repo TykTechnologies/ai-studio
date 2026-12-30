@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"errors"
+
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -111,13 +113,22 @@ func (m *edgeBudgetModes) ofApp(appID uint) *budget.EdgeBudgetSettings {
 	return m.of(models.BudgetScopeApp, appID)
 }
 
+// errAppBudgetMode is for an App whose budget has a mode that nobody read: an
+// edge must not take a log-only budget for a limit.
+var errAppBudgetMode = errors.New("the mode of the App's budget was not read (models.ReadAppBudgetModes)")
+
 // configuredApp returns the budget of an App whose mode was read
 // (models.ReadAppBudgetModes) as its configuration on edges has it, like configured.
-func configuredApp(app *models.App) float64 {
-	if app.MonthlyBudget == nil || (app.BudgetLogOnly != nil && *app.BudgetLogOnly) {
-		return 0
+func configuredApp(app *models.App) (float64, error) {
+	switch {
+	case app.MonthlyBudget == nil:
+		return 0, nil
+	case app.BudgetLogOnly == nil:
+		return 0, errAppBudgetMode
+	case *app.BudgetLogOnly:
+		return 0, nil
 	}
-	return *app.MonthlyBudget
+	return *app.MonthlyBudget, nil
 }
 
 // configured returns the budget of an LLM as its configuration on edges

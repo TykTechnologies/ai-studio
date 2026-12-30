@@ -47,7 +47,8 @@ type Source interface {
 	// edges of edgeNamespace.
 	ServesNamespace(appNamespace, edgeNamespace string) bool
 	// AppConfig is an App as an edge receives it for a credential. app
-	// needs what Rows loads.
+	// needs what Rows loads. nil means that it could not be read: the caller
+	// must stop, so that the edge asks again.
 	AppConfig(app *models.App) *pb.AppConfig
 	// NodeID is the replica's cluster node ID.
 	NodeID() string

@@ -37,7 +37,8 @@ type BudgetSettings struct {
 	// current budget period, up to an hour late; left out when there are none.
 	LogOnlyHits *BudgetLogOnlyHits `json:"log_only_hits,omitempty"`
 	// SomeEdgesWithoutLogOnlyBudgets says that a connected Microgateway
-	// predates log-only mode: it applies a change of mode only once it gets its
+	// predates log-only mode: it counts no hits, and applies a change of the
+	// mode of an App's, LLM's or project member's budget only once it gets its
 	// configuration again. Left out when it could not be checked.
 	SomeEdgesWithoutLogOnlyBudgets *bool `json:"some_edges_without_log_only_budgets,omitempty"`
 	// EdgesWithoutLogOnlyBudgets lists those Microgateways, only for callers

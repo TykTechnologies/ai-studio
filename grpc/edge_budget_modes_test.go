@@ -170,7 +170,7 @@ func TestSnapshot_LogOnlyBudgets(t *testing.T) {
 		for i, w := range []float64{want, want, 10} {
 			app := apps[i]
 			require.NoError(t, models.ReadAppBudgetModes(db, &app))
-			assert.Equal(t, w, server.convertAppToProto(&app).MonthlyBudget, "pull on miss: %s", app.Name)
+			assert.Equal(t, w, appProto(t, server, &app).MonthlyBudget, "pull on miss: %s", app.Name)
 		}
 		return snap.Checksum
 	}
@@ -262,6 +262,36 @@ func TestCredentialSync_LogOnlyBudgets(t *testing.T) {
 		assert.NotNil(t, r.App.BudgetLogOnly, "read with the page, so not again for %s", r.App.Name)
 		assert.Equal(t, want[r.App.Name], server.AppConfig(r.App).MonthlyBudget, r.App.Name)
 	}
+}
+
+func appProto(t *testing.T, server *ControlServer, app *models.App) *pb.AppConfig {
+	t.Helper()
+	got, err := server.convertAppToProto(app)
+	require.NoError(t, err)
+	return got
+}
+
+// An App whose budget has a mode that nobody read never gives a limit.
+func TestAppBudgetModeNotRead(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	ten := 10.0
+	app := models.App{Name: "trial", IsActive: true, MonthlyBudget: &ten}
+	require.NoError(t, db.Create(&app).Error)
+	setBudgetMode(t, db, models.BudgetScopeApp, app.ID, models.BudgetModeLogOnly)
+
+	got, err := server.convertAppToProto(&app)
+	assert.ErrorIs(t, err, errAppBudgetMode)
+	assert.Nil(t, got)
+	assert.Zero(t, appProto(t, server, &models.App{Name: "no budget"}).MonthlyBudget, "nothing to read")
+
+	// The credential sync's form reads it.
+	unread := app
+	require.NotNil(t, server.AppConfig(&unread))
+	assert.Zero(t, server.AppConfig(&unread).MonthlyBudget)
+	require.NoError(t, db.Migrator().RenameTable("budget_behaviours", "gone"))
+	t.Cleanup(func() { _ = db.Migrator().RenameTable("gone", "budget_behaviours") })
+	unread = app
+	assert.Nil(t, server.AppConfig(&unread))
 }
 
 // An older edge ignores what it does not know of the settings.

@@ -1487,7 +1487,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 
 	// The App for pull-on-miss sync (its namespace was checked above).
 	{
-		response.App = s.convertAppToProto(&app)
+		if response.App, err = s.convertAppToProto(&app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: converting the App failed during token validation")
+			return nil, status.Error(codes.Internal, "token validation failed")
+		}
 
 		logger.Log.Debug().
 			Uint("app_id", app.ID).
@@ -2338,12 +2341,9 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	// and group them by app ID for O(1) lookup
 	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
 	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
-		appIDs, chunkApps := make([]uint, len(chunk)), make([]*models.App, len(chunk))
+		appIDs := make([]uint, len(chunk))
 		for i := range chunk {
-			appIDs[i], chunkApps[i] = chunk[i].ID, &chunk[i]
-		}
-		if err := models.ReadAppBudgetModes(s.db, chunkApps...); err != nil {
-			return nil, fmt.Errorf("failed to read the modes of the Apps' budgets: %w", err)
+			appIDs[i] = chunk[i].ID
 		}
 		var resources []models.AppPluginResource
 		if err := s.db.Where("app_id IN ?", appIDs).
@@ -2415,13 +2415,17 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			datasourceIDs[i] = uint32(ds.ID)
 		}
 
+		monthlyBudget := 0.0
+		if app.MonthlyBudget != nil {
+			monthlyBudget = configured(*app.MonthlyBudget, budgetModes.ofApp(app.ID))
+		}
 		pbApp := &pb.AppConfig{
 			Id:                  uint32(app.ID),
 			Name:                app.Name,
 			Description:         app.Description,
 			OwnerEmail:          "", // AI Studio doesn't have owner email field yet
 			IsActive:            edgeAppActive(&app),
-			MonthlyBudget:       configuredApp(&app),
+			MonthlyBudget:       monthlyBudget,
 			BudgetStartDate:     budgetStartDate,
 			BudgetPeriod:        app.BudgetPeriod,
 			Metadata:            metadataJSON,
@@ -3979,8 +3983,14 @@ func appSemanticRouterIDs(app *models.App) []uint32 {
 
 // convertAppToProto converts a models.App to a pb.AppConfig for pull-on-miss sync.
 // Note: CurrentPeriodUsage is set to 0 - the edge tracks budget locally via analytics.
-// The caller has read the mode of the App's budget (models.ReadAppBudgetModes).
-func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
+// It fails if the App has a budget and the caller has not read its mode
+// (models.ReadAppBudgetModes).
+func (s *ControlServer) convertAppToProto(app *models.App) (*pb.AppConfig, error) {
+	monthlyBudget, err := configuredApp(app)
+	if err != nil {
+		return nil, err
+	}
+
 	// Get associated LLM IDs
 	llmIDs := make([]uint32, len(app.LLMs))
 	for i, llm := range app.LLMs {
@@ -4025,7 +4035,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Description:        app.Description,
 		OwnerEmail:         "", // AI Studio doesn't have owner email field yet
 		IsActive:           edgeAppActive(app),
-		MonthlyBudget:      configuredApp(app),
+		MonthlyBudget:      monthlyBudget,
 		BudgetStartDate:    budgetStartDate,
 		BudgetPeriod:       app.BudgetPeriod,
 		Metadata:           metadataJSON,
@@ -4045,7 +4055,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Agent: agentAppConfig(app),
 	}
 	s.setAppProject(out, app)
-	return out
+	return out, nil
 }
 
 // SetGovernedMetadataReader wires the governed metadata service so gateway-visible
