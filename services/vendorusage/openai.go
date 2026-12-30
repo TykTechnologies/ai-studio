@@ -1,6 +1,7 @@
 package vendorusage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,7 +35,7 @@ const (
 
 var openAIPlatform = Vendor{
 	ID: "openai", Name: "OpenAI API",
-	KeyHelp: "An Admin key (sk-admin-…) of the OpenAI API Platform that may read usage. A key of a project, which is for models, does not work.",
+	KeyHelp: "An Admin key (sk-admin-…) of the OpenAI API Platform that may read usage, costs and the list of users. A key of a project, which is for models, does not work.",
 	Notes: []string{
 		"OpenAI does not say which use is Codex. This is all use of the API, by any program.",
 		"Use of Codex with a ChatGPT sign-in is not in it. That needs a connector for the ChatGPT workspace.",
@@ -118,7 +119,7 @@ func (d openAIDay) check(s *shape, day time.Time) {
 
 type openAIBucket struct {
 	openAIDay
-	Results value[[]openAIResult] `json:"results"`
+	Results value[[]json.RawMessage] `json:"results"` // of openAIResult
 }
 
 type openAIResult struct {
@@ -163,22 +164,29 @@ func fetchOpenAI(ctx context.Context, a *Account, day time.Time) ([]models.Vendo
 		}
 		return days[o]
 	}
-	read := func(path, group string, each func(*shape, owner, openAIResult) (id string)) error {
+	read := func(path, group string, each func(*shape, owner, openAIResult)) error {
 		q := openAIQuery(day)
 		if group != "" {
 			q.Add("group_by", group)
 		}
-		seen, buckets := map[[3]string]bool{}, 0
+		seen, buckets := map[string]bool{}, 0
 		err := openAIPages(ctx, a, path, q, func(s *shape, b openAIBucket) {
 			b.check(s, day)
 			buckets++
-			for _, r := range must(s, b.Results, "results") {
-				o := owner{optional(s, r.User, "user_id"), optional(s, r.Key, "api_key_id")}
-				id := [3]string{o.user, o.key, each(s, o, r)}
-				if seen[id] {
+			for _, raw := range must(s, b.Results, "results") {
+				var r openAIResult
+				var row bytes.Buffer
+				if json.Compact(&row, raw) != nil || decode(raw, &r) != nil {
+					s.fail("a row is not an object")
+					return
+				}
+				// The costs have more rows than were asked for, so two rows can
+				// differ in any field. Only a whole row that came before is the same.
+				if seen[row.String()] {
 					s.fail("the same row came twice")
 				}
-				seen[id] = true
+				seen[row.String()] = true
+				each(s, owner{optional(s, r.User, "user_id"), optional(s, r.Key, "api_key_id")}, r)
 			}
 		})
 		if err == nil && buckets == 0 {
@@ -187,7 +195,7 @@ func fetchOpenAI(ctx context.Context, a *Account, day time.Time) ([]models.Vendo
 		}
 		return err
 	}
-	err := read(openAIUsage, "model", func(s *shape, o owner, r openAIResult) string {
+	err := read(openAIUsage, "model", func(s *shape, o owner, r openAIResult) {
 		count := func(f value[int64], name string) int64 {
 			n := must(s, f, name)
 			if n < 0 || n > 1e15 {
@@ -205,12 +213,12 @@ func fetchOpenAI(ctx context.Context, a *Account, day time.Time) ([]models.Vendo
 		add(&row.CacheWriteTokens, written)
 		add(&row.OutputTokens, count(r.Output, "output_tokens"))
 		add(&row.Requests, count(r.Requests, "num_model_requests"))
-		return optional(s, r.Model, "model")
+		optional(s, r.Model, "model")
 	})
 	if err != nil {
 		return nil, fmt.Errorf("usage report: %w", err)
 	}
-	err = read(openAICosts, "", func(s *shape, o owner, r openAIResult) string {
+	err = read(openAICosts, "", func(s *shape, o owner, r openAIResult) {
 		amount := must(s, r.Amount, "amount")
 		if !strings.EqualFold(must(s, amount.Currency, "amount.currency"), "USD") {
 			s.fail("amount.currency is not USD")
@@ -219,7 +227,7 @@ func fetchOpenAI(ctx context.Context, a *Account, day time.Time) ([]models.Vendo
 			costs[o] = new(big.Rat)
 		}
 		costs[o].Add(costs[o], number(s, must(s, amount.Value, "amount.value"), "amount.value"))
-		return optional(s, r.LineItem, "line_item")
+		optional(s, r.LineItem, "line_item")
 	})
 	if err != nil {
 		return nil, fmt.Errorf("costs report: %w", err)

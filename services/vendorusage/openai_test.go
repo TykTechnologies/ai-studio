@@ -2,6 +2,7 @@ package vendorusage
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -214,7 +215,7 @@ func TestOpenAI_ChangedAnswer(t *testing.T) {
 	}
 	for _, c := range []change{
 		{`"amount":`, `"cost":`}, {`"value":0.03,"currency":"usd"`, `"value":0.03,"currency":"eur"`}, {`"value":0.03,"currency":"usd"`, `"value":0.03`}, {`"value":0.03`, `"value":null`}, {`"value":0.03`, `"value":"a"`},
-		{`"value":0.03`, `"value":1e12`}, {`"value":0.03`, `"value":1e999999999`}, {`"line_item":`, `"item":`},
+		{`"value":0.03`, `"value":1e12`}, {`"value":0.03`, `"value":1e10`}, {`"value":0.03`, `"value":1e999999999`}, {`"line_item":`, `"item":`},
 	} {
 		fails(c, byPath(usage, costs.with(t, c.old, c.new), users))
 	}
@@ -231,6 +232,27 @@ func TestOpenAI_ChangedAnswer(t *testing.T) {
 			assert.EqualValues(t, want, *byActor(rows)["user ana@example.com"].CostNanos, value)
 		}
 	}
+}
+
+// OpenAI splits the costs by more than it is asked to. Rows that differ in anything
+// are added up, and a row that is there twice stops the day.
+func TestOpenAI_RowsOfOneItem(t *testing.T) {
+	usage, costs, users := openAIFixtures(t)
+	const item = `"line_item":"gpt-example-a, output_tokens"`
+	costs = costs.with(t, item, `"line_item":"gpt-example-a, input_tokens"`)
+	rows, _, _, err := fetchFrom(t, openAIPlatform, dec1, byPath(usage, costs, users))
+	require.NoError(t, err)
+	assert.EqualValues(t, 42_500_000, *byActor(rows)["user ana@example.com"].CostNanos)
+
+	var body struct {
+		Data []struct {
+			Results []json.RawMessage `json:"results"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(costs.Response.Body, &body))
+	row := string(body.Data[0].Results[0])
+	_, _, _, err = fetchFrom(t, openAIPlatform, dec1, byPath(usage, costs.with(t, row, row+","+row), users))
+	assert.ErrorContains(t, err, "twice")
 }
 
 func TestOpenAI_KeyAndTest(t *testing.T) {
@@ -345,4 +367,10 @@ func TestChatGPT_KeyConfigAndTest(t *testing.T) {
 	require.NoError(t, chatGPT.Test(context.Background(), &Account{Key: "k", URL: api.URL, Config: map[string]string{workspaceField: "ws_123"}}, sep10))
 	require.Len(t, api.seen(), 1)
 	assert.Equal(t, "1", api.seen()[0].URL.Query().Get("limit"))
+	assert.Contains(t, api.seen()[0].URL.Path, "/ws_123/")
+	for name, want := range map[string]string{"401": "does not accept the key", "403-model-key": "may not read this"} {
+		api := newVendorAPI(t, one(loadFixture(t, "openai-platform/"+name+".json")))
+		err := chatGPT.Test(context.Background(), &Account{Key: "k", URL: api.URL, Config: map[string]string{workspaceField: "ws_123"}}, sep10)
+		assert.ErrorContains(t, err, want)
+	}
 }
