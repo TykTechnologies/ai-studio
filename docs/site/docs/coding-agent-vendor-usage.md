@@ -4,6 +4,8 @@ A coding agent that isn't pointed at AI Studio doesn't show up in its analytics.
 
 This is an Enterprise feature.
 
+> **AI Studio stores the figures, but doesn't show them yet.** No page lists them and the API doesn't return them. The page **Vendor usage** shows only the connectors, how far each has imported and why one failed.
+
 > **It is the vendor's report, not a measurement.** AI Studio can't check it, and each vendor leaves something out. See [What each vendor reports](#what-each-vendor-reports).
 
 What is imported is kept apart from the calls through the gateway. It isn't in [Analytics](./analytics.md), and it counts toward no budget, rate limit or [spend anomaly](./spend-anomalies.md). Currencies are never converted or added together.
@@ -36,7 +38,7 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 3. For a ChatGPT workspace, also enter the workspace ID.
 4. Save, then click **Test**. It asks the vendor for the smallest answer that shows whether the import would work, and stores nothing.
 
-The import starts within a minute or two, with the last 30 days. The key is stored encrypted and is never shown again. To replace it, edit the connector and enter the new one.
+The import starts within a minute or two, with the last 30 days. The key is stored encrypted and is never shown again. To replace it, edit the connector and enter the new one. For another organization or workspace, add a new connector instead: the edited one would keep the days of the old organization beside the new ones.
 
 ## What each vendor reports
 
@@ -56,7 +58,7 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 
 ### OpenAI ChatGPT workspace (Codex)
 
-> **Not checked with a real workspace.** This connector was made from OpenAI's documentation. Click **Test**, and compare the first days with the figures in OpenAI's own console.
+> **Not checked with a real workspace.** This connector was made from OpenAI's documentation. Click **Test** before you rely on it.
 
 - **Key:** an Admin key of the ChatGPT workspace that may read the Enterprise analytics API. You make it in the workspace's Admin Console, under **Credentials**. A key of the OpenAI API Platform doesn't work.
 - **Imported:** the messages people sent with Codex, and their cost. Use that is paid with credits is counted in credits, the rest in USD.
@@ -64,7 +66,7 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 
 ## When figures arrive
 
-A connector runs once per UTC day. **Imported through** is the last day it has.
+A connector looks for new days at least once per UTC day, and every hour while yesterday is missing. **Imported through** is the last day it has.
 
 | Connector | A day arrives | Read again |
 |---|---|---|
@@ -73,11 +75,9 @@ A connector runs once per UTC day. **Imported through** is the last day it has.
 
 Days are read again because vendors correct their figures. The new figures replace the old ones.
 
-A day without figures means that nothing was used only if it is between the day you added the connector and **Imported through**. For an earlier day, the vendor may have had nothing to report.
-
 ## If a connector fails
 
-The page shows **Failed** and the reason. AI Studio tries again every hour, and what was imported before stays. The import never skips a day: if the vendor's answer isn't what AI Studio expects, it stops there, so that missing figures don't look like a day without use.
+The page shows **Failed** and the reason. AI Studio tries again every hour, and what was imported before stays. The import never skips a day: if the vendor's answer isn't what AI Studio expects, it stops there, so that missing figures don't look like a day for which the vendor reported no use.
 
 | What you see | What to do |
 |---|---|
@@ -94,7 +94,7 @@ The page shows **Failed** and the reason. AI Studio tries again every hour, and 
 
 ## Personal data
 
-- The figures name people by their email address at the vendor, or by the vendor's ID. **These can be people without an AI Studio account.**
+- The stored figures name people by their email address at the vendor, or by the vendor's ID. **These can be people without an AI Studio account.**
 - AI Studio doesn't delete imported figures by age. Deleting a user in AI Studio doesn't delete them either. They go when you delete the connector.
 - The vendor goes on reporting a person until you remove them there.
 
