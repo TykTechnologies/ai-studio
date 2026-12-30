@@ -235,6 +235,7 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	signIn.GET("/codex/config/bundle", apiInstance.handleCodexConfigBundle)
 	signIn.GET("/tool-rules/bundle", apiInstance.handleToolRulesBundle)
 	signIn.POST("/tool-rules/decisions", apiInstance.handleToolDecisions)
+	signIn.POST("/vcs-report", apiInstance.handleVCSReport)
 	signIn.GET("/oauth/authorize", mockAuthSvc.AuthMiddleware(), apiInstance.handleOAuthAuthorize)
 	signIn.POST("/oauth/device_authorization", apiInstance.handleDeviceAuthorization)
 	signIn.POST("/oauth/token", apiInstance.handleOAuthToken)

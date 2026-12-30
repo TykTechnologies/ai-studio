@@ -554,6 +554,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
 		signIn.POST("/tool-rules/decisions", a.handleToolDecisions) // with its own limits
+		signIn.POST("/vcs-report", a.handleVCSReport)               // with its own limits
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -1309,6 +1310,8 @@ func (a *API) setupRoutes() error {
 	v1.POST("/policy-signing-keys", authz.FullAdmin, sic, a.createPolicySigningKey)
 	v1.POST("/policy-signing-keys/:id/activate", authz.FullAdmin, sic, a.activatePolicySigningKey)
 	v1.GET("/tool-decisions", authz.Read("tool-decisions"), sic, a.listToolDecisions)
+	v1.GET("/tool-decision-settings", authz.Read("tool-decisions"), sic, a.getToolDecisionSettings)
+	v1.PUT("/tool-decision-settings", authz.FullAdmin, sic, a.updateToolDecisionSettings)
 
 	// Policy packs of coding agents (TAS-100). Publishing and rolling back
 	// change what runs on developers' machines, so they need publish.

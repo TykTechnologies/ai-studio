@@ -699,6 +699,7 @@ func TestSave_Input(t *testing.T) {
 		func(d *Decision) { d.Mode = "secret" },
 		func(d *Decision) { d.Gap = "cat /secret" },
 		func(d *Decision) { d.PackID = "/secret" },
+		func(d *Decision) { d.PackID = "" }, // but a rule
 		func(d *Decision) { d.PackVersion = "a secret" },
 		func(d *Decision) { d.RuleID = strings.Repeat("a", 65) },
 	} {

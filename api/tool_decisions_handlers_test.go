@@ -13,6 +13,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
@@ -127,6 +128,8 @@ func TestToolDecisionsAPI_Rights(t *testing.T) {
 		require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: u.ID, RoleID: role.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
 		w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decisions", nil, u.APIKey)
 		require.Equal(t, tc.want, w.Code, name)
+		assert.Equal(t, tc.want, apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decision-settings", nil, u.APIKey).Code, name)
+		assert.Equal(t, http.StatusForbidden, apitest.PerformAuthRequest(f.router, "PUT", "/api/v1/tool-decision-settings", map[string]any{"retention_days": 1}, u.APIKey).Code, name)
 		if tc.want != http.StatusOK {
 			continue
 		}
@@ -136,4 +139,69 @@ func TestToolDecisionsAPI_Rights(t *testing.T) {
 		assert.Equal(t, tc.email, out.Data[0].UserEmail, name)
 		assert.Equal(t, tc.email != "", out.Data[0].UserName != "", name)
 	}
+}
+
+func TestToolDecisionSettings(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := setupLifecycleAPI(t)
+	call := func(method string, body any, key string) (int, string, ToolDecisionSettingsResponse) {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, method, "/api/v1/tool-decision-settings", body, key)
+		var out struct{ Data ToolDecisionSettingsResponse }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return w.Code, w.Body.String(), out.Data
+	}
+	code, answer, _ := call("GET", nil, f.admin.APIKey)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, answer, `"retention_days":30,"default_retention_days":30,"max_retention_days":365,"oldest_decision_at":null`)
+
+	old := time.Now().UTC().AddDate(0, 0, -9).Truncate(time.Microsecond)
+	require.NoError(t, f.api.service.DB.Create(&models.ToolDecision{DecisionID: "a-00000000000000", DecidedAt: old, ReceivedAt: old, ToolKind: "shell"}).Error)
+	code, _, got := call("PUT", map[string]any{"retention_days": 7}, f.admin.APIKey)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, 7, got.RetentionDays)
+	assert.WithinDuration(t, time.Now(), got.Now, time.Minute)
+	require.NotNil(t, got.OldestDecisionAt)
+	assert.True(t, old.Equal(*got.OldestDecisionAt))
+
+	for _, body := range []any{map[string]any{}, map[string]any{"retention_days": 0}, map[string]any{"retention_days": 366}, map[string]any{"retention_days": "7"}} {
+		code, answer, _ := call("PUT", body, f.admin.APIKey)
+		assert.Equal(t, http.StatusBadRequest, code, body)
+		assert.Contains(t, answer, "retention_days must be ")
+		assert.NotContains(t, answer, "ToolDecisionSettingsInput")
+	}
+	for method, body := range map[string]any{"GET": nil, "PUT": map[string]any{"retention_days": 1}} {
+		code, _, _ := call(method, body, f.member.APIKey)
+		assert.Equal(t, http.StatusForbidden, code, method)
+	}
+	_, _, got = call("GET", nil, f.admin.APIKey)
+	assert.Equal(t, 7, got.RetentionDays)
+
+	// Nothing is saved if the answer cannot be made.
+	db := f.api.service.DB
+	require.NoError(t, db.Migrator().RenameTable("tool_decisions", "tool_decisions_away"))
+	code, _, _ = call("PUT", map[string]any{"retention_days": 1}, f.admin.APIKey)
+	assert.Equal(t, http.StatusInternalServerError, code)
+	days, err := models.ToolDecisionRetentionDays(db)
+	require.NoError(t, err)
+	assert.Equal(t, 7, days)
+	withDeviceGrant(t, false)
+	code, _, _ = call("GET", nil, f.admin.APIKey)
+	assert.Equal(t, http.StatusPaymentRequired, code)
+}
+
+// The audit trail has the values before and after, and nothing of a refused
+// change.
+func TestToolDecisionSettings_Audited(t *testing.T) {
+	withDeviceGrant(t, true)
+	api, _ := setupTestAPI(t)
+	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
+	api.SetAuditService(trail)
+	for _, days := range []int{0, 7} {
+		performRequest(api.router, http.MethodPut, "/api/v1/tool-decision-settings", map[string]any{"retention_days": days})
+	}
+	require.Len(t, trail.changes, 1)
+	assert.Equal(t, "1", trail.changes[0].ID)
+	assert.Equal(t, 30, trail.changes[0].Old.(*models.ToolDecisionSettings).RetentionDays)
+	assert.Equal(t, 7, trail.changes[0].New.(*models.ToolDecisionSettings).RetentionDays)
 }

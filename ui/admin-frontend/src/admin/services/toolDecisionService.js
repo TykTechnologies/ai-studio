@@ -9,4 +9,8 @@ export const toolDecisionService = {
     const { data } = await apiClient.get("/tool-decisions", { params });
     return { decisions: data?.data || [], next: data?.next_cursor || null };
   },
+  // { retention_days, default_retention_days, max_retention_days,
+  // oldest_decision_at }. Only full administrators save.
+  settings: async () => (await apiClient.get("/tool-decision-settings")).data.data,
+  saveSettings: async (settings) => (await apiClient.put("/tool-decision-settings", settings)).data.data,
 };
