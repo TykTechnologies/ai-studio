@@ -152,6 +152,9 @@ func (h *HybridGatewayService) ValidateAPIToken(token string) (*TokenValidationR
 // the request's trace. Its cancellation does not: the call keeps its own
 // timeout, and requests waiting on the same validation share its answer.
 func (h *HybridGatewayService) ValidateAPITokenContext(ctx context.Context, token string) (*TokenValidationResult, error) {
+	if endedAccessToken(h.db, token) {
+		return nil, errAccessTokenKnownBad
+	}
 	key := h.cacheKey(token)
 	if h.credentials != nil {
 		if res, err, answered := h.validateFromSyncedList(key); answered {

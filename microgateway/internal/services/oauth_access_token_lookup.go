@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,6 +48,32 @@ var errAccessTokenInvalid = errors.New("invalid or expired access token")
 // errAccessTokenKnownBad is errAccessTokenInvalid for a token that is known
 // to be unknown, expired or revoked: a repeat cannot succeed.
 var errAccessTokenKnownBad = fmt.Errorf("%w: %w", errAccessTokenInvalid, coresvc.ErrCredentialKnownBad)
+
+// endedAccessToken reports whether token is an access token this edge knows
+// to be over: it holds the token's row and the token has expired, or the
+// control plane said that it is revoked. Every way in tries a refused access
+// token as a key too, and with the control plane away that lookup is "could
+// not check", a retryable 503, where the client needs a new token. A token
+// the edge does not hold, or whose row it cannot read, is not known to be
+// over.
+func endedAccessToken(db *gorm.DB, token string) bool {
+	if !strings.HasPrefix(token, coresvc.AccessTokenPrefix) {
+		return false
+	}
+	hash := accessTokenHash(token)
+	if revokedTokens.has(hash) {
+		return true
+	}
+	var row database.AccessTokenEdge
+	res := db.Select("expires_at").Where("token_hash = ?", hash).Limit(1).Find(&row)
+	return res.Error == nil && res.RowsAffected == 1 && !row.ExpiresAt.After(time.Now())
+}
+
+// accessTokenHash is the hash access tokens are stored under: hex SHA-256.
+func accessTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
 
 // accessTokenLookup is the edge's side of ValidateAccessToken (C-H1): an
 // access token minted after the edge's last snapshot is looked up on the
