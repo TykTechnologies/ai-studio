@@ -130,18 +130,24 @@ describe("Cost by repository", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(screen.getByText(/Only the most expensive repositories/)).toBeInTheDocument();
 
-    // Another period starts with a few again.
+    // Another period starts with a few again, and until then without the old ones.
+    let answer;
+    repositories = () => new Promise((resolve) => (answer = resolve));
     fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-12-02" } });
-    expect(await screen.findByRole("button", { name: "Show all 12" })).toBeInTheDocument();
+    await waitFor(() => expect(lastRequest("/analytics/repository-usage").start_date).toBe("2026-12-02"));
+    expect(screen.queryByRole("table", { name: "Cost by repository" })).not.toBeInTheDocument();
+    answer({ data: { rows: Array.from({ length: 11 }, (_, i) => row({ repository: `https://github.com/acme/s${i}` })) } });
+    expect(await screen.findByRole("button", { name: "Show all 11" })).toBeInTheDocument();
   });
 
   it("tells none from an error", async () => {
-    renderAt("/admin/coding-sessions");
+    const { unmount } = renderAt("/admin/coding-sessions");
     expect(await screen.findByText("No client named a repository in this period.")).toBeInTheDocument();
+    unmount();
     repositories = () => Promise.reject(Object.assign(new Error("x"), { response: { status: 500 } }));
     renderAt("/admin/coding-sessions?start=2026-12-01");
     expect(await screen.findByText("Could not load the cost by repository.")).toBeInTheDocument();
-    expect(screen.getAllByText("No client named a repository in this period.")).toHaveLength(1);
+    expect(screen.queryByText("No client named a repository in this period.")).not.toBeInTheDocument();
   });
 });
 

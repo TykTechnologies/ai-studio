@@ -154,6 +154,7 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 			"agent type": with(func(f *Filter) { f.AgentType = "codex" }),
 			"session":    with(func(f *Filter) { f.SessionID = "session-9" }),
 			"rule":       with(func(f *Filter) { f.PackID, f.RuleID = "eng", "rule-7" }),
+			"pack":       with(func(f *Filter) { f.PackID = "eng" }),
 			"no matches": with(func(f *Filter) { f.PackID, f.RuleID = "eng", "rule-never" }),
 			"outcome":    with(func(f *Filter) { f.Outcome = &deny }),
 			"gap":        with(func(f *Filter) { f.Gap = GapAny }),
@@ -180,7 +181,7 @@ func TestList_OnlyItsDays_Postgres(t *testing.T) {
 			rows, _, err := List(db.WithContext(ctx), f, after, 50)
 			cancel()
 			require.NoError(t, err, name)
-			assert.Equal(t, f.RuleID != "", mode == "force_custom_plan", name)
+			assert.Equal(t, f.PackID != "" || f.RuleID != "", mode == "force_custom_plan", name)
 			if name == "no matches" {
 				assert.Empty(t, rows)
 				continue
