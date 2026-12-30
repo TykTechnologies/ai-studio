@@ -429,11 +429,10 @@ A policy that locks one of them must be confirmed for OpenCode when you assign i
 - **Windows:** delete the value `Config` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\opencode`. If you used the Group Policy template, set its policy **Managed settings** to **Not configured** instead.
 - **Linux:** delete `opencode.json` and `tyk-ai-policy.json` in `/etc/opencode`.
 
-We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the configuration profile, installed by hand) and Windows Server 2025 (the `.reg` file, with an API key). Not tested:
+We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the configuration profile, installed by hand) and Windows Server 2025 (the `.reg` file, and the Group Policy template in the local policy editor). Not tested:
 
 - OpenCode's interactive screen, so neither its question for a rule that asks, nor whether it asks before it uses the address in a repository's settings. We ran OpenCode without that screen, and it did not ask
-- a roll-out with device management
-- on Windows: the Group Policy template, the browser sign-in and the blocking of plugins
+- a roll-out with device management, a Windows domain or Intune
 
 ## See also
 
