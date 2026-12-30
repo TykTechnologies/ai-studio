@@ -877,7 +877,7 @@ A guardrail in log-only mode raises no `guardrail.outcome.*` events, as it did n
 
 - **Latency:** a log-only guardrail runs in the background, and log-only response filters run after the answer has gone out. A log-only **script** on requests, tool calls or chats runs in place, so the request waits for it, up to `FILTER_SCRIPT_TIMEOUT`.
 - **Provider calls:** the filter's calls to a guardrail provider, another LLM or a web service are real, and a paid provider bills them.
-- **Batches:** log-only guardrails have their own budget of provider calls per batch or upload, as large as that of the enforcing ones. With both kinds attached, one batch can make up to twice `NATIVE_API_MAX_GUARDRAIL_CALLS` calls.
+- **Batches:** log-only guardrails have their own budget of provider calls per batch or upload, as large as that of the enforcing ones. With both kinds attached, one batch can make up to twice `NATIVE_API_MAX_GUARDRAIL_CALLS` calls. When the budget of the log-only ones is spent, the batch still goes on: what they didn't check is recorded as `filter.error`, with `not_checked`.
 
 ### What is not checked
 
