@@ -978,3 +978,30 @@ func TestStartIntegrityRetention(t *testing.T) {
 	assert.Equal(t, []string{"new"}, left())
 	assert.Eventually(t, func() bool { return files() == 0 }, 10*time.Second, 10*time.Millisecond)
 }
+
+// Repositories that nothing refers to go on the leader, in both editions, with
+// tracing and the ledger off.
+func TestStartRepositoryRetention(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	require.NoError(t, models.MigrateAnalytics(db))
+	now := time.Now().UTC()
+	require.NoError(t, db.Create([]*models.VCSRepository{
+		{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}, {Type: "git", URL: "https://example.com/new", CreatedAt: now.AddDate(0, 0, -1)},
+	}).Error)
+	left := func() (out []string) {
+		require.NoError(t, db.Model(&models.VCSRepository{}).Order("url").Pluck("url", &out).Error)
+		return out
+	}
+	StartRepositoryRetention(db, &leader{}, 2)()
+	assert.Len(t, left(), 2, "another replica leads")
+	stop := StartRepositoryRetention(db, leading(), 2)
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	assert.Len(t, left(), 2, "the index on calls is not there yet")
+	require.NoError(t, models.EnsureConcurrentIndexes(t.Context(), db))
+	stop = StartRepositoryRetention(db, leading(), 2)
+	defer stop()
+	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"https://example.com/new"}, left())
+}

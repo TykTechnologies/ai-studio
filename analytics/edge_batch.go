@@ -121,15 +121,15 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	stored := false
 	refused := 0
 	var alerts, fileAlerts int64
-	err := h.createRecordWithRetry(func() error {
+	store := func() error {
 		stored, refused, alerts, fileAlerts = false, 0, 0, 0
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
-			l.ID = 0
+			l.ID, l.Model.ID = 0, 0
 		}
 		for _, r := range b.ChatRecords {
-			r.ID = 0
+			r.ID, r.Model.ID = 0, 0
 		}
 		for _, e := range b.ComplianceEvents {
 			e.ID = 0
@@ -155,6 +155,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 					return err
 				}
 				refused += n
+			}
+			if err := h.repositories.hold(tx, repositoryIDs(storedRecords(b.ChatRecords))); err != nil {
+				return err
 			}
 			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
 			if err != nil {
@@ -184,7 +187,8 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			stored = true
 			return nil
 		})
-	})
+	}
+	err := h.repositories.store(b.ChatRecords, func() error { return h.createRecordWithRetry(store) })
 	if err != nil {
 		return false, err
 	}
