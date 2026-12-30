@@ -374,7 +374,7 @@ Agents differ in what they can lock. This table is for a locked section in the m
 | `models` | Allowed and denied models | The gateway decides | The gateway decides |
 | `models.default` | Default only | Default only | Default only |
 | `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name only |
-| `permissions` | Yes | Ask about or deny commands, deny reading files | Ask or deny; file rules only for OpenCode's file tools |
+| `permissions` | Yes | Ask about or deny commands, deny reading files | Ask or deny, commands by their text; file rules only for OpenCode's read and edit tools |
 | `hooks` | Yes | Yes | None |
 | `client_version` | Yes | None | None |
 | `telemetry` | Yes; with the gateway sign-in only in served settings | Yes | None |
@@ -416,13 +416,24 @@ Names with a URL or a command were tested with Codex 0.180.0, against local stan
 
 > **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address, and OpenCode does not ask the user. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
 
-A policy that locks one of them must be confirmed for OpenCode when you publish it. The preview and the publish dialog also say this when nothing is locked.
+A policy that locks one of them must be confirmed for OpenCode when you assign it, when you download the files, and when you publish a new version of an assigned policy. The preview and the publish dialog also warn when nothing is locked.
 
-- **File rules cover OpenCode's file tools only.** With a rule such as `read:**/.env`, OpenCode refuses to read the file, but `cat .env` in the shell still works. Such a locked rule must be confirmed too.
+- **A rule against reading a file does not keep its content from OpenCode.** With a rule such as `read:**/.env`, OpenCode refuses to open the file with its read tool, but its search still shows the content, and so does `cat .env` in the shell. In the same way, a rule against writing covers OpenCode's own tools for editing files, not the shell. Such a locked rule must be confirmed too.
+- **Command rules compare the command's text.** They don't catch a command inside another shell or a script, such as `sh -c "…"`.
 - **Plugins.** A locked list of MCP servers, or a locked rule that asks or denies, blocks every OpenCode plugin, also those the user installed.
-- **OpenCode 2.6 or later.** Earlier versions, such as OpenCode 1, do not follow these settings.
+- **OpenCode 2.6 or later.** OpenCode 1 does not start with these settings: it reports that the configuration is invalid. This was tested with OpenCode 1.19.6 on Linux.
 
-We tested the files with OpenCode 2.7.0 on Linux, not on macOS or Windows.
+**To remove the settings from a machine,** first remove the policy's assignment if OpenCode should no longer have one. That alone changes nothing on the machine. Then:
+
+- **macOS:** remove the configuration profile.
+- **Windows:** delete the value `Config` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\opencode`. If you used the Group Policy template, set its policy **Managed settings** to **Not configured** instead.
+- **Linux:** delete `opencode.json` and `tyk-ai-policy.json` in `/etc/opencode`.
+
+We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the configuration profile, installed by hand) and Windows Server 2025 (the `.reg` file, with an API key). Not tested:
+
+- OpenCode's interactive screen, so neither its question for a rule that asks, nor whether it asks before it uses the address in a repository's settings. We ran OpenCode without that screen, and it did not ask
+- a roll-out with device management
+- on Windows: the Group Policy template, the browser sign-in and the blocking of plugins
 
 ## See also
 
