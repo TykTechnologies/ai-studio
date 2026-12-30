@@ -409,8 +409,8 @@ func TestIntegrityRetention_Postgres(t *testing.T) {
 	})
 }
 
-// An old call that is stored late keeps its version, and so its alert, from the
-// retention that runs at the same time.
+// An old call that is stored late while the retention runs leaves no alert whose
+// version is deleted.
 func TestIntegrityRetention_OldCallStored_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
 	migrateFiles(t, db)
