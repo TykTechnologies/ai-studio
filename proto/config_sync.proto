@@ -740,6 +740,13 @@ message AnalyticsEvent {
   // version. The hub lists it as a discovered agent type; it is not the
   // record's agent type. Empty otherwise, and from older edges.
   string agent_client = 76;
+  // The repository the client says it works on (TAS-114, pkg/vcsref): its type
+  // (git, jj, hg, svn, unknown), its address without credentials, query or
+  // fragment, and the revision as opaque text. Empty when the client did not
+  // say, and from older edges. The hub cleans them again.
+  string vcs_type = 77;
+  string vcs_repository = 78;
+  string vcs_revision = 79;
 }
 
 // LedgerCallProto is one call in the context ledger, the ledger_calls columns

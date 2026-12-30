@@ -17,11 +17,17 @@ const (
 	// HeaderSessionID is the client's session id, read when the harness has
 	// no native session header.
 	HeaderSessionID = "X-Tyk-Session-Id"
+	// HeaderVCSType, HeaderVCSRepository and HeaderVCSRevision are the
+	// repository the client's agent works on (pkg/vcsref).
+	HeaderVCSType       = "X-Tyk-Vcs-Type"
+	HeaderVCSRepository = "X-Tyk-Vcs-Repository"
+	HeaderVCSRevision   = "X-Tyk-Vcs-Revision"
 )
 
-// DeclaredHeaders are the identity headers stripped before upstream.
+// DeclaredHeaders are the headers about itself a client sends that are stripped
+// before upstream, in every configuration.
 // X-Tyk-Session-Id is an agent tracing header too; agent tracing strips it.
-var DeclaredHeaders = []string{HeaderAgentType, HeaderPolicy}
+var DeclaredHeaders = []string{HeaderAgentType, HeaderPolicy, HeaderVCSType, HeaderVCSRepository, HeaderVCSRevision}
 
 const (
 	maxAgentTypeID = 64
@@ -75,8 +81,8 @@ func (c *IdentityContext) ApplySources(s Sources) {
 		c.detected = withSource(s.Detected, AgentTypeDetected)
 	}
 	before := c.AgentType
-	declaredType, _ := ParseAgentType(singleHeader(s.Header, HeaderAgentType))
-	declaredPolicy, _ := ParsePolicy(singleHeader(s.Header, HeaderPolicy))
+	declaredType, _ := ParseAgentType(SingleHeader(s.Header, HeaderAgentType))
+	declaredPolicy, _ := ParsePolicy(SingleHeader(s.Header, HeaderPolicy))
 
 	switch {
 	case s.Registry != nil && s.Registry.ID != "":
@@ -113,7 +119,7 @@ func (c *IdentityContext) ApplySources(s Sources) {
 	if c.SessionID == "" {
 		if id, ok := sessionID(s.HarnessSessionID); ok {
 			c.SessionID = id
-		} else if id, ok := sessionID(singleHeader(s.Header, HeaderSessionID)); ok {
+		} else if id, ok := sessionID(SingleHeader(s.Header, HeaderSessionID)); ok {
 			c.SessionID = id
 		}
 	}
@@ -192,9 +198,9 @@ func samePolicy(a, b *ManagedPolicy) bool {
 		same(strings.TrimPrefix(a.Checksum, "sha256:"), strings.TrimPrefix(b.Checksum, "sha256:"))
 }
 
-// singleHeader is the header's value when it is sent once; a repeated
+// SingleHeader is the header's value when it is sent once; a repeated
 // header is ignored. Keys are matched case-insensitively.
-func singleHeader(h http.Header, name string) string {
+func SingleHeader(h http.Header, name string) string {
 	var vals []string
 	for k, v := range h {
 		if strings.EqualFold(k, name) {

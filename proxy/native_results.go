@@ -149,7 +149,13 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 	c.status = resp.StatusCode
 	rc := http.NewResponseController(w)
 
-	filtered := c.p.hasResponseFilters(llm)
+	enforced, logOnly := splitResponseFilters(llm)
+	filtered := c.p.hasResponseFilters(enforced)
+	var copied *resultLines
+	if logOnly != nil {
+		copied = &resultLines{limit: c.p.config.maxResponseBytes()}
+		defer func() { c.p.checkLogOnlyResults(logOnly, copied, c.r) }()
+	}
 	usage := newNativeUsage()
 	lines, blocked := 0, 0
 	var sent int64
@@ -167,7 +173,7 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 				Msg("native results download ended early")
 			break
 		}
-		out, billed, isBlocked := c.resultLine(line, filtered)
+		out, billed, isBlocked := c.resultLine(line, enforced, filtered, copied)
 		if out == nil {
 			continue
 		}
@@ -212,10 +218,11 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 }
 
 // resultLine filters one results line. It returns the line to send (nil to
-// drop it), the line's billed usage and whether a filter blocked it. Usage
+// drop it; copied has its message for the log-only filters), the line's billed usage and whether a filter blocked it. Usage
 // is billed whether or not a filter blocks the line: the vendor charged it.
-func (c *nativeCall) resultLine(line []byte, filtered bool) ([]byte, nativeapi.Usage, bool) {
+func (c *nativeCall) resultLine(line []byte, llm *models.LLM, filtered bool, copied *resultLines) ([]byte, nativeapi.Usage, bool) {
 	view, err := c.op.Results.View(line)
+	copied.add(view.Message, err)
 	if err != nil {
 		if filtered {
 			// A line the gateway cannot read cannot be screened.
@@ -231,8 +238,8 @@ func (c *nativeCall) resultLine(line []byte, filtered bool) ([]byte, nativeapi.U
 	}
 	// The line's request is not on hand, so its tool calls are screened
 	// without a goal.
-	isBlocked, msg, ferr := ExecuteBufferedResponseFilters(c.nr.llm, c.p.gatewayService,
-		BufferedResponse{Body: view.Message, Format: string(c.nr.llm.Vendor)}, http.StatusOK, c.r)
+	isBlocked, msg, ferr := ExecuteBufferedResponseFilters(llm, c.p.gatewayService,
+		BufferedResponse{Body: view.Message, Format: string(llm.Vendor)}, http.StatusOK, c.r)
 	if ferr != nil {
 		// Response filters fail open on an error, as on the synchronous chain.
 		log.Error().Ctx(reqLogCtx(c.r)).

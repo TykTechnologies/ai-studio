@@ -312,6 +312,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				Performance:         performanceOf(proxyLog, record),
 				AgentCall:           agentCallOf(record),
 				ReasoningTokens:     record.ReasoningTokens,
+				VCS:                 vcsOf(record),
 			}
 			if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 				log.Error().Err(err).Msg("Failed to execute analytics plugins for exchange")
@@ -554,6 +555,15 @@ func agentCallOf(record *models.LLMChatRecord) *interfaces.AgentCall {
 		return nil
 	}
 	return &c
+}
+
+// vcsOf is the repository a chat record names; nil when it names none.
+func vcsOf(record *models.LLMChatRecord) *interfaces.VCSReference {
+	if record.VCS.Repository == "" {
+		return nil
+	}
+	v := interfaces.VCSReference(record.VCS)
+	return &v
 }
 
 // applyChatRecord fills the row's parsed usage from the chat record. The chat

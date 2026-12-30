@@ -124,6 +124,13 @@ func (a *answerBuffer) captured(contentEncoding string) []byte {
 	return body
 }
 
+// copied is the answer for the log-only response filters.
+func (a *answerBuffer) copied(request []byte) answerCopy {
+	return answerCopy{status: a.statusCode, body: a.buffer.Bytes(), tooLarge: a.large != nil,
+		contentType: a.header.Get("Content-Type"), encoding: a.header.Get("Content-Encoding"),
+		stream: a.streamType != "", dialect: a.dialect, request: request}
+}
+
 // streamedAnswer is an answer to a buffered call that came as a stream.
 type streamedAnswer struct {
 	cutStream

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,9 +76,10 @@ type ChatSession struct {
 	userID              uint
 	files               map[string]string
 	filters             []*models.Filter
-	streamBuffer        string // Accumulated response text for streaming response filters
-	streamChunkIndex    int    // Current chunk index for streaming response filters
-	streamFilterBlocked bool   // Indicates if streaming was blocked by a filter
+	streamBuffer        string                   // Accumulated response text for streaming response filters
+	streamLogOnly       *scripting.LogOnlyStream // what the log-only filters recorded of it
+	streamChunkIndex    int                      // Current chunk index for streaming response filters
+	streamFilterBlocked bool                     // Indicates if streaming was blocked by a filter
 	// toolResultBlocked is set during a reply's tool calls when a chat
 	// guardrail blocked a tool result: the turn stops after the results are
 	// stored (see screenToolResult).
@@ -615,6 +617,7 @@ func (cs *ChatSession) regenerateTurn() bool {
 	opts := cs.getOptions(cs.chatRef.LLMSettings, tools)
 
 	cs.streamBuffer = ""
+	cs.streamLogOnly = &scripting.LogOnlyStream{}
 	cs.streamChunkIndex = 0
 	cs.streamFilterBlocked = false
 	cs.resetStreamed()
@@ -1493,6 +1496,7 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 
 	// Reset streaming buffer/index for new request
 	cs.streamBuffer = ""
+	cs.streamLogOnly = &scripting.LogOnlyStream{}
 	cs.streamChunkIndex = 0
 	cs.streamFilterBlocked = false
 	cs.resetStreamed()
@@ -2094,7 +2098,7 @@ func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall,
 	}
 
 	// Response-side filters see what the tool returned before the model does.
-	if len(toolDef.Filters) > 0 {
+	if slices.ContainsFunc(toolDef.Filters, func(f models.Filter) bool { return !f.LogOnly() }) {
 		cs.sendStatus("Running governance filters")
 	}
 
@@ -2166,8 +2170,12 @@ func (cs *ChatSession) streamingFunc(ctx context.Context, chunk []byte) error {
 		var filterErr error
 
 		if cs.chatRef != nil && cs.chatRef.LLM != nil && cs.chatRef.LLMSettings != nil {
+			ctx := cs.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
 			blocked, blockMsg, filterErr = ExecuteResponseFilters(
-				cs.ctx,
+				scripting.WithLogOnlyStream(ctx, cs.streamLogOnly),
 				cs.filters,
 				cs.service,
 				chunkText,

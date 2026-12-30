@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -195,6 +198,84 @@ func TestBudgetBehaviour_SlowLoad(t *testing.T) {
 	close(finish)
 	assert.Equal(t, []int{25}, <-first)
 	assert.Equal(t, []int{60}, read())
+}
+
+// Before the settings are first read, one load runs for all who ask. If it
+// fails, they all get its error, and for a while no other load runs.
+func TestBudgetBehaviour_OneFirstLoad(t *testing.T) {
+	for name, fails := range map[string]bool{"read": false, "database down": true} {
+		t.Run(name, func(t *testing.T) {
+			db := pgtest.OpenSQLite(t)
+			s := NewService(db)
+			require.NoError(t, db.Create(&models.BudgetBehaviour{Scope: models.BudgetScopeApp, ScopeID: 1, Thresholds: []int{25}}).Error)
+			var loads atomic.Int64
+			started, finish := make(chan struct{}), make(chan struct{})
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:first", func(tx *gorm.DB) {
+				if loads.Add(1) == 1 {
+					close(started)
+				}
+				<-finish
+				if fails {
+					_ = tx.AddError(errors.New("database is down"))
+				}
+			}))
+			read := func() error {
+				b, err := s.BudgetBehaviour(models.BudgetScopeApp, 1)
+				if err == nil && !slices.Equal(b.Thresholds, []int{25}) {
+					err = fmt.Errorf("thresholds %v", b.Thresholds)
+				}
+				return err
+			}
+			const callers = 20
+			results := make(chan error, callers)
+			for range callers {
+				go func() { results <- read() }()
+			}
+			<-started
+			time.Sleep(50 * time.Millisecond) // the others ask while it runs
+			assert.Empty(t, results, "none goes on without the settings")
+			close(finish)
+			for range callers {
+				err := <-results
+				if fails {
+					assert.ErrorContains(t, err, "database is down")
+				} else {
+					assert.NoError(t, err)
+				}
+			}
+			assert.EqualValues(t, 1, loads.Load())
+			if !fails {
+				return
+			}
+			fails = false // the database is back
+			assert.Error(t, read(), "no load yet")
+			assert.EqualValues(t, 1, loads.Load())
+			s.behaviours.failedAt = time.Now().Add(-budgetBehaviourRetry)
+			assert.NoError(t, read())
+		})
+	}
+}
+
+// Having no settings is known too, and does not outlast the first ones: they
+// apply at once where they are set, and within budgetBehaviourTTL on a replica
+// that is not told (pkg/studio tests one that is).
+func TestBudgetBehaviour_FirstSettingsAfterNone_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		here, other := NewService(db), NewService(db)
+		thresholds := func(s *Service) []int {
+			b, err := s.BudgetBehaviour(models.BudgetScopeApp, 1)
+			require.NoError(t, err)
+			return b.Thresholds
+		}
+		assert.Empty(t, thresholds(here))
+		assert.Empty(t, thresholds(other))
+		_, err := here.UpdateBudgetBehaviour(context.Background(), models.BudgetScopeApp, 1, func(b *models.BudgetBehaviour) { b.Thresholds = []int{50} })
+		require.NoError(t, err)
+		assert.Equal(t, []int{50}, thresholds(here))
+		assert.Empty(t, thresholds(other), "cached")
+		other.behaviours.loadedAt = other.behaviours.loadedAt.Add(-budgetBehaviourTTL)
+		assert.Equal(t, []int{50}, thresholds(other))
+	})
 }
 
 // budgetWithBehaviour is a budget service that applies settings.

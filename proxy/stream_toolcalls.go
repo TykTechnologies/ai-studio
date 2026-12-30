@@ -539,6 +539,9 @@ func unscannedHeldCalls(llm *models.LLM, calls []*heldCall, reason string, r *ht
 		if len(refs) > 0 {
 			out.ComplianceEvents[0].Metadata[models.ComplianceToolRefsKey] = refs
 		}
+		if f.LogOnly() {
+			action, out = guardrails.ActionLog, scripting.NoteLogOnly(r.Context(), f, out)
+		}
 		scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 		recordFilterOutcome(r.Context(), f, out)
 		if action == guardrails.ActionBlock {

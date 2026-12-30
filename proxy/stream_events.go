@@ -44,8 +44,7 @@ func bedrockInvokeStream(path string) bool {
 // peeked). One larger than limit is read on for its usage, up to maxExpansion
 // times the limit, but not kept: large has what is needed to charge it.
 func plainJSONAnswer(resp *http.Response, limit int) (body []byte, large *largeAnswer, whole bool, err error) {
-	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
+	if isStreamType(resp.Header.Get("Content-Type")) {
 		return nil, nil, false, nil
 	}
 	br := bufio.NewReader(resp.Body)
@@ -76,6 +75,16 @@ func plainJSONAnswer(resp *http.Response, limit int) (body []byte, large *largeA
 		}
 		return nil, nil, false, nil
 	}
+}
+
+func isStreamType(contentType string) bool {
+	ct := strings.ToLower(contentType)
+	return strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream")
+}
+
+// isPlainJSON is plainJSONAnswer's test on a body that has been read.
+func isPlainJSON(contentType string, body []byte) bool {
+	return !isStreamType(contentType) && bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{"))
 }
 
 // streamWire is how a streamed body is framed.

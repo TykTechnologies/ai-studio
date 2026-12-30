@@ -18,4 +18,7 @@ import (
 	// ... and the native token auth validator (TAS-51), as the enterprise
 	// microgateway main registers it.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
+	// ... and Studio's own token auth service, which validates Workload
+	// Authorization Grants and registers their agents (TAS-154).
+	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/studio"
 )

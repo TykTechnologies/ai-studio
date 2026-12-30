@@ -262,7 +262,7 @@ func exceptionIgnoredEvents(filterName string, filterID uint, cfg guardrails.Con
 			}
 		}
 		out = append(out, ComplianceEventOutput{
-			EventType: "guardrail.exception_ignored",
+			EventType: exceptionIgnoredEvent,
 			Severity:  "warning",
 			Description: fmt.Sprintf("guardrail %q: exception #%d (%s to %s) was not applied: the app's guardrail capability (%s) allows %s at most on %s",
 				filterName, e.ID, e.Channel, e.Action, capability.Effective(), floor, e.Channel),

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -85,7 +86,7 @@ func (a *API) createFilter(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, a.filterResponseIn(filter))
+	c.JSON(http.StatusCreated, a.filterResponseWithEdges(c, filter))
 }
 
 // validateFilterInput checks the attributes every kind needs; the service
@@ -120,6 +121,7 @@ func filterSpecFromInput(input FilterInput) services.FilterSpec {
 		Namespace:      attrs.Namespace,
 		Kind:           attrs.Kind,
 		Config:         attrs.Config,
+		Mode:           attrs.Mode,
 	}
 }
 
@@ -228,7 +230,7 @@ func (a *API) getFilter(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, a.filterResponseIn(filter))
+	c.JSON(http.StatusOK, a.filterResponseWithEdges(c, filter))
 }
 
 // @Summary Update a filter
@@ -345,7 +347,7 @@ func (a *API) updateFilter(c *gin.Context) {
 	}
 	updated = true
 
-	c.JSON(http.StatusOK, a.filterResponseIn(filter))
+	c.JSON(http.StatusOK, a.filterResponseWithEdges(c, filter))
 }
 
 // @Summary Delete a filter
@@ -421,6 +423,25 @@ func (a *API) listFilters(c *gin.Context) {
 	c.JSON(http.StatusOK, a.filterResponsesIn(filters))
 }
 
+// filterResponseWithEdges is a filter's response with whether some
+// Microgateways cannot run it in log-only mode and, to a caller with
+// edges:read, which. Failing to check does not fail the request, which may
+// have saved the filter already.
+func (a *API) filterResponseWithEdges(c *gin.Context, filter *models.Filter) FilterResponse {
+	out := a.filterResponseIn(filter)
+	edges, err := a.service.EdgeService.EdgesWithoutLogOnlyFilters(c.Request.Context(), filter.Namespace)
+	if err != nil {
+		logger.Errorf("filter %d: listing older Microgateways: %v", filter.ID, err)
+		return out
+	}
+	some := len(edges) > 0
+	out.Attributes.SomeEdgesWithoutLogOnlyFilters = &some
+	if a.holds(c, authz.Read("edges")) {
+		out.Attributes.EdgesWithoutLogOnlyFilters = edges
+	}
+	return out
+}
+
 func toFilterResponse(filter *models.Filter) FilterResponse {
 	kind := filter.Kind
 	if kind == "" {
@@ -436,6 +457,7 @@ func toFilterResponse(filter *models.Filter) FilterResponse {
 			ResponseFilter: filter.ResponseFilter,
 			Namespace:      filter.Namespace,
 			Kind:           kind,
+			Mode:           models.FilterModeOrEnforce(filter.Mode),
 			// Literal guardrail connection secrets (API keys, secret access
 			// keys) read CredentialRedacted, as an LLM's api_key does; an
 			// update that sends the redaction back keeps the stored value.
