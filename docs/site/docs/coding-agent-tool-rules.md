@@ -54,7 +54,9 @@ On the policy, select **Edit policy** and add rules in the section **Tool rules*
 
 ### What a rule matches
 
-A rule matches the whole value and is case-sensitive. `*` stands for any characters.
+A rule matches the whole value. In commands and MCP tools, `*` stands for any characters. In a path, it stays within one folder, and `**` stands for any number of folders.
+
+Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask rules ignore the case of paths and of the name of a program that is run. Write program names in lower case.
 
 | Rule | Matches | Doesn't match |
 |---|---|---|
@@ -65,10 +67,10 @@ A rule matches the whole value and is case-sensitive. `*` stands for any charact
 | `mcp:jira/delete_*` | The tool `delete_issue` of the server `jira` | The same tool of another server |
 
 - **A deny or ask rule applies if any part of a command line matches.** Commands joined with `&&`, `;` or a pipe are looked at one by one.
-- **An allow rule must cover every part.** `shell:npm test` allows `npm test`, but not `npm test && rm -rf build`.
+- **An allow rule must cover every part.** `shell:npm test` allows `npm test`, but not `npm test && rm -rf build` or `sudo npm test`.
 - **Read and write rules are about the agent's file tools,** not about commands that read or write a file. Add a `shell:` rule for those.
 - **A script's content isn't looked at.** A rule that names a script also applies when a shell runs that script, but not to the commands inside it.
-- **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. The server's name is compared as written, so add a rule for each name the server has. An allow rule can't name a share.
+- **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. If the server has several names, such as a short and a full one, add a rule for each. An allow rule can't name a share.
 
 Keep a policy to a few hundred rules. With many more, checking a long command can end before it is complete, and the call then counts as not fully checked.
 
@@ -109,7 +111,7 @@ What is stored for each decision:
 
 Decisions show what each developer's agent did. Reading them needs the permission `tool-decisions` read. Of the built-in roles, Owner, Administrator and Auditor have it; Editor and Viewer don't. A custom role doesn't get it by itself. Names and email addresses are shown only to those who may also read users.
 
-**Coding agents > Policy status** shows which version of the rules each client has, and when it last sent decisions.
+For Claude Code and Codex, **Coding agents > Policy status** shows which version of the rules each client last got, and when it last sent decisions. It doesn't list other agents, and it doesn't show whether a client applies the rules.
 
 ### How long decisions are kept
 
@@ -130,7 +132,7 @@ Some decisions also appear on the [Compliance](./compliance-events.md) page:
 | `tool_rule.gap` | A problem on the machine, such as missing rules, kept calls from being checked. Calls that can't be checked by their nature are only in the decision log |
 | `tool_rule.upload_limited` | A user's machines sent more decisions than AI Studio accepts, and have to send them again later. At most once a day for each user |
 
-**These numbers are lower than the number of calls.** The same rule and outcome for one user within 10 minutes is one event with a count. A user gets at most 50 events in that time, and the rest are counted together. The decision log has every call.
+**These numbers are lower than the number of calls.** If the same rule has the same outcome several times within 10 minutes, for one user with one agent, App and project, that is usually one event with a count. A new version of the policy starts a new event. A user gets at most 50 such events in that time. The rest are only counted, without the rule. The decision log has every call.
 
 AI Studio accepts 3,000 decisions and 60 uploads a minute from each user, on each replica.
 
@@ -152,7 +154,7 @@ All paths are below `/api/v1`.
 
 | Route | Permission |
 |---|---|
-| `GET /tool-decisions` | `tool-decisions` read. Without `from`, the last 24 hours |
+| `GET /tool-decisions` | `tool-decisions` read. Without `from`, the last 24 hours, or the 24 hours before `to` |
 | `GET /tool-decision-settings` | `tool-decisions` read |
 | `PUT /tool-decision-settings` | Full administrator |
 | `GET /policy-signing-keys`, `POST /policy-signing-keys`, `POST /policy-signing-keys/{id}/activate` | Full administrator |
@@ -169,7 +171,7 @@ curl -X PUT $API/tool-decision-settings -H "$AUTH" -H "Content-Type: application
   -d '{"retention_days": 90}'
 ```
 
-An answer has at most 200 decisions, 50 if you don't set `limit`. For the next page, send `next_cursor` as `cursor`.
+An answer has at most 200 decisions, 50 if you don't set `limit`. For the next page, repeat the request with the same filters and send `next_cursor` as `cursor`. Always set `from` when you read several pages: without `from` and `to`, the 24 hours are counted again from the time of each request.
 
 ## See also
 

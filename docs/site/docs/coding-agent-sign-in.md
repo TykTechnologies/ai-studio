@@ -9,6 +9,7 @@ Developers can sign in to AI Studio from Claude Code, Codex or OpenCode and use 
 | [OpenCode](#opencode) | Its own sign-in | Yes |
 | Claude Code and Codex, where their own sign-in does not fit | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
 | [Gemini CLI and other tools](#gemini-cli-and-other-tools) | A stored key | Yes |
+| Grok Build, GitHub Copilot and Gemini CLI, only to tell AI Studio who uses the tool | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
 | [CI and other unattended jobs](#ci-and-other-unattended-jobs) | An App key or a client-credentials token | Yes |
 
 Signing in needs the Enterprise Edition. In the Community Edition, use a stored key.
@@ -28,7 +29,7 @@ AI Studio has a ready-made client for each tool. A full administrator finds them
 
 | Setting | Meaning |
 |---|---|
-| Gateway URL | The address the tool signs in at: `https://<studio>/x/claude-code`, `/x/codex`, `/x/opencode` or `/x/generic` |
+| Gateway URL | The address the tool signs in at: `https://<studio>/x/` and the short name of the agent type, such as `/x/claude-code`, `/x/grok-build` or `/x/copilot` |
 | Access token lifetime | 300 to 86400 seconds, one hour by default |
 | Default project | The project a sign-in is charged to, if the user is a member of it |
 | Redirect URIs | Where the browser returns to. Only addresses on the user's own machine are accepted |
