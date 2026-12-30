@@ -1501,6 +1501,8 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/decisions", authz.Read("analytics"), a.getDecisionUsage)
 	v1.GET("/analytics/service-tier-usage", authz.Read("analytics"), a.getServiceTierUsage)
 	v1.GET("/analytics/identity-usage", authz.Read("analytics"), a.getIdentityUsage)
+	v1.GET("/analytics/repository-usage", authz.Read("analytics"), a.getRepositoryUsage)
+	v1.GET("/analytics/session-usage", authz.Read("analytics"), a.getSessionUsage)
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
 	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
 	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)

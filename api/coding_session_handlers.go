@@ -306,6 +306,14 @@ func (a *API) codingSessionUnit(c *gin.Context) (*models.WorkUnit, bool) {
 	return &unit, true
 }
 
+func codingSessionUsage(r models.SessionUsage) CodingSessionUsage {
+	return CodingSessionUsage{
+		Currency: r.Currency, Calls: r.Calls, PromptTokens: r.PromptTokens, ResponseTokens: r.ResponseTokens,
+		CacheWriteTokens: r.CacheWriteTokens, CacheReadTokens: r.CacheReadTokens, TotalTokens: r.TotalTokens,
+		ReasoningTokens: r.ReasoningTokens, Cost: r.Cost / recordedCostScale,
+	}
+}
+
 // codingSessions adds names, turns and usage to units.
 func (a *API) codingSessions(c *gin.Context, units []models.WorkUnit) ([]CodingSession, error) {
 	db := a.service.DB.WithContext(c.Request.Context())
@@ -341,11 +349,7 @@ func (a *API) codingSessions(c *gin.Context, units []models.WorkUnit) ([]CodingS
 	}
 	usage := map[uint][]CodingSessionUsage{}
 	for _, r := range rows {
-		usage[r.WorkUnitID] = append(usage[r.WorkUnitID], CodingSessionUsage{
-			Currency: r.Currency, Calls: r.Calls, PromptTokens: r.PromptTokens, ResponseTokens: r.ResponseTokens,
-			CacheWriteTokens: r.CacheWriteTokens, CacheReadTokens: r.CacheReadTokens, TotalTokens: r.TotalTokens,
-			ReasoningTokens: r.ReasoningTokens, Cost: r.Cost / recordedCostScale,
-		})
+		usage[r.WorkUnitID] = append(usage[r.WorkUnitID], codingSessionUsage(r))
 	}
 	logs := authz.Can(c, authz.Read("proxy-logs"))
 	out := make([]CodingSession, len(units))

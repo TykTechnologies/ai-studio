@@ -29,18 +29,12 @@ func (r *VCSRepository) BeforeSave(*gorm.DB) error {
 }
 
 // BeforeSave cleans what was reported, whoever writes the row. A report can
-// have no repository: a checkout without a remote.
+// have no repository: a checkout without a remote, or with one that is no address
+// on a server, such as a directory.
 func (r *VCSReport) BeforeSave(*gorm.DB) error {
 	r.Type = vcsref.CleanType(r.Type)
 	r.Revision, _ = vcsref.CleanRevision(r.Revision)
-	if r.Repository == "" {
-		return nil
-	}
-	clean, ok := vcsref.CleanURL(r.Repository)
-	if !ok {
-		return errRepositoryAddress
-	}
-	r.Repository = clean
+	r.Repository, _ = vcsref.CleanURL(r.Repository)
 	return nil
 }
 

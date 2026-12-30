@@ -112,6 +112,8 @@ func TestAuthzRoutes_RegistryLookup(t *testing.T) {
 	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions").perm)
 	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions/:id").perm)
 	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions/:id/calls").perm)
+	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/repository-usage").perm)
+	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/session-usage").perm)
 	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/ledger").perm)
 	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/insights").perm)
 	assert.Equal(t, authz.Read("analytics"), get("POST", "/api/v1/analytics/what-if").perm)

@@ -15,7 +15,8 @@ import (
 
 // Before the chat records of a UTC day are deleted, the day is sealed: its
 // usage is summarised in usage_daily, which reports read from then on
-// (models.ReadUsage). In order:
+// (models.ReadUsage), and per repository in repository_usage_daily
+// (models.RepositoryUsages). In order:
 //
 //	through, err := s.Settle(ctx)                // once for any number of days
 //	day, ok, err := s.NextUnsealed(ctx, cutoff)  // oldest first
@@ -170,6 +171,12 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 	if err != nil {
 		return err
 	}
+	repositories, err := models.SummariseRepositories(db.
+		Where(models.TimeRange(db, "llm_chat_records.time_stamp", day, next)).
+		Where("llm_chat_records.id <= ?", throughID))
+	if err != nil {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		// One Seal at a time, so that the checks below see every sealed day. Else a
 		// day could be sealed while a later one is, and AddLate, in between, take
@@ -208,7 +215,10 @@ func (s *Service) Seal(ctx context.Context, day time.Time, throughID uint) error
 		if len(rows) == 0 {
 			return nil
 		}
-		return tx.CreateInBatches(rows, insertBatch).Error
+		if err := tx.CreateInBatches(rows, insertBatch).Error; err != nil {
+			return err
+		}
+		return models.AddRepositoryUsage(tx, repositories)
 	})
 }
 
@@ -282,6 +292,13 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, e
 			if err := tx.Clauses(addToSummary(tx)).CreateInBatches(rows, insertBatch).Error; err != nil {
 				return err
 			}
+		}
+		repositories, err := models.SummariseRepositories(tx.Where("llm_chat_records.id IN ?", ids))
+		if err != nil {
+			return err
+		}
+		if err := models.AddRepositoryUsage(tx, repositories); err != nil {
+			return err
 		}
 		deleted := tx.Unscoped().Where("id IN ?", ids).Delete(&models.LLMChatRecord{})
 		if deleted.Error != nil {
