@@ -188,7 +188,7 @@ Limitations:
 | Batch create body limit (bytes) | `NATIVE_API_MAX_BODY_BYTES` | `NATIVE_API_MAX_BODY_BYTES` | `67108864` (64 MiB; at most 256 MiB) |
 | Batch creates admitted at once | `NATIVE_API_MAX_CONCURRENT_CREATES` | same | `4` |
 | Max requests per batch when the LLM has filters | `NATIVE_API_MAX_FILTERED_ITEMS` | same | `10000` |
-| Max remote guardrail provider calls per batch create or upload | `NATIVE_API_MAX_GUARDRAIL_CALLS` | same | `10000` |
+| Max remote guardrail provider calls per batch create or upload; guardrails in [log-only mode](./filters.md#log-only-mode) have the same number again | `NATIVE_API_MAX_GUARDRAIL_CALLS` | same | `10000` |
 | Max in-progress batches per App and LLM | `NATIVE_API_MAX_IN_PROGRESS_PER_APP` | same | `0` (no cap) |
 | Reconciler pass interval | `NATIVE_API_RECONCILE_INTERVAL` | same | `30s` |
 | Batches per reconciler pass | `NATIVE_API_RECONCILE_BATCH` | same | `50` |

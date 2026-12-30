@@ -756,7 +756,7 @@ downloadable for 30 days from the batch's creation (`results_expire_at`).
 | `NATIVE_API_MAX_BODY_BYTES` | `NATIVE_API_MAX_BODY_BYTES` | `67108864` (64 MiB) | Create body limit; a larger value is capped at 256 MiB (`config.NativeMaxBodyBytesLimit`) when the config is loaded, with a warning |
 | `NATIVE_API_MAX_CONCURRENT_CREATES` | same | `4` | Creates admitted at once (bodies are held in memory); others wait |
 | `NATIVE_API_MAX_FILTERED_ITEMS` | same | `10000` | Max requests per batch when the LLM has request filters |
-| `NATIVE_API_MAX_GUARDRAIL_CALLS` | same | `10000` | Max remote guardrail provider calls one create may make across its items (`guardrails.WithCallBudget` in admit); cached verdicts and local providers (the built-in library) do not count; spending it refuses the create with 400 naming the limit, never admits part of it |
+| `NATIVE_API_MAX_GUARDRAIL_CALLS` | same | `10000` | Max remote guardrail provider calls one create may make across its items (`guardrails.WithCallBudget` in admit); cached verdicts and local providers (the built-in library) do not count; spending it refuses the create with 400 naming the limit, never admits part of it. Log-only filters have a budget of the same size of their own (`guardrails.WithLogOnlyCallBudget`) |
 | `NATIVE_API_MAX_IN_PROGRESS_PER_APP` | same | `0` (no cap) | Max in-progress batches per App and LLM, as this node's ledger counts them |
 | `NATIVE_API_RECONCILE_INTERVAL` | same | `30s` | How often the reconciler looks for due ledger rows (Go duration) |
 | `NATIVE_API_RECONCILE_BATCH` | same | `50` | Ledger rows one reconciler pass takes |

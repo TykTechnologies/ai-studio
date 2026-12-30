@@ -100,7 +100,7 @@ The configuration checksum includes objects that need to be synchronized to edge
 - **LLM Configurations** - AI provider settings and credentials
 - **Tools** - REST API tool configurations with OpenAPI specs and encrypted auth keys
 - **Datasources** - Vector store configurations with encrypted connection strings and embedder credentials
-- **Filters** - Request/response processing rules
+- **Filters** - Request/response processing rules ([log-only filters](./filters.md#edge-gateways) only if every edge in the namespace supports them)
 - **Plugins** - Gateway plugin configurations
 - **Model Prices** - Cost tracking configurations
 - **Model Routers** - Request routing rules (Enterprise)
@@ -650,7 +650,7 @@ Edges send analytics and spend to the control plane in the analytics pulse, whic
 
 ### Configuration Entries an Edge Cannot Store
 
-Edges keep some keys unique: LLM and tool slugs, model price model and vendor pairs, router slugs per namespace, OAuth client IDs and access token hashes. When a snapshot repeats one of those keys, the edge leaves out each entry that repeats it, keeping the one with the lowest ID. It also drops the references other entries hold to what it left out. For example, an App's grant to a left-out tool is dropped instead of reaching the tool that kept the slug. The rest of the configuration is applied. Filters are never left out, and an LLM that is kept keeps all of its filters and plugins.
+Edges keep some keys unique: LLM and tool slugs, model price model and vendor pairs, router slugs per namespace, OAuth client IDs and access token hashes. When a snapshot repeats one of those keys, the edge leaves out each entry that repeats it, keeping the one with the lowest ID. It also drops the references other entries hold to what it left out. For example, an App's grant to a left-out tool is dropped instead of reaching the tool that kept the slug. The rest of the configuration is applied. Filters are never left out for this reason, and an LLM that is kept keeps all of its filters and plugins.
 
 Attachments that an edge does not receive are handled the same way. An edge receives the filters and plugins of its own namespace and the global ones, and nothing filed under another namespace. So:
 

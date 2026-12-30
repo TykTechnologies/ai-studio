@@ -230,6 +230,16 @@ Implemented in `scripting/tool_filters.go`, called from `proxy/proxy.go`
 > gateway logs a warning naming the filter and tool the first time each such
 > filter runs.
 
+**3b. Log-only mode (TAS-113)**
+
+`Filter.Mode` is `enforce` (default) or `log_only`. A log-only filter runs as configured, changes nothing, and records what it would have done.
+
+*   **Where:** `scripting.NewFilterRunner` wraps the runner of a log-only filter in `logOnlyRunner` (`scripting/log_only.go`), which always passes the traffic through, also on an error. Guardrails are evaluated on the shadow pool; scripts run in place.
+*   **Responses on the gateway:** `splitResponseFilters` takes log-only filters out of the chain, and `checkLogOnly` (`proxy/log_only.go`) gives them a copy after the answer went out. Limits per process: 256 MiB held (`maxLogOnlyHeld`) and 64 checks at once (`maxLogOnlyChecks`); per answer, the gateway's response size limit and 30 s. An answer beyond one of them is recorded, never waited for.
+*   **Events:** `filter.log_only`, `filter.error`, `filter.unscreened` and the guardrail's own, marked by `MarkLogOnly`: `log_only`, `would_be_action`, `not_checked`, with `action` set to `log`. Scripts can't set these keys.
+*   **Edges:** an edge reports the capability `log_only_filters_v1`. While a namespace has an edge without it that isn't disconnected, `withholdLogOnlyFilters` (`grpc/snapshot_log_only_filters.go`) leaves the log-only filters and the references to them out of the namespace's snapshot. A check every two minutes puts them back.
+*   **API:** `mode` on `POST` and `PATCH /filters` and on `PUT` by external ID, where an omitted mode means `enforce`. Responses for one filter have `some_edges_without_log_only_filters`, and for callers with `edges:read` also `edges_without_log_only_filters`.
+
 **4. Use Cases & Behavior**
 
 *   **Creating a DLP Filter:** Admin creates a Filter via `POST /filters` with a Tengo script that searches the `payload` for keywords or patterns (e.g., credit card numbers) and sets `result = false` if found.

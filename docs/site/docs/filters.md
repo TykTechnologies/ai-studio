@@ -137,7 +137,11 @@ The **Filter Edit View** enables administrators to create or modify filters usin
 2. **Description** *(Optional)*:
    - A brief summary of the filter's purpose and functionality (e.g., "Simple Regex-based PII detector to prevent the wrong data being sent to LLMs").
 
-3. **Script** *(Required)*:
+3. **Mode**:
+   - **Enforce** (the default): the filter blocks and changes traffic as configured.
+   - **Log-only**: the filter runs and records what it would have done, but changes nothing. See [Log-only mode](#log-only-mode).
+
+4. **Script** *(Required)*:
    - A **Tengo script** that defines the logic of the filter. The script evaluates input data and determines whether the filter approves or blocks it.
    - The example script detects PII using a collection of regex patterns and blocks the data if a match is found.
 
@@ -823,6 +827,86 @@ output := {
 7. **Check message roles** - Different logic for system, user, assistant, and tool messages
 8. **Handle edge cases** - Empty arrays, missing fields, etc.
 9. **Consider RAG impact** - Filters run before RAG, so redactions affect vector search
+
+---
+
+## Log-only mode
+
+From 2.4, any filter can run in log-only mode, so that you can try it on real traffic before it blocks or changes anything. The filter runs as configured and records what it would have done as [compliance events](#compliance-event-reporting). The traffic goes on as if the filter were not attached, even when the filter fails or runs out of time.
+
+It works for scripts and for [guardrails](./guardrails.md), on LLM requests, LLM responses (streams included), chats and tool calls. Filters are an Enterprise feature.
+
+### Turn it on
+
+Choose **Log-only** under **Mode** in the filter form. The filter list shows a **Log-only** badge.
+
+In the API, the attribute is `mode`, with the value `enforce` or `log_only`:
+
+| Request | Without `mode` |
+|---|---|
+| `POST /api/v1/filters` | The new filter enforces. |
+| `PATCH /api/v1/filters/{id}` | The filter keeps its mode. |
+| `PUT /api/v1/filters/by-external-id/{external_id}` | The filter enforces, **also if it was log-only before**. Send `mode` with every `PUT` of a log-only filter. |
+
+Like any other change to a filter, a change of mode reaches edge gateways with the next push.
+
+### What is recorded
+
+Open **Compliance** to see the events. The description of each one starts with "log-only, the traffic was not changed".
+
+| Event type | Meaning |
+|---|---|
+| `filter.log_only` | A script would have blocked the traffic or rewritten it. |
+| `guardrail.…` | The guardrail's own events, as when it enforces. |
+| `filter.error` | The filter failed or ran out of time, so it checked nothing. |
+| `filter.unscreened` | The filter was not given the traffic, for example because an answer was too large. |
+
+Events that a script reports itself are recorded too. The metadata of these events says more:
+
+| Key | Value |
+|---|---|
+| `log_only` | Always `true`. |
+| `would_be_action` | What the filter would have done, such as `block`, `redact`, `quarantine` or `rewrite`. The event's `action` is `log`, so reports on blocked and redacted traffic count only what really happened. |
+| `not_checked` | `true` if the filter did not check the traffic. Such an event is no sign that the traffic was fine. |
+
+When a filter would have blocked a streamed answer, it isn't run on the rest of that answer, because an enforcing filter would have ended the stream there.
+
+A guardrail in log-only mode raises no `guardrail.outcome.*` events, as it did nothing to the traffic. Its [alerts](./guardrails.md#alerts-log-and-raise-event) are still raised.
+
+### What it costs
+
+- **Latency:** a log-only guardrail runs in the background, and log-only response filters run after the answer has gone out. A log-only **script** on requests, tool calls or chats runs in place, so the request waits for it, up to `FILTER_SCRIPT_TIMEOUT`.
+- **Provider calls:** the filter's calls to a guardrail provider, another LLM or a web service are real, and a paid provider bills them.
+- **Batches:** log-only guardrails have their own budget of provider calls per batch or upload, as large as that of the enforcing ones. With both kinds attached, one batch can make up to twice `NATIVE_API_MAX_GUARDRAIL_CALLS` calls.
+
+### What is not checked
+
+Log-only response filters read a copy of the answer. The gateway limits how much it does for them, so that a filter on trial can't slow down the traffic. These answers go out as usual and are recorded as `filter.unscreened`:
+
+- An answer over the gateway's [response size limit](./proxy.md#large-answers), 50 MiB by default.
+- An answer that comes while the gateway process already holds 256 MiB for these checks, or runs 64 of them.
+- The part of an answer that is left when its check has run for 30 seconds.
+- Streams of Bedrock's `invoke-with-response-stream`.
+
+One answer takes two to three times its size of the 256 MiB while it is checked. If you raise `GATEWAY_MAX_RESPONSE_SIZE` on a Microgateway far above the default, expect very large answers to be recorded as not checked.
+
+Log-only guardrails on requests, tool calls and chats use the background pool of [shadow filters](./guardrails.md#shadow-don-t-wait). When it is full, the check is dropped and recorded as `guardrail.unscanned` with the reason `shadow_dropped`.
+
+### Edge gateways
+
+A Microgateway from before 2.4 doesn't know log-only mode and would enforce the filter. AI Studio therefore sends log-only filters to a namespace only when every Microgateway in it supports them. As long as one older Microgateway is there and isn't disconnected, **no** Microgateway in that namespace gets its log-only filters. The filter's page then shows a warning. It names the older Microgateways if you have the `edges:read` permission.
+
+Upgrade or remove the older Microgateways to run the filter there. Within about two minutes, the namespace's configuration has the log-only filters again, and its Microgateways show as pending. Push the configuration to them.
+
+Log-only mode needs AI Studio as the control plane. It isn't available with a Microgateway's own control mode.
+
+::: warning Upgrade every AI Studio replica first
+An AI Studio replica from before 2.4 doesn't know log-only mode either. It enforces a log-only filter itself, and so does a Microgateway that gets its configuration from that replica. Set filters to log-only only after every replica runs 2.4. Before you roll back to an older release, detach the log-only filters.
+:::
+
+### Start enforcing
+
+Look at the events for a while, including those with `not_checked`. When the filter does what you want, change its mode to **Enforce** and push the configuration to your edge gateways.
 
 ---
 
