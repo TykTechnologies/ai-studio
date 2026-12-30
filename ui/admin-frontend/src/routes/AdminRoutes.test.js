@@ -1,9 +1,12 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import AdminRoutes from "./AdminRoutes";
 import { PermissionsProvider } from "../admin/context/PermissionsContext";
+import apiClient from "../admin/utils/apiClient";
+import testTheme from "../admin/utils/testTheme";
 import { clearIdentity } from "../admin/utils/identityStore";
 
 jest.mock("../admin/utils/pubClient", () => ({
@@ -52,23 +55,25 @@ const LocationProbe = () => {
   return <div data-testid="location">{location.pathname}</div>;
 };
 
-const renderAt = (path) =>
+const renderAt = (path, identity = fullAdmin) =>
   render(
-    <MemoryRouter initialEntries={[path]}>
-      <PermissionsProvider identity={fullAdmin}>
-        <Routes>
-          <Route
-            path="/admin/*"
-            element={
-              <>
-                <LocationProbe />
-                <AdminRoutes uiOptions={{}} />
-              </>
-            }
-          />
-        </Routes>
-      </PermissionsProvider>
-    </MemoryRouter>,
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={[path]}>
+        <PermissionsProvider identity={identity}>
+          <Routes>
+            <Route
+              path="/admin/*"
+              element={
+                <>
+                  <LocationProbe />
+                  <AdminRoutes uiOptions={{}} />
+                </>
+              }
+            />
+          </Routes>
+        </PermissionsProvider>
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 
 describe("AdminRoutes", () => {
@@ -118,5 +123,24 @@ describe("AdminRoutes", () => {
   it("serves metadata/coverage directly", async () => {
     renderAt("/admin/metadata/coverage");
     expect(await screen.findByText("Metadata coverage page")).toBeInTheDocument();
+  });
+});
+
+describe("cost by repository", () => {
+  const reader = (...permissions) => ({ id: "2", attributes: { is_admin: false, has_admin_access: true, rbac_enabled: true, permissions } });
+  const asked = () => apiClient.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith("/analytics/"));
+
+  it("needs permission to read analytics", async () => {
+    apiClient.get.mockClear();
+    const { unmount } = renderAt("/admin/coding-sessions", reader("analytics:read"));
+    expect(await screen.findByText("Cost by repository")).toBeInTheDocument();
+    expect(asked()).toContain("/analytics/repository-usage");
+    unmount();
+
+    apiClient.get.mockClear();
+    renderAt("/admin/coding-sessions", reader("proxy-logs:read"));
+    expect(await screen.findByTestId("permission-denied-panel")).toBeInTheDocument();
+    expect(screen.queryByText("Cost by repository")).not.toBeInTheDocument();
+    expect(asked()).toEqual([]);
   });
 });

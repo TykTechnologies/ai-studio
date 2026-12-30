@@ -20,6 +20,7 @@ import { useDebounce } from "use-debounce";
 import DataTable from "../components/common/DataTable";
 import DateRangePicker from "../components/common/DateRangePicker";
 import Section from "../components/common/Section";
+import RepositoryCosts from "../components/coding-agents/RepositoryCosts";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, daysAgo, formatMoney, formatTime, usageCost, usageSum } from "../components/coding-agents/format";
@@ -30,7 +31,7 @@ import { P } from "../rbac/permissions";
 import { usePermissions } from "../context/PermissionsContext";
 
 // Sessions of coding agents (TAS-83), in both editions, and what each agent
-// type cost. The filters are in the URL, except the session id: it is the
+// type and repository cost. The filters are in the URL, except the session id: it is the
 // client's own text.
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -228,6 +229,7 @@ const CodingSessions = () => {
             </Alert>
           )}
         </Section>
+        <RepositoryCosts start={start} end={end} />
         <Section title="Sessions">
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Sessions that started in the period. A session's figures include the sub-agent sessions it started, which are

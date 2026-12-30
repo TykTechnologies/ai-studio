@@ -58,6 +58,7 @@ const call = (over = {}) => ({
 
 let sessions;
 let calls;
+let repositories;
 const requests = (path) => apiClient.get.mock.calls.filter(([url]) => url === path).map(([, config]) => config?.params);
 const lastRequest = (path) => requests(path).pop();
 const LIST = "/analytics/coding-sessions";
@@ -83,6 +84,7 @@ beforeEach(() => {
   mockEnterprise = false;
   sessions = [session()];
   calls = [call()];
+  repositories = () => Promise.resolve({ data: { rows: [] } });
   apiClient.get.mockImplementation((url) => {
     if (url === LIST) return Promise.resolve({ data: { data: sessions, meta: { total_count: 60 } } });
     if (url === `${LIST}/5`) return Promise.resolve({ data: { data: session() } });
@@ -97,8 +99,45 @@ beforeEach(() => {
         },
       });
     }
+    if (url === "/analytics/repository-usage") return repositories();
     if (url === "/agent-types") return Promise.resolve({ data: { data: [{ id: "claude_code", name: "Claude Code" }, { id: "codex", name: "Codex" }] } });
     return Promise.reject(Object.assign(new Error("not found"), { response: { status: 404 } }));
+  });
+});
+
+describe("Cost by repository", () => {
+  const row = (over = {}) => ({ repository: "https://github.com/acme/shop", other: false, currency: "USD", requests: 4, total_tokens: 1200, cost: 3.5, ...over });
+  const costs = () => screen.findByRole("table", { name: "Cost by repository" });
+
+  // The page's own mocks are a Community Edition; nothing asks for tracing.
+  it("lists repositories by currency, and the others as such", async () => {
+    repositories = () => Promise.resolve({ data: { rows: [row(), row({ currency: "EUR", cost: 2 }), row({ repository: null, other: true, cost: 1 })] } });
+    renderAt("/admin/coding-sessions?start=2026-12-01&end=2026-12-20&app=7");
+    const table = await costs();
+    expect(within(table).getAllByText("https://github.com/acme/shop")).toHaveLength(2);
+    for (const text of ["$3.50", "€2.00", "Other repositories, not listed one by one"]) expect(within(table).getByText(text)).toBeInTheDocument();
+    expect(within(table).queryByRole("link")).not.toBeInTheDocument();
+    expect(requests("/analytics/repository-usage")).toEqual([{ start_date: "2026-12-01", end_date: "2026-12-20" }]);
+    expect(apiClient.get.mock.calls.some(([url]) => url.includes("trac"))).toBe(false);
+  });
+
+  it("shows a few of many, and says when some are left out", async () => {
+    repositories = () => Promise.resolve({ data: { truncated: true, rows: Array.from({ length: 12 }, (_, i) => row({ repository: `https://github.com/acme/r${i}` })) } });
+    renderAt("/admin/coding-sessions");
+    const table = await costs();
+    expect(within(table).getAllByRole("row")).toHaveLength(11);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(13);
+    expect(screen.getByText(/Only the most expensive repositories/)).toBeInTheDocument();
+  });
+
+  it("tells none from an error", async () => {
+    renderAt("/admin/coding-sessions");
+    expect(await screen.findByText("No client named a repository in this period.")).toBeInTheDocument();
+    repositories = () => Promise.reject(Object.assign(new Error("x"), { response: { status: 500 } }));
+    renderAt("/admin/coding-sessions?start=2026-12-01");
+    expect(await screen.findByText("Could not load the cost by repository.")).toBeInTheDocument();
+    expect(screen.getAllByText("No client named a repository in this period.")).toHaveLength(1);
   });
 });
 
