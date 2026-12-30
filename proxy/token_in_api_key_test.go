@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -140,6 +141,12 @@ func TestTokenInAPIKey_RefusedLikeABearerToken(t *testing.T) {
 		}, "primary", http.StatusForbidden},
 		"agent App": {func(h *failoverHarness) string {
 			h.proxy.credValidator.SetAuthHooks(&AuthHooks{AgentApp: func(id uint) bool { return id == h.app.ID }})
+			return fresh(h, nil)
+		}, "primary", http.StatusUnauthorized},
+		"an endpoint with token authentication, without App keys": {func(h *failoverHarness) string {
+			h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: func(*http.Request, AuthTarget, string) TokenAuthResult {
+				return TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUnknownIssuer}
+			}})
 			return fresh(h, nil)
 		}, "primary", http.StatusUnauthorized},
 	} {
