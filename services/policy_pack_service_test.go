@@ -340,6 +340,9 @@ func TestPolicyWireFormats(t *testing.T) {
 				})
 			}
 			assert.Equal(t, written, cleartext, "%s %s", format, d)
+			if d == emit.User {
+				assert.True(t, written, "%s: no agent type uses it", format)
+			}
 		}
 	}
 	assert.Equal(t, 4, tested)

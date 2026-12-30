@@ -42,7 +42,7 @@ func TestSources(t *testing.T) {
 			assert.NotEmpty(t, b)
 		}
 	}
-	assert.ElementsMatch(t, []string{ClaudeCode, Codex, OpenCode}, ids)
+	assert.ElementsMatch(t, []string{ClaudeCode, Codex, OpenCode, Gemini}, ids)
 	dirs, err := fs.Glob(os.DirFS("."), "*/schema.json")
 	require.NoError(t, err)
 	ours, err := own()
@@ -71,7 +71,7 @@ func TestOwn(t *testing.T) {
 		assert.Empty(t, skipped)
 	}
 	assert.Equal(t, []string{Copilot, CopilotUser}, ids)
-	for _, id := range []string{ClaudeCode, Codex, OpenCode} {
+	for _, id := range []string{ClaudeCode, Codex, OpenCode, Gemini} {
 		vendor, err := Own(id)
 		require.NoError(t, err)
 		assert.Empty(t, vendor, id)

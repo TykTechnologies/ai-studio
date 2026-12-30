@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "default",
+    "base_urls": {
+      "google_ai": "https://gw.example.com/llm/call/google",
+      "openai_responses": "https://gw.example.com/llm/v1"
+    }
+  },
+  "credential": {
+    "enforcement": "default",
+    "mode": "helper"
+  },
+  "models": {
+    "enforcement": "default",
+    "allow": [
+      "gemini-2.5-pro"
+    ],
+    "default": "gemini-2.5-pro"
+  },
+  "mcp": {
+    "enforcement": "default",
+    "allow": [
+      {
+        "name": "wiki"
+      },
+      {
+        "url": "https://mcp.example.com/*"
+      }
+    ],
+    "deny": [
+      {
+        "url": "https://*.evil.example.com/mcp"
+      },
+      {
+        "name": "bad"
+      }
+    ],
+    "required": [
+      {
+        "name": "jira",
+        "url": "https://jira.example.com/mcp"
+      },
+      {
+        "name": "files",
+        "command": [
+          "/usr/local/bin/files-mcp",
+          "--root",
+          "/srv"
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "enforcement": "default",
+    "allow": [
+      "shell:npm run *",
+      "read:docs/*.md",
+      "mcp:wiki/search"
+    ],
+    "ask": [
+      "shell:git push *"
+    ],
+    "deny": [
+      "shell:rm -rf *",
+      "read:**/.env",
+      "read:~/.ssh/**",
+      "write:/etc/**"
+    ]
+  },
+  "hooks": {
+    "enforcement": "default",
+    "commands": [
+      {
+        "event": "pre_tool_use",
+        "command": "tyk-ai hook",
+        "timeout_seconds": 10
+      },
+      {
+        "event": "session_start",
+        "command": "tyk-ai hook"
+      }
+    ]
+  },
+  "client_version": {
+    "enforcement": "default",
+    "min": "0.74.1"
+  },
+  "telemetry": {
+    "enforcement": "default",
+    "enabled": true,
+    "endpoint": "https://otel.example.com",
+    "log_prompts": true
+  },
+  "sandbox": {
+    "enforcement": "default",
+    "mode": "workspace_write",
+    "network": {
+      "allow": [
+        "github.com",
+        "*.example.com"
+      ],
+      "deny": [
+        "evil.example.com"
+      ]
+    }
+  },
+  "headers": {
+    "enforcement": "default",
+    "hints": true,
+    "project": true,
+    "agent_type": true
+  }
+}

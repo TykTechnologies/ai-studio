@@ -357,17 +357,17 @@ describe("AgentPolicyDetail", () => {
   });
 
   const machines = "Install the files for managed machines, and again for each new version.";
-  const portal = "Users of copilot copy them from the setup in the Portal, and again for each new version.";
+  const portalOf = (names) => `Users of ${names} copy them from the setup in the Portal, and again for each new version.`;
   const community = "Files for managed machines need the Enterprise Edition.";
   it.each([
     ["OpenCode", true, `AI Studio does not send OpenCode its settings. ${machines}`],
     ["OpenCode", false, `AI Studio does not send OpenCode its settings. The Portal has no setup for OpenCode. ${community}`],
     ["copilot", true, `AI Studio does not send copilot its settings. ${machines}`],
-    ["copilot", false, `AI Studio does not send copilot its settings. ${portal} ${community}`],
+    ["copilot", false, `AI Studio does not send copilot its settings. ${portalOf("copilot")} ${community}`],
     ["All agent types of a project", true,
-      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, Grok Build and OpenCode their settings. ${machines}`],
+      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, gemini_cli, Grok Build and OpenCode their settings. ${machines}`],
     ["All agent types of a project", false,
-      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, Grok Build and OpenCode their settings. ${portal} The Portal has no setup for Grok Build and OpenCode. ${community}`],
+      `The assignment follows the policy: agents get each new version once it is published. AI Studio does not send copilot, gemini_cli, Grok Build and OpenCode their settings. ${portalOf("copilot and gemini_cli")} The Portal has no setup for Grok Build and OpenCode. ${community}`],
   ])("says how %s gets the policy (Enterprise Edition: %s)", async (agentType, enterprise, text) => {
     mockEnterprise = enterprise;
     apiClient.post.mockImplementation(() => answer({ agents: [{ agent_type: "codex" }, { agent_type: "copilot" }, { agent_type: "opencode" }] }));

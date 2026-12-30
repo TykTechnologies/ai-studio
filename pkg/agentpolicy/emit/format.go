@@ -23,6 +23,10 @@ const (
 	Plist Format = "plist"
 	// TOML is TOML with sorted keys.
 	TOML Format = "toml"
+	// LauncherSh and LauncherPS1 are scripts that start an agent whose gateway
+	// is in environment variables (Launcher).
+	LauncherSh  Format = "launcher_sh"
+	LauncherPS1 Format = "launcher_ps1"
 )
 
 // Encode writes decoded JSON.
@@ -35,6 +39,8 @@ func (f Format) Encode(settings map[string]any) ([]byte, error) {
 		return bytes.TrimSuffix(b, []byte("\n")), err
 	case TOML:
 		return encodeTOML(settings)
+	case LauncherSh, LauncherPS1:
+		return encodeLauncher(f, settings)
 	case Plist:
 		var b strings.Builder
 		b.WriteString(xml.Header)

@@ -14,13 +14,14 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/copilot"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/gemini"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/grokbuild"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 var policyEmitters = func() *emit.Registry {
-	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{}, grokbuild.Emitter{}, copilot.Emitter{})
+	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{}, grokbuild.Emitter{}, copilot.Emitter{}, gemini.Emitter{})
 	if err != nil {
 		panic(fmt.Sprintf("agent policies: %v", err))
 	}
@@ -117,7 +118,7 @@ func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+
 // Community Edition.
 const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
 	"The setup adds the gateway's address where the policy has none, and users set their own key. " +
-	"There is a setup for Claude Code, Codex and GitHub Copilot, and none for OpenCode and Grok Build. " +
+	"There is a setup for Claude Code, Codex, GitHub Copilot and Gemini CLI, and none for OpenCode and Grok Build. " +
 	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
 
 // reportAssigned is reportPolicy for an assigned policy. In the Community
@@ -158,7 +159,7 @@ func wholeProject(assignments []models.AgentPolicyAssignment) bool {
 // has such agent types.
 var WholeProjectNote = "The pack is assigned to all agent types of a project, but only these get settings from it: " +
 	strings.Join(policyEmitters.AgentTypes(), ", ") + ". Agents of any other type run without them, also where the policy locks something. " +
-	notServed(models.AgentTypeCopilot, models.AgentTypeGrokBuild, models.AgentTypeOpenCode)
+	notServed(models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild, models.AgentTypeOpenCode)
 
 // notServed says how agent types get a policy that are not in managedAgentTypes.
 func notServed(agentTypes ...string) string {

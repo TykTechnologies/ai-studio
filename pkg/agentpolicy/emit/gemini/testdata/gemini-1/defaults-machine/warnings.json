@@ -1,0 +1,159 @@
+[
+  {
+    "code": "requires",
+    "message": "Users can override what is in settings.json and system-defaults.json: they can start Gemini CLI with other files by setting an environment variable. Only the rules in policies/tyk.toml always hold."
+  },
+  {
+    "code": "requires",
+    "message": "Gemini CLI skips the policies folder, with a warning, unless it belongs to root and only root can write to it. On Windows, only administrators may have write access."
+  },
+  {
+    "code": "requires",
+    "message": "We tested the settings with Gemini CLI 0.74.1 on Linux. macOS and Windows are not checked."
+  },
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. Gemini CLI has no limit on its version."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "The settings only make Gemini CLI ask for a key instead of a Google login. Users get the key and the gateway's address from the setup in the Portal."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.google_ai",
+    "message": "The agent has no such setting. Gemini CLI reads its gateway only from an environment variable, which the setup in the Portal sets when it starts Gemini CLI. Users can always change it."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The agent has no such setting. Gemini CLI only speaks the Google AI format."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.agent_type",
+    "message": "The agent has no such setting. It is set together with the gateway, which Gemini CLI reads only from environment variables. The setup in the Portal sets them."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. Gemini CLI has no headers of this kind."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.project",
+    "message": "The agent has no such setting. It is set together with the gateway, which Gemini CLI reads only from environment variables. The setup in the Portal sets them."
+  },
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. Hooks for Gemini CLI are not in the settings yet."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "The user can still add any server under the name wiki: Gemini CLI only checks the name."
+  },
+  {
+    "code": "partial",
+    "field": "mcp.allow",
+    "message": "The URL https://mcp.example.com/* is left out, so Gemini CLI blocks it: its rules know a server only by its name, and this entry has none."
+  },
+  {
+    "code": "may_fail",
+    "field": "mcp.allow",
+    "message": "Gemini CLI asks the user before every call of an allowed server's tool, also if they allowed it before, unless a permission rule allows the tool. Where nobody can answer, such as with gemini -p in CI, it refuses these calls."
+  },
+  {
+    "code": "always_locked",
+    "field": "mcp.allow",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.deny",
+    "message": "The URL https://*.evil.example.com/mcp is only denied for the servers the policy sets up: the rules of Gemini CLI know a server only by its name, so the user can still add one that this entry forbids."
+  },
+  {
+    "code": "always_locked",
+    "field": "mcp.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has no list of allowed models. The gateway enforces its own model list."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.allow",
+    "message": "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Its file tools do not leave the project, whatever a rule allows."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.allow",
+    "message": "Gemini CLI still asks before a command that writes to a file with > or contains another command, such as $(...)."
+  },
+  {
+    "code": "always_locked",
+    "field": "permissions.allow",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.ask",
+    "message": "Gemini CLI compares the text of each command. The same command written in another way does not match."
+  },
+  {
+    "code": "may_fail",
+    "field": "permissions.ask",
+    "message": "Where nobody can answer, such as with gemini -p in CI, Gemini CLI refuses what it would ask about."
+  },
+  {
+    "code": "always_locked",
+    "field": "permissions.ask",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_enforced",
+    "field": "permissions.deny",
+    "message": "File rules only apply to the tools that read or write one file. Shell commands and the search in files can still do what the policy forbids here."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.deny",
+    "message": "File rules match more than they say: upper and lower case are the same, and a path also matches inside any other folder."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "Gemini CLI compares the text of each command. The same command written in another way does not match."
+  },
+  {
+    "code": "always_locked",
+    "field": "permissions.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.mode",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has a sandbox of its own, but none of these modes and no rules for hosts."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has a sandbox of its own, but none of these modes and no rules for hosts."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has a sandbox of its own, but none of these modes and no rules for hosts."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.enabled",
+    "message": "Environment variables and flags of Gemini CLI win over these settings, also to turn telemetry off or prompts on."
+  }
+]
