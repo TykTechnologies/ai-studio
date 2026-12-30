@@ -227,7 +227,7 @@ You need the permission to publish policies. A change reaches the agents as with
 - **Moving to the Community Edition:** a running rollout stays in force. You can cancel it there, and complete it if the version has no locked section. You can't start one.
 
 ::: warning Upgrade every AI Studio replica first
-A rollout doesn't start while a replica from before 2.4 is running. Such a replica doesn't know policies, so agents that ask it for their settings can't start a new session. See [If you go back to AI Studio 2.3](#if-you-go-back-to-ai-studio-2-3).
+A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start, so don't let one join later. Such a replica doesn't know policies, so agents that ask it for their settings can't start a new session. See [If you go back to AI Studio 2.3](#if-you-go-back-to-ai-studio-2-3).
 :::
 
 With the API:
@@ -328,7 +328,7 @@ A sign-in token lasts one hour by default. You can shorten that for each sign-in
 AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps of the upgrade to 2.4 make going back possible:
 
 1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since.
-2. **While 2.4 is running, make a fallback pack and keep it.** It keeps your policy in force on 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people.
+2. **While 2.4 is running, make a fallback pack and keep it (Enterprise).** It keeps your policy in force on 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people. In the Community Edition, skip this step: agents there use the key of an App instead of a sign-in.
 
 **To make the fallback pack:**
 

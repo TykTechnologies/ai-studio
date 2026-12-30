@@ -132,7 +132,7 @@ Some decisions also appear on the [Compliance](./compliance-events.md) page:
 | `tool_rule.gap` | A problem on the machine, such as missing rules, kept calls from being checked. Calls that can't be checked by their nature are only in the decision log |
 | `tool_rule.upload_limited` | A user's machines sent more decisions than AI Studio accepts, and have to send them again later. At most once a day for each user |
 
-**These numbers are lower than the number of calls.** If the same rule has the same outcome several times within 10 minutes, for one user with one agent in one project, that is one event with a count. A user gets at most 50 such events in that time. The rest are only counted, without the rule. The decision log has every call.
+**These numbers are lower than the number of calls.** If the same rule has the same outcome several times within 10 minutes, for one user with one agent, App and project, that is usually one event with a count. A new version of the policy starts a new event. A user gets at most 50 such events in that time. The rest are only counted, without the rule. The decision log has every call.
 
 AI Studio accepts 3,000 decisions and 60 uploads a minute from each user, on each replica.
 
