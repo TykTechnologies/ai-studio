@@ -171,7 +171,7 @@ curl -X PUT $API/tool-decision-settings -H "$AUTH" -H "Content-Type: application
   -d '{"retention_days": 90}'
 ```
 
-An answer has at most 200 decisions, 50 if you don't set `limit`. For the next page, repeat the request with the same filters and send `next_cursor` as `cursor`. Always set `from` when you read several pages: without it, the 24 hours are counted again from the time of each request.
+An answer has at most 200 decisions, 50 if you don't set `limit`. For the next page, repeat the request with the same filters and send `next_cursor` as `cursor`. Always set `from` when you read several pages: without `from` and `to`, the 24 hours are counted again from the time of each request.
 
 ## See also
 

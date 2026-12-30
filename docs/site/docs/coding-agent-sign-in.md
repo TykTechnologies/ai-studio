@@ -29,7 +29,7 @@ AI Studio has a ready-made client for each tool. A full administrator finds them
 
 | Setting | Meaning |
 |---|---|
-| Gateway URL | The address the tool signs in at: `https://<studio>/x/` and the tool's name, such as `/x/claude-code` or `/x/generic` |
+| Gateway URL | The address the tool signs in at: `https://<studio>/x/` and the short name of the agent type, such as `/x/claude-code`, `/x/grok-build` or `/x/copilot` |
 | Access token lifetime | 300 to 86400 seconds, one hour by default |
 | Default project | The project a sign-in is charged to, if the user is a member of it |
 | Redirect URIs | Where the browser returns to. Only addresses on the user's own machine are accepted |

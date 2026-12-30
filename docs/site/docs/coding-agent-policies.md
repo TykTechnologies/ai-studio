@@ -178,7 +178,7 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 ### Give a team its own policy
 
-In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own.
+In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own for that agent type.
 
 **Priority** decides for someone in several of these teams: the lowest number wins. Per agent type, each team needs a number of its own, from 1 to 10000, and one that is taken is refused. Leave it empty to put a new team last, or to keep the number the team has.
 
