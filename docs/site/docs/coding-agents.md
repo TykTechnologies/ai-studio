@@ -3,6 +3,7 @@
 AI Studio recognizes coding agents, such as Claude Code and Codex, by the headers they send. It records which agent made each call, its version, and the session the call belongs to. You use this to:
 
 - see what each coding agent and each coding session costs;
+- see [what each repository costs](./coding-agent-repository-cost.md), if the clients name it;
 - find calls from agent versions you don't accept;
 - find the calls of one session in the proxy logs.
 
@@ -90,6 +91,7 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 **Coding agents → Coding sessions** shows what coding agents cost. It needs `analytics` read.
 
 - **Cost by agent type** adds up all calls in the period that have an agent type.
+- **Cost by repository** adds up the calls that name a [repository](./coding-agent-repository-cost.md), for every App, user and agent.
 - **Sessions** lists the sessions whose first call was in the period, latest first. You can filter by agent type, by session ID and by unknown user.
 
 Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project**, and one without an agent type **No agent type**, if the project expects certain types ([Expected agent types](./projects-admin.md#expected-agent-types)).
@@ -129,7 +131,7 @@ What you see depends on your permissions:
 GET /api/v1/analytics/coding-sessions?start_date=2026-12-01&end_date=2026-12-31&agent_type_id=claude_code
 ```
 
-You can also filter by `app_id`, `user_id` (`0` for an unknown user), `project_id` and `session_id` (needs `proxy-logs` read). A page has 25 sessions unless you set `page_size`, up to 100. For totals per agent type, use the [identity usage report](./agent-identity.md#identity-in-analytics).
+You can also filter by `app_id`, `user_id` (`0` for an unknown user), `project_id` and `session_id` (needs `proxy-logs` read). A page has 25 sessions unless you set `page_size`, up to 100. For totals per agent type, use the [identity usage report](./agent-identity.md#identity-in-analytics). For the cost of a repository, a revision or one session, see [Cost by Repository](./coding-agent-repository-cost.md).
 
 ## Proxy logs
 
@@ -200,7 +202,7 @@ Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of 
 
 ## Traces and metrics
 
-- **Spans:** the gateway's request span carries the [agent's session, turn and sub-agent](./observability.md#coding-agents-on-spans).
+- **Spans:** the gateway's request span carries the [agent's session, turn, sub-agent and repository](./observability.md#coding-agents-on-spans).
 - **Metrics:** `aistudio_agent_tokens_total` counts tokens by agent type and kind of call. See [Governance metrics](./observability.md#governance-metrics).
 
 ## Budgets
@@ -217,6 +219,7 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Sign In from Coding Tools](./coding-agent-sign-in.md) (Enterprise)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
+- [Cost by Repository](./coding-agent-repository-cost.md)
 - [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
 - [Context Ledger](./context-ledger.md) (Enterprise): what the context of a session was made of
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session
