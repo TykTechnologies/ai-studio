@@ -306,7 +306,7 @@ func (a *API) updatePolicyPack(c *gin.Context) {
 // @Router /policy-packs/{id} [delete]
 // @Security BearerAuth
 func (a *API) deletePolicyPack(c *gin.Context) {
-	if err := a.policyPacks().Delete(c.Param("id"), currentUserID(c)); err != nil {
+	if err := a.policyPacks().Delete(c.Param("id")); err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}

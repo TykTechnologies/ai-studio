@@ -187,8 +187,9 @@ func (s *PolicyPackService) Update(id, name, description string) (*models.Policy
 
 // Delete removes a pack. Its versions stay in the database, which reserves
 // the id (Create). An assigned pack is refused, so that no assignment ever
-// names a pack that is gone. Its rollout, if one is active, is cancelled.
-func (s *PolicyPackService) Delete(id string, by uint) error {
+// names a pack that is gone. Its rollout, if one is active, is cancelled, by
+// nobody: who deleted the pack is in the audit trail.
+func (s *PolicyPackService) Delete(id string) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
@@ -200,7 +201,7 @@ func (s *PolicyPackService) Delete(id string, by uint) error {
 		if assigned {
 			return ErrPolicyPackAssigned
 		}
-		if _, err := endActiveRollout(tx, id, "", by); err != nil {
+		if _, err := endActiveRollout(tx, id, "", 0); err != nil {
 			return err
 		}
 		return tx.Where("id = ?", id).Delete(&models.PolicyPack{}).Error

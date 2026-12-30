@@ -284,16 +284,16 @@ func TestPolicyRollout_Refused(t *testing.T) {
 	r = startRollout(t, s, "eng", "four", team)
 	a, err := s.Assign("", &project.ID, "eng")
 	require.NoError(t, err)
-	assert.ErrorIs(t, s.Delete("eng", 5), ErrPolicyPackAssigned)
+	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 	_, err = s.Unassign(a.ID)
 	require.NoError(t, err)
 	rollouts, err := s.Rollouts("eng")
 	require.NoError(t, err)
 	assert.Equal(t, models.PolicyRolloutActive, rollouts[0].State)
-	require.NoError(t, s.Delete("eng", 5))
+	require.NoError(t, s.Delete("eng"))
 	var ended models.PolicyRollout
 	require.NoError(t, db.Take(&ended, r.ID).Error)
-	assert.Equal(t, []any{models.PolicyRolloutCancelled, uint(5)}, []any{ended.State, ended.EndedBy})
+	assert.Equal(t, []any{models.PolicyRolloutCancelled, uint(0)}, []any{ended.State, ended.EndedBy})
 }
 
 // A member of a listed team can get the pack through any of its assignments, and

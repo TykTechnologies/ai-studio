@@ -150,7 +150,7 @@ func TestTeamPolicyInUse_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assignTeam(t, s, models.AgentTypeCodex, team, "eng", 0)
 
-		assert.ErrorIs(t, s.Delete("eng", 1), ErrPolicyPackAssigned)
+		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 		assert.ErrorIs(t, NewAgentTypeService(db, nil).Delete("acme", 1), ErrAgentTypeAssigned)
 		studio := &Service{DB: db}
 		assert.ErrorIs(t, studio.DeleteGroupNoEvent(team), ErrGroupHasPolicy)
@@ -183,7 +183,7 @@ func TestTeamPolicyInUse_Postgres(t *testing.T) {
 		}
 		require.NoError(t, studio.DeleteGroupNoEvent(team))
 		require.NoError(t, NewAgentTypeService(db, nil).Delete("acme", 1))
-		require.NoError(t, s.Delete("eng", 1))
+		require.NoError(t, s.Delete("eng"))
 	})
 }
 
