@@ -171,11 +171,11 @@ You need the permission to publish policies. A change reaches the agents as with
 - **Nothing else can be published while a rollout runs.** It is refused with the name of the version that is being rolled out. A policy has one rollout at a time.
 - **A rollback ends the rollout.** Everyone gets the version you roll back to, the teams of the rollout too.
 - **A team in a rollout can't be deleted** until the rollout ends.
-- **[Files for managed machines](#files-for-managed-machines) don't know teams.** They hold one version, for every machine you install them on. To try a version that way, install its files only on the machines of those people. For OpenCode this is the only way.
-- **Moving to the Community Edition:** a running rollout stays in force. You can complete or cancel it there, but not start one.
+- **[Files for managed machines](#files-for-managed-machines) don't know teams.** The settings in them are those of one version, for every machine you install them on. Only what an agent gets from AI Studio after sign-in follows the rollout. To try a version that way, install its files only on the machines of those people. For OpenCode this is the only way.
+- **Moving to the Community Edition:** a running rollout stays in force. You can cancel it there, and complete it if the version has no locked section. You can't start one.
 
 ::: warning Upgrade every AI Studio replica first
-A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start. An older replica that joins later, or a rollback of AI Studio to an older release, gives the current version to everyone it answers, also to the teams of the rollout.
+A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start. A replica from before 2.4 doesn't know policies: if one joins later, or you roll AI Studio back to an older release, it gives no policy to anyone, neither the new version nor the current one.
 :::
 
 With the API:

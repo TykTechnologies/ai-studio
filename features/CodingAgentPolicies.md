@@ -38,9 +38,9 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 
 - A pack has at most one active rollout; a unique index keeps it so. While there is one, `Publish` and `StartRollout` answer with a `PolicyRolloutActiveError` (409).
 - Every change of a rollout locks the pack's row first and changes its `updated_at`. Signed tool rules take their time from it, so those from after the change replace those from before, also with a lower version.
-- `Rollback` and `Delete` end an active rollout in their own transaction.
+- `Rollback` and `Delete` end an active rollout in their own transaction. `Delete` ends it as cancelled, without a user on the rollout; the audit record of the deletion names the user.
 - `StartRollout` refuses while a live replica's `agentpolicy.Format` is below 2. Nothing checks this later.
-- The Community Edition answers 402 to starting one. It lists, completes and cancels a rollout that is there.
+- The Community Edition answers 402 to starting one. It lists and cancels a rollout that is there, and completes it if the version has no locked section (else 402).
 
 ## Deliveries
 
