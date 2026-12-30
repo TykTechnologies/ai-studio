@@ -6,10 +6,10 @@ import adminTheme from '../../theme';
 import AssetImpactDialog, { impactSummary } from './AssetImpactDialog';
 
 describe('AssetImpactDialog', () => {
-  it('summarises the member Apps and the edge namespaces that need a push', () => {
+  it('summarises the member Apps and those on edge gateways, which need no push', () => {
     expect(impactSummary({ member_apps: 1, edge_apps: 0 })).toBe('This change updates 1 member App now.');
     expect(impactSummary({ member_apps: 50, edge_apps: 3, namespaces: ['', 'eu'] })).toBe(
-      'This change updates 50 member Apps now; 3 of them reach edge gateways in global, eu, which show Pending until an administrator pushes.'
+      'This change updates 50 member Apps now; 3 of them reach edge gateways in global, eu and change there within 5 minutes by default, without a push.'
     );
   });
 

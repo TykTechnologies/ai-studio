@@ -1,13 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
-import { Alert, Box, Chip, Link, Typography } from '@mui/material';
+import React, { useEffect, useState } from 'react';
+import { Alert, Box, Chip, Typography } from '@mui/material';
 import { PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
 import ProjectAssetPicker, { ASSET_SECTIONS, leftOutSummary } from './ProjectAssetPicker';
 import AssetImpactDialog from './AssetImpactDialog';
 import useProjectAssetOptions from './useProjectAssetOptions';
 import {
   getProjectAssets,
-  getProjectPendingPush,
   previewProjectAssets,
   setProjectAssets,
 } from '../../services/projectsService';
@@ -17,8 +15,7 @@ import {
  * member App holds. Administrators and Project Leads edit it (a Lead adds
  * only assets they are entitled to); Coordinators read it. A change is
  * previewed first (member Apps it updates, those on edges), then applied
- * to every member App at once. Edges get it on the next push, linked from
- * here while the project's Apps wait for one.
+ * to every member App at once. Edges get it without a push.
  */
 const ProjectAssetsTab = ({ projectId, canEdit = false, entitledOnly = false, archived = false }) => {
   const [assets, setAssets] = useState([]);
@@ -27,23 +24,15 @@ const ProjectAssetsTab = ({ projectId, canEdit = false, entitledOnly = false, ar
   const [draftError, setDraftError] = useState('');
   const [impact, setImpact] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [pending, setPending] = useState(null);
   const [notice, setNotice] = useState('');
   const editing = draft !== null;
   const { options, loading } = useProjectAssetOptions({ entitledOnly, enabled: editing });
-
-  const loadPending = useCallback(() => {
-    getProjectPendingPush(projectId)
-      .then(setPending)
-      .catch(() => setPending(null));
-  }, [projectId]);
 
   useEffect(() => {
     getProjectAssets(projectId)
       .then(setAssets)
       .catch((err) => setError(err.message || 'Failed to load the assets'));
-    loadPending();
-  }, [projectId, loadPending]);
+  }, [projectId]);
 
   const preview = async () => {
     setDraftError('');
@@ -62,7 +51,6 @@ const ProjectAssetsTab = ({ projectId, canEdit = false, entitledOnly = false, ar
       setDraft(null);
       setImpact(null);
       setNotice('Assets updated on every member App.');
-      loadPending();
     } catch (err) {
       setImpact(null);
       setDraftError(err.message || 'This asset set is refused');
@@ -71,23 +59,12 @@ const ProjectAssetsTab = ({ projectId, canEdit = false, entitledOnly = false, ar
     }
   };
 
-  const pendingApps = pending?.apps?.length || 0;
-
   return (
     <Box data-testid="project-assets-tab">
       {error && <Alert severity="error">{error}</Alert>}
       {notice && (
         <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>
           {notice}
-        </Alert>
-      )}
-      {pendingApps > 0 && (
-        <Alert severity="warning" sx={{ mb: 2 }} data-testid="project-pending-push">
-          {pendingApps} of this project&apos;s Apps wait for a push to edge gateways
-          {pending.namespaces?.length ? ` (${pending.namespaces.map((n) => n || 'global').join(', ')})` : ''}.{' '}
-          <Link component={RouterLink} to="/admin/edge-gateways" data-testid="project-pending-push-link">
-            Review and push
-          </Link>
         </Alert>
       )}
       {!editing && (

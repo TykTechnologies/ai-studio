@@ -375,12 +375,6 @@ func (s *SyncStatusService) pendingReference(namespace string) (since, lastPush 
 	return since, lastPush, baseline, nil
 }
 
-// pendingSince is pendingReference without the last push.
-func (s *SyncStatusService) pendingSince(namespace string) (*time.Time, string, error) {
-	since, _, baseline, err := s.pendingReference(models.CanonicalNamespace(namespace))
-	return since, baseline, err
-}
-
 // pendingRows runs one query over every source table: a UNION ALL of the
 // per-table candidate selects, ordered newest-first by the time the change
 // will be reported with (deletion time for a deleted row, otherwise its

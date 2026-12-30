@@ -124,15 +124,6 @@ const OrgOverview = ({ wsLabel, showWorkspace }) => {
               tone={data.blocking > 0 ? 'error' : data.over_budget > 0 ? 'warning' : undefined}
               testId="tile-over-budget"
             />
-            {typeof data.pending_pushes === 'number' && (
-              <StatTile
-                label="Pending pushes"
-                value={formatCount(data.pending_pushes)}
-                sub="Projects with changes waiting for an edge push"
-                tone={data.pending_pushes > 0 ? 'warning' : undefined}
-                testId="tile-pending-pushes"
-              />
-            )}
           </TileRow>
           {rows.length === 0 ? (
             <Typography variant="bodyLargeDefault" color="text.defaultSubdued" data-testid="org-overview-empty">

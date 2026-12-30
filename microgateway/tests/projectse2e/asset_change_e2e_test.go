@@ -27,10 +27,9 @@ func chat() string {
 	return string(b)
 }
 
-// A project asset change reaches a member App on an edge only through a
-// push (DESIGN D6): until then the edge shows Pending and serves the old
-// set; after it, the member key reaches the added LLM and is refused the
-// removed tool.
+// A push brings a project asset change to a member App on an edge at once:
+// the member key reaches the added LLM and is refused the removed tool.
+// Without one the edge gets it when it next fetches the App.
 func TestE2E_AssetChangeReachesTheEdgeByPush(t *testing.T) {
 	s := startStudio(t, studioDB(t))
 	up := newUpstream(t)
@@ -81,16 +80,13 @@ func TestE2E_AssetChangeReachesTheEdgeByPush(t *testing.T) {
 	}))
 	after()
 
-	// No automatic push: the edge shows Pending, still serves the old set,
-	// and the project's pending-push view lists the App.
+	// The edge has not fetched the App again yet: it shows Pending (the
+	// tool's Apps count in the checksum) and serves the old set. A push
+	// brings the change at once.
 	require.Eventually(t, func() bool { return s.edgeStatus(t, e.id) == models.EdgeSyncStatusPending }, 10*time.Second, 50*time.Millisecond,
 		"the edge shows Pending")
-	pending, err := s.svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	assert.Equal(t, app.ID, pending[0].AppID)
 	code, _ = e.post(t, key, llmPath(second), chat())
-	assert.NotEqual(t, http.StatusOK, code, "not pushed yet")
+	assert.NotEqual(t, http.StatusOK, code, "not fetched yet")
 
 	s.push(t, e.id)
 	code, body = e.post(t, key, llmPath(second), chat())
@@ -99,7 +95,4 @@ func TestE2E_AssetChangeReachesTheEdgeByPush(t *testing.T) {
 	assert.Equal(t, http.StatusOK, code, body)
 	code, body = e.post(t, key, toolPath, toolBody)
 	assert.Equal(t, http.StatusUnauthorized, code, "after the push the removed tool is refused: %s", body)
-	pending, err = s.svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	assert.Empty(t, pending, "nothing waits after the push")
 }

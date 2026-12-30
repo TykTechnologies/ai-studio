@@ -7,7 +7,7 @@ import { handleApiError } from './utils/errorHandler';
  * Community Edition; the pages render the upgrade prompt on a 402.
  *
  * Project objects use the JSON:API envelope ({ id, attributes }); the
- * sub-resources (assets, roles, impact, pending push) a plain { data }.
+ * sub-resources (assets, roles, impact) a plain { data }.
  */
 
 /** The error codes the pages explain specifically (projects.Error codes). */
@@ -100,10 +100,6 @@ export const getProjectOlderEdges = (id) =>
       withoutAgentTypes: body.without_agent_types || [],
     };
   });
-
-/** The project's Apps waiting for a push: { workspace_id, apps, namespaces }. */
-export const getProjectPendingPush = (id) =>
-  call(async () => (await apiClient.get(`/projects/${id}/pending-push`)).data.data);
 
 /** Leads and Coordinators: [{ user_id, role, name, email }]. */
 export const getProjectRoles = (id) => call(async () => (await apiClient.get(`/projects/${id}/roles`)).data.data || []);
@@ -234,7 +230,6 @@ const projectsService = {
   getProjectAssets,
   setProjectAssets,
   previewProjectAssets,
-  getProjectPendingPush,
   getProjectRoles,
   setProjectRoles,
   createProjectInvite,
