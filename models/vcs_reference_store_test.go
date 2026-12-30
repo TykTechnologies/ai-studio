@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,7 +225,7 @@ func TestPruneVCSRepositories_Postgres(t *testing.T) {
 		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{vcsCall(2, "s", 700, "r", 0)}))
 		require.NoError(t, db.Create(&models.RepositoryUsageDaily{Day: before, RepositoryID: 1200, Currency: "USD"}).Error)
 
-		deleted, err := models.PruneVCSRepositories(db, before)
+		deleted, err := models.PruneVCSRepositories(db, before, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1197, deleted)
 		left := func() (ids []uint) {
@@ -235,7 +236,7 @@ func TestPruneVCSRepositories_Postgres(t *testing.T) {
 
 		// The last reference is gone.
 		require.NoError(t, db.Exec("DELETE FROM work_unit_repositories").Error)
-		deleted, err = models.PruneVCSRepositories(db, before)
+		deleted, err = models.PruneVCSRepositories(db, before, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 		assert.Equal(t, []uint{3, 1200, 2001, 2002}, left())
@@ -259,12 +260,12 @@ func TestPruneVCSRepositories_Held_Postgres(t *testing.T) {
 	held, err := models.HoldVCSRepositories(writer, []uint{1, 99})
 	require.NoError(t, err)
 	assert.Equal(t, map[uint]bool{1: true}, held)
-	deleted, err := models.PruneVCSRepositories(db, now)
+	deleted, err := models.PruneVCSRepositories(db, now, nil)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, deleted)
 	require.NoError(t, writer.Create(vcsCall(2, "s", 1, "r", 0)).Error)
 	require.NoError(t, writer.Commit().Error)
-	deleted, err = models.PruneVCSRepositories(db, now)
+	deleted, err = models.PruneVCSRepositories(db, now, nil)
 	require.NoError(t, err)
 	assert.Zero(t, deleted)
 
@@ -292,14 +293,104 @@ func TestPruneVCSRepositories_UsedMeanwhile_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		now := time.Now().UTC()
 		storeRepositories(t, db, 1, 2, now.Add(-time.Hour))
-		require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("a_call", func(tx *gorm.DB) {
-			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Create(vcsCall(2, "s", 1, "r", 0)).Error)
+		var once sync.Once
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("a_call", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "NOT EXISTS") {
+				once.Do(func() { require.NoError(t, db.Create(vcsCall(2, "s", 1, "r", 0)).Error) }) // committed, before the delete starts
+			}
 		}))
-		deleted, err := models.PruneVCSRepositories(db, now)
+		deleted, err := models.PruneVCSRepositories(db, now, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 		var left []uint
 		require.NoError(t, db.Model(&models.VCSRepository{}).Pluck("id", &left).Error)
 		assert.Equal(t, []uint{1}, left)
+	})
+}
+
+// Each column that can name a repository keeps it (unreferenced): a new one needs
+// a line there too.
+func TestPruneVCSRepositories_KnowsEveryReference(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	tables, err := db.Migrator().GetTables()
+	require.NoError(t, err)
+	var got []string
+	for _, table := range tables {
+		columns, err := db.Migrator().ColumnTypes(table)
+		require.NoError(t, err)
+		for _, c := range columns {
+			if strings.HasSuffix(c.Name(), "repository_id") {
+				got = append(got, table+"."+c.Name())
+			}
+		}
+	}
+	assert.ElementsMatch(t, []string{"llm_chat_records.vcs_repository_id", "work_unit_repositories.repository_id", "repository_usage_daily.repository_id"}, got)
+}
+
+// The caller can end it after any batch.
+func TestPruneVCSRepositories_Stops(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	now := time.Now().UTC()
+	storeRepositories(t, db, 1, 1200, now.Add(-time.Hour))
+	asked := 0
+	deleted, err := models.PruneVCSRepositories(db, now, func() bool { asked++; return asked < 2 })
+	require.NoError(t, err)
+	assert.EqualValues(t, 1000, deleted)
+	assert.Equal(t, 2, asked)
+}
+
+// The deletion finds a repository's calls by their index, on a table with many
+// calls, whether it looks or deletes.
+func TestPruneVCSRepositories_QueryPlans_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		vcsIndex := models.ConcurrentIndexes[slices.IndexFunc(models.ConcurrentIndexes, func(i models.ConcurrentIndex) bool { return i.Name == models.ChatRecordVCSIndex })]
+		require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, vcsIndex))
+		now := time.Now().UTC()
+		storeRepositories(t, db, 1, 600, now.Add(-time.Hour))
+		require.NoError(t, db.Exec(`INSERT INTO llm_chat_records (name, app_id, time_stamp, vcs_repository_id)
+			WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 60000)
+			SELECT 'm', 1, ?, CASE WHEN n % 10 = 0 THEN 1 + n % 300 END FROM n`, now).Error)
+		require.NoError(t, db.Exec("ANALYZE").Error)
+
+		plans := map[string]string{}
+		record := func(tx *gorm.DB) {
+			sql := tx.Statement.SQL.String()
+			if tx.Statement.Table != "vcs_repositories" || !strings.Contains(sql, "NOT EXISTS") {
+				return
+			}
+			explain := "EXPLAIN "
+			if tx.Dialector.Name() != "postgres" {
+				explain = "EXPLAIN QUERY PLAN "
+			}
+			rows, err := tx.Statement.ConnPool.QueryContext(t.Context(), explain+sql, tx.Statement.Vars...)
+			require.NoError(t, err)
+			defer rows.Close()
+			columns, err := rows.Columns()
+			require.NoError(t, err)
+			var lines []string
+			for rows.Next() {
+				line := ""
+				into := make([]any, len(columns)) // the plan is in the last one
+				for i := range into {
+					into[i] = new(any)
+				}
+				into[len(into)-1] = &line
+				require.NoError(t, rows.Scan(into...))
+				lines = append(lines, line)
+			}
+			plans[sql] = strings.Join(lines, "\n")
+		}
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan", record))
+		require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("plan", record))
+		deleted, err := models.PruneVCSRepositories(db, now, nil)
+		require.NoError(t, err)
+		assert.EqualValues(t, 570, deleted)
+		require.GreaterOrEqual(t, len(plans), 2)
+		for sql, plan := range plans {
+			t.Log(sql + "\n" + plan)
+			assert.Contains(t, plan, models.ChatRecordVCSIndex)
+		}
 	})
 }

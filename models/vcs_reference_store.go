@@ -130,9 +130,11 @@ func unreferenced(db *gorm.DB) *gorm.DB {
 // nothing refers to, and returns how many. Clients name repositories, so the
 // addresses must not stay longer than the calls they came with. A call for one
 // that arrives meanwhile keeps it, or has it created again
-// (HoldVCSRepositories).
-func PruneVCSRepositories(db *gorm.DB, before time.Time) (deleted int64, err error) {
-	for last := uint(0); ; {
+// (HoldVCSRepositories). It finds calls by ChatRecordVCSIndex, so run it only when
+// that is there (ConcurrentIndexReady). After each batch it asks next, unless that
+// is nil, whether to go on.
+func PruneVCSRepositories(db *gorm.DB, before time.Time, next func() bool) (deleted int64, err error) {
+	for last := uint(0); last == 0 || next == nil || next(); {
 		var ids, unused []uint
 		if err := db.Model(&VCSRepository{}).Where("id > ? AND created_at < ?", last, before.UTC()).Order("id").Limit(repositoryBatch).Pluck("id", &ids).Error; err != nil {
 			return deleted, err
@@ -165,4 +167,5 @@ func PruneVCSRepositories(db *gorm.DB, before time.Time) (deleted int64, err err
 			return deleted, err
 		}
 	}
+	return deleted, nil
 }

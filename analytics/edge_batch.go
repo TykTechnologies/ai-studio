@@ -156,7 +156,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				}
 				refused += n
 			}
-			if err := h.repositories.hold(tx, b.ChatRecords); err != nil {
+			if err := h.repositories.hold(tx, repositoryIDs(storedRecords(b.ChatRecords))); err != nil {
 				return err
 			}
 			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)

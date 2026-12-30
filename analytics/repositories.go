@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -67,13 +68,20 @@ func (s *repositories) stamp(records ...*models.LLMChatRecord) {
 	}
 }
 
-// errRepositoryGone is what hold returns when a repository was deleted since its
-// id was read.
-var errRepositoryGone = errors.New("a repository was deleted since its id was read")
+// repositoriesGoneError is what hold returns when repositories were deleted since
+// their ids were read.
+type repositoriesGoneError struct {
+	ids  int
+	held map[uint]bool // those that are there
+}
 
-// hold keeps the repositories of records, which tx stored, until tx ends.
-func (s *repositories) hold(tx *gorm.DB, records []*models.LLMChatRecord) error {
-	ids := repositoryIDs(records)
+func (e *repositoriesGoneError) Error() string {
+	return fmt.Sprintf("%d repositories were deleted since their ids were read", e.ids-len(e.held))
+}
+
+// hold keeps the repositories with ids, those of the records that tx stored
+// (repositoryIDs), until tx ends.
+func (s *repositories) hold(tx *gorm.DB, ids []uint) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -82,29 +90,36 @@ func (s *repositories) hold(tx *gorm.DB, records []*models.LLMChatRecord) error 
 		return err
 	}
 	if len(held) < len(ids) {
-		return errRepositoryGone
+		return &repositoriesGoneError{ids: len(ids), held: held}
 	}
 	return nil
 }
 
 // store runs fn, which stores records and calls hold in one transaction. If a
-// repository is gone, it is created again; if that happens twice, the records are
-// stored without repositories, which is no reason to lose spend.
+// repository is gone, it is created again; if one is gone again, its records are
+// stored without it, which is no reason to lose spend.
 func (s *repositories) store(records []*models.LLMChatRecord, fn func() error) error {
 	err := fn()
-	for again := true; errors.Is(err, errRepositoryGone); again = false {
+	for first := true; ; first = false {
+		var gone *repositoriesGoneError
+		if !errors.As(err, &gone) {
+			return err
+		}
 		for _, r := range records {
-			if r != nil {
+			if r == nil {
+				continue
+			}
+			r.ID = 0 // the insert was rolled back
+			if r.VCSRepositoryID != nil && !gone.held[*r.VCSRepositoryID] {
 				s.ids.Remove(r.VCS.Repository)
-				r.ID, r.VCSRepositoryID, r.VCSRevision = 0, nil, "" // the insert was rolled back
+				r.VCSRepositoryID, r.VCSRevision = nil, ""
 			}
 		}
-		if again {
+		if first {
 			s.stamp(records...)
 		}
 		err = fn()
 	}
-	return err
 }
 
 // repositoryIDs are the repositories of records, sorted.

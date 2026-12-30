@@ -10,17 +10,36 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// repositoriesEvery is how often repositories are looked through: all old ones,
+// also those that stay for good, as a daily summary names them.
+const repositoriesEvery = 24 * time.Hour
+
 // StartRepositoryRetention removes the repositories that no call or session
 // names any more, days after they were first seen, on the leading replica, until
 // stop. days is the metadata retention of agent tracing. It does so in both
 // editions, with tracing on or off.
 func StartRepositoryRetention(db *gorm.DB, leader partition.Leader, days int) (stop func()) {
 	db = dbhold.Unheld(db)
+	var last time.Time
 	return repeat(leader, "repository retention", sweepInterval, func(ctx context.Context) error {
-		if !leader.IsLeader() {
+		if !leader.IsLeader() || time.Since(last) < repositoriesEvery {
 			return nil
 		}
-		_, err := models.PruneVCSRepositories(db.WithContext(ctx), time.Now().AddDate(0, 0, -days))
+		// On Postgres, the first start of a version builds it in the background.
+		if ready, err := models.ConcurrentIndexReady(ctx, db, models.ChatRecordVCSIndex); err != nil || !ready {
+			return err
+		}
+		next := func() bool {
+			select {
+			case <-ctx.Done():
+			case <-time.After(deletePause):
+			}
+			return ctx.Err() == nil && leader.IsLeader()
+		}
+		_, err := models.PruneVCSRepositories(db.WithContext(ctx), time.Now().AddDate(0, 0, -days), next)
+		if err == nil && leader.IsLeader() {
+			last = time.Now()
+		}
 		return err
 	})
 }

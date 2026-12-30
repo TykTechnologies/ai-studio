@@ -133,30 +133,33 @@ func TestRepositories_DeletedMeanwhile_Postgres(t *testing.T) {
 	})
 }
 
-// If it is gone each time, the record is stored without one.
+// If it is gone each time, its record is stored without one, and others keep
+// theirs.
 func TestRepositories_AlwaysGone(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	h := edgeBatchHandler(t, db)
 	require.NoError(t, db.Callback().Create().After("gorm:create").Register("delete_repositories", func(tx *gorm.DB) {
 		if tx.Statement.Table == "llm_chat_records" {
-			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM vcs_repositories").Error)
+			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM vcs_repositories WHERE url = ?", shopURL).Error)
 		}
 	}))
 	b := testEdgeBatch("k")
-	b.ChatRecords = append(b.ChatRecords, vcsRecord(shopURL))
+	b.ChatRecords = append(b.ChatRecords, vcsRecord(shopURL), vcsRecord(shopURL+"2"))
 	stored, err := h.RecordEdgeBatch(context.Background(), b)
 	require.NoError(t, err)
 	assert.True(t, stored)
 	var recs []models.LLMChatRecord
 	require.NoError(t, db.Order("id").Find(&recs).Error)
-	require.Len(t, recs, 2)
+	require.Len(t, recs, 3)
+	assert.NotNil(t, recs[2].VCSRepositoryID)
+	assert.Equal(t, "a", recs[2].VCSRevision)
 	assert.Nil(t, recs[1].VCSRepositoryID)
 	assert.Empty(t, recs[1].VCSRevision)
 	assert.EqualValues(t, 1500, recs[0].Cost)
 }
 
-// Replicas store calls, and one deletes repositories all the time: no call loses
-// its repository.
+// Replicas store calls, and one deletes repositories all the time: no call names
+// one that is not there.
 func TestRepositories_PrunedWhileStored_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
 	const replicas, batches = 3, 40
@@ -170,8 +173,10 @@ func TestRepositories_PrunedWhileStored_Postgres(t *testing.T) {
 				return
 			default:
 			}
-			n, err := models.PruneVCSRepositories(db, time.Now().Add(time.Hour))
-			assert.NoError(t, err)
+			n, err := models.PruneVCSRepositories(db, time.Now().Add(time.Hour), nil)
+			if !assert.NoError(t, err) {
+				return
+			}
 			deleted += n
 		}
 	})

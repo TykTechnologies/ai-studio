@@ -149,23 +149,26 @@ func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 // ConcurrentIndexesReady reports whether every ConcurrentIndexes entry
 // exists and, on Postgres, is valid (a build has finished).
 func ConcurrentIndexesReady(ctx context.Context, db *gorm.DB) (bool, error) {
-	db = db.WithContext(ctx)
 	for _, idx := range ConcurrentIndexes {
-		if db.Dialector.Name() != "postgres" {
-			var n int64
-			if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", idx.Name).Scan(&n).Error; err != nil {
-				return false, fmt.Errorf("check index %s: %w", idx.Name, err)
-			}
-			if n == 0 {
-				return false, nil
-			}
-			continue
-		}
-		if _, valid, err := concurrentIndexState(db, idx.Name); err != nil || !valid {
+		if ready, err := ConcurrentIndexReady(ctx, db, idx.Name); err != nil || !ready {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// ConcurrentIndexReady reports so for the one with this name.
+func ConcurrentIndexReady(ctx context.Context, db *gorm.DB, name string) (bool, error) {
+	db = db.WithContext(ctx)
+	if db.Dialector.Name() == "postgres" {
+		_, valid, err := concurrentIndexState(db, name)
+		return valid, err
+	}
+	var n int64
+	if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&n).Error; err != nil {
+		return false, fmt.Errorf("check index %s: %w", name, err)
+	}
+	return n > 0, nil
 }
 
 // EnsureConcurrentIndex creates idx if it is missing, and returns when it
