@@ -431,6 +431,20 @@ func TestRepositories_FromReports_Postgres(t *testing.T) {
 			return db.Find(&of).Error == nil && len(of) == 2
 		}, 10*time.Second, 20*time.Millisecond, "the session has both")
 
+		// Without any report, only one look for one, and not for each call.
+		require.NoError(t, db.Exec("DELETE FROM vcs_reports").Error)
+		idle, queries := newRepositories(db), 0
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("count_reports", func(tx *gorm.DB) {
+			if tx.Statement.Table == "vcs_reports" {
+				queries++
+			}
+		}))
+		for range 3 {
+			idle.stamp(call("s", ""))
+		}
+		assert.Equal(t, 1, queries)
+		require.NoError(t, db.Callback().Query().Remove("count_reports"))
+
 		// Reports that cannot be read cost only the reference.
 		require.NoError(t, db.Migrator().DropTable(&models.VCSReport{}))
 		h.RecordChatRecord(context.Background(), call("s", ""))

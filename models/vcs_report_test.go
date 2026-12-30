@@ -79,5 +79,13 @@ func TestVCSReports_Postgres(t *testing.T) {
 		err = models.SaveVCSReport(db, models.VCSReport{AppID: 1, UserID: 2, SessionID: "c", Repository: "https://user:s3cret@a@example.com/x"}, now)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "s3cret")
+		assert.Equal(t, map[models.SessionKey]vcsref.Reference{key(1, 2, "c"): ref(shop, "r")}, read(now, key(1, 2, "c")), "the one before stays")
+
+		has, err := models.HasVCSReports(db, now)
+		require.NoError(t, err)
+		assert.True(t, has)
+		has, err = models.HasVCSReports(db, now.Add(2*life))
+		require.NoError(t, err)
+		assert.False(t, has)
 	})
 }

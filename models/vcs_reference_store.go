@@ -2,7 +2,6 @@ package models
 
 import (
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -49,8 +48,12 @@ const (
 )
 
 // SaveVCSReport stores r, received at now, in place of an earlier one of the
-// session. One without a repository only removes that.
+// session. One without a repository only removes that; one with an address that
+// cannot be stored changes nothing.
 func SaveVCSReport(db *gorm.DB, r VCSReport, now time.Time) error {
+	if _, ok := vcsref.CleanURL(r.Repository); r.Repository != "" && !ok {
+		return errRepositoryAddress
+	}
 	r.ID, r.ReceivedAt, r.ExpiresAt = 0, now.UTC(), now.UTC().Add(VCSReportLife)
 	own := db.Where("app_id = ? AND user_id = ?", r.AppID, r.UserID)
 	if r.Repository == "" {
@@ -77,21 +80,25 @@ func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[S
 	out := map[SessionKey]vcsref.Reference{}
 	var ending []uint
 	for chunk := range slices.Chunk(sessions, sessionChunk) {
-		wanted := map[SessionKey]bool{}
-		apps, users, ids := map[uint]bool{}, map[uint]bool{}, map[string]bool{}
+		// Many users have the same session ids: name exactly the ones wanted.
+		type owner struct{ app, user uint }
+		ids := map[owner][]string{}
 		for _, k := range chunk {
-			wanted[k], apps[k.AppID], users[k.UserID], ids[k.SessionID] = true, true, true, true
+			o := owner{k.AppID, k.UserID}
+			ids[o] = append(ids[o], k.SessionID)
+		}
+		var where []string
+		var args []any
+		for o, of := range ids {
+			where = append(where, "app_id = ? AND user_id = ? AND session_id IN ?")
+			args = append(args, o.app, o.user, of)
 		}
 		var found []VCSReport
-		if err := db.Where("app_id IN ? AND user_id IN ? AND session_id IN ? AND expires_at > ?",
-			slices.Collect(maps.Keys(apps)), slices.Collect(maps.Keys(users)), slices.Collect(maps.Keys(ids)), now).Find(&found).Error; err != nil {
+		if err := db.Where("("+strings.Join(where, ") OR (")+")", args...).Where("expires_at > ?", now).Find(&found).Error; err != nil {
 			return nil, err
 		}
 		for _, r := range found {
 			k := SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}
-			if !wanted[k] {
-				continue
-			}
 			out[k] = vcsref.Reference{Type: r.Type, Repository: r.Repository, Revision: r.Revision}
 			if r.ExpiresAt.Sub(now) < VCSReportLife/2 {
 				ending = append(ending, r.ID)
@@ -104,6 +111,13 @@ func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[S
 		}
 	}
 	return out, nil
+}
+
+// HasVCSReports reports whether any report counts at now.
+func HasVCSReports(db *gorm.DB, now time.Time) (bool, error) {
+	var found []uint
+	err := db.Model(&VCSReport{}).Where("expires_at > ?", now.UTC()).Limit(1).Pluck("id", &found).Error
+	return len(found) > 0, err
 }
 
 // PruneVCSReports deletes the reports that do not count any more at now.

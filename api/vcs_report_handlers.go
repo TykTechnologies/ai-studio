@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -71,10 +70,9 @@ func (a *API) handleVCSReport(c *gin.Context) {
 		refuse(http.StatusRequestEntityTooLarge, "The report is too large.")
 		return
 	}
-	// The id as the session's calls are stored with.
-	session := authidentity.BoundID(strings.TrimSpace(in.SessionID))
-	if err != nil || session == "" {
-		refuse(http.StatusBadRequest, "The body has to be a JSON object with a session_id.")
+	session, ok := authidentity.SessionID(in.SessionID)
+	if err != nil || !ok {
+		refuse(http.StatusBadRequest, "The body has to be a JSON object with the session_id that the agent sends.")
 		return
 	}
 	// What is refused can have a credential: the answer does not repeat it.
@@ -86,6 +84,7 @@ func (a *API) handleVCSReport(c *gin.Context) {
 	if token.AppID != nil && *token.AppID != 0 { // else no session has its calls
 		report := models.VCSReport{AppID: *token.AppID, UserID: token.UserID, SessionID: session, Type: ref.Type, Repository: ref.Repository, Revision: ref.Revision}
 		if err := models.SaveVCSReport(a.config.DB.WithContext(c.Request.Context()), report, time.Now()); err != nil {
+			a.uploads.giveBack(token.UserID, uploadReports, 1)
 			vcsReportFailed(c, agentType, err)
 			return
 		}

@@ -43,6 +43,7 @@ func TestVCSReport(t *testing.T) {
 
 	for body, status := range map[string]int{
 		``: 400, `[]`: 400, `{}`: 400, `{"session_id":"  ","repository":"https://a.example.com/b"}`: 400,
+		`{"session_id":"no call has it","repository":"https://a.example.com/b"}`:                                      400,
 		`{"session_id":"t","repository":"/home/ann/s3cret"}`:                                                          400,
 		`{"session_id":"t","repository":"https://u:s3cret@x@example.com/a"}`:                                          400,
 		`{"session_id":"t","repository":"https://a.example.com/b","revision":"` + strings.Repeat("s3cret", 90) + `"}`: 400,
@@ -81,6 +82,16 @@ func TestVCSReport_TooOften(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
 	assert.Equal(t, "1", w.Header().Get("Retry-After"))
 	assert.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code, "decisions have a limit of their own")
+
+	// What could not be stored does not count.
+	now = now.Add(time.Second)
+	require.NoError(t, f.db.Migrator().DropTable(&models.VCSReport{}))
+	assert.Equal(t, http.StatusServiceUnavailable, f.report(token, body).Code)
+	require.NoError(t, f.db.AutoMigrate(&models.VCSReport{}))
+	for range 2 { // what a second gives back
+		assert.Equal(t, http.StatusNoContent, f.report(token, body).Code)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, f.report(token, body).Code)
 
 	// Without a valid token, the address has a limit. Who has one still reports.
 	for range limitReportsPerIP.Max {
