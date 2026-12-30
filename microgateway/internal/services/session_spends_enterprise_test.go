@@ -239,21 +239,23 @@ func TestSessionCaps_IdleCountsExpire(t *testing.T) {
 	})
 }
 
-// The sessions above one that goes on asking are not forgotten either.
+// While a session goes on asking, neither it nor the sessions above it are
+// forgotten: one that starts below them counts towards the same spend.
 func TestSessionCaps_IdleParents(t *testing.T) {
-	x := newSessionTest(t, setupEdgeSyncTestDB(t))
-	x.caps(projectCap(1))
 	root, child, grandchild := inProject(1, 5, "root"), inProject(1, 5, "child"), inProject(1, 5, "grandchild")
 	child.ParentID, grandchild.ParentID = "root", "child"
-	x.spend(root, 1)
-	x.spend(child, 0.1)
-	x.spend(grandchild, 0.1)
-	for range 27 {
-		x.now = x.now.Add(time.Hour)
-		require.True(t, x.refused(grandchild))
-		x.store()
+	for _, asking := range []budget.Session{child, grandchild} {
+		x := newSessionTest(t, setupEdgeSyncTestDB(t))
+		x.caps(projectCap(1))
+		x.spend(root, 1)
+		x.spend(child, 0.1)
+		for range 27 {
+			x.now = x.now.Add(time.Hour)
+			require.True(t, x.refused(asking), asking.ID)
+			x.store()
+		}
+		assert.True(t, x.refused(grandchild), "while %s asked", asking.ID)
 	}
-	assert.True(t, x.refused(grandchild))
 }
 
 // Two gateways with a database of their own each allow the cap. On a shared

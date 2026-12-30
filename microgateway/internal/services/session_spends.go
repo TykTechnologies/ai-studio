@@ -99,9 +99,12 @@ func (s *SessionSpends) key(of budget.Session) (own, root sessionKey) {
 		root.id = models.BoundTraceIdentity(of.ParentID)
 	}
 	first, now := root, s.now()
+	if p := s.parents[own]; p != nil {
+		p.last = now // in use, though it may spend nothing itself
+	}
 	for p := s.parents[root]; p != nil; p = s.parents[root] {
 		root.id = p.id
-		p.last = now // in use, though it may spend nothing itself
+		p.last = now
 	}
 	if p := s.parents[first]; p != nil {
 		p.id = root.id // the next walk is short
@@ -134,9 +137,7 @@ func (s *SessionSpends) Record(of budget.Session, amount float64) {
 	defer s.mu.Unlock()
 	now := s.now()
 	own, root := s.key(of)
-	if p := s.parents[own]; p != nil {
-		p.last = now
-	} else if own != root {
+	if s.parents[own] == nil && own != root {
 		// root has no parent, so this makes no circle.
 		s.parents[own] = &sessionParent{id: root.id, last: now}
 	}
