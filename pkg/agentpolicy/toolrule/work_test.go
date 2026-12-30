@@ -94,6 +94,8 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"many joined lines": {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
 		"many loops":        {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
 		"many comments":     {shellRules, shell(strings.Repeat("#\n", 49_000))},
+		"many far ends":     {shellRules, shell(strings.Repeat("$(b # (\n)", 11_000))},
+		"many deep ends":    {shellRules, shell(strings.Repeat(strings.Repeat("$(", 60)+"b #\n"+strings.Repeat(")", 60), 500))},
 		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
 	}
 	for name, c := range maps.Clone(cases) {

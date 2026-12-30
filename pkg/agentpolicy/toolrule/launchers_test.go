@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
 
 func TestLaunchers(t *testing.T) {
@@ -56,7 +58,7 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"kubectl patch deploy x -p \"$X\"", "kubectl create job j --image \"$X\"", "cargo build --target \"$X\"", "cmake --install \"$X\"", "echo x | irb", "irb a.rb", "pry", "ghci a.hs", "ipython a.py", "bpython", "echo x | ocaml", "ftp h", "gunicorn a:b", "pip --python ./x list", "pip3 --python=./x list", "pip config edit", "pip own",
 		"docker build \"./$X\"", "crontab \"a/$X\"", "pip install \"./$X\"", "echo x | xargs make", "echo x | xargs git rebase main", "echo x | xargs sed p", "echo x | xargs go test", "go test -overlay /dev/stdin ./...",
 		"rzsh -c ls", "zsh-5.9 -c ls", "bash5 -c ls", "rksh -c ls", "git-shell -c ls", "yash a.sh", "bash-static a.sh", "perl5.36-x86_64-linux-gnu -e 1", "python3-intel64 -c 1", "python3.13t -c 1",
-		"prove -e ls a.t", "prove -Pown a.t", "open -a own", "xcrun ls", "xcrun simctl spawn booted ls", "heroku local:run ls", "launchctl submit -l a -- ls", "jobs -x ls", "i386 ls", "ccache cc", "debconf ls", "fstab-decode ls", "nvm exec 20 ls", "nvm run 20", "nvm use \"$X\"", "pyenv exec ls", "rbenv exec ls", "pyenv install /dev/stdin", "ls >! f", "exec >! f ls", "ls &>>! f", "ls >&! f",
+		"prove -e ls a.t", "prove -Pown a.t", "open -a own", "open a.txt", "export GOWORK=\"$PWD/a.work\"", "GOWORK=a.work go test ./...", "xcrun ls", "xcrun simctl spawn booted ls", "heroku local:run ls", "launchctl submit -l a -- ls", "jobs -x ls", "i386 ls", "ccache cc", "debconf ls", "fstab-decode ls", "nvm exec 20 ls", "nvm run 20", "nvm use \"$X\"", "pyenv exec ls", "rbenv exec ls", "pyenv install /dev/stdin", "ls >! f", "exec >! f ls", "ls &>>! f", "ls >&! f",
 		"PAGER=./x git log", "PAGER+=cat git log", "PAGER=\"$X\" git log", "GIT_EDITOR= git commit", "export GIT_EDITOR=cat", "export PAGER", "setx /M PATH x",
 	} {
 		assertGap(t, other.Evaluate(shell(command)), command)
@@ -66,14 +68,14 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"docker compose -f a.yml up -d", "docker --context x ps", "kubectl -n x get pods", "kubectl create ns x", "npm ci", "npm test -- --coverage", "npx --yes eslint .", "uvx ruff check", "yarn add x", "uv tool install x",
 		"python3 -m http.server", "Python3 -m pytest", "perl -w a.pl", "bun run a.ts", "bun install", "deno run -A main.ts", "deno fmt",
 		"sed -n 1,20p f", "sed -i 's/one/two/g; s|e|f|' e", "sed -i.bak -e 's/a\\/e/b/' f", "sed -i '' s/a/b/ f", "sed '/x/,$ d' f", "sed '1i e' f",
-		"sed 's/[a-z]*/[x]/' f", "sed -E 's/^[[:space:]]+//' f", "sed '/[0-9]/d' f", "julia a.jl", "swift build", "R CMD build .", "sqlite3 a.db .tables", "sqlite3 a.db 'select 1'", "psql -c '\\dt'", "psql -c 'select 1; select 2'", "mysql -e 'show tables'", "psql -h \"$H\" -U me -Atc 'select count(*) from t;'", "psql -v x=1 -f a.sql", "mysql -uroot -p\"$PW\" --execute='show tables' a", "sqlite3 -header -csv a.db 'select 1'", "psql -c \"insert into t (a, b) values (1, lower('x'))\"", "sqlite3 a.db 'create table if not exists t (a int primary key)'", "psql --version", "psql -l", "mysql -V", "sqlite3 -version", "psql -d \"$DB\" -c 'select 1'", "ls | less",
+		"sed 's/[a-z]*/[x]/' f", "sed -E 's/^[[:space:]]+//' f", "sed '/[0-9]/d' f", "julia a.jl", "swift build", "R --version", "octave a.m", "m4 a.m4 b.m4", "py -3 a.py x", "more f b", "fd 'a$' b", "sqlite3 a.db .tables", "sqlite3 a.db 'select 1'", "psql -c '\\dt'", "psql -c 'select 1; select 2'", "mysql -e 'show tables'", "psql -h \"$H\" -U me -Atc 'select count(*) from t;'", "psql -v x=1 -f a.sql", "mysql -uroot -p\"$PW\" --execute='show tables' a", "sqlite3 -header -csv a.db 'select 1'", "psql -c \"insert into t (a, b) values (1, lower('x'))\"", "sqlite3 a.db 'create table if not exists t (a int primary key)'", "psql --version", "psql -l", "mysql -V", "sqlite3 -version", "psql -d \"$DB\" -c 'select 1'", "ls | less",
 		"tar czf \"$OUT\" dir", "make -C \"$DIR\" test",
 		"tar -czf \"$OUT\" -C \"$DIR\" {a,b}", "tar --file=\"$OUT\" -c dir", "rsync a -- b", "rsync a \"b/$X\"", "go test ./{a,b}", "go build -o \"$OUT\" ./...", "go test \"./$P\"", "git push origin -- \"$B\"", "git log \"$X\"", "sed p \"./$X\"", "ls $X", "docker ps {a,b}",
 		"make -j4 test A=b", "make -f /dev/null", "tar czf - a", "git commit -F -", "python -m pip install -r a.txt", "cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DOWN=ON", "gh pr view \"$X\" --json title", "gh pr create --title \"$T\" --body \"$(cat a)\"", "gh issue list --repo \"$R\"", "docker build --build-arg V=\"$X\" --build-arg W -t \"$T\" --target \"$S\" .", "docker compose build --build-arg V=\"$X\"", "kubectl get pods -n \"$N\" -l \"app=$A\"", "gh run list --workflow \"$W\" --json name", "kubectl logs a -p", "docker logs -f \"$X\"", "git diff \"$X\"", "find . -name x -mtime -2", "make -C \"$DIR\" -B x", "go test -run X -count=1 -race ./...", "go run . --own", "git fetch --all --prune", "git clone --depth 1 https://a/b c", "git submodule update --init --recursive", "cargo test -p x -- --own", "npm run x -- --own", "npm install --save-dev x", "tar -tzf a", "rg -n -g '*.go' x", "sort -t, -k 2 f",
 		"LOG_LEVEL=debug ls", "API_TOKEN=\"$T\" ls", "export BASE_URL=x", "env GOOS=linux go build ./...", "X=1", "X=$(date); echo $X", "for f in a b; do ls $f; done", "read x", "set -euo pipefail", "declare -a x",
 		"tar czf a.tar.gz dir", "tar -xzf a -C e", "rsync -av --exclude x a b", "fd -e go x", "rg -e x", "make -j4 test", "cmake -S . -B b -DENABLE_X=1", "gh pr list", "cargo test -p x", "go test -run X ./...", "sort -k2 f",
-		"GOWORK=off go test -vet=off -overlay a.json -fuzz FuzzA -fuzztime 10s .", "export GOWORK=\"$PWD/a.work\"", "PAGER=cat git log", "export AWS_PAGER=\"\" GH_PAGER=cat", "GIT_EDITOR=true git rebase --continue", "env GIT_SEQUENCE_EDITOR=: git rebase -i main",
-		"prove -lrv t/", "open -t a.txt", "open .", "xcrun simctl list", "heroku logs -t -a x", "perl5.36-x86_64-linux-gnu a.pl", "python3.13t a.py", "zshare", "shasum a", "bash a.sh", "jobs -l", "nvm use 20 && npm test", "nvm install --lts", "pyenv local 3.12", "rbenv versions", "jobs -p %1", "git range-diff --creation-factor=50 a b c", "git show | git patch-id --stable", "pip install -r a.txt", "pip3 install --user x", "pip3.12 list --outdated", "pip config list", "ls | xargs rm -f", "ls | xargs python a.py", "crontab a.txt",
+		"GOWORK=off go test -vet=off -overlay a.json -fuzz FuzzA -fuzztime 10s .", "export GOWORK=off", "GOWORK= go test ./...", "PAGER=cat git log", "export AWS_PAGER=\"\" GH_PAGER=cat", "GIT_EDITOR=true git rebase --continue", "env GIT_SEQUENCE_EDITOR=: git rebase -i main",
+		"prove -lrv t/", "xcrun simctl list", "heroku logs -t -a x", "perl5.36-x86_64-linux-gnu a.pl", "python3.13t a.py", "zshare", "shasum a", "bash a.sh", "jobs -l", "nvm use 20 && npm test", "nvm install --lts", "pyenv local 3.12", "rbenv versions", "jobs -p %1", "git range-diff --creation-factor=50 a b c", "git show | git patch-id --stable", "pip install -r a.txt", "pip3 install --user x", "pip3.12 list --outdated", "pip config list", "ls | xargs rm -f", "ls | xargs python a.py", "crontab a.txt",
 	} {
 		assert.Equal(t, Decision{}, other.Evaluate(shell(command)), command)
 	}
@@ -84,6 +86,52 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 	for _, command := range []string{"git -C dir push --force", "git --no-pager push --force", "git -c a=b push --force"} {
 		assert.Equal(t, Deny, push.Evaluate(shell(command)).Outcome, command)
 	}
+}
+
+// A name can be another program on another system, and an interpreter can take
+// code after a file too. What isn't harmless in all of them is a gap.
+func TestLaunchers_DifferBetweenSystems(t *testing.T) {
+	other := rules(t, "deny shell:other *")
+	for _, os := range []string{"linux", "darwin", "windows"} {
+		for _, command := range []string{
+			"open a.txt", "more '+!other x' f", "more +10 f", "fd '$(other x)'", "fd 'a=b' .", "py 'f(1)'", "py a.py -c x", "bb '(f)'", "bb a.clj -e x", "python 'a;b'",
+			"R a.R", "R CMD build .", "r a.r", "iex a.exs", "erl a", "sbcl a.lisp", "jshell a.jsh",
+			"ghc a.hs -e x", "gnuplot a.gp -e x", "gnuplot a.gp -", "m4 a.m4 -", "m4 a.m4 /dev/stdin", "dc a.dc -e x", "dc a.dc \"$X\"", "octave a.m --eval x", "scala run -e x", "cscript a.vbs //e:x",
+		} {
+			assertGap(t, other.Evaluate(Call{Kind: permission.Shell, Command: command, Shell: POSIX, OS: os}), os+": "+command)
+		}
+	}
+	for _, command := range []string{"open other x", "gtimeout 60 other x", "genv A_ID=b other x", "gnice -n 5 other x", "gnohup other x", "gstdbuf -oL other x", "gtime other x", "gfind . -exec other x \\;", "ls | gxargs other x"} {
+		assert.Equal(t, Deny, other.Evaluate(shell(command)).Outcome, command)
+	}
+	assertGap(t, other.Evaluate(Call{Kind: permission.Shell, Command: "> f", Shell: PowerShell}), "a redirection alone")
+	assertGap(t, other.Evaluate(shell("gtar -I x -xf a")), "gtar")
+	assertGap(t, other.Evaluate(shell("gsort --compress-program=x a")), "gsort")
+	assert.Equal(t, Deny, rules(t, "deny shell:rm *").Evaluate(shell("/opt/bin/grm -rf x")).Outcome)
+	assert.Equal(t, Decision{}, rules(t, "allow shell:rm *").Evaluate(shell("grm -rf x")), "an allow rule needs the name as written")
+}
+
+// A rule with the name as written matches in every place, too.
+func TestPrograms_NameAsWritten(t *testing.T) {
+	s := rules(t, "deny shell:gfind *", "deny shell:grm *", "deny shell:gsed *")
+	for _, os := range []string{"linux", "darwin", "windows"} {
+		commands := []string{
+			"gfind .", "/opt/bin/gfind .", "/opt/bin/grm -rf x", "env /opt/bin/grm x", "ls | xargs /opt/bin/grm -f", "/opt/bin/gtimeout 5 /opt/bin/gsed p f",
+			"bash -c '/opt/bin/grm x'", "ssh host /opt/bin/grm x", "/opt/bin/gfind . \"$X\"", "bash /opt/bin/grm x",
+		}
+		if os != "linux" {
+			commands = append(commands, "GFIND .", "/opt/bin/GRM x", "env /opt/bin/GSED p f")
+		}
+		if os == "windows" {
+			commands = append(commands, "gfind.exe .", "/opt/bin/GRM.EXE x")
+		}
+		for _, command := range commands {
+			assert.Equal(t, Deny, s.Evaluate(Call{Kind: permission.Shell, Command: command, Shell: POSIX, OS: os}).Outcome, os+": "+command)
+		}
+		d := rules(t, "deny shell:gfind x*").Evaluate(Call{Kind: permission.Shell, Command: "/opt/bin/gfind \"$X\"", Shell: POSIX, OS: os})
+		assertGap(t, d, os+": an argument that the line does not say")
+	}
+	assertGap(t, rules(t, "deny shell:other *").Evaluate(shell("savelog -c 5 f")), "savelog")
 }
 
 // Every program and subcommand in the tables is a gap with an option or a

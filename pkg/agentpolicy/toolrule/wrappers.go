@@ -116,7 +116,10 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	out.add(join(words))
 	out.add(strings.TrimSpace(c.src[words[0].start:r.end]))
 	first := []string{words[0].text}
-	if name != words[0].text {
+	for _, name := range l.names(words[0].text) {
+		if name == words[0].text {
+			continue
+		}
 		first = append(first, name)
 		out.add(strings.TrimSpace(name + " " + join(words[1:])))
 		if len(words) > 1 {
@@ -197,10 +200,15 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		}
 		if n > 0 {
 			args := " " + join(file[1:n])
-			out.open = append(out.open, hole{strings.TrimSpace(file[0].text + args), notUnderstood}, hole{strings.TrimSpace(l.program(file[0].text) + args), notUnderstood})
+			out.open = append(out.open, hole{strings.TrimSpace(file[0].text + args), notUnderstood})
+			for _, name := range l.names(file[0].text) {
+				out.open = append(out.open, hole{strings.TrimSpace(name + args), notUnderstood})
+			}
 		}
 		out.add(join(file))
-		out.add(strings.TrimSpace(l.program(file[0].text) + " " + join(file[1:])))
+		for _, name := range l.names(file[0].text) {
+			out.add(strings.TrimSpace(name + " " + join(file[1:])))
+		}
 	}
 	if !ok || !exact {
 		// Where the command starts is not known: it can be at any word.
@@ -208,7 +216,9 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 			tail := join(words[i:])
 			size += len(tail)
 			out.add(tail)
-			out.add(strings.TrimSpace(l.program(words[i].text) + " " + join(words[i+1:])))
+			for _, name := range l.names(words[i].text) {
+				out.add(strings.TrimSpace(name + " " + join(words[i+1:])))
+			}
 		}
 	}
 	for _, i := range inner {
@@ -301,9 +311,15 @@ func started(name string, args []word) string {
 	return strings.Join(form, " ")
 }
 
-// program is the name of a program without its directory, in the case that
-// rules have where the system ignores it.
+// program is the name that the tables have for a program.
 func (l *line) program(name string) string {
+	return l.names(name)[0]
+}
+
+// names are the names of a program that rules can have: the one in the tables,
+// and as written if it is another. Both are without the directory, and in the
+// case that rules have where the system ignores it.
+func (l *line) names(name string) []string {
 	if l.os == "windows" || l.powershell {
 		name = strings.ReplaceAll(name, `\`, "/")
 	}
@@ -320,10 +336,22 @@ func (l *line) program(name string) string {
 		}
 	}
 	if base == "" {
-		return name
+		return []string{name}
 	}
-	return base
+	if !l.foreign && !l.powershell && base[0] == 'g' && has(gnuNames, base[1:]) {
+		return []string{base[1:], base}
+	}
+	return []string{base}
 }
+
+// gnuNames are the programs that have a g before their name where the system
+// has its own ones, such as on macOS.
+const gnuNames = `
+		arch b2sum base32 base64 basename basenc cat chcon chgrp chmod chown chroot cksum comm cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold
+		groups head hostid id install join kill link ln logname ls md5sum mkdir mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pinky pr printenv printf ptx pwd
+		readlink realpath rm rmdir runcon seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf stty sum sync
+		tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink uptime users vdir wc who whoami yes
+		find locate updatedb xargs awk grep egrep fgrep m4 make sed tar time which patch ed indent diff cmp diff3 sdiff`
 
 // unwrap returns the commands that a wrapper runs, none for another program.
 // known is false if the line does not tell which these are.

@@ -542,6 +542,8 @@ type splitter struct {
 	closedFrom, closed int
 	// modified: the text was searched for modifiers of zsh.
 	modified bool
+	// texts are where the comments and here-documents are.
+	texts [][2]int
 	// expanded: an expansion was read.
 	expanded bool
 	// tries counts the texts that are read more than once, for the whole line.
@@ -718,9 +720,11 @@ func (p *splitter) list(end byte) {
 			p.bad = true
 			finish()
 		case at == '#' && wasComment:
+			from := p.pos
 			for p.pos < len(p.src) && p.src[p.pos] != '\n' {
 				p.pos++
 			}
+			p.texts = append(p.texts, [2]int{from, min(p.pos+1, len(p.src))})
 		default:
 			w := p.word(!c.named)
 			redirected := p.next("<") > 0 || p.next(">") > 0
@@ -737,6 +741,15 @@ func (p *splitter) list(end byte) {
 	p.bad = p.bad || end != 0
 }
 
+// substitution reads $(...), <(...) or >(...), after the first parenthesis.
+func (p *splitter) substitution(quoted bool) {
+	start, texts := p.pos, len(p.texts)
+	p.list(')')
+	if !p.bad && !p.limit {
+		p.bad = !p.samePlace(start, quoted, p.texts[texts:])
+	}
+}
+
 func (p *splitter) blanks() {
 	for p.skip(" ") || p.skip("\t") {
 	}
@@ -747,7 +760,7 @@ func (p *splitter) redirect(c *command) {
 	start := p.pos
 	switch {
 	case p.skip("<("), p.skip(">("):
-		p.list(')')
+		p.substitution(false)
 		// The command gets the name of a file for it.
 		c.add(word{text: p.src[start:p.pos], start: start, expands: true})
 		return
@@ -792,7 +805,7 @@ func (p *splitter) readDocs() {
 	p.docs = nil
 	for _, d := range docs {
 		var body strings.Builder
-		found := false
+		found, from := false, p.pos
 		for p.pos < len(p.src) {
 			text, _, _ := strings.Cut(p.src[p.pos:], "\n")
 			p.pos = min(p.pos+len(text)+1, len(p.src))
@@ -804,6 +817,7 @@ func (p *splitter) readDocs() {
 			}
 			body.WriteString(text + "\n")
 		}
+		p.texts = append(p.texts, [2]int{from, p.pos})
 		if d.literal {
 			p.evaluated.text(body.String())
 		} else {
@@ -946,7 +960,7 @@ func (p *splitter) quote(text *strings.Builder, end byte, double bool) {
 		case c == '\'' && !double:
 			p.single(text)
 		case (c == '<' || c == '>') && !double && p.skip("("):
-			p.list(')')
+			p.substitution(double)
 		case c == '[' && end == ']':
 			text.WriteByte(c)
 			p.quote(text, end, double)
@@ -979,7 +993,7 @@ func (p *splitter) dollar(text *strings.Builder, double bool) (quoted bool) {
 	case p.skip("("):
 		if inner := p.pos; !p.skip("(") || !p.arithmetic() {
 			p.pos = inner
-			p.list(')')
+			p.substitution(double)
 		}
 	case p.skip("{"):
 		p.parameter(double)

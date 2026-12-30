@@ -285,7 +285,6 @@ pyenv install, rbenv install: -s -l whole
 pyenv local, pyenv global, pyenv versions, pyenv version, pyenv which, pyenv rehash, rbenv local, rbenv global, rbenv versions, rbenv version, rbenv which, rbenv rehash:
 jobs: -lnprsdzZ --
 prove: -vlbrQqsfow --verbose --lib --blib --recurse --quiet --QUIET --shuffle --failures --comments --merge --timer --version --help -j: --jobs:
-open: -RtegnFW
 xcrun: --version --help
 xcrun simctl list: -jv --json
 heroku: --version --help

@@ -9,7 +9,7 @@ import (
 // Many programs start what a variable names. So one that a line sets for a
 // program is a gap, unless its name says that it is something else: it is in
 // harmlessNames, or it ends as harmlessEnding and is not in programNames.
-const harmlessNames = "LOG_LEVEL DEBUG NODE_ENV CI TZ LANG LC_ALL TERM NO_COLOR FORCE_COLOR PORT CGO_ENABLED GOOS GOARCH GOMAXPROCS GOMEMLIMIT GOGC GOWORK PGPASSWORD PGHOST PGPORT PGUSER PGDATABASE AWS_REGION AWS_DEFAULT_REGION"
+const harmlessNames = "LOG_LEVEL DEBUG NODE_ENV CI TZ LANG LC_ALL TERM NO_COLOR FORCE_COLOR PORT CGO_ENABLED GOOS GOARCH GOMAXPROCS GOMEMLIMIT GOGC PGPASSWORD PGHOST PGPORT PGUSER PGDATABASE AWS_REGION AWS_DEFAULT_REGION"
 
 var (
 	harmlessEnding = regexp.MustCompile(`_(KEY|TOKEN|PASSWORD|SECRET|URL|PORT|HOST|REGION|ID|LEVEL|ENABLED|TIMEOUT|DSN|NAME|MODE|ENDPOINT|INTERVAL)$`)
@@ -22,8 +22,9 @@ var (
 	defaults = regexp.MustCompile(`\$\{((?:\([^)]*\))?!?[A-Za-z0-9_]+)(?:\[[^}=]*\])?:{0,2}=`)
 )
 
-// idle are values with which a pager or an editor does nothing of its own.
-var idle = regexp.MustCompile(`^(?:(?:PAGER|GIT_PAGER|GH_PAGER|AWS_PAGER|MANPAGER)=(?:cat)?|(?:EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|KUBE_EDITOR)=(?:true|:))$`)
+// idle are values with which a pager or an editor does nothing of its own, and
+// Go reads no other file.
+var idle = regexp.MustCompile(`^(?:(?:PAGER|GIT_PAGER|GH_PAGER|AWS_PAGER|MANPAGER)=(?:cat)?|(?:EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|KUBE_EDITOR)=(?:true|:)|GOWORK=(?:off)?)$`)
 
 // setsHarmlessVariable reports whether A=b can be set for a program.
 func setsHarmlessVariable(w word) bool {

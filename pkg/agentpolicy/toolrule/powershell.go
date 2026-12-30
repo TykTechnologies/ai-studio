@@ -183,7 +183,10 @@ func (p *powershell) list(end byte) {
 				p.pos += n
 			}
 			if w := p.word(); w.text != "/dev/null" || !p.null {
-				c.writes = c.writes || !strings.EqualFold(w.text, "$null")
+				writes := !strings.EqualFold(w.text, "$null")
+				c.writes = c.writes || writes
+				// Without a command before it, it can empty a file.
+				p.bad = p.bad || writes && w.text != "/dev/null" && len(c.words) == 0
 			}
 			if len(c.words) > 0 {
 				c.end = p.pos

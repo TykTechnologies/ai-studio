@@ -20,7 +20,7 @@ const alwaysRun = `
 		uname26 i386 i486 i586 i686 athlon x86_64 ia64 ppc ppc32 ppc64 ppc64le ppcle s390 s390x sparc sparc32 sparc64 mips mips32 mips64 parisc parisc32 parisc64 alpha arm armv7l aarch64
 		runcon choom uclampset openvt newgrp logsave scriptlive catchsegv fakechroot eatmydata nocache cpulimit timelimit trickle softlimit chpst setuidgid envdir envuidgid tini dumb-init
 		debconf debconf-apt-progress debugfs dpkg-architecture ssh-agent gpg-agent gdbserver lldb-server ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 pee zrun ccache distcc sccache rvm fstab-decode
-		sandbox-exec launchctl dotenvx infisical teller chamber envchain su-exec with-contenv foreman rush
+		sandbox-exec launchctl dotenvx infisical teller chamber envchain su-exec with-contenv foreman rush open savelog
 		xterm x-terminal-emulator gnome-terminal konsole rvim rview vimdiff vim.tiny vim.basic editor sensible-editor pdb pdb3 ipdb`
 
 // sameAs are the other names of a program.
@@ -69,9 +69,22 @@ const shells = "sh bash zsh dash ksh fish ash hush"
 var fileOptions = map[string]string{"python": "-u -B -s -S -E -I -O -OO", "pythonw": "-u -B -s -S -E -I -O -OO",
 	"py": "-2 -3 -3.8 -3.9 -3.10 -3.11 -3.12 -3.13 -3.14 -u -B -s -S -E -I -O -OO", "pypy": "-u -B -s -S -E -I -O -OO", "perl": "-w -T", "ruby": "-w", "node": "--test --watch", "nodejs": "--test --watch", "bun": "--watch --hot", "deno": "-A"}
 
+// optionsAnywhere are the interpreters that take options, code or - for their
+// input after the file too, or by which that is not known.
+const optionsAnywhere = "py bb clj scala swift octave gnuplot m4 dc ghc osascript cscript wscript julia wish"
+
+// readsInput are the interpreters that go on with their input after a file.
+const readsInput = "r jshell iex erl sbcl"
+
+// fileName is a word that no interpreter reads as code instead.
+var fileName = regexp.MustCompile(`^[\pL\pN_ ./\\:@%+,~*?-]+$`)
+
 func fromFile(name string, args []word) bool {
 	if len(args) == 1 && (args[0].text == "--version" || args[0].text == "--help" || args[0].text == "-V" || args[0].text == "-v" && !strings.HasPrefix(name, "py")) {
 		return true
+	}
+	if has(readsInput, name) {
+		return false
 	}
 	if name == "deno" || name == "bun" {
 		if len(args) > 0 && args[0].text == "run" {
@@ -85,7 +98,12 @@ func fromFile(name string, args []word) bool {
 		case w.expands:
 			return false
 		case !strings.HasPrefix(w.text, "-"):
-			return !device(w.text) && !has("eval repl inspect debug", w.text) && w.text != ""
+			if has(optionsAnywhere, name) && slices.ContainsFunc(args[i+1:], func(w word) bool {
+				return w.expands || strings.HasPrefix(w.text, "-") || strings.HasPrefix(w.text, "//") || device(w.text)
+			}) {
+				return false
+			}
+			return !device(w.text) && !has("eval repl inspect debug", w.text) && fileName.MatchString(w.text)
 		case w.text == "-m" && strings.HasPrefix(name, "py"):
 			// The modules that start nothing are in options.
 			return i+1 < len(args) && !args[i+1].expands && followed("python-m "+args[i+1].text, args[i+2:])
@@ -282,9 +300,12 @@ var checks = map[string]func(args []word) bool{
 		})
 	},
 	"psql": clients["psql"].runsNothing, "mysql": clients["mysql"].runsNothing, "sqlite3": clients["sqlite3"].runsNothing,
-	"sed": sedRunsNothing,
-	"less": func(args []word) bool {
-		return !slices.ContainsFunc(args, func(w word) bool { return w.braces || strings.HasPrefix(w.text, "+") }) && followed("less", args)
+	"sed":  sedRunsNothing,
+	"less": func(args []word) bool { return !startsCommand(args) && followed("less", args) },
+	"more": func(args []word) bool { return !startsCommand(args) && followed("more", args) }, // less on some systems
+	"fd": func(args []word) bool {
+		// Another program with this name reads its arguments as a shell does.
+		return !slices.ContainsFunc(args, func(w word) bool { return strings.ContainsAny(w.text, "=`") || strings.Contains(w.text, "$(") }) && followed("fd", args)
 	},
 	"crontab": func(args []word) bool { return len(args) > 0 && followed("crontab", args) }, // else it reads its input
 	"tar": func(args []word) bool {
@@ -294,6 +315,11 @@ var checks = map[string]func(args []word) bool{
 		}
 		return followed("tar", args)
 	},
+}
+
+// startsCommand reports whether less can read an argument as a command of its own.
+func startsCommand(args []word) bool {
+	return slices.ContainsFunc(args, func(w word) bool { return w.braces || strings.HasPrefix(w.text, "+") })
 }
 
 // harmless reports whether a program runs no command that the line gives it,
