@@ -255,3 +255,30 @@ func TestReadUsage_Combined_Postgres(t *testing.T) {
 		assert.EqualValues(t, 112, requests(read(day(0), day(4))))
 	})
 }
+
+// Postgres applies a condition within both parts of the combination, where it can
+// use their indexes, only on a column that has the same type in both.
+func TestReadUsage_SameColumnTypes_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 1)
+	typeOf := func(table, sql string) (name string) {
+		t.Helper()
+		// The join gives a row of NULLs, which have the type of their column.
+		require.NoError(t, db.Raw("SELECT pg_typeof("+sql+")::text FROM (SELECT 1) AS one LEFT JOIN "+table+" ON false").Scan(&name).Error)
+		require.NotEmpty(t, name)
+		return name
+	}
+	columns := models.UsageColumnSQL(db)
+	require.Contains(t, columns, "request_kind")
+	var differ []string
+	for name, sql := range columns {
+		record, summary := typeOf("llm_chat_records", sql[0]), typeOf("usage_daily", sql[1])
+		if record == "unknown" || summary == "unknown" {
+			continue // a bare NULL, which takes the type of the other part
+		}
+		if record != summary {
+			differ = append(differ, name)
+		}
+	}
+	// Counted from the constant 1, an integer. Reports only sum them.
+	assert.ElementsMatch(t, []string{"requests", "answered_requests"}, differ)
+}
