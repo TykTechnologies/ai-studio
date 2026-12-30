@@ -430,8 +430,7 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 	}
 }
 
-// An assignment to OpenCode counts like any other, also one from a release
-// that did not offer policies for it.
+// An assignment to OpenCode counts like any other.
 func TestPolicyPreview_OpenCodeAssignment(t *testing.T) {
 	if !config.IsEnterprise() {
 		t.Skip("locks need the Enterprise Edition")
