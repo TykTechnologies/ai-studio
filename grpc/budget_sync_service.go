@@ -100,6 +100,11 @@ type BudgetSyncPayload struct {
 	// that mode only in Settings, because an older edge would enforce them.
 	LogOnlyIdentityBudgets []budget.IdentityBudgetData `json:"log_only_identity_budgets,omitempty"`
 
+	// SessionCaps are the spend caps per coding session, the complete set with
+	// SessionCapsIncluded. Community Edition sends neither.
+	SessionCaps         []budget.SessionCapData `json:"session_caps,omitempty"`
+	SessionCapsIncluded bool                    `json:"session_caps_included,omitempty"`
+
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation rewrote stored costs. AppBudgets then names every App
 	// (unspent ones too), and edges take its figures, and LLMBudgets', as
@@ -382,7 +387,8 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	var blockBudgets, llmBlockBudgets map[uint32]budget.BlockingBudget
 	var settings *budget.EdgeSettings
 	var identityBudgets, logOnlyIdentityBudgets []budget.IdentityBudgetData
-	blocksIncluded, llmIncluded, identityIncluded := false, false, false
+	var sessionCaps []budget.SessionCapData
+	blocksIncluded, llmIncluded, identityIncluded, capsIncluded := false, false, false, false
 	src, _ := s.budgetSource.Load().(EdgeBudgetSource)
 	var modes *edgeBudgetModes
 	if src != nil {
@@ -390,6 +396,13 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		if modes, modesErr = readEdgeBudgetModes(s.db); modesErr != nil {
 			// Without them a log-only budget could be sent as one to enforce.
 			logger.Log.Error().Err(modesErr).Msg("Failed to read the budget settings; keeping edges' last budgets and blocks")
+		}
+		// Caps stand on their own: they are sent whatever becomes of the budgets.
+		var capsErr error
+		if sessionCaps, capsErr = s.sessionCaps(); capsErr != nil {
+			logger.Log.Error().Err(capsErr).Msg("Failed to read the session spend caps; keeping edges' last ones")
+		} else {
+			capsIncluded = true
 		}
 	}
 	if modes != nil {
@@ -475,7 +488,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	}
 
 	// Skip publishing if there is nothing to sync
-	if len(appBudgets) == 0 && !blocksIncluded && !llmIncluded && !identityIncluded && !recalculated {
+	if len(appBudgets) == 0 && !blocksIncluded && !llmIncluded && !identityIncluded && !capsIncluded && !recalculated {
 		logger.Log.Debug().Msg("No budget usage data to sync")
 		return
 	}
@@ -492,23 +505,25 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	}
 
 	payload := BudgetSyncPayload{
-		Blocks:            blocks,
-		BlocksIncluded:    blocksIncluded,
-		LLMBudgets:        llmBudgets,
-		LLMBlocks:         llmBlocks,
-		LLMIncluded:       llmIncluded,
-		BlockBudgets:      blockBudgets,
-		LLMBlockBudgets:   llmBlockBudgets,
-		Settings:          settings,
-		IdentityBudgets:   identityBudgets,
-		IdentityIncluded:  identityIncluded,
-		AppUsages:         appUsages,           // Legacy field
-		AppBudgets:        appBudgets,          // New per-app periods
-		PeriodStart:       calendarPeriodStart, // Legacy field
-		PeriodEnd:         calendarPeriodEnd,   // Legacy field
-		ControlTimestamp:  now,
-		SequenceNumber:    sequence,
-		SpendRecalculated: recalculated,
+		Blocks:              blocks,
+		BlocksIncluded:      blocksIncluded,
+		LLMBudgets:          llmBudgets,
+		LLMBlocks:           llmBlocks,
+		LLMIncluded:         llmIncluded,
+		BlockBudgets:        blockBudgets,
+		LLMBlockBudgets:     llmBlockBudgets,
+		Settings:            settings,
+		IdentityBudgets:     identityBudgets,
+		IdentityIncluded:    identityIncluded,
+		SessionCaps:         sessionCaps,
+		SessionCapsIncluded: capsIncluded,
+		AppUsages:           appUsages,           // Legacy field
+		AppBudgets:          appBudgets,          // New per-app periods
+		PeriodStart:         calendarPeriodStart, // Legacy field
+		PeriodEnd:           calendarPeriodEnd,   // Legacy field
+		ControlTimestamp:    now,
+		SequenceNumber:      sequence,
+		SpendRecalculated:   recalculated,
 	}
 	payload.LogOnlyIdentityBudgets = logOnlyIdentityBudgets
 

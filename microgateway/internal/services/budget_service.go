@@ -16,6 +16,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -52,6 +53,8 @@ type DatabaseBudgetService struct {
 	// details are the budgets behind blocks and the settings of budgets; nil
 	// means the shared edge set the budget sync fills.
 	details *BudgetDetails
+	// sessions counts the spend of coding sessions; nil means the shared set.
+	sessions *SessionSpends
 	// now is the clock budget periods are computed at; nil is time.Now.
 	now func() time.Time
 }
@@ -191,6 +194,43 @@ func (s *DatabaseBudgetService) CheckIdentityBudgetLogOnly(userID uint, agentTyp
 // its verified user and agent type.
 func (s *DatabaseBudgetService) RecordIdentityUsage(userID uint, agentType string, dollars float64) {
 	s.identityBudgets().Record(userID, agentType, dollars)
+}
+
+var _ sessionCapService = (*DatabaseBudgetService)(nil)
+
+func (s *DatabaseBudgetService) sessionSpends() *SessionSpends {
+	if s.sessions != nil {
+		return s.sessions
+	}
+	return edgeSessionSpends
+}
+
+// CheckSessionCap refuses a request whose coding session has spent the lowest
+// of its caps. A request that a cap would be for, but that names no session or
+// no user, is counted and goes on.
+func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.Session) error {
+	limit, ok := s.budgetDetails().load().sessionCaps.lowest(of)
+	switch {
+	case !ok:
+		return nil
+	case of.ID == "":
+		metrics.RecordSessionCapSkipped(ctx, "no_session")
+		return nil
+	case of.UserID == 0:
+		metrics.RecordSessionCapSkipped(ctx, "no_user")
+		return nil
+	case s.sessionSpends().Spent(of) < limit:
+		return nil
+	}
+	return &budget.Refusal{Budget: "session spend cap", Err: errSessionCap}
+}
+
+// RecordSessionUsage adds a request's cost, in dollars, to its coding session.
+// Without a cap nothing is counted.
+func (s *DatabaseBudgetService) RecordSessionUsage(of budget.Session, dollars float64) {
+	if len(s.budgetDetails().load().sessionCaps) > 0 {
+		s.sessionSpends().Record(of, dollars)
+	}
 }
 
 // llmBudgetConfig returns an LLM's budget and period from its config.

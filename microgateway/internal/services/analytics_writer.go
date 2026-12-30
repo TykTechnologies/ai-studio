@@ -53,6 +53,8 @@ type AnalyticsWriter struct {
 	ledger    *BudgetLedger
 	// spend are the budgets whose spend is stored with the batches.
 	spend []spendSource
+	// sessions has the spend of coding sessions, which is stored after a batch.
+	sessions *SessionSpends
 	// spendFailing are the spends the database refuses.
 	spendFailing *spendFailures
 	// nextSpendCleanup is when the spend of ended periods is next deleted.
@@ -111,6 +113,10 @@ func (w *AnalyticsWriter) SetLedger(l *BudgetLedger) { w.ledger = l }
 // changed. Call it before Start.
 func (w *AnalyticsWriter) SetBudgetSpend(sources ...spendSource) { w.spend = sources }
 
+// SetSessionSpends makes the writer store the spend of coding sessions. Call it
+// before Start.
+func (w *AnalyticsWriter) SetSessionSpends(s *SessionSpends) { w.sessions = s }
+
 // SetRetention makes the writer delete rows older than days() days. Call it
 // before Start.
 func (w *AnalyticsWriter) SetRetention(days func() int) { w.retentionDays = days }
@@ -163,6 +169,9 @@ func (w *AnalyticsWriter) run() {
 		case <-ticker.C:
 			w.flush(batch)
 			batch = batch[:0]
+			if w.sessions != nil {
+				w.sessions.store(w.withBusyRetry, false)
+			}
 			if w.ledger != nil && time.Since(lastRefresh) >= ledgerRefreshInterval {
 				w.ledger.refresh()
 				lastRefresh = time.Now()
@@ -195,6 +204,9 @@ func (w *AnalyticsWriter) run() {
 			}
 			w.spendFailing = newSpendFailures() // the last flush holds nothing back
 			w.flush(batch)
+			if w.sessions != nil {
+				w.sessions.store(w.withBusyRetry, true)
+			}
 			return
 		}
 	}

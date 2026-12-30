@@ -11,7 +11,8 @@ const (
 )
 
 // Autonomy is how closely a person follows an agent's session. It is derived
-// from what the harness exposes and is information only, never a gate.
+// from what the harness exposes. It never grants or raises a limit; may stop
+// a session earlier (SessionCap).
 type Autonomy string
 
 const (

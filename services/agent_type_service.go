@@ -264,7 +264,7 @@ func agentTypePatternFree(tx *gorm.DB, t *models.CatalogAgentType, pattern strin
 }
 
 // Delete removes a custom or discovered agent type. A client that is still
-// used comes back as a discovered one.
+// used comes back as a discovered one, without the session caps of this one.
 func (s *AgentTypeService) Delete(id string, userID uint) error {
 	edges := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -283,6 +283,9 @@ func (s *AgentTypeService) Delete(id string, userID uint) error {
 			return ErrAgentTypeAssigned
 		}
 		edges = t.Status == models.AgentTypeStatusCustom && t.Detection.UserAgentPattern != ""
+		if err := models.DeleteSessionCaps(tx, models.SessionCapAgentType, id); err != nil {
+			return err
+		}
 		return tx.Where("id = ?", id).Delete(&models.CatalogAgentType{}).Error
 	})
 	if err == nil && edges {

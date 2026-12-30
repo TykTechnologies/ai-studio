@@ -174,3 +174,27 @@ func TestBudgetSyncService_IdentityAlerts(t *testing.T) {
 	s.svc.aggregateAndPublish()
 	assert.Never(t, func() bool { return len(got) > 0 }, 50*time.Millisecond, 10*time.Millisecond, "another replica leads")
 }
+
+// Edges get every session cap with the Enterprise budget service, also none,
+// and also when the blocks cannot be read.
+func TestBudgetSyncService_SessionCaps(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	require.NoError(t, s.db.AutoMigrate(&models.SessionCap{}))
+	p, _ := s.sync()
+	assert.True(t, p.SessionCapsIncluded, "sent when empty: earlier ones are gone")
+	assert.Empty(t, p.SessionCaps)
+
+	for _, c := range []models.SessionCap{{Scope: models.SessionCapProject, ScopeID: "7", Amount: 2},
+		{Scope: models.SessionCapAgentType, ScopeID: "codex", Amount: 0.5}} {
+		require.NoError(t, s.db.Create(&c).Error)
+	}
+	s.restart(&fakeEdgeBudget{err: errors.New("db down")})
+	p, _ = s.sync()
+	assert.True(t, p.SessionCapsIncluded)
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2},
+		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5}}, p.SessionCaps)
+
+	require.NoError(t, s.db.Migrator().DropTable(&models.SessionCap{}))
+	p, _ = s.sync()
+	assert.False(t, p.SessionCapsIncluded, "edges keep the ones they have")
+}

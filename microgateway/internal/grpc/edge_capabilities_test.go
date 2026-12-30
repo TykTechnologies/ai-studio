@@ -23,9 +23,9 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 	}
 
 	want := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes, models.EdgeCapabilityLogOnlyFilters}
-	// Only an Enterprise build enforces user and agent type budgets, and has log-only budgets.
+	// Only an Enterprise build enforces user and agent type budgets, and has log-only budgets and session caps.
 	if services.IdentityBudgetsEnforced {
-		want = append(want, models.EdgeCapabilityIdentityBudgets, models.EdgeCapabilityLogOnlyBudgets)
+		want = append(want, models.EdgeCapabilityIdentityBudgets, models.EdgeCapabilityLogOnlyBudgets, models.EdgeCapabilitySessionCaps)
 	}
 	if aiconfig.IsEnterprise() {
 		want = append(want, models.EdgeCapabilityContextLedger)
