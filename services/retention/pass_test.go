@@ -546,6 +546,8 @@ func TestPurge_StatementsAreNotHeld_Postgres(t *testing.T) {
 			on.Query().After("*").Register("test:pool", check), on.Row().After("*").Register("test:pool", check),
 			on.Raw().After("*").Register("test:pool", check), on.Create().After("*").Register("test:pool", check),
 			on.Update().After("*").Register("test:pool", check), on.Delete().After("*").Register("test:pool", check)))
+		s.watch.looked = false // as when Start failed: the pass looks for the newest record
+		require.Empty(t, purge(t, s))
 		old(t, db, ago(60), 2)
 		require.Len(t, purge(t, s), 1)
 		old(t, db, ago(60), 1) // late

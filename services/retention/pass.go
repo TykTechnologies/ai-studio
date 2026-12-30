@@ -72,7 +72,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 			runs = append(runs, run)
 		}
 	}
-	p, clock := s.pass(ctx)
+	p, clock := u.pass(ctx)
 	if clock != nil && !errors.Is(clock, ErrClock) {
 		return nil, clock
 	}
