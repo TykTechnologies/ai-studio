@@ -27,6 +27,7 @@ func AnalyticsModels() []interface{} {
 		&InstructionFileVersion{},
 		&IntegrityAlert{},
 		&IntegrityAlertSession{},
+		&IntegrityAlertLimit{},
 		// The repositories the records and sessions name.
 		&VCSRepository{},
 		&WorkUnitRepository{},

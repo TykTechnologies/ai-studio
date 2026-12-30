@@ -26,11 +26,7 @@ const (
 	// integritySeenEvery is how exact LastSeenAt is. Every new session has the
 	// same few versions; without it, all of them would write the same rows.
 	integritySeenEvery = time.Hour
-	// pendingPinRetention is how long a version that nobody approved and that
-	// has no alert is kept after it was last seen. Some agents put the project's
-	// own skills or agents in a tool's description, so versions keep coming.
-	pendingPinRetention = 90 * 24 * time.Hour
-	integrityBatch      = 500
+	integrityBatch     = 500
 )
 
 // versionTable is a table whose rows are an IntegrityVersion. What does not
@@ -304,22 +300,24 @@ func callerOf(c *LedgerCallRows) IntegrityCaller {
 // StoreToolDefinitions pins the tool definitions of calls inside tx, and raises
 // an alert for each version nobody approved when the tool has an approved one in
 // its namespace, or when the version is flagged. A version has one alert; every
-// further session that has it is added to that. It returns how many alerts it
-// opened.
+// further session that has it is added to that. An App opens only so many a day
+// (IntegrityAlertLimit).
 //
 // Several replicas store batches with the same versions at once. All of them
-// lock rows in one order: versions, alerts, sessions, each sorted.
-func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened int64, err error) {
+// lock rows in one order: versions, the Apps' limits, alerts, sessions, each
+// sorted.
+func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened IntegrityOpened, err error) {
 	seen := seenPins(calls, now.UTC())
 	if len(seen) == 0 {
-		return 0, nil
+		return opened, nil
 	}
 	if err := loadPins(tx, seen); err != nil {
-		return 0, err
+		return opened, err
 	}
 	var write []*seenPin // new, or LastSeenAt is out of date
 	for _, p := range seen {
-		if p.ID == 0 || p.outdated(p.storedAt) {
+		// One the retention may delete is written in any case, for the lock.
+		if p.ID == 0 || p.outdated(p.storedAt) || mayExpire(p.storedAt, now) {
 			write = append(write, p)
 		}
 	}
@@ -331,15 +329,15 @@ func StoreToolDefinitions(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (
 			rows[i] = &row
 		}
 		if err := toolVersions.store(tx, rows); err != nil {
-			return 0, err
+			return opened, err
 		}
 		// Another replica may have stored some of them, or approved one.
 		if err := loadPins(tx, write); err != nil {
-			return 0, err
+			return opened, err
 		}
 	}
 	seen = slices.DeleteFunc(seen, func(p *seenPin) bool { return p.ID == 0 || p.Status != IntegrityPending })
-	return alertPins(tx, seen)
+	return alertPins(tx, seen, now)
 }
 
 // seenLater updates columns of the rows that are there already, found by their
@@ -406,22 +404,22 @@ func (q pinTools) of(tx *gorm.DB) *gorm.DB {
 }
 
 // alertPins raises the alerts of versions that wait for approval.
-func alertPins(tx *gorm.DB, pending []*seenPin) (opened int64, err error) {
+func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened IntegrityOpened, err error) {
 	approved := map[toolKey]uint{} // the version approved last
-	now := map[uint]bool{}         // versions approved since they were loaded may be among them
+	by := map[uint]bool{}          // versions approved since they were loaded may be among them
 	for batch := range slices.Chunk(pending, integrityBatch) {
 		var rows []ToolDefinitionPin
-		if err := toolsOf(batch).of(tx).Where("status = ?", IntegrityApproved).Order("approved_at, id").Find(&rows).Error; err != nil {
-			return 0, err
+		if err := toolsOf(batch).of(tx).Where(approvedSQL("")).Order("approved_at, id").Find(&rows).Error; err != nil {
+			return opened, err
 		}
 		for _, r := range rows {
-			approved[toolKeyOf(&r)], now[r.ID] = r.ID, true
+			approved[toolKeyOf(&r)], by[r.ID] = r.ID, true
 		}
 	}
 	var alerts []*IntegrityAlert
-	sessions := map[uint][]IntegrityAlertSession{}
+	had := map[uint]versionSeen{}
 	for _, p := range pending {
-		if now[p.ID] {
+		if by[p.ID] {
 			continue
 		}
 		var previous *uint
@@ -433,19 +431,29 @@ func alertPins(tx *gorm.DB, pending []*seenPin) (opened int64, err error) {
 		}
 		alerts = append(alerts, &IntegrityAlert{Kind: IntegrityToolDefinition, VersionID: p.ID, PreviousVersionID: previous,
 			Status: IntegrityAlertOpen, Flags: p.Flags, OpenedAt: p.LastSeenAt, LastSeenAt: p.LastSeenAt})
-		sessions[p.ID] = p.sessions
+		had[p.ID] = versionSeen{p.Namespace, toolKeyOf(&p.ToolDefinitionPin), p.sessions}
 	}
-	return storeIntegrityAlerts(tx, toolVersions, alerts, sessions)
+	return storeIntegrityAlerts(tx, toolVersions, alerts, had, now)
 }
 
 // storeIntegrityAlerts opens the alerts of a table's versions that have none
-// (versionTable.opens), and adds sessions, by version, to all of them. It returns
-// how many it opened.
-func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert, sessions map[uint][]IntegrityAlertSession) (opened int64, err error) {
+// (versionTable.opens), up to the limit of the Apps that had them, and adds the
+// sessions that had a version to its alert, by version.
+func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert, had map[uint]versionSeen, now time.Time) (opened IntegrityOpened, err error) {
 	if len(alerts) == 0 {
-		return 0, nil
+		return opened, nil
 	}
 	slices.SortFunc(alerts, func(a, b *IntegrityAlert) int { return cmp.Compare(a.VersionID, b.VersionID) })
+	if alerts, opened.TooMany, err = t.limitAlerts(tx, alerts, had, now); err != nil {
+		return IntegrityOpened{}, err
+	}
+	opened.Alerts, err = t.addToAlerts(tx, alerts, had)
+	return opened, err
+}
+
+// addToAlerts opens alerts and adds sessions to them, without a limit. It returns
+// how many it opened.
+func (t versionTable) addToAlerts(tx *gorm.DB, alerts []*IntegrityAlert, had map[uint]versionSeen) (opened int64, err error) {
 	if opened, err = t.openAlerts(tx, alerts); err != nil {
 		return 0, err
 	}
@@ -465,7 +473,7 @@ func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert,
 			if t.adds(&a, now[a.VersionID]) || now[a.VersionID].LastSeenAt.Sub(a.LastSeenAt) >= integritySeenEvery {
 				change = append(change, a.ID)
 			}
-			for _, s := range sessions[a.VersionID] {
+			for _, s := range had[a.VersionID].sessions {
 				s.AlertID = a.ID
 				add = append(add, s)
 			}
@@ -640,16 +648,6 @@ func sureness(confidence string) int {
 
 // mergeFlags are the flags of both, sorted; nil for none.
 func mergeFlags(a, b []string) []string { return distinct(slices.Concat(a, b)) }
-
-// PruneToolDefinitionPins deletes the versions nobody approved that have no
-// alert and were not seen for pendingPinRetention. Every replica may run it at
-// any time.
-func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
-	res := db.Where("status = ? AND last_seen_at < ?", IntegrityPending, now.UTC().Add(-pendingPinRetention)).
-		Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = tool_definition_pins.id)", IntegrityToolDefinition).
-		Delete(&ToolDefinitionPin{})
-	return res.RowsAffected, res.Error
-}
 
 // forgetIntegritySpans takes an App's spans off the tool definitions and
 // instruction files that name them as a call to look at. The rows are locked in

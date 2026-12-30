@@ -506,7 +506,12 @@ const (
 	//     instruction_file_versions (models.ConcurrentIndexes)
 	//     (midsommar-clean-p9x9.13, TAS-111). Additive: no older code writes
 	//     instruction_file_versions.
-	SchemaVersion          = 103
+	// 104: integrity_alert_limits (new table; midsommar-clean-p9x9.77, TAS-111):
+	//     how many integrity alerts an App opened today, and its alert about too
+	//     many; and indexes on the approved rows of tool_definition_pins and
+	//     instruction_file_versions (models.ConcurrentIndexes). Additive: older
+	//     code opens alerts without a limit.
+	SchemaVersion          = 104
 	MinReaderSchemaVersion = 94
 )
 

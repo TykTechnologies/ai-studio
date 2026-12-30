@@ -47,10 +47,10 @@ const (
 
 // Alarming reports whether flags are worth an administrator's look by
 // themselves. The others only describe the version.
-func Alarming(flags []string) bool { return hides(flags) || slices.Contains(flags, FlagChanged) }
+func Alarming(flags []string) bool { return Hides(flags) || slices.Contains(flags, FlagChanged) }
 
-// hides reports whether flags has one of TextFlags, or FlagPath.
-func hides(flags []string) bool {
+// Hides reports whether flags has one of TextFlags, or FlagPath.
+func Hides(flags []string) bool {
 	return slices.ContainsFunc(flags, func(f string) bool { return f == FlagBidi || f == FlagTags || f == FlagHidden || f == FlagPath })
 }
 
@@ -59,7 +59,7 @@ func hides(flags []string) bool {
 func LimitFiles[T any](files []T, limit int, flags func(T) []string) []T {
 	hiding := 0
 	for _, f := range files {
-		if hides(flags(f)) {
+		if Hides(flags(f)) {
 			hiding++
 		}
 	}
@@ -67,7 +67,7 @@ func LimitFiles[T any](files []T, limit int, flags func(T) []string) []T {
 	plain := limit - hiding
 	return slices.DeleteFunc(files, func(f T) bool {
 		left := &plain
-		if hides(flags(f)) {
+		if Hides(flags(f)) {
 			left = &hiding
 		}
 		*left--

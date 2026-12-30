@@ -1250,6 +1250,7 @@ TABLE installed_plugin_versions
   column install_source character varying(varchar) nullable=YES len=100
 TABLE instruction_file_versions
   constraint instruction_file_versions_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_instruction_file_versions_approved ON instruction_file_versions USING btree (namespace, name) WHERE ((status)::text = 'approved'::text)
   index CREATE INDEX idx_instruction_file_versions_call ON instruction_file_versions USING btree (last_app_id, last_span_id)
   index CREATE INDEX idx_instruction_file_versions_call_seen ON instruction_file_versions USING btree (last_seen_at) WHERE (last_span_id IS NOT NULL)
   index CREATE INDEX idx_instruction_file_versions_status_seen ON instruction_file_versions USING btree (status, last_seen_at)
@@ -1270,6 +1271,25 @@ TABLE instruction_file_versions
   column approved_at timestamp with time zone(timestamptz) nullable=YES
   column last_app_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column last_span_id bytea(bytea) nullable=YES
+TABLE integrity_alert_limits
+  constraint integrity_alert_limits_pkey PRIMARY KEY (kind, namespace, app_id)
+  index CREATE INDEX idx_integrity_alert_limits_app ON integrity_alert_limits USING btree (app_id)
+  index CREATE UNIQUE INDEX integrity_alert_limits_pkey ON integrity_alert_limits USING btree (kind, namespace, app_id)
+  column kind character varying(varchar) nullable=NO len=32
+  column namespace character varying(varchar) nullable=NO len=255
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column day date(date) nullable=NO
+  column opened bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column active_at timestamp with time zone(timestamptz) nullable=NO
+  column status character varying(varchar) nullable=NO len=16 default=''::character varying
+  column flags text(text) nullable=YES
+  column raised_at timestamp with time zone(timestamptz) nullable=YES
+  column left_out bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column left_out_to bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column first_at timestamp with time zone(timestamptz) nullable=YES
+  column last_at timestamp with time zone(timestamptz) nullable=YES
+  column closed_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column closed_at timestamp with time zone(timestamptz) nullable=YES
 TABLE integrity_alert_sessions
   constraint integrity_alert_sessions_pkey PRIMARY KEY (alert_id, app_id, user_id, session_id)
   index CREATE INDEX idx_integrity_alert_sessions_app_session ON integrity_alert_sessions USING btree (app_id, session_id)
@@ -3590,6 +3610,7 @@ TABLE tool_decisions
   column gap character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE tool_definition_pins
   constraint tool_definition_pins_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_tool_definition_pins_approved ON tool_definition_pins USING btree (namespace, agent_type, wire_format, server, tool) WHERE ((status)::text = 'approved'::text)
   index CREATE INDEX idx_tool_definition_pins_call ON tool_definition_pins USING btree (last_app_id, last_span_id)
   index CREATE INDEX idx_tool_definition_pins_call_seen ON tool_definition_pins USING btree (last_seen_at) WHERE (last_span_id IS NOT NULL)
   index CREATE INDEX idx_tool_definition_pins_status_seen ON tool_definition_pins USING btree (status, last_seen_at)

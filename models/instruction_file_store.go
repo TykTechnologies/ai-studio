@@ -42,6 +42,13 @@ func fileKey(f *InstructionFileVersion) versionKey {
 	return versionKey{f.Namespace, f.Name, int64(f.HashVersion), int64(f.KeyID), f.ContentHash}
 }
 
+// fileName is a file name whose versions can be compared, as toolKey is for tools.
+type fileName struct {
+	namespace, name string
+	hashVersion     int16
+	keyID           int32
+}
+
 // fileSeen updates a version seen later, and one that may have been pasted until
 // now and turns out to be a file.
 func fileSeen() clause.OnConflict {
@@ -167,18 +174,18 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 // added to it, whatever that session's own call says. An approved version has an
 // alert only for the sessions that had it under a path that hides something. It
 // is as StoreToolDefinitions in all else.
-func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened int64, err error) {
+func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) (opened IntegrityOpened, err error) {
 	seen := seenFiles(calls, now.UTC())
 	if len(seen) == 0 {
-		return 0, nil
+		return opened, nil
 	}
 	if err := loadFiles(tx, seen); err != nil {
-		return 0, err
+		return opened, err
 	}
 	var write []*seenFile // new, or LastSeenAt is out of date
 	for _, f := range seen {
 		// One the retention may delete is written in any case, for the lock.
-		if f.ID == 0 || f.surer || f.outdated(f.storedAt) || f.storedAt.Before(now.Add(-pendingPinRetention)) {
+		if f.ID == 0 || f.surer || f.outdated(f.storedAt) || mayExpire(f.storedAt, now) {
 			write = append(write, f)
 		}
 	}
@@ -190,18 +197,18 @@ func StoreInstructionFiles(tx *gorm.DB, calls []*LedgerCallRows, now time.Time) 
 			rows[i] = &row
 		}
 		if err := fileVersions.store(tx, rows); err != nil {
-			return 0, err
+			return opened, err
 		}
 		// Another replica may have stored some of them, or approved one.
 		if err := loadFiles(tx, write); err != nil {
-			return 0, err
+			return opened, err
 		}
 	}
-	return alertFiles(tx, slices.DeleteFunc(seen, func(f *seenFile) bool { return f.ID == 0 }))
+	return alertFiles(tx, slices.DeleteFunc(seen, func(f *seenFile) bool { return f.ID == 0 }), now)
 }
 
 // alertFiles raises the alerts of versions.
-func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
+func alertFiles(tx *gorm.DB, seen []*seenFile, now time.Time) (opened IntegrityOpened, err error) {
 	var pending, approved []*seenFile
 	for _, f := range seen {
 		if f.Status == IntegrityPending {
@@ -211,20 +218,20 @@ func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
 		}
 	}
 	var alerts []*IntegrityAlert
-	sessions := map[uint][]IntegrityAlertSession{}
+	had := map[uint]versionSeen{}
 	add := func(f *seenFile, flags []string, of []IntegrityAlertSession) {
 		alerts = append(alerts, &IntegrityAlert{Kind: IntegrityInstructionFile, VersionID: f.ID, Status: IntegrityAlertOpen, Flags: flags,
 			OpenedAt: f.LastSeenAt, LastSeenAt: f.LastSeenAt})
-		sessions[f.ID] = of
+		had[f.ID] = versionSeen{f.Namespace, fileName{f.Namespace, f.Name, f.HashVersion, f.KeyID}, of}
 	}
 	if len(pending) > 0 {
 		var required []bool // no row: off
 		if err := tx.Model(&LedgerSettings{}).Where("id = ?", 1).Pluck("require_approved_files", &required).Error; err != nil {
-			return 0, err
+			return opened, err
 		}
 		alerted, err := alertedFiles(tx, pending)
 		if err != nil {
-			return 0, err
+			return opened, err
 		}
 		for _, f := range pending {
 			f.sightingFlags = f.alarming(slices.Contains(required, true))
@@ -232,12 +239,12 @@ func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
 		pending = slices.DeleteFunc(pending, func(f *seenFile) bool {
 			return !opensFileAlert(f.sightingFlags) && !alerted[f.ID]
 		})
-		now, err := approvedFiles(tx, pending) // since they were loaded
+		by, err := approvedFiles(tx, pending) // since they were loaded
 		if err != nil {
-			return 0, err
+			return opened, err
 		}
 		for _, f := range pending {
-			if now[f.ID] {
+			if by[f.ID] {
 				approved = append(approved, f)
 			} else {
 				add(f, f.sightingFlags, f.sessions)
@@ -249,7 +256,7 @@ func alertFiles(tx *gorm.DB, seen []*seenFile) (opened int64, err error) {
 			add(f, []string{contextledger.FlagPath}, of)
 		}
 	}
-	return storeIntegrityAlerts(tx, fileVersions, alerts, sessions)
+	return storeIntegrityAlerts(tx, fileVersions, alerts, had, now)
 }
 
 // approvedFiles are the versions that are approved by now, by their ids.
@@ -309,113 +316,6 @@ func loadFiles(tx *gorm.DB, seen []*seenFile) error {
 		}
 	}
 	return nil
-}
-
-// PruneInstructionFiles deletes versions as PruneToolDefinitionPins does, and
-// also those with an alert, open or not, that were only ever possibly pasted:
-// any caller can send as many of them as they like. It then deletes the closed
-// alerts without a session. It returns how many versions it deleted. Each row is
-// looked at once, in the order of an index.
-func PruneInstructionFiles(db *gorm.DB, now time.Time) (deleted int64, err error) {
-	old := func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&InstructionFileVersion{}).Where("status = ? AND last_seen_at < ?", IntegrityPending, now.UTC().Add(-pendingPinRetention)).
-			Where("(confidence <> ? OR NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = instruction_file_versions.id))",
-				string(contextledger.ConfidenceHigh), IntegrityInstructionFile)
-	}
-	var last struct {
-		ID         uint
-		LastSeenAt time.Time
-	}
-	for {
-		q := old(db)
-		if last.ID != 0 {
-			q = q.Where("last_seen_at >= ? AND (last_seen_at > ? OR id > ?)", last.LastSeenAt, last.LastSeenAt, last.ID)
-		}
-		found := make([]struct {
-			ID         uint
-			LastSeenAt time.Time
-		}, 0, integrityBatch)
-		if err := q.Select("id", "last_seen_at").Order("last_seen_at, id").Limit(integrityBatch).Find(&found).Error; err != nil {
-			return deleted, err
-		}
-		if len(found) > 0 {
-			ids := make([]uint, len(found))
-			for i, f := range found {
-				ids[i] = f.ID
-			}
-			last = found[len(found)-1]
-			if err := db.Transaction(func(tx *gorm.DB) error {
-				n, err := deleteFiles(tx, func() *gorm.DB { return old(tx).Where("id IN ?", ids) })
-				deleted += n
-				return err
-			}); err != nil {
-				return deleted, err
-			}
-		}
-		if len(found) < integrityBatch {
-			return deleted, pruneClosedFileAlerts(db)
-		}
-	}
-}
-
-// deleteFiles deletes the versions that q finds, with their alerts. Who stores a
-// version not seen for so long writes its row first, so it waits for this, or
-// this sees with the locks that it is not old any more, or has an alert.
-func deleteFiles(tx *gorm.DB, q func() *gorm.DB) (deleted int64, err error) {
-	var ids, alerts []uint
-	if err := q().Clauses(clause.Locking{Strength: "UPDATE"}).Order(fileVersions.order(tx)).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
-		return 0, err
-	}
-	locked := ids
-	ids = nil
-	if err := q().Where("id IN ?", locked).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
-		return 0, err
-	}
-	if err := tx.Model(&IntegrityAlert{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("kind = ? AND version_id IN ?", IntegrityInstructionFile, ids).Order("version_id").Pluck("id", &alerts).Error; err != nil {
-		return 0, err
-	}
-	if len(alerts) > 0 {
-		if err := tx.Where("alert_id IN ?", alerts).Delete(&IntegrityAlertSession{}).Error; err != nil {
-			return 0, err
-		}
-		if err := tx.Where("id IN ?", alerts).Delete(&IntegrityAlert{}).Error; err != nil {
-			return 0, err
-		}
-	}
-	res := tx.Where("id IN ?", ids).Delete(&InstructionFileVersion{})
-	return res.RowsAffected, res.Error
-}
-
-// pruneClosedFileAlerts deletes the closed alerts of instruction files that have
-// no session any more. What was approved is in the version, which stays.
-func pruneClosedFileAlerts(db *gorm.DB) error {
-	closed := func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&IntegrityAlert{}).Where("kind = ? AND status <> ?", IntegrityInstructionFile, IntegrityAlertOpen).
-			Where("NOT EXISTS (SELECT 1 FROM integrity_alert_sessions s WHERE s.alert_id = integrity_alerts.id)")
-	}
-	for last := uint(0); ; {
-		var ids []uint
-		if err := closed(db).Where("id > ?", last).Order("id").Limit(integrityBatch).Pluck("id", &ids).Error; err != nil {
-			return err
-		}
-		if len(ids) > 0 {
-			last = ids[len(ids)-1]
-			if err := db.Transaction(func(tx *gorm.DB) error {
-				var locked []uint
-				if err := closed(tx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("version_id").Pluck("id", &locked).Error; err != nil || len(locked) == 0 {
-					return err
-				}
-				// Again, with the locks: a call may have added a session before.
-				return closed(tx).Where("id IN ?", locked).Delete(&IntegrityAlert{}).Error
-			}); err != nil {
-				return err
-			}
-		}
-		if len(ids) < integrityBatch {
-			return nil
-		}
-	}
 }
 
 func fileSpans(queries []*gorm.DB) ([]versionSpan, error) {
