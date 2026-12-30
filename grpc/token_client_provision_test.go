@@ -327,5 +327,6 @@ func TestProvisionTokenClient_AppAsItIsNow(t *testing.T) {
 		resp = ask(id)
 		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, name)
 		assert.Nil(t, resp.App, name)
+		assert.Equal(t, uint32(id), resp.AppId, "%s: tells the edge the question was understood", name)
 	}
 }

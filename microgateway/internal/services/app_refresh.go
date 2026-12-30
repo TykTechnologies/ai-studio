@@ -116,13 +116,33 @@ func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uin
 		return err
 	}
 	if resp.Status != pb.ProvisionTokenClientResponse_READY {
-		// The App is gone from this namespace, which ends its tokens in
-		// their own ways, or the control plane is older than this question.
-		log.Debug().Uint("app_id", id).Str("reason", resp.Reason).Msg("The control plane did not send an App this gateway asked about")
+		if resp.AppId != uint32(id) {
+			return nil // the control plane is older than this question
+		}
+		if h.db == nil {
+			return errNoAppStore
+		}
+		// Deleted, or moved to another namespace. An App without a kind did
+		// not come from the control plane: a plugin of this gateway stored it.
+		res := h.db.Where("id = ? AND kind <> ''", id).Delete(&database.App{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			log.Info().Uint("app_id", id).Msg("The control plane no longer has this App for this gateway; it is no longer served")
+			database.BumpConfigGeneration()
+		}
 		return nil
 	}
 	if resp.App == nil || resp.App.Id != uint32(id) {
 		return errors.New("the control plane answered with another App or none")
+	}
+	if resp.App.Agent != nil {
+		// A suspended agent's App arrives inactive. As in a snapshot
+		// (storeAgentAppsActive), it is stored active and the agent registry
+		// refuses it: it hears of a resumed agent at once, the App only at
+		// the next refresh.
+		resp.App.IsActive = true
 	}
 	if err := storePulledApp(h.db, resp.App); err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -122,12 +123,53 @@ func TestGetAppByID_ServesTheHeldAppWithoutAnAnswer(t *testing.T) {
 	assert.Equal(t, "new", name(), "the control plane answers again")
 }
 
+// Also one this gateway does not hold: an insert must not switch it on.
 func TestGetAppByID_StoresAnInactiveApp(t *testing.T) {
+	h, hub, held, _ := appRefreshFixture(t, time.Minute)
+	for _, id := range []uint{held, held + 1} {
+		off := readyAppNamed(id, "off")
+		off.App.IsActive = false
+		hub.set(off, nil)
+		got, err := h.GetAppByID(id)
+		require.NoError(t, err)
+		assert.False(t, got.(*database.App).IsActive, "App %d", id)
+	}
+}
+
+// The agent registry refuses a suspended agent, not its App, which would stay
+// off until the next refresh after the agent is resumed.
+func TestGetAppByID_LeavesASuspendedAgentToTheRegistry(t *testing.T) {
+	resetAgents(t)
 	h, hub, id, _ := appRefreshFixture(t, time.Minute)
-	off := readyAppNamed(id, "off")
-	off.App.IsActive = false
-	hub.set(off, nil)
+	suspended := readyAppNamed(id, "agent")
+	suspended.App.IsActive, suspended.App.Kind = false, models.AppKindAgent
+	suspended.App.Agent = &pb.AgentAppConfig{AppId: uint32(id), Status: models.AgentStatusSuspended}
+	hub.set(suspended, nil)
 	got, err := h.GetAppByID(id)
 	require.NoError(t, err)
-	assert.False(t, got.(*database.App).IsActive)
+	assert.True(t, got.(*database.App).IsActive)
+	assert.NotNil(t, suspendedAgentApp(id), "refused as a suspended agent")
+}
+
+// An App deleted in Studio, or moved to another namespace, is served no more;
+// one a plugin of this gateway stored is not the control plane's to take away.
+func TestGetAppByID_DropsAnAppThatIsGone(t *testing.T) {
+	h, hub, id, _ := appRefreshFixture(t, time.Minute)
+	gone := &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, AppId: uint32(id)}
+	get := func() error {
+		h.appRefresh.asked = nil
+		_, err := h.GetAppByID(id)
+		return err
+	}
+	hub.set(gone, nil)
+	assert.NoError(t, get(), "a plugin's App")
+
+	ready := readyAppNamed(id, "new")
+	ready.App.Kind = models.AppKindApp
+	hub.set(ready, nil)
+	require.NoError(t, get())
+	hub.set(gone, nil)
+	assert.Error(t, get())
+	hub.set(ready, nil)
+	assert.NoError(t, get(), "it is back")
 }

@@ -360,8 +360,9 @@ type ProvisionTokenClientRequest struct {
 	AgentAppId uint32 `protobuf:"varint,7,opt,name=agent_app_id,json=agentAppId,proto3" json:"agent_app_id,omitempty"`
 	// app_id asks for an App of any kind as it is now: one the edge serves for
 	// a token and has not refreshed for a while. The answer is READY, with the
-	// App (which may be inactive), or REFUSED when the edge's namespace has no
-	// such App. An older control plane answers REFUSED.
+	// App (which may be inactive), or REFUSED with the App's ID when the edge's
+	// namespace has no such App. An older control plane answers REFUSED
+	// without it.
 	AppId         uint32 `protobuf:"varint,8,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

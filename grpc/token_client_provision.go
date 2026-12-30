@@ -60,16 +60,19 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 	}
 	if req.AppId != 0 {
 		// Whatever its state: an edge that holds the App must learn that it
-		// was switched off. It gets every App of its namespace with the
-		// configuration anyway.
+		// was switched off, or is gone. The refusal names the App, which an
+		// older control plane's does not, and is the same for a deleted App,
+		// another namespace's and one that never was.
+		gone := &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, AppId: req.AppId,
+			Reason: "this edge's namespace has no such App"}
 		if ok, err := s.tokenClientAppInNamespace(uint(req.AppId), namespace); err != nil {
 			return nil, err
 		} else if !ok {
-			return refused("this edge's namespace has no such App")
+			return gone, nil
 		}
 		resp, err := s.readyApp(req.AppId)
 		if resp == nil && err == nil {
-			return refused("this edge's namespace has no such App")
+			return gone, nil
 		}
 		return resp, err
 	}
