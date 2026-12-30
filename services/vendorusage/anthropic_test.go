@@ -107,7 +107,7 @@ func TestAnthropic_Paging(t *testing.T) {
 	for _, r := range rows {
 		requests += *r.Requests
 	}
-	assert.Greater(t, requests, int64(12), "both pages count")
+	assert.EqualValues(t, 12+34, requests, "both pages count")
 
 	// The same page for ever, or an end that is not said.
 	var none fixture

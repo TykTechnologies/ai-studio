@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -41,7 +42,7 @@ func StartImport(db *gorm.DB, leader partition.Leader) (stop func()) {
 	if !config.IsEnterprise() {
 		return func() {}
 	}
-	i := &importer{db: db, leader: leader, now: time.Now, vendor: vendorByID}
+	i := &importer{db: dbhold.Unheld(db), leader: leader, now: time.Now, vendor: vendorByID}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

@@ -390,6 +390,11 @@ func TestConnector_SecretReference(t *testing.T) {
 	}
 	require.Len(t, refs(), 1)
 	assert.Equal(t, "VENDOR_KEY", refs()[0].SecretName)
+	t.Setenv("TYK_AI_SECRET_KEY", "another")
+	_, _, err = Update(db, c.ID, Input{Name: ptr("b")})
+	require.NoError(t, err)
+	assert.Len(t, refs(), 1, "a key that cannot be read still refers to it")
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
 	assert.Equal(t, models.SecretRefObjectVendorConnector, refs()[0].ObjectType)
 	assert.NotContains(t, rawKey(t, db, c.ID), "VENDOR_KEY")
 

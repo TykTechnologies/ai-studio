@@ -67,10 +67,13 @@ func (c *VendorConnector) APIKey() (string, error) {
 	return key, nil
 }
 
-// SyncSecretReferences records the secret that the key refers to, if any. A key
-// that cannot be read uses none.
+// SyncSecretReferences records the secret that the key refers to, if any. For a
+// key that cannot be read, what is recorded stays.
 func (c *VendorConnector) SyncSecretReferences(tx *gorm.DB) error {
-	key, _ := c.APIKey()
+	key, err := c.APIKey()
+	if err != nil {
+		return nil
+	}
 	return syncSecretReferences(tx, SecretRefObjectVendorConnector, c.ID, c.Name, []string{key})
 }
 

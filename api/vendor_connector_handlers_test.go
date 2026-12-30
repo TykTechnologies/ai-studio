@@ -122,7 +122,7 @@ func TestVendorConnectors(t *testing.T) {
 	assert.False(t, test.OK)
 	assert.Contains(t, test.Error, "the key cannot be read")
 
-	require.NoError(t, db.Create(&models.VendorUsageDay{ConnectorID: one.Data.ID, Vendor: "anthropic", Product: "claude_code", Day: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ActorType: "email", Actor: "a@example.com"}).Error)
+	require.NoError(t, db.Create(&models.VendorUsageDay{ConnectorID: one.Data.ID, Vendor: "anthropic", Product: "claude_code", Day: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ActorType: models.VendorActorUser, Actor: "a@example.com"}).Error)
 	call("DELETE", id, nil, http.StatusNoContent, nil)
 	var days int64
 	require.NoError(t, db.Model(&models.VendorUsageDay{}).Count(&days).Error)
@@ -154,4 +154,22 @@ func TestVendorConnectors_NoEncryptionKey(t *testing.T) {
 	var n int64
 	require.NoError(t, db.Model(&models.VendorConnector{}).Count(&n).Error)
 	assert.Zero(t, n)
+}
+
+func TestVendorConnectorRoutes_Annotated(t *testing.T) {
+	api, _ := setupTestAPI(t)
+	for key, perm := range map[string]authz.Permission{
+		"GET /api/v1/vendor-connectors":             authz.Read("vendor-usage"),
+		"POST /api/v1/vendor-connectors":            authz.Write("vendor-usage"),
+		"PATCH /api/v1/vendor-connectors/:id":       authz.Write("vendor-usage"),
+		"DELETE /api/v1/vendor-connectors/:id":      authz.Delete("vendor-usage"),
+		"POST /api/v1/vendor-connectors/:id/pause":  authz.Write("vendor-usage"),
+		"POST /api/v1/vendor-connectors/:id/resume": authz.Write("vendor-usage"),
+		"POST /api/v1/vendor-connectors/:id/test":   authz.Execute("vendor-usage"),
+		"POST /api/v1/vendor-connectors/:id/run":    authz.Execute("vendor-usage"),
+	} {
+		e, ok := api.routePerms[key]
+		require.True(t, ok, key)
+		assert.Equal(t, perm, e.perm, key)
+	}
 }
