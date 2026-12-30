@@ -530,7 +530,10 @@ const (
 	// 109: retention_status (new table; midsommar-clean-7hvz.6, TAS-108): what
 	//     the last pass of the purge found, for the replicas that don't lead.
 	//     Additive: older code doesn't read it, and its passes don't write it.
-	SchemaVersion          = 109
+	// 110: integrity_tool_watches (new table; midsommar-clean-p9x9.14, TAS-111):
+	//     tools whose changes open no integrity alert. Additive: older code
+	//     alerts for them.
+	SchemaVersion          = 110
 	MinReaderSchemaVersion = 94
 )
 

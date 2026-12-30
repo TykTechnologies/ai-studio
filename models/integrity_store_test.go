@@ -23,7 +23,7 @@ import (
 
 func migrateIntegrity(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}, &models.IntegrityAlertLimit{}))
+	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}, &models.IntegrityAlertLimit{}, &models.IntegrityToolWatch{}))
 }
 
 // toolCall is a call of a session that had version v of the tool search.
@@ -49,7 +49,7 @@ func (i integrity) see(now time.Time, calls ...*models.LedgerCallRows) (opened i
 		all, err = models.StoreToolDefinitions(tx, calls, now)
 		return err
 	}))
-	return all.Alerts
+	return int64(len(all.Alerts))
 }
 
 func (i integrity) pin(v byte) (p models.ToolDefinitionPin) {
@@ -202,7 +202,7 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r := range replicas {
 		require.NoError(t, errs[r])
-		total += opened[r].Alerts
+		total += int64(len(opened[r].Alerts))
 	}
 	assert.EqualValues(t, tools, total)
 	var pins, alerts, sessions int64
@@ -868,8 +868,7 @@ func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
 	}
 }
 
-// Alerts that get the same flag are updated together, whenever they were opened
-// and closed.
+// Alerts that get the same flag are updated together, whenever they were opened.
 func TestIntegrityAlerts_OneUpdate_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		require.NoError(t, models.InitModels(db))
@@ -886,9 +885,9 @@ func TestIntegrityAlerts_OneUpdate_Postgres(t *testing.T) {
 		var before []models.IntegrityAlert
 		require.NoError(t, db.Order("id").Find(&before).Error)
 		require.Len(t, before, files)
-		for n := range before { // each opened and closed at a time of its own
+		for n := range before { // each opened at a time of its own
 			at := now.Add(time.Duration(n-files) * time.Minute)
-			require.NoError(t, db.Model(&before[n]).Updates(map[string]any{"opened_at": at, "closed_at": at, "closed_by": n, "status": models.IntegrityAlertApproved}).Error)
+			require.NoError(t, db.Model(&before[n]).Updates(map[string]any{"opened_at": at}).Error)
 		}
 		require.NoError(t, db.Order("id").Find(&before).Error)
 

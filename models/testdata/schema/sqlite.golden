@@ -1247,6 +1247,16 @@ TABLE integrity_alerts
   column `closed_at` datetime
   index CREATE INDEX `idx_integrity_alerts_status` ON `integrity_alerts`(`status`,`last_seen_at`)
   index CREATE UNIQUE INDEX `idx_integrity_alerts_version` ON `integrity_alerts`(`kind`,`version_id`)
+TABLE integrity_tool_watches
+  column `namespace` text
+  column `agent_type` text
+  column `server` text
+  column `tool` text
+  column `watched` numeric NOT NULL
+  column `changed_by` integer NOT NULL
+  column `changed_at` datetime NOT NULL
+  constraint PRIMARY KEY (`namespace`,`agent_type`,`server`,`tool`)
+  autoindex origin=pk unique=1 (namespace, agent_type, server, tool)
 TABLE kv_pairs
   column `store_key` text
   column `org_id` text

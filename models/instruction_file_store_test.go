@@ -39,7 +39,7 @@ func (i integrity) files(now time.Time, calls ...*models.LedgerCallRows) (opened
 		all, err = models.StoreInstructionFiles(tx, calls, now)
 		return err
 	}))
-	return all.Alerts
+	return int64(len(all.Alerts))
 }
 
 func (i integrity) file(v byte) (f models.InstructionFileVersion) {
@@ -412,7 +412,7 @@ func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r, err := range errs {
 		require.NoError(t, err)
-		total += opened[r].Alerts
+		total += int64(len(opened[r].Alerts))
 	}
 	assert.EqualValues(t, files, total)
 }

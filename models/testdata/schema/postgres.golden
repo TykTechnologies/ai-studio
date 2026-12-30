@@ -1328,6 +1328,16 @@ TABLE integrity_alerts
   column last_seen_at timestamp with time zone(timestamptz) nullable=NO
   column closed_by bigint(int8) nullable=NO precision=64 scale=0 default=0
   column closed_at timestamp with time zone(timestamptz) nullable=YES
+TABLE integrity_tool_watches
+  constraint integrity_tool_watches_pkey PRIMARY KEY (namespace, agent_type, server, tool)
+  index CREATE UNIQUE INDEX integrity_tool_watches_pkey ON integrity_tool_watches USING btree (namespace, agent_type, server, tool)
+  column namespace character varying(varchar) nullable=NO len=255
+  column agent_type character varying(varchar) nullable=NO len=64
+  column server character varying(varchar) nullable=NO len=255
+  column tool character varying(varchar) nullable=NO len=255
+  column watched boolean(bool) nullable=NO
+  column changed_by bigint(int8) nullable=NO precision=64 scale=0
+  column changed_at timestamp with time zone(timestamptz) nullable=NO
 TABLE kv_pairs
   constraint kv_pairs_pkey PRIMARY KEY (store_key)
   index CREATE INDEX idx_kv_pairs_org_id ON kv_pairs USING btree (org_id)

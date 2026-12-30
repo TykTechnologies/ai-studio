@@ -299,9 +299,9 @@ func callerOf(c *LedgerCallRows) IntegrityCaller {
 
 // StoreToolDefinitions pins the tool definitions of calls inside tx, and raises
 // an alert for each version nobody approved when the tool has an approved one in
-// its namespace, or when the version is flagged. A version has one alert; every
-// further session that has it is added to that. An App opens only so many a day
-// (IntegrityAlertLimit).
+// its namespace and is watched (IntegrityToolWatch), or when the version is
+// flagged. A version has one alert; every further session that has it is added to
+// that. An App opens only so many a day (IntegrityAlertLimit).
 //
 // Several replicas store batches with the same versions at once. All of them
 // lock rows in one order: versions, the Apps' limits, alerts, sessions, each
@@ -416,10 +416,14 @@ func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened Integrity
 			approved[toolKeyOf(&r)], by[r.ID] = r.ID, true
 		}
 	}
+	unwatched, err := notWatched(tx, pending)
+	if err != nil {
+		return opened, err
+	}
 	var alerts []*IntegrityAlert
 	had := map[uint]versionSeen{}
 	for _, p := range pending {
-		if by[p.ID] {
+		if by[p.ID] || len(p.Flags) == 0 && unwatched[watchKeyOf(&p.ToolDefinitionPin)] {
 			continue
 		}
 		var previous *uint
@@ -452,10 +456,10 @@ func storeIntegrityAlerts(tx *gorm.DB, t versionTable, alerts []*IntegrityAlert,
 }
 
 // addToAlerts opens alerts and adds sessions to them, without a limit. It returns
-// how many it opened.
-func (t versionTable) addToAlerts(tx *gorm.DB, alerts []*IntegrityAlert, had map[uint]versionSeen) (opened int64, err error) {
+// the ids of those it opened.
+func (t versionTable) addToAlerts(tx *gorm.DB, alerts []*IntegrityAlert, had map[uint]versionSeen) (opened []uint, err error) {
 	if opened, err = t.openAlerts(tx, alerts); err != nil {
-		return 0, err
+		return nil, err
 	}
 	var add []IntegrityAlertSession
 	for batch := range slices.Chunk(alerts, integrityBatch) {
@@ -465,11 +469,14 @@ func (t versionTable) addToAlerts(tx *gorm.DB, alerts []*IntegrityAlert, had map
 		}
 		rows, more, err := t.lockAlerts(tx, batch)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		opened += more
+		opened = append(opened, more...)
 		var change []uint
 		for _, a := range rows {
+			if a.Status != IntegrityAlertOpen && !t.opensAgain(&a, now[a.VersionID]) {
+				continue // approved at this moment: a closed alert stays as it is
+			}
 			if t.adds(&a, now[a.VersionID]) || now[a.VersionID].LastSeenAt.Sub(a.LastSeenAt) >= integritySeenEvery {
 				change = append(change, a.ID)
 			}
@@ -480,34 +487,42 @@ func (t versionTable) addToAlerts(tx *gorm.DB, alerts []*IntegrityAlert, had map
 		}
 		again, err := t.updateAlerts(tx, change, now)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		opened += again
+		opened = append(opened, again...)
 	}
 	return opened, t.storeSessions(tx, add)
 }
 
 // openAlerts inserts the alerts that are not there yet and that the table opens.
-func (t versionTable) openAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (opened int64, err error) {
+// It returns their ids.
+func (t versionTable) openAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (opened []uint, err error) {
 	var rows []*IntegrityAlert
 	for _, a := range alerts {
 		if t.opens == nil || t.opens(a.Flags) {
-			row := *a // Create sets ids, wrong ones for those that are there
+			row := *a // Create changes it
 			rows = append(rows, &row)
 		}
 	}
-	if len(rows) == 0 {
-		return 0, nil
+	for batch := range slices.Chunk(rows, 100) {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}, clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(batch)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		// The database returns the ids of what it inserted, and Create gives them to
+		// the first rows, whichever they were.
+		for _, row := range batch[:res.RowsAffected] {
+			opened = append(opened, row.ID)
+		}
 	}
-	res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 100)
-	return res.RowsAffected, res.Error
+	return opened, nil
 }
 
 // lockAlerts reads the rows of alerts after openAlerts, and locks them against
 // the retention; other replicas can have the lock too, and change them. The
 // retention may have deleted a closed one before the lock: that is opened again,
 // or what was seen now would get lost.
-func (t versionTable) lockAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (rows []IntegrityAlert, opened int64, err error) {
+func (t versionTable) lockAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (rows []IntegrityAlert, opened []uint, err error) {
 	versions := make([]uint, len(alerts))
 	for i, a := range alerts {
 		versions[i] = a.VersionID
@@ -515,7 +530,7 @@ func (t versionTable) lockAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (rows []
 	for range 10 {
 		rows = nil
 		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("kind = ? AND version_id IN ?", t.kind, versions).Order("version_id").Find(&rows).Error; err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		there := map[uint]bool{}
 		for _, r := range rows {
@@ -532,11 +547,11 @@ func (t versionTable) lockAlerts(tx *gorm.DB, alerts []*IntegrityAlert) (rows []
 		}
 		again, err := t.openAlerts(tx, gone)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
-		opened += again
+		opened = append(opened, again...)
 	}
-	return nil, 0, errors.New("the alerts of integrity versions keep being deleted")
+	return nil, nil, errors.New("the alerts of integrity versions keep being deleted")
 }
 
 // adds reports whether a sighting says more than the alert has: a flag, or that
@@ -550,15 +565,15 @@ func (t versionTable) opensAgain(a, now *IntegrityAlert) bool {
 }
 
 // updateAlerts adds to alerts what is seen of their versions now. Other replicas
-// may add to them at once, so it locks them first. It returns how many are open
+// may add to them at once, so it locks them first. It returns those that are open
 // again.
-func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*IntegrityAlert) (opened int64, err error) {
+func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*IntegrityAlert) (opened []uint, err error) {
 	if len(ids) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	var rows []IntegrityAlert
 	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id IN ?", ids).Order("version_id").Find(&rows).Error; err != nil {
-		return 0, err
+		return nil, err
 	}
 	later := make([]*IntegrityAlert, 0, len(rows))
 	// Most of a call's alerts change alike. They are locked, so any order will do.
@@ -572,12 +587,12 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 		if t.adds(&a, n) {
 			flags, err := json.Marshal(mergeFlags(a.Flags, n.Flags))
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
 			c := change{flags: string(flags)}
 			if t.opensAgain(&a, n) {
 				c.openedAt = n.OpenedAt
-				opened++
+				opened = append(opened, a.ID)
 			}
 			changes[c] = append(changes[c], a.ID)
 		}
@@ -593,7 +608,7 @@ func (t versionTable) updateAlerts(tx *gorm.DB, ids []uint, now map[uint]*Integr
 			set["status"], set["opened_at"], set["closed_by"], set["closed_at"] = IntegrityAlertOpen, c.openedAt, 0, nil
 		}
 		if err := tx.Table("integrity_alerts").Where("id IN ?", ids).Updates(set).Error; err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	if len(later) == 0 {
@@ -622,14 +637,103 @@ func (t versionTable) storeSessions(tx *gorm.DB, add []IntegrityAlertSession) er
 		}
 		rows = append(rows, s)
 	}
-	if len(rows) == 0 {
-		return nil
+	rows, err := withRoom(tx, rows)
+	if err != nil || len(rows) == 0 {
+		return err
 	}
 	known := clause.OnConflict{DoNothing: true}
 	if t.session != nil {
 		known = t.session()
 	}
 	return tx.Clauses(known).CreateInBatches(rows, 100).Error
+}
+
+// IntegrityAlertSessions is up to how many sessions an alert has all. One more is
+// kept, which tells that there were more; those after it are left out. The
+// sessions that had a file under a path that hides something have as much room of
+// their own, so nobody can fill the alert to keep them out. Batches that run at
+// once can each add theirs, and a session that is there is always updated.
+const IntegrityAlertSessions = 1000
+
+// withRoom are those of rows, which are sorted by alert, that their alerts have
+// room for.
+func withRoom(tx *gorm.DB, rows []IntegrityAlertSession) ([]IntegrityAlertSession, error) {
+	type inAlert struct {
+		AlertID uint
+		N       int
+	}
+	perAlert := func(q *gorm.DB, alerts []uint) (map[uint]int, error) {
+		n := map[uint]int{}
+		for batch := range slices.Chunk(alerts, integrityBatch) {
+			var counts []inAlert
+			if err := q.Session(&gorm.Session{}).Model(&IntegrityAlertSession{}).Select("alert_id, COUNT(*) AS n").Where("alert_id IN ?", batch).
+				Group("alert_id").Find(&counts).Error; err != nil {
+				return nil, err
+			}
+			for _, c := range counts {
+				n[c.AlertID] = c.N
+			}
+		}
+		return n, nil
+	}
+	adding, alerts := map[uint]int{}, []uint(nil)
+	for _, s := range rows {
+		if adding[s.AlertID]++; adding[s.AlertID] == 1 {
+			alerts = append(alerts, s.AlertID)
+		}
+	}
+	all, err := perAlert(tx, alerts)
+	if err != nil {
+		return nil, err
+	}
+	// Most alerts have room for all, and need no closer look.
+	alerts = slices.DeleteFunc(alerts, func(id uint) bool { return all[id]+adding[id] <= IntegrityAlertSessions })
+	if len(alerts) == 0 {
+		return rows, nil
+	}
+	hidden, err := perAlert(tx.Where("hiding_path = ?", true), alerts)
+	if err != nil {
+		return nil, err
+	}
+	type session struct {
+		AlertID, AppID, UserID uint
+		SessionID              string
+	}
+	there := map[session]bool{}
+	var ids []string
+	for _, s := range rows {
+		if _, full := slices.BinarySearch(alerts, s.AlertID); full {
+			ids = append(ids, s.SessionID)
+		}
+	}
+	for ids := range slices.Chunk(distinct(ids), integrityBatch) {
+		for batch := range slices.Chunk(alerts, integrityBatch) {
+			var known []session
+			if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id", "app_id", "user_id", "session_id").
+				Where("alert_id IN ? AND session_id IN ?", batch, ids).Find(&known).Error; err != nil {
+				return nil, err
+			}
+			for _, s := range known {
+				there[s] = true
+			}
+		}
+	}
+	room := map[uint][2]int{} // for sessions without a hiding path, and with one
+	for _, id := range alerts {
+		room[id] = [2]int{IntegrityAlertSessions + 1 - (all[id] - hidden[id]), IntegrityAlertSessions + 1 - hidden[id]}
+	}
+	return slices.DeleteFunc(rows, func(s IntegrityAlertSession) bool {
+		left, full := room[s.AlertID]
+		if !full || there[session{s.AlertID, s.AppID, s.UserID, s.SessionID}] {
+			return false
+		}
+		if left[hiding(s)] <= 0 {
+			return true
+		}
+		left[hiding(s)]--
+		room[s.AlertID] = left
+		return false
+	}), nil
 }
 
 func hiding(s IntegrityAlertSession) int {
