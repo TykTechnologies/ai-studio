@@ -10,8 +10,9 @@ import { apiError } from "./format";
 const DAY = 24 * 3600e3;
 const days = (n) => `${n} ${n === 1 ? "day" : "days"}`;
 
-/** How many days of the stored decisions a retention of n days removes. */
-export const removedDays = (oldest, n) => (oldest ? Math.max(0, Math.ceil((Date.now() - Date.parse(oldest)) / DAY - n)) : 0);
+/** How many days of the stored decisions a retention of n days removes, by the server's clock. */
+export const removedDays = ({ oldest_decision_at: oldest, now }, n) =>
+  oldest ? Math.max(0, Math.ceil((Date.parse(now) - Date.parse(oldest)) / DAY - n)) : 0;
 
 const RetentionDialog = ({ onClose, onSaved }) => {
   // Read again: what is stored changes while the page is open.
@@ -24,7 +25,7 @@ const RetentionDialog = ({ onClose, onSaved }) => {
   const wanted = Number(value);
   const valid = !!stored && Number.isInteger(wanted) && wanted >= 1 && wanted <= stored.max_retention_days;
   const shorter = valid && wanted < stored.retention_days;
-  const removed = shorter ? removedDays(stored.oldest_decision_at, wanted) : 0;
+  const removed = shorter ? removedDays(stored, wanted) : 0;
   const SaveButton = shorter ? DangerButton : PrimaryButton;
 
   const save = async () => {

@@ -1,7 +1,7 @@
 package toolrules
 
 import (
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -13,7 +13,7 @@ import (
 const MaxRetentionDays = 365
 
 // ErrRetention refuses a retention outside 1 to MaxRetentionDays.
-var ErrRetention = errors.New("retention_days must be between 1 and 365")
+var ErrRetention = fmt.Errorf("retention_days must be between 1 and %d", MaxRetentionDays)
 
 // SaveRetention sets how many days decisions are kept, and returns the settings
 // in effect before and after. The next pass of the retention applies it.

@@ -258,8 +258,10 @@ type ToolDecisionSettingsResponse struct {
 	RetentionDays        int `json:"retention_days"`
 	DefaultRetentionDays int `json:"default_retention_days"`
 	MaxRetentionDays     int `json:"max_retention_days"`
-	// OldestDecisionAt says what a shorter retention removes; null without any.
+	// OldestDecisionAt, at the server's time Now, says what a shorter retention
+	// removes; null without any.
 	OldestDecisionAt *time.Time `json:"oldest_decision_at"`
+	Now              time.Time  `json:"now"`
 }
 
 // @Summary Get how long tool decisions are kept
@@ -272,8 +274,21 @@ type ToolDecisionSettingsResponse struct {
 // @Router /tool-decision-settings [get]
 // @Security BearerAuth
 func (a *API) getToolDecisionSettings(c *gin.Context) {
-	days, err := models.ToolDecisionRetentionDays(a.config.DB.WithContext(c.Request.Context()))
-	a.sendToolDecisionSettings(c, days, err)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), decisionsTimeout)
+	defer cancel()
+	db := a.config.DB.WithContext(ctx)
+	out, err := toolDecisionSettings(db)
+	if err == nil {
+		out.RetentionDays, err = models.ToolDecisionRetentionDays(db)
+	}
+	sendToolDecisionSettings(c, out, err)
+}
+
+// toolDecisionSettings is all but the retention.
+func toolDecisionSettings(db *gorm.DB) (ToolDecisionSettingsResponse, error) {
+	oldest, err := toolrules.Oldest(db)
+	return ToolDecisionSettingsResponse{DefaultRetentionDays: models.DefaultToolDecisionRetentionDays,
+		MaxRetentionDays: toolrules.MaxRetentionDays, OldestDecisionAt: oldest, Now: time.Now().UTC()}, err
 }
 
 // @Summary Change how long tool decisions are kept
@@ -291,10 +306,19 @@ func (a *API) getToolDecisionSettings(c *gin.Context) {
 func (a *API) updateToolDecisionSettings(c *gin.Context) {
 	var in ToolDecisionSettingsInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("retention_days must be a whole number of days"))
 		return
 	}
-	before, after, err := toolrules.SaveRetention(a.config.DB.WithContext(c.Request.Context()), *in.RetentionDays)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), decisionsTimeout)
+	defer cancel()
+	db := a.config.DB.WithContext(ctx)
+	// First, so that nothing can fail once the retention is saved.
+	out, err := toolDecisionSettings(db)
+	if err != nil {
+		sendToolDecisionSettings(c, out, err)
+		return
+	}
+	before, after, err := toolrules.SaveRetention(db, *in.RetentionDays)
 	if errors.Is(err, toolrules.ErrRetention) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
@@ -302,14 +326,11 @@ func (a *API) updateToolDecisionSettings(c *gin.Context) {
 	if err == nil {
 		audit.ReportChange(c, audit.Change{ID: "1", Old: &before, New: &after})
 	}
-	a.sendToolDecisionSettings(c, after.RetentionDays, err)
+	out.RetentionDays = after.RetentionDays
+	sendToolDecisionSettings(c, out, err)
 }
 
-func (a *API) sendToolDecisionSettings(c *gin.Context, days int, err error) {
-	out := ToolDecisionSettingsResponse{RetentionDays: days, DefaultRetentionDays: models.DefaultToolDecisionRetentionDays, MaxRetentionDays: toolrules.MaxRetentionDays}
-	if err == nil {
-		out.OldestDecisionAt, err = toolrules.Oldest(a.config.DB.WithContext(c.Request.Context()))
-	}
+func sendToolDecisionSettings(c *gin.Context, out ToolDecisionSettingsResponse, err error) {
 	if err != nil {
 		slog.Error("tool rules: the retention of decisions", "error", err)
 		helpers.SendErrorResponse(c, helpers.NewInternalServerError("The retention could not be read or changed"))

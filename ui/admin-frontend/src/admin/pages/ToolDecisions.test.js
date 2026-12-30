@@ -51,7 +51,7 @@ beforeEach(() => {
   mockGranted = () => true;
   mockEnterprise = true;
   answer = () => Promise.resolve({ data: { data: decisions, next_cursor: null } });
-  settings = { retention_days: 30, default_retention_days: 30, max_retention_days: 365, oldest_decision_at: new Date(Date.now() - 20.5 * 864e5).toISOString() };
+  settings = { retention_days: 30, default_retention_days: 30, max_retention_days: 365, oldest_decision_at: "2020-01-01T00:00:00Z", now: "2020-01-21T12:00:00Z" };
   apiClient.put.mockImplementation((_, body) => Promise.resolve({ data: { data: (settings = { ...settings, ...body }) } }));
   apiClient.get.mockImplementation((url) => {
     if (url === "/tool-decisions") return answer();

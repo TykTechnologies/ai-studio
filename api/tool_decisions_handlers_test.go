@@ -153,19 +153,22 @@ func TestToolDecisionSettings(t *testing.T) {
 	}
 	code, answer, _ := call("GET", nil, f.admin.APIKey)
 	assert.Equal(t, http.StatusOK, code)
-	assert.JSONEq(t, `{"data":{"retention_days":30,"default_retention_days":30,"max_retention_days":365,"oldest_decision_at":null}}`, answer)
+	assert.Contains(t, answer, `"retention_days":30,"default_retention_days":30,"max_retention_days":365,"oldest_decision_at":null`)
 
 	old := time.Now().UTC().AddDate(0, 0, -9).Truncate(time.Microsecond)
 	require.NoError(t, f.api.service.DB.Create(&models.ToolDecision{DecisionID: "a-00000000000000", DecidedAt: old, ReceivedAt: old, ToolKind: "shell"}).Error)
 	code, _, got := call("PUT", map[string]any{"retention_days": 7}, f.admin.APIKey)
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, 7, got.RetentionDays)
+	assert.WithinDuration(t, time.Now(), got.Now, time.Minute)
 	require.NotNil(t, got.OldestDecisionAt)
 	assert.True(t, old.Equal(*got.OldestDecisionAt))
 
 	for _, body := range []any{map[string]any{}, map[string]any{"retention_days": 0}, map[string]any{"retention_days": 366}, map[string]any{"retention_days": "7"}} {
-		code, _, _ := call("PUT", body, f.admin.APIKey)
+		code, answer, _ := call("PUT", body, f.admin.APIKey)
 		assert.Equal(t, http.StatusBadRequest, code, body)
+		assert.Contains(t, answer, "retention_days must be ")
+		assert.NotContains(t, answer, "ToolDecisionSettingsInput")
 	}
 	for method, body := range map[string]any{"GET": nil, "PUT": map[string]any{"retention_days": 1}} {
 		code, _, _ := call(method, body, f.member.APIKey)

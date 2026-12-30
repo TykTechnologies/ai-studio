@@ -17,6 +17,7 @@ import { P } from "../rbac/permissions";
 
 const DAY = 24 * 3600e3;
 const RANGES = { "24h": ["Last 24 hours", DAY], "7d": ["Last 7 days", 7 * DAY], "30d": ["Last 30 days", 30 * DAY] };
+const LONGEST = Math.max(...Object.values(RANGES).map(([, length]) => length));
 const OUTCOMES = { allow: "Allow", deny: "Deny", ask: "Ask", none: "No rule decided" };
 const GAPS = { any: "Not fully checked", none: "Fully checked" };
 const GAP_TEXT = {
@@ -120,7 +121,7 @@ const useRetention = () => {
 
 const ToolDecisionList = () => {
   const [retention, setRetention] = useRetention();
-  const ranges = retention > 30 ? { ...RANGES, kept: [`Last ${retention} days`, retention * DAY] } : RANGES;
+  const ranges = retention * DAY > LONGEST ? { ...RANGES, kept: [`Last ${retention} days`, retention * DAY] } : RANGES;
   const catalog = useAgentTypeCatalog();
   const users = useUsers();
   const [params, setParams] = useSearchParams();
