@@ -3,7 +3,9 @@ package models
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
@@ -188,15 +190,52 @@ func (t versionTable) firstChanges(tx *gorm.DB, alerts []*IntegrityAlert, seen m
 	for batch := range slices.Chunk(versions, integrityBatch) {
 		var ids []uint
 		if err := tx.Model(t.model).Where("id IN ?", batch).Where("EXISTS (SELECT 1 FROM "+t.name+" b WHERE "+approvedSQL("b")+t.sameThing("b")+")").
-			Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a JOIN "+t.name+" o ON o.id = a.version_id WHERE a.kind = ? AND a.status = ?"+t.sameThing("o")+")",
-				t.kind, IntegrityAlertOpen).Pluck("id", &ids).Error; err != nil {
+			Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
 			first[id] = true
 		}
 	}
-	return first, nil
+	if len(first) == 0 {
+		return first, nil
+	}
+	open, err := t.withOpenAlert(tx, slices.Collect(maps.Keys(first)))
+	for _, id := range open {
+		delete(first, id)
+	}
+	return first, err
+}
+
+// withOpenAlert are those of versions that are of the same tool or file name as
+// one with an open alert. It reads each open alert once, and its version by id, but
+// never all versions of a name. The subquery keeps Postgres to that order, whatever
+// it expects to find.
+func (t versionTable) withOpenAlert(tx *gorm.DB, versions []uint) (ids []uint, err error) {
+	slices.Sort(versions)
+	for batch := range slices.Chunk(versions, 10000) { // what a statement takes, as each reads all open alerts
+		var found []uint
+		if err := tx.Raw("WITH open AS MATERIALIZED (SELECT DISTINCT (SELECT "+t.thingSQL("o")+" FROM "+t.name+" o WHERE o.id = a.version_id) AS thing "+
+			"FROM integrity_alerts a WHERE a.kind = ? AND a.status = ?) "+
+			"SELECT v.id FROM "+t.name+" v WHERE v.id IN ? AND "+t.thingSQL("v")+" IN (SELECT thing FROM open WHERE thing IS NOT NULL)",
+			t.kind, IntegrityAlertOpen, batch).Scan(&found).Error; err != nil {
+			return nil, err
+		}
+		ids = append(ids, found...)
+	}
+	return ids, nil
+}
+
+// thingSQL is the tool or file name of alias, a row of the table, as one text:
+// each column of its key but the hash with its length before it, so that no two
+// have the same.
+func (t versionTable) thingSQL(alias string) string {
+	parts := make([]string, len(t.key)-1)
+	for i := range parts {
+		column := "CAST(" + alias + "." + t.key[i] + " AS TEXT)"
+		parts[i] = "LENGTH(" + column + ") || ':' || " + column
+	}
+	return strings.Join(parts, " || ")
 }
 
 // sameThing is the condition that alias, a row of the table, is another version
