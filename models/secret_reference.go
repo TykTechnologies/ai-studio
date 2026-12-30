@@ -39,6 +39,9 @@ const (
 	// SecretRefObjectLedgerArchive: the keys of the context ledger's archive
 	// (ledger_archive.go holds its hook).
 	SecretRefObjectLedgerArchive = "ledger_archive"
+	// SecretRefObjectVendorConnector: the key of a VendorConnector. It is
+	// encrypted, so whoever sets it calls SyncSecretReferences.
+	SecretRefObjectVendorConnector = "vendor_connector"
 )
 
 // SecretNameFromReference returns the secret name a $SECRET/<name> reference
@@ -315,6 +318,18 @@ func BackfillSecretReferences(db *gorm.DB) error {
 		for i := range issuers {
 			if err := syncSecretReferences(tx, SecretRefObjectTokenIssuer, issuers[i].ID, issuers[i].Name, tokenIssuerSecretValues(&issuers[i])); err != nil {
 				return err
+			}
+		}
+
+		if tx.Migrator().HasTable(&VendorConnector{}) {
+			var connectors []VendorConnector
+			if err := tx.Select("id", "name", "api_key_encrypted").Find(&connectors).Error; err != nil {
+				return err
+			}
+			for i := range connectors {
+				if err := connectors[i].SyncSecretReferences(tx); err != nil {
+					return err
+				}
 			}
 		}
 

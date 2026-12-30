@@ -1246,6 +1246,17 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
+	// Usage and cost that vendors of coding agents report (Enterprise; CE
+	// answers 402).
+	v1.GET("/vendor-connectors", authz.Read("vendor-usage"), a.listVendorConnectors)
+	v1.POST("/vendor-connectors", authz.Write("vendor-usage"), a.createVendorConnector)
+	v1.PATCH("/vendor-connectors/:id", authz.Write("vendor-usage"), a.updateVendorConnector)
+	v1.DELETE("/vendor-connectors/:id", authz.Delete("vendor-usage"), a.deleteVendorConnector)
+	v1.POST("/vendor-connectors/:id/pause", authz.Write("vendor-usage"), a.pauseVendorConnector)
+	v1.POST("/vendor-connectors/:id/resume", authz.Write("vendor-usage"), a.resumeVendorConnector)
+	v1.POST("/vendor-connectors/:id/test", authz.Execute("vendor-usage"), a.testVendorConnector)
+	v1.POST("/vendor-connectors/:id/run", authz.Execute("vendor-usage"), a.runVendorConnector)
+
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)

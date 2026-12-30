@@ -152,6 +152,8 @@ ledger|.||_Postgres||./services/ledger/
 retention|.||_Postgres||./services/retention/
 # Tool rules of coding agents: decisions, their partitions and retention (TAS-109).
 toolrules|.||_Postgres||./services/toolrules/
+# The import of vendor usage, also by several replicas at once (TAS-112).
+vendorusage|.||_Postgres||./services/vendorusage/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget

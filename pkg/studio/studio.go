@@ -68,6 +68,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
+	"github.com/TykTechnologies/midsommar/v2/services/vendorusage"
 	"github.com/TykTechnologies/midsommar/v2/ui"
 )
 
@@ -249,6 +250,8 @@ type Studio struct {
 	stopRepositories func()
 	// stopToolDecisions stops the retention of tool decisions.
 	stopToolDecisions func()
+	// stopVendorUsage stops the import of what vendors report.
+	stopVendorUsage func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
 	stopLedgerRoller func()
 	// stopWhatIf stops the what-if runs, on the leader as well.
@@ -1064,6 +1067,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	if s.stopToolDecisions, err = toolrules.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
 		logger.Errorf("Tool decisions: retention not started: %v", err)
 	}
+	s.stopVendorUsage = vendorusage.StartImport(s.db, studioLeader{lease: s.leadership})
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
@@ -1215,6 +1219,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	if s.stopLedger != nil {
 		s.stopLedger()
+	}
+	if s.stopVendorUsage != nil {
+		s.stopVendorUsage()
 	}
 	if s.stopToolDecisions != nil {
 		s.stopToolDecisions()
