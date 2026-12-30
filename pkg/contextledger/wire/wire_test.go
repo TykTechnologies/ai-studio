@@ -182,6 +182,20 @@ func TestFromProto_InstructionFileNames(t *testing.T) {
 	assert.Equal(t, "a<U+000A><U+001B>[2K.md", got.Files[1].Name)
 }
 
+// An edge gives only the flags it has: whether a file needs approval is for the
+// hub to say, and another word says nothing.
+func TestFromProto_Flags(t *testing.T) {
+	p := send(t, fullCall())
+	p.InstructionFiles[1].Flags = []string{models.FlagNotApproved, contextledger.FlagPath, "a\x1b[2K"}
+	p.ToolDefinitions[1].Flags = []string{models.FlagNotApproved}
+	got, err := FromProto(p, "edge-1")
+	require.NoError(t, err)
+	require.Len(t, got.Files, 2)
+	require.Len(t, got.Tools, 2)
+	assert.Equal(t, []string{contextledger.FlagPath}, got.Files[1].Flags)
+	assert.Empty(t, got.Tools[1].Flags)
+}
+
 // The hub has the limit of an edge too: of more files it takes those that hide
 // something first, and the rest of the call.
 func TestFromProto_TooManyInstructionFiles(t *testing.T) {

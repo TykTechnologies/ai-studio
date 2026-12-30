@@ -83,8 +83,25 @@ func (t versionTable) store(tx *gorm.DB, rows any) error {
 	return tx.Clauses(t.seen()).CreateInBatches(rows, 100).Error
 }
 
-// forget takes the calls off the rows that queries find and that still have them.
-func (t versionTable) forget(db *gorm.DB, queries ...*gorm.DB) error {
+// forget takes the calls off the rows that q finds, in transactions of their
+// own. q finds only rows with a call, so those of a batch that is done are not
+// in the next.
+func (t versionTable) forget(db, q *gorm.DB) error {
+	q = q.Model(t.model).Select("id", "last_app_id", "last_span_id").Limit(integrityBatch).Session(&gorm.Session{})
+	for {
+		spans := make([]versionSpan, 0, integrityBatch)
+		if err := q.Find(&spans).Error; err != nil || len(spans) == 0 {
+			return err
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error { return t.forgetBatch(tx, spans) }); err != nil {
+			return err
+		}
+	}
+}
+
+// forgetIn does so in the caller's transaction for the rows that any of queries
+// finds. It holds the locks of all of them, so it takes all in one order.
+func (t versionTable) forgetIn(tx *gorm.DB, queries []*gorm.DB) error {
 	for i, q := range queries {
 		queries[i] = q.Select(append([]string{"id", "last_app_id", "last_span_id"}, t.key...))
 	}
@@ -93,7 +110,7 @@ func (t versionTable) forget(db *gorm.DB, queries ...*gorm.DB) error {
 		return err
 	}
 	for batch := range slices.Chunk(spans, integrityBatch) {
-		if err := db.Transaction(func(tx *gorm.DB) error { return t.forgetBatch(tx, batch) }); err != nil {
+		if err := t.forgetBatch(tx, batch); err != nil {
 			return err
 		}
 	}
@@ -638,12 +655,18 @@ func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
 // instruction files that name them as a call to look at. The rows are locked in
 // the order they are stored in. The sessions of alerts stay (linkIntegritySpans).
 func forgetIntegritySpans(db *gorm.DB, appID uint, spanIDs [][]byte) error {
+	_, inTransaction := db.Statement.ConnPool.(gorm.TxCommitter)
 	for _, t := range versionTables() {
 		var queries []*gorm.DB
 		for ids := range slices.Chunk(spanIDs, purgeChunk) {
-			queries = append(queries, db.Where("last_app_id = ? AND last_span_id IN ?", appID, ids))
+			q := db.Where("last_app_id = ? AND last_span_id IN ?", appID, ids)
+			if inTransaction {
+				queries = append(queries, q)
+			} else if err := t.forget(db, q); err != nil {
+				return err
+			}
 		}
-		if err := t.forget(db, queries...); err != nil {
+		if err := t.forgetIn(db, queries); err != nil {
 			return err
 		}
 	}

@@ -791,11 +791,15 @@ func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
 	require.NoError(t, db.Exec("ANALYZE").Error)
 	now := time.Now().UTC()
 	var statements []string
+	var most int64 // rows a query returned
 	plans := map[string]string{}
 	record := func(tx *gorm.DB) {
 		sql := tx.Statement.SQL.String()
 		if tx.Statement.Table != "instruction_file_versions" && tx.Statement.Table != "tool_definition_pins" || strings.HasPrefix(sql, "EXPLAIN") {
 			return
+		}
+		if strings.HasPrefix(sql, "SELECT") {
+			most = max(most, tx.RowsAffected)
 		}
 		var lines []string
 		rows, err := tx.Statement.ConnPool.QueryContext(t.Context(), "EXPLAIN "+sql, tx.Statement.Vars...)
@@ -840,6 +844,28 @@ func TestIntegrityTables_QueryPlans_Postgres(t *testing.T) {
 	_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call"), []byte("another.")})
 	require.NoError(t, err)
 	uses("call")
+
+	// A call can have any number of them. No query returns more than a batch,
+	// unless the caller's transaction has to lock all of them in one order.
+	for _, inTransaction := range []bool{false, true} {
+		for _, table := range []string{"tool_definition_pins", "instruction_file_versions"} {
+			require.NoError(t, db.Exec("UPDATE "+table+" SET last_app_id = 7, last_span_id = 'one call' WHERE id IN (SELECT id FROM "+table+" LIMIT 1200)").Error)
+		}
+		if inTransaction {
+			assert.EqualValues(t, 500, most)
+			err = db.Transaction(func(tx *gorm.DB) error {
+				_, err := models.PurgeAgentTraceContent(tx, 7, [][]byte{[]byte("one call")})
+				return err
+			})
+		} else {
+			_, err = models.PurgeAgentTraceContent(db, 7, [][]byte{[]byte("one call")})
+		}
+		require.NoError(t, err)
+		for _, model := range []any{&models.ToolDefinitionPin{}, &models.InstructionFileVersion{}} {
+			require.NoError(t, db.Model(model).Where("last_span_id = ?", []byte("one call")).Count(&left).Error)
+			assert.Zero(t, left)
+		}
+	}
 }
 
 // Alerts that get the same flag are updated together, whenever they were opened

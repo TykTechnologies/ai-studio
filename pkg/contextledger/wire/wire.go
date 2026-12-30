@@ -107,6 +107,8 @@ func readSightings(c *Call, p *pb.LedgerCallProto) {
 	}
 }
 
+// flags are the ones an edge can give. Any other has no meaning here, or is only
+// Studio's to give.
 func (r *reader) flags(v []string) (out []string) {
 	if len(v) > maxFlags {
 		r.fail("flags")
@@ -115,7 +117,7 @@ func (r *reader) flags(v []string) (out []string) {
 	for _, f := range v {
 		out = append(out, r.text("flags", f, maxFlag))
 	}
-	return out
+	return contextledger.KnownFlags(out)
 }
 
 func readFiles(c *Call, p *pb.LedgerCallProto) {

@@ -168,7 +168,11 @@ func TestInstructionFiles_Memory(t *testing.T) {
 			[]any{memory.Name, memory.Path, memory.Flags, memory.body}, run)
 		assert.Equal(t, map[bool]Confidence{true: ConfidenceHigh, false: ConfidenceLow}[version == "one"], memory.Confidence)
 		for _, f := range files[len(files)-1-len(repository):] {
-			assert.Equal(t, []string{FlagBidi}, f.Flags, "%s %s", run, f.Name)
+			want := []string{FlagBidi}
+			if strings.Contains(f.Path, "\n") {
+				want = append(want, FlagPath)
+			}
+			assert.Equal(t, want, f.Flags, "%s %s", run, f.Name)
 		}
 	}
 }
@@ -213,7 +217,7 @@ func TestInstructionFiles_Forms(t *testing.T) {
 		"another reminder": {text("<system-reminder>\nThe date has changed.\n</system-reminder>"), nil},
 		"a directory":      {text("<system-reminder>\nContents of /w/:\n\nx\n</system-reminder>"), []string{"(no name) low"}},
 		"codex, line break in the directory": {text("# AGENTS.md instructions for /w/a\nb\n\n<INSTRUCTIONS>\nx\u202e\n</INSTRUCTIONS>"),
-			[]string{"AGENTS.md low bidi_characters combined_files"}},
+			[]string{"AGENTS.md low bidi_characters combined_files hidden_in_path"}},
 		"a Windows directory":         {text("<system-reminder>\nContents of C:\\w\\secret\\:\n\nx\n</system-reminder>"), []string{"(no name) low"}},
 		"codex, no end":               {text("# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nx"), nil},
 		"assistant":                   {[]Block{{Kind: KindText, Role: RoleAssistant, Body: start + "Contents of /w/CLAUDE.md (x):\n\nx\n</system-reminder>"}}, nil},
@@ -230,6 +234,25 @@ func TestInstructionFiles_Forms(t *testing.T) {
 	assert.Len(t, files, 7)
 	assert.Equal(t, 13, left)
 	assert.Equal(t, ConfidenceLow, files[0].Confidence, "not the first block")
+}
+
+// One character that is not shown is enough in a path, but not where a script or
+// an emoji needs it.
+func TestHidesInPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/home/ann/shop/CLAUDE.md": false, "/work/Übung/日本語/규칙.md": false, "/w/می\u200cخواهم/a.md": false, "/w/क्\u200dष/a.md": false,
+		"/w/❤\ufe0f/👩\u200d💻/👩🏽\u200d💻/🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f/1\ufe0f\u20e3 intro.md": false,
+		"/w/葛\U000e0100城/a.md": false, "/w/cut\ufffd.md": false,
+		"/w/a\u200b/c.md": true, "/w/a\u200e.md": true, "/w/שלום\u200f/a.md": true, "/w/a\u00adb.md": true, "/w/a\u200db.md": true,
+		"/w/規\u200d.md": true, "/w/a\ufe0f.md": true, "/w/\u3164/a.md": true, "/w/a\x1b[2K.md": true, "/w/a\rb.md": true, "/w/a\u0085b.md": true,
+		"/w/\u2066a.md": true, "/w/\u200d": true,
+	} {
+		assert.Equal(t, want, hidesInPath(path), "%+q", path)
+	}
+	files, _ := InstructionFiles([]Block{{Kind: KindText, Role: RoleUser, Body: reminderStart + claudeFiles +
+		"\n\nContents of /w/a\u200b/CLAUDE.md (project instructions, checked into the codebase):\n\nx\n\n" + reminderEnd}}, 0, 10)
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{FlagPath}, files[0].Flags)
 }
 
 // No name keeps a file out, and no number of other files one that hides text.

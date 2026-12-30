@@ -427,7 +427,11 @@ func fileSpans(queries []*gorm.DB) ([]versionSpan, error) {
 		}
 		files = append(files, rows...)
 	}
-	slices.SortFunc(files, func(a, b InstructionFileVersion) int { return fileKey(&a).compare(fileKey(&b)) })
+	keys := make(map[uint]versionKey, len(files))
+	for i := range files {
+		keys[files[i].ID] = fileKey(&files[i])
+	}
+	slices.SortFunc(files, func(a, b InstructionFileVersion) int { return keys[a.ID].compare(keys[b.ID]) })
 	spans := make([]versionSpan, len(files))
 	for i, f := range files {
 		spans[i] = versionSpan{f.ID, f.LastAppID, f.LastSpanID}

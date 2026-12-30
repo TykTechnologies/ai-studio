@@ -42,7 +42,7 @@ const (
 	FlagCut      = "possibly_cut"       // so long that the agent may have left out the rest
 	FlagPartial  = "partial_content"    // only the lines around a change
 	FlagChanged  = "changed_in_session" // the session had another version of the file
-	FlagPath     = "hidden_in_path"     // its path has one of TextFlags, which the model gets too
+	FlagPath     = "hidden_in_path"     // its path, which the model gets too, has something that is not shown (hidesInPath)
 )
 
 // Alarming reports whether flags are worth an administrator's look by
@@ -164,7 +164,7 @@ func InstructionFiles(messages []Block, first, limit int) (files []File, left in
 	add := func(f File, body string) {
 		f.body = strings.TrimSpace(body)
 		hidden := TextFlags(f.body)
-		if TextFlags(f.Path) != nil { // the model gets it too
+		if hidesInPath(f.Path) {
 			hidden = append(hidden, FlagPath)
 		}
 		if hidden != nil && hiding < limit {
@@ -352,6 +352,56 @@ func fileName(path string) string {
 		return "(no name)"
 	}
 	return VisibleName(name)
+}
+
+// hidesInPath reports whether a path has a control character or one that is not
+// shown, also a single one: unlike a text, a path has them only where a script or
+// an emoji is written with them.
+func hidesInPath(path string) bool {
+	if TextFlags(path) != nil {
+		return true
+	}
+	path = keycaps.Replace(tagFlags.Replace(path))
+	before := rune(0) // the last one that is shown
+	for _, r := range path {
+		switch {
+		case unicode.IsControl(r):
+			return true
+		case !templates.Invisible(r), r == 0xFFFC, r == 0xFFFD: // the last two are shown
+			before = r
+		case r == 0x200C || r == 0x200D: // joiners
+			if !unicode.In(before, unicode.So, unicode.Sk, unicode.M) &&
+				(!unicode.IsLetter(before) || unicode.In(before, unjoined...)) {
+				return true
+			}
+		case unicode.Is(unicode.Variation_Selector, r):
+			if !unicode.In(before, unicode.S, unicode.Han) {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	// keycaps are digits as emoji.
+	keycaps = strings.NewReplacer("\uFE0F\u20E3", "\u20E3")
+	// unjoined are scripts that are written without joiners.
+	unjoined = []*unicode.RangeTable{unicode.Latin, unicode.Greek, unicode.Cyrillic, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana}
+)
+
+// KnownFlags are those of flags that this version gives a tool definition or an
+// instruction file.
+func KnownFlags(flags []string) (out []string) {
+	for _, f := range flags {
+		switch f {
+		case FlagBidi, FlagTags, FlagHidden, FlagCombined, FlagCut, FlagPartial, FlagChanged, FlagPath:
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // VisibleName is a name as administrators can read it: hidden and control
