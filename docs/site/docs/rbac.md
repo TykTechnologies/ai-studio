@@ -123,7 +123,7 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Data catalogues | `data-catalogues` | read, write, delete | Owned |  |
 |  | Tool catalogues | `tool-catalogues` | read, write, delete | Owned |  |
 
-Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history` and `trace-content`; it only reads `users`, `groups`, `metadata`, `traces` and `spend-anomalies`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles` and `trace-content`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history` and `exports`. Owner and Administrator have everything.
+Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies` and `policy-packs`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history`, `exports` and `vendor-usage`. Owner and Administrator have everything.
 
 ## API
 

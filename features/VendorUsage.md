@@ -20,7 +20,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 - **NULL is "not reported", never zero.** Costs are whole nano units (1e-9) of their currency and are never converted. ChatGPT credits are the currency `credits`.
 - **Apart from the gateway's own figures:** nothing enters `llm_chat_records`, budgets or spend anomalies.
 - **Keys** are encrypted with `TYK_AI_SECRET_KEY` and never returned. `$SECRET/NAME` needs `secrets` read. Settings are stored in clear, so a value that looks like a credential is refused.
-- **Matching:** two accounts whose addresses differ only in case match nobody. Use up to the day on which an earlier account with the address was deleted belongs to nobody.
+- **Matching:** two accounts whose addresses differ only in case match nobody. If an earlier account with the same address was deleted, the days up to its deletion match nobody, so they never go to the new account.
 
 ## Add a vendor
 

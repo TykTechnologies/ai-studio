@@ -12,9 +12,8 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 
 ## What you need
 
-- `TYK_AI_SECRET_KEY` set on AI Studio. It encrypts the vendor's key; without it, a connector can't be saved.
 - A key of the vendor that may read the usage of the whole organization. A key for calling models doesn't work.
-- A role with the `vendor-usage` permission:
+- A role with the `vendor-usage` permission. Of the built-in roles, Owner and Administrator have all of it, and Auditor can read. Editor and Viewer have no access.
 
 | Action | Allows |
 |---|---|
@@ -38,7 +37,7 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 3. For a ChatGPT workspace, also enter the workspace ID.
 4. Save, then click **Test**. It asks the vendor for the smallest answer that shows whether the import would work, and stores nothing.
 
-The import starts within a minute or two, with the last 30 days. The key is stored encrypted and is never shown again. To replace it, edit the connector and enter the new one. For another organization or workspace, add a new connector instead: the edited one would keep the days of the old organization beside the new ones.
+The import starts within a minute or two, with the last 30 days. The key is stored encrypted with `TYK_AI_SECRET_KEY` and is never shown again. To replace it, edit the connector and enter the new one. For another organization or workspace, add a new connector instead: the edited one would keep the days of the old organization beside the new ones.
 
 ## What each vendor reports
 
