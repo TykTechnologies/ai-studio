@@ -179,7 +179,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"api/guardrail_block_report_handlers.go", recordsOnly, "reportGuardrailBlock", "one event; the guard warns (GuardrailReports)"},
 	{"api/guardrail_blocks_handlers.go", recordsOnly, "getUserAppGuardrailBlocks", "a list of events; the guard warns (GuardrailReports)"},
 	{"grpc/budget_usage_tracker.go", recordsOnly, "usageOf sumSpend", "budget enforcement (Budgets)"},
-	{"grpc/control_server.go", recordsOnly, "checksummedSnapshot", "budget enforcement (Budgets)"},
+	{"grpc/control_server.go", recordsOnly, "buildSnapshot", "budget enforcement (Budgets)"},
 	{"models/ledger_roll.go", recordsOnly, "Records", "the context ledger's roller (ContextLedger)"},
 	{"models/session_usage.go", recordsOnly, "var SessionTurns", "the calls of coding sessions; the guard warns (CodingSessions)"},
 	{"services/compliance/event_record.go", recordsOnly, "EventRecord EventsByRequest", "single events; the guard warns (ComplianceOverview)"},
@@ -220,6 +220,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
 	{"services/retention/seal.go", noReport, "Settle writers firstRecord Seal lateRecords addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},
+	{"services/toolrules/decisions.go", noReport, "Save newEvents", "writes"},
 	{"tools/gendata/gendata.go", noReport, "main dropTables", "makes test data"},
 }
 
