@@ -1,0 +1,10 @@
+{{.Headline}}
+{{range .Facts}}
+{{.Label}}: {{.Value}}
+{{- end}}
+
+{{.Advice}}
+{{- if .URL}}
+
+Look at it: {{.URL}}
+{{- end}}
