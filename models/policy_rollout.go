@@ -1,6 +1,12 @@
 package models
 
-import "time"
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
 
 // AgentPolicyGroupAssignment assigns a policy pack to an agent type for the
 // members of a team (Enterprise, TAS-110). For someone in several teams the
@@ -49,3 +55,57 @@ type PolicyRollout struct {
 
 // TableName pins the table name.
 func (PolicyRollout) TableName() string { return "policy_rollouts" }
+
+// ActivePolicyRollouts are the rollouts of db that are active.
+func ActivePolicyRollouts(db *gorm.DB) ([]PolicyRollout, error) {
+	var out []PolicyRollout
+	return out, db.Where("state = ?", PolicyRolloutActive).Order("id").Find(&out).Error
+}
+
+// policyVersion is a version of a pack. Without a checksum the version does not
+// exist.
+type policyVersion struct{ Version, Checksum string }
+
+// setOn makes v the version of a, or a Invalid if there is no v.
+func (v policyVersion) setOn(a *AgentPolicyAssignment) {
+	a.PackVersion, a.Checksum, a.Invalid = v.Version, v.Checksum, v.Checksum == ""
+}
+
+// policyInForce is what the members of a pack's assignments get.
+type policyInForce struct {
+	current policyVersion
+	// staged is the version of the active rollout, for the members of any of
+	// teams, whichever assignment brings them the pack. Without a rollout there
+	// are no teams.
+	staged policyVersion
+	teams  []uint
+}
+
+// policiesInForce reads the versions in force of each of the packs that exists.
+// It is one statement, so that a rollout that ends meanwhile gives nobody a mix
+// of before and after.
+func policiesInForce(db *gorm.DB, packIDs []string) (map[string]policyInForce, error) {
+	var rows []struct {
+		ID, CurrentVersion, CurrentChecksum, StagedVersion, StagedChecksum string
+		GroupIDs                                                           string `gorm:"column:group_ids"`
+	}
+	err := db.Table("policy_packs").
+		Select("policy_packs.id, policy_packs.current_version, COALESCE(c.checksum, '') AS current_checksum,"+
+			" COALESCE(r.version, '') AS staged_version, COALESCE(s.checksum, '') AS staged_checksum, COALESCE(r.group_ids, '[]') AS group_ids").
+		Joins("LEFT JOIN policy_pack_versions c ON c.pack_id = policy_packs.id AND c.version = policy_packs.current_version").
+		Joins("LEFT JOIN policy_rollouts r ON r.pack_id = policy_packs.id AND r.state = ?", PolicyRolloutActive).
+		Joins("LEFT JOIN policy_pack_versions s ON s.pack_id = r.pack_id AND s.version = r.version").
+		Where("policy_packs.id IN ?", packIDs).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]policyInForce, len(rows))
+	for _, r := range rows {
+		p := policyInForce{current: policyVersion{r.CurrentVersion, r.CurrentChecksum}, staged: policyVersion{r.StagedVersion, r.StagedChecksum}}
+		if err := json.Unmarshal([]byte(r.GroupIDs), &p.teams); err != nil {
+			return nil, fmt.Errorf("the teams of the rollout of policy pack %q: %w", r.ID, err)
+		}
+		out[r.ID] = p
+	}
+	return out, nil
+}

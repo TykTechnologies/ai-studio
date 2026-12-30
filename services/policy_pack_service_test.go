@@ -90,7 +90,7 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		assert.NotEqual(t, v1.Checksum, v2.Checksum)
 		allAt(v2)
 
-		back, err := s.Rollback("eng", "1")
+		back, _, err := s.Rollback("eng", "1", 1)
 		require.NoError(t, err)
 		allAt(back)
 		assert.Equal(t, v1.Checksum, back.Checksum)
@@ -103,7 +103,7 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		assert.Equal(t, v1.Content, v3.Content)
 		allAt(v3)
 
-		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
+		assert.ErrorIs(t, s.Delete("eng", 1), ErrPolicyPackAssigned)
 		unassign := func(id uint) error {
 			removed, err := s.Unassign(id)
 			if err == nil {
@@ -115,12 +115,12 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		require.NoError(t, unassign(ids[0]))
 		require.NoError(t, unassign(ids[1]))
 		assert.ErrorIs(t, unassign(ids[1]), ErrPolicyAssignmentNotFound)
-		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned, "one is left")
+		assert.ErrorIs(t, s.Delete("eng", 1), ErrPolicyPackAssigned, "one is left")
 		require.NoError(t, unassign(ids[2]))
-		require.NoError(t, s.Delete("eng"))
+		require.NoError(t, s.Delete("eng", 1))
 		_, err = s.Version("eng", "1")
 		assert.ErrorIs(t, err, ErrPolicyPackNotFound)
-		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackNotFound)
+		assert.ErrorIs(t, s.Delete("eng", 1), ErrPolicyPackNotFound)
 
 		// Tokens and usage records may name eng@1, so it stays what it was.
 		_, err = s.Create("eng", "Other", "")
@@ -129,7 +129,7 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		assert.ErrorIs(t, err, ErrPolicyPackNotFound, "nothing was created")
 		_, err = s.Create("draft", "Draft", "")
 		require.NoError(t, err)
-		require.NoError(t, s.Delete("draft"))
+		require.NoError(t, s.Delete("draft", 1))
 		_, err = s.Create("draft", "Draft", "")
 		assert.NoError(t, err, "never published")
 	})
@@ -162,7 +162,7 @@ func TestPolicyPackAssignmentsAreIndependent(t *testing.T) {
 	all, err := s.Assignments("")
 	require.NoError(t, err)
 	assert.Len(t, all, 2)
-	require.NoError(t, s.Delete("a"), "no longer assigned")
+	require.NoError(t, s.Delete("a", 1), "no longer assigned")
 }
 
 func TestPolicyPackRefusals(t *testing.T) {
@@ -198,7 +198,7 @@ func TestPolicyPackRefusals(t *testing.T) {
 	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 	_, err = s.Versions("nope")
 	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
-	_, err = s.Rollback("ok", "2")
+	_, _, err = s.Rollback("ok", "2", 1)
 	assert.ErrorIs(t, err, ErrPolicyPackVersionNotFound)
 
 	pack, err := s.Get("ok")
@@ -253,7 +253,7 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		_, err = s.Assign("", &project.ID, "eng")
 		require.NoError(t, err)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		refused(err)
 		as, err := s.Assignments("eng")
 		require.NoError(t, err)
@@ -262,11 +262,11 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 
 		older.PolicyFormat = new(int)
 		require.NoError(t, db.Save(older).Error)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		refused(err) // a number that is too low
 
 		require.NoError(t, db.Delete(older).Error)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		require.NoError(t, err)
 		_, err = s.Assign(models.AgentTypeClaudeCode, nil, "eng")
 		require.NoError(t, err)
@@ -299,7 +299,7 @@ func TestPolicyLocksNeedEnterprise(t *testing.T) {
 	insertLockedVersion(t, db, "eng")
 
 	_, publishErr := s.Publish("eng", []byte(policyLock), 1)
-	_, rollbackErr := s.Rollback("eng", "1")
+	_, _, rollbackErr := s.Rollback("eng", "1", 1)
 	pack, err := s.Get("eng")
 	require.NoError(t, err)
 	if config.IsEnterprise() {
@@ -357,12 +357,12 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 		assert.ErrorAs(t, err, &locked, "not in force anywhere else")
 	}
 
-	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
+	assert.ErrorIs(t, s.Delete("eng", 1), ErrPolicyPackAssigned)
 	_, err = s.Unassign(a.ID)
 	require.NoError(t, err)
 	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID, 0)
 	assert.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
-	require.NoError(t, s.Delete("eng"))
+	require.NoError(t, s.Delete("eng", 1))
 	_, err = s.Get("eng")
 	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 }
@@ -386,7 +386,7 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 		case 2:
 			_, err = s.Assign([]string{models.AgentTypeClaudeCode, models.AgentTypeCodex, ""}[i/4%3], &project.ID, "eng")
 		case 3:
-			if err = s.Delete("eng"); err == nil {
+			if err = s.Delete("eng", 1); err == nil {
 				deleted.Store(true)
 			}
 		}

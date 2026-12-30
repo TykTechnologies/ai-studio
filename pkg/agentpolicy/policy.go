@@ -32,7 +32,9 @@ const SchemaVersion = 1
 // Format is how much of schema version 1 this build reads. Every replica
 // records it (pkg/cluster), so that a policy that an older one refuses is not
 // published. Raise it with every new setting, and add that to RequiredFormat.
-const Format = 1
+// From 2 on a build also knows staged rollouts (services.PolicyPackService),
+// which no document says.
+const Format = 2
 
 // MaxSize is the largest policy document accepted, in bytes.
 const MaxSize = 256 << 10

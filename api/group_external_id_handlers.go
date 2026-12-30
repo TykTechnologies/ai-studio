@@ -131,7 +131,7 @@ func (a *API) groupExternalIDRoutes() externalIDRoutes[models.Group] {
 				return errGroupResponseWritten
 			}
 			err = a.service.DeleteGroupNoEvent(g.ID)
-			if errors.Is(err, services.ErrGroupHasPolicy) {
+			if errors.Is(err, services.ErrGroupHasPolicy) || errors.Is(err, services.ErrGroupInRollout) {
 				jsonError(c, http.StatusConflict, "Conflict", err.Error())
 				return errGroupResponseWritten
 			}

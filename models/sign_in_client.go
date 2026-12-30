@@ -197,8 +197,9 @@ func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
 // userID 0 is nobody, who is in no team. An empty agentType is not a sign-in
 // token and never has one, not even its project's.
 //
-// PackVersion and Checksum of the result are read from the pack, so they
-// are its current version. When the assignment names no published pack the
+// PackVersion and Checksum of the result are read from the pack: its current
+// version, or for a member of a team in its active rollout the version of that,
+// whichever assignment applies. When the assignment names no published pack the
 // error is ErrAgentPolicyNotPublished, also if a less specific assignment
 // is fine: falling back would hide the mistake.
 func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint, userID uint) (*AgentPolicyAssignment, error) {
@@ -232,14 +233,26 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint, userID u
 	if a == nil {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
-	one := []AgentPolicyAssignment{*a}
-	if err := SetCurrentPolicyVersions(db, one); err != nil {
+	packs, err := policiesInForce(db, []string{a.PackID})
+	if err != nil {
 		return nil, err
 	}
-	if one[0].Invalid {
+	pack, out := packs[a.PackID], *a
+	version := pack.current
+	if userID != 0 && len(pack.teams) > 0 {
+		var n int64
+		if err := db.Table("user_groups").Where("user_id = ? AND group_id IN ?", userID, pack.teams).Limit(1).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			version = pack.staged
+		}
+	}
+	version.setOn(&out)
+	if out.Invalid {
 		return nil, fmt.Errorf("%w (assignment %d, pack %q)", ErrAgentPolicyNotPublished, a.ID, a.PackID)
 	}
-	return &one[0], nil
+	return &out, nil
 }
 
 // TeamPolicyAssignments returns the teams' assignments that db selects, by
@@ -328,26 +341,9 @@ func EffectiveAgentPolicies(rows []AgentPolicyAssignment, agentType string) []Ef
 	return out
 }
 
-// currentPolicyVersions returns the current version, without its content,
-// of each of the packs that has one.
-func currentPolicyVersions(db *gorm.DB, packIDs []string) (map[string]PolicyPackVersion, error) {
-	var rows []PolicyPackVersion
-	err := db.Model(&PolicyPackVersion{}).
-		Select("policy_pack_versions.pack_id, policy_pack_versions.version, policy_pack_versions.checksum").
-		Joins("JOIN policy_packs ON policy_packs.id = policy_pack_versions.pack_id AND policy_packs.current_version = policy_pack_versions.version").
-		Where("policy_pack_versions.pack_id IN ?", packIDs).Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]PolicyPackVersion, len(rows))
-	for _, v := range rows {
-		out[v.PackID] = v
-	}
-	return out, nil
-}
-
 // SetCurrentPolicyVersions sets PackVersion and Checksum of the rows to the
-// current version of their pack, or Invalid when it has none.
+// current version of their pack, or Invalid when it has none. During a rollout
+// the members of its teams have another one (ResolveAgentPolicy).
 func SetCurrentPolicyVersions(db *gorm.DB, rows []AgentPolicyAssignment) error {
 	if len(rows) == 0 {
 		return nil
@@ -357,15 +353,15 @@ func SetCurrentPolicyVersions(db *gorm.DB, rows []AgentPolicyAssignment) error {
 		ids = append(ids, a.PackID)
 	}
 	slices.Sort(ids)
-	current, err := currentPolicyVersions(db, slices.Compact(ids))
+	packs, err := policiesInForce(db, slices.Compact(ids))
 	if err != nil {
 		return err
 	}
 	for i := range rows {
-		v, ok := current[rows[i].PackID]
-		rows[i].Invalid = !ok
-		if ok {
-			rows[i].PackVersion, rows[i].Checksum = v.Version, v.Checksum
+		if v := packs[rows[i].PackID].current; v.Checksum != "" {
+			v.setOn(&rows[i])
+		} else {
+			rows[i].Invalid = true
 		}
 	}
 	return nil

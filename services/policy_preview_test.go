@@ -212,7 +212,7 @@ func TestPolicyConfirmation(t *testing.T) {
 			[]models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: codex}}, nil, []string{codex}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := checkConfirmed(&models.PolicyPackVersion{Content: c.policy}, c.assignments, c.confirmed)
+			err := checkConfirmed(c.assignments, c.confirmed, &models.PolicyPackVersion{Content: c.policy})
 			if c.want == nil {
 				assert.NoError(t, err)
 				return
@@ -418,7 +418,7 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 	assert.Equal(t, before, state())
 	require.NoError(t, assignClient(codex))
 	step("publish", all, func(c ...string) error { _, err := s.Publish("eng", []byte(policySandbox), 1, c...); return err })
-	step("roll back", all, func(c ...string) error { _, err := s.Rollback("eng", "1", c...); return err })
+	step("roll back", all, func(c ...string) error { _, _, err := s.Rollback("eng", "1", 1, c...); return err })
 
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(policySandbox)}))
 	require.NoError(t, err)
@@ -475,7 +475,7 @@ func TestPolicyPreview_NotOffered(t *testing.T) {
 	refused(err)
 	_, err = s.Publish("eng", []byte(doc), 1)
 	require.NoError(t, err)
-	_, err = s.Rollback("eng", "1")
+	_, _, err = s.Rollback("eng", "1", 1)
 	require.NoError(t, err)
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{}))
 	require.NoError(t, err)
@@ -579,7 +579,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	assert.Equal(t, both, needed(t, err))
 	_, err = s.Publish("eng", doc("static"), 1)
 	require.NoError(t, err)
-	_, err = s.Rollback("eng", "1")
+	_, _, err = s.Rollback("eng", "1", 1)
 	assert.Equal(t, both, needed(t, err))
 }
 

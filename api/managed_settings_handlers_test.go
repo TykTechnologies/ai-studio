@@ -159,7 +159,7 @@ func TestManagedSettings_ServesTheAssignedPack(t *testing.T) {
 	w = f.get(managedSettingsPath, inside, etag)
 	assert.Equal(t, "Bash(newer *)", denied(t, w), "a new version")
 	assert.NotEqual(t, etag, w.Header().Get("ETag"))
-	_, err = f.packs.Rollback("special", "1")
+	_, _, err = f.packs.Rollback("special", "1", 1)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotModified, f.get(managedSettingsPath, inside, etag).Code, "and back")
 
@@ -393,7 +393,7 @@ func TestCodexConfigBundle(t *testing.T) {
 	serves(inside, "model-b", "special@1")
 	publish("special", "model-c")
 	serves(inside, "model-c", "special@2")
-	_, err = f.packs.Rollback("special", "1")
+	_, _, err = f.packs.Rollback("special", "1", 1)
 	require.NoError(t, err)
 	serves(inside, "model-b", "special@1")
 

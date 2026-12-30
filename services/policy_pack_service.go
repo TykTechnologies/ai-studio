@@ -21,8 +21,10 @@ import (
 //
 // An assignment always follows the pack's current version, so a publish or
 // a rollback is what changes the policy of everyone it is assigned to.
-// Assign, Publish, Rollback and Delete lock the pack's row first; that keeps
-// the assignments, the current version and a delete consistent.
+// During a staged rollout the members of some teams have another version
+// (policy_rollout_service.go). Assign, Publish, Rollback, Delete and the changes
+// of a rollout lock the pack's row first; that keeps the assignments, the
+// versions in force and a delete consistent.
 type PolicyPackService struct {
 	db *gorm.DB
 }
@@ -185,8 +187,8 @@ func (s *PolicyPackService) Update(id, name, description string) (*models.Policy
 
 // Delete removes a pack. Its versions stay in the database, which reserves
 // the id (Create). An assigned pack is refused, so that no assignment ever
-// names a pack that is gone.
-func (s *PolicyPackService) Delete(id string) error {
+// names a pack that is gone. Its rollout, if one is active, is cancelled.
+func (s *PolicyPackService) Delete(id string, by uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
@@ -197,6 +199,9 @@ func (s *PolicyPackService) Delete(id string) error {
 		}
 		if assigned {
 			return ErrPolicyPackAssigned
+		}
+		if _, err := endActiveRollout(tx, id, "", by); err != nil {
+			return err
 		}
 		return tx.Where("id = ?", id).Delete(&models.PolicyPack{}).Error
 	})
@@ -247,6 +252,7 @@ func getPolicyPackVersion(db *gorm.DB, id, version string) (*models.PolicyPackVe
 // it current, for its assignments too. confirmed are the agent types for which
 // the admin accepts that they do not enforce all that the policy locks, or may
 // not work: without one that is needed, the error is a *PolicyConfirmationError.
+// While a rollout is active, it is a *PolicyRolloutActiveError.
 func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint, confirmed ...string) (*models.PolicyPackVersion, error) {
 	content, checksum, err := ValidatePolicy(doc)
 	if err != nil {
@@ -257,17 +263,10 @@ func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint, con
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
 		}
-		// Versions are never deleted, so the count is the last number given
-		// out.
-		var n int64
-		if err := tx.Model(&models.PolicyPackVersion{}).Where("pack_id = ?", id).Count(&n).Error; err != nil {
+		if err := noActiveRollout(tx, id); err != nil {
 			return err
 		}
-		out = &models.PolicyPackVersion{
-			PackID: id, Version: strconv.FormatInt(n+1, 10), Content: content, Checksum: checksum,
-			PublishedBy: publishedBy, PublishedAt: time.Now().UTC(),
-		}
-		if err := tx.Create(out).Error; err != nil {
+		if out, err = addVersion(tx, id, content, checksum, publishedBy); err != nil {
 			return err
 		}
 		return makeCurrent(tx, out, confirmed)
@@ -278,11 +277,25 @@ func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint, con
 	return out, nil
 }
 
+// addVersion stores the next version of a pack, which tx has locked.
+func addVersion(tx *gorm.DB, id, content, checksum string, by uint) (*models.PolicyPackVersion, error) {
+	// Versions are never deleted, so the count is the last number given out.
+	var n int64
+	if err := tx.Model(&models.PolicyPackVersion{}).Where("pack_id = ?", id).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	v := &models.PolicyPackVersion{
+		PackID: id, Version: strconv.FormatInt(n+1, 10), Content: content, Checksum: checksum,
+		PublishedBy: by, PublishedAt: time.Now().UTC(),
+	}
+	return v, tx.Create(v).Error
+}
+
 // Rollback makes an earlier version current again, for the pack's
-// assignments too. confirmed is as for Publish.
-func (s *PolicyPackService) Rollback(id, version string, confirmed ...string) (*models.PolicyPackVersion, error) {
-	var out *models.PolicyPackVersion
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+// assignments too. confirmed is as for Publish. It is for everyone: a rollout
+// that is active ends, and is returned.
+func (s *PolicyPackService) Rollback(id, version string, by uint, confirmed ...string) (out *models.PolicyPackVersion, ended *models.PolicyRollout, err error) {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
 		}
@@ -294,17 +307,33 @@ func (s *PolicyPackService) Rollback(id, version string, confirmed ...string) (*
 		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
 			return err
 		}
+		if ended, err = endActiveRollout(tx, id, version, by); err != nil {
+			return err
+		}
 		out = v
 		return makeCurrent(tx, v, confirmed)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, ended, nil
 }
 
 // makeCurrent puts v in force wherever its pack is assigned.
 func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) error {
+	if err := checkEverywhere(tx, v, confirmed); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.PolicyPack{}).Where("id = ?", v.PackID).Update("current_version", v.Version).Error; err != nil {
+		return err
+	}
+	return tx.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", v.PackID).
+		Updates(map[string]any{"pack_version": v.Version, "checksum": v.Checksum}).Error
+}
+
+// checkEverywhere refuses v if it cannot be in force under one of its pack's
+// assignments.
+func checkEverywhere(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) error {
 	var assignments []models.AgentPolicyAssignment
 	if err := tx.Where("pack_id = ?", v.PackID).Order("project_id IS NOT NULL, project_id").Find(&assignments).Error; err != nil {
 		return err
@@ -320,14 +349,7 @@ func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) e
 	if err := checkServable(v, assignments); err != nil {
 		return err
 	}
-	if err := checkConfirmed(v, assignments, confirmed); err != nil {
-		return err
-	}
-	if err := tx.Model(&models.PolicyPack{}).Where("id = ?", v.PackID).Update("current_version", v.Version).Error; err != nil {
-		return err
-	}
-	return tx.Model(&models.AgentPolicyAssignment{}).Where("pack_id = ?", v.PackID).
-		Updates(map[string]any{"pack_version": v.Version, "checksum": v.Checksum}).Error
+	return checkConfirmed(assignments, confirmed, v)
 }
 
 // checkReplicas refuses a version that a live replica is too old to read: that
@@ -341,22 +363,28 @@ func checkReplicas(tx *gorm.DB, v *models.PolicyPackVersion) error {
 	if needed == 0 {
 		return nil
 	}
+	older, err := olderReplicas(tx, needed)
+	if err != nil || len(older) == 0 {
+		return err
+	}
+	return policyPackInvalid("Nothing was changed, because this policy has settings (%s) that these replicas are too old to read: %s. Upgrade AI Studio there first.",
+		strings.Join(settings, ", "), strings.Join(older, ", "))
+}
+
+// olderReplicas names the live replicas that do not know an agentpolicy.Format.
+func olderReplicas(tx *gorm.DB, format int) ([]string, error) {
 	nodes, err := cluster.LiveNodes(tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var older []string
 	for _, n := range nodes {
 		// Not by its version: that is the host's where Studio is embedded.
-		if n.PolicyFormat == nil || *n.PolicyFormat < needed {
+		if n.PolicyFormat == nil || *n.PolicyFormat < format {
 			older = append(older, fmt.Sprintf("%s (version %q)", n.NodeID, n.Version))
 		}
 	}
-	if len(older) == 0 {
-		return nil
-	}
-	return policyPackInvalid("Nothing was changed, because this policy has settings (%s) that these replicas are too old to read: %s. Upgrade AI Studio there first.",
-		strings.Join(settings, ", "), strings.Join(older, ", "))
+	return older, nil
 }
 
 // Assignments lists the assignments of packID (every pack when empty), by
@@ -451,7 +479,8 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 }
 
 // assignableVersion locks the pack and returns its current version, if that may
-// be assigned to target. If version is set, it must be that one.
+// be assigned to target. If version is set, it must be that one. The version of
+// an active rollout has to be fit for target too.
 func assignableVersion(tx *gorm.DB, packID string, version *string, target models.AgentPolicyAssignment, confirmed []string) (*models.PolicyPackVersion, error) {
 	pack, err := lockPolicyPack(tx, packID)
 	if errors.Is(err, ErrPolicyPackNotFound) {
@@ -470,19 +499,33 @@ func assignableVersion(tx *gorm.DB, packID string, version *string, target model
 	if err != nil {
 		return nil, err
 	}
-	// Where a version with locks is in force it stays so after a downgrade
-	// to Community, but it cannot be put in force anywhere else.
-	if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+	versions := []*models.PolicyPackVersion{v}
+	r, err := activeRollout(tx, packID)
+	if err != nil {
 		return nil, err
 	}
-	if err := checkReplicas(tx, v); err != nil {
-		return nil, err
+	if r != nil {
+		staged, err := getPolicyPackVersion(tx, packID, r.Version)
+		if err != nil {
+			return nil, err
+		}
+		versions = append(versions, staged)
 	}
 	targets := []models.AgentPolicyAssignment{target}
-	if err := checkServable(v, targets); err != nil {
-		return nil, err
+	for _, v := range versions {
+		// Where a version with locks is in force it stays so after a downgrade
+		// to Community, but it cannot be put in force anywhere else.
+		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+			return nil, err
+		}
+		if err := checkReplicas(tx, v); err != nil {
+			return nil, err
+		}
+		if err := checkServable(v, targets); err != nil {
+			return nil, err
+		}
 	}
-	return v, checkConfirmed(v, targets, confirmed)
+	return v, checkConfirmed(targets, confirmed, versions...)
 }
 
 func requireRow(tx *gorm.DB, model, id any, missing string) error {

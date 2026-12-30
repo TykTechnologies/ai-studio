@@ -52,6 +52,8 @@ beforeEach(() => {
     "/policy-packs/draft": draft,
     "/policy-packs/eng/versions": [version("2"), version("1")],
     "/policy-packs/draft/versions": [],
+    "/policy-packs/eng/rollouts": [],
+    "/policy-packs/draft/rollouts": [],
     "/policy-packs/eng/versions/1": { ...version("1"), policy: policyOf("1") },
     "/policy-packs/eng/versions/2": { ...version("2"), policy: policyOf("2") },
     "/policy-assignments": [
@@ -228,6 +230,85 @@ describe("AgentPolicyDetail", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Versions" }));
     fireEvent.click(await screen.findByLabelText("Actions for version 2"));
     expect(await screen.findByRole("menuitem", { name: "Roll back to this version" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  describe("with an active rollout", () => {
+    const rollout = { id: 8, pack_id: "eng", version: "3", group_ids: [4, 5], state: "active", created_at: "2026-12-02T10:00:00Z", created_by_name: "Ada" };
+    beforeEach(() => {
+      routes["/policy-packs/eng/versions"] = [version("3"), version("2"), version("1")];
+      routes["/policy-packs/eng/rollouts"] = [rollout, { ...rollout, id: 7, version: "1", group_ids: [9], state: "cancelled" }];
+    });
+    const banner = () => screen.findByTestId("policy-rollout");
+    const ended = () => {
+      routes["/policy-packs/eng/rollouts"] = [{ ...rollout, state: "completed" }];
+      return answer({ ...rollout, state: "completed" });
+    };
+
+    it("shows the teams, and who gets what", async () => {
+      renderAt("/admin/agent-policies/eng?tab=versions");
+      await waitFor(async () => expect(await banner()).toHaveTextContent("Version 3 goes to some teams first: Platform and Design. Everyone else gets version 2."));
+      expect(await banner()).toHaveTextContent("by Ada");
+      expect(within(screen.getByRole("row", { name: /For some teams/ })).getByText(/^3/)).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Actions for version 3"));
+      expect(await screen.findByRole("menuitem", { name: "Roll back to this version" })).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("completes it once every agent type that needs it is confirmed", async () => {
+      apiClient.post.mockRejectedValueOnce(needs("claude_code")).mockImplementationOnce(ended);
+      renderAt("/admin/agent-policies/eng");
+      fireEvent.click(within(await banner()).getByRole("button", { name: "Complete rollout" }));
+      expect(await screen.findByText("Version 3 replaces version 2 for everyone who gets the policy.")).toBeInTheDocument();
+      expect(apiClient.post).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+      fireEvent.click(await screen.findByLabelText("I accept this for Claude Code"));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      expect(await screen.findByText("Version 3 is now the current version.")).toBeInTheDocument();
+      expect(apiClient.post.mock.calls).toEqual([
+        ["/policy-packs/eng/rollouts/8/complete", { confirmed_agent_types: [] }],
+        ["/policy-packs/eng/rollouts/8/complete", { confirmed_agent_types: ["claude_code"] }],
+      ]);
+      await waitFor(() => expect(screen.queryByTestId("policy-rollout")).not.toBeInTheDocument());
+    });
+
+    it("cancels it, also in the Community Edition", async () => {
+      mockEnterprise = false;
+      apiClient.post.mockImplementationOnce(ended);
+      renderAt("/admin/agent-policies/eng");
+      fireEvent.click(within(await banner()).getByRole("button", { name: "Cancel rollout" }));
+      expect(await screen.findByText(/ go back to version 2\. Version 3 stays/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "End rollout" }));
+      expect(await screen.findByText("The rollout of version 3 is cancelled. Everyone gets version 2.")).toBeInTheDocument();
+      expect(apiClient.post.mock.calls[0][0]).toBe("/policy-packs/eng/rollouts/8/cancel");
+      await waitFor(() => expect(screen.queryByTestId("policy-rollout")).not.toBeInTheDocument());
+    });
+
+    it("shows that someone else ended it", async () => {
+      apiClient.post.mockImplementationOnce(() => {
+        ended();
+        return Promise.reject({ response: { status: 409, data: { errors: [{ detail: "it has ended" }] } } });
+      });
+      renderAt("/admin/agent-policies/eng");
+      fireEvent.click(within(await banner()).getByRole("button", { name: "Cancel rollout" }));
+      fireEvent.click(await screen.findByRole("button", { name: "End rollout" }));
+      expect(await screen.findByText("it has ended")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId("policy-rollout")).not.toBeInTheDocument());
+    });
+
+    it("cannot be ended without the permission to publish", async () => {
+      mockGranted = (p) => p === "policy-packs:read";
+      renderAt("/admin/agent-policies/eng");
+      expect(await banner()).toHaveTextContent("some teams first: #4 and #5");
+      expect(within(await banner()).queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("says that rolling back ends it, and for which teams", async () => {
+      apiClient.post.mockImplementationOnce(() => answer({ ...version("1"), ended_rollout: { ...rollout, state: "cancelled" } }));
+      renderAt("/admin/agent-policies/eng?tab=versions");
+      await action("version 1", "Roll back to this version");
+      expect(await screen.findByText(/It also ends the rollout of version 3: Platform and Design get version 1 too\./)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Roll back" }));
+      expect(await screen.findByText("The rollout of version 3 has ended.")).toBeInTheDocument();
+    });
   });
 
   it("shows why a roll back or a deletion is refused", async () => {
