@@ -139,7 +139,11 @@ func (p *powershell) list(end byte) {
 				p.pos++
 			}
 		case at == '#':
-			p.pos += min(len(rest), strings.IndexAny(rest+"\n", "\r\n"))
+			n := strings.IndexAny(rest, "\r\n")
+			if n < 0 {
+				n = len(rest)
+			}
+			p.pos += n
 		case strings.HasPrefix(rest, "<#"):
 			n := strings.Index(rest, "#>")
 			if n < 0 {

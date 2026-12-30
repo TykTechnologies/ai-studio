@@ -67,6 +67,7 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"many tests":        {shellRules, shell(strings.Repeat("[[ -n a ]];", 9_000))},
 		"many joined lines": {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
 		"many loops":        {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
+		"many comments":     {shellRules, shell(strings.Repeat("#\n", 49_000))},
 		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
 	}
 	for name, c := range maps.Clone(cases) {

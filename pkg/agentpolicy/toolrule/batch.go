@@ -46,13 +46,14 @@ func set(names string) map[string]bool {
 //
 // PowerShell also finds a batch file without its extension, in a directory too.
 func (l *line) batch(words []word, more bool) bool {
+	if l.os != "windows" {
+		return false
+	}
 	name := strings.ToLower(words[0].text)
 	extension := func(ends ...string) bool {
 		return slices.ContainsFunc(ends, func(end string) bool { return strings.HasSuffix(name, end) })
 	}
 	switch {
-	case l.os != "windows":
-		return false
 	case extension(".cmd", ".bat"):
 	case !l.powershell || realNames[name] || extension(".exe", ".com", ".ps1"):
 		return false
