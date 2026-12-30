@@ -93,6 +93,18 @@ describe("VendorIdentities", () => {
     expect(await screen.findByTestId("vendor-identity-1")).toBeInTheDocument();
   });
 
+  test("an action that ends after a new search shows that search", async () => {
+    let removed;
+    apiClient.delete.mockImplementationOnce(() => new Promise((resolve) => (removed = resolve)));
+    renderIt();
+    fireEvent.click(await screen.findByLabelText("Remove the Studio user of octo-ana"));
+    fireEvent.click(screen.getByLabelText(/^Only without/));
+    await waitFor(() => expect(lastParams().unmapped).toBe(true));
+    await act(async () => removed({}));
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(3));
+    expect(lastParams().unmapped).toBe(true);
+  });
+
   test("imports a CSV file and names the lines that were left out", async () => {
     renderIt();
     await screen.findByTestId("vendor-identity-1");
@@ -105,6 +117,19 @@ describe("VendorIdentities", () => {
     expect(screen.getByText("Line 5: no Studio user has this email address")).toBeInTheDocument();
     expect(apiClient.post).toHaveBeenCalledWith(`${path}/import`, { csv: text });
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+  });
+
+  test("shows the first of many lines that were left out", async () => {
+    renderIt();
+    await screen.findByTestId("vendor-identity-1");
+    const refused = Array.from({ length: 150 }, (_, i) => ({ line: i + 2, reason: "no" }));
+    apiClient.post.mockResolvedValue({ data: { mapped: 0, unchanged: 0, refused } });
+    const file = new File(["x"], "users.csv", { type: "text/csv" });
+    file.text = () => Promise.resolve("x");
+    fireEvent.change(screen.getByLabelText("CSV file for GitHub Copilot"), { target: { files: [file] } });
+    expect(await screen.findByText("Line 101: no")).toBeInTheDocument();
+    expect(screen.queryByText("Line 102: no")).not.toBeInTheDocument();
+    expect(screen.getByText("and 50 more")).toBeInTheDocument();
   });
 
   test("someone who can only read cannot change anything", async () => {

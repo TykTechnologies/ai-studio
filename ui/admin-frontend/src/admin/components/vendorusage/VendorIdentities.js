@@ -83,14 +83,18 @@ const IdentityDialog = ({ vendor, identity, onClose, onSaved }) => {
   );
 };
 
+// A file can have 20,000 lines.
+const MAX_REFUSED = 100;
+
 const ImportResult = ({ result, onClose }) => (
   <Alert severity={result.refused.length ? "warning" : "success"} onClose={onClose}>
     {`${result.mapped} set, ${result.unchanged} already as in the file, ${result.refused.length} left out.`}
     {result.refused.length > 0 && (
       <Box component="ul" sx={{ m: 0, pl: 2, maxHeight: 200, overflowY: "auto" }}>
-        {result.refused.map((r) => (
+        {result.refused.slice(0, MAX_REFUSED).map((r) => (
           <li key={r.line}>{`Line ${r.line}: ${r.reason}`}</li>
         ))}
+        {result.refused.length > MAX_REFUSED && <li>{`and ${result.refused.length - MAX_REFUSED} more`}</li>}
       </Box>
     )}
   </Alert>
@@ -127,7 +131,10 @@ const VendorIdentities = ({ vendor, canWrite }) => {
     }
   }, [vendor.id, query]);
 
+  // An action reads the list as it is searched when the action ends.
+  const reload = useRef(load);
   useEffect(() => {
+    reload.current = load;
     load();
     return () => {
       latest.current += 1;
@@ -145,7 +152,7 @@ const VendorIdentities = ({ vendor, canWrite }) => {
     setImported(null);
     try {
       await action();
-      await load();
+      await reload.current();
     } catch (err) {
       setError(errorDetail(err, failed));
     } finally {

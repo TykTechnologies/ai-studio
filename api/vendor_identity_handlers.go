@@ -182,7 +182,9 @@ func (a *API) setVendorIdentity(c *gin.Context) {
 	if before != nil {
 		change.Old = before
 	}
-	audit.ReportChange(c, change)
+	if before == nil || before.UserID != after.UserID {
+		audit.ReportChange(c, change)
+	}
 	c.Status(http.StatusNoContent)
 }
 

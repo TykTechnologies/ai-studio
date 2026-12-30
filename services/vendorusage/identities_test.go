@@ -85,7 +85,7 @@ func TestAccounts_Postgres(t *testing.T) {
 		assert.Equal(t, before.ID, after.ID)
 		assert.Equal(t, ben, whose("octo-ana#1"), "mapped again")
 
-		for _, id := range []string{"99", "", "octo-ana", "01"} {
+		for _, id := range []string{"99", "", "octo-ana", "01", "%", "_"} {
 			_, _, err = MapAccount(db, copilot.ID, id, "ben@example.com")
 			assert.ErrorIs(t, err, ErrNoAccount, id)
 		}
@@ -97,6 +97,8 @@ func TestAccounts_Postgres(t *testing.T) {
 		}
 		for _, vendor := range []string{"anthropic", "nobody"} {
 			_, _, err = MapAccount(db, vendor, "1", "ana@example.com")
+			assert.ErrorIs(t, err, ErrInvalid)
+			_, err = UnmapAccount(db, vendor, "1")
 			assert.ErrorIs(t, err, ErrInvalid)
 			_, err = Accounts(db, vendor)
 			assert.ErrorIs(t, err, ErrInvalid)

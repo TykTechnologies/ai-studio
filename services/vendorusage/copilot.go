@@ -85,6 +85,9 @@ type copilotUser struct {
 func fetchCopilot(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error) {
 	for again := true; ; again = false {
 		links, err := copilotLinks(ctx, a, day)
+		if err == nil && len(links) == 0 && !again {
+			return nil, errors.New("the answer is not as expected: the day had a report, and then none")
+		}
 		if err != nil || len(links) == 0 {
 			return nil, err
 		}
@@ -142,6 +145,10 @@ func copilotRows(out []models.VendorUsageDay, seen map[int64]bool, file []byte, 
 			return n
 		}
 		clients := must(s, u.Clients, "totals_by_client")
+		if len(clients) > maxPages {
+			s.fail("totals_by_client has too many entries")
+			clients = nil
+		}
 		for _, c := range clients {
 			add(&row.Requests, count(c.Requests, "totals_by_client.request_count"))
 			tokens := must(s, c.Tokens, "totals_by_client.token_usage")
@@ -219,8 +226,6 @@ func copilotFile(ctx context.Context, a *Account, link string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("a download link is not as expected")
 	}
-	a.largest = maxCopilotFile
-	defer func() { a.largest = 0 }()
-	body, _, err := a.Do(req)
+	body, _, err := a.do(req, maxCopilotFile, fileTimeout)
 	return body, err
 }

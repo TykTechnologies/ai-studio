@@ -66,6 +66,7 @@ func TestVendorIdentities(t *testing.T) {
 	assert.Equal(t, "2026-12-01", *got.Data[0].LastDay)
 
 	call("PUT", path+"/1", gin.H{"email": "ana@example.com"}, http.StatusNoContent, nil)
+	call("PUT", path+"/1", gin.H{"email": "ana@example.com"}, http.StatusNoContent, nil)
 	call("PUT", path+"/1", gin.H{"email": "nobody@example.com"}, http.StatusBadRequest, nil)
 	call("PUT", path+"/1", gin.H{}, http.StatusBadRequest, nil)
 	call("PUT", path+"/99", gin.H{"email": "ana@example.com"}, http.StatusNotFound, nil)

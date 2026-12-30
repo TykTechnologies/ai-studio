@@ -130,11 +130,9 @@ func MapAccount(db *gorm.DB, vendor, id, email string) (before, after *models.Ve
 		return nil, nil, err
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
-		accounts, err := Accounts(tx, vendor)
-		if err != nil {
+		if known, err := hasAccount(tx, vendor, id); err != nil {
 			return err
-		}
-		if !slices.ContainsFunc(accounts, func(a VendorAccount) bool { return a.ID == id }) {
+		} else if !known {
 			return ErrNoAccount
 		}
 		users, err := usersByEmail(tx, []string{email})
@@ -162,8 +160,25 @@ func MapAccount(db *gorm.DB, vendor, id, email string) (before, after *models.Ve
 	return before, after, nil
 }
 
+// hasAccount: the vendor's user is mapped or was in any usage.
+func hasAccount(tx *gorm.DB, vendor, id string) (bool, error) {
+	if _, err := strconv.ParseUint(id, 10, 63); err != nil {
+		return false, nil // no pattern gets into the query
+	}
+	var mapped []models.VendorIdentity
+	if err := tx.Where("vendor = ? AND actor = ?", vendor, id).Limit(1).Find(&mapped).Error; err != nil || len(mapped) > 0 {
+		return err == nil, err
+	}
+	var used []models.VendorUsageDay
+	err := tx.Select("id").Where("vendor = ? AND actor_type = ? AND actor LIKE ?", vendor, models.VendorActorUser, "%"+accountMark+id).Limit(1).Find(&used).Error
+	return len(used) > 0, err
+}
+
 // UnmapAccount removes a mapping. It returns ErrNoAccount if there is none.
 func UnmapAccount(db *gorm.DB, vendor, id string) (*models.VendorIdentity, error) {
+	if err := identityVendor(vendor); err != nil {
+		return nil, err
+	}
 	var gone []models.VendorIdentity
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("vendor = ? AND actor = ?", vendor, id).Find(&gone).Error; err != nil {
@@ -220,14 +235,15 @@ func (e emailUsers) one(email string) (uint, error) {
 // mapAccounts sets the Studio users of a vendor's users, and returns the
 // mappings of these users before and after.
 func mapAccounts(tx *gorm.DB, vendor string, users map[string]uint) (before, after map[string]models.VendorIdentity, err error) {
+	ids := slices.Sorted(maps.Keys(users))
 	read := func() (map[string]models.VendorIdentity, error) {
-		var rows []models.VendorIdentity
-		if err := tx.Where("vendor = ?", vendor).Find(&rows).Error; err != nil {
-			return nil, err
-		}
 		out := map[string]models.VendorIdentity{}
-		for _, r := range rows {
-			if _, ok := users[r.Actor]; ok {
+		for some := range slices.Chunk(ids, lookupBatch) {
+			var rows []models.VendorIdentity
+			if err := tx.Where("vendor = ? AND actor IN ?", vendor, some).Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, r := range rows {
 				out[r.Actor] = r
 			}
 		}
@@ -237,7 +253,7 @@ func mapAccounts(tx *gorm.DB, vendor string, users map[string]uint) (before, aft
 		return nil, nil, err
 	}
 	var rows []models.VendorIdentity
-	for _, id := range slices.Sorted(maps.Keys(users)) {
+	for _, id := range ids {
 		if old, ok := before[id]; !ok || old.UserID != users[id] {
 			rows = append(rows, models.VendorIdentity{Vendor: vendor, Actor: id, UserID: users[id]})
 		}

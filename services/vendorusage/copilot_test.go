@@ -73,9 +73,9 @@ func TestCopilot_Day(t *testing.T) {
 	assert.EqualValues(t, 12_500_000_000, *rows[0].CostNanos)
 	assert.Equal(t, "login1#1", rows[0].Actor)
 	require.NotNil(t, rows[0].Requests)
-	assert.GreaterOrEqual(t, *rows[0].Requests, int64(5), "of all clients")
-	assert.GreaterOrEqual(t, *rows[0].InputTokens, int64(3900))
-	assert.GreaterOrEqual(t, *rows[0].OutputTokens, int64(1200))
+	assert.EqualValues(t, 5, *rows[0].Requests, "of all clients")
+	assert.EqualValues(t, 3900, *rows[0].InputTokens)
+	assert.EqualValues(t, 1200, *rows[0].OutputTokens)
 }
 
 func TestCopilot_EmptyDay(t *testing.T) {
@@ -116,6 +116,15 @@ func TestCopilot_ExpiredLink(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 	assert.Equal(t, [2]int{2, 2}, *n, "with a new link")
+
+	// The first answer had a report, so this is not a day without use.
+	_, _, _, err = fetchGitHub(t, func(n int) fixture {
+		if n == 1 {
+			return links
+		}
+		return loadFixture(t, "github-copilot/users-1-day-empty.json")
+	}, always(refused))
+	require.ErrorContains(t, err, "not as expected")
 
 	_, _, n, err = fetchGitHub(t, always(links), always(refused))
 	require.ErrorContains(t, err, "could not be downloaded")
@@ -171,6 +180,7 @@ func TestCopilot_Errors(t *testing.T) {
 		{`"user_id":2000001`, `"id":1`}, {`"user_id":2000001`, `"user_id":0`}, {`"user_id":2000001`, `"user_id":2000002`}, {`"user_login":"octo-ana"`, `"login":"a"`}, {`"user_login":"octo-ana"`, `"user_login":""`},
 		{`"user_login":"octo-ana"`, `"user_login":"a#1"`}, {`"day":"2026-12-01"`, `"day":"2026-12-02"`}, {`"day":"2026-12-01"`, `"date":"2026-12-01"`}, {`"ai_credits_used":1.5`, `"credits":1.5`}, {`"ai_credits_used":1.5`, `"ai_credits_used":null`},
 		{`"user_initiated_interaction_count":3`, `"interactions":3`}, {`"totals_by_client":[]`, `"clients":[]`}, {`"totals_by_client":[]`, `"totals_by_client":[{"request_count":1}]`}, {`"totals_by_client":[]`, `"totals_by_client":[{"request_count":-1,"token_usage":{"prompt_tokens_sum":1,"output_tokens_sum":1}}]`},
+		{`"totals_by_client":[]`, `"totals_by_client":[` + strings.Repeat(`{"request_count":1,"token_usage":{"prompt_tokens_sum":1,"output_tokens_sum":1}},`, maxPages) + `{"request_count":1,"token_usage":{"prompt_tokens_sum":1,"output_tokens_sum":1}}]`},
 		{`{"user_id":2000002`, `{"user_id":2000002,`},
 	} {
 		require.Contains(t, file.Response.BodyText, c[0])
@@ -209,6 +219,16 @@ func TestCopilot_KeyConfigAndTest(t *testing.T) {
 	u, err := url.Parse(copilot.URL)
 	require.NoError(t, err)
 	assert.Equal(t, "https", u.Scheme)
+}
+
+// Only 204 says that there was no use.
+func TestCopilot_EmptyAnswer(t *testing.T) {
+	netguardtest.AllowInternal(t)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	a := &Account{Key: "k", URL: server.URL, Config: map[string]string{organizationField: "o"}, wait: noWait}
+	_, err := copilot.Fetch(context.Background(), a, dec1)
+	assert.ErrorContains(t, err, "the answer is empty")
 }
 
 // Only a file can be larger than other answers.
