@@ -76,7 +76,7 @@ func TestIdentityBudgetAlerts_Postgres(t *testing.T) {
 		assert.Empty(t, one.raise(at(7.9)))
 		assert.Equal(t, []any{80.0}, one.raise(at(8)))
 		assert.Equal(t, map[string]any{"budget_id": 1.0, "scope": "user", "key": b.Key, "name": "Dev", "threshold": 80.0, "spent": 8.0,
-			"budget": 10.0, "period": "monthly", "period_start": "2026-09-01T00:00:00Z", "period_end": "2026-10-01T00:00:00Z",
+			"budget": 10.0, "mode": "enforce", "period": "monthly", "period_start": "2026-09-01T00:00:00Z", "period_end": "2026-10-01T00:00:00Z",
 			"timestamp": one.events[0]["timestamp"]}, one.events[0])
 		assert.Empty(t, one.raise(at(9)), "once per period")
 		assert.Empty(t, two.raise(at(9)), "another replica leads now")
@@ -90,6 +90,7 @@ func TestIdentityBudgetAlerts_Postgres(t *testing.T) {
 		assert.Equal(t, "User Budget Alert: Dev at 80% Usage", stored[0].Title)
 		assert.Contains(t, stored[0].Content, "The user Dev has reached 80% of their monthly budget.")
 		assert.Contains(t, stored[1].Content, "The user Dev has used up their monthly budget.")
+		assert.Contains(t, stored[1].Content, "Microgateways now refuse their requests")
 		assert.Contains(t, stored[1].Content, "September 1, 2026 to September 30, 2026")
 		assert.Equal(t, "/admin/identity-budgets", stored[0].Link)
 		require.Len(t, trail.records, 1)
@@ -117,6 +118,18 @@ func TestIdentityBudgetAlerts_Postgres(t *testing.T) {
 			Period: budget.PeriodWeekly, PeriodStart: start, PeriodEnd: start.AddDate(0, 0, 7).Add(-time.Second)}
 		assert.Equal(t, []any{5.0, 50.0}, one.raise(codex))
 		assert.Equal(t, "team/reviewer", one.events[0]["name"], "Studio has no name for it")
+
+		// Log-only mode refuses nothing, and the alert doesn't say so.
+		_, err = one.UpdateBudgetBehaviour(context.Background(), models.BudgetScopeIdentity, 5, func(s *models.BudgetBehaviour) { s.Mode = models.BudgetModeLogOnly })
+		require.NoError(t, err)
+		logOnly := codex
+		logOnly.ID, logOnly.Key, logOnly.Usage = 5, "codex", 4
+		assert.Equal(t, []any{80.0, 100.0}, one.raise(logOnly))
+		assert.Equal(t, "log_only", one.events[1]["mode"])
+		var last models.Notification
+		require.NoError(t, db.Order("id DESC").First(&last).Error)
+		assert.Contains(t, last.Content, "log-only mode: their requests go on")
+		assert.NotContains(t, last.Content, "now refuse")
 
 		// Nothing to compare with.
 		zero, mixed := codex, codex

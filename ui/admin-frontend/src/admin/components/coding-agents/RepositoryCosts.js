@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Table, TableBody, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import Section from "../common/Section";
 import { codingSessionService } from "../../services/codingSessionService";
 import { StyledTableCell, StyledTableHeaderCell, StyledTableRow } from "../../styles/sharedStyles";
+import { useLoaded } from "../agent-policies/useAgentPolicies";
 import { formatTokens } from "../agent-tracing/sessionFilters";
 import { apiError, formatMoney } from "./format";
 
@@ -11,38 +12,20 @@ const FEW = 10;
 // What coding agents cost per repository from start to end (YYYY-MM-DD), in
 // both editions (TAS-114). The clients name the repositories.
 const RepositoryCosts = ({ start, end }) => {
-  const [usage, setUsage] = useState({ rows: null, truncated: false });
-  const [error, setError] = useState("");
+  const { data, error } = useLoaded(
+    useCallback(() => codingSessionService.usageByRepository({ start_date: start, end_date: end }), [start, end]),
+  );
   const [all, setAll] = useState(false);
+  useEffect(() => setAll(false), [start, end]);
 
-  useEffect(() => {
-    let current = true;
-    setAll(false);
-    codingSessionService
-      .usageByRepository({ start_date: start, end_date: end })
-      .then((res) => {
-        if (!current) return;
-        setUsage(res);
-        setError("");
-      })
-      .catch((err) => {
-        if (!current) return;
-        setUsage({ rows: null, truncated: false });
-        setError(apiError(err, "Could not load the cost by repository."));
-      });
-    return () => {
-      current = false;
-    };
-  }, [start, end]);
-
-  const rows = usage.rows || [];
+  const rows = data?.rows || [];
   return (
     <Section title="Cost by repository">
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         All calls of coding agents in the period that name a repository, for every App, user and agent.
       </Typography>
-      {error && <Alert severity="error">{error}</Alert>}
-      {usage.rows && rows.length === 0 && (
+      {error && <Alert severity="error">{apiError(error, "Could not load the cost by repository.")}</Alert>}
+      {data && rows.length === 0 && (
         <Typography variant="body2" color="text.secondary">
           No client named a repository in this period.
         </Typography>
@@ -78,7 +61,7 @@ const RepositoryCosts = ({ start, end }) => {
           {all ? "Show fewer" : `Show all ${rows.length}`}
         </Button>
       )}
-      {usage.truncated && (
+      {data?.truncated && (
         <Alert severity="info" sx={{ mt: 1 }}>
           Only the most expensive repositories are here. Choose a shorter period to see others.
         </Alert>

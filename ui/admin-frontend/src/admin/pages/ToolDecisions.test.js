@@ -55,7 +55,7 @@ beforeEach(() => {
   apiClient.put.mockImplementation((_, body) => Promise.resolve({ data: { data: (settings = { ...settings, ...body }) } }));
   apiClient.get.mockImplementation((url) => {
     if (url === "/tool-decisions") return answer();
-    if (url === "/tool-decision-settings") return Promise.resolve({ data: { data: settings } });
+    if (url === "/tool-decision-settings") return Promise.resolve(settings).then((data) => ({ data: { data } }));
     if (url === "/agent-types") return Promise.resolve({ data: { data: [{ id: "claude_code", name: "Claude Code" }] } });
     return Promise.resolve({ data: { data: [{ id: "1", attributes: { name: "Ada" } }] } });
   });
@@ -213,6 +213,39 @@ describe("ToolDecisions", () => {
     await screen.findByText(/^Decisions are kept for 90 days/);
     await choose("Time", "Last 90 days");
     await waitFor(() => expect(requests().at(-1)).toEqual({ days: 90 }));
+  });
+
+  it("opens a link to all that is kept with one request", async () => {
+    settings.retention_days = 90;
+    renderAt("?range=kept");
+    await row("Ada");
+    expect(requests().map((r) => r.days)).toEqual([90]);
+    expect(screen.getByRole("combobox", { name: "Time" })).toHaveTextContent("Last 90 days");
+  });
+
+  it("keeps the range of a link that is filtered before the time is known", async () => {
+    let known;
+    settings = new Promise((resolve) => (known = () => resolve({ retention_days: 90 })));
+    renderAt("?range=kept");
+    await choose("Outcome", "Deny");
+    expect(screen.getByTestId("url")).toHaveTextContent("?range=kept&outcome=deny");
+    expect(requests()).toEqual([]);
+    known();
+    expect(await last(1)).toMatchObject({ days: 90, outcome: "deny" });
+  });
+
+  it.each([
+    ["30 days are kept", () => {}],
+    ["the time is not known", () => (settings = Promise.reject(new Error("no")))],
+  ])("opens a link to all that is kept with the longest range if %s", async (_, change) => {
+    change();
+    renderAt("?range=kept");
+    await row("Ada");
+    expect(requests().map((r) => r.days)).toEqual([30]);
+    expect(screen.getByRole("combobox", { name: "Time" })).toHaveTextContent("Last 30 days");
+    await choose("Outcome", "Deny");
+    expect(await last(2)).toMatchObject({ days: 30, outcome: "deny" });
+    expect(screen.getByTestId("url")).toHaveTextContent("?range=30d&outcome=deny");
   });
 
   it("shows the upgrade panel in the Community Edition and asks for nothing", async () => {

@@ -60,6 +60,53 @@ func (b *BudgetDetails) member(appID uint) (uint, bool) {
 	return id, ok
 }
 
+// syncedSettings are the settings of a budget as the control plane last sent
+// them; the zero value is those of a budget without any.
+type syncedSettings struct{ budget.EdgeBudgetSettings }
+
+func (b *BudgetDetails) of(scope models.BudgetScope, id uint) syncedSettings {
+	return syncedSettings{b.load().settings[budgetOwner{scope, id}]}
+}
+
+// ofApp is of for an App's own budget: that of a project member's App is the
+// member's.
+func (b *BudgetDetails) ofApp(appID uint) syncedSettings {
+	if member, ok := b.member(appID); ok {
+		return b.of(models.BudgetScopeProjectMember, member)
+	}
+	return b.of(models.BudgetScopeApp, appID)
+}
+
+// amount is the budget's amount, which the configuration may have as
+// configured: that says 0 for a log-only budget, and can be older.
+func (s syncedSettings) amount(configured float64) float64 {
+	if s.Limit != nil {
+		return *s.Limit
+	}
+	return configured
+}
+
+// wouldBlock is why a log-only budget would refuse whatever the spend is, ""
+// when it would not.
+func wouldBlock(s syncedSettings, name string) string {
+	switch {
+	case s.Mode != models.BudgetModeLogOnly:
+		return ""
+	case s.Block != "":
+		return s.Block
+	case s.Limit != nil && *s.Limit <= 0:
+		return name + " exceeded (budget is 0)"
+	}
+	return ""
+}
+
+// refusesAll reports whether the budget enforces an amount of 0. Its block says
+// so too, but a sync can bring the settings without the blocks, when the control
+// plane could not work them out.
+func (s syncedSettings) refusesAll() bool {
+	return s.Mode != models.BudgetModeLogOnly && s.Limit != nil && *s.Limit <= 0
+}
+
 // refusal is err, the refusal of a budget that is used up, with its details.
 func (b *BudgetDetails) refusal(of budget.BlockingBudget, err error) *budget.Refusal {
 	s := b.load().settings[budgetOwner{of.Scope, of.ScopeID}]

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -26,6 +27,32 @@ type BudgetSettings struct {
 	// Applied says whether this installation uses the settings of this kind
 	// of budget. When false they are only stored.
 	Applied bool `json:"applied"`
+	// Mode is "enforce" (requests over the budget are refused) or "log_only"
+	// (they go on and are counted). Teams and projects have none: their
+	// enforcement setting is with their budget.
+	Mode string `json:"mode,omitempty" enums:"enforce,log_only"`
+	// ModeAvailable says whether the mode of this budget can be changed here.
+	ModeAvailable bool `json:"mode_available"`
+	// LogOnlyHits are the requests that log-only mode let through in the
+	// current budget period, up to an hour late; left out when there are none.
+	LogOnlyHits *BudgetLogOnlyHits `json:"log_only_hits,omitempty"`
+	// SomeEdgesWithoutLogOnlyBudgets says that a connected Microgateway
+	// predates log-only mode: it counts no hits, and applies a change of the
+	// mode of an App's, LLM's or project member's budget only once it gets its
+	// configuration again. Left out when it could not be checked.
+	SomeEdgesWithoutLogOnlyBudgets *bool `json:"some_edges_without_log_only_budgets,omitempty"`
+	// EdgesWithoutLogOnlyBudgets lists those Microgateways, only for callers
+	// who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutLogOnlyBudgets []services.OlderProjectEdge `json:"edges_without_log_only_budgets,omitempty"`
+}
+
+// BudgetLogOnlyHits counts the requests that a budget in log-only mode would
+// have refused in one budget period.
+type BudgetLogOnlyHits struct {
+	Count       int64     `json:"count"`
+	PeriodStart time.Time `json:"period_start"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	LastSeenAt  time.Time `json:"last_seen_at"`
 }
 
 // BudgetSettingsBody is the settings of one budget.
@@ -38,6 +65,9 @@ type BudgetSettingsPatch struct {
 	// AlertThresholds are up to 10 different whole percentages from 1 to 100.
 	// An empty list returns to the default.
 	AlertThresholds *[]int `json:"alert_thresholds"`
+	// Mode is "enforce" or "log_only". Teams and projects have none, and a
+	// project role is not enough to change that of a member's budget.
+	Mode *string `json:"mode" enums:"enforce,log_only"`
 }
 
 // budgetSettingsLicensed answers 402 in the Community Edition.
@@ -49,7 +79,7 @@ func budgetSettingsLicensed(c *gin.Context) bool {
 	return false
 }
 
-func (a *API) writeBudgetSettings(c *gin.Context, scope models.BudgetScope, b models.BudgetBehaviour, err error) {
+func (a *API) writeBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint, b models.BudgetBehaviour, err error) {
 	switch {
 	case errors.Is(err, services.ErrInvalidBudgetBehaviour):
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -61,20 +91,81 @@ func (a *API) writeBudgetSettings(c *gin.Context, scope models.BudgetScope, b mo
 		if thresholds == nil {
 			thresholds = []int{}
 		}
-		c.JSON(http.StatusOK, BudgetSettingsBody{Data: BudgetSettings{
-			AlertThresholds: thresholds, DefaultAlertThresholds: budget.DefaultAlertThresholds(), Applied: a.service.AppliesBudgetBehaviour(scope),
-		}})
+		out := BudgetSettings{AlertThresholds: thresholds, DefaultAlertThresholds: budget.DefaultAlertThresholds(), Applied: a.service.AppliesBudgetBehaviour(scope)}
+		if scope != models.BudgetScopeTeam && scope != models.BudgetScopeProject {
+			a.addBudgetMode(c, &out, scope, id, b.Mode)
+		}
+		c.JSON(http.StatusOK, BudgetSettingsBody{Data: out})
 	}
+}
+
+// addBudgetMode adds the mode of the budget of (scope, id) and what goes with
+// it. Failing to read that does not fail the request, which may have saved a
+// change already.
+func (a *API) addBudgetMode(c *gin.Context, out *BudgetSettings, scope models.BudgetScope, id uint, mode string) {
+	out.Mode, out.ModeAvailable = models.BudgetModeEnforce, a.service.AppliesBudgetLogOnly(scope)
+	if mode == models.BudgetModeLogOnly {
+		out.Mode = mode
+	}
+	ctx := c.Request.Context()
+	if hits, err := a.service.LogOnlyBudgetHits(ctx, scope, id); err != nil {
+		logger.Errorf("budget settings: hits of %s %d in log-only mode: %v", scope, id, err)
+	} else if hits != nil {
+		out.LogOnlyHits = &BudgetLogOnlyHits{Count: hits.Count, PeriodStart: hits.PeriodStart, FirstSeenAt: hits.FirstSeenAt, LastSeenAt: hits.LastSeenAt}
+	}
+	if !out.ModeAvailable || a.service.EdgeService == nil {
+		return
+	}
+	namespace, ok := a.budgetNamespace(c, scope, id)
+	if !ok {
+		return
+	}
+	edges, err := a.service.EdgeService.EdgesWithoutLogOnlyBudgets(ctx, namespace)
+	if err != nil {
+		logger.Errorf("budget settings: listing older Microgateways: %v", err)
+		return
+	}
+	some := len(edges) > 0
+	out.SomeEdgesWithoutLogOnlyBudgets = &some
+	if a.holds(c, authz.Read("edges")) {
+		out.EdgesWithoutLogOnlyBudgets = edges
+	}
+}
+
+// budgetNamespace is the edge namespace of a budget's App or LLM, "" (every
+// edge) for one that has none, and false if it cannot be read.
+func (a *API) budgetNamespace(c *gin.Context, scope models.BudgetScope, id uint) (string, bool) {
+	var model any = &models.App{}
+	where := "id = ?"
+	switch scope {
+	case models.BudgetScopeApp:
+	case models.BudgetScopeProjectMember:
+		where = "id = (SELECT app_id FROM project_members WHERE id = ?)"
+	case models.BudgetScopeLLM:
+		model = &models.LLM{}
+	default:
+		return "", true
+	}
+	var namespaces []string
+	if err := a.service.DB.WithContext(c.Request.Context()).Model(model).Where(where, id).Pluck("namespace", &namespaces).Error; err != nil {
+		logger.Errorf("budget settings: namespace of %s %d: %v", scope, id, err)
+		return "", false
+	}
+	if len(namespaces) == 0 {
+		return "", true
+	}
+	return namespaces[0], true
 }
 
 // showBudgetSettings answers a GET for the budget of (scope, id).
 func (a *API) showBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint) {
 	b, err := a.service.GetBudgetBehaviour(c.Request.Context(), scope, id)
-	a.writeBudgetSettings(c, scope, b, err)
+	a.writeBudgetSettings(c, scope, id, b, err)
 }
 
-// patchBudgetSettings answers a PATCH for the budget of (scope, id).
-func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint) {
+// patchBudgetSettings answers a PATCH for the budget of (scope, id). mayMode
+// says whether the caller may change its mode, which can switch off a refusal.
+func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint, mayMode bool) {
 	var in BudgetSettingsPatch
 	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 	d.DisallowUnknownFields() // a setting that is not known here must not seem to be saved
@@ -82,12 +173,28 @@ func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id u
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
 		return
 	}
+	if in.Mode != nil {
+		switch {
+		case !mayMode:
+			projectRoleLimit(c, "a project role may not change the mode of a member's budget: this needs projects write")
+			return
+		case *in.Mode != models.BudgetModeEnforce && *in.Mode != models.BudgetModeLogOnly:
+			simpleError(c, http.StatusBadRequest, "Bad Request", "mode must be "+models.BudgetModeEnforce+" or "+models.BudgetModeLogOnly)
+			return
+		case *in.Mode == models.BudgetModeLogOnly && scope != models.BudgetScopeTeam && scope != models.BudgetScopeProject && !a.service.AppliesBudgetLogOnly(scope):
+			simpleError(c, http.StatusConflict, "Conflict", "this installation cannot apply log-only mode to budgets and would go on refusing requests")
+			return
+		}
+	}
 	b, err := a.service.UpdateBudgetBehaviour(c.Request.Context(), scope, id, func(b *models.BudgetBehaviour) {
+		if in.Mode != nil {
+			b.Mode = *in.Mode
+		}
 		if in.AlertThresholds != nil {
 			b.Thresholds = *in.AlertThresholds
 		}
 	})
-	a.writeBudgetSettings(c, scope, b, err)
+	a.writeBudgetSettings(c, scope, id, b, err)
 }
 
 // budgetObject returns the :id of the path once the object exists.
@@ -98,7 +205,7 @@ func (a *API) budgetObject(c *gin.Context, model any) (uint, bool) {
 	}
 	var n int64
 	if err := a.service.DB.WithContext(c.Request.Context()).Model(model).Where("id = ?", id).Count(&n).Error; err != nil {
-		a.writeBudgetSettings(c, "", models.BudgetBehaviour{}, err)
+		a.writeBudgetSettings(c, "", 0, models.BudgetBehaviour{}, err)
 		return 0, false
 	}
 	if n == 0 {
@@ -161,7 +268,7 @@ func (a *API) updateBudgetSettings(scope models.BudgetScope, model any) gin.Hand
 		if scope == models.BudgetScopeApp {
 			app, err := a.service.GetAppByID(id)
 			if err != nil {
-				a.writeBudgetSettings(c, scope, models.BudgetBehaviour{}, err)
+				a.writeBudgetSettings(c, scope, id, models.BudgetBehaviour{}, err)
 				return
 			}
 			if app.ManagedByProject {
@@ -170,7 +277,7 @@ func (a *API) updateBudgetSettings(scope models.BudgetScope, model any) gin.Hand
 				return
 			}
 		}
-		a.patchBudgetSettings(c, scope, id)
+		a.patchBudgetSettings(c, scope, id, true)
 	}
 }
 
@@ -206,7 +313,7 @@ func (a *API) getProjectBudgetSettings(c *gin.Context) {
 // @Security BearerAuth
 func (a *API) updateProjectBudgetSettings(c *gin.Context) {
 	if p, ok := a.loadVisibleProject(c, authz.Write("projects")); ok {
-		a.patchBudgetSettings(c, models.BudgetScopeProject, p.ID)
+		a.patchBudgetSettings(c, models.BudgetScopeProject, p.ID, true)
 	}
 }
 
@@ -257,7 +364,7 @@ func (a *API) getProjectMemberBudgetSettings(c *gin.Context) {
 }
 
 // @Summary Change the settings of a project member's budget
-// @Description Changes the settings sent; omitted ones stay. Needs projects write or a Lead role on the project, as the member's allocation does. Enterprise.
+// @Description Changes the settings sent; omitted ones stay. Needs projects write or a Lead role on the project, as the member's allocation does; the mode needs projects write. Enterprise.
 // @Tags budget-settings
 // @Accept json
 // @Produce json
@@ -269,15 +376,16 @@ func (a *API) getProjectMemberBudgetSettings(c *gin.Context) {
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /projects/{id}/members/{user_id}/budget-settings [patch]
 // @Security BearerAuth
 func (a *API) updateProjectMemberBudgetSettings(c *gin.Context) {
-	p, _, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectLead)
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectLead)
 	if !ok {
 		return
 	}
 	if id, ok := a.projectMemberBudget(c, p.ID); ok {
-		a.patchBudgetSettings(c, models.BudgetScopeProjectMember, id)
+		a.patchBudgetSettings(c, models.BudgetScopeProjectMember, id, full)
 	}
 }
 
@@ -309,6 +417,7 @@ func (a *API) getProjectAgentMemberBudgetSettings(c *gin.Context) {
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /projects/{id}/members/agents/{app_id}/budget-settings [patch]
 // @Security BearerAuth
 func (a *API) updateProjectAgentMemberBudgetSettings(c *gin.Context) {
@@ -358,6 +467,7 @@ func (a *API) getIdentityBudgetSettings(c *gin.Context) {
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /identity-budget-settings/{scope}/{key} [patch]
 // @Security BearerAuth
 func (a *API) updateIdentityBudgetSettings(c *gin.Context) {
@@ -365,7 +475,7 @@ func (a *API) updateIdentityBudgetSettings(c *gin.Context) {
 		return
 	}
 	if id, ok := a.identityBudgetParam(c); ok {
-		a.patchBudgetSettings(c, models.BudgetScopeIdentity, id)
+		a.patchBudgetSettings(c, models.BudgetScopeIdentity, id, true)
 	}
 }
 

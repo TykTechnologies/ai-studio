@@ -128,6 +128,24 @@ describe("VendorUsage", () => {
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/vendor-connectors/1"));
   });
 
+  test("lists the users of a vendor without email addresses once it has a connector", async () => {
+    const named = [vendors[0], { ...vendors[1], no_email: true }];
+    const answer = (data) =>
+      apiClient.get.mockImplementation((path) =>
+        Promise.resolve({ data: path === "/vendor-connectors" ? { data, vendors: named } : { data: [], total: 0, unmapped: 0 } }),
+      );
+    answer([connector()]);
+    const { unmount } = renderPage();
+    await screen.findByTestId("vendor-connector-1");
+    expect(screen.queryByText("Users of Vendor two")).not.toBeInTheDocument();
+    unmount();
+    answer([connector({ vendor: "two" })]);
+    renderPage();
+    expect(await screen.findByText("Users of Vendor two")).toBeInTheDocument();
+    expect(await screen.findByText("No use is imported yet.")).toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenLastCalledWith("/vendor-identities/two", expect.anything());
+  });
+
   test("someone who can only read has no actions", async () => {
     mockCan = (p) => p === P.VENDOR_USAGE_READ;
     respond([connector()]);

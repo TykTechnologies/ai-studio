@@ -47,7 +47,8 @@ type Source interface {
 	// edges of edgeNamespace.
 	ServesNamespace(appNamespace, edgeNamespace string) bool
 	// AppConfig is an App as an edge receives it for a credential. app
-	// needs what Rows loads.
+	// needs what Rows loads. nil means that it could not be read: the caller
+	// must stop, so that the edge asks again.
 	AppConfig(app *models.App) *pb.AppConfig
 	// NodeID is the replica's cluster node ID.
 	NodeID() string
@@ -153,6 +154,13 @@ func Rows(ctx context.Context, db *gorm.DB, afterID uint, limit int, changedSinc
 	if err := db.Where("credential_id IN ?", ids).
 		Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters").
 		Order("id").Find(&apps).Error; err != nil {
+		return nil, err
+	}
+	loaded := make([]*models.App, len(apps))
+	for i := range apps {
+		loaded[i] = &apps[i]
+	}
+	if err := models.ReadAppBudgetModes(db, loaded...); err != nil {
 		return nil, err
 	}
 	byCredential := make(map[uint]*models.App, len(apps))

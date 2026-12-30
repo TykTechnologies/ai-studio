@@ -3632,6 +3632,8 @@ TABLE usage_daily_state
   column `day` date
   column `through_id` integer NOT NULL
   column `sealed_at` datetime NOT NULL
+  column `records` integer NOT NULL DEFAULT 0
+  column `purged` integer NOT NULL DEFAULT 0
   constraint PRIMARY KEY (`day`)
   autoindex origin=pk unique=1 (day)
 TABLE user_external_identities

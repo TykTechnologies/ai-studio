@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/microgateway_management"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
@@ -794,8 +795,8 @@ func (s *MicrogatewayManagementServer) convertLLMToPB(llm *database.LLM) *pb.LLM
 	}
 
 	var monthlyBudget *float64
-	if llm.MonthlyBudget > 0 {
-		monthlyBudget = &llm.MonthlyBudget
+	if amount := edgeBudgetDetails.of(models.BudgetScopeLLM, llm.ID).amount(llm.MonthlyBudget); amount > 0 {
+		monthlyBudget = &amount
 	}
 
 	// The same test as models.LLM.HasRequestFilters, which the proxy uses
@@ -849,7 +850,7 @@ func (s *MicrogatewayManagementServer) convertAppToPB(app *database.App) *pb.App
 		Description:    app.Description,
 		OwnerEmail:     app.OwnerEmail,
 		IsActive:       app.IsActive,
-		MonthlyBudget:  app.MonthlyBudget,
+		MonthlyBudget:  edgeBudgetDetails.ofApp(app.ID).amount(app.MonthlyBudget),
 		BudgetResetDay: int32(app.BudgetResetDay),
 		RateLimitRpm:   int32(app.RateLimitRPM),
 		AllowedIps:     allowedIPs,

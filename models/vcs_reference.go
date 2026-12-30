@@ -34,8 +34,8 @@ type WorkUnitRepository struct {
 func (WorkUnitRepository) TableName() string { return "work_unit_repositories" }
 
 // VCSReport is the working copy tyk-ai reported for a session, which can come
-// before the session's first call. A session has the latest one, until
-// ExpiresAt.
+// before the session's first call. It is for the session's calls that say none
+// themselves. A session has the latest one, until ExpiresAt.
 type VCSReport struct {
 	ID         uint      `json:"id" gorm:"primaryKey"`
 	AppID      uint      `json:"app_id" gorm:"not null;uniqueIndex:idx_vcs_reports_session,priority:1"`

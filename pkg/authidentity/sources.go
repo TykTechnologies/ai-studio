@@ -213,6 +213,9 @@ func SingleHeader(h http.Header, name string) string {
 	return vals[0]
 }
 
+// SessionID is a session id as a call has it, and false if no call can have it.
+func SessionID(v string) (string, bool) { return sessionID(v) }
+
 func sessionID(v string) (string, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" || len(v) > maxSessionID {

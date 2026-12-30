@@ -554,6 +554,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
 		signIn.POST("/tool-rules/decisions", a.handleToolDecisions) // with its own limits
+		signIn.POST("/vcs-report", a.handleVCSReport)               // with its own limits
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -1256,6 +1257,10 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-connectors/:id/resume", authz.Write("vendor-usage"), a.resumeVendorConnector)
 	v1.POST("/vendor-connectors/:id/test", authz.Execute("vendor-usage"), a.testVendorConnector)
 	v1.POST("/vendor-connectors/:id/run", authz.Execute("vendor-usage"), a.runVendorConnector)
+	v1.GET("/vendor-identities/:vendor", authz.Read("vendor-usage"), a.listVendorIdentities)
+	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
+	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
+	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
 
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)

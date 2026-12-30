@@ -126,11 +126,14 @@ func TestBudgetSyncService_Settings(t *testing.T) {
 		{Scope: models.BudgetScopeTeam, ScopeID: 1, BudgetExhaustion: downgrade},
 	}, p.Settings.Budgets)
 
-	// Settings that cannot be read are left out; edges keep theirs.
+	// Without the settings a log-only budget could be sent as one to enforce,
+	// so edges keep all they have.
+	s.add(models.LLMChatRecord{AppID: apps[0].ID, Cost: 10000, TimeStamp: s.now.Add(-time.Hour)})
 	require.NoError(t, s.db.Migrator().DropTable(&models.BudgetBehaviour{}))
 	p, _ = s.sync()
 	assert.Nil(t, p.Settings)
-	assert.True(t, p.BlocksIncluded)
+	assert.Len(t, p.AppBudgets, 1, "the spend is sent")
+	assert.False(t, p.BlocksIncluded || p.LLMIncluded || p.IdentityIncluded)
 }
 
 // The leader hands the figures it sends to the alerts, outside the sync.

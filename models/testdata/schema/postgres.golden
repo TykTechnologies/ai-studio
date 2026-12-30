@@ -3904,6 +3904,8 @@ TABLE usage_daily_state
   column day date(date) nullable=NO
   column through_id bigint(int8) nullable=NO precision=64 scale=0
   column sealed_at timestamp with time zone(timestamptz) nullable=NO
+  column records bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column purged bigint(int8) nullable=NO precision=64 scale=0 default=0
 TABLE user_external_identities
   constraint user_external_identities_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_user_external_identities_subject ON user_external_identities USING btree (issuer_id, subject)

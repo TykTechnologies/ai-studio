@@ -97,6 +97,15 @@ func BindHandler(ctx context.Context) context.Context {
 	return ctx
 }
 
+// HandlerOnly returns a context with the handler of ctx's records and nothing
+// else of ctx, for records made long after its request.
+func HandlerOnly(ctx context.Context) context.Context {
+	if h, ok := ctx.Value(handlerKey{}).(AnalyticsHandler); ok && h != nil {
+		return WithHandler(context.Background(), h)
+	}
+	return context.Background()
+}
+
 // handlerFor returns the handler for ctx's records (WithHandler's, else the
 // global one) and the function to call once the record has been handed over:
 // the global handler is read under handlerMu, held until then.

@@ -537,7 +537,7 @@ func init() {
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Alerts for changed tool definitions and instruction files of coding agents. Write approves a version, which stops its alerts."})
 	Register(Resource{Key: "vendor-usage", Label: "Vendor usage", Group: "Governance", Actions: crudx, Sensitive: true, Privileged: true, ReadByDefault: true,
-		Description: "Usage and seat costs that coding-agent vendors report per user, and bypass findings. Write manages the connectors and their vendor keys, and acknowledges findings; execute tests and runs a connector."})
+		Description: "Usage and seat costs that coding-agent vendors report per user, and bypass findings. Write manages the connectors and their vendor keys, says which Studio user a vendor's user is, and acknowledges findings; execute tests and runs a connector."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

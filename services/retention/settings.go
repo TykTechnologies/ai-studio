@@ -27,16 +27,26 @@ var (
 	ErrNotConfirmed = fmt.Errorf("%w: removing compliance events has to be confirmed (confirm: true)", ErrInvalid)
 )
 
-// Service reads and saves the settings, and seals days (seal.go).
+// Service reads and saves the settings, seals days (seal.go) and deletes what
+// has expired (purge.go).
 type Service struct {
 	db   *gorm.DB
 	conf config.PerformanceConfig
 	wait func(context.Context, time.Duration) error // sleep, except in tests
+	// now is the time that decides what has expired; in a pass, see pass.
+	now   func() time.Time
+	clock func() reading // readClock, except in tests
+	watch *clockWatch
+	// lateAfter is how long after a seal AddLate moves nothing: reportTime,
+	// except in tests.
+	lateAfter time.Duration
 }
 
 // New returns the service. conf says how long performance rollups are kept.
 func New(db *gorm.DB, conf config.PerformanceConfig) *Service {
-	return &Service{db: db, conf: conf, wait: sleep}
+	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime}
+	s.now = func() time.Time { return s.clock().wall }
+	return s
 }
 
 // Settings returns the setting of every data set, in the order of

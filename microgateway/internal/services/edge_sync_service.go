@@ -817,7 +817,8 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 		// Initialize budget usage from control server's current_period_usage
 		// This ensures edge budget enforcement respects usage tracked by the control plane
 		// Note: CurrentPeriodUsage comes in dollars, but we store as dollars * 10000 for consistency
-		if pbApp.MonthlyBudget > 0 {
+		// A log-only budget comes as 0, but with its usage: it may enforce again.
+		if pbApp.MonthlyBudget > 0 || pbApp.CurrentPeriodUsage > 0 {
 			now := time.Now()
 			// Use app's BudgetStartDate to calculate the correct budget period
 			// This ensures budget resets are properly reflected on the edge
