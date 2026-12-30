@@ -781,7 +781,12 @@ func (h *HybridGatewayService) Stop() {
 // This ensures the App exists in local SQLite for subsequent LLM access checks.
 // Uses upsert semantics - creates if not exists, updates if exists.
 func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error {
-	return storePulledApp(h.db, pbApp)
+	started := time.Now()
+	if err := storePulledApp(h.db, pbApp); err != nil {
+		return err
+	}
+	h.appRefresh.done(uint(pbApp.Id), started, h.appRefreshTTL(), nil)
+	return nil
 }
 
 // errNoAppStore: an App the control plane sent cannot be stored, as there

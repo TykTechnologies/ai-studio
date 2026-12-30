@@ -77,7 +77,7 @@ func TestGetAppByID_RefreshesTheApp(t *testing.T) {
 	require.EqualValues(t, 1, hub.calls.Load())
 
 	// An App in use is refreshed ahead of the TTL, once, without a wait.
-	hub.delay = 50 * time.Millisecond
+	hub.delay = 400 * time.Millisecond
 	time.Sleep(time.Duration(float64(ttl)*refreshAheadFraction) + 20*time.Millisecond)
 	for range 5 {
 		start := time.Now()
@@ -150,6 +150,14 @@ func TestGetAppByID_StoresEveryGrant(t *testing.T) {
 			assert.Equal(t, want, n, table)
 		}
 	}
+}
+
+// The validation of an App's key brings the App: it is not asked about again.
+func TestGetAppByID_AKeysValidationCounts(t *testing.T) {
+	h, hub, id, name := appRefreshFixture(t, time.Minute)
+	require.NoError(t, h.storeAppFromPullOnMiss(readyAppNamed(id, "validated").App))
+	assert.Equal(t, "validated", name())
+	assert.Zero(t, hub.calls.Load())
 }
 
 func TestGetAppByID_BoundsTheQuestionsUnderWay(t *testing.T) {

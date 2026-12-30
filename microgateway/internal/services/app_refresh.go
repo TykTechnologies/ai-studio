@@ -76,10 +76,7 @@ func (h *HybridGatewayService) refreshApp(id uint) {
 	if h.credentials != nil && h.credentials.Trusted(now) {
 		return // full credential sync brings every changed App
 	}
-	ttl := h.cacheConfig.TokenCacheTTL // also with the token cache off
-	if ttl <= 0 {
-		ttl = appRefreshDefaultTTL
-	}
+	ttl := h.appRefreshTTL()
 
 	r := &h.appRefresh
 	r.mu.Lock()
@@ -100,6 +97,15 @@ func (h *HybridGatewayService) refreshApp(id uint) {
 	}
 	r.mu.Unlock()
 	h.fetchApp(resolver, id, ttl)
+}
+
+// appRefreshTTL is how often an App is asked about, with the token cache off
+// too.
+func (h *HybridGatewayService) appRefreshTTL() time.Duration {
+	if ttl := h.cacheConfig.TokenCacheTTL; ttl > 0 {
+		return ttl
+	}
+	return appRefreshDefaultTTL
 }
 
 // fetchApp asks about the App, once for all requests that wait for it. With
@@ -136,7 +142,7 @@ func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uin
 	}
 	if resp.Status != pb.ProvisionTokenClientResponse_READY {
 		if resp.AppId != uint32(id) {
-			return nil // the control plane is older than this question
+			return nil // an older control plane, or a namespace without a license
 		}
 		if h.db == nil {
 			return errNoAppStore
@@ -180,7 +186,8 @@ func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uin
 	return nil
 }
 
-// done records a question started at started.
+// done records a question started at started; the validation of an App's key,
+// which brings the App too, counts as one.
 func (r *appRefresher) done(id uint, started time.Time, ttl time.Duration, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

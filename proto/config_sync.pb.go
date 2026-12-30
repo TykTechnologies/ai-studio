@@ -361,8 +361,8 @@ type ProvisionTokenClientRequest struct {
 	// app_id asks for an App of any kind as it is now: one the edge serves for
 	// a token and has not refreshed for a while. The answer is READY, with the
 	// App (which may be inactive), or REFUSED with the App's ID when the edge's
-	// namespace has no such App. An older control plane answers REFUSED
-	// without it.
+	// namespace has no such App. Without the ID, REFUSED says nothing about the App:
+	// the control plane is older, or the namespace has no license.
 	AppId         uint32 `protobuf:"varint,8,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
