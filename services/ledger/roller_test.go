@@ -955,12 +955,20 @@ func TestStartIntegrityRetention(t *testing.T) {
 	require.NoError(t, db.Create([]*models.IntegrityAlertSession{
 		{AlertID: 1, AppID: 1, SessionID: "old", SeenAt: now.AddDate(0, 0, -3)}, {AlertID: 1, AppID: 1, SessionID: "new", SeenAt: now.AddDate(0, 0, -1)},
 	}).Error)
+	seen := now.AddDate(0, 0, -100)
+	require.NoError(t, db.Create(&models.InstructionFileVersion{Name: "CLAUDE.md", ContentHash: []byte("h"),
+		IntegrityVersion: models.IntegrityVersion{FirstSeenAt: seen, LastSeenAt: seen}}).Error)
+	files := func() (n int64) {
+		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Count(&n).Error)
+		return n
+	}
 	left := func() (out []string) {
 		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &out).Error)
 		return out
 	}
 	StartIntegrityRetention(db, &leader{}, 2)()
 	assert.Equal(t, []string{"new", "old"}, left(), "another replica leads")
+	assert.EqualValues(t, 1, files())
 	if !config.IsEnterprise() {
 		return
 	}
@@ -968,4 +976,5 @@ func TestStartIntegrityRetention(t *testing.T) {
 	defer stop()
 	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"new"}, left())
+	assert.Eventually(t, func() bool { return files() == 0 }, 10*time.Second, 10*time.Millisecond)
 }

@@ -83,15 +83,6 @@ func (t versionTable) store(tx *gorm.DB, rows any) error {
 	return tx.Clauses(t.seen()).CreateInBatches(rows, 100).Error
 }
 
-// prune deletes the versions nobody approved that have no alert and were not
-// seen for pendingPinRetention.
-func (t versionTable) prune(db *gorm.DB, now time.Time) (int64, error) {
-	res := db.Where("status = ? AND last_seen_at < ?", IntegrityPending, now.UTC().Add(-pendingPinRetention)).
-		Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = "+t.name+".id)", t.kind).
-		Delete(t.model)
-	return res.RowsAffected, res.Error
-}
-
 // forget takes the calls off the rows that queries find and that still have them.
 func (t versionTable) forget(db *gorm.DB, queries ...*gorm.DB) error {
 	for i, q := range queries {
@@ -637,7 +628,10 @@ func mergeFlags(a, b []string) []string { return distinct(slices.Concat(a, b)) }
 // alert and were not seen for pendingPinRetention. Every replica may run it at
 // any time.
 func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
-	return toolVersions.prune(db, now)
+	res := db.Where("status = ? AND last_seen_at < ?", IntegrityPending, now.UTC().Add(-pendingPinRetention)).
+		Where("NOT EXISTS (SELECT 1 FROM integrity_alerts a WHERE a.kind = ? AND a.version_id = tool_definition_pins.id)", IntegrityToolDefinition).
+		Delete(&ToolDefinitionPin{})
+	return res.RowsAffected, res.Error
 }
 
 // forgetIntegritySpans takes an App's spans off the tool definitions and

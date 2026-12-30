@@ -62,7 +62,8 @@ func StartRetention(db *gorm.DB, leader partition.Leader, notify Notifier) (stop
 }
 
 // StartIntegrityRetention removes the sessions of integrity alerts after days,
-// the metadata retention of agent tracing, on the leading replica, until stop.
+// the metadata retention of agent tracing, and the instruction files that
+// nobody needs any more, on the leading replica, until stop.
 // It does so with tracing and the ledger off too. In Community Edition it does
 // nothing.
 func StartIntegrityRetention(db *gorm.DB, leader partition.Leader, days int) (stop func()) {
@@ -74,7 +75,11 @@ func StartIntegrityRetention(db *gorm.DB, leader partition.Leader, days int) (st
 		if !leader.IsLeader() {
 			return nil
 		}
-		_, err := models.PruneIntegritySessions(db.WithContext(ctx), time.Now().Add(-time.Duration(days)*24*time.Hour))
+		db, now := db.WithContext(ctx), time.Now()
+		if _, err := models.PruneIntegritySessions(db, now.Add(-time.Duration(days)*24*time.Hour)); err != nil {
+			return err
+		}
+		_, err := models.PruneInstructionFiles(db, now)
 		return err
 	})
 }

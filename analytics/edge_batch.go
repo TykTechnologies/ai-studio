@@ -334,9 +334,6 @@ func (h *DatabaseHandler) pruneEdgeBatches(now time.Time) {
 	if _, err := models.PruneToolDefinitionPins(h.db, now); err != nil {
 		logger.Warnf("Could not prune tool definitions that nobody approved: %s", sanitizeError(err))
 	}
-	if _, err := models.PruneInstructionFiles(h.db, now); err != nil {
-		logger.Warnf("Could not prune instruction files that nobody approved: %s", sanitizeError(err))
-	}
 }
 
 // RecordEdgeBatch implements EdgeBatchRecorder: the primary stores the batch
