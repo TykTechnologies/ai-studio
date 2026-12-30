@@ -29,6 +29,7 @@ func AnalyticsModels() []interface{} {
 		&IntegrityAlertSession{},
 		&IntegrityAlertLimit{},
 		&IntegrityToolWatch{},
+		&GovernanceOutbox{}, // the events about the alerts
 		// The repositories the records and sessions name.
 		&VCSRepository{},
 		&WorkUnitRepository{},
