@@ -346,7 +346,7 @@ customElements.define('mcp-server-selector', MCPServerSelector);
 
 ## Gateway Integration
 
-Plugin resource associations are included in the config snapshot sent to gateways. Each `AppConfig` includes a `plugin_resources` field:
+Plugin resource associations are included in the config snapshot sent to gateways. A later change reaches gateways on 2.4 with the App, [without a push](./edge-gateways.md#why-changes-wait-for-a-push). Each `AppConfig` includes a `plugin_resources` field:
 
 ```protobuf
 message PluginResourceAssociation {

@@ -908,8 +908,11 @@ Files: `proto/config_sync.proto`, `proto/common.proto`,
    answer goes through `storeApps`, the fingerprinted store of the sync, so an
    unchanged App is not written. A refusal that names the App means the
    namespace has no such App: the edge drops its copy, unless an edge plugin
-   stored it (no `kind`). Both paths store every grant of the App, but not its
-   tracing settings or plugin resources: those wait for a push.
+   stored it (no `kind`). Both paths store every grant of the App, and its
+   tracing settings and plugin resources when the hub says it sends them in
+   full (`AppConfig.settings_complete`); with an older hub the edge keeps what
+   its last snapshot had. Only the guardrail capability, exceptions and prompt
+   templates of an App wait for a push.
 7. **Compatibility.** An old hub answers `Unimplemented`: the edge logs it
    and stays on demand. An old edge never calls the RPC. Combined with
    Phase 3, the synced list is what a restarted edge validates against.

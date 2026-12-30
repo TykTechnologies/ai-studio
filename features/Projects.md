@@ -30,7 +30,7 @@ Projects are separate from Teams (`models.Group`). Teams keep their meaning (acc
 | D3 | A project has a name, a unique budget code, a description, Leads and Coordinators, an asset set (LLMs, tools, datasources, MCP servers, model routers, semantic routers, plugin resources), a budget ceiling (amount, period, start date, enforcement) and a default member allocation. The asset set is privacy-checked as a whole. |
 | D4 | Invite only in v1. Invites go to users or email addresses. Teams are not invited: being in a team does not make someone part of a billable project. |
 | D5 | Accepting an invite creates a pre-approved member App with one key. Assets are copied into it (materialized, not resolved live) and are read-only on the App. |
-| D6 | An asset change updates every member App in one transaction. An administrator must push to edges (no automatic push); the project shows the impact and the pending push. |
+| D6 | An asset change updates every member App in one transaction. Edges get it as any App edit, without a push; the project shows the impact first. (Changed 2026-12: an administrator had to push, and the project showed the pending push.) |
 | D7 | One key per member App, bound to its project for good, revocable and rotatable like any App credential. |
 | D8 | Personal key: global setting `personal_keys_enabled` (default off). A user with two or more active memberships may create one. It works with `X-Tyk-Project: <budget code>`; without the header it charges the user's default project. It is suspended (not deleted) when the setting is off or the user drops to one membership, and resumes when both conditions hold again. |
 | D9 | `X-Tyk-Project` is also accepted on a member App's key and on a pinned App's key, but only naming that App's own project; anything else is 403. On an unpinned ordinary App it is 403: fail closed, never silently ignored. |
@@ -85,7 +85,7 @@ The first release is **SchemaVersion 56** (additive; `MinReaderSchemaVersion` st
 
 **Leave / remove**: the member App is deactivated (credential off) and kept for history and reports. Rejoining needs a new invite and reactivates the same App with the current assets. **Suspend / reactivate** (administrator, Lead or Coordinator) switches the credential off and on.
 
-**Asset change** (administrator or Lead): preview first (affects N member Apps, M on edges in which namespaces). One transaction then updates every member App. The App changes go to pending changes, stamped with the project's Workspace, and an administrator pushes them to edges. A Lead may add only assets they could use in an App of their own (their portal catalogue entitlements) and may remove any. Removing an asset removes it from every member App at once.
+**Asset change** (administrator or Lead): preview first (affects N member Apps, M on edges in which namespaces). One transaction then updates every member App. Edges get the App changes without a push, as any App edit ([Why changes wait for a push](../docs/site/docs/edge-gateways.md#why-changes-wait-for-a-push)); only what the assets point to (models, tools, data sources) is staged. A Lead may add only assets they could use in an App of their own (their portal catalogue entitlements) and may remove any. Removing an asset removes it from every member App at once.
 
 **Allocation change** (administrator or Lead): a new default changes every member still on the default; an override changes one member. Applied as the member App's budget.
 
@@ -129,7 +129,7 @@ A project can list the agent types its LLM requests should come from. `AgentType
 - **Notifications**: every 10 minutes the leader replica reads the last 24 hours of `unexpected` chat records (`RunUnexpectedAgentTypeAlerts`, `services/unexpected_agent_types.go`; `projects.UnexpectedAgentTypes`). Administrators and the project's Leads get one notification per project, agent type and UTC day of its latest call (`agent_type_unexpected:<project>:<day>:<type>:<user>`), for at most 10 types per project and day in one run, verified ones first. The evidence, time and App in the text are those of one call: the latest with the strongest evidence (verified, detected, declared). A type that is on the list by now is left out. Calls without a type (`unknown`) and calls refused for their type, which have no chat record, raise none.
 - Usage recorded later, for async batches and background responses, has no flag. The request that creates them is checked.
 - **Writing** needs `projects` write; a Lead can't set it. New types must be in the agent type catalog (400 otherwise); stored ones stay valid when their type leaves it.
-- **Edges** get the rule with the App config, so a change needs a push. Edges without the capability `expected_agent_types_v1` ignore it; `GET /projects/:id/older-edges` lists them in `without_agent_types`. An edge that can't read its stored list logs a warning with the App id, and expects nothing.
+- **Edges** get the rule with the App config. A change touches the project's Apps (`touchProjectApps`), so it arrives as an App edit, without a push. Edges without the capability `expected_agent_types_v1` ignore it; `GET /projects/:id/older-edges` lists them in `without_agent_types`. An edge that can't read its stored list logs a warning with the App id, and expects nothing.
 
 ## 6. Enforcement
 
@@ -181,13 +181,13 @@ A project can list the agent types its LLM requests should come from. `AgentType
 
 **Portal** (Projects section, D15): a **Projects** nav item with a badge for pending invites; **Invites** (project, budget code, invited by, assets, allocation, expiry; Join or Decline); **My projects** (name, budget code, my spend against my allocation this period, status); a **project page** with the key (copy, rotate, last used), a quick-start snippet (base URL, key, the project's LLM slugs, OpenAI and Anthropic SDK examples), what you can use, my usage (never other members' spend) and Leave. The page never says "App" or "credential". A **personal key panel** appears only when the user is eligible: key, default project, header example with SDK default headers. The Apps list excludes member Apps. Chat has a per-session project selector in the chat header.
 
-**Admin**: a Workspace-scoped **Projects** page with the governance overview on top and the list below; a create wizard; project detail tabs **Overview** (governance), **Members**, **Invites**, **Assets** (impact preview and pending-push link), **Budget**, **Activity** (audit filtered to the project) and **Settings** (with the expected agent types). Assets and allocation controls are editable for Leads and read-only for Coordinators. The App form has a "Charge to project" pin field on ordinary Apps (administrators only); member Apps show a read-only "Managed by project X" banner. The user page has a Projects tab. **Settings > Projects** holds `personal_keys_enabled` and `require_project`.
+**Admin**: a Workspace-scoped **Projects** page with the governance overview on top and the list below; a create wizard; project detail tabs **Overview** (governance), **Members**, **Invites**, **Assets** (impact preview), **Budget**, **Activity** (audit filtered to the project) and **Settings** (with the expected agent types). Assets and allocation controls are editable for Leads and read-only for Coordinators. The App form has a "Charge to project" pin field on ordinary Apps (administrators only); member Apps show a read-only "Managed by project X" banner. The user page has a Projects tab. **Settings > Projects** holds `personal_keys_enabled` and `require_project`.
 
 ## 11. Governance
 
 One set of numbers everywhere: the same period rules as budgets, the same mixed-currency handling (a mixed period shows the per-currency split and a warning) and the same "one request, one project" rule. **Totals reconcile**: for any range, the sum over projects plus unattributed spend equals total spend.
 
-- **Organization overview** (top of Projects): spend in projects this month against unattributed spend; projects over budget or blocking; pending pushes for project Apps; a row per project (budget code, Workspace, spend against ceiling, forecast, allocated against ceiling, active and total members, tokens, requests, 30-day trend, flags).
+- **Organization overview** (top of Projects): spend in projects this month against unattributed spend; projects over budget or blocking; a row per project (budget code, Workspace, spend against ceiling, forecast, allocated against ceiling, active and total members, tokens, requests, 30-day trend, flags).
 - **Project Overview tab**: spend against ceiling with the period dates, forecast, allocated and unallocated, active members, cost per active member; spend over time by model or by member (top 5 and other); token mix (prompt, response, cache read, cache write); members table; spend by model and LLM; API against chat; the assets with their privacy level and how many members hold each.
 - **Member drill-down**: one member's spend and tokens over time in the project, models used, current allocation.
 - **User view** (admin user page, Projects tab): the user's spend in each project and outside projects, for any range.
@@ -241,7 +241,7 @@ Admin (Enterprise; Community Edition answers 402):
 | `GET/POST /api/v1/projects`, `GET/PATCH/DELETE /api/v1/projects/:id` | CRUD (`projects.ProjectInput`; `clear_monthly_budget` and `clear_default_member_allocation` set those to none) |
 | `POST /api/v1/projects/:id/archive`, `/unarchive` | Archive |
 | `PUT/GET /api/v1/projects/by-external-id/:eid` | Operator/Terraform apply and read (no DELETE by external ID) |
-| `GET/PUT /api/v1/projects/:id/assets`, `POST /api/v1/projects/:id/assets/impact`, `GET /api/v1/projects/:id/pending-push` | Asset set, preview, pending push |
+| `GET/PUT /api/v1/projects/:id/assets`, `POST /api/v1/projects/:id/assets/impact` | Asset set, preview |
 | `GET /api/v1/projects/:id/members`, `PATCH/DELETE /api/v1/projects/:id/members/:user_id` | Members (`status`, `allocation`, `use_default`) |
 | `GET/POST /api/v1/projects/:id/members/agents`, `PATCH/DELETE /api/v1/projects/:id/members/agents/:app_id` | Agent members |
 | `GET/POST /api/v1/projects/:id/invites`, `POST /api/v1/project-invites/:id/resend`, `DELETE /api/v1/project-invites/:id` | Invites |

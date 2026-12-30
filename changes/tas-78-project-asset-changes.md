@@ -8,7 +8,7 @@ Changing a project's assets now changes every member App with it, in one transac
 
 Before applying a change, `POST /api/v1/projects/{id}/assets/impact` previews it without changing anything. It takes the same body as `PUT /api/v1/projects/{id}/assets` and checks it the same way. It returns the assets added and removed, the number of member Apps the change updates, how many of them reach edge gateways, and the edge namespaces involved.
 
-Edges get the change on the next push; nothing is pushed automatically. `GET /api/v1/projects/{id}/pending-push` lists the project's member Apps and pinned Apps that have changed since the last push to a namespace with edges they reach, deleted Apps included. Each entry gives the change and its namespaces. The response also carries the project's Workspace, so the existing push can be limited to that Workspace. Until an administrator pushes, those edges show Pending.
+Edge gateways on 2.4 get the change without a push, within 5 minutes by default, as they get any App edit. See [Why changes wait for a push](docs/site/docs/edge-gateways.md#why-changes-wait-for-a-push).
 
 A burst of configuration changes, such as a large project's asset change, is now folded into fewer configuration snapshot recomputes: the first change is recomputed at once, and the rest arriving within 500 ms in one more recompute.
 

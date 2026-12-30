@@ -144,7 +144,7 @@ curl -X PUT \
 
 When the microgateway runs in edge mode, AI Studio is the source of truth for budgets:
 
-- **Application budgets and periods** arrive with the application configuration pushed from AI Studio.
+- **Application budgets and periods** arrive with the application configuration that AI Studio sends.
 - **Spend** is recorded locally and sent to AI Studio in the analytics pulse. AI Studio adds up spend from every edge and sends each application's total back in the budget sync (`budget.sync`, every 30 seconds by default, `BUDGET_SYNC_INTERVAL` on AI Studio). Each edge keeps the higher of its own figure and AI Studio's, so one edge cannot spend what another already has.
 - **Blocks:** the same sync lists applications every edge must refuse whatever its local numbers say:
   - applications whose budget in AI Studio is 0;
