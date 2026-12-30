@@ -196,6 +196,18 @@ func csrfKey(secret string) ([]byte, error) {
 	return key, nil
 }
 
+// isOAuthClientEndpoint reports whether p is an endpoint an OAuth client posts
+// to, at the root or under a sign-in URL. The per-IP limit and a database outage
+// are answered there in the format of RFC 6749 section 5.2 (OAuthErrorResponse),
+// because client libraries read it.
+func isOAuthClientEndpoint(p string) bool {
+	switch p {
+	case "/oauth/device_authorization", "/oauth/token", "/oauth/revoke":
+		return true
+	}
+	return isSignInOAuthPath(p)
+}
+
 // isSignInOAuthPath reports whether p is an endpoint a coding agent posts to
 // under its sign-in URL: /x/{agent-type}/oauth/{device_authorization, token,
 // revoke}. An agent has no session and no CSRF token, and none of the three

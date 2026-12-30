@@ -1404,7 +1404,8 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 // @Failure 400 {object} OAuthErrorResponse "e.g., invalid_request, invalid_grant"
 // @Failure 401 {object} OAuthErrorResponse "e.g., invalid_client"
 // @Failure 403 {object} OAuthErrorResponse "agent_suspended (jwt-bearer)"
-// @Failure 503 {object} OAuthErrorResponse "temporarily_unavailable (jwt-bearer)"
+// @Failure 429 {object} OAuthErrorResponse "temporarily_unavailable: too many requests from this IP address"
+// @Failure 503 {object} OAuthErrorResponse "temporarily_unavailable"
 // @Router /oauth/token [post]
 func (a *API) handleOAuthToken(c *gin.Context) {
 	// Apply CORS policy (wildcard unless CORS_ALLOWED_ORIGINS is configured)

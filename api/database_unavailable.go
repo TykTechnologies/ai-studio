@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 // running. Handlers write their own 500s; this is the one place their
 // failover errors become a retryable answer. Only an exact 500 not yet
 // written is changed; every other status, and a response already started,
-// passes through, and nothing is buffered.
+// passes through, and nothing is buffered. An OAuth client endpoint answers
+// temporarily_unavailable in the OAuth error format instead.
 //
 // The link between the error and the request is by time, not by request:
 // any statement of the process that found the database unavailable since
@@ -28,7 +30,7 @@ import (
 // (management API, portal, chat); the LLM proxy has its own server.
 func databaseUnavailableMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Writer = &unavailableWriter{ResponseWriter: c.Writer, started: time.Now()}
+		c.Writer = &unavailableWriter{ResponseWriter: c.Writer, started: time.Now(), oauth: isOAuthClientEndpoint(c.Request.URL.Path)}
 		c.Next()
 	}
 }
@@ -38,6 +40,7 @@ func databaseUnavailableMiddleware() gin.HandlerFunc {
 type unavailableWriter struct {
 	gin.ResponseWriter
 	started  time.Time
+	oauth    bool // answer in the OAuth error format
 	replaced bool
 }
 
@@ -50,7 +53,11 @@ func (w *unavailableWriter) WriteHeader(code int) {
 		h.Set("Content-Type", "application/json; charset=utf-8")
 		h.Set("Retry-After", helpers.DatabaseUnavailableRetryAfter)
 		w.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.ResponseWriter.Write(helpers.DatabaseUnavailableBody())
+		body := helpers.DatabaseUnavailableBody()
+		if w.oauth {
+			body, _ = json.Marshal(OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The database is not available; try again shortly."})
+		}
+		_, _ = w.ResponseWriter.Write(body)
 		return
 	}
 	w.ResponseWriter.WriteHeader(code)
