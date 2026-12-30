@@ -891,7 +891,7 @@ func TestSeal_WritersGoOn(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	s := sealService(db)
 	store(t, db, record(sealDay.Add(time.Hour)))
-	reads := []string{"utc_day", "SELECT count(*) FROM `llm_chat_records`", "time_stamp IS NOT NULL", "NOT EXISTS"}
+	reads := []string{"utc_day", "vcs_repository_id IS NOT NULL", "SELECT count(*) FROM `llm_chat_records`", "time_stamp IS NOT NULL", "NOT EXISTS"}
 	var during []string
 	require.NoError(t, db.Callback().Query().After("*").Register("test:write", func(tx *gorm.DB) {
 		for _, read := range reads {
