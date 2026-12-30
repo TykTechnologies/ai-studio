@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -189,30 +190,54 @@ func exampleSignIn(agentType string) string {
 	return exampleStudio + emit.SignInPath + "/" + models.AgentTypeSlug(agentType)
 }
 
-// checkConfirmed refuses v under assignments with a *PolicyConfirmationError,
-// unless every agent type there that needs it is in confirmed.
-func checkConfirmed(v *models.PolicyPackVersion, assignments []models.AgentPolicyAssignment, confirmed []string) error {
-	policy, err := agentpolicy.Parse([]byte(v.Content))
-	if err != nil {
-		return err
-	}
+// checkConfirmed refuses versions of a pack under assignments with a
+// *PolicyConfirmationError, unless every agent type there that needs it for one
+// of them is in confirmed. The error has one report per agent type, with what is
+// true of any of the versions.
+func checkConfirmed(assignments []models.AgentPolicyAssignment, confirmed []string, versions ...*models.PolicyPackVersion) error {
 	var missing []AgentPolicyReport
-	for _, t := range assignedAgentTypes(assignments) {
-		if slices.Contains(confirmed, t) {
-			continue
+	for _, v := range versions {
+		policy, err := agentpolicy.Parse([]byte(v.Content))
+		if err != nil {
+			return err
 		}
-		r, _ := reportAssigned(emit.Input{
-			Policy: policy, AgentType: t, Delivery: policyDelivery(t),
-			AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
-		})
-		if r.NeedsConfirmation {
-			missing = append(missing, r)
+		for _, t := range assignedAgentTypes(assignments) {
+			if slices.Contains(confirmed, t) {
+				continue
+			}
+			r, _ := reportAssigned(emit.Input{
+				Policy: policy, AgentType: t, Delivery: policyDelivery(t),
+				AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
+			})
+			if !r.NeedsConfirmation {
+				continue
+			}
+			if i := slices.IndexFunc(missing, func(m AgentPolicyReport) bool { return m.AgentType == t }); i >= 0 {
+				missing[i].add(r)
+			} else {
+				missing = append(missing, r)
+			}
 		}
 	}
 	if len(missing) > 0 {
 		return &PolicyConfirmationError{Reports: missing}
 	}
 	return nil
+}
+
+// add puts what another version's report says into r.
+func (r *AgentPolicyReport) add(other AgentPolicyReport) {
+	r.Refused = cmp.Or(r.Refused, other.Refused)
+	for _, l := range []struct {
+		to   *[]emit.Warning
+		from []emit.Warning
+	}{{&r.Warnings, other.Warnings}, {&r.NotEnforced, other.NotEnforced}, {&r.MayFail, other.MayFail}} {
+		for _, w := range l.from {
+			if !slices.Contains(*l.to, w) {
+				*l.to = append(*l.to, w)
+			}
+		}
+	}
 }
 
 // PolicyPreviewInput says what to preview of a pack.

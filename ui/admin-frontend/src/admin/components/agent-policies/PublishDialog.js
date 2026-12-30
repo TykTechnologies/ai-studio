@@ -1,11 +1,27 @@
 import React, { useCallback, useState } from "react";
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { useEdition } from "../../context/EditionContext";
 import { PrimaryButton } from "../../styles/sharedStyles";
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName } from "../coding-agents/format";
 import ChangeList from "./ChangeList";
 import { policyProblems } from "./PolicyPreview";
-import { useLoaded } from "./useAgentPolicies";
+import { useLoaded, useTeams } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
 class OtherVersionError extends Error {}
@@ -22,15 +38,20 @@ const Problems = ({ lines }) => (
  * Shows what publishing the policy in text changes, and publishes it. base is
  * the version that the editor started from. The API publishes over any current
  * version, so the dialog checks first that it is still the one it compared
- * with. onPublished gets the new version.
+ * with. onPublished gets the new version. The Enterprise Edition can give it to
+ * some teams first; then onStarted gets the rollout and its teams.
  */
-const PublishDialog = ({ id, text, base, catalog, onClose, onPublished }) => {
+const PublishDialog = ({ id, text, base, catalog, onClose, onPublished, onStarted }) => {
   const load = useCallback(() => agentPolicyService.preview(id, text), [id, text]);
   const { data, error, reload } = useLoaded(load);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(null);
+  const [staged, setStaged] = useState(false);
+  const [chosen, setChosen] = useState([]);
   const confirmation = usePolicyConfirmation();
+  const { isEnterprise } = useEdition();
   const current = data?.current_version || "";
+  const teams = useTeams(isEnterprise && current !== "");
   const agents = (data?.agents || []).filter((a) => a.assigned);
 
   const publish = async () => {
@@ -40,10 +61,12 @@ const PublishDialog = ({ id, text, base, catalog, onClose, onPublished }) => {
       const done = await confirmation.run(async (confirmed) => {
         const policy = await agentPolicyService.get(id);
         if ((policy.current_version || "") !== current) throw new OtherVersionError();
-        return agentPolicyService.publish(id, text, confirmed);
+        if (!staged) return agentPolicyService.publish(id, text, confirmed);
+        return agentPolicyService.startRollout(id, text, chosen.map((g) => g.id), confirmed);
       });
       if (done) {
-        onPublished(done);
+        if (staged) onStarted(done, chosen);
+        else onPublished(done);
         return;
       }
     } catch (err) {
@@ -74,6 +97,35 @@ const PublishDialog = ({ id, text, base, catalog, onClose, onPublished }) => {
                   {data.note}
                 </Alert>
               )}
+              {teams.length > 0 && (
+                <Box sx={{ mb: 3 }}>
+                  <RadioGroup
+                    aria-label="Who gets it"
+                    value={staged ? "teams" : "everyone"}
+                    onChange={(_, value) => setStaged(value === "teams")}
+                  >
+                    <FormControlLabel value="everyone" control={<Radio />} label="Everyone who gets the policy" />
+                    <FormControlLabel value="teams" control={<Radio />} label="Some teams first" />
+                  </RadioGroup>
+                  {staged && (
+                    <Autocomplete
+                      multiple
+                      options={teams}
+                      value={chosen}
+                      getOptionLabel={(g) => g.name || `#${g.id}`}
+                      isOptionEqualToValue={(a, b) => a.id === b.id}
+                      onChange={(_, value) => setChosen(value)}
+                      renderInput={(props) => (
+                        <TextField
+                          {...props}
+                          label="Teams"
+                          helperText={`Their members get the new version wherever the policy applies to them. Everyone else keeps version ${current} until you complete the rollout. Until then, nothing else can be published.`}
+                        />
+                      )}
+                    />
+                  )}
+                </Box>
+              )}
               {agents.length === 0 && (
                 <Typography variant="body2">The policy is not assigned, so nothing changes for agents.</Typography>
               )}
@@ -93,8 +145,8 @@ const PublishDialog = ({ id, text, base, catalog, onClose, onPublished }) => {
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <PrimaryButton onClick={publish} disabled={busy || !data || Boolean(error)}>
-            Publish
+          <PrimaryButton onClick={publish} disabled={busy || !data || Boolean(error) || (staged && chosen.length === 0)}>
+            {staged ? "Start rollout" : "Publish"}
           </PrimaryButton>
         </DialogActions>
       </Dialog>

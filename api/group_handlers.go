@@ -312,7 +312,7 @@ func (a *API) deleteGroup(c *gin.Context) {
 	}
 
 	err = a.service.DeleteGroup(uint(id))
-	if errors.Is(err, services.ErrGroupHasPolicy) {
+	if errors.Is(err, services.ErrGroupHasPolicy) || errors.Is(err, services.ErrGroupInRollout) {
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}

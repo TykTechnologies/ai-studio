@@ -4,6 +4,7 @@ import { Alert, Box, CircularProgress, Tab, Tabs, TextField, Typography } from "
 import PolicyForm from "../components/agent-policies/PolicyForm";
 import PolicyPreview, { usePolicyPreview } from "../components/agent-policies/PolicyPreview";
 import PublishDialog from "../components/agent-policies/PublishDialog";
+import { teamsText } from "../components/agent-policies/assignmentText";
 import { inForceMessage } from "../components/agent-policies/inForceMessage";
 import { NEW_POLICY, format, isObject, parse } from "../components/agent-policies/policyDocument";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
@@ -104,6 +105,11 @@ const AgentPolicyEditor = () => {
           onPublished={(version) => {
             markSaved();
             navigate(details, { state: { message: inForceMessage(version, catalog) } });
+          }}
+          onStarted={(rollout, teams) => {
+            markSaved();
+            const text = `Version ${rollout.version} now goes to ${teamsText(rollout.group_ids, teams)} first.`;
+            navigate(details, { state: { message: { severity: "success", lines: [text] } } });
           }}
         />
       )}
