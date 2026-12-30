@@ -118,7 +118,9 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 				budget.Refusal{Budget: "team monthly budget", Scope: models.BudgetScopeTeam, ScopeID: 4, ResetsAt: x.next, BudgetExhaustion: downgrade})
 			x.refused(x.check(inProject, nil, 0), "budget exceeded: project monthly budget exceeded",
 				budget.Refusal{Budget: "project monthly budget", Scope: models.BudgetScopeProject, ScopeID: 5, ResetsAt: x.next})
-			assert.NotErrorAs(t, x.check(mixed, nil, 0), new(*budget.Refusal), "no budget is used up")
+			err := x.check(mixed, nil, 0)
+			assert.Error(t, err)
+			assert.NotErrorAs(t, err, new(*budget.Refusal), "no budget is used up")
 			x.refused(x.svc.CheckLLMBudget(77), "budget exceeded: LLM weekly budget exceeded",
 				budget.Refusal{Budget: "LLM weekly budget", Scope: models.BudgetScopeLLM, ScopeID: 77, ResetsAt: x.next})
 			x.refused(x.svc.CheckIdentityBudget(5, ""), "budget exceeded: user monthly budget exceeded",
@@ -126,7 +128,7 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 					Mode: models.BudgetModeLogOnly, BudgetExhaustion: logOnly})
 			x.refused(x.svc.CheckIdentityBudget(0, "codex"), "budget exceeded: agent type monthly budget exceeded (budget is 0)",
 				budget.Refusal{Budget: "agent type monthly budget", Scope: models.BudgetScopeIdentity, ScopeID: 22, ResetsAt: x.next})
-			err := x.svc.CheckIdentityBudget(6, "")
+			err = x.svc.CheckIdentityBudget(6, "")
 			assert.EqualError(t, err, "budget exceeded: several currencies")
 			assert.NotErrorAs(t, err, new(*budget.Refusal))
 		}

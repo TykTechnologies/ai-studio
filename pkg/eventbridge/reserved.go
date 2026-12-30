@@ -39,8 +39,8 @@ func IsAgentGovernanceTopic(topic string) bool {
 
 // Prefixes of the budget alert topics (services/budget, services/projects,
 // services/team_budget). Only Studio's budget services raise them; they are
-// reserved like the spend anomaly topics. budget.sync, which Studio sends to
-// edges, is not one of them.
+// reserved like the spend anomaly topics, and so is budget.sync, which Studio
+// sends to edges.
 const (
 	IdentityBudgetTopicPrefix = "budget.identity."
 	ProjectBudgetTopicPrefix  = "budget.project."
@@ -51,6 +51,11 @@ const (
 func IsBudgetAlertTopic(topic string) bool {
 	return strings.HasPrefix(topic, IdentityBudgetTopicPrefix) || strings.HasPrefix(topic, ProjectBudgetTopicPrefix) ||
 		strings.HasPrefix(topic, TeamBudgetTopicPrefix)
+}
+
+// IsBudgetTopic reports a budget topic of Studio's: an alert or budget.sync.
+func IsBudgetTopic(topic string) bool {
+	return topic == BudgetSyncTopic || IsBudgetAlertTopic(topic)
 }
 
 // IsGuardrailAlertTopic reports a guardrail alert topic.
@@ -91,7 +96,7 @@ const IdentityDenialTopic = "identity.denied"
 
 // PluginPublishRefusal returns why a plugin may not publish an event on
 // topic, or "" when it may: guardrail alerts and outcomes, spend anomaly
-// events, agent governance events, budget alerts, credential.changed and oauth.tokens.revoked are raised by AI
+// events, agent governance events, budget alerts, budget.sync, credential.changed and oauth.tokens.revoked are raised by AI
 // Studio only, and tokenauth.user.provision and identity.denied are sent by edges only. Both
 // plugin event servers (Studio's and the gateway's) refuse with it.
 func PluginPublishRefusal(topic string) string {
@@ -106,6 +111,8 @@ func PluginPublishRefusal(topic string) string {
 		return "topics under " + CostAnomalyTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	case IsAgentGovernanceTopic(topic):
 		return "topics under " + AgentGovernanceTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
+	case topic == BudgetSyncTopic:
+		return topic + " is sent by AI Studio only; plugins cannot publish it"
 	case IsBudgetAlertTopic(topic):
 		return "topics under " + IdentityBudgetTopicPrefix + ", " + ProjectBudgetTopicPrefix + " and " + TeamBudgetTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	}

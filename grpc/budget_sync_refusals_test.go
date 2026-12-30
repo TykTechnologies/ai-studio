@@ -160,6 +160,8 @@ func TestBudgetSyncService_IdentityAlerts(t *testing.T) {
 	assert.Empty(t, got)
 	close(hold)
 	require.Eventually(t, func() bool { s.sync(); return len(got) > 0 }, time.Second, time.Millisecond)
+	// The last sync may have started another run.
+	require.Eventually(t, func() bool { return !s.svc.identityAlerting.Load() }, time.Second, time.Millisecond)
 
 	replicas.SetBackend(&fakeLeadership{})
 	t.Cleanup(func() { replicas.SetBackend(nil) })

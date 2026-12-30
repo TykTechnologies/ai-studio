@@ -23,7 +23,9 @@ func TestBudgetAlertTopicsAreReserved(t *testing.T) {
 		assert.True(t, eventbridge.IsBudgetAlertTopic(topic), topic)
 		assert.Contains(t, eventbridge.PluginPublishRefusal(topic), "AI Studio only", topic)
 	}
-	for _, topic := range []string{eventbridge.BudgetSyncTopic, "budget.teams", "budget.custom"} {
+	assert.False(t, eventbridge.IsBudgetAlertTopic(eventbridge.BudgetSyncTopic))
+	assert.Contains(t, eventbridge.PluginPublishRefusal(eventbridge.BudgetSyncTopic), "AI Studio only")
+	for _, topic := range []string{"budget.teams", "budget.custom", "budget.sync.done"} {
 		assert.False(t, eventbridge.IsBudgetAlertTopic(topic), topic)
 		assert.Empty(t, eventbridge.PluginPublishRefusal(topic), topic)
 	}
