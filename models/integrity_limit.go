@@ -23,14 +23,16 @@ import (
 const IntegrityAlertsPerDay = 1000
 
 // IntegrityAlertClosed is the Status of an IntegrityAlertLimit whose alert an
-// administrator closed.
+// administrator closed. It is not IntegrityAlertApproved: closing it approves none
+// of the versions it counts.
 const IntegrityAlertClosed = "closed"
 
 // IntegrityAlertLimit counts the alerts of a kind that an App opened in a
 // namespace on a day, up to IntegrityAlertsPerDay. It is also the one alert that
 // says the App has too many changes: Status and what follows it. The versions
 // left out are stored as all others are, and have their alert when they are seen
-// on a day with room for it. The row goes with its App, or once the App brought
+// on a day with room for it. It is no IntegrityAlert, because that one is about one
+// version and is unique for it; this one is about an App. The row goes with its App, or once the App brought
 // nothing new for as long as versions are kept (PruneIntegrityAlertLimits).
 type IntegrityAlertLimit struct {
 	Kind      IntegrityKind `json:"kind" gorm:"primaryKey;size:32"`
@@ -197,7 +199,7 @@ func (t versionTable) firstChanges(tx *gorm.DB, alerts []*IntegrityAlert, seen m
 }
 
 // sameThing is the condition that alias, a row of the table, is another version
-// of the same tool or file name: its key without the hash.
+// of the same tool or file name: its key without the hash, which is the last column.
 func (t versionTable) sameThing(alias string) (sql string) {
 	for _, column := range t.key[:len(t.key)-1] {
 		sql += " AND " + alias + "." + column + " = " + t.name + "." + column
@@ -299,16 +301,49 @@ func (t versionTable) lockLimits(tx *gorm.DB, alerts []*IntegrityAlert, seen map
 // PruneIntegrityAlertLimits deletes the rows of Apps that opened no alert, and
 // had none left out, for as long as versions are kept.
 func PruneIntegrityAlertLimits(db *gorm.DB, now time.Time) error {
-	return db.Where("active_at < ?", now.UTC().Add(-pendingPinRetention)).Delete(&IntegrityAlertLimit{}).Error
+	idle := func(q *gorm.DB) *gorm.DB {
+		return q.Where("active_at < ?", now.UTC().Add(-pendingPinRetention)).Limit(integrityBatch)
+	}
+	for _, t := range versionTables() {
+		for deleted := integrityBatch; deleted == integrityBatch; {
+			if err := db.Transaction(func(tx *gorm.DB) (err error) {
+				deleted, err = t.deleteLimits(tx, idle)
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// deleteIntegrityAlertLimits deletes the rows of an App, in the order batches
-// lock them in.
-func deleteIntegrityAlertLimits(db *gorm.DB, appID uint) error {
+// deleteIntegrityAlertLimits deletes the rows of an App.
+func deleteIntegrityAlertLimits(tx *gorm.DB, appID uint) error {
 	for _, t := range versionTables() {
-		if err := db.Where("kind = ? AND app_id = ?", t.kind, appID).Delete(&IntegrityAlertLimit{}).Error; err != nil {
+		if _, err := t.deleteLimits(tx, func(q *gorm.DB) *gorm.DB { return q.Where("app_id = ?", appID) }); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// deleteLimits deletes the rows of the kind that which picks. It locks them first,
+// in the order of lockLimits: a DELETE locks in the order it finds them, and could
+// deadlock with a batch.
+func (t versionTable) deleteLimits(tx *gorm.DB, which func(*gorm.DB) *gorm.DB) (deleted int, err error) {
+	namespace := "namespace"
+	if tx.Dialector.Name() == "postgres" {
+		namespace += ` COLLATE "C"` // as Go compares
+	}
+	var rows []IntegrityAlertLimit
+	if err := which(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("kind", "namespace", "app_id").Where("kind = ?", t.kind)).
+		Order(namespace + ", app_id").Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	for _, l := range rows {
+		if err := tx.Where("kind = ? AND namespace = ? AND app_id = ?", l.Kind, l.Namespace, l.AppID).Delete(&IntegrityAlertLimit{}).Error; err != nil {
+			return 0, err
+		}
+	}
+	return len(rows), nil
 }

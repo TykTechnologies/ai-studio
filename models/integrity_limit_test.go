@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const alertsPerDay = models.IntegrityAlertsPerDay
@@ -193,8 +194,8 @@ func TestIntegrityAlertLimit_ChangesOfApproved_Postgres(t *testing.T) {
 		require.NoError(t, db.Table(f.table).Where("id IN (SELECT version_id FROM integrity_alerts WHERE status = ?)", models.IntegrityAlertOpen).
 			Where(column+" IN ?", []string{"one", "two"}).Order(column).Pluck(column, &about).Error)
 		assert.Equal(t, []string{"one", "two"}, about)
-		left := f.limit(t, db, 1).LeftOut
-		assert.EqualValues(t, count(t, db, f.table)-2-(alertsPerDay-before)-2, left, "every other one")
+		const approvedOnes, firstChanges = 2, 2 // of "one" and "two"
+		assert.EqualValues(t, count(t, db, f.table)-approvedOnes-(alertsPerDay-before)-firstChanges, f.limit(t, db, 1).LeftOut, "every other one")
 
 		// Once that is closed, the next change has its alert.
 		require.NoError(t, db.Exec("UPDATE integrity_alerts SET status = ? WHERE version_id IN (SELECT id FROM "+f.table+" WHERE "+column+" = 'one')", models.IntegrityAlertClosed).Error)
@@ -293,8 +294,8 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 			for _, app := range []uint{1, 2} {
 				l := f.limit(t, db, app)
 				assert.EqualValues(t, alertsPerDay, l.Opened)
-				assert.InDelta(t, replicas/2*batches*each-alertsPerDay, l.LeftOut, each*replicas, "ids of batches that ran at once can be mixed")
-				assert.LessOrEqual(t, l.LeftOut, int64(replicas/2*batches*each-alertsPerDay))
+				assert.Positive(t, l.LeftOut)
+				assert.LessOrEqual(t, l.LeftOut, int64(replicas/2*batches*each-alertsPerDay), "less if ids of batches that ran at once are mixed: see LeftOutTo")
 			}
 		})
 	}
@@ -450,6 +451,67 @@ func TestAppDelete_IntegrityAlertLimits(t *testing.T) {
 	var left []uint
 	require.NoError(t, db.Model(&models.IntegrityAlertLimit{}).Pluck("app_id", &left).Error)
 	assert.Equal(t, []uint{app.ID + 1, app.ID + 1}, left)
+}
+
+// The prune and the deletion of an App lock the rows in the order batches do, so
+// that neither can deadlock with one.
+func TestIntegrityAlertLimit_DeleteOrder_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	require.NoError(t, models.InitModels(db))
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -200)
+	for name, remove := range map[string]func(app *models.App) error{
+		"prune":      func(*models.App) error { return models.PruneIntegrityAlertLimits(db, now) },
+		"App delete": func(app *models.App) error { return app.Delete(db) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			user := &models.User{Name: name, Email: strings.ReplaceAll(name, " ", "") + "@example.com"}
+			require.NoError(t, db.Create(user).Error)
+			app := &models.App{Name: name, UserID: user.ID}
+			require.NoError(t, app.Create(db))
+			lock := func(tx *gorm.DB, namespace string) error {
+				var l models.IntegrityAlertLimit
+				return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("app_id = ? AND namespace = ?", app.ID, namespace).First(&l).Error
+			}
+			for _, namespace := range []string{"b", "a", "B"} { // not stored in order
+				require.NoError(t, db.Create(&models.IntegrityAlertLimit{Kind: models.IntegrityToolDefinition, Namespace: namespace, AppID: app.ID, Day: old, ActiveAt: old}).Error)
+			}
+			batch := db.Begin()
+			defer batch.Rollback()
+			require.NoError(t, lock(batch, "B"))
+			removed := make(chan error, 1)
+			go func() { removed <- remove(app) }()
+			waitForLock(t, db, "integrity_alert_limits")
+			require.NoError(t, batch.Exec("SET LOCAL lock_timeout = '2s'").Error)
+			assert.NoError(t, lock(batch, "a"))
+			assert.NoError(t, lock(batch, "b"))
+			require.NoError(t, batch.Rollback().Error)
+			require.NoError(t, <-removed)
+			assert.Zero(t, count(t, db.Where("app_id = ?", app.ID), "integrity_alert_limits"))
+		})
+	}
+}
+
+// A row that is in use again when the prune gets its lock stays.
+func TestPruneIntegrityAlertLimits_UsedAgain_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -200)
+	for app := range uint(3) {
+		require.NoError(t, db.Create(&models.IntegrityAlertLimit{Kind: models.IntegrityToolDefinition, Namespace: "a", AppID: app + 1, Day: old, ActiveAt: old}).Error)
+	}
+	batch := db.Begin()
+	defer batch.Rollback()
+	require.NoError(t, batch.Model(&models.IntegrityAlertLimit{}).Where("app_id = 2").Update("active_at", now).Error)
+	pruned := make(chan error, 1)
+	go func() { pruned <- models.PruneIntegrityAlertLimits(db, now) }()
+	waitForLock(t, db, "integrity_alert_limits")
+	require.NoError(t, batch.Commit().Error)
+	require.NoError(t, <-pruned)
+	var left []uint
+	require.NoError(t, db.Model(&models.IntegrityAlertLimit{}).Pluck("app_id", &left).Error)
+	assert.Equal(t, []uint{2}, left)
 }
 
 // A client that floods one tool or file name does not make every later call read

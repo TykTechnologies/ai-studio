@@ -35,7 +35,7 @@ type versionTable struct {
 	kind  IntegrityKind
 	name  string
 	model any
-	key   []string // the columns of its unique index
+	key   []string // the columns of its unique index; the last one is the hash
 	text  int      // how many of them, the first ones, are text
 	// spans are the rows that queries find, in the order rows are stored in.
 	spans func(queries []*gorm.DB) ([]versionSpan, error)
