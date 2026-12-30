@@ -3588,6 +3588,7 @@ TABLE tool_decisions
   constraint tool_decisions_pkey PRIMARY KEY (decision_id, decided_at)
   index CREATE INDEX idx_tool_decisions_decided ON ONLY tool_decisions USING btree (decided_at)
   index CREATE INDEX idx_tool_decisions_outcome ON ONLY tool_decisions USING btree (outcome, decided_at)
+  index CREATE INDEX idx_tool_decisions_rule ON ONLY tool_decisions USING btree (pack_id, rule_id, decided_at) WHERE ((pack_id)::text <> ''::text)
   index CREATE INDEX idx_tool_decisions_session ON ONLY tool_decisions USING btree (session_id, decided_at)
   index CREATE INDEX idx_tool_decisions_user ON ONLY tool_decisions USING btree (user_id, decided_at)
   index CREATE UNIQUE INDEX tool_decisions_pkey ON ONLY tool_decisions USING btree (decision_id, decided_at)

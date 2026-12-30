@@ -7,7 +7,7 @@ import testTheme from "../utils/testTheme";
 import ToolDecisions from "./ToolDecisions";
 import apiClient from "../utils/apiClient";
 
-jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn(), put: jest.fn() } }));
 let mockGranted = () => true;
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
 let mockEnterprise = true;
@@ -22,6 +22,7 @@ const decisions = [
   { decision_id: "e", decided_at: at, user_id: 5, agent_type: "codex", session_id: "", tool_kind: "read", pack_id: "", pack_version: "", rule_id: "", outcome: "", mode: "", gap: "__proto__" },
 ];
 let answer;
+let settings;
 
 const Url = () => <output data-testid="url">{useLocation().search}</output>;
 const renderAt = (search = "") =>
@@ -50,8 +51,11 @@ beforeEach(() => {
   mockGranted = () => true;
   mockEnterprise = true;
   answer = () => Promise.resolve({ data: { data: decisions, next_cursor: null } });
+  settings = { retention_days: 30, default_retention_days: 30, max_retention_days: 365, oldest_decision_at: new Date(Date.now() - 20.5 * 864e5).toISOString() };
+  apiClient.put.mockImplementation((_, body) => Promise.resolve({ data: { data: (settings = { ...settings, ...body }) } }));
   apiClient.get.mockImplementation((url) => {
     if (url === "/tool-decisions") return answer();
+    if (url === "/tool-decision-settings") return Promise.resolve({ data: { data: settings } });
     if (url === "/agent-types") return Promise.resolve({ data: { data: [{ id: "claude_code", name: "Claude Code" }] } });
     return Promise.resolve({ data: { data: [{ id: "1", attributes: { name: "Ada" } }] } });
   });
@@ -148,7 +152,9 @@ describe("ToolDecisions", () => {
     renderAt();
     await row("User 2");
     expect(screen.queryByRole("combobox", { name: "User" })).not.toBeInTheDocument();
-    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.get.mock.calls.map(([url]) => url).sort()).toEqual(["/tool-decision-settings", "/tool-decisions"]);
+    expect(await screen.findByText("Decisions are kept for 30 days.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Change how long/ })).not.toBeInTheDocument();
   });
 
   it("shows an error, not an empty list, and loads again", async () => {
@@ -160,6 +166,53 @@ describe("ToolDecisions", () => {
     answer = good;
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(await row("Ada")).toBeInTheDocument();
+  });
+
+  const openRetention = async () => {
+    renderAt();
+    await screen.findByText(/^Decisions are kept for/);
+    fireEvent.click(screen.getByRole("button", { name: "Change how long decisions are kept" }));
+    return screen.findByLabelText("Retention (days)");
+  };
+  const type = (field, value) => fireEvent.change(field, { target: { value } });
+
+  it("says before saving how many days of decisions a shorter retention deletes", async () => {
+    const field = await openRetention();
+    expect(field).toHaveValue(30);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    type(field, "25");
+    expect(screen.getByText(/nothing is deleted now/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    type(field, "7");
+    expect(screen.getByText(/^This deletes 14 days of decisions: those older than 7 days/)).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Shorten and delete" }));
+    expect(await screen.findByText(/^Decisions are kept for 7 days\./)).toBeInTheDocument();
+    expect(apiClient.put.mock.calls).toEqual([["/tool-decision-settings", { retention_days: 7 }]]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("refuses what the server would, and shows what it says", async () => {
+    const field = await openRetention();
+    for (const value of ["", "0", "366", "2.5"]) {
+      type(field, value);
+      expect(screen.getByText(/^Enter a whole number from 1 to 365/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    }
+    apiClient.put.mockRejectedValue({ response: { data: { errors: [{ detail: "Not today." }] } } });
+    type(field, "90");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Not today.")).toBeInTheDocument();
+    expect(field).toHaveValue(90);
+  });
+
+  it("lists all that is kept when that is more than 30 days", async () => {
+    settings.retention_days = 90;
+    renderAt();
+    await screen.findByText(/^Decisions are kept for 90 days/);
+    await choose("Time", "Last 90 days");
+    await waitFor(() => expect(requests().at(-1)).toEqual({ days: 90 }));
   });
 
   it("shows the upgrade panel in the Community Edition and asks for nothing", async () => {

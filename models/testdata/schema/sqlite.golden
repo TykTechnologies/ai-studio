@@ -3353,6 +3353,7 @@ TABLE tool_decisions
   index CREATE INDEX `idx_tool_decisions_outcome` ON `tool_decisions`(`outcome`,`decided_at`)
   index CREATE INDEX `idx_tool_decisions_session` ON `tool_decisions`(`session_id`,`decided_at`)
   index CREATE INDEX `idx_tool_decisions_user` ON `tool_decisions`(`user_id`,`decided_at`)
+  index CREATE INDEX idx_tool_decisions_rule ON tool_decisions (pack_id, rule_id, decided_at) WHERE pack_id <> ''
 TABLE tool_definition_pins
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `namespace` text NOT NULL DEFAULT "default"

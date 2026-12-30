@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -227,7 +228,7 @@ func (a *API) listToolDecisions(c *gin.Context) {
 	}
 	switch {
 	case err != nil && ctx.Err() != nil:
-		jsonError(c, http.StatusServiceUnavailable, "Service Unavailable", "The search took too long. Choose a shorter time, or add a user, a session or an outcome.")
+		jsonError(c, http.StatusServiceUnavailable, "Service Unavailable", "The search took too long. Choose a shorter time, or add a policy, a user, a session or an outcome.")
 		return
 	case err != nil:
 		slog.Error("tool rules: the decisions could not be read", "error", err)
@@ -244,6 +245,77 @@ func (a *API) listToolDecisions(c *gin.Context) {
 		cursor = &s
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out, "next_cursor": cursor})
+}
+
+// ToolDecisionSettingsInput is the body of PUT /tool-decision-settings.
+type ToolDecisionSettingsInput struct {
+	// RetentionDays is how long decisions are kept, from 1 to max_retention_days.
+	RetentionDays *int `json:"retention_days" binding:"required"`
+}
+
+// ToolDecisionSettingsResponse is how long tool decisions are kept.
+type ToolDecisionSettingsResponse struct {
+	RetentionDays        int `json:"retention_days"`
+	DefaultRetentionDays int `json:"default_retention_days"`
+	MaxRetentionDays     int `json:"max_retention_days"`
+	// OldestDecisionAt says what a shorter retention removes; null without any.
+	OldestDecisionAt *time.Time `json:"oldest_decision_at"`
+}
+
+// @Summary Get how long tool decisions are kept
+// @Description The retention of the decision log, 30 days until saved, and when its oldest decision was made, which says what a shorter one would remove (Enterprise).
+// @Tags policy-packs
+// @Produce json
+// @Success 200 {object} map[string]ToolDecisionSettingsResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /tool-decision-settings [get]
+// @Security BearerAuth
+func (a *API) getToolDecisionSettings(c *gin.Context) {
+	days, err := models.ToolDecisionRetentionDays(a.config.DB.WithContext(c.Request.Context()))
+	a.sendToolDecisionSettings(c, days, err)
+}
+
+// @Summary Change how long tool decisions are kept
+// @Description A shorter retention removes the older decisions for good, on PostgreSQL a whole UTC day at a time, so a decision can stay up to about a day longer. Full administrators only (Enterprise).
+// @Tags policy-packs
+// @Accept json
+// @Produce json
+// @Param settings body ToolDecisionSettingsInput true "Settings"
+// @Success 200 {object} map[string]ToolDecisionSettingsResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /tool-decision-settings [put]
+// @Security BearerAuth
+func (a *API) updateToolDecisionSettings(c *gin.Context) {
+	var in ToolDecisionSettingsInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+	before, after, err := toolrules.SaveRetention(a.config.DB.WithContext(c.Request.Context()), *in.RetentionDays)
+	if errors.Is(err, toolrules.ErrRetention) {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+	if err == nil {
+		audit.ReportChange(c, audit.Change{ID: "1", Old: &before, New: &after})
+	}
+	a.sendToolDecisionSettings(c, after.RetentionDays, err)
+}
+
+func (a *API) sendToolDecisionSettings(c *gin.Context, days int, err error) {
+	out := ToolDecisionSettingsResponse{RetentionDays: days, DefaultRetentionDays: models.DefaultToolDecisionRetentionDays, MaxRetentionDays: toolrules.MaxRetentionDays}
+	if err == nil {
+		out.OldestDecisionAt, err = toolrules.Oldest(a.config.DB.WithContext(c.Request.Context()))
+	}
+	if err != nil {
+		slog.Error("tool rules: the retention of decisions", "error", err)
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("The retention could not be read or changed"))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 func decisionUsers(db *gorm.DB, rows []models.ToolDecision) (map[uint]models.User, error) {

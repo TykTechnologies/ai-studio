@@ -90,7 +90,13 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: "idx_instruction_file_versions_call_seen", On: "ON instruction_file_versions (last_seen_at) WHERE last_span_id IS NOT NULL"},
 	{Name: "idx_instruction_file_versions_call", On: "ON instruction_file_versions (last_app_id, last_span_id)"},
 	{Name: "idx_instruction_file_versions_approved", On: "ON instruction_file_versions (namespace, name) WHERE status = 'approved'"},
+	// The decisions of a tool rule, newest first; only rows that have one. A
+	// query must repeat the condition (pack_id <> ''), as for the session index.
+	{Name: ToolDecisionRuleIndex, On: "ON tool_decisions (pack_id, rule_id, decided_at) WHERE pack_id <> ''"},
 }
+
+// ToolDecisionRuleIndex is on the rule columns of tool_decisions.
+const ToolDecisionRuleIndex = "idx_tool_decisions_rule"
 
 // AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
 // on_behalf_of columns of audit_records (AuditRecord).

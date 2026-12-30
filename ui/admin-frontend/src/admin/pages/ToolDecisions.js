@@ -4,6 +4,7 @@ import { Alert, Button, Chip, Link, MenuItem, Stack, TextField, Typography } fro
 import DataTable from "../components/common/DataTable";
 import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
+import DecisionRetention from "../components/coding-agents/DecisionRetention";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
 import { useEdition } from "../context/EditionContext";
@@ -102,13 +103,30 @@ const useUsers = () => {
 
 const KEYS = ["range", "user_id", "agent_type", "session_id", "pack_id", "rule_id", "outcome", "gap"];
 
+const useRetention = () => {
+  const [days, setDays] = useState(0); // 0 is not known
+  useEffect(() => {
+    let current = true;
+    toolDecisionService
+      .settings()
+      .then((s) => current && setDays(s.retention_days))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, []);
+  return [days, setDays];
+};
+
 const ToolDecisionList = () => {
+  const [retention, setRetention] = useRetention();
+  const ranges = retention > 30 ? { ...RANGES, kept: [`Last ${retention} days`, retention * DAY] } : RANGES;
   const catalog = useAgentTypeCatalog();
   const users = useUsers();
   const [params, setParams] = useSearchParams();
   const query = params.toString();
   const get = (key) => params.get(key) || "";
-  const range = Object.hasOwn(RANGES, get("range")) ? get("range") : "24h";
+  const range = Object.hasOwn(ranges, get("range")) ? get("range") : "24h";
   const update = (patch) => {
     const next = Object.entries({ ...Object.fromEntries(KEYS.map((k) => [k, get(k)])), ...patch }).filter(([, v]) => v !== "");
     setParams(new URLSearchParams(next), { replace: true });
@@ -118,20 +136,21 @@ const ToolDecisionList = () => {
   const [pager, setPager] = useState({ query, cursors: [null] });
   const cursors = pager.query === query ? pager.cursors : [null];
   const cursor = cursors[cursors.length - 1];
+  const length = ranges[range][1];
 
   // Later pages start where the first one did, or the oldest decisions would
   // drop out of them.
   const from = useRef("");
 
   const fetchPage = useCallback(() => {
-    if (!cursor) from.current = new Date(Date.now() - RANGES[range][1]).toISOString();
+    if (!cursor) from.current = new Date(Date.now() - length).toISOString();
     const filters = Object.fromEntries([...new URLSearchParams(query)].filter(([k, v]) => k !== "range" && KEYS.includes(k) && v !== ""));
     return toolDecisionService.list({
       ...filters,
       from: from.current,
       ...(cursor && { cursor }),
     });
-  }, [query, range, cursor]);
+  }, [query, length, cursor]);
   const { data, error, reload } = useLoaded(fetchPage);
   const filtered = KEYS.some((k) => k !== "range" && get(k));
 
@@ -211,8 +230,9 @@ const ToolDecisionList = () => {
           What tool rules decided about the calls of coding agents, as the developers&apos; machines reported it. The
           command, the path and the arguments are never sent to AI Studio.
         </Typography>
+        <DecisionRetention retentionDays={retention} onSaved={(s) => setRetention(s.retention_days)} />
         <Stack direction="row" spacing={2} useFlexGap sx={{ mb: 2, flexWrap: "wrap", alignItems: "center" }}>
-          <FilterSelect label="Time" all="" value={range} options={Object.entries(RANGES).map(([id, [name]]) => [id, name])} onChange={(v) => update({ range: v })} />
+          <FilterSelect label="Time" all="" value={range} options={Object.entries(ranges).map(([id, [name]]) => [id, name])} onChange={(v) => update({ range: v })} />
           {(users.length > 0 || get("user_id")) && (
             <FilterSelect label="User" value={get("user_id")} options={users} onChange={(v) => update({ user_id: v })} />
           )}
