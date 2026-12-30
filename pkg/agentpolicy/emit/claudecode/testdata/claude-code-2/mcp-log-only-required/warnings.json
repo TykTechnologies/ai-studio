@@ -17,12 +17,12 @@
   {
     "code": "requires",
     "field": "mcp.mode",
-    "message": "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. Each developer has to sign in once with tyk-ai login. Until then, nothing is recorded."
+    "message": "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. Each developer has to sign in once with tyk-ai login. Until then, the hook cannot tell which calls these are."
   },
   {
     "code": "partial",
     "field": "mcp.mode",
-    "message": "The hook only sees the name of a server. If a decision depends on one of these URLs or commands, it records the call as not evaluable: https://tools.example.com/*, npx files. To have such calls decided, list the server by its name, or set it up for every user."
+    "message": "The hook only sees the name of a server. If a decision depends on one of these URLs or commands, it records the call as not evaluable: https://tools.example.com/*, npx files. To have the calls decided, list the servers by their names alone. You can also add the name to the URL or command of an allowed server: servers with other names are then recorded as not allowed, and the server itself is decided if the policy also sets it up for every user."
   },
   {
     "code": "not_lockable",

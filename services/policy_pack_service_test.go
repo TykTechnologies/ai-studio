@@ -275,7 +275,6 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 	})
 }
 
-// The agents would enforce the lists of a policy that only wants them logged.
 // Lists of MCP servers can be only logged, in both editions. The mode is part of
 // the version, and enforce is the same as no mode.
 func TestPolicyLogOnlyMCP(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
 // MCPMode is the field that says whether the lists of MCP servers are enforced
@@ -51,10 +52,10 @@ func (m Marker) MCPLogOnly(p *agentpolicy.Policy) {
 	}
 	m.Wrote(MCPMode, p.MCP.Enforcement)
 	m.out.Warn(WarnRequires, MCPMode, "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. "+
-		"Each developer has to sign in once with tyk-ai login. Until then, nothing is recorded.")
+		"Each developer has to sign in once with tyk-ai login. Until then, the hook cannot tell which calls these are.")
 	var open []string
 	for _, e := range slices.Concat(p.MCP.Allow, p.MCP.Deny) {
-		if e.URL == "" && e.Command == nil || slices.ContainsFunc(p.MCP.Required, MatchServers([]agentpolicy.MCPMatch{e})) {
+		if decidedByName(e, p.MCP.Required) {
 			continue
 		}
 		address := e.URL
@@ -73,7 +74,18 @@ func (m Marker) MCPLogOnly(p *agentpolicy.Policy) {
 		open, more = open[:5:5], fmt.Sprintf(" and %d more", len(open)-5)
 	}
 	m.out.Warn(WarnPartial, MCPMode, "The hook only sees the name of a server. If a decision depends on one of these URLs or commands, it records the call as not evaluable: "+strings.Join(open, ", ")+more+
-		". To have such calls decided, list the server by its name, or set it up for every user.")
+		". To have the calls decided, list the servers by their names alone. You can also add the name to the URL or command of an allowed server: servers with other names are then recorded as not allowed, and the server itself is decided if the policy also sets it up for every user.")
+}
+
+// decidedByName reports whether the hook, which only has the name of a server,
+// can always tell whether e is about it. It asks the hook's own rules about the
+// server that e names, or else about one that the policy does not set up.
+func decidedByName(e agentpolicy.MCPMatch, required []agentpolicy.MCPServer) bool {
+	rules := toolrule.MCPRules{Deny: []toolrule.MCPMatch{toolrule.MCPMatch(e)}}
+	for _, s := range required {
+		rules.Required = append(rules.Required, toolrule.MCPServer(s))
+	}
+	return rules.Server(e.Name) != toolrule.MCPNotEvaluable
 }
 
 // DeniedServer is the warning for a server that mcp.required sets up and
