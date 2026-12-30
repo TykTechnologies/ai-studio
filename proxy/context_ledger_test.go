@@ -19,6 +19,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -502,6 +503,7 @@ func TestEventPayloads(t *testing.T) {
 // An answer over the ledger's limits reaches the client as the vendor sent it;
 // the ledger has no row for it.
 func TestLedger_AnswerOverTheLimit(t *testing.T) {
+	metrics.Init()
 	var sent strings.Builder
 	h := ledgerHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
