@@ -7,6 +7,7 @@ A **policy** says what Claude Code, Codex and OpenCode may do on developers' mac
 | Write, preview, publish, roll back and assign policies | Both |
 | [Set up an agent from the Portal](./coding-agent-setup.md) with the policy's settings | Both |
 | Lock a section, so that the user cannot change it | Enterprise |
+| [Publish a version to some teams first](#publish-to-some-teams-first) | Enterprise |
 | [Files for managed machines](#files-for-managed-machines) | Enterprise |
 | Serve the settings to signed-in Claude Code and Codex | Enterprise |
 | Audit records for policies and their assignments | Enterprise |
@@ -97,12 +98,12 @@ Open **Coding agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
 2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
-3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
+3. Select **Publish**. This makes the policy the next version and the current one, unless you [choose some teams first](#publish-to-some-teams-first). There are no saved drafts.
 4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
 
-You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it or to roll back. Assigning needs a full administrator, because it changes what runs on developers' machines.
+You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it, to roll back, or to start, complete or cancel a rollout. Assigning needs a full administrator, because it changes what runs on developers' machines.
 
-**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign or download. For a download, only the reasons that concern its platform count.
+**If an agent does not enforce everything that the policy locks, or may not work with the policy,** AI Studio lists the reasons and asks you to confirm before you publish, roll back, assign, download, or start or complete a rollout. For a download, only the reasons that concern its platform count.
 
 ### With the API
 
@@ -141,16 +142,60 @@ AI Studio has settings for Claude Code, Codex and OpenCode. For any other agent 
 
 **OpenCode gets its settings only from [files for managed machines](#files-for-managed-machines).** AI Studio does not send them after sign-in, and the Portal has no setup for OpenCode, so the Community Edition has no way to install them. An assignment to OpenCode alone changes nothing on the machine: install the files, and again for each new version. Read [what a policy cannot lock on OpenCode](#opencode) first.
 
-**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
+**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version; only a [rollout](#publish-to-some-teams-first) gives some teams another one. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
 
 ```bash
 curl -X POST $API/policy-packs/engineering/rollback -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"version": "1"}'
 ```
 
+To try a new version with a few people before everyone gets it, [publish it to some teams first](#publish-to-some-teams-first).
+
 A pack that is assigned cannot be deleted (409). The id of a deleted pack that had a published version cannot be used again. Assigning can also answer 409 when two people assign the same target at once; try again.
 
 In the Enterprise Edition, the audit trail records each publish, rollback and assignment under its own name. Deleting a project also removes its policy pack assignments.
+
+### Publish to some teams first
+
+In the Enterprise Edition, you can give a new version to some teams before everyone else gets it. This is a **rollout**.
+
+1. In the publish dialog, choose **Some teams first**, select the teams and click **Start rollout**. You see this choice if the policy already has a current version, there are teams, and you may read them (`groups` read).
+2. The members of these teams get the new version. Everyone else stays on the current one. The policy's page shows who gets what.
+3. When you are satisfied, click **Complete rollout**: the version becomes the current one, for everyone. Or click **Cancel rollout**: the teams go back to the current version. The new version stays in the list of versions either way.
+
+You need the permission to publish policies. A change reaches the agents as with any new version: see [How long a change takes](#how-long-a-change-takes).
+
+**What to know:**
+
+- **It is the person's team that counts,** wherever the policy is assigned. It isn't an assignment: a member to whom the policy doesn't apply still doesn't get it.
+- **Nothing else can be published while a rollout runs.** It is refused with the name of the version that is being rolled out. A policy has one rollout at a time.
+- **A rollback ends the rollout.** Everyone gets the version you roll back to, the teams of the rollout too.
+- **A team in a rollout can't be deleted** until the rollout ends.
+- **[Files for managed machines](#files-for-managed-machines) don't know teams.** The settings in them are those of one version, for every machine you install them on. Only what an agent gets from AI Studio after sign-in follows the rollout. To try a version that way, install its files only on the machines of those people. For OpenCode this is the only way.
+- **Moving to the Community Edition:** a running rollout stays in force. You can cancel it there, and complete it if the version has no locked section. You can't start one.
+
+::: warning Upgrade every AI Studio replica first
+A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start. A replica from before 2.4 doesn't know policies: if one joins later, or you roll AI Studio back to an older release, it gives no policy to anyone, neither the new version nor the current one.
+:::
+
+With the API:
+
+```bash
+# Start: the policy and the IDs of the teams.
+curl -X POST $API/policy-packs/engineering/rollouts -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"policy\": $(cat policy.json), \"group_ids\": [4, 7]}"
+
+# List the rollouts, newest first. "state" is active, completed or cancelled.
+curl $API/policy-packs/engineering/rollouts -H "$AUTH"
+
+# End it, with the "id" of the rollout.
+curl -X POST $API/policy-packs/engineering/rollouts/12/complete -H "$AUTH" -H "Content-Type: application/json" -d '{}'
+curl -X POST $API/policy-packs/engineering/rollouts/12/cancel -H "$AUTH"
+```
+
+Starting and completing can ask for the same [confirmation](#with-the-api) as publishing. While a rollout runs, publishing and starting another one answer `409` with it in `rollout`. The answer to a rollback has the rollout that it ended in `ended_rollout`.
+
+The audit trail records the start and the end of a rollout.
 
 ## How settings reach a machine
 
