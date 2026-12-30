@@ -17,13 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
-	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
-	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	ta "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -366,13 +364,14 @@ func TestE2E_WorkloadAuthorizationGrant_Revocation(t *testing.T) {
 	code, body := e.post(t, control.token, stream, streamed)
 	require.Equal(t, http.StatusOK, code, "streamed: %s", body)
 
+	s.loseRevocations.Store(true)
 	for _, tc := range cases {
 		if tc.agent.issuer == disabled {
 			// Until here the edge has missed every oauth.tokens.revoked event:
 			// its binding table alone ends an agent's tokens. The other
-			// cases, and an issuer enabled again, need the events, which
-			// cmd/microgateway subscribes to and startHubEdge does not.
-			e.client.GetEventBus().Subscribe(eventbridge.OAuthTokensRevokedTopic, services.OAuthTokensRevokedHandler(e.db))
+			// cases, and an issuer enabled again, need the events.
+			require.Positive(t, s.lostRevocations.Load())
+			s.loseRevocations.Store(false)
 		}
 		t.Run(tc.name, func(t *testing.T) {
 			a := tc.agent
