@@ -2,6 +2,7 @@ package models_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,31 @@ func TestIntegrityAlertLimit_Postgres(t *testing.T) {
 		assert.True(t, l.LastAt.Equal(next), l.LastAt)
 		assert.Zero(t, l.ClosedBy)
 		assert.Nil(t, l.ClosedAt)
+	})
+}
+
+// An open alert counts for its own tool or file name only, however the texts of
+// others are put together.
+func TestIntegrityAlertLimit_AlikeNames_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		f := floods["tool definitions"]
+		now := time.Now().UTC()
+		named := func(server, tool string, n int) *models.LedgerCallRows {
+			c := f.call(1, n, n+1, now)
+			c.Tools[0].Server, c.Tools[0].Tool, c.Tools[0].Flags = server, tool, nil
+			return c
+		}
+		pairs := [][2]string{{"a", "bc"}, {"ab", "c"}, {"a1:b", "c"}, {"a", "b1:c"}, {"é", "x"}, {"", "a"}, {"a", ""}}
+		for i, p := range pairs {
+			f.see(t, db, now, named(p[0], p[1], 100+i))
+		}
+		require.NoError(t, db.Exec("UPDATE "+f.table+" SET status = ?, approved_at = ?", models.IntegrityApproved, now).Error)
+		f.see(t, db, now, f.call(1, 0, alertsPerDay+1, now))
+		for i, p := range pairs {
+			assert.Equal(t, opened{1, 0}, f.see(t, db, now, named(p[0], p[1], 200+i)), p)
+			assert.Equal(t, opened{}, f.see(t, db, now, named(p[0], p[1], 300+i)), p)
+		}
 	})
 }
 
@@ -544,7 +570,8 @@ func TestPruneIntegrityAlertLimits_UsedAgain_Postgres(t *testing.T) {
 }
 
 // A client that floods one tool or file name does not make every later call read
-// all of its versions to find the approved one.
+// all of its versions to find the approved one, or one with an open alert, also
+// when there are many open alerts about others.
 func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 1)
 	migrateFiles(t, db)
@@ -564,13 +591,20 @@ func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
 				require.NoError(t, db.Exec("INSERT INTO "+f.table+" ("+columns+", "+name+", "+hash+", status, flags, first_seen_at, last_seen_at) SELECT "+columns+", "+add[0]+
 					", sha256(n::text::bytea), '"+add[1]+"', '[]', now(), now() FROM "+f.table+", generate_series(1, "+add[2]+") n WHERE id = (SELECT min(id) FROM "+f.table+")").Error)
 			}
+			alert := "INSERT INTO integrity_alerts (kind, version_id, status, flags, opened_at, last_seen_at) SELECT ?, "
+			require.NoError(t, db.Exec(alert+"id, 'approved', '[]', now(), now() FROM "+f.table+" WHERE status = 'pending'", f.kind).Error)
+			require.NoError(t, db.Exec(alert+"1000000 + n, 'open', '[]', now(), now() FROM generate_series(1, 50000) n", f.kind).Error)
 			require.NoError(t, db.Save(&models.IntegrityAlertLimit{Kind: f.kind, Namespace: models.DefaultNamespace, AppID: 1, Day: now.Truncate(24 * time.Hour), Opened: alertsPerDay, ActiveAt: now}).Error)
 			require.NoError(t, db.Exec("ANALYZE").Error)
 
-			var approved []string
-			require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan "+name, func(tx *gorm.DB) {
+			var approved, open []string
+			explain := func(tx *gorm.DB) {
 				sql := tx.Statement.SQL.String()
-				if tx.Statement.Table != f.table || !strings.Contains(sql, "status = 'approved'") {
+				into := &approved
+				switch {
+				case strings.Contains(sql, f.table) && strings.Contains(sql, "integrity_alerts"):
+					into = &open
+				case tx.Statement.Table != f.table || !strings.Contains(sql, "status = 'approved'"):
 					return
 				}
 				rows, err := tx.Statement.ConnPool.QueryContext(t.Context(), "EXPLAIN "+sql, tx.Statement.Vars...)
@@ -582,14 +616,22 @@ func TestIntegrityFlood_QueryPlans_Postgres(t *testing.T) {
 					lines = append(lines, line)
 				}
 				require.NoError(t, rows.Close())
-				approved = append(approved, strings.Join(lines, "\n"))
-			}))
+				*into = append(*into, strings.Join(lines, "\n"))
+			}
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("plan "+name, explain))
+			require.NoError(t, db.Callback().Row().After("gorm:row").Register("plan "+name, explain))
 			assert.Equal(t, opened{1, 0}, f.see(t, db, now, f.call(1, 7000, 7001, now)), "the first change of the approved one")
 			require.NotEmpty(t, approved)
 			for _, plan := range approved {
 				// By either index it reads approved versions only, whatever the client sends.
 				assert.Regexp(t, `idx_`+f.table+`_approved|Index Cond: \(\(status\)::text = 'approved'::text\)`, plan)
 				assert.NotContains(t, plan, "Seq Scan on "+f.table)
+			}
+			require.NotEmpty(t, open)
+			for _, plan := range open {
+				for _, scan := range regexp.MustCompile(`.* on `+f.table+`.*`).FindAllString(plan, -1) {
+					assert.Contains(t, scan, f.table+"_pkey", "only versions by id:\n"+plan)
+				}
 			}
 		})
 	}
