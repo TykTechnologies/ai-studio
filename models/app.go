@@ -101,6 +101,10 @@ type App struct {
 	// GuardrailCapabilityReset is not stored: the service sets it on the App
 	// it returns when that call reset the capability visibly.
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
+
+	// BudgetLogOnly is not stored: whether the App's own budget is in log-only
+	// mode. nil until ReadAppBudgetModes has read it.
+	BudgetLogOnly *bool `json:"-" gorm:"-"`
 }
 
 // AppGuardedColumns are never written by a save of the whole App, which

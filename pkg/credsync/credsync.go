@@ -155,6 +155,13 @@ func Rows(ctx context.Context, db *gorm.DB, afterID uint, limit int, changedSinc
 		Order("id").Find(&apps).Error; err != nil {
 		return nil, err
 	}
+	loaded := make([]*models.App, len(apps))
+	for i := range apps {
+		loaded[i] = &apps[i]
+	}
+	if err := models.ReadAppBudgetModes(db, loaded...); err != nil {
+		return nil, err
+	}
 	byCredential := make(map[uint]*models.App, len(apps))
 	for i := range apps {
 		// The first App by id, as ValidateToken takes it.

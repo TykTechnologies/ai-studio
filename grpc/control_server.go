@@ -4001,9 +4001,12 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 	var monthlyBudget float64
 	if app.MonthlyBudget != nil {
 		monthlyBudget = *app.MonthlyBudget
-		if logOnly, err := appBudgetLogOnly(s.db, app); err != nil {
-			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
-		} else if logOnly {
+		if app.BudgetLogOnly == nil {
+			if err := models.ReadAppBudgetModes(s.db, app); err != nil {
+				logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
+			}
+		}
+		if app.BudgetLogOnly != nil && *app.BudgetLogOnly {
 			monthlyBudget = 0
 		}
 	}

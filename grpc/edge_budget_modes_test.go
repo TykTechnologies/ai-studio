@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -164,7 +165,8 @@ func TestSnapshot_LogOnlyBudgets(t *testing.T) {
 		}
 		assert.Equal(t, map[string]float64{"own": want, "member": want, "untouched": 10}, byName)
 		for i, w := range []float64{want, want, 10} {
-			assert.Equal(t, w, server.convertAppToProto(&apps[i]).MonthlyBudget, "pull on miss: %s", apps[i].Name)
+			app := apps[i]
+			assert.Equal(t, w, server.convertAppToProto(&app).MonthlyBudget, "pull on miss: %s", app.Name)
 		}
 		return snap.Checksum
 	}
@@ -179,6 +181,50 @@ func TestSnapshot_LogOnlyBudgets(t *testing.T) {
 	assert.NotEqual(t, before, trial)
 	set(models.BudgetModeEnforce)
 	assert.Equal(t, before, check(10))
+}
+
+// A page of the credential sync reads the modes of all its Apps at once.
+func TestCredentialSync_LogOnlyBudgets(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	ten, project := 10.0, uint(7)
+	want := map[string]float64{}
+	add := func(name string, managed bool, mode string) {
+		cred := &models.Credential{KeyID: "key-" + name, Secret: "secret-of-" + name, Active: true}
+		require.NoError(t, cred.Create(db))
+		app := models.App{Name: name, CredentialID: cred.ID, IsActive: true, MonthlyBudget: &ten, ManagedByProject: managed}
+		scope := models.BudgetScopeApp
+		want[name] = 10
+		if managed {
+			app.ProjectID = &project
+		}
+		require.NoError(t, db.Create(&app).Error)
+		id := app.ID
+		if managed {
+			m := models.ProjectMember{ProjectID: project, UserID: app.ID, AppID: &app.ID}
+			require.NoError(t, db.Create(&m).Error)
+			scope, id = models.BudgetScopeProjectMember, m.ID
+		}
+		if mode != "" {
+			setBudgetMode(t, db, scope, id, mode)
+		}
+		if mode == models.BudgetModeLogOnly {
+			want[name] = 0
+		}
+	}
+	for _, mode := range []string{"", models.BudgetModeEnforce, models.BudgetModeLogOnly} {
+		add("own "+mode, false, mode)
+		add("member "+mode, true, mode)
+	}
+	rows, err := server.CredentialSyncRows(context.Background(), 0, 100, nil)
+	require.NoError(t, err)
+	require.Len(t, rows, len(want))
+	var queries int
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove("test:count") })
+	for _, r := range rows {
+		assert.Equal(t, want[r.App.Name], server.AppConfig(r.App).MonthlyBudget, r.App.Name)
+	}
+	assert.Zero(t, queries, "none per App")
 }
 
 // An older edge ignores what it does not know of the settings.

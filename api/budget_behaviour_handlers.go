@@ -115,7 +115,11 @@ func (a *API) addBudgetMode(c *gin.Context, out *BudgetSettings, scope models.Bu
 	if !out.ModeAvailable || a.service.EdgeService == nil {
 		return
 	}
-	edges, err := a.service.EdgeService.EdgesWithoutLogOnlyBudgets(ctx, a.budgetNamespace(c, scope, id))
+	namespace, ok := a.budgetNamespace(c, scope, id)
+	if !ok {
+		return
+	}
+	edges, err := a.service.EdgeService.EdgesWithoutLogOnlyBudgets(ctx, namespace)
 	if err != nil {
 		logger.Errorf("budget settings: listing older Microgateways: %v", err)
 		return
@@ -128,8 +132,8 @@ func (a *API) addBudgetMode(c *gin.Context, out *BudgetSettings, scope models.Bu
 }
 
 // budgetNamespace is the edge namespace of a budget's App or LLM, "" (every
-// edge) for one that has none.
-func (a *API) budgetNamespace(c *gin.Context, scope models.BudgetScope, id uint) string {
+// edge) for one that has none, and false if it cannot be read.
+func (a *API) budgetNamespace(c *gin.Context, scope models.BudgetScope, id uint) (string, bool) {
 	var model any = &models.App{}
 	where := "id = ?"
 	switch scope {
@@ -139,16 +143,17 @@ func (a *API) budgetNamespace(c *gin.Context, scope models.BudgetScope, id uint)
 	case models.BudgetScopeLLM:
 		model = &models.LLM{}
 	default:
-		return ""
+		return "", true
 	}
 	var namespaces []string
 	if err := a.service.DB.WithContext(c.Request.Context()).Model(model).Where(where, id).Pluck("namespace", &namespaces).Error; err != nil {
 		logger.Errorf("budget settings: namespace of %s %d: %v", scope, id, err)
+		return "", false
 	}
 	if len(namespaces) == 0 {
-		return ""
+		return "", true
 	}
-	return namespaces[0]
+	return namespaces[0], true
 }
 
 // showBudgetSettings answers a GET for the budget of (scope, id).

@@ -121,20 +121,6 @@ func configured(amount float64, set *budget.EdgeBudgetSettings) float64 {
 	return amount
 }
 
-// appBudgetLogOnly reports whether the App's own budget is in log-only mode.
-func appBudgetLogOnly(db *gorm.DB, app *models.App) (bool, error) {
-	q := db.Model(&models.BudgetBehaviour{}).Where("mode = ?", models.BudgetModeLogOnly)
-	if app.ManagedByProject {
-		q = q.Where("scope = ? AND scope_id = (SELECT MAX(id) FROM project_members WHERE app_id = ? AND project_id = ?)",
-			models.BudgetScopeProjectMember, app.ID, app.ProjectID)
-	} else {
-		q = q.Where("scope = ? AND scope_id = ?", models.BudgetScopeApp, app.ID)
-	}
-	var n int64
-	err := q.Count(&n).Error
-	return n > 0, err
-}
-
 // ownBudget reports whether b is an App's own, not that of its team or project.
 func ownBudget(b budget.BlockingBudget) bool {
 	return b.Scope == models.BudgetScopeApp || b.Scope == models.BudgetScopeProjectMember
