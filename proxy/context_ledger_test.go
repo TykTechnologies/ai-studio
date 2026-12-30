@@ -515,9 +515,11 @@ func TestLedger_AnswerOverTheLimit(t *testing.T) {
 		_, _ = io.WriteString(out, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`+"\n\ndata: {\"type\":\"message_stop\"}\n\n")
 	})
 	rows := ledgerRows(t, h)
+	count := func() float64 { return scrapeMetric(t, "aistudio_ledger_calls_total", "outcome", "too_large") }
+	before := count()
 	resp, body := h.post("/llm/stream/primary/v1/messages", ledgerStreamBody, claudeCodeHeaders...)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, sent.String() == string(body), "%d bytes sent, %d received", sent.Len(), len(body))
-	assert.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 10*time.Second, 5*time.Millisecond, "the call was analyzed")
+	assert.Eventually(t, func() bool { return count() == before+1 }, 10*time.Second, 5*time.Millisecond, "the call was read")
 	assert.Empty(t, rows())
 }

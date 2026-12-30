@@ -110,6 +110,20 @@ func recoverRefusal(err *error) {
 	}
 }
 
+// skipRefusal drops the refusal of a text that need not be JSON. One that is too
+// large still ends the whole read.
+func skipRefusal() {
+	switch why := recover().(type) {
+	case nil:
+	case refusal:
+		if why == tooLarge {
+			panic(why)
+		}
+	default:
+		panic(why)
+	}
+}
+
 // Reading members. A null member counts as absent; one of another type than
 // the vendor documents ends the read.
 
@@ -246,8 +260,7 @@ func jsonBody(v any) blockBody    { return blockBody{FormJSON, canonical(v)} }
 
 // withoutDescription is a JSON object without that member, "" for anything else.
 func withoutDescription(body string) (out string) {
-	var none error // arguments in a text need not be JSON
-	defer recoverRefusal(&none)
+	defer skipRefusal()
 	if args, ok := parseJSON([]byte(body)).(*object); ok {
 		out = canonical(args.without("description"))
 	}

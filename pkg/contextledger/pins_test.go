@@ -14,7 +14,9 @@ func definitionsOf(t *testing.T, format, body string) []Definition {
 	t.Helper()
 	req, err := ReadRequest(format, []byte(body))
 	require.NoError(t, err)
-	return Definitions(append(req.Static, req.Messages...), MaxBlocks)
+	defs, err := Definitions(append(req.Static, req.Messages...), MaxBlocks)
+	require.NoError(t, err)
+	return defs
 }
 
 func pinOf(t *testing.T, format, body string) Hash {
@@ -106,7 +108,8 @@ func TestDefinitions_Limit(t *testing.T) {
 	}
 	req, err := ReadRequest(FormatOpenAIResponses, []byte(`{"input":[{"type":"tool_search_output","call_id":"c","tools":[`+strings.Join(tools, ",")+`]}]}`))
 	require.NoError(t, err)
-	defs := Definitions(append(req.Static, req.Messages...), 7)
+	defs, err := Definitions(append(req.Static, req.Messages...), 7)
+	require.NoError(t, err)
 	require.Len(t, defs, 7)
 	assert.Equal(t, "t6", defs[6].Tool)
 
@@ -115,8 +118,10 @@ func TestDefinitions_Limit(t *testing.T) {
 	req, err = ReadRequest(FormatOpenAIResponses, []byte(`{"input":[{"type":"tool_search_output","call_id":"c","tools":[`+same+
 		`{"type":"namespace","name":"n","tools":[`+tools[0]+`,`+tools[1]+`]}]},{"type":"tool_search_output","call_id":"d","tools":[`+tools[2]+`,`+tools[3]+`]}]}`))
 	require.NoError(t, err)
+	defs, err = Definitions(append(req.Static, req.Messages...), 7)
+	require.NoError(t, err)
 	var names []string
-	for _, d := range Definitions(append(req.Static, req.Messages...), 7) {
+	for _, d := range defs {
 		names = append(names, d.Tool)
 	}
 	assert.Equal(t, []string{"same", "n", "n/t0", "n/t1", "t2"}, names)
@@ -162,8 +167,9 @@ func TestDefinitions_Memory(t *testing.T) {
 		blocks := append(req.Static, req.Messages...)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		defs := Definitions(blocks, MaxBlocks)
+		defs, err := Definitions(blocks, MaxBlocks)
 		runtime.ReadMemStats(&after)
+		require.NoError(t, err)
 		allocated := after.TotalAlloc - before.TotalAlloc // all of it, so more than is ever held
 		t.Logf("%s: a body of %d KiB, %d definitions, %d KiB allocated", name, len(body)>>10, len(defs), allocated>>10)
 		assert.Less(t, allocated, uint64(30*len(body)+(1<<20)), name)

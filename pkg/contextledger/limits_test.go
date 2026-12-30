@@ -1,6 +1,7 @@
 package contextledger
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"slices"
@@ -60,6 +61,37 @@ func TestReadRequest_MaxBlocks(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTooLarge)
 	_, err = ReadResponse(FormatAnthropic, []byte(`{"content":[`+strings.Repeat(`{},`, MaxBlocks)+`{}]}`))
 	assert.ErrorIs(t, err, ErrTooLarge)
+}
+
+// JSON in a text has the limit too, and what else is wrong with it does not end
+// the read.
+func TestReadRequest_TextOverTheLimit(t *testing.T) {
+	read := func(arguments string) error {
+		body, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "assistant", "tool_calls": []any{
+			map[string]any{"id": "c", "type": "function", "function": map[string]any{"name": "Bash", "arguments": arguments}},
+		}}}})
+		require.NoError(t, err)
+		_, err = ReadRequest(FormatOpenAI, body)
+		return err
+	}
+	assert.ErrorIs(t, read(`{"a":[`+strings.Repeat("1,", maxValues)+`1]}`), ErrTooLarge)
+	assert.NoError(t, read(`{"a":`))
+	assert.NoError(t, read(strings.Repeat("[", maxDepth+2)))
+}
+
+func TestDefinitions_TooLarge(t *testing.T) {
+	values := strings.Repeat("1,", maxValues) + "1"
+	for name, b := range map[string]Block{
+		"a tool":      {Kind: KindToolDef, Name: "t", Body: `{"name":"t","a":[` + values + `]}`},
+		"found tools": {Kind: KindToolResult, found: true, Body: `[{"name":"t"},` + values + `]`},
+	} {
+		defs, err := Definitions([]Block{b}, MaxBlocks)
+		assert.ErrorIs(t, err, ErrTooLarge, name)
+		assert.Empty(t, defs, name)
+		b.Body = "no JSON"
+		_, err = Definitions([]Block{b}, MaxBlocks)
+		assert.NoError(t, err, name)
+	}
 }
 
 // allocated is how much f allocates, all together.
