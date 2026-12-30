@@ -384,10 +384,11 @@ func TestPruneVCSRepositories_QueryPlans_Postgres(t *testing.T) {
 		vcsIndex := models.ConcurrentIndexes[slices.IndexFunc(models.ConcurrentIndexes, func(i models.ConcurrentIndex) bool { return i.Name == models.ChatRecordVCSIndex })]
 		require.NoError(t, models.EnsureConcurrentIndex(t.Context(), db, vcsIndex))
 		now := time.Now().UTC()
-		storeRepositories(t, db, 1, 600, now.Add(-time.Hour))
+		const repositories, named = 600, 30 // by every tenth call
+		storeRepositories(t, db, 1, repositories, now.Add(-time.Hour))
 		require.NoError(t, db.Exec(`INSERT INTO llm_chat_records (name, app_id, time_stamp, vcs_repository_id)
 			WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 60000)
-			SELECT 'm', 1, ?, CASE WHEN n % 10 = 0 THEN 1 + n % 300 END FROM n`, now).Error)
+			SELECT 'm', 1, ?, CASE WHEN n % 10 = 0 THEN 1 + n / 10 % ? END FROM n`, now, named).Error)
 		require.NoError(t, db.Exec("ANALYZE").Error)
 
 		plans := map[string]string{}
@@ -422,7 +423,7 @@ func TestPruneVCSRepositories_QueryPlans_Postgres(t *testing.T) {
 		require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("plan", record))
 		deleted, err := models.PruneVCSRepositories(db, now, nil)
 		require.NoError(t, err)
-		assert.EqualValues(t, 570, deleted)
+		assert.EqualValues(t, repositories-named, deleted)
 		require.GreaterOrEqual(t, len(plans), 2)
 		for sql, plan := range plans {
 			t.Log(sql + "\n" + plan)
