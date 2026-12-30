@@ -124,9 +124,14 @@ func (t *authThrottle) giveBack(c *gin.Context, checks ...throttleCheck) {
 }
 
 // refuse answers 429 with the same body for every key, so a refusal does
-// not tell a known address from an unknown one.
+// not tell a known address from an unknown one. An OAuth client gets the OAuth
+// error format.
 func refuseThrottled(c *gin.Context, l authLimit) {
 	c.Header("Retry-After", fmt.Sprint(int(l.Window/time.Second)))
+	if isOAuthClientEndpoint(c.Request.URL.Path) {
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "Too many requests. Try again later."})
+		return
+	}
 	c.AbortWithStatusJSON(http.StatusTooManyRequests, ErrorResponse{
 		Errors: []struct {
 			Title  string `json:"title"`

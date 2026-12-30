@@ -26259,8 +26259,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
                     },
+                    "429": {
+                        "description": "temporarily_unavailable: too many requests from this IP address",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
                     "503": {
-                        "description": "temporarily_unavailable (jwt-bearer)",
+                        "description": "temporarily_unavailable",
                         "schema": {
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
