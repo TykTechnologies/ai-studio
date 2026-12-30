@@ -1,12 +1,14 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,14 +229,18 @@ func TestToolDecisions_NoApp(t *testing.T) {
 
 func TestToolDecisions_TooOften(t *testing.T) {
 	f := newToolRulesFixture(t)
-	f.api.authThrottle = newAuthThrottle()
+	f.api.uploads = newUploadLimiter()
+	now := time.Now()
+	f.api.uploads.now = func() time.Time { return now }
 	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
-	for range limitDecisionsPerUser.Max {
+	for range uploadRequests.max {
 		require.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)
 	}
 	w := f.upload(token, `{"decisions":[]}`)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
-	assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	assert.Equal(t, "1", w.Header().Get("Retry-After"))
+	now = now.Add(time.Second)
+	assert.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code)
 	assert.Equal(t, http.StatusOK, f.get(rulesBundlePath, token, "").Code, "the rules have a limit of their own")
 }
 
@@ -242,9 +248,9 @@ func TestToolDecisions_TooOften(t *testing.T) {
 // client can send it again, and an administrator sees it once.
 func TestToolDecisions_TooMany(t *testing.T) {
 	f := newToolRulesFixture(t)
-	now := time.Now().Truncate(time.Minute)
-	f.api.authThrottle = newAuthThrottle()
-	f.api.authThrottle.now = func() time.Time { return now }
+	now := time.Now()
+	f.api.uploads = newUploadLimiter()
+	f.api.uploads.now = func() time.Time { return now }
 	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
 	sent := 0
 	batch := func(n int) string {
@@ -259,59 +265,152 @@ func TestToolDecisions_TooMany(t *testing.T) {
 		require.NoError(t, f.db.Model(&models.ToolDecision{}).Count(&n).Error)
 		return n
 	}
-	full := limitToolDecisionsPerUser.Max / toolrules.MaxBatch
-	require.Greater(t, full, 1)
-	for range full {
+	for range uploadDecisions.max / toolrules.MaxBatch {
 		require.Equal(t, http.StatusOK, f.upload(token, batch(toolrules.MaxBatch)).Code)
 	}
-	require.EqualValues(t, limitToolDecisionsPerUser.Max, stored())
+	require.EqualValues(t, uploadDecisions.max, stored())
 
 	refused := batch(toolrules.MaxBatch)
+	var wait time.Duration
 	for range 3 {
 		w := f.upload(token, refused)
 		require.Equal(t, http.StatusTooManyRequests, w.Code)
-		assert.Equal(t, "10", w.Header().Get("Retry-After"))
 		assert.Contains(t, w.Body.String(), "None of this upload was stored")
+		seconds, err := strconv.Atoi(w.Header().Get("Retry-After"))
+		require.NoError(t, err)
+		wait = time.Duration(seconds) * time.Second
 	}
-	assert.EqualValues(t, limitToolDecisionsPerUser.Max, stored(), "nothing of it")
+	assert.EqualValues(t, uploadDecisions.max, stored(), "nothing of it")
 	assert.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code, "nothing to count")
 	var limited int64
 	require.NoError(t, f.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", toolrules.EventLimited).Count(&limited).Error)
 	assert.EqualValues(t, 1, limited)
 
-	// What was refused did not count, and is stored when it is sent again.
-	tries := 0
-	for f.upload(token, refused).Code != http.StatusOK {
-		tries++
-		require.Less(t, tries, 13, "it gets through within two minutes")
-		now = now.Add(10 * time.Second)
+	// The time in the answer is long enough, and what was refused did not count.
+	now = now.Add(wait)
+	assert.Equal(t, http.StatusOK, f.upload(token, refused).Code)
+	assert.EqualValues(t, uploadDecisions.max+toolrules.MaxBatch, stored())
+}
+
+// What could not be stored does not count either.
+func TestToolDecisions_FailedDoesNotCount(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.api.uploads = newUploadLimiter()
+	now := time.Now()
+	f.api.uploads.now = func() time.Time { return now }
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Exec("ALTER TABLE tool_decisions RENAME TO away").Error)
+	require.Equal(t, http.StatusServiceUnavailable, f.upload(token, `{"decisions":[`+decisionBody("decision-0000000001")+`]}`).Code)
+	_, ok := f.api.uploads.take(f.user.ID, uploadDecisions, uploadDecisions.max)
+	assert.True(t, ok)
+}
+
+// An office behind one address, at ten times the average of 10,000 developers
+// with 500 calls a day: 579 decisions a second in uploads of 10.
+func TestToolDecisions_Office(t *testing.T) {
+	f := newToolRulesFixture(t)
+	now := time.Now()
+	clock := func() time.Time { return now }
+	f.api.authThrottle, f.api.uploads = newAuthThrottle(), newUploadLimiter()
+	f.api.authThrottle.now, f.api.uploads.now = clock, clock
+	var tokens []string
+	self := f.user
+	for i := range 200 {
+		f.user = models.User{Email: fmt.Sprintf("office-%d@example.com", i), Name: "Office"}
+		require.NoError(t, f.db.Create(&f.user).Error)
+		tokens = append(tokens, f.signIn(t, models.AgentTypeCodex, nil, time.Hour))
 	}
-	assert.EqualValues(t, limitToolDecisionsPerUser.Max+toolrules.MaxBatch, stored())
+	f.user = self
+	const uploads = 579 * 60 / 10
+	require.Greater(t, uploads, limitDecisionsPerIP.Max, "more than an address had")
+	for i := range uploads {
+		var all []string
+		for j := range 10 {
+			all = append(all, strings.Replace(decisionBody(fmt.Sprintf("decision-%d-%08d", j, i)), `"deny"`, `"allow"`, 1))
+		}
+		require.Equal(t, http.StatusOK, f.upload(tokens[i%len(tokens)], `{"decisions":[`+strings.Join(all, ",")+`]}`).Code, i)
+		now = now.Add(time.Minute / uploads)
+	}
+
+	// Without a valid token, the address has a limit, which the others do not see.
+	for range limitDecisionsPerIP.Max {
+		require.Equal(t, http.StatusUnauthorized, f.upload("nope", `{}`).Code)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, f.upload("nope", `{}`).Code)
+	assert.Equal(t, http.StatusOK, f.upload(tokens[0], `{"decisions":[]}`).Code)
+}
+
+func TestUploadLimiter(t *testing.T) {
+	l := newUploadLimiter()
+	start := time.Now()
+	now := start
+	l.now = func() time.Time { return now }
+	rate := uploadRate{60, time.Minute}
+	for range 60 {
+		_, ok := l.take(1, rate, 1)
+		require.True(t, ok)
+	}
+	for range 100 { // refusals do not make it longer
+		wait, ok := l.take(1, rate, 30)
+		require.False(t, ok)
+		require.Equal(t, 30*time.Second, wait)
+	}
+	_, ok := l.take(2, rate, 60)
+	assert.True(t, ok, "another user")
+	now = now.Add(29 * time.Second)
+	wait, ok := l.take(1, rate, 30)
+	assert.False(t, ok)
+	assert.Equal(t, time.Second, wait)
+	now = now.Add(time.Second)
+	_, ok = l.take(1, rate, 30)
+	assert.True(t, ok)
+	l.giveBack(1, rate, 10)
+	_, ok = l.take(1, rate, 10)
+	assert.True(t, ok)
+	now = now.Add(2 * time.Minute)
+	_, ok = l.take(3, rate, 1)
+	assert.True(t, ok)
+	assert.Len(t, l.used, 1, "users with nothing in use are forgotten")
+
+	// At the same time, no more than the maximum gets through.
+	var through atomic.Int32
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() {
+			if _, ok := l.take(4, rate, 1); ok {
+				through.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	assert.EqualValues(t, 60, through.Load())
+	_, ok = (*uploadLimiter)(nil).take(1, rate, 100)
+	assert.True(t, ok)
 }
 
 // A client that was offline for a day, with five agents that made a call each
 // second, gets rid of its queue while they go on.
-func TestToolDecisions_LimitDrains(t *testing.T) {
-	throttle := newAuthThrottle()
-	start := time.Now().Truncate(time.Minute)
+func TestUploadLimiter_Drains(t *testing.T) {
+	l := newUploadLimiter()
+	start := time.Now()
 	now := start
-	throttle.now = func() time.Time { return now }
+	l.now = func() time.Time { return now }
 	const perSecond = 5
-	queue, refused := perSecond*24*60*60, 0
-	last := start
-	for queue >= toolrules.MaxBatch {
-		queue += int(now.Sub(last)/time.Second) * perSecond
-		last = now
-		wait, ok := throttle.spend(context.Background(), limitToolDecisionsPerUser, "user:1", toolrules.MaxBatch)
+	refused := 0
+	left := func(sent int) int { return perSecond*(24*60*60+int(now.Sub(start).Seconds())) - sent }
+	sent := 0
+	for left(sent) >= toolrules.MaxBatch {
+		wait, ok := l.take(1, uploadDecisions, toolrules.MaxBatch)
 		if ok {
-			queue -= toolrules.MaxBatch
-			now = now.Add(time.Second)
+			sent += toolrules.MaxBatch
 			continue
 		}
 		refused++
 		now = now.Add(wait)
-		require.Less(t, now.Sub(start), 6*time.Hour, "%d left", queue)
+		require.Less(t, now.Sub(start), 3*time.Hour, "%d left", left(sent))
 	}
+	assert.Positive(t, refused)
+	assert.Greater(t, sent, perSecond*24*60*60)
 	t.Log("drained in", now.Sub(start), "with", refused, "refusals")
 }
 

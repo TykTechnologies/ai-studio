@@ -244,16 +244,22 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, 
 // is not ok, it has answered, with failed if the check was not possible.
 func (a *API) requireSignInToken(c *gin.Context, agentType string, failed func(c *gin.Context, agentType string, err error)) (*models.AccessToken, bool) {
 	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
-	if errors.Is(err, errInvalidSignInToken) {
-		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
-		return nil, false
-	}
 	if err != nil {
-		failed(c, agentType, err)
+		refuseSignInToken(c, agentType, err, failed)
 		return nil, false
 	}
 	return token, true
+}
+
+// refuseSignInToken answers for a token that is not valid, or could not be
+// checked, which failed is for.
+func refuseSignInToken(c *gin.Context, agentType string, err error, failed func(c *gin.Context, agentType string, err error)) {
+	if !errors.Is(err, errInvalidSignInToken) {
+		failed(c, agentType, err)
+		return
+	}
+	c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+	c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
 }
 
 // managedSettingsFailed answers when a policy may be in force and cannot be

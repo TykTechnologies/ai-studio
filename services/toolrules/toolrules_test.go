@@ -391,7 +391,7 @@ func TestSave_Postgres(t *testing.T) {
 		allow, would, gap, mcp := report("allow-000000000000", now), report("would-000000000000", now), report("gap-00000000000000", now), report("mcp-00000000000000", now)
 		allow.Outcome = "allow"
 		would.Mode = "log_only"
-		gap.Outcome, gap.Mode, gap.RuleID, gap.Gap = "", "", "", "not_evaluable"
+		gap.Outcome, gap.Mode, gap.RuleID, gap.Gap = "", "", "", "bundle_missing"
 		mcp.ToolKind, mcp.MCPServer, mcp.Tool, mcp.Outcome = "mcp", "jira", "get_issue", "ask"
 		batch := func() []*Decision {
 			return []*Decision{report("deny-0000000000000", now), allow, would, gap, mcp}
@@ -430,7 +430,7 @@ func TestSave_SameID_Postgres(t *testing.T) {
 		tables(t, db)
 		now := time.Now().UTC()
 		deny, gap := report("same-0000000000000", now), report("same-0000000000000", now.Add(-time.Second))
-		gap.Outcome, gap.Mode, gap.RuleID, gap.Gap = "", "", "", "not_evaluable"
+		gap.Outcome, gap.Mode, gap.RuleID, gap.Gap = "", "", "", "bundle_missing"
 		got, err := Save(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, []*Decision{deny, gap, deny}, now)
 		require.NoError(t, err)
 		assert.Equal(t, Result{Stored: 2}, got)
@@ -482,8 +482,8 @@ func TestSave_GroupsEvents_Postgres(t *testing.T) {
 		save(second, now.Add(time.Minute), same, 1)
 		save(first, now.Add(time.Minute), func(d *Decision) { d.RuleID = "no-reset" }, 2)
 		save(first, now.Add(time.Minute), func(d *Decision) { d.Mode = "log_only" }, 2)
-		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "runs_code" }, 2)
-		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "work_limit" }, 1)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "bundle_missing" }, 2)
+		save(first, now.Add(time.Minute), func(d *Decision) { d.Outcome, d.Mode, d.RuleID, d.Gap = "", "", "", "bundle_expired" }, 1)
 		save(first, now.Add(time.Minute), func(d *Decision) { d.DecidedAt = d.DecidedAt.AddDate(0, 0, -1) }, 1)
 		save(first, now.Add(eventWindow+time.Minute), same, 4)
 		assert.Equal(t, []string{
@@ -509,6 +509,32 @@ func TestSave_GroupsEvents_Postgres(t *testing.T) {
 		assert.NotContains(t, meta, "session_id", "they are of several sessions")
 		assert.Equal(t, "shell", meta["tool_kind"])
 	})
+}
+
+// Gaps of calls that rules can't decide by their nature are too many for events.
+func TestSave_OrdinaryGaps(t *testing.T) {
+	db := openDB(t)
+	now := time.Now().UTC()
+	var batch []*Decision
+	for i, gap := range []string{"not_evaluable", "not_understood", "runs_code", "work_limit", "hook_deadline"} {
+		for j, outcome := range []string{"", "allow", "ask", "deny"} {
+			d := report(fmt.Sprintf("decision-%d-%012d", i, j), now)
+			d.Outcome, d.Gap = outcome, gap
+			batch = append(batch, d)
+		}
+	}
+	got, err := Save(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, batch, now)
+	require.NoError(t, err)
+	assert.Equal(t, len(batch), got.Stored, "all of them are stored")
+	var events []models.ComplianceEvent
+	require.NoError(t, db.Find(&events).Error)
+	count := map[string]int{}
+	for _, e := range events {
+		var m eventMeta
+		require.NoError(t, json.Unmarshal([]byte(e.Metadata), &m))
+		count[e.EventType+" "+m.Gap] += m.Count
+	}
+	assert.Equal(t, map[string]int{"tool_rule.gap hook_deadline": 3, "tool_rule.denied not_evaluable": 1, "tool_rule.denied not_understood": 1, "tool_rule.denied runs_code": 1, "tool_rule.denied work_limit": 1, "tool_rule.denied hook_deadline": 1}, count)
 }
 
 // The client chooses the names of rules, so they don't make a new event each.
@@ -566,6 +592,47 @@ func TestSave_AtOnce_Postgres(t *testing.T) {
 		counts[name] += n
 	}
 	assert.Equal(t, map[string]int{"eng@3#no-force-push": 9, "eng@3#no-reset": 8}, counts)
+}
+
+// What is beyond the cap is one event for each outcome, agent and App.
+func TestSave_Overflow(t *testing.T) {
+	db := openDB(t)
+	now := time.Now().UTC()
+	n := 0
+	save := func(from Client, change func(d *Decision), times int) {
+		t.Helper()
+		from.UserID = 7
+		var batch []*Decision
+		for range times {
+			n++
+			d := report(fmt.Sprintf("decision-%012d", n), now)
+			d.RuleID = fmt.Sprintf("r-%d", n)
+			change(d)
+			batch = append(batch, d)
+		}
+		_, err := Save(db, from, batch, now)
+		require.NoError(t, err)
+	}
+	same := func(*Decision) {}
+	save(Client{AgentType: models.AgentTypeCodex, AppID: 1}, same, maxEvents)
+	save(Client{AgentType: models.AgentTypeCodex, AppID: 1}, same, 3)
+	save(Client{AgentType: models.AgentTypeCodex, AppID: 1}, func(d *Decision) { d.Mode = "log_only" }, 4)
+	save(Client{AgentType: models.AgentTypeCodex, AppID: 2}, same, 5)
+	save(Client{AgentType: models.AgentTypeClaudeCode, AppID: 2}, same, 6)
+	save(Client{AgentType: models.AgentTypeCodex, AppID: 1}, same, 7)
+	assert.Equal(t, []string{"tool_rule.denied tool rules 10", "tool_rule.would_deny tool rules 4", "tool_rule.denied tool rules 5", "tool_rule.denied tool rules 6"}, eventsOf(t, db)[maxEvents:])
+}
+
+func TestReportLimited_AtOnce_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	tables(t, db)
+	now := time.Now()
+	for _, err := range pgtest.Concurrently(8, func(int) error { return ReportLimited(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, now) }) {
+		require.NoError(t, err)
+	}
+	var n int64
+	require.NoError(t, db.Model(&models.ComplianceEvent{}).Count(&n).Error)
+	assert.EqualValues(t, 1, n)
 }
 
 // Being over the limit is one event a day.
