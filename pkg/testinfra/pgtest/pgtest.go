@@ -1,6 +1,8 @@
 // Package pgtest gives a test a Studio database on both engines: SQLite and,
-// when DATABASE_URL names a Postgres server, Postgres in a schema of its own
-// (dropped afterwards) with enough connections for real concurrency.
+// when DATABASE_URL names a Postgres server, Postgres in a database of its own
+// (dropped afterwards) with enough connections for real concurrency. That
+// database is a copy of one that models.InitModels migrated once per test
+// binary (pkg/testinfra/pgtemplate).
 //
 // SQLite hides the behaviours the external_id work depends on (FOR UPDATE,
 // partial unique indexes under concurrent inserts, sequences), so idempotency
@@ -14,8 +16,8 @@ package pgtest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,6 +28,7 @@ import (
 
 	applog "github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtemplate"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -81,30 +84,55 @@ func CloseAtEnd(t testing.TB, db *gorm.DB) {
 	t.Cleanup(func() { sqlDB.Close() })
 }
 
-// OpenPostgres opens a fresh schema on DATABASE_URL, migrated with
-// models.InitModels, with maxConns open connections (at least 2: one would
-// serialise the work and hide what concurrency tests look for; at most
-// MaxConns), all kept when idle, and up to 10 of them opened before it
-// returns (WarmPool).
+// studioSchema is what models.InitModels makes of an empty database. The two
+// editions migrate and seed differently, so it is never shared between test
+// binaries.
+var studioSchema = pgtemplate.New(func(dsn string) error {
+	db, err := gorm.Open(postgres.Open(dsn), quietConfig())
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	return models.InitModels(db)
+})
+
+// OpenPostgres opens a fresh database on the server of DATABASE_URL, as
+// models.InitModels leaves an empty one, with maxConns open connections (at
+// least 2: one would serialise the work and hide what concurrency tests look
+// for; at most MaxConns), all kept when idle, and up to 10 of them opened
+// before it returns (WarmPool). A test that needs more connections to the
+// database takes its DSN from URL: DATABASE_URL names another one.
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
+	db := openPostgres(t, maxConns, studioSchema.Copy)
+	// InitModels registers these on the handle it migrates, not in the
+	// database. Without them the LLM filters lose their order.
+	require.NoError(t, models.RegisterJoinModels(db))
+	return db
+}
+
+// OpenEmptyPostgres is OpenPostgres without the migration: a database without
+// tables, for tests of upgrades, migrations and first starts.
+func OpenEmptyPostgres(t testing.TB, maxConns int) *gorm.DB {
+	t.Helper()
+	return openPostgres(t, maxConns, pgtemplate.Empty)
+}
+
+func openPostgres(t testing.TB, maxConns int, create func(t testing.TB, base string) (string, error)) *gorm.DB {
+	t.Helper()
 	require.LessOrEqual(t, maxConns, MaxConns, "a larger pool starves the packages tested beside this one (pgtest.MaxConns)")
-	base := DSN(t)
-	admin, err := gorm.Open(postgres.Open(base), quietConfig())
-	if err != nil {
+	dsn, err := create(t, DSN(t))
+	if errors.Is(err, pgtemplate.ErrConnect) {
 		skipOrFail(t, "Failed to connect to PostgreSQL: %v", err)
 	}
-	CloseAtEnd(t, admin)
-	schema := fmt.Sprintf("pgtest_%d", time.Now().UnixNano())
-	require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
-
-	u, err := url.Parse(base)
 	require.NoError(t, err)
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	db, err := gorm.Open(postgres.Open(u.String()), quietConfig())
+	db, err := gorm.Open(postgres.Open(dsn), quietConfig())
 	require.NoError(t, err)
+	CloseAtEnd(t, db)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	if maxConns < 2 {
@@ -114,15 +142,21 @@ func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	// Keep every opened connection: with database/sql's default of 2 idle
 	// connections, a warmed pool drains back to 2 between statements.
 	sqlDB.SetMaxIdleConns(maxConns)
-	t.Cleanup(func() {
-		sqlDB.Close()
-		admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
-	})
-	require.NoError(t, models.InitModels(db))
 	// Warm up to 10 connections (a Concurrently of 10 is the common case);
 	// larger races call WarmPool themselves.
 	WarmPool(t, db, min(maxConns, 10))
 	return db
+}
+
+// URL returns the DSN db was opened with, for a test that opens more
+// connections to the same database.
+func URL(t testing.TB, db *gorm.DB) string {
+	t.Helper()
+	d, ok := db.Dialector.(*postgres.Dialector)
+	if !ok || d.Config == nil || d.Config.DSN == "" {
+		t.Fatalf("pgtest.URL: the database was not opened with a Postgres DSN (%T)", db.Dialector)
+	}
+	return d.Config.DSN
 }
 
 // OpenSQLite opens a migrated SQLite file database with the settings Studio's
