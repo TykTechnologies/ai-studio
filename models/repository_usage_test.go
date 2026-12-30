@@ -100,6 +100,12 @@ func TestSessionsStartedAt_Postgres(t *testing.T) {
 		at, err := models.SessionsStartedAt(db, []uint{main.ID})
 		require.NoError(t, err)
 		assert.True(t, sessionT0.Add(-7200*time.Second).Equal(at), at)
+		// SQLite stores the zone of the writer, and the text of this one is later.
+		early := sessionT0.Add(-3 * time.Hour).In(time.FixedZone("", 14*3600))
+		require.NoError(t, db.Exec("UPDATE work_units SET started_at = ? WHERE id = ?", early, main.ID).Error)
+		at, err = models.SessionsStartedAt(db, []uint{main.ID})
+		require.NoError(t, err)
+		assert.True(t, early.Equal(at), at)
 		at, err = models.SessionsStartedAt(db, []uint{99})
 		require.NoError(t, err)
 		assert.True(t, at.IsZero())
@@ -166,6 +172,35 @@ func TestAddRepositoryUsage_Limit_Postgres(t *testing.T) {
 		assert.EqualValues(t, most+2+3+3, requests)
 		n := float64(most + 2)
 		assert.InDelta(t, n*(n+1)/2+5+1e6+1+10+1e7+7, cost, 1e-3)
+	})
+}
+
+// Currencies that begin alike stay apart, in the report and in the daily sums.
+func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		storeRepositories(t, db, 1, 1, sessionT0)
+		var want []string
+		for i, currency := range []string{"company credits A", "company credits B", ""} {
+			r := vcsCall(2, "s", 1, "a", i)
+			r.Currency = currency
+			require.NoError(t, db.Create(r).Error)
+			want = append(want, models.ShortCurrency(currency))
+		}
+		day := models.UTCDay(sessionT0)
+		live, err := models.RepositoryUsages(db, day, day.AddDate(0, 0, 1), 10)
+		require.NoError(t, err)
+		var currencies []string
+		for _, r := range live {
+			currencies = append(currencies, r.Currency)
+		}
+		assert.ElementsMatch(t, []string{"company credits A", "company credits B", "USD"}, currencies)
+
+		sums, err := models.SummariseRepositories(db)
+		require.NoError(t, err)
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return models.AddRepositoryUsage(tx, sums) }))
+		var stored []string
+		require.NoError(t, db.Model(&models.RepositoryUsageDaily{}).Pluck("currency", &stored).Error)
+		assert.ElementsMatch(t, want, stored)
 	})
 }
 

@@ -85,7 +85,11 @@ func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 // it named the parent late.
 func SessionsStartedAt(db *gorm.DB, workUnitIDs []uint) (time.Time, error) {
 	var first []WorkUnit
-	err := db.Raw(sessionTreeSQL+` SELECT w.started_at FROM work_units w WHERE w.id IN (SELECT id FROM tree) ORDER BY w.started_at LIMIT 1`, workUnitIDs).Scan(&first).Error
+	started := "w.started_at"
+	if db.Dialector.Name() != "postgres" {
+		started = sqliteUTC(started)
+	}
+	err := db.Raw(sessionTreeSQL+` SELECT w.started_at FROM work_units w WHERE w.id IN (SELECT id FROM tree) ORDER BY `+started+` LIMIT 1`, workUnitIDs).Scan(&first).Error
 	if err != nil || len(first) == 0 {
 		return time.Time{}, err
 	}

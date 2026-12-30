@@ -2,6 +2,8 @@ package models
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"time"
 
@@ -33,14 +35,26 @@ var repositorySums = slices.DeleteFunc(slices.Clone(UsageSums), func(s UsageSum)
 })
 
 // repositoryUsageSQL are the sums of chat records in the columns of
-// RepositoryUsageDaily. A currency can be any text in a record.
+// RepositoryUsageDaily, with the currency as sessionUsageSQL has it. It can be
+// longer than the column: see ShortCurrency.
 var repositoryUsageSQL = func() string {
-	sql := "llm_chat_records.vcs_repository_id AS repository_id, SUBSTR(COALESCE(NULLIF(llm_chat_records.currency, ''), 'USD'), 1, 8) AS currency"
+	sql := "llm_chat_records.vcs_repository_id AS repository_id, COALESCE(NULLIF(llm_chat_records.currency, ''), 'USD') AS currency"
 	for _, sum := range repositorySums {
 		sql += ", COALESCE(SUM(" + sum.Record + "), 0) AS " + sum.Column
 	}
 	return sql
 }()
+
+// ShortCurrency is the currency of a chat record for a column of 8 characters. A
+// price's can be any text; one that does not fit gets a short name of its own, so
+// that it stays apart.
+func ShortCurrency(currency string) string {
+	if len(currency) <= 8 {
+		return cmp.Or(currency, "USD")
+	}
+	sum := sha256.Sum256([]byte(currency))
+	return "~" + hex.EncodeToString(sum[:])[:7]
+}
 
 // add adds the usage of o.
 func (r *RepositoryUsageDaily) add(o *RepositoryUsageDaily) {
@@ -128,6 +142,7 @@ func AddRepositoryUsage(tx *gorm.DB, rows []RepositoryUsageDaily) error {
 				r.RepositoryID = OtherRepositories
 			}
 		}
+		r.Currency = ShortCurrency(r.Currency)
 		k := key{r.Day, r.RepositoryID, r.Currency}
 		if have := sums[k]; have != nil {
 			have.add(&r)
@@ -232,7 +247,7 @@ func (out *RevisionUsage) read(db *gorm.DB, repository uint, revision *string, l
 		return err
 	}
 	if err := db.Raw(`SELECT w.id FROM work_units w WHERE w.type = 'session' AND (w.app_id, w.user_id, w.external_key) IN (
-			SELECT r.app_id, COALESCE(r.identity_user_id, 0), r.session_id FROM llm_chat_records r WHERE r.session_id <> '' AND `+where+`)
+			SELECT DISTINCT r.app_id, COALESCE(r.identity_user_id, 0), r.session_id FROM llm_chat_records r WHERE r.session_id <> '' AND `+where+`)
 		ORDER BY w.id LIMIT ?`, append(args, limit+1)...).Scan(&out.Sessions).Error; err != nil {
 		return err
 	}
