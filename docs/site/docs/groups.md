@@ -74,7 +74,7 @@ The Groups View includes a set of quick actions accessible via the **Actions** m
    Redirects to an editing interface where the group’s name, description, and permissions can be modified.
 
 6. **Delete Group**:
-   Permanently removes the group from the portal. This action may require confirmation to prevent accidental deletions.
+   Permanently removes the group from the portal. This action may require confirmation to prevent accidental deletions. A team that has a [coding agent policy](./coding-agent-policies.md#give-a-team-its-own-policy), or that is in a running rollout of one, can't be deleted until you remove the assignment or end the rollout.
 
 ---
 

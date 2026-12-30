@@ -7,6 +7,7 @@ A **policy** says what Claude Code, Codex and OpenCode may do on developers' mac
 | Write, preview, publish, roll back and assign policies | Both |
 | [Set up an agent from the Portal](./coding-agent-setup.md) with the policy's settings | Both |
 | Lock a section, so that the user cannot change it | Enterprise |
+| [Assign a policy to a team](#give-a-team-its-own-policy) | Enterprise |
 | [Publish a version to some teams first](#publish-to-some-teams-first) | Enterprise |
 | [Files for managed machines](#files-for-managed-machines) | Enterprise |
 | Serve the settings to signed-in Claude Code and Codex | Enterprise |
@@ -100,7 +101,7 @@ Open **Coding agents > Agent policies**.
 1. Select **Add policy**. Its ID cannot change later.
 2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
 3. Select **Publish**. This makes the policy the next version and the current one, unless you [choose some teams first](#publish-to-some-teams-first). There are no saved drafts.
-4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
+4. On the **Assignments** tab, select **Assign** and choose the agent type, and a project or a team if the policy is not for everyone.
 
 You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it, to roll back, or to start, complete or cancel a rollout. Assigning needs a full administrator, because it changes what runs on developers' machines.
 
@@ -133,11 +134,30 @@ Where a confirmation is needed, the call answers `409` with the list in `needs_c
 
 ### Where a policy applies
 
-A pack can be assigned in three places. The first match applies, and packs are never combined:
+A pack can be assigned in four places. The first match applies, and packs are never combined:
 
 1. the agent type in the project (`agent_type` and `project_id`);
 2. the project, for every agent type (`project_id` only);
-3. the agent type everywhere (`agent_type` only).
+3. the agent type for one of the user's teams (Enterprise). For someone in several teams, the team with the lowest priority number counts;
+4. the agent type everywhere (`agent_type` only).
+
+For example, with these assignments:
+
+| Policy | Assigned to |
+|---|---|
+| `payments` | Claude Code in the project Payments |
+| `contractors` | Claude Code for the team Contractors, priority 1 |
+| `engineering` | Claude Code for the team Engineering, priority 2 |
+| `basic` | Claude Code everywhere |
+
+| Who uses Claude Code | Policy |
+|---|---|
+| Anyone in the project Payments, whatever their team | `payments` |
+| In another project: a member of Contractors and Engineering | `contractors` |
+| In another project: a member of Engineering only | `engineering` |
+| In another project: someone in neither team | `basic` |
+
+Only that one policy applies. If `basic` denies a command and `engineering` does not, members of Engineering may run it. So repeat in each policy what must hold for everyone.
 
 AI Studio has settings for Claude Code, Codex and OpenCode. For any other agent type an assignment changes nothing on the machine.
 
@@ -155,6 +175,37 @@ To try a new version with a few people before everyone gets it, [publish it to s
 A pack that is assigned cannot be deleted (409). The id of a deleted pack that had a published version cannot be used again. Assigning can also answer 409 when two people assign the same target at once; try again.
 
 In the Enterprise Edition, the audit trail records each publish, rollback and assignment under its own name. Deleting a project also removes its policy pack assignments.
+
+### Give a team its own policy
+
+In the Enterprise Edition, you can assign a policy to an agent type for the members of a [team](./groups.md). On the policy's **Assignments** tab, select **Assign**, then the agent type and the **Team**. A team's policy applies in all projects that have no policy of their own.
+
+**Priority** decides for someone in several of these teams: the lowest number wins. Per agent type, each team needs a number of its own, from 1 to 10000, and one that is taken is refused. Leave it empty to put a new team last, or to keep the number the team has.
+
+**What to know:**
+
+- **Whoever can change a team's members also decides which policy those people get.** Assigning a policy needs a full administrator, but adding someone to a team or removing them needs only the permission for [teams](./rbac.md) (`groups`). If team membership follows your identity provider at sign-in, its groups decide. Check who has these permissions before you give a team a looser policy.
+- **A team with a policy can't be deleted** (409), because its members would then get another policy or none. Remove the assignment first. This also applies to `DELETE /groups/by-external-id/{id}`, so a tool that manages your teams has to do the same.
+- **A change of team works like any other change of policy.** See [How long a change takes](#how-long-a-change-takes).
+- **[Files for managed machines](#files-for-managed-machines) don't know teams.** If the settings are all on the machine, install the files of the team's policy on its members' machines.
+- **Everyone who may read policies can see which teams they are assigned to,** as team IDs.
+- **Moving to the Community Edition:** the assignments to teams stay in force. You can list and remove them there, but not make or change one.
+
+With the API:
+
+```bash
+# Assign. Without "priority", a new team comes last.
+curl -X PUT $API/policy-team-assignments -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"agent_type": "claude_code", "group_id": 4, "pack_id": "engineering", "priority": 2}'
+
+# List, by agent type and priority. ?pack_id=engineering lists only that pack's.
+curl $API/policy-team-assignments -H "$AUTH"
+
+# Remove, with the "id" from this list. Assignments to teams have IDs of their own.
+curl -X DELETE $API/policy-team-assignments/12 -H "$AUTH"
+```
+
+Assigning can ask for the same [confirmation](#with-the-api) as `PUT /policy-assignments`.
 
 ### Publish to some teams first
 
@@ -176,7 +227,7 @@ You need the permission to publish policies. A change reaches the agents as with
 - **Moving to the Community Edition:** a running rollout stays in force. You can cancel it there, and complete it if the version has no locked section. You can't start one.
 
 ::: warning Upgrade every AI Studio replica first
-A rollout doesn't start while a replica from before 2.4 is running. This is checked only at the start. A replica from before 2.4 doesn't know policies: if one joins later, or you roll AI Studio back to an older release, it gives no policy to anyone, neither the new version nor the current one.
+A rollout doesn't start while a replica from before 2.4 is running. Such a replica doesn't know policies, so agents that ask it for their settings can't start a new session. See [If you go back to AI Studio 2.3](#if-you-go-back-to-ai-studio-2-3).
 :::
 
 With the API:
@@ -271,6 +322,50 @@ Agents that get their settings from AI Studio depend on it. Run several AI Studi
 If AI Studio cannot translate or load the assigned policy, agents see the same as in an outage, on purpose: an agent must not run ungoverned because of a mistake.
 
 A sign-in token lasts one hour by default. You can shorten that for each sign-in client (`token_ttl_seconds`, 300 to 86400). Agents then refresh their tokens more often, and open sessions stop sooner in an AI Studio outage. Don't go below 15 minutes: Claude Code refreshes a token in its last five minutes, so a very short one is refreshed before almost every request.
+
+### If you go back to AI Studio 2.3
+
+AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps of the upgrade to 2.4 make going back possible:
+
+1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since.
+2. **While 2.4 is running, make a fallback pack and keep it.** It keeps your policy in force on 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people.
+
+**To make the fallback pack:**
+
+1. Add a second policy with the content of yours, and don't assign it. Give it `"credential": {"enforcement": "lock", "mode": "static"}`. In `gateway`, give the address that ends in `/llm/call/{slug}` for Claude Code and `/llm/call/{slug}/v1` for Codex. An address with `/x/claude-code` doesn't exist on 2.3.
+2. Publish it, and download its [files for managed machines](#files-for-managed-machines) with **All on the machine**, for each agent and platform.
+3. Save the pack and the JSON of your policies outside AI Studio. For the JSON, open **Edit policy** and copy it, or use `GET /policy-packs/{id}/versions/{version}`. You need the JSON when you upgrade again.
+
+**After you go back, agents that sign in through AI Studio stop working.** They don't run without a policy:
+
+- **Claude Code:** a new session doesn't start (`Couldn't load settings from Cloud gateway`).
+- **Codex:** a new session opens only while its copy of the settings is valid, which is up to an hour. Its requests are refused with `401` as soon as the gateway no longer knows the sign-in.
+- **Agents that use `tyk-ai`** start, but get no answers from the model.
+- **Open sessions** keep the rules they started with, also when they ask for new settings and 2.3 has none (tested for 80 minutes). The gateway refuses their requests as soon as it no longer knows the sign-in.
+
+This is also so if all settings are on the machine. AI Studio doesn't remove those files.
+
+**To get the agents working on 2.3,** let them use the key of an [App](./apps.md) instead of a sign-in. There are two ways.
+
+**1. With the policy still in force,** if you have the fallback pack:
+
+1. Install it over the files that are there. Users don't have to sign out.
+2. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex.
+
+**2. Without a policy.** Nothing restricts the agents on the machine after this:
+
+1. As an administrator of the machine, remove the files of AI Studio: on Linux `managed-settings.json` in `/etc/claude-code`, `requirements.toml` and `config.toml` in `/etc/codex`, and `tyk-ai-policy.json` in both. With device management, remove the profile or policy.
+2. Users who signed in with Claude Code's own `/login` run `claude auth logout`. Until then, Claude Code keeps asking AI Studio for its settings and doesn't start. Codex and `tyk-ai` don't need this step.
+3. Users then set up the agent with [the gateway's address and the key of their App](./proxy.md#claude-code-and-the-anthropic-sdks), or sign in to the vendor directly, if your company allows that.
+
+**Protect the App keys.** Unlike a sign-in, such a key doesn't expire by itself.
+
+- **The pack has no key in it,** only the rules, the gateway's address and, for Codex, the name of the variable. Don't add a key to it: every account on the machine can read the installed files.
+- **The key is in the user's environment.** The user, the programs they start, the agent included, and an administrator of the machine can read it. Keep it in the operating system's keychain or a password manager, never in a repository, a `.env` file or a shell startup file.
+- **Give each user an App of their own,** with only the models they need and a budget.
+- **If a key gets out, or a file that has one,** deactivate the credential of that App at once, and give the user a new App.
+
+**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS and Windows were not tested.
 
 ## Set up Claude Code
 
