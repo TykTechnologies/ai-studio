@@ -105,6 +105,7 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Compliance | `compliance` | read | Global |  |
 |  | Metadata schemas | `metadata` | read, write, delete, publish | Global |  |
 |  | Agent types | `agent-types` | read, write, delete | Global |  |
+|  | Vendor usage | `vendor-usage` | read, write, delete, execute | Global | sensitive, grants access |
 |  | Log exports | `exports` | read, write | Global | sensitive |
 |  | Webhooks | `webhooks` | read, write, delete, execute | Global | sensitive, grants access |
 | Settings | Tyk connections | `tyk-connections` | read, write, delete, execute | Global | sensitive, grants access |
