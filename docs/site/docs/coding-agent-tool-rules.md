@@ -1,0 +1,178 @@
+# Tool Rules for Coding Agents (Enterprise)
+
+A tool rule says what happens when a coding agent wants to use a tool: run a command, read or write a file, or call an MCP tool. The rule can deny the call, make the agent ask its user, or allow the call without asking. A rule can also only log, so that you can try it first.
+
+Tool rules are a section of a [coding agent policy](./coding-agent-policies.md). They reach the same people as the rest of the policy.
+
+> **Tool rules aren't applied on developers' machines yet.** You can write them and publish them, but they block nothing and the decision log stays empty. The preview of a policy says so too. To block tools now, use the policy's [`permissions`](./coding-agent-policies.md#permission-rules), which the agents check themselves.
+
+**Tool rules guard against accidents and injected instructions.** They don't hold against a developer who sets out to avoid them.
+
+## Tool rules or permissions
+
+| | `permissions` | `tool_rules` |
+|---|---|---|
+| Checked by | The agent, in its own way | AI Studio's own check, the same for every agent |
+| Decisions in AI Studio | No | Yes, in the [decision log](#the-decision-log) |
+| Log only | No | Yes, for each rule |
+| Edition | Community and Enterprise | Enterprise |
+
+A call that no tool rule matches is left to the agent's own permissions.
+
+## Write a rule
+
+On the policy, select **Edit policy** and add rules in the section **Tool rules**. Or write them as JSON:
+
+```json
+{
+  "schema_version": 1,
+  "tool_rules": {
+    "rules": [
+      {
+        "id": "no-force-push",
+        "rule": "shell:git push *--force*",
+        "outcome": "deny",
+        "reason": "Force pushes are not allowed. Push to a new branch.",
+        "mode": "log_only"
+      },
+      {"id": "ssh-files", "rule": "write:~/.ssh/**", "outcome": "ask"}
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the rule in the decision log. Unique in the policy. In the form, it can't be changed once it is published |
+| `rule` | What the rule is about, written as in [permission rules](./coding-agent-policies.md#permission-rules) |
+| `outcome` | `deny`, `ask` or `allow` |
+| `reason` | Optional. What the agent and its user are told |
+| `mode` | `enforce` or `log_only`. In JSON, a rule without `mode` is enforced. A rule that you add in the form starts as **Log only** |
+| `on_unavailable` | Optional. With `deny`, the rule also blocks calls that can't be checked. See [Block when a check fails](#block-when-a-check-fails) |
+
+**Deny wins over ask, and ask wins over allow.** The order of the rules doesn't matter for this. Log-only rules never change what the others decide.
+
+### What a rule matches
+
+A rule matches the whole value and is case-sensitive. `*` stands for any characters.
+
+| Rule | Matches | Doesn't match |
+|---|---|---|
+| `shell:git push*` | `git push`, `git push origin main`, `sudo git push` | `git status` |
+| `shell:git push *` | `git push origin main` | `git push` alone, because of the space |
+| `shell:git push *--force*` | `cd app && git push origin main --force` | `git push origin main` |
+| `read:**/.env` | The agent's file tool reading `.env` in any folder | `cat .env` in a shell |
+| `mcp:jira/delete_*` | The tool `delete_issue` of the server `jira` | The same tool of another server |
+
+- **A deny or ask rule applies if any part of a command line matches.** Commands joined with `&&`, `;` or a pipe are looked at one by one.
+- **An allow rule must cover every part.** `shell:npm test` allows `npm test`, but not `npm test && rm -rf build`.
+- **Read and write rules are about the agent's file tools,** not about commands that read or write a file. Add a `shell:` rule for those.
+- **A script's content isn't looked at.** A rule that names a script also applies when a shell runs that script, but not to the commands inside it.
+- **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. The server's name is compared as written, so add a rule for each name the server has. An allow rule can't name a share.
+
+Keep a policy to a few hundred rules. With many more, checking a long command can end before it is complete, and the call then counts as not fully checked.
+
+### Block when a check fails
+
+Some calls can't be checked in full, for example a command that contains code for Python. By default they go on, and the decision log says so. With **Block when a check fails** (`"on_unavailable": "deny"`), an enforced deny rule blocks them instead. It also blocks calls while the machine has no valid copy of the rules.
+
+**Such a rule also blocks calls that have nothing to do with it.** A rule about `terraform` also blocks a Python command, because the check can't see what the code does. In one sample of 6,074 commands that agents ran while working on a repository, a rule for a program that none of them used would have blocked 37%. That was one repository, on Linux, with many scripted commands, so your share will differ. On Windows it can be higher.
+
+A `read:` rule with this setting also blocks every search in a folder with the agent's own search tool, because the call doesn't say which files it reads.
+
+### Start with log only
+
+1. Publish new rules as **Log only**.
+2. Look at the [decision log](#the-decision-log) for a week or so. Filter by the rule to see what it would have denied. Filter **Check** by **Not fully checked** to see what blocking unchecked calls would cost.
+3. Change the rules that do what you want to **Enforce**.
+4. Turn on **Block when a check fails** only for the few rules that must never be missed.
+
+## The decision log
+
+**Coding agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.
+
+What is stored for each decision:
+
+- the user, App, project, agent type and session
+- the time on the developer's machine, and when AI Studio received the decision
+- the kind of tool, and for MCP the server and the tool
+- the rule, with the policy and its version, the outcome and the mode
+- why the call wasn't fully checked, if so
+
+**The command, the path and the arguments are never sent to AI Studio.**
+
+| Outcome | Meaning |
+|---|---|
+| Deny, Ask, Allow | An enforced rule decided this |
+| Would deny, Would ask, Would allow | A log-only rule matched. Nothing was applied |
+| No rule decided | No rule matched, so the agent's own permissions applied |
+
+Decisions show what each developer's agent did. Reading them needs the permission `tool-decisions` read. Of the built-in roles, Owner, Administrator and Auditor have it; Editor and Viewer don't. A custom role doesn't get it by itself. Names and email addresses are shown only to those who may also read users.
+
+**Coding agents > Policy status** shows which version of the rules each client has, and when it last sent decisions.
+
+### How long decisions are kept
+
+Decisions are kept for **30 days**. A full administrator can set 1 to 365 days: on **Tool decisions**, select **Change how long decisions are kept**.
+
+**A shorter time deletes the older decisions for good.** The dialog says how many days of decisions that is before you save. It can take up to about a day longer until they are gone. The [audit trail](./audit-trail.md) records the old and the new value.
+
+Plan about 7.5 GB in the database for 1,000 developers with 500 calls a day each, kept for 30 days. Add two days, and the space for backups and the write-ahead log.
+
+### Compliance events
+
+Some decisions also appear on the [Compliance](./compliance-events.md) page:
+
+| Event type | Meaning |
+|---|---|
+| `tool_rule.denied` | A rule denied a call |
+| `tool_rule.would_deny` | A log-only rule would have denied a call |
+| `tool_rule.gap` | A problem on the machine, such as missing rules, kept calls from being checked. Calls that can't be checked by their nature are only in the decision log |
+| `tool_rule.upload_limited` | A user's machines sent more decisions than AI Studio accepts, and have to send them again later. At most once a day for each user |
+
+**These numbers are lower than the number of calls.** The same rule and outcome for one user within 10 minutes is one event with a count. A user gets at most 50 events in that time, and the rest are counted together. The decision log has every call.
+
+AI Studio accepts 3,000 decisions and 60 uploads a minute from each user, on each replica.
+
+## The signing key
+
+AI Studio signs the rules, so that a machine accepts only rules that come from it. It makes the key by itself. Machines accept a copy of the rules for 7 days.
+
+To change the key, a full administrator uses the API:
+
+1. `POST /policy-signing-keys` makes the next key. It signs nothing yet.
+2. Wait at least 7 days. By then, every machine with a valid copy of the rules has fetched it since step 1, and knows the new key.
+3. `POST /policy-signing-keys/{id}/activate` starts signing with it. A machine that hasn't fetched its rules since step 1 refuses rules signed with the new key. It then needs the machine files of the policy again.
+
+Older keys stay valid. So this doesn't help if a key has leaked.
+
+## API
+
+All paths are below `/api/v1`.
+
+| Route | Permission |
+|---|---|
+| `GET /tool-decisions` | `tool-decisions` read. Without `from`, the last 24 hours |
+| `GET /tool-decision-settings` | `tool-decisions` read |
+| `PUT /tool-decision-settings` | Full administrator |
+| `GET /policy-signing-keys`, `POST /policy-signing-keys`, `POST /policy-signing-keys/{id}/activate` | Full administrator |
+
+```bash
+API=https://studio.example.com/api/v1
+AUTH="Authorization: Bearer $ADMIN_API_KEY"
+
+# What one rule would have denied, newest first.
+curl "$API/tool-decisions?pack_id=engineering&rule_id=no-force-push&outcome=deny&from=2026-12-01T00:00:00Z" -H "$AUTH"
+
+# Keep decisions for 90 days.
+curl -X PUT $API/tool-decision-settings -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"retention_days": 90}'
+```
+
+An answer has at most 200 decisions, 50 if you don't set `limit`. For the next page, send `next_cursor` as `cursor`.
+
+## See also
+
+- [Coding Agent Policies](./coding-agent-policies.md): how to publish a policy and who gets it
+- [Sign In from Coding Tools](./coding-agent-sign-in.md)
+- [Roles and permissions](./rbac.md)
