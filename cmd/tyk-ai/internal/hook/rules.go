@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 
 // The reasons why the rules are not those of a current bundle.
 const (
-	GapMissing  = "rules_missing"
+	GapMissing  = "rules_missing" // nobody is signed in, or Studio has not served any yet
 	GapExpired  = "rules_expired"
 	GapInvalid  = "rules_invalid"
 	GapRollback = "rollback" // the bundle is from before the seed
@@ -173,6 +174,14 @@ func (c Cache) Save(s *Seed, raw []byte, etag string, now time.Time) error {
 	return userdir.WriteFile(c.bundlePath(), file)
 }
 
+// Drop deletes the bundle. The keys stay: the next one may need them.
+func (c Cache) Drop() error {
+	if err := os.Remove(c.bundlePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // rules are what decides about a call.
 type rules struct {
 	from *toolrule.Bundle
@@ -221,15 +230,19 @@ func newRules(b *toolrule.Bundle, gap string) (*rules, error) {
 	return r, err
 }
 
-// load returns the rules in force. Without a current bundle, only the seed's
-// fail-closed rules are.
+// load returns the rules in force. The seed's are, however old, if Studio has
+// served none yet or only older ones. If those that it served have expired or
+// cannot be verified, only the seed's fail-closed rules are.
 func load(s *Seed, c Cache, now time.Time) (*rules, error) {
 	b, _, gap := c.read(s, now)
 	if b != nil && !b.IssuedAt.Before(s.bundle.IssuedAt) {
 		return newRules(b, "")
 	}
 	if b != nil {
-		return newRules(s.bundle, GapRollback)
+		gap = GapRollback
+	}
+	if gap == GapRollback || gap == GapMissing {
+		return newRules(s.bundle, gap)
 	}
 	return onlyClosed(s, gap)
 }

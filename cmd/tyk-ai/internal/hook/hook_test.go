@@ -323,7 +323,7 @@ func TestStates(t *testing.T) {
 		gap    string
 	}{
 		"a current bundle": {func(w *world) { w.rules(other, shut, deny("new", "shell:new *")) }, []string{"other", "shut", "new"}, ""},
-		"no bundle":        {func(*world) {}, []string{"shut"}, GapMissing},
+		"no bundle":        {func(*world) {}, []string{"other", "shut"}, GapMissing},
 		"an expired bundle": {func(w *world) {
 			w.rules(other, shut)
 			w.now = w.now.Add(toolrule.Lifetime + time.Hour)
@@ -350,7 +350,11 @@ func TestStates(t *testing.T) {
 		"a bundle from before the seed": {func(w *world) {
 			require.NoError(w.t, w.serve(w.bundle("a", 48*time.Hour, []string{"a"}, deny("new", "shell:new *"))))
 		}, []string{"other", "shut"}, GapRollback},
-		"an old seed": {func(w *world) { w.now = w.now.Add(365 * 24 * time.Hour) }, []string{"shut"}, GapMissing},
+		"an old seed": {func(w *world) { w.now = w.now.Add(365 * 24 * time.Hour) }, []string{"other", "shut"}, GapMissing},
+		"a deleted bundle": {func(w *world) {
+			w.rules(other, shut, deny("new", "shell:new *"))
+			require.NoError(w.t, os.Remove(w.cache().bundlePath()))
+		}, []string{"other", "shut"}, GapMissing},
 	} {
 		w := newWorld(t, ClaudeCode)
 		w.seed(other, shut)
@@ -369,6 +373,31 @@ func TestStates(t *testing.T) {
 			assert.Equal(t, "pack", r.Decision.PackID)
 		}
 		assert.Equal(t, tc.denied, denied, name)
+	}
+}
+
+// TestBeforeSignIn: until Studio has served rules, all of the seed's apply as
+// they would later, with its lists of MCP servers.
+func TestBeforeSignIn(t *testing.T) {
+	w := newWorld(t, ClaudeCode)
+	logged := deny("logged", "shell:logged *")
+	logged.Mode = toolrule.LogOnly
+	w.seed(with(toolrule.Ask, deny("ask", "shell:ask *")), with(toolrule.Allow, deny("allow", "shell:allow *")), logged)
+	for command, want := range map[string]struct {
+		outcome        toolrule.Outcome
+		recorded, mode string
+	}{
+		"ask":    {toolrule.Ask, "ask", "enforce"},
+		"allow":  {toolrule.Allow, "allow", "enforce"},
+		"logged": {"", "deny", "log_only"},
+		"make":   {},
+	} {
+		r := w.check(shellEvent(t, ClaudeCode, command+" x"))
+		require.NoError(t, r.Err, command)
+		assert.Equal(t, want.outcome, r.Outcome, command)
+		assert.Equal(t, want.recorded, r.Decision.Outcome, command)
+		assert.Equal(t, want.mode, r.Decision.Mode, command)
+		assert.Equal(t, GapMissing, r.Decision.Gap, command)
 	}
 }
 

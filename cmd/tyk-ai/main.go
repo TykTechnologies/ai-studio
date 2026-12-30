@@ -215,8 +215,9 @@ func runLogout(ctx context.Context, a *app, fs *flag.FlagSet, args []string) err
 	if err != nil {
 		return err
 	}
-	if t, err = a.logins.Logout(ctx, t); err != nil {
-		return err
+	t, err = a.logins.Logout(ctx, t)
+	if dropErr := a.dropRules(t); err != nil || dropErr != nil {
+		return errors.Join(err, dropErr)
 	}
 	fmt.Fprintf(a.stderr, "Signed %s out of %s.\n", t.Agent, t.Studio)
 	return nil

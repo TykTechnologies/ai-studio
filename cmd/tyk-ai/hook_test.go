@@ -35,6 +35,7 @@ type hookFixture struct {
 	dir    string
 	now    time.Time
 	key    ed25519.PrivateKey
+	keyID  string
 	public map[string]ed25519.PublicKey
 
 	rules []toolrule.Rule // what Studio serves
@@ -60,7 +61,7 @@ type hookFixture struct {
 func newHookFixture(t *testing.T) *hookFixture {
 	public, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	f := &hookFixture{t: t, dir: t.TempDir(), now: time.Now(), key: key, public: map[string]ed25519.PublicKey{"k": public},
+	f := &hookFixture{t: t, dir: t.TempDir(), now: time.Now(), key: key, keyID: "k", public: map[string]ed25519.PublicKey{"k": public},
 		stored: map[string]hook.Decision{}, got: map[string]int{}, http: httpx.New()}
 	f.studio = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -105,7 +106,7 @@ func newHookFixture(t *testing.T) *hookFixture {
 }
 
 func (f *hookFixture) bundle(at time.Time, rules ...toolrule.Rule) []byte {
-	raw, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "codex", IssuedAt: at.Truncate(time.Second), ExpiresAt: at.Add(toolrule.Lifetime).Truncate(time.Second), Keys: f.public, Rules: rules}, "k", f.key)
+	raw, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "codex", IssuedAt: at.Truncate(time.Second), ExpiresAt: at.Add(toolrule.Lifetime).Truncate(time.Second), Keys: f.public, Rules: rules}, f.keyID, f.key)
 	require.NoError(f.t, err)
 	return raw
 }
@@ -355,6 +356,98 @@ func TestHook_Offline(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Empty(t, out, "it is signed in")
 	assert.Empty(t, errOut)
+}
+
+// TestHook_BeforeSignIn: the rules that the machine pack installed apply before
+// anyone has signed in, and Studio gets what they decided from the sign-in, with
+// the time of the call.
+func TestHook_BeforeSignIn(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed(denyX)
+	require.Error(t, f.sync(), "not signed in")
+	assert.Contains(t, f.calls("x y"), `"deny"`)
+	assert.Empty(t, f.calls("make"))
+	assert.Zero(t, f.uploads)
+	called := f.now
+
+	f.now = f.now.Add(3 * time.Hour)
+	f.signIn()
+	require.NoError(t, f.sync())
+	require.Len(t, f.stored, 2)
+	outcomes := map[string]string{}
+	for _, d := range f.stored { // the upload has the token of the sign-in
+		assert.Equal(t, hook.GapMissing, d.Gap)
+		assert.WithinDuration(t, called, d.DecidedAt, time.Millisecond)
+		outcomes[d.Outcome] = d.RuleID
+	}
+	assert.Equal(t, map[string]string{"deny": "x", "": ""}, outcomes)
+	assert.Empty(t, f.calls("x y"), "now those that Studio serves apply")
+
+	// Signed out, also if Studio cannot be told, the pack's apply again. The
+	// decisions wait for the next sign-in.
+	online := f.http
+	for _, offline := range []bool{false, true} {
+		if offline {
+			f.signIn()
+			require.NoError(t, f.sync())
+			f.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("no network") })}
+		}
+		assert.Empty(t, f.calls("x y"))
+		code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+		assert.Equal(t, offline, code != 0, errOut)
+		f.http = online
+		stored := len(f.stored)
+		assert.Contains(t, f.calls("x y"), `"deny"`)
+		require.Error(t, f.sync(), "not signed in")
+		assert.Len(t, f.stored, stored)
+	}
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+}
+
+// TestHook_SignOutAfterKeyRotation: a machine that has learned a new key of
+// Studio's still knows it after a sign-out, when its seed doesn't.
+func TestHook_SignOutAfterKeyRotation(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed(denyX)
+	public, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	f.public["new"] = public // the next bundle names it
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+
+	code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, f.calls("x y"), `"deny"`)
+
+	f.key, f.keyID = key, "new"
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+}
+
+// TestHook_SignOutDuringSync: a sync that has the rules already does not bring
+// them back.
+func TestHook_SignOutDuringSync(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed(denyX)
+	f.signIn()
+	online, signedOut := f.http, false
+	f.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		res, err := online.Do(r)
+		if strings.HasSuffix(r.URL.Path, "/tool-rules/bundle") {
+			f.http = online
+			code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+			assert.Equal(t, 0, code, errOut)
+			signedOut = true
+		}
+		return res, err
+	})}
+	_ = f.sync()
+	require.True(t, signedOut)
+	assert.Contains(t, f.calls("x y"), `"deny"`)
 }
 
 func TestHook_Session(t *testing.T) {

@@ -133,6 +133,21 @@ func (a *app) syncRules(t cliflags.Target) {
 	}
 }
 
+// dropRules deletes the tool rules of a login that is gone: they were those of
+// its user. Those that the machine pack installed apply until the next sign-in.
+func (a *app) dropRules(t cliflags.Target) error {
+	if t.Studio == "" || !slices.Contains(hook.Agents, t.Agent) {
+		return nil
+	}
+	if _, _, err := a.logins.Login(t); !errors.Is(err, login.ErrNotLoggedIn) {
+		return nil // it is still there
+	}
+	if err := hook.Cache(a.rulesDir(t.Agent, t.Studio)).Drop(); err != nil {
+		return fmt.Errorf("the tool rules of this sign-in could not be deleted here: %w", err)
+	}
+	return nil
+}
+
 // syncDue reports whether the last sync is too long ago. The times are those
 // of two empty files.
 func (a *app) syncDue(dir string) bool {
@@ -206,7 +221,10 @@ func (a *app) fetchRules(ctx context.Context, t cliflags.Target, seed *hook.Seed
 	case res.status != http.StatusOK:
 		return fmt.Errorf("%w: no tool rules", login.ErrUnexpected)
 	}
-	return c.Save(seed, res.body, res.etag, a.logins.Now())
+	if err := c.Save(seed, res.body, res.etag, a.logins.Now()); err != nil {
+		return err
+	}
+	return a.dropRules(t) // if the user signed out in the meantime
 }
 
 func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error {
