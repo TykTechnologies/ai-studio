@@ -300,6 +300,42 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 	}
 }
 
+// Two replicas that open the alert of one version at once count it once.
+func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
+	for name, f := range floods {
+		t.Run(name, func(t *testing.T) {
+			db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+			migrateFiles(t, db)
+			now := time.Now().UTC()
+			f.see(t, db, now, f.call(1, 0, 3, now))
+			require.NoError(t, db.Exec("DELETE FROM integrity_alerts").Error)
+			require.NoError(t, db.Exec("UPDATE integrity_alert_limits SET opened = 0").Error)
+
+			first := db.Begin()
+			defer first.Rollback()
+			got, err := f.store(first, []*models.LedgerCallRows{f.call(1, 0, 3, now)}, now)
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, got.Alerts)
+			second := make(chan int64, 1)
+			go func() {
+				var got models.IntegrityOpened
+				assert.NoError(t, db.Transaction(func(tx *gorm.DB) (err error) {
+					got, err = f.store(tx, []*models.LedgerCallRows{f.call(1, 0, 3, now)}, now)
+					return err
+				}))
+				second <- got.Alerts
+			}()
+			require.Eventually(t, func() bool {
+				var waiting int64
+				return db.Raw("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%integrity_alert_limits%' AND datname = current_database()").Scan(&waiting).Error == nil && waiting > 0
+			}, 10*time.Second, 10*time.Millisecond)
+			require.NoError(t, first.Commit().Error)
+			assert.Zero(t, <-second)
+			assert.EqualValues(t, 3, f.limit(t, db, 1).Opened)
+		})
+	}
+}
+
 // What nobody approved goes with its alert and sessions once it was not seen for
 // the retention. An approval stays, and so does an open alert on a change to it.
 func TestIntegrityRetention_Postgres(t *testing.T) {
