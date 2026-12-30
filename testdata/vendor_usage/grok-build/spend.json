@@ -1,0 +1,65 @@
+{
+  "source": "published example",
+  "verified": false,
+  "docs": "https://docs.grok.com/build/agents-window/account/teams/admin-api.md",
+  "note": "Email addresses changed to example.com. A total for the window asked for, per member.",
+  "request": {
+    "method": "POST",
+    "path": "/teams/spend",
+    "headers": {
+      "authorization": "Basic <redacted>",
+      "content-type": "application/json"
+    },
+    "body": {
+      "startDate": "2026-10-01T00:00:00Z",
+      "endDate": "2026-11-01T00:00:00Z",
+      "sortBy": "spendCents",
+      "sortDirection": "desc",
+      "page": 1,
+      "pageSize": 25
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "teamMemberSpend": [
+        {
+          "userId": "user_PDSPmvukpYgZEDXsoNirw3CFhy",
+          "spendCents": 2450.125487,
+          "overallSpendCents": 2450.125487,
+          "fastPremiumRequests": 1250,
+          "name": "Alex",
+          "email": "developer@example.com",
+          "role": "member",
+          "hardLimitOverrideDollars": 100,
+          "monthlyLimitDollars": 200,
+          "effectivePerUserLimitDollars": 100
+        },
+        {
+          "userId": "user_kljUvI0ASZORvSEXf9hV0ydcso",
+          "spendCents": 1875.500123,
+          "overallSpendCents": 3200.750456,
+          "fastPremiumRequests": 980,
+          "name": "Sam",
+          "email": "admin@example.com",
+          "role": "owner",
+          "hardLimitOverrideDollars": 0,
+          "monthlyLimitDollars": null,
+          "effectivePerUserLimitDollars": 50
+        }
+      ],
+      "period": {
+        "startDate": 1790812800000,
+        "endDate": 1793491200000
+      },
+      "subscriptionCycleStart": 1790812800000,
+      "totalMembers": 15,
+      "totalPages": 1,
+      "limitedUsersCount": 0,
+      "maxUserSpendCents": 2450.125487
+    }
+  }
+}

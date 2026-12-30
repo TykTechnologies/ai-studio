@@ -4,7 +4,6 @@ package services
 import (
 	"context"
 	"errors"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -388,8 +387,7 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	})
 
 	// Compute SHA-256 hash of the presented token for indexed lookup
-	h := sha256.Sum256([]byte(token))
-	tokenHash := fmt.Sprintf("%x", h[:])
+	tokenHash := accessTokenHash(token)
 
 	// Direct indexed lookup by hash (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
@@ -804,6 +802,7 @@ func convertDatabaseFilterToModel(crypto CryptoServiceInterface, dbFilter *datab
 		ResponseFilter: dbFilter.ResponseFilter,
 		Namespace:      dbFilter.Namespace,
 		Kind:           dbFilter.Kind,
+		Mode:           dbFilter.Mode,
 	}
 	// The hub's timestamps identify the filter version; the runner keys its
 	// prepared-config cache on ID and UpdatedAt.
@@ -1146,15 +1145,8 @@ func (a *GatewayServiceAdapter) convertDatabaseToolToModel(dbTool *database.Tool
 
 	// Convert associated filters
 	var filters []models.Filter
-	for _, dbFilter := range dbTool.Filters {
-		filters = append(filters, models.Filter{
-			ID:             dbFilter.ID,
-			Name:           dbFilter.Name,
-			Description:    dbFilter.Description,
-			Script:         []byte(dbFilter.Script),
-			ResponseFilter: dbFilter.ResponseFilter,
-			Namespace:      dbFilter.Namespace,
-		})
+	for i := range dbTool.Filters {
+		filters = append(filters, *convertDatabaseFilterToModel(a.crypto, &dbTool.Filters[i]))
 	}
 
 	return models.Tool{

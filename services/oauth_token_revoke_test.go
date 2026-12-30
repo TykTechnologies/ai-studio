@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 )
 
 // RFC 7009 revocation (znqr.31): either token of a grant revokes the whole
@@ -103,4 +104,82 @@ func TestOAuthTokenService_RevokeToken(t *testing.T) {
 		assert.Zero(t, n)
 		expectEvent(t, value)
 	})
+}
+
+// RevokeClient ends one OAuth client's tokens, no other client's, and tells
+// the edges (TAS-154: an issuer that no longer accepts WAGs).
+func TestOAuthTokenService_RevokeClient(t *testing.T) {
+	db := apitesting.SetupTestDB(t)
+	user := models.User{Email: "revoke-client@example.com", Name: "Revoke"}
+	require.NoError(t, db.Create(&user).Error)
+	bus := eventbridge.NewBus()
+	events := make(chan eventbridge.Event, 4)
+	bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) { events <- ev })
+	tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour).WithEvents(bus)
+
+	issue := func(clientID string) string {
+		t.Helper()
+		_, value, err := services.NewAccessTokenService(db).CreateAccessToken(services.CreateAccessTokenArgs{
+			ClientID: clientID, UserID: user.ID, ExpiresIn: time.Hour})
+		require.NoError(t, err)
+		return models.HashOAuthSecret(value)
+	}
+	assert.Equal(t, "wag-issuer-1", services.WAGClientID(1))
+	first, second := issue(services.WAGClientID(1)), issue(services.WAGClientID(1))
+	// Issuer 11's client id starts with issuer 1's.
+	other, unrelated := issue(services.WAGClientID(11)), issue("some-client")
+
+	hashes, err := tokens.RevokeClient(services.WAGClientID(1))
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{first, second}, hashes)
+	var left []string
+	require.NoError(t, db.Unscoped().Model(&models.AccessToken{}).Pluck("token", &left).Error)
+	assert.ElementsMatch(t, []string{other, unrelated}, left)
+	select {
+	case ev := <-events:
+		assert.Equal(t, eventbridge.DirDown, ev.Dir)
+		revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{
+			strings.TrimPrefix(first, models.OAuthSecretHashPrefix),
+			strings.TrimPrefix(second, models.OAuthSecretHashPrefix),
+		}, revoked.Hashes)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no oauth.tokens.revoked event")
+	}
+
+	hashes, err = tokens.RevokeClient("")
+	require.NoError(t, err)
+	assert.Empty(t, hashes, "no client names no tokens")
+}
+
+// The Enterprise service ends an issuer's WAG tokens through Deps.Apps, and
+// the edges hear about it, also when the bus is wired after DepsFor.
+func TestDepsRevokeOAuthClientTokensTellsEdges(t *testing.T) {
+	db := apitesting.SetupTestDB(t)
+	svc := services.NewService(db)
+	deps := tokenauth.DepsFor(svc)
+	bus := eventbridge.NewBus()
+	events := make(chan eventbridge.Event, 1)
+	bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) { events <- ev })
+	svc.EventBus = bus
+
+	_, token, err := services.NewAccessTokenService(db).CreateAccessToken(services.CreateAccessTokenArgs{
+		ClientID: services.WAGClientID(7), UserID: 1, ExpiresIn: time.Hour, Grant: models.AccessTokenGrantWAG})
+	require.NoError(t, err)
+
+	require.NoError(t, deps.Apps.RevokeOAuthClientTokens(services.WAGClientID(7)))
+
+	var n int64
+	require.NoError(t, db.Unscoped().Model(&models.AccessToken{}).Count(&n).Error)
+	assert.Zero(t, n)
+	select {
+	case ev := <-events:
+		assert.Equal(t, eventbridge.DirDown, ev.Dir)
+		revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+		require.NoError(t, err)
+		assert.Equal(t, []string{strings.TrimPrefix(models.HashOAuthSecret(token), models.OAuthSecretHashPrefix)}, revoked.Hashes)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no oauth.tokens.revoked event")
+	}
 }

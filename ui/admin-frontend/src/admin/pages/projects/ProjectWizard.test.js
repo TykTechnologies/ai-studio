@@ -15,6 +15,8 @@ import {
   updateProject,
 } from '../../services/projectsService';
 
+import apiClient from '../../utils/apiClient';
+
 jest.mock('../../services/projectsService', () => ({
   ...jest.requireActual('../../services/projectsService'),
   createProject: jest.fn(),
@@ -24,7 +26,7 @@ jest.mock('../../services/projectsService', () => ({
   setProjectRoles: jest.fn(),
   updateProject: jest.fn(),
 }));
-jest.mock('../../utils/apiClient', () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock('../../utils/apiClient', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
 jest.mock('../../utils/listAll', () => ({ listAll: jest.fn() }));
 jest.mock('../../components/workspaces/WorkspaceSelect', () => () => null);
 jest.mock('../../components/projects/ProjectRolesField', () => ({
@@ -161,5 +163,29 @@ describe('ProjectWizard', () => {
     expect(createProjectInvite).toHaveBeenCalledWith('9', { email: 'b@x.com' });
     // The failed address stays for another try.
     expect(screen.getByTestId('invite-emails')).toHaveValue('b@x.com');
+  });
+
+  it('saves the alert thresholds with the budget, and stays on the step when they are refused', async () => {
+    const settings = (alert_thresholds) => ({
+      data: { data: { alert_thresholds, default_alert_thresholds: [80, 100], applied: true } },
+    });
+    apiClient.get.mockResolvedValue(settings([]));
+    renderWizard();
+    fillDetails();
+    fireEvent.click(screen.getByTestId('wizard-save-details'));
+    fireEvent.click(await screen.findByTestId('wizard-save-assets'));
+    await screen.findByTestId('wizard-step-budget');
+    expect(screen.queryByTestId('budget-alert-thresholds')).toBeNull();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /^Project budget/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Fixed amount' }));
+    fireEvent.change(await screen.findByTestId('budget-alert-thresholds'), { target: { value: '50' } });
+
+    apiClient.patch.mockRejectedValueOnce(new Error('refused'));
+    fireEvent.click(screen.getByTestId('wizard-save-budget'));
+    expect(await screen.findByText(/its alert thresholds are not: refused/)).toBeInTheDocument();
+    apiClient.patch.mockResolvedValueOnce(settings([50]));
+    fireEvent.click(screen.getByTestId('wizard-save-budget'));
+    expect(await screen.findByTestId('wizard-step-invite')).toBeInTheDocument();
+    expect(apiClient.patch).toHaveBeenLastCalledWith('/projects/9/budget-settings', { alert_thresholds: [50] });
   });
 });

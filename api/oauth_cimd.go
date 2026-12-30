@@ -84,6 +84,17 @@ func cimdClientHost(clientID string) string {
 	return u.Host
 }
 
+// assertionAudiences are the audiences of an assertion meant for Studio's OAuth
+// server: its issuer and its token endpoint, as the metadata names them.
+func (a *API) assertionAudiences() ([]string, error) {
+	issuer := config.Get("").AuthServerURL
+	tokenEndpoint, err := a.publicURL(issuer, "/oauth/token")
+	if err != nil {
+		return nil, err
+	}
+	return []string{issuer, tokenEndpoint.String()}, nil
+}
+
 // verifyClientAssertion authenticates a private_key_jwt document client
 // (where names the endpoint in the log): the Enterprise verifier checks
 // the assertion against the keys the client's document published, and its
@@ -99,8 +110,7 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 		invalidClient(c, "Client authentication with private_key_jwt needs the Enterprise Edition.")
 		return false
 	}
-	issuer := config.Get("").AuthServerURL
-	tokenEndpoint, err := a.publicURL(issuer, "/oauth/token")
+	audiences, err := a.assertionAudiences()
 	if err != nil {
 		log.Printf("%s: AuthServerURL: %v", where, err)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Invalid authorization server URL configured."})
@@ -109,7 +119,7 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 	in := oauthcimd.ClientAssertion{
 		Assertion: assertion,
 		ClientID:  client.ClientID,
-		Audiences: []string{issuer, tokenEndpoint.String()},
+		Audiences: audiences,
 		JWKSURI:   client.JWKSURI,
 	}
 	if client.JWKS != "" {

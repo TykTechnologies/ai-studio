@@ -14,6 +14,13 @@ const (
 	FilterKindGuardrail = "guardrail"
 )
 
+// Filter modes. In log-only mode a filter records what it would have done and
+// changes nothing.
+const (
+	FilterModeEnforce = "enforce"
+	FilterModeLogOnly = "log_only"
+)
+
 type Filter struct {
 	gorm.Model
 	ID uint `json:"id" gorm:"primaryKey"`
@@ -32,6 +39,8 @@ type Filter struct {
 	ResponseFilter bool   `json:"response_filter" gorm:"default:false"` // true = response filter, false = request filter
 	// Kind is FilterKindScript (default) or FilterKindGuardrail.
 	Kind string `json:"kind" gorm:"default:'script';index:idx_filter_kind"`
+	// Mode is FilterModeEnforce (default) or FilterModeLogOnly.
+	Mode string `json:"mode" gorm:"size:16;not null;default:'enforce'"`
 	// Config is the guardrail configuration (guardrails.Config) when Kind is
 	// FilterKindGuardrail; unused for scripts.
 	Config JSONMap `json:"config" gorm:"type:json"`
@@ -42,6 +51,20 @@ type Filter struct {
 // IsGuardrail reports whether the filter runs a provider rather than a script.
 func (f *Filter) IsGuardrail() bool {
 	return f.Kind == FilterKindGuardrail
+}
+
+// LogOnly reports whether the filter only records what it would have done.
+func (f *Filter) LogOnly() bool {
+	return f.Mode == FilterModeLogOnly
+}
+
+// FilterModeOrEnforce is mode, or FilterModeEnforce for a caller that names
+// none: the hub sends edges no mode for a filter that enforces.
+func FilterModeOrEnforce(mode string) string {
+	if mode == "" {
+		return FilterModeEnforce
+	}
+	return mode
 }
 
 // DefaultFilters are the guardrail filters seeded on first start. They use

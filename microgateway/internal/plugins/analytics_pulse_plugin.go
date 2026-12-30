@@ -184,6 +184,15 @@ type AnalyticsMetadata struct {
 	// AgentCall and ReasoningTokens: nil when unknown.
 	AgentCall       *interfaces.AgentCall
 	ReasoningTokens *int
+	// VCS is the repository the client named; nil for none.
+	VCS *interfaces.VCSReference
+}
+
+// setVCS puts the repository of a call on its pulse event.
+func setVCS(e *pb.AnalyticsEvent, v *interfaces.VCSReference) {
+	if v != nil {
+		e.VcsType, e.VcsRepository, e.VcsRevision = v.Type, v.Repository, v.Revision
+	}
 }
 
 // setAgentCall puts the coding-agent part of a call on its pulse event.
@@ -520,6 +529,7 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		Performance:     req.Performance,
 		AgentCall:       req.AgentCall,
 		ReasoningTokens: req.ReasoningTokens,
+		VCS:             req.VCS,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -1466,6 +1476,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 		})
 		setPerformance(analyticsEvents[len(analyticsEvents)-1], eventMetadata.Performance)
 		setAgentCall(analyticsEvents[len(analyticsEvents)-1], eventMetadata)
+		setVCS(analyticsEvents[len(analyticsEvents)-1], eventMetadata.VCS)
 	}
 
 	// Convert budget events

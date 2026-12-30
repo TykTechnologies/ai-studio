@@ -13,7 +13,8 @@ import (
 )
 
 // Governance figures (DESIGN section 13). Range figures are read from
-// llm_chat_records through the (project_id, time_stamp) index; amounts are
+// llm_chat_records through the (project_id, time_stamp) index, and for sealed
+// days from their summaries (models.ReadUsage); amounts are
 // by currency (budget.CurrencySQL), never added across currencies. The
 // period-to-date tiles are the budget report's (the Enterprise spend
 // tracker's figure, which enforcement uses).
@@ -188,9 +189,9 @@ type usageRow struct {
 	last        *time.Time
 }
 
-// usageQuery groups the records of base by keys (SQL expressions, read as
+// usageQuery groups the records of src by keys (SQL expressions, read as
 // text; at most two), by UTC day when daily, by currency and interaction.
-func usageQuery(base *gorm.DB, keys []string, daily bool) ([]usageRow, error) {
+func usageQuery(src models.UsageRows, keys []string, daily bool) ([]usageRow, error) {
 	if len(keys) > 2 {
 		return nil, fmt.Errorf("usageQuery: at most two keys")
 	}
@@ -200,15 +201,15 @@ func usageQuery(base *gorm.DB, keys []string, daily bool) ([]usageRow, error) {
 		group = append(group, k)
 	}
 	if daily {
-		sel = append(sel, "DATE(time_stamp) AS day")
-		group = append(group, "DATE(time_stamp)")
+		sel = append(sel, models.UTCDaySQL(src.Query)+" AS day")
+		group = append(group, models.UTCDaySQL(src.Query))
 	}
 	sel = append(sel, budget.CurrencySQL+" AS currency", "COALESCE(interaction_type, '') AS interaction",
-		"COUNT(*) AS requests", "COALESCE(SUM(prompt_tokens), 0) AS prompt", "COALESCE(SUM(response_tokens), 0) AS response",
+		src.Requests()+" AS requests", "COALESCE(SUM(prompt_tokens), 0) AS prompt", "COALESCE(SUM(response_tokens), 0) AS response",
 		"COALESCE(SUM(cache_read_prompt_tokens), 0) AS cache_read", "COALESCE(SUM(cache_write_prompt_tokens), 0) AS cache_write",
-		"COALESCE(SUM(total_tokens), 0) AS total", "COALESCE(SUM(cost), 0) AS cost", "MAX(time_stamp) AS last")
+		"COALESCE(SUM(total_tokens), 0) AS total", "COALESCE(SUM(cost), 0) AS cost", models.LatestSQL(src.Query, "time_stamp")+" AS last")
 	group = append(group, budget.CurrencySQL, "COALESCE(interaction_type, '')")
-	rows, err := base.Select(strings.Join(sel, ", ")).Group(strings.Join(group, ", ")).Rows()
+	rows, err := src.Query.Select(strings.Join(sel, ", ")).Group(strings.Join(group, ", ")).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +264,7 @@ func textOf(v any) string {
 	}
 }
 
-// dayOf reads DATE(time_stamp): a time on Postgres, text on SQLite.
+// dayOf reads models.UTCDaySQL: a time on Postgres, text on SQLite.
 func dayOf(v any) string {
 	if t, ok := v.(time.Time); ok {
 		return t.Format("2006-01-02")
@@ -275,7 +276,7 @@ func dayOf(v any) string {
 	return s
 }
 
-// sqliteTimeLayouts are the layouts SQLite returns MAX(time_stamp) in.
+// sqliteTimeLayouts are the layouts SQLite returns the latest time_stamp in.
 var sqliteTimeLayouts = []string{
 	"2006-01-02 15:04:05.999999999-07:00",
 	"2006-01-02T15:04:05.999999999-07:00",
@@ -285,7 +286,7 @@ var sqliteTimeLayouts = []string{
 	"2006-01-02 15:04:05",
 }
 
-// timeOf reads MAX(time_stamp): a time on Postgres, text on SQLite.
+// timeOf reads the latest time_stamp: a time on Postgres, text on SQLite.
 func timeOf(v any) *time.Time {
 	if t, ok := v.(time.Time); ok {
 		t = t.UTC()
@@ -304,14 +305,25 @@ func timeOf(v any) *time.Time {
 	return nil
 }
 
-// records is the live records of [r.Start, r.End).
-func records(db *gorm.DB, r Range) *gorm.DB {
-	return db.Model(&models.LLMChatRecord{}).Where("time_stamp >= ? AND time_stamp < ?", r.Start, r.End)
+// records is the usage in [r.Start, r.End) that narrow, which adds the
+// conditions of a report, leaves. A zero end is a date before every record, not
+// an open side as for models.ReadUsage.
+func records(db *gorm.DB, r Range, narrow func(*gorm.DB) *gorm.DB) (models.UsageRows, error) {
+	src, err := models.ReadUsage(db, r.Start, r.End)
+	if err != nil {
+		return src, err
+	}
+	src.Query = narrow(src.Query)
+	if !r.Start.Before(r.End) {
+		src.Query = src.Query.Where("1 = 0")
+	}
+	src.Query = src.Query.Session(&gorm.Session{})
+	return src, nil
 }
 
 // scoped narrows records to the projects r covers: every project's when
 // AllProjects, else ProjectIDs (none when empty).
-func scoped(q *gorm.DB, r Range) *gorm.DB {
+func (r Range) scoped(q *gorm.DB) *gorm.DB {
 	if r.AllProjects {
 		return q.Where("project_id IS NOT NULL")
 	}
@@ -357,7 +369,11 @@ func DailyOf(r Range, rows []usageRow) []DailyPoint {
 // RangeUsageByProject is the usage of each project r covers, by project id
 // (projects without records are absent).
 func RangeUsageByProject(db *gorm.DB, r Range) (map[uint]*Usage, error) {
-	rows, err := usageQuery(scoped(records(db, r), r), []string{"project_id"}, false)
+	src, err := records(db, r, r.scoped)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := usageQuery(src, []string{"project_id"}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +392,11 @@ func RangeUsageByProject(db *gorm.DB, r Range) (map[uint]*Usage, error) {
 
 // DailyByProject is each covered project's daily spend over r.
 func DailyByProject(db *gorm.DB, r Range) (map[uint][]DailyPoint, error) {
-	rows, err := usageQuery(scoped(records(db, r), r), []string{"project_id"}, true)
+	src, err := records(db, r, r.scoped)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := usageQuery(src, []string{"project_id"}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -394,11 +414,15 @@ func DailyByProject(db *gorm.DB, r Range) (map[uint][]DailyPoint, error) {
 
 // UnattributedUsage is the usage of r's records charged to no project.
 func UnattributedUsage(db *gorm.DB, r Range) (*Usage, error) {
-	return sumUsage(records(db, r).Where("project_id IS NULL"))
+	return sumUsage(db, r, func(q *gorm.DB) *gorm.DB { return q.Where("project_id IS NULL") })
 }
 
-func sumUsage(q *gorm.DB) (*Usage, error) {
-	rows, err := usageQuery(q, nil, false)
+func sumUsage(db *gorm.DB, r Range, narrow func(*gorm.DB) *gorm.DB) (*Usage, error) {
+	src, err := records(db, r, narrow)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := usageQuery(src, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -430,28 +454,32 @@ type modelKey struct {
 
 // ReadProjectUsage reads one project's figures over r.
 func ReadProjectUsage(db *gorm.DB, projectID uint, r Range) (*ProjectUsage, error) {
-	return readUsage(db, r, func() *gorm.DB { return records(db, r).Where("project_id = ?", projectID) })
+	return readUsage(db, r, func(q *gorm.DB) *gorm.DB { return q.Where("project_id = ?", projectID) })
 }
 
 // ReadAppUsage reads the figures over r of one App's records charged to
 // the project (a member's drill-down: their member App).
 func ReadAppUsage(db *gorm.DB, projectID, appID uint, r Range) (*ProjectUsage, error) {
-	return readUsage(db, r, func() *gorm.DB {
-		return records(db, r).Where("project_id = ? AND app_id = ?", projectID, appID)
+	return readUsage(db, r, func(q *gorm.DB) *gorm.DB {
+		return q.Where("project_id = ? AND app_id = ?", projectID, appID)
 	})
 }
 
 // OutsideUsage is a user's figures over r charged to no project: records
 // of their own Apps and their chat.
 func OutsideUsage(db *gorm.DB, userID uint, r Range) (*Usage, error) {
-	return sumUsage(records(db, r).Where("project_id IS NULL AND user_id = ?", userID))
+	return sumUsage(db, r, func(q *gorm.DB) *gorm.DB { return q.Where("project_id IS NULL AND user_id = ?", userID) })
 }
 
-func readUsage(db *gorm.DB, r Range, base func() *gorm.DB) (*ProjectUsage, error) {
+func readUsage(db *gorm.DB, r Range, narrow func(*gorm.DB) *gorm.DB) (*ProjectUsage, error) {
+	src, err := records(db, r, narrow)
+	if err != nil {
+		return nil, err
+	}
 	out := &ProjectUsage{Total: NewUsage(), ByApp: map[uint]*Usage{},
 		byModelDaily: map[modelKey][]usageRow{}, byAppDaily: map[uint][]usageRow{}}
 
-	appRows, err := usageQuery(base(), []string{"app_id"}, true)
+	appRows, err := usageQuery(src, []string{"app_id"}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +496,7 @@ func readUsage(db *gorm.DB, r Range, base func() *gorm.DB) (*ProjectUsage, error
 	}
 	out.Daily = DailyOf(r, appRows)
 
-	modelRows, err := usageQuery(base(), []string{"llm_id", "COALESCE(name, '')"}, true)
+	modelRows, err := usageQuery(src, []string{"llm_id", "COALESCE(name, '')"}, true)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,7 @@ import {
   ContentBox,
   PrimaryButton,
 } from "../styles/sharedStyles";
+import TokenClientIdentity from "../components/token-auth/TokenClientIdentity";
 import useListQuery from "../hooks/useListQuery";
 import useBulkActions, { standardBulkActions } from "../hooks/useBulkActions";
 import Can from "../components/rbac/Can";
@@ -41,7 +42,9 @@ import {
 
 // Badges of an App's identity approval (TAS-51): awaiting it, for its token
 // client or as an agent registered in the portal without one
-// (awaiting_portal_approval), and created by auto-provisioning.
+// (awaiting_portal_approval), and created by auto-provisioning. A client
+// that awaits approval is named in full: the App's name may hold only a part
+// of it, which two clients can share.
 const ApprovalBadges = ({ attributes }) => {
   const client = attributes.token_client;
   return (
@@ -50,6 +53,7 @@ const ApprovalBadges = ({ attributes }) => {
         <Chip label="Pending approval" color="warning" size="small" variant="outlined" sx={{ ml: 1 }} />
       )}
       {client?.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
+      {client?.approval_status === "pending" && <TokenClientIdentity client={client} />}
     </>
   );
 };
@@ -423,7 +427,14 @@ const AppList = () => {
       <ConfirmationDialog
         open={Boolean(approveApp)}
         title="Approve App Credentials"
-        message={`Approve credentials for "${approveApp?.attributes?.name ?? ""}"?${isEnterprise && approveApp ? ` Budget: ${appBudgetText(approveApp)}.` : ""}`}
+        message={
+          <>
+            {`Approve credentials for "${approveApp?.attributes?.name ?? ""}"?${isEnterprise && approveApp ? ` Budget: ${appBudgetText(approveApp)}.` : ""}`}
+            {approveApp?.attributes?.token_client?.approval_status === "pending" && (
+              <TokenClientIdentity client={approveApp.attributes.token_client} />
+            )}
+          </>
+        }
         confirmText={
           isEnterprise
             ? "The app can use the API, within this budget, at once. Change the budget in the app first if it is not right."

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -44,7 +45,13 @@ type SessionBatch struct {
 	// elsewhere is the units of parents whose own calls are in another part of
 	// the batch this one was split from. That part may be stored already.
 	elsewhere map[SessionKey]*WorkUnit
+	// repositories is the repositories a session's calls name, by their ids.
+	repositories map[SessionKey]map[uint]*WorkUnitRepository
 }
+
+// maxSessionRepositories bounds the repositories of a session in one batch.
+// Clients name them. The calls of further ones still have theirs.
+const maxSessionRepositories = 100
 
 // Len is the number of sessions in b.
 func (b *SessionBatch) Len() int { return len(b.units) }
@@ -80,6 +87,10 @@ func (b *SessionBatch) Add(recs ...*LLMChatRecord) {
 			parent = ""
 		}
 		b.merge(key, u, parent)
+		if rec.VCSRepositoryID != nil {
+			b.mergeRepository(key, &WorkUnitRepository{RepositoryID: *rec.VCSRepositoryID,
+				FirstRevision: rec.VCSRevision, FirstSeenAt: at, LastRevision: rec.VCSRevision, LastSeenAt: at})
+		}
 	}
 }
 
@@ -88,6 +99,9 @@ func (b *SessionBatch) Add(recs ...*LLMChatRecord) {
 func (b *SessionBatch) Merge(newer *SessionBatch) {
 	for key, u := range newer.units {
 		b.merge(key, u, newer.parents[key])
+	}
+	for key := range newer.repositories {
+		b.mergeRepositories(key, newer)
 	}
 	for key, u := range newer.elsewhere {
 		if b.elsewhere[key] == nil {
@@ -134,6 +148,47 @@ func (b *SessionBatch) merge(key SessionKey, u *WorkUnit, parent string) {
 	}
 }
 
+func (b *SessionBatch) mergeRepositories(key SessionKey, from *SessionBatch) {
+	of := from.repositories[key]
+	for _, id := range slices.Sorted(maps.Keys(of)) { // the same ones stay whenever there are too many
+		row := *of[id]
+		b.mergeRepository(key, &row)
+	}
+}
+
+// mergeRepository is extendWorkUnitRepository for rows that are not stored yet.
+func (b *SessionBatch) mergeRepository(key SessionKey, r *WorkUnitRepository) {
+	of := b.repositories[key]
+	have := of[r.RepositoryID]
+	if have == nil {
+		if len(of) >= maxSessionRepositories {
+			return
+		}
+		if b.repositories == nil {
+			b.repositories = map[SessionKey]map[uint]*WorkUnitRepository{}
+		}
+		if of == nil {
+			of = map[uint]*WorkUnitRepository{}
+			b.repositories[key] = of
+		}
+		of[r.RepositoryID] = r
+		return
+	}
+	if outranks(r.FirstRevision, have.FirstRevision, r.FirstSeenAt.Before(have.FirstSeenAt)) {
+		have.FirstRevision, have.FirstSeenAt = r.FirstRevision, r.FirstSeenAt
+	}
+	if outranks(r.LastRevision, have.LastRevision, r.LastSeenAt.After(have.LastSeenAt)) {
+		have.LastRevision, have.LastSeenAt = r.LastRevision, r.LastSeenAt
+	}
+}
+
+// outranks reports whether a call takes the place of the first or last one: a
+// call that names a revision goes before one that does not, and only between
+// two alike does the time decide.
+func outranks(revision, have string, byTime bool) bool {
+	return revision != "" && have == "" || (revision == "") == (have == "") && byTime
+}
+
 // Split returns b's sessions in batches of at most n, in the order they are
 // written. A batch still knows the parents that are in another one, so they
 // can be recorded in any order. b must not be changed afterwards.
@@ -143,6 +198,7 @@ func (b *SessionBatch) Split(n int) []*SessionBatch {
 		part := &SessionBatch{}
 		for _, k := range keys {
 			part.merge(k, b.units[k], b.parents[k])
+			part.mergeRepositories(k, b)
 		}
 		for _, k := range keys {
 			parent := k
@@ -160,8 +216,8 @@ func (b *SessionBatch) Split(n int) []*SessionBatch {
 	return out
 }
 
-// Record creates or extends the work unit of every session in b, and links a
-// sub-agent's session to its parent, all or nothing. It is idempotent and
+// Record creates or extends the work unit of every session in b and its
+// repositories, and links a sub-agent's session to its parent, all or nothing. It is idempotent and
 // leaves b as it is. Call it after the records are stored; a failure costs
 // only the session list, never spend. db may be a transaction.
 //
@@ -222,6 +278,9 @@ func (b *SessionBatch) Record(db *gorm.DB) error {
 		if err := linkSessionParents(tx, keys, b.parents); err != nil {
 			return fmt.Errorf("linking sessions to their parents: %w", err)
 		}
+		if err := recordSessionRepositories(tx, keys, b.repositories); err != nil {
+			return fmt.Errorf("recording the repositories of sessions: %w", err)
+		}
 		return nil
 	})
 }
@@ -261,6 +320,69 @@ var extendWorkUnit = clause.OnConflict{
 		"project_id":         gorm.Expr("COALESCE(work_units.project_id, excluded.project_id)"),
 		"updated_at":         gorm.Expr("excluded.updated_at"),
 	}),
+}
+
+// recordSessionRepositories creates or extends the rows of the repositories in
+// of, whose sessions are stored and locked by tx.
+func recordSessionRepositories(tx *gorm.DB, keys []SessionKey, of map[SessionKey]map[uint]*WorkUnitRepository) error {
+	if len(of) == 0 {
+		return nil
+	}
+	wanted := slices.DeleteFunc(slices.Clone(keys), func(k SessionKey) bool { return len(of[k]) == 0 })
+	stored, err := storedSessions(tx, wanted)
+	if err != nil {
+		return err
+	}
+	var ids []uint
+	for _, k := range wanted {
+		ids = slices.AppendSeq(ids, maps.Keys(of[k]))
+	}
+	slices.Sort(ids)
+	held, err := HoldVCSRepositories(tx, slices.Compact(ids))
+	if err != nil {
+		return err
+	}
+	var rows []*WorkUnitRepository
+	for _, k := range wanted {
+		u := stored[k]
+		if u == nil {
+			return fmt.Errorf("a session of App %d is not stored", k.AppID)
+		}
+		for _, id := range slices.Sorted(maps.Keys(of[k])) {
+			if !held[id] {
+				continue // deleted with the records that named it
+			}
+			row := *of[k][id]
+			row.WorkUnitID = u.ID
+			rows = append(rows, &row)
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return tx.Clauses(extendWorkUnitRepository).CreateInBatches(rows, 100).Error
+}
+
+// extendWorkUnitRepository adds newly seen calls to a stored row, by the rule
+// of outranks. Batches arrive in any order.
+var extendWorkUnitRepository = clause.OnConflict{
+	Columns: []clause.Column{{Name: "work_unit_id"}, {Name: "repository_id"}},
+	DoUpdates: clause.Assignments(map[string]interface{}{
+		"first_revision": outranksSQL("first", "<", "revision"),
+		"first_seen_at":  outranksSQL("first", "<", "seen_at"),
+		"last_revision":  outranksSQL("last", ">", "revision"),
+		"last_seen_at":   outranksSQL("last", ">", "seen_at"),
+	}),
+}
+
+// outranksSQL is the new value of the end's column (first or last), where op
+// compares the times.
+func outranksSQL(end, op, column string) clause.Expr {
+	return gorm.Expr(strings.NewReplacer("{end}", end, "{op}", op, "{column}", column).Replace(
+		"CASE WHEN excluded.{end}_revision <> '' AND work_unit_repositories.{end}_revision = ''" +
+			" OR (excluded.{end}_revision = '') = (work_unit_repositories.{end}_revision = '')" +
+			" AND excluded.{end}_seen_at {op} work_unit_repositories.{end}_seen_at" +
+			" THEN excluded.{end}_{column} ELSE work_unit_repositories.{end}_{column} END"))
 }
 
 // sessionChunk is how many sessions one lookup or update names.

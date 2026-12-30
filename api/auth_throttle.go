@@ -39,6 +39,9 @@ var (
 	limitOAuthPerIP    = authLimit{"oauth-token-ip", 120, time.Minute}
 	// Higher, because every start of an agent can fetch its settings, and an office can share one IP.
 	limitSettingsPerIP = authLimit{"managed-settings-ip", 3000, time.Minute}
+	// Uploads of tool decisions without a valid token. The others count for
+	// their user only (upload_limiter.go), since an office can share one IP.
+	limitDecisionsPerIP = authLimit{"tool-decisions-ip", 3000, time.Minute}
 )
 
 // A nil *authThrottle counts nothing and refuses nothing.
@@ -121,9 +124,14 @@ func (t *authThrottle) giveBack(c *gin.Context, checks ...throttleCheck) {
 }
 
 // refuse answers 429 with the same body for every key, so a refusal does
-// not tell a known address from an unknown one.
+// not tell a known address from an unknown one. An OAuth client gets the OAuth
+// error format.
 func refuseThrottled(c *gin.Context, l authLimit) {
 	c.Header("Retry-After", fmt.Sprint(int(l.Window/time.Second)))
+	if isOAuthClientEndpoint(c.Request.URL.Path) {
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "Too many requests. Try again later."})
+		return
+	}
 	c.AbortWithStatusJSON(http.StatusTooManyRequests, ErrorResponse{
 		Errors: []struct {
 			Title  string `json:"title"`

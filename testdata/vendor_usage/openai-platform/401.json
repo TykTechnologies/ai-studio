@@ -1,0 +1,27 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/usage/completions?start_time=1796083200&end_time=1796169600&bucket_width=1d&group_by=user_id&group_by=api_key_id&group_by=model",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": {
+        "message": "Incorrect API key provided: sk-admin****alid. You can find your API key at https://platform.openai.com/account/api-keys.",
+        "type": "invalid_request_error",
+        "code": "invalid_api_key",
+        "param": null
+      },
+      "status": 401
+    }
+  }
+}

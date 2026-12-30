@@ -97,7 +97,7 @@ func (a *API) getMCPAnalyticsOverview(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := analytics.GetMCPOverview(a.service.DB, f)
+	out, err := analytics.GetMCPOverview(a.service.DB.WithContext(c.Request.Context()), f)
 	if err != nil {
 		mcpStatsFailed(c, "the MCP overview", err)
 		return
@@ -120,7 +120,7 @@ func (a *API) getMCPServerSummary(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := analytics.GetMCPSummary(a.service.DB, f)
+	out, err := analytics.GetMCPSummary(a.service.DB.WithContext(c.Request.Context()), f)
 	if err != nil {
 		mcpStatsFailed(c, "the MCP server summary", err)
 		return
@@ -150,7 +150,7 @@ func (a *API) getMCPServerTimeseries(c *gin.Context) {
 		webhookBadRequest(c, "interval must be hour or day")
 		return
 	}
-	out, err := analytics.GetMCPTimeseries(a.service.DB, f, interval)
+	out, err := analytics.GetMCPTimeseries(a.service.DB.WithContext(c.Request.Context()), f, interval)
 	if err != nil {
 		mcpStatsFailed(c, "the MCP server time series", err)
 		return
@@ -178,7 +178,7 @@ func (a *API) getMCPServerTools(c *gin.Context) {
 		return
 	}
 	page, size := mcpPaging(c)
-	rows, total, err := analytics.GetMCPToolStats(a.service.DB, f, page, size, c.Query("search"))
+	rows, total, err := analytics.GetMCPToolStats(a.service.DB.WithContext(c.Request.Context()), f, page, size, c.Query("search"))
 	if err != nil {
 		mcpStatsFailed(c, "the MCP server tools", err)
 		return
@@ -206,7 +206,7 @@ func (a *API) getMCPServerApps(c *gin.Context) {
 		return
 	}
 	page, size := mcpPaging(c)
-	rows, total, err := analytics.GetMCPAppStats(a.service.DB, f, page, size, c.Query("search"))
+	rows, total, err := analytics.GetMCPAppStats(a.service.DB.WithContext(c.Request.Context()), f, page, size, c.Query("search"))
 	if err != nil {
 		mcpStatsFailed(c, "the MCP server apps", err)
 		return
@@ -239,7 +239,7 @@ func (a *API) writeMCPAppUsage(c *gin.Context, appID uint) {
 		return
 	}
 	f.AppID = &appID
-	rows, err := analytics.GetMCPServerStats(a.service.DB, f)
+	rows, err := analytics.GetMCPServerStats(a.service.DB.WithContext(c.Request.Context()), f)
 	if err != nil {
 		mcpStatsFailed(c, "the App's MCP usage", err)
 		return

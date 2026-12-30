@@ -44,6 +44,10 @@ type ClusterNode struct {
 	SecretKeyFP       *string `json:"-" gorm:"column:secret_key_fp;size:32"`
 	MicrogatewayKeyFP *string `json:"-" gorm:"column:microgateway_key_fp;size:32"`
 	GRPCAuthTokenFP   *string `json:"-" gorm:"column:grpc_auth_token_fp;size:32"`
+	// PolicyFormat is the newest format of coding-agent policy documents the
+	// replica can read, a number compiled into its build (Version is the
+	// host's own when AI Studio is embedded). Nil on rows of older replicas.
+	PolicyFormat *int `json:"policy_format" gorm:"column:policy_format"`
 }
 
 // CanLead reports whether the replica may take the leader lease.

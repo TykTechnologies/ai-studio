@@ -50,13 +50,15 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 	want := map[string]struct{ typ, version, session string }{
 		"claude-code-2.1.304": {ClaudeCode, "2.1.304", "X-Claude-Code-Session-Id"},
 		"claude-code-2.1.355": {ClaudeCode, "2.1.355", "X-Claude-Code-Session-Id"},
+		"claude-code-2.1.358": {ClaudeCode, "2.1.358", "X-Claude-Code-Session-Id"},
 		"codex-cli-0.160.1":   {Codex, "0.160.1", "Session-Id"},
 		"codex-cli-0.179.0":   {Codex, "0.179.0", "Session-Id"},
+		"codex-cli-0.180.0":   {Codex, "0.180.0", "Session-Id"},
 		"opencode-1.18.23":    {OpenCode, "1.18.23", "X-Session-Id"},
 		"opencode-1.19.6":     {OpenCode, "1.19.6", "X-Opencode-Session-Id"},
 		"opencode-2.6.6":      {OpenCode, "2.6.6", "X-Opencode-Session-Id"},
 		"goose-1.64.0":        {Goose, "", "Agent-Session-Id"}, // sends no version
-		"copilot-cli-1.0.129": {"", "", ""},                    // a sighting
+		"copilot-cli-1.0.129": {Copilot, "1.0.129", "X-Client-Session-Id"},
 	}
 	files, err := filepath.Glob("../../testdata/agent_tracing/harness/*/*.jsonl")
 	require.NoError(t, err)
@@ -68,15 +70,9 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 		seen[dir] = true
 		for i, h := range recordedHeaders(t, file) {
 			a := Detect(h)
+			assert.Equal(t, a.Type != "", Detects(a.Type))
 			assert.Equal(t, w.typ, a.Type, "%s:%d", file, i+1)
 			assert.Equal(t, w.version, a.Version, "%s:%d", file, i+1)
-			if w.typ == "" {
-				assert.Empty(t, a.SessionID(h))
-				s, ok := (*Matcher)(nil).Sight(h)
-				assert.True(t, ok)
-				assert.Equal(t, Client{Product: "copilot-agent-runtime", Version: "1.0.129"}, s)
-				continue
-			}
 			assert.True(t, a.SignalsVerified)
 			assert.NotEmpty(t, h.Get(w.session), "%s:%d", file, i+1)
 			assert.Equal(t, h.Get(w.session), a.SessionID(h), "%s:%d", file, i+1)
@@ -106,6 +102,16 @@ func TestDetect_Versions(t *testing.T) {
 		{"opencode/1.18.0", OpenCode, "1.18.0", true},
 		{"opencode/latest/2.6.6/cli", OpenCode, "2.6.6", true},
 		{"opencode/latest", OpenCode, "", false},
+		{"copilot-agent-runtime/1.0.129", Copilot, "1.0.129", true},
+		{"copilot-agent-runtime/1.0.128", Copilot, "1.0.128", false},
+		{"copilot-agent-runtime", Copilot, "", false},
+		{"copilot-agent-runtime-x/1.0.129", "", "", false},
+		{"GitHubCopilotChat/0.30.0", "", "", false}, // no recording of it
+		{"GeminiCLI-tui/0.74.1/gemini-3-pro (linux; x64; terminal)", GeminiCLI, "0.74.1", true},
+		{"GeminiCLI/0.74.1/gemini-3-pro (linux; x64)", GeminiCLI, "0.74.1", true},
+		{"GeminiCLI-tui/dev/gemini-3-pro", GeminiCLI, "", false},
+		{"GeminiCLIx/0.74.1", "", "", false},
+		{"google-genai-sdk/1.30.0 gl-node/v22", "", "", false},
 		{"my-claude-cli/2.1.304", "", "", false},
 		{"", "", "", false},
 	} {
@@ -131,6 +137,7 @@ func TestDetect_VersionOfAnotherProduct(t *testing.T) {
 	for _, h := range []http.Header{
 		hdr("User-Agent", "node/22.0.0", "X-Claude-Code-Session-Id", id),
 		hdr("User-Agent", "node/22.0.0", "X-Opencode-Session-Id", "ses_12345678"),
+		hdr("User-Agent", "node/22.0.0", "X-Client-Session-Id", id, "X-Initiator", "user"),
 	} {
 		assert.Equal(t, Agent{}, Detect(h))
 	}

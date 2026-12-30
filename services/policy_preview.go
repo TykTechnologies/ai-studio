@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,18 +24,6 @@ var policyEmitters = func() *emit.Registry {
 	}
 	return r
 }()
-
-// policyOffered says whether policies are offered for agentType. OpenCode is
-// not offered yet: no policy can be assigned to it, no preview or machine pack
-// shows it, and an assignment that it has needs no confirmation.
-func policyOffered(agentType string) bool { return agentType != models.AgentTypeOpenCode }
-
-func policyNotOffered(agentType string) error {
-	return policyPackInvalid("policies for agent type %q are not offered yet", agentType)
-}
-
-// policyAgentTypes are the agent types that get settings from a policy.
-var policyAgentTypes = slices.DeleteFunc(policyEmitters.AgentTypes(), func(t string) bool { return !policyOffered(t) })
 
 // policyDelivery is how agentType gets the policy that is assigned to it. In
 // the Community Edition that is only the setup in the Portal.
@@ -60,7 +49,8 @@ type AgentPolicyReport struct {
 	Warnings []emit.Warning `json:"warnings"`
 	// NotEnforced are those of Warnings about something that a locked section
 	// forbids: the agent can still do it (not_enforced), or the user can
-	// loosen it (not_lockable).
+	// loosen it (not_lockable). Also those that say that a locked gateway or
+	// credential is not locked (exposes).
 	NotEnforced []emit.Warning `json:"not_enforced"`
 	// MayFail are those of Warnings about a case in which the agent does not
 	// work with the policy's settings (may_fail).
@@ -110,7 +100,7 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 		if w.Code == emit.WarnMayFail {
 			r.MayFail = append(r.MayFail, w)
 		}
-		if unenforced(w.Code) && emit.Restricts(w.Field, in.Policy) && slices.Contains(locked, w.Field.Section()) {
+		if (w.Code == emit.WarnExposes || unenforced(w.Code) && emit.Restricts(w.Field, in.Policy)) && slices.Contains(locked, w.Field.Section()) {
 			r.NotEnforced = append(r.NotEnforced, w)
 		}
 	}
@@ -125,13 +115,14 @@ func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+
 // Community Edition.
 const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
 	"The setup adds the gateway's address where the policy has none, and users set their own key. " +
+	"There is a setup for Claude Code and Codex, and none for OpenCode. " +
 	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
 
 // reportAssigned is reportPolicy for an assigned policy. In the Community
 // Edition nobody can sign in, so a policy that needs it is refused.
 func reportAssigned(in emit.Input) (AgentPolicyReport, *emit.Result) {
 	c := in.Policy.Credential
-	if config.IsEnterprise() || c == nil || c.Mode == agentpolicy.CredentialStatic || !slices.Contains(policyAgentTypes, in.AgentType) {
+	if config.IsEnterprise() || c == nil || c.Mode == agentpolicy.CredentialStatic || !slices.Contains(policyEmitters.AgentTypes(), in.AgentType) {
 		return reportPolicy(in)
 	}
 	return AgentPolicyReport{
@@ -163,17 +154,24 @@ func wholeProject(assignments []models.AgentPolicyAssignment) bool {
 // to all agent types of a project. Nobody confirms it, because every project
 // has such agent types.
 var WholeProjectNote = "The pack is assigned to all agent types of a project, but only these get settings from it: " +
-	strings.Join(policyAgentTypes, ", ") + ". Agents of any other type run without them, also where the policy locks something."
+	strings.Join(policyEmitters.AgentTypes(), ", ") + ". Agents of any other type run without them, also where the policy locks something. " +
+	notServed(models.AgentTypeOpenCode)
+
+// notServed says how an agent type gets a policy that is in none of
+// managedAgentTypes.
+func notServed(agentType string) string {
+	return "AI Studio does not send " + agentType + " its settings: install the files for managed machines, and again for each new version."
+}
 
 // assignedAgentTypes are the agent types that assignments put a policy in
 // force for. One for a whole project stands for those with settings; for the
-// others there is WholeProjectNote. One that is not offered is left out.
+// others there is WholeProjectNote.
 func assignedAgentTypes(assignments []models.AgentPolicyAssignment) []string {
 	var out []string
 	for _, a := range assignments {
 		if a.AgentType == "" {
-			out = append(out, policyAgentTypes...)
-		} else if policyOffered(a.AgentType) {
+			out = append(out, policyEmitters.AgentTypes()...)
+		} else {
 			out = append(out, a.AgentType)
 		}
 	}
@@ -189,30 +187,54 @@ func exampleSignIn(agentType string) string {
 	return exampleStudio + emit.SignInPath + "/" + models.AgentTypeSlug(agentType)
 }
 
-// checkConfirmed refuses v under assignments with a *PolicyConfirmationError,
-// unless every agent type there that needs it is in confirmed.
-func checkConfirmed(v *models.PolicyPackVersion, assignments []models.AgentPolicyAssignment, confirmed []string) error {
-	policy, err := agentpolicy.Parse([]byte(v.Content))
-	if err != nil {
-		return err
-	}
+// checkConfirmed refuses versions of a pack under assignments with a
+// *PolicyConfirmationError, unless every agent type there that needs it for one
+// of them is in confirmed. The error has one report per agent type, with what is
+// true of any of the versions.
+func checkConfirmed(assignments []models.AgentPolicyAssignment, confirmed []string, versions ...*models.PolicyPackVersion) error {
 	var missing []AgentPolicyReport
-	for _, t := range assignedAgentTypes(assignments) {
-		if slices.Contains(confirmed, t) {
-			continue
+	for _, v := range versions {
+		policy, err := agentpolicy.Parse([]byte(v.Content))
+		if err != nil {
+			return err
 		}
-		r, _ := reportAssigned(emit.Input{
-			Policy: policy, AgentType: t, Delivery: policyDelivery(t),
-			AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
-		})
-		if r.NeedsConfirmation {
-			missing = append(missing, r)
+		for _, t := range assignedAgentTypes(assignments) {
+			if slices.Contains(confirmed, t) {
+				continue
+			}
+			r, _ := reportAssigned(emit.Input{
+				Policy: policy, AgentType: t, Delivery: policyDelivery(t),
+				AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
+			})
+			if !r.NeedsConfirmation {
+				continue
+			}
+			if i := slices.IndexFunc(missing, func(m AgentPolicyReport) bool { return m.AgentType == t }); i >= 0 {
+				missing[i].add(r)
+			} else {
+				missing = append(missing, r)
+			}
 		}
 	}
 	if len(missing) > 0 {
 		return &PolicyConfirmationError{Reports: missing}
 	}
 	return nil
+}
+
+// add puts what another version's report says into r.
+func (r *AgentPolicyReport) add(other AgentPolicyReport) {
+	r.Refused = cmp.Or(r.Refused, other.Refused)
+	for _, l := range []struct {
+		to   *[]emit.Warning
+		from []emit.Warning
+	}{{&r.Warnings, other.Warnings}, {&r.NotEnforced, other.NotEnforced}, {&r.MayFail, other.MayFail}} {
+		for _, w := range l.from {
+			if !slices.Contains(*l.to, w) {
+				*l.to = append(*l.to, w)
+			}
+		}
+	}
 }
 
 // PolicyPreviewInput says what to preview of a pack.
@@ -317,6 +339,11 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	if err != nil {
 		return nil, err
 	}
+	ofTeams, err := s.TeamAssignments(id)
+	if err != nil {
+		return nil, err
+	}
+	assignments = append(assignments, ofTeams...)
 	assigned, whole := assignedAgentTypes(assignments), wholeProject(assignments)
 	if whole {
 		out.Note = WholeProjectNote
@@ -326,14 +353,11 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	}
 	types := in.AgentTypes
 	if len(types) == 0 {
-		types = append(slices.Clone(policyAgentTypes), assigned...)
+		types = append(policyEmitters.AgentTypes(), assigned...)
 	}
 	types = slices.Clone(types)
 	slices.Sort(types)
 	for _, t := range slices.Compact(types) {
-		if !policyOffered(t) {
-			return nil, policyNotOffered(t)
-		}
 		if err := requireRow(s.db, &models.CatalogAgentType{}, t, "agent type %q does not exist"); err != nil {
 			return nil, err
 		}

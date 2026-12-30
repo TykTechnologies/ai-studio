@@ -469,11 +469,11 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		if !a.requirePublishIfChangedIn(c, "apps", stored.WorkspaceID, stored.IsActive, *input.Data.Attributes.IsActive) {
 			return nil, false
 		}
-		// Activating it may approve its SPIFFE ID, which needs an
-		// administrator: refused before anything is saved.
+		// Activating it may approve its SPIFFE ID or WAG client, which
+		// needs an administrator: refused before anything is saved.
 		if *input.Data.Attributes.IsActive {
 			if err := a.service.CheckAppActivation(stored, currentUserID(c)); err != nil {
-				if !writeSPIFFEApprovalRefusal(c, err) {
+				if !writeAdminApprovalRefusal(c, err) {
 					jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 				}
 				return nil, false
@@ -670,7 +670,7 @@ func (a *API) applyAppSwitchAndServers(ctx context.Context, c *gin.Context, app 
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActiveIn(ctx, app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
-			if writeProjectRefusal(c, err) || writeSPIFFEApprovalRefusal(c, err) {
+			if writeProjectRefusal(c, err) || writeAdminApprovalRefusal(c, err) {
 				return nil, false
 			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -1271,7 +1271,8 @@ func (a *API) savedAppResponse(app *models.App, out AppResponse) AppResponse {
 }
 
 // addTokenClientSummaries sets TokenClient on the listed Apps that have a
-// token client binding, with one query for the page.
+// token client binding, with two queries for the page: the bindings and
+// their issuers' names.
 func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) error {
 	if len(apps) == 0 {
 		return nil
@@ -1284,9 +1285,25 @@ func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) erro
 	if err := a.service.DB.Where("app_id IN ? AND kind = ?", ids, models.AppBindingTokenClient).Find(&bindings).Error; err != nil {
 		return err
 	}
+	if len(bindings) == 0 {
+		return nil
+	}
+	issuerIDs := make([]uint, len(bindings))
+	for i, b := range bindings {
+		issuerIDs[i] = b.IssuerID
+	}
+	var issuers []models.TokenIssuer
+	if err := a.service.DB.Select("id", "name", "slug", "enabled").Where("id IN ?", issuerIDs).Find(&issuers).Error; err != nil {
+		return err
+	}
+	options := make(map[uint]*TokenIssuerOption, len(issuers))
+	for _, iss := range issuers {
+		options[iss.ID] = &TokenIssuerOption{ID: iss.ID, Name: iss.Name, Slug: iss.Slug, Enabled: iss.Enabled}
+	}
 	byApp := make(map[uint]*AppTokenClientSummary, len(bindings))
 	for _, b := range bindings {
-		byApp[b.AppID] = &AppTokenClientSummary{ApprovalStatus: b.ApprovalStatus, AutoProvisioned: b.AutoProvisioned}
+		byApp[b.AppID] = &AppTokenClientSummary{ApprovalStatus: b.ApprovalStatus, AutoProvisioned: b.AutoProvisioned,
+			Origin: b.Origin, Issuer: options[b.IssuerID], TenantID: b.TenantID, ClientID: b.ClientID}
 	}
 	for i := range apps {
 		out[i].Attributes.TokenClient = byApp[apps[i].ID]

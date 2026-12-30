@@ -45,6 +45,15 @@ import {
   withoutExternalRef,
 } from "../common/ExternallyManaged";
 
+import {
+  FILTER_MODE_ENFORCE,
+  FILTER_MODE_LOG_ONLY,
+  LogOnlyOlderEdges,
+  isLogOnly,
+  olderEdgesText,
+  splitOlderEdges,
+} from "./filterMode";
+
 export const FILTER_KIND_SCRIPT = "script";
 export const FILTER_KIND_GUARDRAIL = "guardrail";
 
@@ -77,9 +86,12 @@ const FilterForm = () => {
     response_filter: false, // Response filter checkbox
     namespace: "", // Added for edge availability
     kind: FILTER_KIND_SCRIPT,
+    mode: FILTER_MODE_ENFORCE,
     config: null,
     workspace_id: null, // Enterprise: the Workspace it lives in (landing rule when null)
   });
+  // Microgateways too old for log-only mode; known for a stored filter only.
+  const [olderEdges, setOlderEdges] = useState({ some: false, edges: [] });
   // The stored Workspace of the filter being edited: a different
   // workspace_id on save is a move.
   const [originalWorkspaceId, setOriginalWorkspaceId] = useState(null);
@@ -107,6 +119,7 @@ const FilterForm = () => {
       response_filter: filter.response_filter,
       namespace: filter.namespace,
       kind: filter.kind,
+      mode: filter.mode,
       config: JSON.stringify(filter.config || null),
       workspace_id: filter.workspace_id ?? null,
     },
@@ -126,7 +139,8 @@ const FilterForm = () => {
       const response = await apiClient.get(`/filters/${id}`);
       // external_id and managed_by stay out of the form state, so a save
       // never sends them.
-      const filterData = withoutExternalRef(response.data.attributes); // Remove .data here
+      const { own: filterData, olderEdges: older } = splitOlderEdges(withoutExternalRef(response.data.attributes)); // Remove .data here
+      setOlderEdges(older);
       setManagedBy(response.data.attributes.managed_by || "");
       setFilter({
         ...filterData,
@@ -134,6 +148,7 @@ const FilterForm = () => {
         response_filter: filterData.response_filter || false, // Response filter flag
         namespace: filterData.namespace || "",
         kind: filterData.kind || FILTER_KIND_SCRIPT,
+        mode: filterData.mode || FILTER_MODE_ENFORCE,
         config: filterData.config || null,
         workspace_id: filterData.workspace_id ?? null,
       });
@@ -175,6 +190,10 @@ const FilterForm = () => {
       config: kind === FILTER_KIND_GUARDRAIL ? filter.config || emptyGuardrailConfig() : filter.config,
     });
     setErrors({});
+  };
+
+  const handleModeChange = (e, mode) => {
+    if (mode) setFilter({ ...filter, mode });
   };
 
   const handleConfigChange = (config) => {
@@ -248,20 +267,19 @@ const FilterForm = () => {
     };
 
     try {
-      if (id) {
-        await apiClient.patch(`/filters/${id}`, filterData);
-      } else {
-        await apiClient.post("/filters", filterData);
-      }
+      const response = id
+        ? await apiClient.patch(`/filters/${id}`, filterData)
+        : await apiClient.post("/filters", filterData);
+      const saved = splitOlderEdges(response?.data?.attributes || {});
+      const withheld = isLogOnly(filter) && saved.olderEdges.some === true;
+      const done = id ? "Filter updated successfully" : "Filter created successfully";
 
       markSaved();
       navigate("/admin/filters", {
         state: {
           snackbar: {
-            message: id
-              ? "Filter updated successfully"
-              : "Filter created successfully",
-            severity: "success",
+            message: withheld ? `${done}. ${olderEdgesText(saved.olderEdges)}` : done,
+            severity: withheld ? "warning" : "success",
           },
         },
       });
@@ -387,6 +405,28 @@ const FilterForm = () => {
                   guardrail can block or log. Request filters run on what is sent to the LLM or the tool.
                 </FormHelperText>
               </Box>
+            </Grid>
+
+            <Grid item xs={12}>
+              <Typography variant="subtitle2" gutterBottom>
+                Mode
+              </Typography>
+              <ToggleButtonGroup
+                exclusive
+                value={filter.mode}
+                onChange={handleModeChange}
+                size="small"
+                aria-label="Mode"
+              >
+                <ToggleButton value={FILTER_MODE_ENFORCE}>Enforce</ToggleButton>
+                <ToggleButton value={FILTER_MODE_LOG_ONLY}>Log-only</ToggleButton>
+              </ToggleButtonGroup>
+              <FormHelperText sx={{ mt: 1 }}>
+                {isLogOnly(filter)
+                  ? "The filter runs and records what it would have done, but never blocks or changes a request, a response or a tool call, even when it fails."
+                  : "The filter blocks and changes traffic as configured. Choose Log-only to try it on real traffic first."}
+              </FormHelperText>
+              {isLogOnly(filter) && <LogOnlyOlderEdges olderEdges={olderEdges} />}
             </Grid>
 
             {isGuardrail ? (

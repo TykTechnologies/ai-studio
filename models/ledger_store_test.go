@@ -1,6 +1,10 @@
 package models_test
 
 import (
+	"context"
+	"database/sql/driver"
+	"fmt"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -12,7 +16,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
 
 func ledgerRows(at time.Time, blocks int) *models.LedgerCallRows {
@@ -143,4 +149,52 @@ func TestStoreLedgerCalls_TimeoutKeepsNothing_Postgres(t *testing.T) {
 		assert.False(t, claimed)
 		assert.Equal(t, want, count(), "a repeat stores nothing")
 	}
+}
+
+// Only errors about the rows themselves refuse them.
+func TestRefusesData_SQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	open := func(translate bool) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=0&_foreign_keys=1"), &gorm.Config{TranslateError: translate, Logger: gormlogger.Discard})
+		require.NoError(t, err)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		pool.SetMaxOpenConns(1)
+		t.Cleanup(func() { pool.Close() })
+		return db
+	}
+	db, other := open(false), open(false)
+	for _, sql := range []string{"CREATE TABLE a (id INTEGER PRIMARY KEY, n INTEGER NOT NULL CHECK (n > 0))", "CREATE TABLE b (a INTEGER REFERENCES a (id))", "INSERT INTO a VALUES (1, 1)"} {
+		require.NoError(t, db.Exec(sql).Error)
+	}
+	for _, d := range []*gorm.DB{db, open(true)} {
+		for name, sql := range map[string]string{
+			"unique": "INSERT INTO a VALUES (1, 1)", "not null": "INSERT INTO a VALUES (2, NULL)", "check": "INSERT INTO a VALUES (2, 0)",
+			"foreign key": "INSERT INTO b VALUES (9)", "type": "INSERT INTO a VALUES ('x', 1)", "too big": "INSERT INTO a VALUES (2, zeroblob(2000000000))",
+		} {
+			err := d.Exec(sql).Error
+			require.Error(t, err, name)
+			assert.True(t, models.RefusesData(err), "%s: %v", name, err)
+			assert.True(t, models.RefusesData(fmt.Errorf("storing: %w", err)), name)
+			assert.False(t, models.DatabaseFault(err), name)
+		}
+	}
+
+	refuses := func(name, contains string, err error) {
+		t.Helper()
+		require.ErrorContains(t, err, contains, name)
+		assert.False(t, models.RefusesData(err), "%s: %v", name, err)
+		assert.True(t, models.DatabaseFault(err), "%s: %v", name, err)
+	}
+	require.NoError(t, other.Exec("BEGIN IMMEDIATE").Error)
+	refuses("busy", "database is locked", db.Exec("INSERT INTO a VALUES (3, 1)").Error)
+	require.NoError(t, other.Exec("ROLLBACK").Error)
+	require.NoError(t, db.Exec("PRAGMA max_page_count = 1").Error)
+	refuses("full", "full", db.Exec("CREATE TABLE c AS SELECT zeroblob(100000)").Error)
+	refuses("statement", "no such table", db.Exec("INSERT INTO missing VALUES (1)").Error)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	refuses("canceled", "canceled", db.WithContext(ctx).Exec("INSERT INTO a VALUES (4, 1)").Error)
+	refuses("connection", "bad connection", driver.ErrBadConn)
+	assert.False(t, models.DatabaseFault(nil))
 }

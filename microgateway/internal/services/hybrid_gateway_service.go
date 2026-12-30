@@ -92,6 +92,10 @@ type HybridGatewayService struct {
 	// (the app with its LLMs, tools and datasources: five or more queries).
 	// Invalidated by any configuration write; see database.GenCache.
 	apps *database.GenCache[uint, *database.App]
+
+	// appRefresh keeps the Apps of requests that present a token, not an
+	// App key, up to date (app_refresh.go).
+	appRefresh appRefresher
 }
 
 // NewHybridGatewayService creates a hybrid gateway service for edge instances.
@@ -152,6 +156,9 @@ func (h *HybridGatewayService) ValidateAPIToken(token string) (*TokenValidationR
 // the request's trace. Its cancellation does not: the call keeps its own
 // timeout, and requests waiting on the same validation share its answer.
 func (h *HybridGatewayService) ValidateAPITokenContext(ctx context.Context, token string) (*TokenValidationResult, error) {
+	if endedAccessToken(h.db, token) {
+		return nil, errAccessTokenKnownBad
+	}
 	key := h.cacheKey(token)
 	if h.credentials != nil {
 		if res, err, answered := h.validateFromSyncedList(key); answered {
@@ -774,7 +781,12 @@ func (h *HybridGatewayService) Stop() {
 // This ensures the App exists in local SQLite for subsequent LLM access checks.
 // Uses upsert semantics - creates if not exists, updates if exists.
 func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error {
-	return storePulledApp(h.db, pbApp)
+	started := time.Now()
+	if err := storePulledApp(h.db, pbApp); err != nil {
+		return err
+	}
+	h.appRefresh.done(uint(pbApp.Id), started, h.appRefreshTTL(), nil)
+	return nil
 }
 
 // errNoAppStore: an App the control plane sent cannot be stored, as there

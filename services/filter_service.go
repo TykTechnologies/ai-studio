@@ -20,6 +20,10 @@ type FilterSpec struct {
 	Namespace      string
 	Kind           string
 	Config         models.JSONMap
+	// Mode is models.FilterModeEnforce or models.FilterModeLogOnly. Empty
+	// means enforce for a new filter and leaves the stored one alone on
+	// update.
+	Mode string
 	// WorkspaceID is the Workspace a new filter lands in (create only; the
 	// API's landing rule decides it). 0 is the Default.
 	WorkspaceID uint
@@ -34,6 +38,11 @@ var ErrInvalidFilterSpec = errors.New("invalid filter")
 
 // validate checks the spec and returns the kind and config to store.
 func (spec FilterSpec) validate() (string, models.JSONMap, error) {
+	switch spec.Mode {
+	case "", models.FilterModeEnforce, models.FilterModeLogOnly:
+	default:
+		return "", nil, fmt.Errorf("%w: mode %q is not one of enforce, log_only", ErrInvalidFilterSpec, spec.Mode)
+	}
 	kind := spec.Kind
 	if kind == "" {
 		kind = models.FilterKindScript
@@ -100,6 +109,7 @@ func (s *Service) CreateFilterFromSpec(spec FilterSpec) (*models.Filter, error) 
 		Namespace:      spec.Namespace,
 		Kind:           kind,
 		Config:         config,
+		Mode:           models.FilterModeOrEnforce(spec.Mode),
 		WorkspaceID:    spec.WorkspaceID,
 		ExternalRef:    spec.ExternalRef,
 	}
@@ -125,8 +135,9 @@ func (s *Service) GetFilterByID(id uint) (*models.Filter, error) {
 }
 
 // UpdateFilter updates the script-filter attributes of a filter. Kept for the
-// plugin management API; it leaves Kind and Config untouched so a guardrail
-// filter renamed through it keeps its provider configuration.
+// plugin management API; it leaves Kind, Config and Mode untouched so a
+// guardrail filter renamed through it keeps its provider configuration and a
+// log-only filter does not start to enforce.
 func (s *Service) UpdateFilter(id uint, name, description string, script []byte, responseFilter bool, namespace string) (*models.Filter, error) {
 	filter, err := s.GetFilterByID(id)
 	if err != nil {
@@ -168,6 +179,9 @@ func (s *Service) UpdateFilterFromSpec(id uint, spec FilterSpec) (*models.Filter
 	filter.Namespace = spec.Namespace
 	filter.Kind = kind
 	filter.Config = config
+	if spec.Mode != "" {
+		filter.Mode = spec.Mode
+	}
 	if spec.ExternalRef.ExternalID != "" {
 		filter.ExternalID = spec.ExternalRef.ExternalID
 	}

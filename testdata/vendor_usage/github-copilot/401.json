@@ -1,0 +1,25 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "request": {
+    "method": "GET",
+    "path": "/orgs/example-org/copilot/billing",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "message": "Bad credentials",
+      "documentation_url": "https://docs.github.com/rest",
+      "status": "401"
+    }
+  }
+}

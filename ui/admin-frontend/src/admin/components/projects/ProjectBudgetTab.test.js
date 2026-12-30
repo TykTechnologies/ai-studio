@@ -5,7 +5,9 @@ import { ThemeProvider } from '@mui/material/styles';
 import adminTheme from '../../theme';
 import ProjectBudgetTab, { budgetChanges } from './ProjectBudgetTab';
 import { getProjectBudget, resetProjectBudget, updateProject } from '../../services/projectsService';
+import apiClient from '../../utils/apiClient';
 
+jest.mock('../../utils/apiClient', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
 jest.mock('../../services/projectsService', () => ({
   ...jest.requireActual('../../services/projectsService'),
   getProjectBudget: jest.fn(),
@@ -127,5 +129,48 @@ describe('ProjectBudgetTab', () => {
     expect(screen.getByTestId('budget-allocation-amount')).toBeDisabled();
     expect(screen.queryByTestId('budget-save')).toBeNull();
     expect(screen.queryByTestId('budget-reset')).toBeNull();
+  });
+});
+
+describe('ProjectBudgetTab alert thresholds', () => {
+  const settings = (alert_thresholds) => ({
+    data: { data: { alert_thresholds, default_alert_thresholds: [80, 100], applied: true } },
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getProjectBudget.mockResolvedValue(blocking);
+    apiClient.get.mockResolvedValue(settings([]));
+  });
+
+  it('shows the default when unset, and saves only the thresholds when only they changed', async () => {
+    renderTab({ canEditBudget: true, canAllocate: true });
+    const field = await screen.findByTestId('budget-alert-thresholds');
+    expect(field).toHaveValue('');
+    expect(screen.getByText(/Leads and Coordinators at 80% and 100%\./)).toBeInTheDocument();
+    expect(screen.getByTestId('budget-save')).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: '0' } });
+    expect(screen.getByTestId('budget-save')).toBeDisabled();
+    fireEvent.change(field, { target: { value: '50, 90' } });
+    apiClient.patch.mockResolvedValue(settings([50, 90]));
+    fireEvent.click(screen.getByTestId('budget-save'));
+    expect(await screen.findByText(/Leads and Coordinators at 50% and 90%\./)).toBeInTheDocument();
+    expect(apiClient.patch).toHaveBeenCalledWith('/projects/5/budget-settings', { alert_thresholds: [50, 90] });
+    expect(updateProject).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('project-budget-message')).toHaveTextContent('Budget saved');
+  });
+
+  it('is read-only for a Lead', async () => {
+    renderTab({ canEditBudget: false, canAllocate: true });
+    expect(await screen.findByTestId('budget-alert-thresholds')).toBeDisabled();
+  });
+
+  it('says so when the thresholds are refused', async () => {
+    renderTab({ canEditBudget: true, canAllocate: true });
+    fireEvent.change(await screen.findByTestId('budget-alert-thresholds'), { target: { value: '50' } });
+    apiClient.patch.mockRejectedValue({ response: { data: { errors: [{ detail: 'refused' }] } } });
+    fireEvent.click(screen.getByTestId('budget-save'));
+    expect(await screen.findByTestId('project-budget-message')).toHaveTextContent('The alert thresholds were not saved: refused');
   });
 });

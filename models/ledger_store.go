@@ -1,7 +1,12 @@
 package models
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +19,16 @@ import (
 type LedgerCallRows struct {
 	Call   *LedgerCall
 	Blocks []*LedgerBlock
+	// Tools are the tool definitions the edge saw in it, for
+	// StoreToolDefinitions, with what their pins need besides: AgentType is a
+	// CatalogAgentType.ID, "" when unknown, and SpanID the call's
+	// AgentTraceSpan, nil without one.
+	Tools []ToolSighting
+	// Files are its instruction files, for StoreInstructionFiles.
+	Files     []FileSighting
+	AgentType string
+	SpanID    []byte
+	IntegrityCaller
 }
 
 // StoreLedgerCalls inserts calls with their blocks inside tx, each call as a
@@ -33,7 +48,7 @@ func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, why, e
 		switch {
 		case err == nil:
 			continue
-		case !refusesData(err):
+		case !RefusesData(err):
 			return 0, nil, err
 		case len(day) == 1 || noPartition(err):
 			refused, why = refused+len(day), err
@@ -41,7 +56,7 @@ func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, why, e
 		}
 		for _, c := range day {
 			if err := insertLedgerCalls(tx, []*LedgerCallRows{c}); err != nil {
-				if !refusesData(err) {
+				if !RefusesData(err) {
 					return 0, nil, err
 				}
 				refused, why = refused+1, err
@@ -68,16 +83,54 @@ func insertLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) error {
 }
 
 // noPartition reports Postgres' refusal of a row its table has no partition
-// for. The ledger's tables have no check constraint, which has the same code.
+// for. The partitioned tables have no check constraint, which has the same code.
 func noPartition(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23514"
 }
 
-// refusesData reports whether err is about the rows: any error of SQLite, and of
-// Postgres those of the classes 22 (data exception) and 23 (integrity constraint
-// violation).
-func refusesData(err error) bool {
+// RefusesData reports whether err is about the rows, so that the same rows fail
+// each time: of Postgres the classes 22 (data exception), 23 (integrity
+// constraint violation) and the code 54000 (a value too long for an index), and of
+// SQLite TOOBIG, CONSTRAINT and MISMATCH. Any other error (a lock, the disk, the
+// connection, a canceled context) is not.
+func RefusesData(err error) bool {
 	var pg *pgconn.PgError
-	return !errors.As(err, &pg) || strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
+	if errors.As(err, &pg) {
+		return strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23") || pg.Code == "54000"
+	}
+	for _, translated := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, gorm.ErrCheckConstraintViolated} {
+		if errors.Is(err, translated) { // gorm.Config.TranslateError
+			return true
+		}
+	}
+	return slices.Contains([]int{18, 19, 20}, sqliteCode(err))
+}
+
+// DatabaseFault reports whether err is of the database or the connection and not
+// about the rows: a lock, the disk, a missing table, a canceled context. The rows
+// may be stored later. It is false for a value that the driver does not take,
+// and for an error that is not known.
+func DatabaseFault(err error) bool {
+	for _, gone := range []error{driver.ErrBadConn, sql.ErrTxDone, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, gone) {
+			return true
+		}
+	}
+	var pg *pgconn.PgError
+	return (errors.As(err, &pg) || sqliteCode(err) != 0) && !RefusesData(err)
+}
+
+// sqliteCode is the primary result code of a SQLite error, 0 for any other. It
+// reads the code as gorm's driver does, whose error type needs cgo.
+func sqliteCode(err error) int {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if t := reflect.TypeOf(err); t.Name() != "Error" || !strings.HasSuffix(t.PkgPath(), "/go-sqlite3") {
+			continue
+		}
+		if code := reflect.ValueOf(err).FieldByName("Code"); code.CanInt() {
+			return int(code.Int() & 0xff)
+		}
+	}
+	return 0
 }

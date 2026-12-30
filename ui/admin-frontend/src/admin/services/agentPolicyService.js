@@ -27,8 +27,32 @@ export const agentPolicyService = {
     data(await apiClient.post(`${base(id)}/versions`, withPolicy(text, { confirmed_agent_types: confirmed }), JSON_BODY)),
   rollback: async (id, version, confirmed) =>
     data(await apiClient.post(`${base(id)}/rollback`, { version, confirmed_agent_types: confirmed })),
-  // Of one policy, or of all.
-  assignments: async (id) => data(await apiClient.get("/policy-assignments", { params: { pack_id: id } })) || [],
+  // Staged rollouts, newest first. Starting one needs the Enterprise Edition.
+  rollouts: async (id) => data(await apiClient.get(`${base(id)}/rollouts`)) || [],
+  startRollout: async (id, text, groupIds, confirmed) =>
+    data(
+      await apiClient.post(
+        `${base(id)}/rollouts`,
+        withPolicy(text, { group_ids: groupIds, confirmed_agent_types: confirmed }),
+        JSON_BODY,
+      ),
+    ),
+  completeRollout: async (id, rollout, confirmed) =>
+    data(await apiClient.post(`${base(id)}/rollouts/${rollout}/complete`, { confirmed_agent_types: confirmed })),
+  cancelRollout: async (id, rollout) => data(await apiClient.post(`${base(id)}/rollouts/${rollout}/cancel`)),
+  // Of one policy, or of all; those of teams come last, by priority. The IDs of
+  // the two kinds overlap, so each has a key.
+  assignments: async (id) => {
+    const params = { pack_id: id };
+    const [others, teams] = await Promise.all([
+      apiClient.get("/policy-assignments", { params }),
+      apiClient.get("/policy-team-assignments", { params }),
+    ]);
+    return [
+      ...(data(others) || []).map((a) => ({ ...a, key: `${a.id}` })),
+      ...(data(teams) || []).map((a) => ({ ...a, key: `team-${a.id}` })),
+    ];
+  },
   // The agent types that a published version can be assigned to.
   agentTypes: async (id, version) =>
     data(await apiClient.post(`${base(id)}/preview`, { version })).agents.map((a) => a.agent_type),
@@ -44,7 +68,9 @@ export const agentPolicyService = {
       throw await readBlobError(error);
     }
   },
-  // Both take a full administrator.
-  assign: async (input) => data(await apiClient.put("/policy-assignments", input)),
-  unassign: (assignmentId) => apiClient.delete(`/policy-assignments/${assignmentId}`),
+  // These take a full administrator. Input with a group_id assigns to a team.
+  assign: async (input) =>
+    data(await apiClient.put(input.group_id ? "/policy-team-assignments" : "/policy-assignments", input)),
+  unassign: (assignment) =>
+    apiClient.delete(`${assignment.group_id ? "/policy-team-assignments" : "/policy-assignments"}/${assignment.id}`),
 };

@@ -46,6 +46,9 @@ type Service struct {
 	// auth on, for its embedded gateway (token_auth_embedded.go).
 	tokenAuthEndpoints embeddedTokenAuthCache
 	Budget budget.Service
+	// identityAlerts are the alerts of the budgets per signed-in user and
+	// agent type (identity_budget_alerts.go).
+	identityAlerts identityBudgetAlerts
 	// TeamBudget is the team (Group) budget feature (Enterprise). It takes
 	// part in every Budget check; see InitBudgets.
 	TeamBudget          team_budget.Service
@@ -125,6 +128,9 @@ type Service struct {
 	auditMu      sync.RWMutex
 	auditService audit.Service
 
+	// behaviours caches the budget settings (BudgetBehaviour).
+	behaviours budgetBehaviourCache
+
 	// promptTemplates serves approved prompt templates to the request
 	// guardrails; built on first use (PromptTemplateSource).
 	promptTemplatesOnce sync.Once
@@ -161,6 +167,7 @@ func (s *Service) Audit() audit.Service {
 // the latter on every check. main calls it again once SMTP is configured, and
 // must hand the resulting Budget to the proxy so both share one cache.
 func (s *Service) InitBudgets(notifier *NotificationService) {
+	s.identityAlerts.setNotifier(notifier)
 	s.Budget = budget.NewService(s.DB, notifier)
 	s.TeamBudget = team_budget.NewService(team_budget.Deps{
 		DB:       s.DB,
@@ -171,6 +178,11 @@ func (s *Service) InitBudgets(notifier *NotificationService) {
 	})
 	if ta, ok := s.Budget.(budget.TeamAware); ok {
 		ta.SetTeamChecker(s.TeamBudget)
+	}
+	for _, b := range []any{s.Budget, s.TeamBudget} {
+		if ba, ok := b.(budget.BehaviourAware); ok {
+			ba.SetBehaviourSource(s)
+		}
 	}
 	s.Projects = s.newProjects(notifier)
 }

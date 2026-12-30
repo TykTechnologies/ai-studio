@@ -38,6 +38,9 @@ func ledgerEntry(id string) *capture.Entry {
 		Call: models.LedgerCall{RequestID: id, SessionID: "s", CalledAt: time.Now()},
 		Blocks: []capture.Block{{LedgerBlock: models.LedgerBlock{Name: "Read"},
 			Content: contextledger.Block{Body: "secret content"}}},
+		Tools:     []models.ToolSighting{{Server: "docs", Tool: "search", HashVersion: 1, Hash: []byte("hash"), Flags: []string{contextledger.FlagTags}}},
+		Files:     []models.FileSighting{{Name: "CLAUDE.md", HashVersion: 1, Hash: []byte("file"), PathHash: []byte("path"), Confidence: "high"}},
+		AgentType: "claude_code", SpanID: []byte("spanspan"),
 	}
 }
 
@@ -75,6 +78,15 @@ func TestLedgerOutbox_Outage(t *testing.T) {
 		assert.Equal(t, "boot", pulse.BootId)
 		assert.Equal(t, "edge-1", pulse.EdgeId)
 		assert.NotContains(t, pulse.String(), "secret content")
+		for _, c := range pulse.LedgerCalls {
+			assert.Equal(t, []any{"claude_code", []byte("spanspan"), uint32(1)}, []any{c.AgentType, c.SpanId, c.ToolPinVersion})
+			require.Len(t, c.InstructionFiles, 1)
+			assert.Equal(t, []any{uint32(1), "CLAUDE.md", []byte("file"), []byte("path"), "high"}, []any{c.InstructionFileVersion,
+				c.InstructionFiles[0].Name, c.InstructionFiles[0].Hash, c.InstructionFiles[0].PathHash, c.InstructionFiles[0].Confidence})
+			require.Len(t, c.ToolDefinitions, 1)
+			assert.Equal(t, []any{"docs", "search", []byte("hash"), []string{contextledger.FlagTags}},
+				[]any{c.ToolDefinitions[0].Server, c.ToolDefinitions[0].Tool, c.ToolDefinitions[0].Hash, c.ToolDefinitions[0].Flags})
+		}
 	}
 	assert.Zero(t, o.bytes)
 	p.flushLedger(context.Background(), o)
@@ -489,7 +501,7 @@ func TestLedgerOutbox_Hold(t *testing.T) {
 	p.flushLedger(context.Background(), o)
 	assert.Zero(t, o.bytes)
 
-	o.maxBytes = 200
+	o.maxBytes = 400
 	held := 0
 	for ; held < 100; held++ {
 		if _, ok := p.HoldLedgerEntry(ledgerEntry("x")); !ok {

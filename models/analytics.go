@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -39,6 +40,16 @@ func (t InteractionType) OwnCall() bool {
 func NotOwnCallSQL(table string) string {
 	column := table + "interaction_type"
 	return "(" + column + " IS NULL OR " + column + " NOT IN ('" + string(GuardrailJudgeInteraction) + "', '" + string(ContextClassifierInteraction) + "'))"
+}
+
+// UTCDaySQL is the UTC day of time_stamp: a date on Postgres (whatever the
+// session's time zone), YYYY-MM-DD text on SQLite (whatever the zone the row
+// was written in, which its DATE() converts from).
+func UTCDaySQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return "DATE(time_stamp AT TIME ZONE 'UTC')"
+	}
+	return "DATE(time_stamp)"
 }
 
 // RequestKind is the model class a call was made to. It is orthogonal to
@@ -157,6 +168,15 @@ type LLMChatRecord struct {
 	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
 	// (ingested from a Microgateway). NULL on older rows.
 	Source string `gorm:"size:16"`
+
+	// VCSRepositoryID and VCSRevision are the VCSRepository the caller said it
+	// worked on, and the revision, as opaque text (ChatRecordVCSIndex). When
+	// it did not say, the id is NULL and the revision empty (NULL on older rows).
+	VCSRepositoryID *uint  `gorm:"column:vcs_repository_id"`
+	VCSRevision     string `gorm:"column:vcs_revision;size:255"`
+	// VCS is what the caller said (pkg/vcsref), from which the analytics
+	// writer sets the two columns above. It is not stored itself.
+	VCS vcsref.Reference `gorm:"-" json:"-"`
 
 	// Performance timings (TAS-135), in milliseconds. NULL means "not
 	// measured": older rows, rows from an older Microgateway, and the

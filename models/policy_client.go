@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -40,6 +41,11 @@ type PolicyClient struct {
 	// ReportedETag is the If-None-Match of the client's last request. The
 	// client says it, so it is only shown.
 	ReportedETag string `gorm:"column:reported_etag;type:varchar(128);not null;default:''"`
+
+	// BundleVersion is the policy version of the tool rules the client last
+	// fetched, and LastUploadAt when it last sent decisions. NULL if never.
+	BundleVersion *string `gorm:"type:varchar(64)"`
+	LastUploadAt  *time.Time
 
 	// ExpiresAt is when the sign-in ends unless it is renewed.
 	ExpiresAt time.Time `gorm:"not null;index"`
@@ -102,6 +108,22 @@ func SavePolicyClientServed(db *gorm.DB, c PolicyClient) error {
 	return err
 }
 
+// SavePolicyClientBundle records that the client of sign-in familyID has the
+// tool rules of a policy version, "" for none. A sign-in without a row is left
+// out: it ended.
+func SavePolicyClientBundle(db *gorm.DB, familyID, version string) error {
+	return db.Model(&PolicyClient{}).Where("family_id = ? AND (bundle_version IS NULL OR bundle_version <> ?)", familyID, version).
+		Update("bundle_version", version).Error
+}
+
+// SavePolicyClientUpload records that the client of sign-in familyID sent
+// decisions at now, to policyConfirmInterval.
+func SavePolicyClientUpload(db *gorm.DB, familyID string, now time.Time) error {
+	now = now.UTC()
+	return db.Model(&PolicyClient{}).Where("family_id = ? AND (last_upload_at IS NULL OR last_upload_at < ?)", familyID, now.Add(-policyConfirmInterval)).
+		Update("last_upload_at", now).Error
+}
+
 // DeleteExpiredPolicyClients deletes the rows of the sign-ins that ended
 // before now.
 func DeleteExpiredPolicyClients(db *gorm.DB, now time.Time) error {
@@ -114,20 +136,70 @@ func DeleteUserPolicyClients(db *gorm.DB, userID uint) error {
 }
 
 // AgentPolicies returns ResolveAgentPolicy for many targets, with the
-// assignments read once. An assignment without a published pack is returned
-// with Invalid set, and none is nil.
-func AgentPolicies(db *gorm.DB) (func(agentType string, projectID *uint) *AgentPolicyAssignment, error) {
+// assignments, the rollouts and the teams of userIDs read once. Any other user counts as
+// being in no team. An assignment without a published pack is returned with
+// Invalid set, and none is nil.
+func AgentPolicies(db *gorm.DB, userIDs []uint) (func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment, error) {
 	var rows []AgentPolicyAssignment
 	if err := db.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	if err := SetCurrentPolicyVersions(db, rows); err != nil {
+	ofTeams, err := TeamPolicyAssignments(db)
+	if err != nil {
 		return nil, err
 	}
-	return func(agentType string, projectID *uint) *AgentPolicyAssignment {
+	rows = append(rows, ofTeams...)
+	packIDs := []string{}
+	for _, r := range rows {
+		packIDs = append(packIDs, r.PackID)
+	}
+	slices.Sort(packIDs)
+	packs, err := policiesInForce(db, slices.Compact(packIDs))
+	if err != nil {
+		return nil, err
+	}
+	var asked []uint // the teams that make a difference
+	for _, r := range ofTeams {
+		asked = append(asked, *r.GroupID)
+	}
+	for _, p := range packs {
+		asked = append(asked, p.teams...)
+	}
+	slices.Sort(asked)
+	asked = slices.Compact(asked)
+	teams := map[uint]map[uint]bool{}
+	if len(asked) > 0 {
+		userIDs = slices.Clone(userIDs)
+		slices.Sort(userIDs)
+		for ids := range slices.Chunk(slices.Compact(userIDs), 500) {
+			var members []struct{ UserID, GroupID uint }
+			if err := db.Table("user_groups").Select("user_id, group_id").
+				Where("group_id IN ?", asked).
+				Where("user_id IN ?", ids).Find(&members).Error; err != nil {
+				return nil, err
+			}
+			for _, m := range members {
+				if teams[m.UserID] == nil {
+					teams[m.UserID] = map[uint]bool{}
+				}
+				teams[m.UserID][m.GroupID] = true
+			}
+		}
+	}
+	return func(agentType string, projectID *uint, userID uint) *AgentPolicyAssignment {
 		if agentType == "" {
 			return nil
 		}
-		return applicablePolicy(rows, agentType, projectID)
+		a := applicablePolicy(rows, agentType, projectID, teams[userID])
+		if a == nil {
+			return nil
+		}
+		pack, out := packs[a.PackID], *a
+		version := pack.current
+		if slices.ContainsFunc(pack.teams, func(id uint) bool { return teams[userID][id] }) {
+			version = pack.staged
+		}
+		version.setOn(&out)
+		return &out
 	}, nil
 }

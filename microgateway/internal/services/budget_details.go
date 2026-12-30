@@ -1,0 +1,162 @@
+package services
+
+import (
+	"encoding/json"
+	"errors"
+	"sync/atomic"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+	"github.com/rs/zerolog/log"
+)
+
+// budgetDetails is what the control plane last said of the budgets behind
+// refusals (Enterprise): which budget each block is of, and the settings of
+// budgets. A value is never changed once it is in a BudgetDetails.
+type budgetDetails struct {
+	Apps    map[uint32]budget.BlockingBudget `json:"apps,omitempty"`
+	LLMs    map[uint32]budget.BlockingBudget `json:"llms,omitempty"`
+	Members map[uint32]uint                  `json:"members,omitempty"`
+	Budgets []budget.EdgeBudgetSettings      `json:"budgets,omitempty"`
+
+	settings map[budgetOwner]budget.EdgeBudgetSettings // Budgets
+}
+
+type budgetOwner struct {
+	scope models.BudgetScope
+	id    uint
+}
+
+// BudgetDetails holds the current budgetDetails. It is stored, so a restarted
+// gateway has it before the next sync.
+type BudgetDetails struct{ p atomic.Pointer[budgetDetails] }
+
+// edgeBudgetDetails is shared by the budget sync handler and the budget
+// service, like edgeBudgetBlocks.
+var edgeBudgetDetails = &BudgetDetails{}
+
+func (b *BudgetDetails) load() budgetDetails {
+	if d := b.p.Load(); d != nil {
+		return *d
+	}
+	return budgetDetails{}
+}
+
+func (b *BudgetDetails) store(d budgetDetails) {
+	d.settings = make(map[budgetOwner]budget.EdgeBudgetSettings, len(d.Budgets))
+	for _, s := range d.Budgets {
+		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
+	}
+	b.p.Store(&d)
+}
+
+// member returns the project member whose App appID is.
+func (b *BudgetDetails) member(appID uint) (uint, bool) {
+	id, ok := b.load().Members[uint32(appID)]
+	return id, ok
+}
+
+// refusal is err, the refusal of a budget that is used up, with its details.
+func (b *BudgetDetails) refusal(of budget.BlockingBudget, err error) *budget.Refusal {
+	s := b.load().settings[budgetOwner{of.Scope, of.ScopeID}]
+	return &budget.Refusal{Budget: of.Budget, Scope: of.Scope, ScopeID: of.ScopeID, ResetsAt: of.ResetsAt,
+		Mode: s.Mode, BudgetExhaustion: s.BudgetExhaustion, Err: err}
+}
+
+// blocked is err, the refusal of a blocked App or LLM: with its details when
+// the control plane named the budget.
+func (b *BudgetDetails) blocked(budgets map[uint32]budget.BlockingBudget, id uint, err error) error {
+	if of, ok := budgets[uint32(id)]; ok {
+		return b.refusal(of, err)
+	}
+	return err
+}
+
+// detailsSync is the handler's side of BudgetDetails.
+type detailsSync struct {
+	// read is set once the stored details were read; until then nothing is
+	// stored, as they may have parts that no sync has brought.
+	read bool
+	// stored is what the database has.
+	stored string
+	// apps, llms and settings are set once a sync has brought them.
+	apps, llms, settings bool
+}
+
+func (h *BudgetSyncHandler) budgetDetails() *BudgetDetails {
+	if h.details != nil {
+		return h.details
+	}
+	return edgeBudgetDetails
+}
+
+// syncBudgetDetails takes the details a sync has: those of blocks with the
+// blocks, and the settings unless the control plane could not read them (or is
+// older than them).
+func (h *BudgetSyncHandler) syncBudgetDetails(p *BudgetSyncPayload) {
+	d := h.budgetDetails().load()
+	if p.BlocksIncluded {
+		d.Apps, h.detailsSync.apps = p.BlockBudgets, true
+	}
+	if p.LLMIncluded {
+		d.LLMs, h.detailsSync.llms = p.LLMBlockBudgets, true
+	}
+	if p.Settings != nil {
+		d.Members, d.Budgets, h.detailsSync.settings = p.Settings.Members, p.Settings.Budgets, true
+	}
+	h.budgetDetails().store(d)
+	h.storeBudgetDetails(d)
+}
+
+// storeBudgetDetails writes d when the database has something else.
+func (h *BudgetSyncHandler) storeBudgetDetails(d budgetDetails) {
+	if !h.detailsSync.read {
+		return
+	}
+	data, err := json.Marshal(d)
+	if err == nil && string(data) == h.detailsSync.stored {
+		return
+	}
+	if err == nil {
+		row := database.BudgetDetails{ID: 1, Data: string(data), UpdatedAt: time.Now()}
+		err = database.NoteWrite(database.WriteBudgetBlocks, h.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error)
+	}
+	if err == nil {
+		h.detailsSync.stored = string(data)
+	} else if !database.IsStorageFull(err) {
+		log.Error().Err(err).Msg("Failed to persist the details of budgets")
+	}
+}
+
+// loadBudgetDetails fills in the stored details that no sync has brought, also
+// while they were read.
+func (h *BudgetSyncHandler) loadBudgetDetails(db *gorm.DB) error {
+	row := database.BudgetDetails{Data: "{}"}
+	if err := db.Take(&row).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	var stored budgetDetails
+	if err := json.Unmarshal([]byte(row.Data), &stored); err != nil {
+		log.Error().Err(err).Msg("The stored details of budgets are not readable; the next budget sync brings them")
+		stored = budgetDetails{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d := h.budgetDetails().load()
+	if !h.detailsSync.apps {
+		d.Apps = stored.Apps
+	}
+	if !h.detailsSync.llms {
+		d.LLMs = stored.LLMs
+	}
+	if !h.detailsSync.settings {
+		d.Members, d.Budgets = stored.Members, stored.Budgets
+	}
+	h.budgetDetails().store(d)
+	h.detailsSync.read, h.detailsSync.stored = true, row.Data
+	return nil
+}

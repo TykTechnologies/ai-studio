@@ -120,6 +120,12 @@ message ProvisionTokenClientRequest {
   // answer is READY, with the App, or REFUSED. An older control plane
   // answers REFUSED, as the request names no client.
   uint32 agent_app_id = 7;
+  // app_id asks for an App of any kind as it is now: one the edge serves for
+  // a token and has not refreshed for a while. The answer is READY, with the
+  // App (which may be inactive), or REFUSED with the App's ID when the edge's
+  // namespace has no such App. Without the ID, REFUSED says nothing about the App:
+  // the control plane is older, or the namespace has no license.
+  uint32 app_id = 8;
 }
 
 // ProvisionTokenClientResponse says what the edge does with the client.
@@ -740,6 +746,13 @@ message AnalyticsEvent {
   // version. The hub lists it as a discovered agent type; it is not the
   // record's agent type. Empty otherwise, and from older edges.
   string agent_client = 76;
+  // The repository the client says it works on (TAS-114, pkg/vcsref): its type
+  // (git, jj, hg, svn, unknown), its address without credentials, query or
+  // fragment, and the revision as opaque text. Empty when the client did not
+  // say, and from older edges. The hub cleans them again.
+  string vcs_type = 77;
+  string vcs_repository = 78;
+  string vcs_revision = 79;
 }
 
 // LedgerCallProto is one call in the context ledger, the ledger_calls columns
@@ -791,6 +804,42 @@ message LedgerCallProto {
   optional uint64 reasoning_tokens = 37;
 
   repeated LedgerBlockProto blocks = 38;
+
+  // The tool definitions among the blocks, and what a pin needs besides
+  // (models.ToolDefinitionPin). Sent only to a hub that asks for them with
+  // ContextLedgerConfig.tool_pin_version.
+  repeated ToolDefinitionProto tool_definitions = 39;
+  uint32 tool_pin_version = 40; // the rules of their hashes; the key is key_id
+  string agent_type = 41;       // "" = unknown
+  bytes span_id = 42;           // the call's trace span, empty with tracing off
+  // What an erasure finds an alert's session by (models.IntegrityCaller).
+  string trace_session = 43; // the session id the client declared to agent tracing
+  string end_user = 44;      // personal data: never logged
+  string on_behalf_of = 45;  // personal data: never logged
+
+  // The instruction files among the blocks (models.InstructionFileVersion), with
+  // agent_type and span_id. Sent only to a hub that asks for them with
+  // ContextLedgerConfig.instruction_file_version.
+  repeated InstructionFileProto instruction_files = 46;
+  uint32 instruction_file_version = 47; // the rules of their hashes; the key is key_id
+}
+
+// ToolDefinitionProto is a version of a tool's definition, without content.
+message ToolDefinitionProto {
+  string server = 1; // the MCP server, empty for none
+  string tool = 2;
+  bytes hash = 3;
+  repeated string flags = 4;
+}
+
+// InstructionFileProto is a version of an instruction file, such as CLAUDE.md,
+// without its content or directory.
+message InstructionFileProto {
+  string name = 1; // the base name
+  bytes hash = 2;
+  bytes path_hash = 3; // keyed as the content's
+  string confidence = 4; // how sure it is that the text is the file, and not pasted: high or low
+  repeated string flags = 5;
 }
 
 // CacheMarkerProto is a prompt cache breakpoint (contextledger.CacheMarker).

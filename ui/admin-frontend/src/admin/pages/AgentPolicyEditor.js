@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Tab, Tabs, TextField, Typography } from "@mui/material";
 import PolicyForm from "../components/agent-policies/PolicyForm";
 import PolicyPreview, { usePolicyPreview } from "../components/agent-policies/PolicyPreview";
 import PublishDialog from "../components/agent-policies/PublishDialog";
+import { teamsText } from "../components/agent-policies/assignmentText";
 import { inForceMessage } from "../components/agent-policies/inForceMessage";
 import { NEW_POLICY, format, isObject, parse } from "../components/agent-policies/policyDocument";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
@@ -41,6 +42,7 @@ const AgentPolicyEditor = () => {
 
   const details = `/admin/agent-policies/${encodeURIComponent(id)}`;
   const { doc } = text === null ? {} : parse(text);
+  const base = useMemo(() => (data ? parse(data.text).doc : undefined), [data]);
 
   return (
     <>
@@ -79,7 +81,7 @@ const AgentPolicyEditor = () => {
               )}
               {view === "form" &&
                 (isObject(doc) ? (
-                  <PolicyForm doc={doc} onChange={(next) => setText(format(next))} />
+                  <PolicyForm doc={doc} base={base} onChange={(next) => setText(format(next))} />
                 ) : (
                   <Alert severity="info">The form cannot show this policy. Edit it in the JSON view.</Alert>
                 ))}
@@ -103,6 +105,11 @@ const AgentPolicyEditor = () => {
           onPublished={(version) => {
             markSaved();
             navigate(details, { state: { message: inForceMessage(version, catalog) } });
+          }}
+          onStarted={(rollout, teams) => {
+            markSaved();
+            const text = `Version ${rollout.version} now goes to ${teamsText(rollout.group_ids, teams)} first.`;
+            navigate(details, { state: { message: { severity: "success", lines: [text] } } });
           }}
         />
       )}

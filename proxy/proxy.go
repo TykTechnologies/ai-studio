@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -327,7 +328,8 @@ type Config struct {
 
 	// SignInTokensOnLLMRoutes serves a coding agent's sign-in token (an
 	// OAuth token with scope llm and a sign-in binding, znqr.32) on LLM
-	// and bridge routes, for the App it was approved for. Only the
+	// and bridge routes, for the App it was approved for, and a token issued
+	// for a Workload Authorization Grant (TAS-154) for its agent. Only the
 	// Microgateway sets it (znqr.33); Studio's embedded gateway refuses
 	// every OAuth token there.
 	SignInTokensOnLLMRoutes bool
@@ -902,48 +904,6 @@ func budgetDenial(err error, exceededMsg string) (int, string) {
 	return http.StatusForbidden, exceededMsg
 }
 
-// budgetDenialError is the OpenAI error for a budget refusal: the reason
-// when a budget is spent, and only that the check could not run otherwise,
-// since the cause of that is a database error.
-func budgetDenialError(status int, msg string, err error) *APIError {
-	apiErr := &APIError{Message: msg, Type: oaiErrorType(status), Code: "budget_check_unavailable"}
-	if errors.Is(err, services.ErrAppInactive) {
-		apiErr.Code = "app_inactive"
-		apiErr.Message = services.AppInactiveMessage
-		return apiErr
-	}
-	if status == http.StatusForbidden {
-		apiErr.Code = "budget_exceeded"
-		if detail := strings.TrimPrefix(err.Error(), "budget exceeded: "); detail != "" {
-			apiErr.Message = msg + ": " + detail
-		}
-	}
-	return apiErr
-}
-
-// respondBudgetDenial answers a budget refusal. A direct caller of the
-// pass-through gets the usual error body. The /ai/ loopback hop gets an OpenAI
-// envelope stating the reason, so the outer hop can relay it (see
-// respondPolicyBlock).
-func respondBudgetDenial(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
-	if r.Header.Get(hdrInternalHop) == "" {
-		// A spent budget's reason is written for the caller; a check that
-		// could not run is a database error and stays in the log.
-		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
-			respondWithReason(w, status, msg, err)
-			return
-		}
-		respondWithError(w, status, msg, err, false)
-		return
-	}
-	log.Error().Ctx(r.Context()).
-		Fields([]any{"client_message", msg, "status", status, "error", err}).
-		Msg("api client error")
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(OAIErrorResponse{Error: budgetDenialError(status, msg, err)})
-}
-
 // upstreamGuardedTransport is the shared transport for all upstream LLM
 // requests. Its dialer enforces the internal-network policy on the exact IP
 // being connected (post-DNS), so a DNS answer that changes between validation
@@ -1116,14 +1076,6 @@ func respondWithError(w http.ResponseWriter, status int, message string, err err
 	writeErrorResponse(w, ErrorResponse{Status: status, Message: message}, wwwAuthenticate)
 }
 
-// respondWithReason is respondWithError for an error whose text is written
-// for the caller (a spent budget's reason), which goes in the body's error
-// field. Never pass it an error from a transport, a driver or the database.
-func respondWithReason(w http.ResponseWriter, status int, message string, reason error) {
-	slog.Error("api client error", "message", message, "status", status, "error", reason)
-	writeErrorResponse(w, ErrorResponse{Status: status, Message: message, Error: reason.Error()}, false)
-}
-
 func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthenticate bool) {
 	status := response.Status
 	w.Header().Set("Content-Type", "application/json")
@@ -1208,6 +1160,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusNotFound, fmt.Sprintf("[rest] LLM not found: %s", llmSlug), nil, false)
 		return
 	}
+	llm, logOnly := splitResponseFilters(llm)
 	if hasTraversalSegment(r.URL.Path) {
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
@@ -1296,7 +1249,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			p.analyzeResponse(llm, app, status, []byte(fmt.Sprintf(`{"error":%q}`, msg+": "+err.Error())), reqBody, r)
 		})
 		respStatus = status
-		respondBudgetDenial(w, r, status, msg, err)
+		respondBudgetDenial(w, r, llm.Vendor, status, msg, err)
 		return
 	}
 	rlc := p.checkRateLimit(w, r, llm, app)
@@ -1518,6 +1471,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		if large := bufferedCapture.large; large != nil {
 			large.close()
 			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, bufferedCapture.statusCode, reqBody)
+			p.checkLogOnly(logOnly, answerCopy{tooLarge: true}, r)
 			return
 		}
 
@@ -1557,6 +1511,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
 				// Response was blocked by filter - return error instead
 				respondWithError(w, http.StatusBadRequest, blockMsg, nil, false)
+				p.checkLogOnly(logOnly, bufferedCapture.copied(reqBody), r)
 				// Log with 400 status and include both the block reason and original LLM response for audit trail
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`,
 					blockMsg, loggedOriginal(bufferedCapture.buffer.Bytes()))
@@ -1573,6 +1528,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 		// AI Gateway proxy writes the final (potentially modified) response to client
 		bufferedCapture.WriteToClient()
+		p.checkLogOnly(logOnly, bufferedCapture.copied(reqBody), r)
 
 		p.goAnalyzeFor(r, func() {
 			if streamed != nil {
@@ -1596,6 +1552,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		// Recorded first: a client that takes its time can't put off the charge.
 		p.analyzePassedOn(llm, app, capture.answerBuffer, true, capture.statusCode, cutTooLarge, reqBody, r)
+		defer p.checkLogOnly(logOnly, capture.copied(reqBody), r)
 		if err := capture.release(capture.buffer.Bytes()); err != nil {
 			noteStreamEnd(r, string(llm.Vendor), streamClientLeft)
 		}
@@ -2253,6 +2210,11 @@ func (p *Proxy) handleDatasourceGenerateEmbedding(w http.ResponseWriter, r *http
 	w.Write(resJSON)
 }
 
+// streamReadSize is how much of a vendor's stream is read at a time, and so how
+// often filters see it. checkLogOnlyStream goes through its copy in the same
+// steps.
+const streamReadSize = 1024
+
 func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	llmSlug := vars["llmSlug"]
@@ -2263,6 +2225,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusNotFound, "[streaming] LLM not found", nil, false)
 		return
 	}
+	llm, logOnly := splitResponseFilters(llm)
 	if hasTraversalSegment(r.URL.Path) {
 		respondWithError(w, http.StatusBadRequest, "invalid request path", nil, false)
 		return
@@ -2336,7 +2299,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeStreamingResponse(llm, app, r, status, []byte(fmt.Sprintf(`{"error":%q}`, msg+": "+err.Error())), reqBody, nil, time.Now(), "")
 		})
 		respStatus = status
-		respondBudgetDenial(w, r, status, msg, err)
+		respondBudgetDenial(w, r, llm.Vendor, status, msg, err)
 		return
 	}
 	rlc := p.checkRateLimit(w, r, llm, app)
@@ -2389,7 +2352,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 	// Bedrock uses SDK-mediated streaming (binary event stream → SSE conversion)
 	if llm.Vendor == models.BEDROCK {
-		p.handleBedrockStreamingProxy(w, r, llm, app, reqBody)
+		p.handleBedrockStreamingProxy(w, r, llm, logOnly, app, reqBody)
 		return
 	}
 
@@ -2535,6 +2498,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 		if large != nil {
 			respStatus = p.refuseLargeAnswer(w, r, llm, app, large, resp.StatusCode, reqBody)
+			p.checkLogOnly(logOnly, answerCopy{tooLarge: true}, r)
 			sc.truncated = true
 			sc.complete(respStatus, resp.Header, nil, 0)
 			return
@@ -2549,6 +2513,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
 				respStatus = http.StatusBadRequest
 				respondWithError(w, http.StatusBadRequest, blockMsg, nil, false)
+				p.checkLogOnly(logOnly, answerCopy{status: resp.StatusCode, body: body,
+					dialect: streamDialect(requestFilterFormatFor(r, llm)), request: reqBody}, r)
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`, blockMsg, string(body))
 				p.goAnalyzeFor(r, func() {
 					p.analyzeResponse(llm, app, http.StatusBadRequest, []byte(blockedResponseBody), reqBody, r)
@@ -2591,7 +2557,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 	limit := p.config.maxResponseBytes()
 	kept := newKeptStream(limit, resp.Header.Get("Content-Type"), dialect, IsInternalHop(r))
-	buffer := make([]byte, 1024)
+	defer func() {
+		p.checkLogOnlyKept(logOnly, kept, answerCopy{status: resp.StatusCode,
+			contentType: resp.Header.Get("Content-Type"), encoding: resp.Header.Get("Content-Encoding"),
+			stream: true, dialect: dialect, request: reqBody}, r)
+	}()
+	buffer := make([]byte, streamReadSize)
 	var lastRead []byte // for a vendor's parser that reads the last chunk
 	isErr := false
 	// clientGone is set when a write to the caller fails. The upstream still
@@ -3298,6 +3269,19 @@ func filterRequestID(r *http.Request) string {
 	return id
 }
 
+func filtersIn(runners []requestFilterRunner) []*models.Filter {
+	out := make([]*models.Filter, len(runners))
+	for i, rf := range runners {
+		out[i] = rf.filter
+	}
+	return out
+}
+
+// enforces reports whether one of runners can refuse or change a request.
+func enforces(runners []requestFilterRunner) bool {
+	return slices.ContainsFunc(runners, func(rf requestFilterRunner) bool { return !rf.filter.LogOnly() })
+}
+
 // requestFilterRunners builds llm's request filters (response filters are
 // skipped) in chain order. The runners may be built once and reused for many
 // bodies, including from several goroutines at once, such as for every item of
@@ -3332,6 +3316,10 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	// (the pass-through, the Bedrock bridges, native API items, the edge)
 	// comes through here.
 	if err := segments.CheckKeys(bodyBytes); errors.Is(err, segments.ErrDuplicateKey) {
+		if !enforces(runners) {
+			recordUnscreened(r, llm, filtersIn(runners), "proxy_request", "a JSON object in the request repeats a key", true)
+			return bodyBytes, nil
+		}
 		return nil, fmt.Errorf("Policy error: the request could not be read for screening: %v", err)
 	}
 
@@ -3339,6 +3327,10 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	messages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes)
 	if err != nil {
 		if p.messageExtractorRegistry.FailsClosed(format) {
+			if !enforces(runners) {
+				recordUnscreened(r, llm, filtersIn(runners), "proxy_request", "the request could not be read", true)
+				return bodyBytes, nil
+			}
 			// Screening an empty prompt would let the whole request through.
 			return nil, fmt.Errorf("Policy error: the request could not be read for screening: %v", err)
 		}

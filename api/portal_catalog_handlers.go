@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -1019,7 +1020,8 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 	}
 	data, spendTracked, err := a.appUsageSummaries(apps, time.Now())
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		slog.Error("reading the usage of a user's Apps failed", "error", err)
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the usage of your Apps")
 		return
 	}
 	c.JSON(http.StatusOK, AppUsageSummaryResponse{Data: data, SpendTracked: spendTracked})

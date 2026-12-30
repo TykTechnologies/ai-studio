@@ -122,21 +122,25 @@ func TestAuthRouteThrottles(t *testing.T) {
 	w := authRequest(f.router, "POST", "/auth/reset-password", "10.6.0.1", map[string]interface{}{"data": map[string]interface{}{
 		"attributes": map[string]interface{}{"token": "guess", "password": newPassword}}})
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "reset and validate share the per-IP counter")
+	assert.Contains(t, w.Body.String(), `"errors"`, "Studio's own format outside the OAuth endpoints")
 
-	oauth := func(ip string) int {
+	oauth := func(ip string) *httptest.ResponseRecorder {
 		form := url.Values{"grant_type": {"authorization_code"}, "code": {"x"}, "client_id": {"c"}}
 		req := httptest.NewRequest("POST", "/oauth/token", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.RemoteAddr = ip + ":40000"
 		w := httptest.NewRecorder()
 		f.router.ServeHTTP(w, req)
-		return w.Code
+		return w
 	}
 	for i := 0; i < limitOAuthPerIP.Max; i++ {
-		require.NotEqual(t, http.StatusTooManyRequests, oauth("10.7.0.1"), "request %d", i+1)
+		require.NotEqual(t, http.StatusTooManyRequests, oauth("10.7.0.1").Code, "request %d", i+1)
 	}
-	assert.Equal(t, http.StatusTooManyRequests, oauth("10.7.0.1"))
-	assert.NotEqual(t, http.StatusTooManyRequests, oauth("10.7.0.2"))
+	w = oauth("10.7.0.1")
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "60", w.Header().Get("Retry-After"))
+	assert.JSONEq(t, `{"error":"temporarily_unavailable","error_description":"Too many requests. Try again later."}`, w.Body.String())
+	assert.NotEqual(t, http.StatusTooManyRequests, oauth("10.7.0.2").Code)
 }
 
 // C-L6: ?token= authenticates the portal's chat and agent streams, which

@@ -142,7 +142,18 @@ func secretHoldersOf(db *gorm.DB, name string) ([]SecretHolder, error) {
 		}
 	}
 
-	// So are the context ledger's settings, which are one row.
+	// So are the connectors of vendor usage.
+	if ids := byType[models.SecretRefObjectVendorConnector]; len(ids) > 0 {
+		var rows []models.VendorConnector
+		if err := db.Select("id", "name").Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			add(SecretHolder{Type: models.SecretRefObjectVendorConnector, ID: r.ID, Name: r.Name})
+		}
+	}
+
+	// And the context ledger's settings, which are one row.
 	if len(byType[models.SecretRefObjectLedgerArchive]) > 0 {
 		add(SecretHolder{Type: models.SecretRefObjectLedgerArchive, ID: 1, Name: models.LedgerArchiveName})
 	}

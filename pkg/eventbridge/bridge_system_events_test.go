@@ -49,15 +49,15 @@ func TestBridge_ControlDropsSystemEventsFromEdges(t *testing.T) {
 	assert.Equal(t, []string{"metrics.report"}, topics)
 }
 
-// An edge still takes system.* events from its control plane: they are how
-// it learns about object changes.
+// An edge still takes system.* events and the budget sync from its control
+// plane: they are how it learns about object changes and spend.
 func TestBridge_EdgeAcceptsSystemEventsFromControl(t *testing.T) {
 	bus := NewBus()
 	stream := newMockStream()
 	defer stream.Close()
 
-	got := make(chan string, 1)
-	sub := bus.Subscribe("system.llm.updated", func(ev Event) { got <- ev.Topic })
+	got := make(chan string, 2)
+	sub := bus.SubscribeAll(func(ev Event) { got <- ev.Topic })
 	defer bus.Unsubscribe(sub)
 
 	bridge := NewBridge(BridgeConfig{NodeID: "edge-1", IsControl: false}, bus, stream)
@@ -65,12 +65,14 @@ func TestBridge_EdgeAcceptsSystemEventsFromControl(t *testing.T) {
 	defer cancel()
 	bridge.Start(ctx)
 
-	stream.toRecv <- &EventFrame{ID: "1", Topic: "system.llm.updated", Origin: "control", Dir: int32(DirDown), Payload: []byte(`{}`)}
-	select {
-	case topic := <-got:
-		assert.Equal(t, "system.llm.updated", topic)
-	case <-time.After(time.Second):
-		t.Fatal("the edge did not receive the control plane's system event")
+	for _, want := range []string{"system.llm.updated", BudgetSyncTopic} {
+		stream.toRecv <- &EventFrame{ID: want, Topic: want, Origin: "control", Dir: int32(DirDown), Payload: []byte(`{}`)}
+		select {
+		case topic := <-got:
+			assert.Equal(t, want, topic)
+		case <-time.After(time.Second):
+			t.Fatalf("the edge did not receive the control plane's %s", want)
+		}
 	}
 }
 
@@ -79,7 +81,9 @@ func TestBridge_EdgeAcceptsSystemEventsFromControl(t *testing.T) {
 // control node drops the ones an edge sends (an edge plugin's DirUp
 // publish), as it drops system.* (midsommar-clean-9u1j.55, .66). So is
 // credential.changed and oauth.tokens.revoked, which Studio raises from its
-// own credential and token writes, and the spend anomaly events (cost.anomaly.*), which only its outbox raises.
+// own credential and token writes, and the spend anomaly and
+// agent governance events (cost.anomaly.*, agent.governance.*), which only its outboxes raise,
+// and the budget topics.
 func TestBridge_ControlDropsGuardrailAlertsFromEdges(t *testing.T) {
 	bus := NewBus()
 	stream := newMockStream()
@@ -104,6 +108,10 @@ func TestBridge_ControlDropsGuardrailAlertsFromEdges(t *testing.T) {
 	stream.toRecv <- &EventFrame{ID: "1c", Topic: "credential.changed", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 	stream.toRecv <- &EventFrame{ID: "1e", Topic: "oauth.tokens.revoked", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 	stream.toRecv <- &EventFrame{ID: "1d", Topic: "cost.anomaly.opened", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
+	stream.toRecv <- &EventFrame{ID: "1f", Topic: "agent.governance.integrity_alert.opened", Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
+	for _, topic := range []string{"budget.identity.threshold", "budget.project.member_threshold", "budget.team.over_allocated", BudgetSyncTopic} {
+		stream.toRecv <- &EventFrame{ID: topic, Topic: topic, Origin: "plugin:7@edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
+	}
 	stream.toRecv <- &EventFrame{ID: "2", Topic: "metrics.report", Origin: "edge-1", Dir: int32(DirUp), Payload: []byte(`{}`)}
 
 	require.Eventually(t, func() bool {

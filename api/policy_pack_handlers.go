@@ -124,6 +124,8 @@ type PolicyPackVersionResponse struct {
 	// Note says which agent types get nothing from the pack, if it is
 	// assigned to a whole project. It comes with Agents.
 	Note string `json:"note,omitempty"`
+	// EndedRollout is the rollout that rolling back ended.
+	EndedRollout *PolicyRolloutResponse `json:"ended_rollout,omitempty"`
 }
 
 // PolicyAssignmentInput assigns a pack to an agent type Studio-wide (no
@@ -160,9 +162,11 @@ func respondPolicyPackError(c *gin.Context, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound):
+	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound),
+		errors.Is(err, services.ErrPolicyRolloutNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
-	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackIDUsed), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
+	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackIDUsed), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict),
+		errors.Is(err, services.ErrPolicyRolloutEnded):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &input):
 		jsonError(c, http.StatusBadRequest, "Bad Request", input.Msg)
@@ -293,7 +297,7 @@ func (a *API) updatePolicyPack(c *gin.Context) {
 }
 
 // @Summary Delete a policy pack
-// @Description Refused while it is assigned. If it had versions, its id cannot be used again.
+// @Description Refused while it is assigned. An active rollout of it is cancelled. If it had versions, its id cannot be used again.
 // @Tags policy-packs
 // @Param id path string true "Pack ID"
 // @Success 204
@@ -509,7 +513,7 @@ func (a *API) downloadPolicyMDMPack(c *gin.Context) {
 }
 
 // @Summary Publish a version of a policy pack
-// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).
+// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402). While a rollout of the pack is active the answer is a 409 with that rollout.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -528,6 +532,9 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 		return
 	}
 	v, err := a.policyPacks().Publish(c.Param("id"), in.Policy, currentUserID(c), in.Confirmed...)
+	if a.respondActiveRollout(c, err) {
+		return
+	}
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
@@ -537,7 +544,7 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Roll back a policy pack
-// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
+// @Description Makes an existing version current again, wherever the pack is assigned and for everyone: an active rollout ends, and is in ended_rollout. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -555,16 +562,21 @@ func (a *API) rollbackPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	v, err := a.policyPacks().Rollback(c.Param("id"), in.Version, in.Confirmed...)
+	v, ended, err := a.policyPacks().Rollback(c.Param("id"), in.Version, currentUserID(c), in.Confirmed...)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
 	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
-	c.JSON(http.StatusOK, gin.H{"data": a.policyInForceResponse(*v)})
+	out := a.policyInForceResponse(*v)
+	if ended != nil {
+		out.EndedRollout = &a.policyRolloutResponses(c, *ended)[0]
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 // @Summary List policy pack assignments
+// @Description Those of teams are at /policy-team-assignments.
 // @Tags policy-packs
 // @Produce json
 // @Param pack_id query string false "Only this pack's"
@@ -581,7 +593,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack
-// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
+// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type for one of the user's teams (PUT /policy-team-assignments), then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -615,12 +627,22 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange, confirmed []string) {
 	out := audit.Change{Confirmed: confirmed}
 	if change.Old != nil {
-		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
+		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), policyAssignmentRow(change.Old)
 	}
 	if change.New != nil {
-		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), change.New
+		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), policyAssignmentRow(change.New)
 	}
 	audit.ReportChange(c, out)
+}
+
+// policyAssignmentRow is a's database row, which for a team's is one of
+// another table.
+func policyAssignmentRow(a *models.AgentPolicyAssignment) any {
+	if a.GroupID == nil {
+		return a
+	}
+	return &models.AgentPolicyGroupAssignment{ID: a.ID, GroupID: *a.GroupID, AgentType: a.AgentType, Priority: a.Priority,
+		PackID: a.PackID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
 }
 
 // @Summary Remove a policy pack assignment

@@ -233,6 +233,8 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	signIn.GET("/policy", apiInstance.handlePolicyHelper)
 	signIn.GET("/setup", apiInstance.getSignedInAgentSetup)
 	signIn.GET("/codex/config/bundle", apiInstance.handleCodexConfigBundle)
+	signIn.GET("/tool-rules/bundle", apiInstance.handleToolRulesBundle)
+	signIn.POST("/tool-rules/decisions", apiInstance.handleToolDecisions)
 	signIn.GET("/oauth/authorize", mockAuthSvc.AuthMiddleware(), apiInstance.handleOAuthAuthorize)
 	signIn.POST("/oauth/device_authorization", apiInstance.handleDeviceAuthorization)
 	signIn.POST("/oauth/token", apiInstance.handleOAuthToken)

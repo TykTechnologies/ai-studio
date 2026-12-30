@@ -9,6 +9,9 @@ export const SCOPE_AGENT_TYPE = "agent_type";
 // the path as the key.
 const path = (scope, key) => `/identity-budgets/${scope}/${encodeURIComponent(key)}`;
 
+/** The settings of a budget (its alert thresholds), for useBudgetAlerts. */
+export const identityBudgetSettingsPath = (scope, key) => `/identity-budget-settings/${scope}/${encodeURIComponent(key)}`;
+
 /**
  * Every budget with its spend, and the Microgateways that do not enforce
  * them: { budgets, olderEdges: { some, edges } }. some is null when it is not

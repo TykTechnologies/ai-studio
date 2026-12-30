@@ -13,15 +13,22 @@ import (
 // decision report returns currency units, like the others.
 const recordedCostScale = 10000
 
-// A decision call was answered when the model returned answers: choices or
-// refusals. The failed-call test is the one the decision-question metric
-// uses (recordChatRecordMetrics).
+// The summaries of sealed days count answered calls by the same rule.
 const (
-	answeredCall      = "(choices + decision_refusals) > 0"
+	answeredCall      = models.AnsweredDecisionSQL
 	answeredCount     = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN 1 ELSE 0 END), 0)"
 	failedCount       = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN 0 ELSE 1 END), 0)"
 	answeredQuestions = "COALESCE(SUM(CASE WHEN " + answeredCall + " THEN decision_questions ELSE 0 END), 0)"
 )
+
+// decisionCounts is the SQL of the answered calls, the failed ones and the
+// questions of the answered ones.
+func decisionCounts(src models.UsageRows) (answered, failed, questions string) {
+	if src.Sealed {
+		return "COALESCE(SUM(answered_requests), 0)", "COALESCE(SUM(requests - answered_requests), 0)", "COALESCE(SUM(answered_questions), 0)"
+	}
+	return answeredCount, failedCount, answeredQuestions
+}
 
 // DecisionTotals summarises decision-model traffic over a period. Costs are
 // in currency units (dollars), keyed by currency. Requests are the calls the
@@ -81,18 +88,19 @@ type DecisionUsage struct {
 // call: the gateway records failed exchanges too, with the questions the
 // request asked (responses.DecisionResponse), and the model answered none.
 func GetDecisionUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID *uint) (*DecisionUsage, error) {
-	base := func() *gorm.DB {
-		q := db.Model(&models.LLMChatRecord{}).
-			Where("request_kind = ?", models.DecisionRequest).
-			Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
-		if llmID != nil {
-			q = q.Where("llm_id = ?", *llmID)
-		}
-		if appID != nil {
-			q = q.Where("app_id = ?", *appID)
-		}
-		return q
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
 	}
+	base := src.Query.Where("request_kind = ?", models.DecisionRequest)
+	if llmID != nil {
+		base = base.Where("llm_id = ?", *llmID)
+	}
+	if appID != nil {
+		base = base.Where("app_id = ?", *appID)
+	}
+	base = base.Session(&gorm.Session{})
+	answered, failed, questions := decisionCounts(src)
 
 	var byModel []struct {
 		Vendor      string
@@ -106,9 +114,9 @@ func GetDecisionUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID *u
 		InputTokens int64
 		Cost        float64
 	}
-	if err := base().
-		Select("vendor, name AS model, currency, " + answeredCount + " AS requests, " + failedCount + " AS failed, " +
-			answeredQuestions + " AS questions, COALESCE(SUM(choices), 0) AS answered, " +
+	if err := base.
+		Select("vendor, name AS model, currency, " + answered + " AS requests, " + failed + " AS failed, " +
+			questions + " AS questions, COALESCE(SUM(choices), 0) AS answered, " +
 			"COALESCE(SUM(decision_refusals), 0) AS refusals, COALESCE(SUM(prompt_tokens), 0) AS input_tokens, " +
 			"COALESCE(SUM(cost), 0) AS cost").
 		Group("vendor, name, currency").
@@ -125,11 +133,11 @@ func GetDecisionUsage(db *gorm.DB, startDate, endDate time.Time, llmID, appID *u
 		Refusals  int64
 		Cost      float64
 	}
-	if err := base().
-		Select("DATE(time_stamp) AS date, " + answeredCount + " AS requests, " + failedCount + " AS failed, " +
-			answeredQuestions + " AS questions, " +
+	if err := base.
+		Select(models.UTCDaySQL(db) + " AS date, " + answered + " AS requests, " + failed + " AS failed, " +
+			questions + " AS questions, " +
 			"COALESCE(SUM(decision_refusals), 0) AS refusals, COALESCE(SUM(cost), 0) AS cost").
-		Group("DATE(time_stamp)").
+		Group(models.UTCDaySQL(db)).
 		Order("date").
 		Find(&byDay).Error; err != nil {
 		return nil, err

@@ -1,7 +1,7 @@
 // Package projectse2e runs a project asset change end to end
 // (midsommar-clean-uise.7): an AI Studio control server and its services on
-// a Studio database, and an edge connected to it over gRPC, assembled as
-// cmd/microgateway assembles one and serving traffic on a TCP port in
+// a Studio database, and an edge connected to it over gRPC, wired by
+// internal/edge as in cmd/microgateway and serving traffic on a TCP port in
 // front of a mock OpenAI upstream.
 package projectse2e
 
@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,14 +25,15 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/edge"
 	edgegrpc "github.com/TykTechnologies/midsommar/microgateway/internal/grpc"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
-	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -71,6 +73,24 @@ type studio struct {
 	pushes *pushes.Coordinator
 	node   *cluster.Node
 	once   sync.Once
+	// loseRevocations, while set, loses every oauth.tokens.revoked event:
+	// the edges never get it, as when Studio could not raise it.
+	loseRevocations atomic.Bool
+	lostRevocations atomic.Int32 // how many it lost
+}
+
+// studioBus is the event bus of a studio's services.
+type studioBus struct {
+	eventbridge.Bus
+	s *studio
+}
+
+func (b studioBus) Publish(ev eventbridge.Event) {
+	if ev.Topic == eventbridge.OAuthTokensRevokedTopic && b.s.loseRevocations.Load() {
+		b.s.lostRevocations.Add(1)
+		return
+	}
+	b.Bus.Publish(ev)
 }
 
 func startStudio(t *testing.T, db *gorm.DB) *studio {
@@ -93,8 +113,8 @@ func startStudio(t *testing.T, db *gorm.DB) *studio {
 	require.NoError(t, err)
 	go func() { _ = server.Serve(lis) }()
 	svc := coresvc.NewService(db)
-	svc.SetEventBus(server.GetEventBus())
 	s := &studio{db: db, svc: svc, addr: lis.Addr().String(), server: server, pushes: c, node: node}
+	svc.SetEventBus(studioBus{server.GetEventBus(), s})
 	t.Cleanup(s.stop)
 	return s
 }
@@ -166,10 +186,11 @@ type hubEdge struct {
 	srv     *server.Server
 	sc      *services.ServiceContainer
 	writer  *gorm.DB
+	conn    *edge.Edge
 	stopped bool
 }
 
-func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
+func startHubEdge(t *testing.T, id, controlAddr string, configure ...func(*config.Config)) *hubEdge {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "edge.db")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -190,53 +211,26 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 			TokenCacheEnabled: true, TokenCacheTTL: 5 * time.Minute, TokenCacheMaxSize: 100, TokenCacheCleanupInt: time.Minute,
 		},
 	}
+	for _, c := range configure {
+		c(cfg)
+	}
 	db, err := mgwdb.Connect(mgwdb.DatabaseConfig{Type: "sqlite", DSN: dbPath, MaxOpenConns: 10, MaxIdleConns: 5, LogLevel: "silent"})
 	require.NoError(t, err)
 	require.NoError(t, mgwdb.Migrate(db))
-	require.NoError(t, services.PersistAppliedSnapshots(db, encryptionKey))
 
-	// Start-up, as cmd/microgateway does it.
-	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "e2e", "e2e")
-	tokenBindings, err := services.NewTokenBindingStore(db)
+	// Start-up, with the wiring of cmd/microgateway.
+	conn, err := edge.New(cfg, db, "e2e", "e2e", "e2e")
 	require.NoError(t, err)
-	t.Cleanup(tokenBindings.Close)
-	client.SetTokenBindings(tokenBindings)
+	t.Cleanup(conn.TokenBindings.Close)
+	client := conn.Client
 	client.RecordControlContactsIn(db)
-	_, err = client.StartWithLastKnownGood(db)
+	conn.LastKnownGood, err = client.StartWithLastKnownGood(db)
 	require.NoError(t, err)
 	hub, err := services.NewHubSpokeServiceContainer(db, cfg)
 	require.NoError(t, err)
 	sc := hub.ServiceContainer
-	sc.TokenBindings = tokenBindings
-	sc.TokenClients = client
-	sc.AccessTokens = client
-	syncer := services.NewEdgeSyncService(db, "")
-	var srv *server.Server
-	var srvMu sync.Mutex
-	client.SetOnConfigChange(func(snap *pb.ConfigurationSnapshot) {
-		if err := syncer.SyncConfiguration(snap); err != nil {
-			t.Logf("edge %s: sync failed: %v", id, err)
-			return
-		}
-		srvMu.Lock()
-		s := srv
-		srvMu.Unlock()
-		if s != nil {
-			_ = s.Reload()
-		}
-	})
-	client.SetAppliedConfigSource(syncer.ReportedConfig)
-	if initial := client.GetCurrentConfiguration(); initial != nil {
-		require.NoError(t, syncer.SyncConfiguration(initial))
-	}
-	hybrid, ok := hub.GatewayService.(*services.HybridGatewayService)
-	require.True(t, ok)
-	hybrid.SetEdgeClient(client)
-	sc.ConfigSource = client.ConfigSource
-	handler := services.NewEdgeReloadHandler(client, syncer, db, id, func(resp *pb.ConfigurationReloadResponse) {
-		_ = client.SendReloadStatus(resp)
-	}, nil)
-	client.SetReloadHandler(handler)
+	conn.Attach(sc)
+	conn.Connect(hub)
 	writer, err := mgwdb.OpenWriter(mgwdb.DatabaseConfig{Type: "sqlite", DSN: dbPath, LogLevel: "silent"}, db)
 	require.NoError(t, err)
 	sc.SetWriteDB(writer)
@@ -244,16 +238,13 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 
 	s, err := server.New(cfg, sc, "e2e", "e2e", "e2e")
 	require.NoError(t, err)
-	handler.SetGatewayReloader(s.Reload)
-	srvMu.Lock()
-	srv = s
-	srvMu.Unlock()
+	conn.SetReloader(s.Reload)
 	go func() {
 		if err := s.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			t.Logf("edge %s exited: %v", id, err)
 		}
 	}()
-	e := &hubEdge{id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, sc: sc, writer: writer}
+	e := &hubEdge{id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, sc: sc, writer: writer, conn: conn}
 	t.Cleanup(e.stop)
 	require.Eventually(t, func() bool { return healthy(e.baseURL) }, 15*time.Second, 50*time.Millisecond, "edge never became healthy")
 	return e
@@ -268,7 +259,9 @@ func (e *hubEdge) stop() {
 	defer cancel()
 	_ = e.srv.Shutdown(ctx)
 	e.sc.Cleanup()
+	e.conn.IdentityDenials.Close()
 	_ = e.client.Stop()
+	e.conn.BudgetSync.Stop()
 	if e.writer != e.db {
 		_ = mgwdb.Close(e.writer)
 	}

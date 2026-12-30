@@ -8,6 +8,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/wire"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"google.golang.org/grpc/codes"
@@ -52,6 +53,9 @@ func (s *ControlServer) ledgerCallsOf(ctx context.Context, namespace string, req
 			continue
 		}
 		c.Call.EdgeNamespace = &namespace
+		if !agenttrace.Enabled() {
+			c.EndUser, c.OnBehalfOf = "", "" // models.IntegrityCaller
+		}
 		calls = append(calls, c)
 	}
 	if n := len(req.LedgerCalls) - len(calls); n > 0 {

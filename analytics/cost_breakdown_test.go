@@ -82,7 +82,7 @@ func forEachBreakdownDB(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 	t.Run("sqlite", func(t *testing.T) { run(t, setupStatsTest(t)) })
 	t.Run("postgres", func(t *testing.T) {
 		db := postgresSchemaDB(t)
-		require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ModelPrice{}))
+		require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ModelPrice{}, &models.UsageDaily{}, &models.UsageDailyState{}))
 		run(t, db)
 	})
 }

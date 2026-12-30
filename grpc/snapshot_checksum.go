@@ -54,6 +54,22 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	// administrator action. Tokens still travel in the snapshot.
 	checksumSnapshot.AccessTokens = nil
 
+	// Exclude the agent registry: connected edges get it on the token binding
+	// stream (TokenBindingTable.agents) within seconds of a change, and the
+	// heartbeat's agents_hash repairs a missed one, so no push is waiting.
+	// Hashing it told administrators to push changes that were already live.
+	// It travels here for an edge that starts. Edges released before the
+	// stream carried it ignore this section too.
+	checksumSnapshot.AgentApps = nil
+
+	// Exclude OAuth clients: an edge gets the client of a token it does not
+	// hold together with the token (ValidateAccessToken), and tokens are
+	// excluded above. Clients register themselves (dynamic registration, an
+	// issuer's first Workload Authorization Grant), so hashing them flipped
+	// edges to "pending" at the next recompute, with nothing an
+	// administrator had changed.
+	checksumSnapshot.OauthClients = nil
+
 	// The hub adds categories of known blocks by itself while the context ledger
 	// runs. As with the tokens, that must not make edges "pending". An edge gets
 	// them with its next configuration; until then it asks its classifier.
@@ -100,18 +116,6 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	for _, ds := range checksumSnapshot.Datasources {
 		ds.CreatedAt = nil
 		ds.UpdatedAt = nil
-	}
-
-	// Clear volatile fields from nested OAuthClientConfig messages
-	for _, client := range checksumSnapshot.OauthClients {
-		client.CreatedAt = nil
-		client.UpdatedAt = nil
-	}
-
-	// Clear volatile fields from nested AccessTokenConfig messages
-	for _, token := range checksumSnapshot.AccessTokens {
-		token.CreatedAt = nil
-		token.UpdatedAt = nil
 	}
 
 	// Use deterministic marshaling to ensure consistent byte order for maps and repeated fields

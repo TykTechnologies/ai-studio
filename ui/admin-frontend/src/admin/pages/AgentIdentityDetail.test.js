@@ -134,11 +134,16 @@ describe("AgentIdentityDetail", () => {
     });
 
     it.each([
-      ["a user's agent", {}, "active", "Reject and delete", "the agents list", "Agent rejected and deleted"],
-      ["a project's agent", { managed_by_project: true, owner_type: "project", project_id: 4 }, "suspended", "Reject and revoke", "revoked", "Agent rejected."],
-    ])("approves and rejects %s in the token approvals", async (_, attributes, status, rejectLabel, afterReject, notice) => {
+      ["a user's agent", {}, "active", "Reject and delete", "the agents list", "Agent rejected and deleted", null],
+      ["a project's agent", { managed_by_project: true, owner_type: "project", project_id: 4 }, "suspended", "Reject and revoke", "revoked", "Agent rejected.", null],
+      ["an agent that uses Workload Authorization Grants", {}, "active", "Reject and revoke", "revoked", "Agent rejected.", { origin: "wag", client_id: "agent-1", tenant_id: "t1", approval_status: "pending", auto_provisioned: true }],
+    ])("approves and rejects %s in the token approvals", async (_, attributes, status, rejectLabel, afterReject, notice, client) => {
       mockEnterprise = true;
       const pending = waiting({ ...attributes, agent_status: status, metadata: inApprovals });
+      if (client) {
+        const get = apiClient.get.getMockImplementation();
+        apiClient.get.mockImplementation((url) => (url === "/apps/9/token-binding" ? Promise.resolve({ data: { data: client } }) : get(url)));
+      }
       apiClient.post.mockResolvedValue({});
       svc.getAgentApp.mockResolvedValueOnce(pending).mockResolvedValue(agent(attributes));
       renderDetail();
@@ -764,6 +769,16 @@ describe("AgentIdentityDetail", () => {
       expect(await screen.findByTestId("binding-6")).toHaveTextContent("agent-a (no tenant ID: remove it and add it again)");
       expect(screen.getByTestId("binding-1")).not.toHaveTextContent("tenant");
       expect(screen.getByTestId("binding-7")).toHaveTextContent("agent-b (tenant t1)");
+    });
+
+    it("shows characters of an identity that cannot be seen", async () => {
+      svc.listBindings.mockResolvedValue([
+        { id: 6, kind: "token_client", value: "agent\u202e-1", tenant_id: "t\u200b1", approval_status: "pending" },
+      ]);
+      renderDetail();
+      const row = await screen.findByTestId("binding-6");
+      expect(row).toHaveTextContent("agentbidi control RLO U+202E-1 (tenant tzero-width ZWSP U+200B1)");
+      expect(row.textContent).not.toMatch(/[\u202e\u200b]/);
     });
 
     it("reads the identities again after a status change, which switches the key", async () => {

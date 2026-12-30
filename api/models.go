@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
@@ -644,6 +645,14 @@ type AppTokenClientSummary struct {
 	// ApprovalStatus is approved or pending (awaiting an approver).
 	ApprovalStatus  string `json:"approval_status"`
 	AutoProvisioned bool   `json:"auto_provisioned"`
+	// Origin is wag for a client that registered with a Workload
+	// Authorization Grant, else "". Issuer, TenantID and ClientID are who
+	// the client is, exactly as stored: they come from its token, so show
+	// characters that cannot be seen. Issuer is absent when it was deleted.
+	Origin   string             `json:"origin"`
+	Issuer   *TokenIssuerOption `json:"issuer,omitempty"`
+	TenantID string             `json:"tenant_id"`
+	ClientID string             `json:"client_id"`
 }
 
 // AppResponse represents the response for app-related operations
@@ -1041,6 +1050,9 @@ type FilterInputAttributes struct {
 	// Config is the guardrail configuration (provider, detectors,
 	// action, ...) for a guardrail filter.
 	Config map[string]interface{} `json:"config"`
+	// Mode is "enforce" (default) or "log_only": the filter records what it
+	// would have done and changes nothing.
+	Mode string `json:"mode" enums:"enforce,log_only"`
 }
 
 // FilterAttributes is the attribute block of a filter response.
@@ -1053,6 +1065,17 @@ type FilterAttributes struct {
 	Namespace      string                 `json:"namespace"`
 	Kind           string                 `json:"kind"`
 	Config         map[string]interface{} `json:"config,omitempty"`
+	// Mode is "enforce" or "log_only".
+	Mode string `json:"mode" enums:"enforce,log_only"`
+	// SomeEdgesWithoutLogOnlyFilters says that a connected Microgateway that
+	// would get this filter predates log-only mode. While the filter is
+	// log-only, no Microgateway in the namespace of such a one gets it. Set
+	// where one filter is read or written, whatever its mode; left out of lists
+	// and when it could not be checked.
+	SomeEdgesWithoutLogOnlyFilters *bool `json:"some_edges_without_log_only_filters,omitempty"`
+	// EdgesWithoutLogOnlyFilters lists those Microgateways, only for callers
+	// who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutLogOnlyFilters []services.OlderProjectEdge `json:"edges_without_log_only_filters,omitempty"`
 	// WorkspaceID is the Workspace that owns the filter.
 	WorkspaceID uint `json:"workspace_id,omitempty"`
 	ExternalRefAttributes

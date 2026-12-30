@@ -162,6 +162,23 @@ describe('useGroupActions', () => {
       consoleErrorSpy.mockRestore();
     });
 
+    it('should say why a deletion is refused', async () => {
+      teamsService.deleteTeam.mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ detail: 'a policy pack is assigned' }] } } });
+      renderTestComponent(mockRefreshGroups, mockSetSnackbar);
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      fireEvent.click(screen.getByTestId('delete-button'));
+      // eslint-disable-next-line testing-library/no-unnecessary-act
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirm-delete-button'));
+      });
+      expect(mockSetSnackbar).toHaveBeenCalledWith({
+        open: true,
+        message: 'Failed to delete team "Test Group". Reason: a policy pack is assigned.',
+        severity: 'error',
+      });
+      consoleErrorSpy.mockRestore();
+    });
+
     it('should not do anything if no group is selected', async () => {
       renderTestComponent(mockRefreshGroups, mockSetSnackbar);
       

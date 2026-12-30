@@ -1,0 +1,32 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://docs.github.com/en/rest/billing/usage",
+  "request": {
+    "method": "GET",
+    "path": "/organizations/example-org/settings/billing/ai_credit/usage?year=2026&month=11",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-ratelimit-reset": "1798538400"
+    },
+    "body": {
+      "timePeriod": {
+        "year": 2026,
+        "month": 11
+      },
+      "organization": "example-org",
+      "usageItems": []
+    }
+  }
+}

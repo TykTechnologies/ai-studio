@@ -14,8 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// full sets every field.
-const full = `{
+// full sets every field, except mcp.mode.
+var full = strings.TrimSuffix(released, "}") + `, "tool_rules": {"enforcement": "lock", "rules": [
+  {"id": "no-force-push", "rule": "shell:git push *--force*", "outcome": "deny", "reason": "Force pushes are not allowed.", "mode": "enforce", "on_unavailable": "deny"},
+  {"id": "env.files", "rule": "read:**/.env", "outcome": "ask", "mode": "log_only", "on_unavailable": "allow"}
+]}}`
+
+// released sets every field from before tool_rules and mcp.mode.
+const released = `{
   "schema_version": 1,
   "gateway": {"enforcement": "lock", "base_urls": {"anthropic": "https://gw.example.com/anthropic", "openai": "https://gw.example.com/openai", "openai_responses": "http://gw.internal:8081/r"}, "internal_networks": ["52.10.0.0/24"]},
   "credential": {"enforcement": "lock", "mode": "gateway_login"},
@@ -32,7 +38,7 @@ const full = `{
 func TestParseFull(t *testing.T) {
 	p, err := Parse([]byte(full))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"gateway", "credential", "models", "mcp", "permissions", "client_version", "sandbox"}, p.Locked())
+	assert.Equal(t, []string{"gateway", "credential", "models", "mcp", "permissions", "tool_rules", "client_version", "sandbox"}, p.Locked())
 	content, _, err := p.Canonical()
 	require.NoError(t, err)
 	assert.JSONEq(t, full, string(content), "every field survives")
@@ -89,6 +95,49 @@ func TestCanonical(t *testing.T) {
 	assert.Equal(t, `{"hooks":{"commands":[{"command":"a && b <é>","event":"stop"}],"enforcement":"default"},"schema_version":1}`, string(content))
 }
 
+// Assignments, tokens and clients carry checksums, so a document from before
+// tool_rules and mcp.mode keeps its own. This one is from the code before them.
+func TestCanonical_ReleasedChecksum(t *testing.T) {
+	const want = "92cbe7322baafe1305c21a85ec9e477b3d8e7b340a20594a50805d8100702897"
+	_, content, checksum, err := ParseCanonical([]byte(released))
+	require.NoError(t, err)
+	assert.Equal(t, want, checksum)
+	assert.JSONEq(t, released, string(content))
+
+	// To enforce is what a policy without a mode does.
+	_, _, checksum, err = ParseCanonical([]byte(strings.Replace(released, `"mcp": {`, `"mcp": {"mode": "enforce", `, 1)))
+	require.NoError(t, err)
+	assert.Equal(t, want, checksum)
+}
+
+func TestToolRules_Defaults(t *testing.T) {
+	p, short, checksum, err := ParseCanonical([]byte(`{"schema_version":1,"tool_rules":{"rules":[{"id":"a","rule":"shell:ls","outcome":"allow"}]}}`))
+	require.NoError(t, err)
+	assert.Equal(t, []ToolRule{{ID: "a", Rule: "shell:ls", Outcome: RuleAllow, Mode: ModeEnforce, OnUnavailable: UnavailableAllow}}, p.ToolRules.Rules)
+	_, long, same, err := ParseCanonical([]byte(`{"schema_version":1,"tool_rules":{"enforcement":"default","rules":[{"id":"a","rule":"shell:ls","outcome":"allow","reason":"","mode":"enforce","on_unavailable":"allow"}]}}`))
+	require.NoError(t, err)
+	assert.Equal(t, string(short), string(long))
+	assert.Equal(t, checksum, same)
+}
+
+func TestRequiredFormat(t *testing.T) {
+	const rules, logOnly = `"tool_rules":{"rules":[]}`, `"mcp":{"allow":[],"mode":"log_only"}`
+	for doc, want := range map[string][]string{
+		released: nil,
+		`{"schema_version":1,"mcp":{"allow":[],"mode":"enforce"}}`: nil,
+		`{"schema_version":1,` + rules + `}`:                       {"tool_rules"},
+		`{"schema_version":1,` + logOnly + `}`:                     {"mcp.mode"},
+		`{"schema_version":1,` + rules + `,` + logOnly + `}`:       {"tool_rules", "mcp.mode"},
+	} {
+		p, err := Parse([]byte(doc))
+		require.NoError(t, err, doc)
+		format, settings := p.RequiredFormat()
+		assert.Equal(t, want, settings, doc)
+		assert.Equal(t, len(want) > 0, format > 0, doc)
+		assert.LessOrEqual(t, format, Format, "this build reads it")
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	for name, c := range map[string]struct{ doc, msg string }{
 		"not JSON":              {`{`, "not valid JSON"},
@@ -138,6 +187,19 @@ func TestParseRefuses(t *testing.T) {
 		"loose version":         {`{"schema_version":1,"client_version":{"min":"2.1"}}`, "client_version.min"},
 		"inverted range":        {`{"schema_version":1,"client_version":{"min":"2.1.10","max":"2.1.9"}}`, "above max"},
 		"host with a path":      {`{"schema_version":1,"sandbox":{"mode":"off","network":{"allow":["a.com/x"]}}}`, "network.allow"},
+		"tool rules, no list":   {`{"schema_version":1,"tool_rules":{}}`, "tool_rules: rules"},
+		"unknown MCP mode":      {`{"schema_version":1,"mcp":{"mode":"ask"}}`, "mcp.mode"},
+		"log only, no list":     {`{"schema_version":1,"mcp":{"mode":"log_only","deny":[]}}`, "mcp.mode: "},
+		"rule does not parse":   {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"read:../x","outcome":"deny"}]}}`, "tool_rules.rules[1].rule: "},
+		"rule id twice":         {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"ok","rule":"shell:b","outcome":"deny"}]}}`, "tool_rules.rules[1].id: \"ok\" is used twice"},
+		"rule id with an @":     {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"a@1","rule":"shell:b","outcome":"deny"}]}}`, "tool_rules.rules.1.id"},
+		"rule without id":       {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"rule":"shell:b","outcome":"deny"}]}}`, "tool_rules.rules.1: id"},
+		"rule without outcome":  {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b"}]}}`, "tool_rules.rules.1: outcome"},
+		"unknown outcome":       {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b","outcome":"block"}]}}`, "tool_rules.rules.1.outcome"},
+		"unknown rule mode":     {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b","outcome":"deny","mode":"off"}]}}`, "tool_rules.rules.1.mode"},
+		"allow, or else deny":   {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b","outcome":"allow","on_unavailable":"deny"}]}}`, "tool_rules.rules[1].on_unavailable: "},
+		"ask, or else deny":     {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b","outcome":"ask","on_unavailable":"deny"}]}}`, "tool_rules.rules[1].on_unavailable: "},
+		"logged, or else deny":  {`{"schema_version":1,"tool_rules":{"rules":[{"id":"ok","rule":"shell:a","outcome":"deny"},{"id":"x","rule":"shell:b","outcome":"deny","mode":"log_only","on_unavailable":"deny"}]}}`, "tool_rules.rules[1].on_unavailable: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, err := Parse([]byte(c.doc))
@@ -154,6 +216,7 @@ func TestParseRefuses(t *testing.T) {
 func FuzzCanonicalParsesAgain(f *testing.F) {
 	f.Add([]byte(full))
 	f.Add([]byte(`{"schema_version":1}`))
+	f.Add([]byte(`{"schema_version":1,"mcp":{"allow":[],"mode":"log_only"},"tool_rules":{"rules":[]}}`))
 	f.Add([]byte(`{"schema_version":1,"gateway":{"base_urls":{"evil":"x"}},"gateway":{"base_urls":{"openai":"https://b"}}}`))
 	f.Add([]byte(`{"schema_version":1,"mcp":{"allow":[]},"sandbox":{"mode":"off","network":{"allow":[]}},"headers":{"hints":false}}`))
 	f.Fuzz(func(t *testing.T, doc []byte) {

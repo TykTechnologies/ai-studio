@@ -87,7 +87,8 @@ func (s *Service) SetDatasourceActive(id uint, active bool, userID uint) (*model
 
 // SetAppActive sets the is_active flag of an app. Apps have no object hooks.
 // Activating one that awaits approval approves its identity;
-// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID and userID (0 for a
+// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID, and
+// ErrWAGApprovalNeedsAdmin when it is a WAG's client, and userID (0 for a
 // plugin) is no administrator.
 func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, error) {
 	return s.SetAppActiveIn(context.Background(), id, active, userID)
@@ -98,16 +99,18 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 func (s *Service) SetAppActiveIn(ctx context.Context, id uint, active bool, userID uint) (app *models.App, err error) {
 	// Activating an App can switch its key on too (its approval): one wait.
 	err = s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) (err error) {
-		app, err = s.setAppActive(ctx, id, active, userID, nil)
+		app, err = s.setAppActive(ctx, id, active, userID, approvePendingBindings, nil)
 		return err
 	})
 	return app, err
 }
 
-// setAppActive is SetAppActiveIn. write, if not nil, changes the App's
+// setAppActive is SetAppActiveIn. approve decides, when the App is switched
+// on, what that approves (approvePendingBindings, or checkApproved for an App
+// approved just before). write, if not nil, changes the App's
 // governance flags in the same transaction, after the approval was decided on
 // the stored ones; it is not called when the App is already as asked.
-func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint, write func(tx *gorm.DB, app *models.App) error) (*models.App, error) {
+func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID uint, approve approveBindings, write func(tx *gorm.DB, app *models.App) error) (*models.App, error) {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return nil, err
@@ -134,7 +137,7 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 			return err
 		}
 		if active {
-			if approved, err = approvePendingBindings(tx, stored, userID); err != nil {
+			if approved, err = approve(tx, stored, userID); err != nil {
 				return err
 			}
 		}

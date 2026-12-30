@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -52,6 +53,25 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 		_, err = s.Create(models.AgentTypeClaudeCode, AgentTypeInput{Name: ptr("x")}, 1)
 		assert.ErrorIs(t, err, ErrAgentTypeExists)
 
+		// A type that was custom before it was built-in still has its pattern,
+		// which an admin can change, clear and set again.
+		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeGrokBuild}).Select("detection").
+			Updates(&models.CatalogAgentType{Detection: models.AgentTypeDetection{UserAgentPattern: "ours"}}).Error)
+		_, err = s.Create("copy", AgentTypeInput{Name: ptr("Copy"), UserAgentPattern: ptr("ours")}, 1)
+		assert.ErrorAs(t, err, &input, "taken")
+		for _, pattern := range []string{"ours-*", "", "ours"} {
+			_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr(pattern)}, 1)
+			require.NoError(t, err)
+			stored, err = s.Get(models.AgentTypeGrokBuild)
+			require.NoError(t, err)
+			assert.Equal(t, pattern, stored.Detection.UserAgentPattern)
+			assert.Equal(t, models.AgentTypeStatusBuiltin, stored.Status)
+		}
+		for _, id := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGoose, models.AgentTypeCopilot, models.AgentTypeGeminiCLI} {
+			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr("other")}, 1)
+			assert.ErrorAs(t, err, &input, id)
+		}
+
 		// A discovered type becomes a custom one and keeps its history.
 		acme, err := s.Create("acme_cli", AgentTypeInput{Name: ptr("Acme"), UserAgentPattern: ptr("Acme-CLI")}, 1)
 		require.NoError(t, err)
@@ -79,6 +99,26 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-cli")}, 1)
 		require.ErrorAs(t, err, &input, "taken")
+		// A pattern from before an agent was built-in stays with an unrelated
+		// change, but cannot be set again.
+		old := models.AgentTypeDetection{UserAgentPattern: "copilot*"}
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: "old", Name: "Old", Kind: models.AgentTypeKindCodingAgent, Status: models.AgentTypeStatusCustom, Detection: old}).Error)
+		kept, err := s.Update("old", AgentTypeInput{UserAgentPattern: ptr("Copilot*"), MinVersion: ptr("1.0")}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []any{"copilot*", "1.0"}, []any{kept.Detection.UserAgentPattern, kept.MinVersion})
+		_, err = s.Update("old", AgentTypeInput{UserAgentPattern: ptr("copilot-*")}, 1)
+		assert.ErrorAs(t, err, &input)
+		assert.ErrorContains(t, err, "built-in")
+		require.NoError(t, s.Delete("old", 1))
+
+		// The same for a type that is built-in now; its pattern can be cleared.
+		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCopilot}).Select("detection").Updates(&models.CatalogAgentType{Detection: old}).Error)
+		for _, pattern := range []string{"copilot*", ""} {
+			kept, err = s.Update(models.AgentTypeCopilot, AgentTypeInput{UserAgentPattern: ptr(pattern), MinVersion: ptr("1.0")}, 1)
+			require.NoError(t, err)
+			assert.Equal(t, pattern, kept.Detection.UserAgentPattern)
+		}
+
 		_, err = s.Create("other", AgentTypeInput{Name: ptr("Other"), UserAgentPattern: ptr("acme-*")}, 1)
 		require.NoError(t, err, "less specific")
 
@@ -143,6 +183,35 @@ func TestAgentTypeService_Limit_Postgres(t *testing.T) {
 		_, err = s.Update("t0", AgentTypeInput{Name: ptr("Renamed")}, 1)
 		assert.NoError(t, err)
 	})
+}
+
+// Microgateways use so many patterns and no more, a built-in type's included.
+func TestAgentTypeService_PatternLimit(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.EnsureAgentTypes(db))
+	s := NewAgentTypeService(db, nil)
+	for i := range agentident.MaxCustomAgents {
+		_, err := s.Create(fmt.Sprintf("t%d", i), AgentTypeInput{Name: ptr("T"), UserAgentPattern: ptr(fmt.Sprintf("agent-%d", i))}, 1)
+		require.NoError(t, err)
+	}
+	var input *AgentTypeInputError
+	_, err := s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "Clear the pattern")
+
+	// One that had more before the limit can change and clear them.
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeGrokBuild}).Select("detection").
+		Updates(&models.CatalogAgentType{Detection: models.AgentTypeDetection{UserAgentPattern: "old"}}).Error)
+	for _, pattern := range []string{"changed", ""} {
+		for _, id := range []string{"t0", models.AgentTypeGrokBuild} {
+			_, err = s.Update(id, AgentTypeInput{UserAgentPattern: ptr(pattern + strings.Repeat("-"+id[:1], len(pattern)/7))}, 1)
+			require.NoError(t, err)
+		}
+	}
+	_, err = s.Update(models.AgentTypeGrokBuild, AgentTypeInput{UserAgentPattern: ptr("ours")}, 1)
+	assert.NoError(t, err)
+	_, err = s.Update("t0", AgentTypeInput{UserAgentPattern: ptr("agent-0")}, 1)
+	assert.ErrorAs(t, err, &input)
 }
 
 // An admin can make a custom type of every discovered one: its id is one that

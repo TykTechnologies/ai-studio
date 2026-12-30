@@ -23,10 +23,13 @@ import { Link as RouterLink } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import Section from "../components/common/Section";
 import { apiErrorText } from "../components/token-auth/tokenAuthApi";
+import { teamText } from "../components/agent-policies/assignmentText";
+import { fetchTeams } from "../components/agent-policies/useAgentPolicies";
 import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
 
 // Settings > Coding agent sign-in (znqr.32, TAS-122): the public OAuth
-// client of each coding agent type (Claude Code, Codex, OpenCode, generic),
+// client of each coding agent type (Claude Code, Codex, OpenCode, Grok Build,
+// generic),
 // its gateway URL, token lifetime and default project, and the policies in
 // force for it, which are assigned on the policy's page. Full administrators, in the
 // Enterprise Edition (api/nav.go, routes.js, AdminRoutes.js).
@@ -41,6 +44,7 @@ export const packLabel = (policy) => (policy ? `${policy.pack_id}@${policy.pack_
 
 /** Where the assignment in force comes from. */
 const policySource = (a) => {
+  if (a.group_id) return `The team, priority ${a.priority}`;
   if (!a.agent_type) return "The project, for every agent type";
   return a.project_id ? "This agent type in the project" : "This agent type, Studio-wide";
 };
@@ -123,6 +127,7 @@ const ClientDialog = ({ client, projects, onClose, onSaved }) => {
 const SignInClientsSettings = () => {
   const [clients, setClients] = useState(null);
   const [projects, setProjects] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [message, setMessage] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -139,6 +144,11 @@ const SignInClientsSettings = () => {
       .then((res) => setProjects(projectRows(res)))
       .catch(() => setProjects([]));
   }, [load]);
+
+  const namesTeams = Boolean(clients?.some((c) => c.effective_policies.some((p) => p.assignment.group_id)));
+  useEffect(() => {
+    if (namesTeams) fetchTeams().then(setTeams, () => {});
+  }, [namesTeams]);
 
   const saved = (text) => async () => {
     setEditing(null);
@@ -180,6 +190,18 @@ const SignInClientsSettings = () => {
               <Button onClick={() => setEditing(client)}>Edit</Button>
             }
           >
+            {client.agent_type === "grok_build" && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Used by the tyk-ai command to sign a user in for Grok Build. It does not send Grok Build&apos;s model
+                traffic through the gateway.
+              </Alert>
+            )}
+            {["copilot", "gemini_cli"].includes(client.agent_type) && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Used by the tyk-ai command to sign a user in for {client.client_name}, which has no sign-in of its own for
+                AI Studio.
+              </Alert>
+            )}
             <Table size="small">
               <TableBody>
                 <TableRow>
@@ -218,15 +240,18 @@ const SignInClientsSettings = () => {
                 <Table size="small">
                   <TableHead>
                     <TableRow>
-                      <TableCell>Project</TableCell>
+                      <TableCell>For</TableCell>
                       <TableCell>Policy in force</TableCell>
                       <TableCell>Assigned to</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {client.effective_policies.map(({ project_id: projectId, assignment }) => (
-                      <TableRow key={projectId || 0}>
-                        <TableCell>{projectId ? projectName(projects, projectId) : "All other projects"}</TableCell>
+                      <TableRow key={assignment.group_id ? `team-${assignment.group_id}` : projectId || 0}>
+                        <TableCell>
+                          {assignment.group_id && `Members of ${teamText(assignment.group_id, teams)}`}
+                          {!assignment.group_id && (projectId ? projectName(projects, projectId) : "All other projects")}
+                        </TableCell>
                         <TableCell>
                           <Link component={RouterLink} to={`/admin/agent-policies/${encodeURIComponent(assignment.pack_id)}?tab=assignments`}>
                             {packLabel(assignment)}

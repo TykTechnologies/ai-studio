@@ -17,12 +17,13 @@ type filterSpecView struct {
 	Namespace      string         `json:"namespace"`
 	Kind           string         `json:"kind"`
 	Config         models.JSONMap `json:"config"`
+	Mode           string         `json:"mode"`
 }
 
 func filterSpecOf(f *models.Filter) FilterSpec {
 	return FilterSpec{
 		Name: f.Name, Description: f.Description, Script: f.Script, ResponseFilter: f.ResponseFilter,
-		Namespace: f.Namespace, Kind: f.Kind, Config: f.Config, WorkspaceID: f.WorkspaceID,
+		Namespace: f.Namespace, Kind: f.Kind, Config: f.Config, Mode: f.Mode, WorkspaceID: f.WorkspaceID,
 		ExternalRef: f.ExternalRef,
 	}
 }
@@ -34,6 +35,7 @@ func filterView(f *models.Filter) filterSpecView {
 	v := filterSpecView{
 		Name: f.Name, Description: f.Description, Script: f.Script, ResponseFilter: f.ResponseFilter,
 		Namespace: f.Namespace, Kind: f.Kind, Config: f.Config,
+		Mode: models.FilterModeOrEnforce(f.Mode),
 	}
 	if kind, config, err := filterSpecOf(f).validate(); err == nil {
 		v.Kind, v.Config = kind, config

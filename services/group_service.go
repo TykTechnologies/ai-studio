@@ -154,6 +154,9 @@ func (s *Service) DeleteGroup(id uint) error {
 	return nil
 }
 
+// ErrGroupHasPolicy refuses to delete a team that a policy pack is assigned to.
+var ErrGroupHasPolicy = errors.New("a policy pack is assigned to the team; remove the assignment first")
+
 // DeleteGroupNoEvent is DeleteGroup without the deleted event: DELETE by
 // external_id emits it, with the external_id.
 func (s *Service) DeleteGroupNoEvent(id uint) error {
@@ -165,6 +168,34 @@ func (s *Service) DeleteGroupNoEvent(id uint) error {
 	tx := s.DB.Begin()
 	if tx.Error != nil {
 		return tx.Error
+	}
+
+	// Without its policy the members would get a looser one, or none, so an
+	// admin removes that first. The lock is for an assignment at the same time
+	// (AssignTeam, StartRollout); it lets members be added, which refers to the row too.
+	// Another delete that was first leaves nothing to do, which is no error.
+	if err := lockRowsFor(tx, "NO KEY UPDATE").Select("id").Limit(1).Find(&models.Group{}, group.ID).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	var policies int64
+	if err := tx.Model(&models.AgentPolicyGroupAssignment{}).Where("group_id = ?", group.ID).Count(&policies).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if policies > 0 {
+		tx.Rollback()
+		return ErrGroupHasPolicy
+	}
+	// The same goes for a version that the team gets before others.
+	staged, err := groupInRollout(tx, group.ID)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if staged {
+		tx.Rollback()
+		return ErrGroupInRollout
 	}
 
 	// Members lose any roles the team carried; capture them before the

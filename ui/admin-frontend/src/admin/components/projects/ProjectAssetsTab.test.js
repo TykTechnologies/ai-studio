@@ -10,7 +10,6 @@ import apiClient, { appToolAPI } from '../../utils/apiClient';
 import { listAll } from '../../utils/listAll';
 import {
   getProjectAssets,
-  getProjectPendingPush,
   previewProjectAssets,
   setProjectAssets,
 } from '../../services/projectsService';
@@ -18,7 +17,6 @@ import {
 jest.mock('../../services/projectsService', () => ({
   ...jest.requireActual('../../services/projectsService'),
   getProjectAssets: jest.fn(),
-  getProjectPendingPush: jest.fn(),
   previewProjectAssets: jest.fn(),
   setProjectAssets: jest.fn(),
 }));
@@ -59,7 +57,6 @@ describe('ProjectAssetsTab', () => {
     listAll.mockImplementation((client, path) => client.get(path));
     appToolAPI.listAvailableTools.mockResolvedValue({ data: { data: [] } });
     getProjectAssets.mockResolvedValue([{ type: 'llm', id: '1', name: 'GPT' }]);
-    getProjectPendingPush.mockResolvedValue({ apps: [], namespaces: [] });
     pubClient.get.mockImplementation(async (path) => {
       switch (path) {
         case '/common/accessible-llms':
@@ -130,12 +127,5 @@ describe('ProjectAssetsTab', () => {
     fireEvent.click(screen.getByTestId('asset-impact-confirm'));
     await waitFor(() => expect(setProjectAssets).toHaveBeenCalledWith('5', [{ type: 'llm', id: '1', name: 'GPT' }]));
     expect(await screen.findByText('Assets updated on every member App.')).toBeInTheDocument();
-  });
-
-  it('links the pending push when the project has Apps waiting for one', async () => {
-    getProjectPendingPush.mockResolvedValue({ apps: [{ app_id: 1 }, { app_id: 2 }], namespaces: ['eu'] });
-    renderTab({ canEdit: false });
-    expect(await screen.findByTestId('project-pending-push')).toHaveTextContent('2 of this project');
-    expect(screen.getByTestId('project-pending-push-link')).toHaveAttribute('href', '/admin/edge-gateways');
   });
 });

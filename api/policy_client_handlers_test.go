@@ -159,6 +159,28 @@ func TestPolicyClientsAPI_NeedsBothRights(t *testing.T) {
 	}
 }
 
+// What a client last did with its tool rules (TAS-109).
+func TestPolicyClientsAPI_ToolRules(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	now, none, second := time.Now().UTC(), "", "2"
+	for id, c := range map[string]models.PolicyClient{"never": {}, "none": {BundleVersion: &none}, "sent": {BundleVersion: &second, LastUploadAt: &now}} {
+		c.FamilyID, c.UserID, c.AgentType = id, f.member.ID, models.AgentTypeCodex
+		c.AssignedAt, c.TokenIssuedAt, c.TokenTTLSeconds, c.ExpiresAt = now, now, 3600, now.Add(time.Hour)
+		require.NoError(t, db.Create(&c).Error)
+	}
+	w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/policy-clients", nil, f.admin.APIKey)
+	require.Equal(t, http.StatusOK, w.Code)
+	var out struct{ Data []map[string]any }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	got := map[string][]any{}
+	for _, c := range out.Data {
+		got[c["id"].(string)] = []any{c["rules_version"], c["last_upload_at"] != nil}
+	}
+	assert.Equal(t, map[string][]any{"never": {nil, false}, "none": {"", false}, "sent": {"2", true}}, got)
+}
+
 func TestPolicyClients_GoWithTheUser(t *testing.T) {
 	f := setupLifecycleAPI(t)
 	db := f.api.service.DB

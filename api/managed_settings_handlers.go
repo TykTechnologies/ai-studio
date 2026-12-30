@@ -62,7 +62,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForClaudeCode(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForClaudeCode(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		a.recordPolicyServed(c, r, nil, models.PolicyViaManagedSettings)
 		c.Status(http.StatusNoContent)
@@ -109,7 +109,7 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForCodex(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForCodex(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		empty, err := codex.Bundle("", "", nil)
 		if err != nil {
@@ -166,7 +166,7 @@ func (a *API) handlePolicyHelper(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.studioURL, r.signInURL)
+	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.token.UserID, r.studioURL, r.signInURL)
 	switch {
 	case errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
 		a.recordPolicyServed(c, r, nil, models.PolicyViaPolicyHelper)
@@ -222,14 +222,8 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, 
 		c.JSON(http.StatusForbidden, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: purpose + " Its sign-in URL ends in " + signInPath(agentType, "") + "."})
 		return nil, false
 	}
-	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
-	if errors.Is(err, errInvalidSignInToken) {
-		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
-		return nil, false
-	}
-	if err != nil {
-		failed(c, agentType, err)
+	token, ok := a.requireSignInToken(c, agentType, failed)
+	if !ok {
 		return nil, false
 	}
 	appConf := config.Get("")
@@ -244,6 +238,28 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, 
 		return nil, false
 	}
 	return &managedSettingsRequest{token, studio.String(), signIn.String()}, true
+}
+
+// requireSignInToken returns the token of a signed-in agent of agentType. If it
+// is not ok, it has answered, with failed if the check was not possible.
+func (a *API) requireSignInToken(c *gin.Context, agentType string, failed func(c *gin.Context, agentType string, err error)) (*models.AccessToken, bool) {
+	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
+	if err != nil {
+		refuseSignInToken(c, agentType, err, failed)
+		return nil, false
+	}
+	return token, true
+}
+
+// refuseSignInToken answers for a token that is not valid, or could not be
+// checked, which failed is for.
+func refuseSignInToken(c *gin.Context, agentType string, err error, failed func(c *gin.Context, agentType string, err error)) {
+	if !errors.Is(err, errInvalidSignInToken) {
+		failed(c, agentType, err)
+		return
+	}
+	c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+	c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_token", ErrorDescription: "The access token is not valid here. Sign in again."})
 }
 
 // managedSettingsFailed answers when a policy may be in force and cannot be

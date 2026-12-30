@@ -35,8 +35,10 @@ var sections = map[string][]string{
 		`"required":[{"name":"a","url":"https://a.example.com/mcp"}],"deny":[{"name":"a"}]`,
 		`"required":[{"name":"a","url":"https://a.example.com/mcp"}],"deny":[{"url":"https://a.example.com/*"}]`,
 		`"allow":[{"name":"a"}],"deny":[{"name":"a"}]`, `"allow":[{"name":"a"}],"deny":[{"name":"b"}]`, `"allow":[],"deny":[{"url":"https://b.example.com/*"}]`,
+		`"allow":[{"name":"a"}],"mode":"log_only"`, `"deny":[{"url":"https://a.example.com/*"}],"mode":"log_only"`,
 	},
 	"permissions":    permissionLists(),
+	"tool_rules":     {`"rules":[]`, `"rules":[{"id":"a","rule":"shell:rm *","outcome":"deny"}]`},
 	"hooks":          {`"commands":[]`, `"commands":[{"event":"stop","command":"x"}]`},
 	"client_version": {`"min":"2.1.300"`, `"max":"2.2.0"`},
 	"telemetry": {

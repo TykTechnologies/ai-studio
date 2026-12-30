@@ -1,0 +1,35 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "note": "Turns the user_id of a usage row into an email address. All values are made up.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organization/users?limit=1",
+    "headers": {
+      "authorization": "Bearer <redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "object": "organization.user",
+          "id": "user-ExampleAna0000000000",
+          "name": "Ana Example",
+          "email": "ana@example.com",
+          "role": "reader",
+          "added_at": 1796083200
+        }
+      ],
+      "first_id": "user-ExampleAna0000000000",
+      "last_id": "user-ExampleAna0000000000",
+      "has_more": true
+    }
+  }
+}

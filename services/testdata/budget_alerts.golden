@@ -1,0 +1,132 @@
+=== budget_alert.tmpl map[IsLLM:true], 80%
+Subject: Budget Alert: LLM x at 80% Usage
+
+
+The LLM x has reached 80% of its weekly budget.
+
+
+Current usage: 80 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== budget_alert.tmpl map[IsAdmin:true IsLLM:false OwnerEmail:o@example.com], 80%
+Subject: Budget Alert: App x at 80% Usage
+
+
+The application x (Owner: o@example.com) has reached 80% of its weekly budget.
+
+
+Current usage: 80 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== budget_alert.tmpl map[IsAdmin:false IsLLM:false], 80%
+Subject: Budget Alert: App x at 80% Usage
+
+
+Your application x has reached 80% of its weekly budget.
+
+
+Current usage: 80 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== team_budget_alert.tmpl map[HardBlock:true], 80%
+Subject: Team Budget Alert: x at 80% Usage
+
+The team x has reached 80% of its weekly budget.
+
+Current usage: 80.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== team_budget_alert.tmpl map[HardBlock:false], 80%
+Subject: Team Budget Alert: x at 80% Usage
+
+The team x has reached 80% of its weekly budget.
+
+Current usage: 80.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== project_budget_alert.tmpl map[HardBlock:true], 80%
+Subject: Project Budget Alert: x at 80% Usage
+
+The project x has reached 80% of its weekly budget.
+
+Current usage: 80.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== project_budget_alert.tmpl map[HardBlock:false], 80%
+Subject: Project Budget Alert: x at 80% Usage
+
+The project x has reached 80% of its weekly budget.
+
+Current usage: 80.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== budget_alert.tmpl map[IsLLM:true], 100%
+Subject: Budget Alert: LLM x at 100% Usage
+
+
+The LLM x has exceeded its weekly budget.
+
+
+Current usage: 100 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== budget_alert.tmpl map[IsAdmin:true IsLLM:false OwnerEmail:o@example.com], 100%
+Subject: Budget Alert: App x at 100% Usage
+
+
+The application x (Owner: o@example.com) has exceeded its weekly budget.
+
+
+Current usage: 100 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== budget_alert.tmpl map[IsAdmin:false IsLLM:false], 100%
+Subject: Budget Alert: App x at 100% Usage
+
+
+Your application x has exceeded its weekly budget.
+
+
+Current usage: 100 USD
+Budget limit: 100 USD
+Budget period: November 30, 2026 to December 6, 2026
+=== team_budget_alert.tmpl map[HardBlock:true], 100%
+Subject: Team Budget Alert: x at 100% Usage
+
+The team x has exceeded its weekly budget.
+
+Requests from the team's Apps are now refused until the next budget period, or until the team budget is raised or reset.
+
+Current usage: 100.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== team_budget_alert.tmpl map[HardBlock:false], 100%
+Subject: Team Budget Alert: x at 100% Usage
+
+The team x has exceeded its weekly budget.
+
+The team is in alert-only mode: its Apps keep working.
+
+Current usage: 100.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== project_budget_alert.tmpl map[HardBlock:true], 100%
+Subject: Project Budget Alert: x at 100% Usage
+
+The project x has exceeded its weekly budget.
+
+Requests from the project's Apps and its members' keys are now refused until the next budget period, or until the project budget is raised or reset.
+
+Current usage: 100.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026
+=== project_budget_alert.tmpl map[HardBlock:false], 100%
+Subject: Project Budget Alert: x at 100% Usage
+
+The project x has exceeded its weekly budget.
+
+The project is in alert-only mode: its Apps keep working.
+
+Current usage: 100.00
+Budget limit: 100.00
+Budget period: November 30, 2026 to December 6, 2026

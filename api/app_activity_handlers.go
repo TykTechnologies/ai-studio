@@ -99,7 +99,7 @@ func (a *API) getAppActivity(c *gin.Context) {
 	// Only the Apps the caller may see, as the Apps list scopes them: one
 	// they may not see is left out, as if it did not exist.
 	var apps []models.App
-	if err := a.service.DB.Scopes(a.workspaceListScope(c, "apps", "apps.workspace_id")).
+	if err := a.service.DB.WithContext(c.Request.Context()).Scopes(a.workspaceListScope(c, "apps", "apps.workspace_id")).
 		Where("apps.id IN ?", ids).Find(&apps).Error; err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the apps")
 		return
@@ -119,7 +119,7 @@ func (a *API) getAppActivity(c *gin.Context) {
 		visible[i] = app.ID
 	}
 	if budget.IsEnterpriseAvailable() {
-		spend, err := analytics.GetAppSpending(a.service.DB, windows, now)
+		spend, err := analytics.GetAppSpending(a.service.DB.WithContext(c.Request.Context()), windows, now)
 		if err != nil {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get spending")
 			return
@@ -138,7 +138,7 @@ func (a *API) getAppActivity(c *gin.Context) {
 	// Last seen needs proxy-logs read, as the detail page's source does.
 	resp := AppActivityResponse{Data: rows, LastSeenShown: authz.Can(c, authz.Read("proxy-logs"))}
 	if resp.LastSeenShown {
-		seen, err := analytics.GetAppsLastSeen(a.service.DB, visible, lastSeenSince(now))
+		seen, err := analytics.GetAppsLastSeen(a.service.DB.WithContext(c.Request.Context()), visible, lastSeenSince(now))
 		if err != nil {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get last seen")
 			return

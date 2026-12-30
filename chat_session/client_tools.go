@@ -257,6 +257,7 @@ func (cs *ChatSession) callModelAfterTools() bool {
 
 	// Reset streaming buffer/index for new request
 	cs.streamBuffer = ""
+	cs.streamLogOnly = &scripting.LogOnlyStream{}
 	cs.streamChunkIndex = 0
 	cs.streamFilterBlocked = false
 	cs.resetStreamed()

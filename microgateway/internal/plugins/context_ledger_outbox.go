@@ -121,7 +121,7 @@ func (p *AnalyticsPulsePlugin) ledgerMessage(e *capture.Entry) (*ledgerOutbox, [
 	for i := range e.Blocks {
 		blocks[i] = &e.Blocks[i].LedgerBlock
 	}
-	msg, err := proto.Marshal(wire.ToProto(&e.Call, blocks))
+	msg, err := proto.Marshal(wire.ToProto(&models.LedgerCallRows{Call: &e.Call, Blocks: blocks, Tools: e.Tools, Files: e.Files, AgentType: e.AgentType, SpanID: e.SpanID, IntegrityCaller: e.IntegrityCaller}))
 	if err != nil {
 		log.Error().Err(err).Str("request_id", e.Call.RequestID).Msg("Context ledger: a call's rows could not be serialized")
 		return nil, nil

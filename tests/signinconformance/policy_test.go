@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,115 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 	assert.Empty(t, s.vendor.refused())
 }
 
+// mcpServer is a small MCP server. It notes its name in a file when it starts,
+// so the test sees which servers an agent loads.
+const mcpServer = `const name = process.argv[2];
+require("fs").appendFileSync(process.env.HOME + "/mcp-started", name + "\n");
+require("readline").createInterface({ input: process.stdin }).on("line", line => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === "initialize"
+    ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: "1" } }
+    : method === "tools/list"
+      ? { tools: [{ name: "ping", description: "Answers", inputSchema: { type: "object", properties: {} } }] }
+      : {};
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+});
+`
+
+// TestPolicyMCP checks the policy of a team (TAS-110) with MCP servers: the
+// user has set up two, and both load under the Studio-wide policy. The policy of
+// the user's team allows one of them. Once it is assigned the other does not
+// load any more, and once the user leaves the team it does again.
+func TestPolicyMCP(t *testing.T) {
+	if os.Getenv("SIGNIN_VENDOR") != "" {
+		t.Skip("only with the mock vendor")
+	}
+	report(t, "")
+	report(t, "| Agent | Version | MCP servers: Studio-wide policy | Policy of the team | After leaving the team | Result |")
+	report(t, "|---|---|---|---|---|---|")
+	for _, agent := range []string{"claude-code", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			version, loaded := "not started", [3]string{"-", "-", "-"}
+			defer func() {
+				result := "passed"
+				if t.Failed() {
+					result = "**failed**"
+				}
+				report(t, "| %s | %s | %s | %s | %s | %s |", agent, version, loaded[0], loaded[1], loaded[2], result)
+			}()
+			testPolicyMCP(t, agent, &version, &loaded)
+		})
+	}
+}
+
+func testPolicyMCP(t *testing.T, agent string, version *string, loaded *[3]string) {
+	image := policyImage(t, agent)
+	network := newNetwork(t, false)
+	s := newStackBehind(t, agent, time.Hour, func(t *testing.T, dir, studio, edge string) *front {
+		return network.front(t, dir, studio, edge, image)
+	})
+	agentType := strings.ReplaceAll(agent, "-", "_")
+	confirmed := []string{agentType}
+	command := func(name string) []string { return []string{"node", "/home/agent/mcp.cjs", name} }
+	for _, pack := range []string{"everyone", "team"} {
+		s.admin.do("POST", "/api/v1/policy-packs", map[string]any{"id": pack, "name": pack}, http.StatusCreated, nil)
+	}
+	v := s.publish(t, "everyone", agentType, "uname")
+	s.publishMCP(t, "team", agentType, map[string]any{"enforcement": "lock",
+		"allow": []any{map[string]any{"name": "approved", "command": command("approved")}}}, "uname")
+	s.admin.do("PUT", "/api/v1/policy-assignments", map[string]any{
+		"agent_type": agentType, "pack_id": "everyone", "confirmed_agent_types": confirmed}, 0, nil)
+
+	c := startPolicyClient(t, s, network, image)
+	*version = c.run(c.bin, "--version")
+	c.install(s.admin.send("POST", "/api/v1/policy-packs/everyone/versions/"+v+"/mdm-pack", map[string]any{
+		"agent_type": agentType, "platform": "linux", "delivery": "served", "confirmed_agent_types": confirmed}, http.StatusOK))
+	c.signIn() // first: without it Codex does not even add a server
+	require.NoError(t, os.WriteFile(filepath.Join(c.home, "mcp.cjs"), []byte(mcpServer), 0o600))
+	for _, name := range []string{"approved", "unapproved"} {
+		add := []string{c.bin, "mcp", "add"}
+		if agent == "claude-code" {
+			add = append(add, "--scope", "user")
+		}
+		c.run(append(append(add, name, "--"), command(name)...)...)
+	}
+
+	// started is the names of the servers that a run of the agent starts.
+	started := func() string {
+		t.Helper()
+		file := filepath.Join(c.home, "mcp-started")
+		require.NoError(t, os.RemoveAll(file))
+		c.expireSettings()
+		require.Contains(t, c.ask(prompt), mockReply)
+		b, err := os.ReadFile(file)
+		if !os.IsNotExist(err) {
+			require.NoError(t, err)
+		}
+		names := strings.Fields(string(b))
+		slices.Sort(names)
+		return strings.Join(slices.Compact(names), ", ")
+	}
+	loaded[0] = started()
+	require.Equal(t, "approved, unapproved", loaded[0], "both load without the team's policy")
+
+	var team struct{ Data struct{ ID string } }
+	members := func(ids ...uint) map[string]any {
+		return map[string]any{"data": map[string]any{"type": "groups", "attributes": map[string]any{"name": "Platform", "members": ids}}}
+	}
+	s.admin.do("POST", "/api/v1/groups", members(s.userID), http.StatusCreated, &team)
+	teamID := id(t, team.Data.ID)
+	s.admin.do("PUT", "/api/v1/policy-team-assignments", map[string]any{
+		"agent_type": agentType, "group_id": teamID, "pack_id": "team", "confirmed_agent_types": confirmed}, http.StatusOK, nil)
+	loaded[1] = started()
+	require.Equal(t, "approved", loaded[1])
+
+	s.admin.do("PUT", fmt.Sprintf("/api/v1/groups/%d/users", teamID), members(), 0, nil)
+	loaded[2] = started()
+	require.Equal(t, "approved, unapproved", loaded[2], "after leaving the team")
+	assert.Empty(t, s.vendor.refused())
+}
+
 // waitFor tries until there is no error, at most for limit. An error only means
 // not yet: an agent can stop while it renews its token, and a database can be
 // locked. The last one is in the failure. try runs in the test's goroutine;
@@ -221,6 +331,12 @@ func policyImage(t *testing.T, agent string) string {
 // publish publishes a policy that denies the commands and returns its version.
 func (s *stack) publish(t *testing.T, pack, agentType string, deny ...string) string {
 	t.Helper()
+	return s.publishMCP(t, pack, agentType, nil, deny...)
+}
+
+// publishMCP is publish with the policy's section for MCP servers, nil for none.
+func (s *stack) publishMCP(t *testing.T, pack, agentType string, mcp map[string]any, deny ...string) string {
+	t.Helper()
 	gateway := map[string]any{"anthropic": s.front.url + claudePath}
 	if agentType == "codex" {
 		gateway = map[string]any{"openai_responses": s.front.url + "/llm/call/signin/v1"}
@@ -234,16 +350,19 @@ func (s *stack) publish(t *testing.T, pack, agentType string, deny ...string) st
 			Version string `json:"version"`
 		} `json:"data"`
 	}
+	policy := map[string]any{
+		"schema_version": 1,
+		"gateway":        map[string]any{"enforcement": "lock", "base_urls": gateway},
+		"credential":     map[string]any{"enforcement": "lock", "mode": "gateway_login"},
+		"models":         map[string]any{"enforcement": "default", "default": s.model},
+		"permissions":    map[string]any{"enforcement": "lock", "deny": rules},
+		"headers":        map[string]any{"enforcement": "lock", "agent_type": true},
+	}
+	if mcp != nil {
+		policy["mcp"] = mcp
+	}
 	s.admin.do("POST", "/api/v1/policy-packs/"+pack+"/versions", map[string]any{
-		"confirmed_agent_types": []string{agentType},
-		"policy": map[string]any{
-			"schema_version": 1,
-			"gateway":        map[string]any{"enforcement": "lock", "base_urls": gateway},
-			"credential":     map[string]any{"enforcement": "lock", "mode": "gateway_login"},
-			"models":         map[string]any{"enforcement": "default", "default": s.model},
-			"permissions":    map[string]any{"enforcement": "lock", "deny": rules},
-			"headers":        map[string]any{"enforcement": "lock", "agent_type": true},
-		}}, http.StatusCreated, &out)
+		"confirmed_agent_types": []string{agentType}, "policy": policy}, http.StatusCreated, &out)
 	require.NotEmpty(t, out.Data.Version)
 	return out.Data.Version
 }

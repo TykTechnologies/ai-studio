@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,17 +19,27 @@ import (
 // gives up soon and tries again at the next pass.
 const lockTimeout = 2 * time.Second
 
+// fallbackLockTimeout bounds the wait for a lock on the DEFAULT partition,
+// while holding one on the parent. A transaction that has read the table and
+// then writes to it deadlocks with that; giving up before Postgres looks for
+// deadlocks (deadlock_timeout, 1 second by default) keeps it from being
+// aborted for that.
+const fallbackLockTimeout = 500 * time.Millisecond
+
 // managedPartition is an attached partition the Maintainer may drop.
 type managedPartition struct {
 	OID    uint32
 	Name   string
+	size   Granularity
 	period period
 }
 
 // layout is a parent table and its partitions, as the catalog has them.
 type layout struct {
-	schema  string
-	managed []managedPartition // oldest first
+	schema   string
+	key      string             // the column it is partitioned by
+	managed  []managedPartition // oldest first
+	fallback string             // the DEFAULT partition, or ""
 }
 
 func (l layout) covers(p period) bool {
@@ -92,9 +103,10 @@ func readLayout(tx *gorm.DB, t Table) (l layout, unmanaged []string, err error) 
 	var parent struct {
 		OID     uint32 `gorm:"column:oid"`
 		Schema  string `gorm:"column:schema"`
+		Key     string `gorm:"column:key"`
 		KeyedOK bool   `gorm:"column:keyed_ok"`
 	}
-	res := tx.Raw(`SELECT c.oid, n.nspname AS schema,
+	res := tx.Raw(`SELECT c.oid, n.nspname AS schema, COALESCE(a.attname, '') AS key,
 		COALESCE(pt.partstrat = 'r' AND pt.partnatts = 1 AND a.atttypid = 'timestamptz'::regtype, false) AS keyed_ok
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -110,7 +122,7 @@ func readLayout(tx *gorm.DB, t Table) (l layout, unmanaged []string, err error) 
 	if !parent.KeyedOK {
 		return l, nil, errors.New("the table is not partitioned by range on one timestamptz column")
 	}
-	l.schema = parent.Schema
+	l.schema, l.key = parent.Schema, parent.Key
 
 	var children []struct {
 		OID   uint32 `gorm:"column:oid"`
@@ -131,28 +143,96 @@ func readLayout(tx *gorm.DB, t Table) (l layout, unmanaged []string, err error) 
 		return l, nil, err
 	}
 	for _, c := range children {
-		p, ok := t.Granularity.managedPeriod(t.Name, c.Name, c.Bound)
+		if c.Plain && c.Bound == "DEFAULT" {
+			l.fallback = c.Name
+			continue
+		}
+		size := Day
+		p, ok := size.managedPeriod(t.Name, c.Name, c.Bound)
+		if !ok {
+			size = Month
+			p, ok = size.managedPeriod(t.Name, c.Name, c.Bound)
+		}
 		if !ok || !c.Plain {
 			unmanaged = append(unmanaged, c.Name)
 			continue
 		}
-		l.managed = append(l.managed, managedPartition{OID: c.OID, Name: c.Name, period: p})
+		l.managed = append(l.managed, managedPartition{OID: c.OID, Name: c.Name, size: size, period: p})
 	}
+	slices.SortFunc(l.managed, func(a, b managedPartition) int { return a.period.from.Compare(b.period.from) })
 	return l, unmanaged, nil
 }
 
-// create adds t's partition for p. It attaches a new table rather than
+// create adds t's partition for w. It attaches a new table rather than
 // using CREATE TABLE ... PARTITION OF, which would lock out readers and
 // writers of the parent; ATTACH does not. The columns' identity is left out
 // of the copy: rows inserted through the parent take it from there.
-func (m *Maintainer) create(ctx context.Context, t Table, schema string, p period) error {
-	return m.inTx(ctx, func(tx *gorm.DB) error {
-		parent, name := qualified(schema, t.Name), qualified(schema, t.Granularity.partitionName(t.Name, p))
+//
+// With a DEFAULT partition, its rows for the period move to the new one first
+// (moved says how many), as Postgres refuses the partition otherwise. The
+// table's writers wait from before that until the end: a row sent to the
+// DEFAULT partition meanwhile would be refused once the new one is attached.
+func (m *Maintainer) create(ctx context.Context, t Table, have layout, w sizedPeriod) (moved int64, err error) {
+	err = m.inTx(ctx, func(tx *gorm.DB) error {
+		parent, name := qualified(have.schema, t.Name), qualified(have.schema, w.size.partitionName(t.Name, w.period))
+		if have.fallback != "" {
+			if err := lockWithDefault(tx, t, have); err != nil {
+				return err
+			}
+		}
 		if err := tx.Exec("CREATE TABLE " + name + " (LIKE " + parent + " INCLUDING ALL EXCLUDING IDENTITY)").Error; err != nil {
 			return err
 		}
-		return tx.Exec("ALTER TABLE " + parent + " ATTACH PARTITION " + name + " " + p.bound()).Error
+		if have.fallback != "" {
+			if moved, err = moveRows(tx, have, name, w.period); err != nil {
+				return fmt.Errorf("move rows out of the DEFAULT partition: %w", err)
+			}
+		}
+		return tx.Exec("ALTER TABLE " + parent + " ATTACH PARTITION " + name + " " + w.period.bound()).Error
 	})
+	return moved, err
+}
+
+// lockWithDefault holds up t's writers, then everyone's use of its DEFAULT
+// partition, which ATTACH locks as well. The parent first, the order writers
+// lock in.
+func lockWithDefault(tx *gorm.DB, t Table, have layout) error {
+	if err := tx.Exec("LOCK TABLE ONLY " + qualified(have.schema, t.Name) + " IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+		return err
+	}
+	if err := tx.Exec(fmt.Sprintf("SET LOCAL lock_timeout = %d", fallbackLockTimeout.Milliseconds())).Error; err != nil {
+		return err
+	}
+	if err := tx.Exec("LOCK TABLE ONLY " + qualified(have.schema, have.fallback) + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+		return err
+	}
+	locked, _, err := readLayout(tx, t)
+	if err != nil {
+		return err
+	}
+	if locked.fallback != have.fallback {
+		return errors.New("its DEFAULT partition changed since it was inspected")
+	}
+	return nil
+}
+
+// moveRows moves the DEFAULT partition's rows for p to the table called name.
+// By column name: a table attached as a partition can have its columns in
+// another order.
+func moveRows(tx *gorm.DB, have layout, name string, p period) (int64, error) {
+	from := qualified(have.schema, have.fallback)
+	var names []string
+	if err := tx.Raw(`SELECT attname FROM pg_attribute WHERE attrelid = ?::regclass
+		AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum`, from).Scan(&names).Error; err != nil {
+		return 0, err
+	}
+	for i := range names {
+		names[i] = quote(names[i])
+	}
+	columns, key := strings.Join(names, ", "), quote(have.key)
+	res := tx.Exec("WITH moved AS (DELETE FROM "+from+" WHERE "+key+" >= ? AND "+key+" < ? RETURNING "+columns+")"+
+		" INSERT INTO "+name+" ("+columns+") SELECT "+columns+" FROM moved", p.from, p.to)
+	return res.RowsAffected, res.Error
 }
 
 // drop drops part, once it holds the locks under which nothing about it can

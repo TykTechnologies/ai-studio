@@ -173,7 +173,7 @@ func idjagScope(granted, requested string) (string, *IDJAGRefusal) {
 	if refusal != nil {
 		return "", refusal
 	}
-	if err := CheckLLMScope(scope, models.SignInBinding{}); err != nil {
+	if err := CheckLLMScope(scope, models.AccessTokenGrantIDJAG, models.SignInBinding{}); err != nil {
 		return "", &IDJAGRefusal{Status: 400, Code: "invalid_scope",
 			Description: "Scope llm is issued only to the sign-in clients of coding agents.",
 			Reason:      "the llm scope was asked of the jwt-bearer grant"}

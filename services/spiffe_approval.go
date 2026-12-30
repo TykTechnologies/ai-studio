@@ -26,7 +26,7 @@ func ApproveSPIFFEBindings(tx *gorm.DB, ids []uint, approverID uint) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := requireSPIFFEApprover(tx, approverID); err != nil {
+	if err := requireAdminApprover(tx, approverID, ErrSPIFFEApprovalNeedsAdmin); err != nil {
 		return err
 	}
 	bindings := func() *gorm.DB {
@@ -49,18 +49,18 @@ func ApproveSPIFFEBindings(tx *gorm.DB, ids []uint, approverID uint) error {
 	return nil
 }
 
-// requireSPIFFEApprover answers ErrSPIFFEApprovalNeedsAdmin unless userID is
-// an enabled administrator.
-func requireSPIFFEApprover(db *gorm.DB, userID uint) error {
+// requireAdminApprover answers refusal unless userID is an enabled
+// administrator; 0, nobody, never is one.
+func requireAdminApprover(db *gorm.DB, userID uint, refusal error) error {
 	if userID == 0 {
-		return ErrSPIFFEApprovalNeedsAdmin
+		return refusal
 	}
 	var n int64
 	if err := db.Model(&models.User{}).Where("id = ? AND is_admin = ? AND disabled = ?", userID, true, false).Count(&n).Error; err != nil {
 		return err
 	}
 	if n == 0 {
-		return ErrSPIFFEApprovalNeedsAdmin
+		return refusal
 	}
 	return nil
 }

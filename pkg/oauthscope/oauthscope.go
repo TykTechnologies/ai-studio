@@ -31,13 +31,16 @@ const (
 	LLM = "llm"
 )
 
-// Supported is what /.well-known/oauth-authorization-server advertises as
-// scopes_supported, and what an authorization request is validated against.
+// Supported is every scope this platform issues, and what an authorization
+// request is validated against.
 var Supported = []string{OpenID, Profile, Email, MCP, LLM}
 
 // Advertised is what the root /.well-known/oauth-authorization-server lists
-// as scopes_supported: every scope but llm, which only the sign-in clients
-// under /x/{agent-type}/ are issued (and their own metadata lists).
+// as scopes_supported: every scope but llm. Only the sign-in clients under
+// /x/{agent-type}/ (their own metadata lists it) and Workload Authorization
+// Grants are issued llm. It stays out while an issuer accepts those grants too:
+// /oauth/authorize refuses llm to any other client, so one that asks for every
+// listed scope could not sign in. RFC 8414 lets a server leave scopes out.
 var Advertised = []string{OpenID, Profile, Email, MCP}
 
 // Resource is what the gateway's /.well-known/oauth-protected-resource

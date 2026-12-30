@@ -1424,7 +1424,7 @@ func (a *API) getUserAppUsage(c *gin.Context) {
 
 	// Get analytics data
 	appIDPtr := uint(appID)
-	chartData, err := analytics.GetUsage(a.service.DB, startDate, endDate, "", nil, &appIDPtr, nil, "")
+	chartData, err := analytics.GetUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, "", nil, &appIDPtr, nil, "")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
@@ -1501,7 +1501,7 @@ func (a *API) getUserAppInteractions(c *gin.Context) {
 	}
 
 	// Get analytics data
-	chartData, err := analytics.GetAppInteractionsOverTime(a.service.DB, startDate, endDate, uint(appID))
+	chartData, err := analytics.GetAppInteractionsOverTime(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, uint(appID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`

@@ -59,21 +59,34 @@ func writeEventually(t *testing.T, db *gorm.DB, note string) time.Duration {
 	return 0
 }
 
+func readNotes(n *containers.PostgresNode) (string, error) {
+	return n.SQL(context.Background(), "SELECT COALESCE(string_agg(note, ',' ORDER BY id), '') FROM rig_smoke")
+}
+
 func notes(t *testing.T, n *containers.PostgresNode) string {
 	t.Helper()
-	out, err := n.SQL(context.Background(), "SELECT COALESCE(string_agg(note, ',' ORDER BY id), '') FROM rig_smoke")
+	out, err := readNotes(n)
 	if err != nil {
 		t.Fatalf("%s: read rows: %v", n.Name(), err)
 	}
 	return out
 }
 
-func eventually(t *testing.T, what string, cond func() bool) {
+// waitForNotes waits until n's rows are want. A failed read is retried too: a
+// standby may not even have the table yet.
+func waitForNotes(t *testing.T, what string, n *containers.PostgresNode, want string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
+	for {
+		got, err := readNotes(n)
+		if err == nil && got == want {
+			return
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			if err != nil {
+				t.Fatalf("timed out waiting for %s: %s: read rows: %v", what, n.Name(), err)
+			}
+			t.Fatalf("timed out waiting for %s: %s rows = %q, want %q", what, n.Name(), got, want)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -184,7 +197,7 @@ func TestPostgresPair_Switchover(t *testing.T) {
 		t.Fatalf("rows after switchover = %q, want %q", got, want)
 	}
 	writeEventually(t, db, "after")
-	eventually(t, "the new standby to receive the write", func() bool { return notes(t, pair.A()) == want+",after" })
+	waitForNotes(t, "the new standby to receive the write", pair.A(), want+",after")
 }
 
 func TestPostgresPair_DemoteKeepsConnectionsOpen(t *testing.T) {
@@ -256,7 +269,7 @@ func TestPostgresPair_DetachStandbyLosesLaterCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeEventually(t, db, "kept")
-	eventually(t, "the standby to receive the first row", func() bool { return notes(t, pair.B()) == "kept" })
+	waitForNotes(t, "the standby to receive the first row", pair.B(), "kept")
 
 	if err := pair.DetachStandby(ctx); err != nil {
 		t.Fatal(err)
@@ -290,7 +303,7 @@ func TestPostgresPair_DetachStandbyLosesLaterCommits(t *testing.T) {
 	if err := pair.RejoinOldPrimary(ctx); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the rebuilt standby to match", func() bool { return notes(t, pair.A()) == "kept,reused" })
+	waitForNotes(t, "the rebuilt standby to match", pair.A(), "kept,reused")
 }
 
 func TestPostgresPair_ClockOffsetPerNode(t *testing.T) {

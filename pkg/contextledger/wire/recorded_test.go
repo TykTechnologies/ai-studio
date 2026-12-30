@@ -56,6 +56,7 @@ func TestRecordedCalls(t *testing.T) {
 			key, err := contextledger.NewKey(3, make([]byte, contextledger.KeySize))
 			require.NoError(t, err)
 			rec.SetKey(key, 5)
+			rec.SetToolPins(true)
 
 			var calls []*Call
 			for i, more := range []string{"", tc.more} {
@@ -78,7 +79,8 @@ func TestRecordedCalls(t *testing.T) {
 				case <-time.After(10 * time.Second):
 					t.Fatal("not recorded")
 				}
-				want := &Call{Call: &e.Call}
+				want := &Call{Call: &e.Call, Tools: e.Tools}
+				assert.Equal(t, i == 0, len(e.Tools) > 0, "the definitions come once")
 				for i := range e.Blocks {
 					want.Blocks = append(want.Blocks, &e.Blocks[i].LedgerBlock)
 				}

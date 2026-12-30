@@ -67,7 +67,7 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 		return
 	}
 
-	usage, err := analytics.GetIdentityUsage(a.service.DB, startDate, endDate, groupBy, f)
+	usage, err := analytics.GetIdentityUsage(a.service.DB.WithContext(c.Request.Context()), startDate, endDate, groupBy, f)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {

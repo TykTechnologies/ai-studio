@@ -22,7 +22,7 @@ const maxPendingChanges = 200
 
 // PendingChange is one object that changed since the last push.
 type PendingChange struct {
-	Type string `json:"type"` // llm, app, filter, tool, datasource, plugin, model_router, semantic_router, model_price, oauth_client, access_token
+	Type string `json:"type"` // llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
 	// ID and Name are left out (Hidden set) for an object the caller cannot
 	// see: an App or router in a Workspace their read does not cover.
 	ID     uint      `json:"id,omitempty"`   // object id
@@ -31,7 +31,7 @@ type PendingChange struct {
 	At     time.Time `json:"at"`             // when that change happened
 	// WorkspaceID is the Workspace that owns the object (a stored 0 reads
 	// as the Default workspace); nil for types with no owning Workspace
-	// (plugin, model_price, oauth_client, access_token).
+	// (plugin, model_price).
 	WorkspaceID   *uint  `json:"workspace_id"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
 	// Hidden marks a change whose object the caller cannot see; its type,
@@ -94,20 +94,19 @@ const (
 // (workspace_id, 0 read as the Default workspace); a change on a stamped
 // type is foreign to a push limited to another Workspace. Every other type
 // is foreign to every Workspace-limited push (fail closed: a source added
-// later stains until someone decides otherwise), except those marked
-// neverStains: oauth_client and access_token, runtime artifacts of OAuth
-// flows with no owner.
+// later stains until someone decides otherwise).
 type pendingChangeSource struct {
-	typ         string
-	model       interface{}
-	nameExpr    string
-	namespaced  bool
-	stamped     bool
-	neverStains bool
+	typ        string
+	model      interface{}
+	nameExpr   string
+	namespaced bool
+	stamped    bool
 }
 
 // pendingChangeSources mirrors what grpc.ControlServer.getConfigurationSnapshot
 // puts on the wire, plus LLMs (apps reference them). Keep the two in step.
+// OAuth clients and access tokens are left out: an edge gets them on demand
+// (ValidateAccessToken), so they never wait for a push.
 var pendingChangeSources = []pendingChangeSource{
 	{typ: "llm", model: &models.LLM{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "app", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true},
@@ -123,8 +122,6 @@ var pendingChangeSources = []pendingChangeSource{
 	// them; an edit changes those without touching their rows.
 	{typ: "embedder", model: &models.Embedder{}, nameExpr: "name", namespaced: false, stamped: true},
 	{typ: "model_price", model: &models.ModelPrice{}, nameExpr: "vendor || '/' || model_name", namespaced: false},
-	{typ: "oauth_client", model: &models.OAuthClient{}, nameExpr: "client_name", namespaced: false, neverStains: true},
-	{typ: "access_token", model: &models.AccessToken{}, nameExpr: "client_id", namespaced: false, neverStains: true},
 }
 
 // PendingStampedTypes lists the pending-change types that report an owning
@@ -152,15 +149,12 @@ func pendingSourceByType(typ string) (pendingChangeSource, bool) {
 // PendingChangeIsForeign reports whether a pending change is foreign to a
 // push limited to workspaceID: a change on a stamped type owned by another
 // Workspace, or on any unstamped type (plugin, model_price: global
-// configuration). OAuth clients and access tokens never are. An unknown
-// type is foreign (fail closed).
+// configuration). An unknown type is foreign (fail closed).
 func PendingChangeIsForeign(typ string, changeWorkspaceID *uint, workspaceID uint) bool {
 	src, ok := pendingSourceByType(typ)
 	switch {
 	case !ok:
 		return true
-	case src.neverStains:
-		return false
 	case !src.stamped:
 		return true
 	}
@@ -381,12 +375,6 @@ func (s *SyncStatusService) pendingReference(namespace string) (since, lastPush 
 	return since, lastPush, baseline, nil
 }
 
-// pendingSince is pendingReference without the last push.
-func (s *SyncStatusService) pendingSince(namespace string) (*time.Time, string, error) {
-	since, _, baseline, err := s.pendingReference(models.CanonicalNamespace(namespace))
-	return since, baseline, err
-}
-
 // pendingRows runs one query over every source table: a UNION ALL of the
 // per-table candidate selects, ordered newest-first by the time the change
 // will be reported with (deletion time for a deleted row, otherwise its
@@ -401,7 +389,7 @@ func (s *SyncStatusService) pendingRows(namespace string, since *time.Time, defa
 		// listing order is updated_at, on the pending-change index), so no
 		// table is read and sorted in full; the global newest are among
 		// them. The uncapped count comes from pendingTotals instead.
-		union, args, err := s.pendingUnionOf(namespace, since, defaultWorkspaceID, false, includeAllSources, maxPendingChanges)
+		union, args, err := s.pendingUnionOf(namespace, since, defaultWorkspaceID, false, maxPendingChanges)
 		if err != nil {
 			return nil, err
 		}
@@ -439,40 +427,14 @@ type pendingTotal struct {
 // and owning Workspace. The union is the listing's, narrowed to the rows
 // classifyPendingChange reports (a row deleted at or before the reference
 // point is no change), so the counts agree with what is listed.
-//
-// With no reference point (since nil: a first push) every live row is a
-// change, so the neverStains sources (OAuth clients and access tokens, which
-// can be large and carry no Workspace) are left out of the union and counted
-// with a plain COUNT(*) each instead: the union does not scan them a second
-// time for a GROUP BY.
 func (s *SyncStatusService) pendingTotals(namespace string, since *time.Time, defaultWorkspaceID uint) ([]pendingTotal, error) {
-	var counted []pendingChangeSource
-	include := func(src pendingChangeSource) bool { return true }
-	if since == nil {
-		include = func(src pendingChangeSource) bool { return !src.neverStains }
-		for _, src := range pendingChangeSources {
-			if src.neverStains {
-				counted = append(counted, src)
-			}
-		}
-	}
-	union, args, err := s.pendingUnionOf(namespace, since, defaultWorkspaceID, true, include, 0)
+	union, args, err := s.pendingUnionOf(namespace, since, defaultWorkspaceID, true, 0)
 	if err != nil {
 		return nil, err
 	}
 	var totals []pendingTotal
 	if err := s.db.Raw("SELECT c.typ, c.ws, COUNT(*) AS n FROM ("+union+") AS c GROUP BY c.typ, c.ws", args...).Scan(&totals).Error; err != nil {
 		return nil, err
-	}
-	for _, src := range counted {
-		// Not namespaced and unstamped: live rows, no Workspace.
-		var n int64
-		if err := s.db.Model(src.model).Count(&n).Error; err != nil {
-			return nil, err
-		}
-		if n > 0 {
-			totals = append(totals, pendingTotal{Typ: src.typ, N: n})
-		}
 	}
 	return totals, nil
 }
@@ -492,21 +454,16 @@ func (s *SyncStatusService) pendingTotals(namespace string, since *time.Time, de
 // so a row created after the push is also updated after it, and a soft
 // delete leaves updated_at alone.
 func (s *SyncStatusService) pendingUnion(namespace string, since *time.Time, defaultWorkspaceID uint, exact bool) (string, []interface{}, error) {
-	return s.pendingUnionOf(namespace, since, defaultWorkspaceID, exact, includeAllSources, 0)
+	return s.pendingUnionOf(namespace, since, defaultWorkspaceID, exact, 0)
 }
 
-func includeAllSources(pendingChangeSource) bool { return true }
-
-// pendingUnionOf is pendingUnion over the sources include accepts. With
+// pendingUnionOf is pendingUnion with a limit on each branch: with
 // branchLimit > 0 each branch keeps only its branchLimit most recently
 // updated rows.
-func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, defaultWorkspaceID uint, exact bool, include func(pendingChangeSource) bool, branchLimit int) (string, []interface{}, error) {
+func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, defaultWorkspaceID uint, exact bool, branchLimit int) (string, []interface{}, error) {
 	branches := make([]string, 0, len(pendingChangeSources))
 	args := make([]interface{}, 0, 4*len(pendingChangeSources))
 	for _, src := range pendingChangeSources {
-		if !include(src) {
-			continue
-		}
 		table, err := tableOf(s.db, src.model)
 		if err != nil {
 			return "", nil, err

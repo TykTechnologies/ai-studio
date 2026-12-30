@@ -1508,8 +1508,11 @@ type FilterConfig struct {
 	ResponseFilter bool                   `protobuf:"varint,11,opt,name=response_filter,json=responseFilter,proto3" json:"response_filter,omitempty"` // true = response filter, false = request filter
 	Kind           string                 `protobuf:"bytes,12,opt,name=kind,proto3" json:"kind,omitempty"`                                            // "script" (default) or "guardrail"
 	Config         string                 `protobuf:"bytes,13,opt,name=config,proto3" json:"config,omitempty"`                                        // JSON guardrails.Config for a guardrail filter, connection secrets resolved
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// "log_only" for a filter that only records what it would have done; empty
+	// means "enforce". Sent only to edges that report log_only_filters_v1.
+	Mode          string `protobuf:"bytes,14,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FilterConfig) Reset() {
@@ -1629,6 +1632,13 @@ func (x *FilterConfig) GetKind() string {
 func (x *FilterConfig) GetConfig() string {
 	if x != nil {
 		return x.Config
+	}
+	return ""
+}
+
+func (x *FilterConfig) GetMode() string {
+	if x != nil {
+		return x.Mode
 	}
 	return ""
 }
@@ -3174,7 +3184,9 @@ type ConfigurationSnapshot struct {
 	// Tool and Datasource configurations
 	Tools       []*ToolConfig       `protobuf:"bytes,11,rep,name=tools,proto3" json:"tools,omitempty"`
 	Datasources []*DatasourceConfig `protobuf:"bytes,12,rep,name=datasources,proto3" json:"datasources,omitempty"`
-	// OAuth state for MCP authentication on edges
+	// OAuth state for MCP authentication on edges. Outside the checksum: an
+	// edge asks for a token it does not know (ValidateAccessToken) and gets
+	// its client with it.
 	OauthClients    []*OAuthClientConfig    `protobuf:"bytes,13,rep,name=oauth_clients,json=oauthClients,proto3" json:"oauth_clients,omitempty"`
 	AccessTokens    []*AccessTokenConfig    `protobuf:"bytes,14,rep,name=access_tokens,json=accessTokens,proto3" json:"access_tokens,omitempty"`
 	SemanticRouters []*SemanticRouterConfig `protobuf:"bytes,15,rep,name=semantic_routers,json=semanticRouters,proto3" json:"semantic_routers,omitempty"` // Enterprise: Semantic routers
@@ -3223,11 +3235,11 @@ type ConfigurationSnapshot struct {
 	ProjectSettings *ProjectSettingsConfig `protobuf:"bytes,25,opt,name=project_settings,json=projectSettings,proto3" json:"project_settings,omitempty"`
 	// Agent Apps (TAS-84 D1 option D): every agent App the snapshot's
 	// namespace may serve, whatever its status, with its approved identity
-	// bindings. Apps are outside the checksum, so an agent's status and
-	// bindings travel here, where they count: suspending, reactivating or
-	// revoking an agent, or changing its bindings, marks edges pending. An
-	// edge resolves a request's Agent from these and refuses a suspended or
-	// revoked one (agent_suspended). Edges released before it ignore it.
+	// bindings. Outside the checksum, as Apps are: connected edges get every
+	// change live (TokenBindingTable.agents, repaired by the heartbeat's
+	// agents_hash), so one never waits for a push. An edge resolves a
+	// request's Agent from these and refuses a suspended or revoked one
+	// (agent_suspended). Edges released before it ignore it.
 	AgentApps []*AgentAppConfig `protobuf:"bytes,26,rep,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
 	// user.id on the edge's live gateway spans (TAS-119, identity contract
 	// section 8), set only by an Enterprise hub whose own live spans carry
@@ -3674,9 +3686,14 @@ type ContextLedgerConfig struct {
 	KnownFingerprints []*KnownFingerprintConfig `protobuf:"bytes,5,rep,name=known_fingerprints,json=knownFingerprints,proto3" json:"known_fingerprints,omitempty"`
 	// The decision model for blocks the rules and known_fingerprints leave open.
 	// Absent: none is asked. Edges released before it ignore it.
-	Classifier    *LedgerClassifierConfig `protobuf:"bytes,6,opt,name=classifier,proto3" json:"classifier,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Classifier *LedgerClassifierConfig `protobuf:"bytes,6,opt,name=classifier,proto3" json:"classifier,omitempty"`
+	// The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
+	// 0, or a version the edge does not have: it sends none.
+	ToolPinVersion uint32 `protobuf:"varint,7,opt,name=tool_pin_version,json=toolPinVersion,proto3" json:"tool_pin_version,omitempty"`
+	// The same for LedgerCallProto.instruction_files (contextledger.FilesVersion).
+	InstructionFileVersion uint32 `protobuf:"varint,8,opt,name=instruction_file_version,json=instructionFileVersion,proto3" json:"instruction_file_version,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ContextLedgerConfig) Reset() {
@@ -3749,6 +3766,20 @@ func (x *ContextLedgerConfig) GetClassifier() *LedgerClassifierConfig {
 		return x.Classifier
 	}
 	return nil
+}
+
+func (x *ContextLedgerConfig) GetToolPinVersion() uint32 {
+	if x != nil {
+		return x.ToolPinVersion
+	}
+	return 0
+}
+
+func (x *ContextLedgerConfig) GetInstructionFileVersion() uint32 {
+	if x != nil {
+		return x.InstructionFileVersion
+	}
+	return 0
 }
 
 // LedgerClassifierConfig is the decision model an edge asks for the category of
@@ -5568,7 +5599,7 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
-	"\x11cache_write_1h_pt\x18\f \x01(\x01R\x0ecacheWrite1hPt\"\xac\x03\n" +
+	"\x11cache_write_1h_pt\x18\f \x01(\x01R\x0ecacheWrite1hPt\"\xc0\x03\n" +
 	"\fFilterConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5586,7 +5617,8 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12'\n" +
 	"\x0fresponse_filter\x18\v \x01(\bR\x0eresponseFilter\x12\x12\n" +
 	"\x04kind\x18\f \x01(\tR\x04kind\x12\x16\n" +
-	"\x06config\x18\r \x01(\tR\x06config\"\xaa\x06\n" +
+	"\x06config\x18\r \x01(\tR\x06config\x12\x12\n" +
+	"\x04mode\x18\x0e \x01(\tR\x04mode\"\xaa\x06\n" +
 	"\fPluginConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5818,7 +5850,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\rbundle_source\x18\x05 \x01(\tR\fbundleSource\x12#\n" +
 	"\rstatic_bundle\x18\x06 \x01(\tR\fstaticBundle\x12.\n" +
 	"\x13bundle_endpoint_url\x18\a \x01(\tR\x11bundleEndpointUrl\x12\x1b\n" +
-	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\xbb\x02\n" +
+	"\tca_bundle\x18\b \x01(\tR\bcaBundle\"\x9f\x03\n" +
 	"\x13ContextLedgerConfig\x12\x1d\n" +
 	"\n" +
 	"fp_version\x18\x01 \x01(\rR\tfpVersion\x12\x15\n" +
@@ -5828,7 +5860,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x12known_fingerprints\x18\x05 \x03(\v2$.microgateway.KnownFingerprintConfigR\x11knownFingerprints\x12D\n" +
 	"\n" +
 	"classifier\x18\x06 \x01(\v2$.microgateway.LedgerClassifierConfigR\n" +
-	"classifier\"\xcb\x01\n" +
+	"classifier\x12(\n" +
+	"\x10tool_pin_version\x18\a \x01(\rR\x0etoolPinVersion\x128\n" +
+	"\x18instruction_file_version\x18\b \x01(\rR\x16instructionFileVersion\"\xcb\x01\n" +
 	"\x16LedgerClassifierConfig\x12\x15\n" +
 	"\x06llm_id\x18\x01 \x01(\rR\x05llmId\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x16\n" +

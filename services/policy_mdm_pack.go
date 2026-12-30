@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/services/mdmpack"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 )
 
 // PolicyMDMPackInput says what machines a pack is for.
@@ -50,6 +51,9 @@ func (s *PolicyPackService) MDMPack(packs mdmpack.Service, id string, in PolicyM
 	if agent.Refused != "" {
 		return nil, policyPackInvalid("%s gets no settings from this policy: %s", in.AgentType, agent.Refused)
 	}
+	if in.Delivery == emit.Served && !slices.Contains(managedAgentTypes, in.AgentType) {
+		return nil, policyPackInvalid("%s", notServed(in.AgentType))
+	}
 	// What only concerns another platform is not about these machines.
 	elsewhere := func(w emit.Warning) bool { return w.Platform != "" && w.Platform != string(in.Platform) }
 	agent.Warnings = slices.DeleteFunc(agent.Warnings, elsewhere)
@@ -59,9 +63,18 @@ func (s *PolicyPackService) MDMPack(packs mdmpack.Service, id string, in PolicyM
 	if agent.NeedsConfirmation && !slices.Contains(in.Confirmed, in.AgentType) {
 		return nil, &PolicyConfirmationError{Reports: []AgentPolicyReport{agent.AgentPolicyReport}}
 	}
+	v, err := s.Version(id, in.Version)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := toolrules.Seed(s.db, in.StudioURL, in.AgentType, v)
+	if err != nil {
+		return nil, err
+	}
 	pack, err := packs.Build(mdmpack.Input{
 		PackID: id, Version: in.Version, Checksum: preview.Checksum,
 		AgentType: in.AgentType, Platform: in.Platform, Delivery: agent.Delivery,
+		StudioURL: in.StudioURL, Seed: seed,
 		Files: agent.Files, Warnings: agent.Warnings, NotEnforced: agent.NotEnforced,
 	})
 	if errors.Is(err, mdmpack.ErrNothing) {

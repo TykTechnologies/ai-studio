@@ -70,6 +70,8 @@ type AgentSetupInput struct {
 	// project's, and empty for the setup of an App.
 	ProjectID   uint
 	ProjectCode string
+	// UserID is who sets the agent up: the policy may be that of a team.
+	UserID uint
 	// ProviderIDs are the model providers that the project or the App may use.
 	ProviderIDs []uint
 	// ProviderID is the one the user picked, 0 for none.
@@ -173,7 +175,7 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 	if len(names) > 0 {
 		out.Name = names[0]
 	}
-	policy, assigned, err := setupPolicy(db, a.agentType, in.ProjectID)
+	policy, assigned, err := setupPolicy(db, a.agentType, in.ProjectID, in.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -312,15 +314,15 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 	return ""
 }
 
-// setupPolicy returns the policy in force for agentType in the project, or
-// Studio-wide if projectID is 0. Without one it is the headers that name the
+// setupPolicy returns the policy in force for the user's agentType in the
+// project, or outside any if projectID is 0. Without one it is the headers that name the
 // project, if there is one, and the agent, and Claude Code's hint headers.
-func setupPolicy(db *gorm.DB, agentType string, projectID uint) (*agentpolicy.Policy, *SetupPolicy, error) {
+func setupPolicy(db *gorm.DB, agentType string, projectID, userID uint) (*agentpolicy.Policy, *SetupPolicy, error) {
 	var project *uint
 	if projectID != 0 {
 		project = &projectID
 	}
-	a, err := models.ResolveAgentPolicy(db, agentType, project)
+	a, err := models.ResolveAgentPolicy(db, agentType, project, userID)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		return &agentpolicy.Policy{SchemaVersion: 1, Headers: &agentpolicy.Headers{
 			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: project != nil, AgentType: true,

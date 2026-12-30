@@ -1,0 +1,114 @@
+package models
+
+import (
+	"errors"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// How budgets behave when they fill up (Enterprise, TAS-113 and TAS-115).
+
+// BudgetScope is whose budget a BudgetBehaviour is about.
+type BudgetScope string
+
+const (
+	BudgetScopeApp           BudgetScope = "app"            // App.ID
+	BudgetScopeLLM           BudgetScope = "llm"            // LLM.ID
+	BudgetScopeTeam          BudgetScope = "team"           // Group.ID
+	BudgetScopeProject       BudgetScope = "project"        // Project.ID
+	BudgetScopeProjectMember BudgetScope = "project_member" // ProjectMember.ID
+	BudgetScopeIdentity      BudgetScope = "identity"       // IdentityBudget.ID
+)
+
+const (
+	// BudgetModeEnforce refuses requests over the budget; BudgetModeLogOnly
+	// only records that it would have (BudgetLogOnlyHit).
+	BudgetModeEnforce = "enforce"
+	BudgetModeLogOnly = "log_only"
+
+	// BudgetActionBlock refuses requests; BudgetActionDowngrade sends them to
+	// a cheaper model.
+	BudgetActionBlock     = "block"
+	BudgetActionDowngrade = "downgrade"
+)
+
+// ErrBudgetModeScope refuses a mode for a team or project, which have an
+// enforcement setting already (TeamBudget, Project).
+var ErrBudgetModeScope = errors.New("team and project budgets have an enforcement setting; a budget mode does not apply to them")
+
+// BudgetExhaustion is what happens once a budget or cap is used up. Like a
+// budget, an amount has no currency: it is in that of the spend.
+type BudgetExhaustion struct {
+	Action string `json:"action" gorm:"size:16;not null;default:'block'"`
+	// Model and HardLimit are for a downgrade: the model used instead, and the
+	// amount at which requests are refused after all.
+	Model     string   `json:"model" gorm:"size:255;not null;default:''"`
+	HardLimit *float64 `json:"hard_limit,omitempty"`
+}
+
+// BudgetBehaviour changes how one budget behaves. Without a row it alerts and
+// refuses as it always did.
+type BudgetBehaviour struct {
+	ID      uint        `json:"id" gorm:"primaryKey"`
+	Scope   BudgetScope `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_budget_behaviours_scope,priority:1"`
+	ScopeID uint        `json:"scope_id" gorm:"not null;uniqueIndex:idx_budget_behaviours_scope,priority:2"`
+	// Thresholds are the percentages that alert; empty is the default.
+	Thresholds []int `json:"thresholds" gorm:"type:text;serializer:json"`
+	// Mode is "" for the default, BudgetModeEnforce, and always for a team or
+	// project.
+	Mode string `json:"mode" gorm:"size:16;not null;default:''"`
+	BudgetExhaustion
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName pins the table name.
+func (BudgetBehaviour) TableName() string { return "budget_behaviours" }
+
+// BeforeSave refuses a mode where none applies.
+func (b *BudgetBehaviour) BeforeSave(*gorm.DB) error {
+	if b.Mode != "" && (b.Scope == BudgetScopeTeam || b.Scope == BudgetScopeProject) {
+		return ErrBudgetModeScope
+	}
+	return nil
+}
+
+// Scopes of a SessionCap.
+const (
+	SessionCapProject   = "project"    // Project.ID, in decimal
+	SessionCapAgentType = "agent_type" // CatalogAgentType.ID
+)
+
+// SessionCap limits what one coding session may spend, as protection against
+// runaways: the client names its session and autonomy class, so a cap only
+// ever adds to the budgets, and never raises one.
+type SessionCap struct {
+	ID      uint   `json:"id" gorm:"primaryKey"`
+	Scope   string `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_session_caps_scope,priority:1"`
+	ScopeID string `json:"scope_id" gorm:"size:64;not null;uniqueIndex:idx_session_caps_scope,priority:2"`
+	// AutonomyClass is an Autonomy, "" for every session without a cap for its
+	// own class.
+	AutonomyClass Autonomy `json:"autonomy_class" gorm:"size:16;not null;default:'';uniqueIndex:idx_session_caps_scope,priority:3"`
+	Amount        float64  `json:"amount" gorm:"not null"`
+	BudgetExhaustion
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName pins the table name.
+func (SessionCap) TableName() string { return "session_caps" }
+
+// BudgetLogOnlyHit counts the requests a log-only budget would have refused in
+// one budget period.
+type BudgetLogOnlyHit struct {
+	Scope       BudgetScope `json:"scope" gorm:"primaryKey;size:16"`
+	ScopeID     uint        `json:"scope_id" gorm:"primaryKey;autoIncrement:false"`
+	PeriodStart time.Time   `json:"period_start" gorm:"primaryKey"`
+	Count       int64       `json:"count" gorm:"not null;default:0"`
+	FirstSeenAt time.Time   `json:"first_seen_at" gorm:"not null"`
+	LastSeenAt  time.Time   `json:"last_seen_at" gorm:"not null"`
+}
+
+// TableName pins the table name.
+func (BudgetLogOnlyHit) TableName() string { return "budget_log_only_hits" }

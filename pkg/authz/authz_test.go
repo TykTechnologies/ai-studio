@@ -258,3 +258,25 @@ func TestDenied_Body(t *testing.T) {
 	assert.Equal(t, "", b.Errors[0].Permission)
 	assert.Contains(t, b.Errors[0].Detail, "administrator")
 }
+
+// Connector keys and alert approval take an administrator, or a role that
+// names the permission: the roles derived with Filter only read.
+func TestAgentGovernancePermissions(t *testing.T) {
+	filtered := map[Permission]bool{}
+	for _, p := range Filter(func(Resource, Action) bool { return true }) {
+		filtered[p] = true
+	}
+	for _, p := range []Permission{Read("tool-decisions"), Read("agent-integrity"), Read("vendor-usage")} {
+		assert.True(t, p.Valid(), p)
+		assert.True(t, filtered[p], p)
+	}
+	for _, p := range []Permission{Write("agent-integrity"), Write("vendor-usage"), Delete("vendor-usage"), Execute("vendor-usage")} {
+		assert.True(t, p.Valid(), p)
+		assert.False(t, filtered[p], p)
+	}
+	assert.False(t, Write("tool-decisions").Valid())
+	r, ok := ResourceByKey("vendor-usage")
+	assert.True(t, ok)
+	assert.True(t, r.Sensitive)
+	assert.True(t, r.Privileged)
+}

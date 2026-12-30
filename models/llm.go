@@ -287,8 +287,12 @@ func (l *LLMs) GetLLMCount(db *gorm.DB) (int64, error) {
 }
 
 func GetTotalTokens(db *gorm.DB) (int64, error) {
+	src, err := ReadUsage(db, time.Time{}, time.Time{})
+	if err != nil {
+		return 0, err
+	}
 	var totalTokens int64
-	err := db.Model(&LLMChatRecord{}).
+	err = src.Query.
 		Select("COALESCE(SUM(total_tokens), 0) as total_tokens").
 		Scan(&totalTokens).Error
 
@@ -296,8 +300,12 @@ func GetTotalTokens(db *gorm.DB) (int64, error) {
 }
 
 func GetTotalTokensByInteractionType(db *gorm.DB, interactionType InteractionType) (int64, error) {
+	src, err := ReadUsage(db, time.Time{}, time.Time{})
+	if err != nil {
+		return 0, err
+	}
 	var totalTokens int64
-	err := db.Model(&LLMChatRecord{}).
+	err = src.Query.
 		Where("interaction_type = ?", interactionType).
 		Select("COALESCE(SUM(total_tokens), 0) as total_tokens").
 		Scan(&totalTokens).Error

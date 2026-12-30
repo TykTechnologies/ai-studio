@@ -559,9 +559,12 @@ type LedgerSettings struct {
 	// Daily rollups before it are never written again. NULL until some went.
 	SessionDaysFrom *time.Time `gorm:"type:date"`
 	// Archive is a LedgerArchive as JSON, "" for none.
-	Archive   string `gorm:"type:text;not null;default:''"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Archive string `gorm:"type:text;not null;default:''"`
+	// RequireApprovedFiles raises an integrity alert for every instruction file
+	// that nobody approved (StoreInstructionFiles).
+	RequireApprovedFiles bool `gorm:"not null;default:false"`
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 // TableName pins the table name.

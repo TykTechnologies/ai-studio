@@ -371,6 +371,8 @@ type Filter struct {
 	// configuration JSON as the hub rendered it for the edge.
 	Kind   string `gorm:"default:'script'" json:"kind"`
 	Config string `gorm:"type:text" json:"config"`
+	// Mode is "enforce" or "log_only", as models.Filter.Mode on the hub.
+	Mode string `gorm:"size:16;not null;default:'enforce'" json:"mode"`
 
 	// Hub-and-Spoke Configuration
 	Namespace      string    `gorm:"default:'';index:idx_filter_namespace" json:"namespace"` // Empty = global, specific = filtered to edge
@@ -696,8 +698,24 @@ type IdentityBudget struct {
 	PeriodStart time.Time
 	PeriodEnd   time.Time
 	Block       string `gorm:"size:255"`
-	UpdatedAt   time.Time
+	// BudgetID is the budget's id on the control plane, 0 from an older one.
+	BudgetID uint `gorm:"not null;default:0"`
+	// MixedCurrency: the spend is in several currencies.
+	MixedCurrency bool `gorm:"not null;default:false"`
+	UpdatedAt     time.Time
 }
+
+// BudgetDetails is what the last budget syncs said of the budgets behind
+// blocks and of the settings of budgets (Enterprise), as JSON in one row with
+// the ID 1. Written only when it changes.
+type BudgetDetails struct {
+	ID        uint   `gorm:"primaryKey;autoIncrement:false"`
+	Data      string `gorm:"type:text;not null"`
+	UpdatedAt time.Time
+}
+
+// TableName pins the table name.
+func (BudgetDetails) TableName() string { return "budget_details" }
 
 // BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
 // key its id) or of an IdentityBudget in one budget period, given in unix
@@ -713,6 +731,17 @@ type BudgetSpend struct {
 	Spent       float64 `gorm:"not null"`
 	// UpdatedAt is when the spend was taken from memory.
 	UpdatedAt time.Time
+}
+
+// SessionSpend is what a coding session has spent, in the unit of its caps
+// (Enterprise, models.SessionCap). The client names the session, so it counts only
+// within its App and resolved user. A row idle for long enough is removed.
+type SessionSpend struct {
+	AppID     uint      `gorm:"primaryKey;autoIncrement:false"`
+	UserID    uint      `gorm:"primaryKey;autoIncrement:false"`
+	SessionID string    `gorm:"primaryKey;size:255"`
+	Spent     float64   `gorm:"not null"`
+	UpdatedAt time.Time `gorm:"index"`
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

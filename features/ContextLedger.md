@@ -61,7 +61,8 @@ Only hub-managed Enterprise Microgateways with the analytics pulse record. Studi
 |---|---|---|
 | Bodies waiting to be read | 64 MiB, 1,024 calls per worker | `queue_full` |
 | Bodies of one call | 16 MiB | `too_large` |
-| Blocks of one call | 20,000 | `too_large` |
+| Blocks of one call | 20,000, counting those that earlier calls had; reading stops there | `too_large` |
+| JSON values of one body, or of the parts kept of a streamed answer | 1,000,000 | `too_large` |
 | Remembered threads | 128 MiB, about 10,000 threads of 480 message blocks; last used kept | The thread's next call is a first call again |
 | Rows waiting for the hub | 64 MiB | `sink_full`; later calls don't build on the refused one |
 | One pulse | 1,000 calls or 4 MiB, every 10 s or sooner | The rest goes in the next |

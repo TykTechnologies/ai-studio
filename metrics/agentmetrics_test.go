@@ -238,3 +238,12 @@ func TestAgentMetrics_ExportedWhateverTheRegistrationOrder(t *testing.T) {
 		}
 	})
 }
+
+// Any client can send the header, so the label is from a fixed list.
+func TestAgentTypeLabel(t *testing.T) {
+	for agentType, want := range map[string]string{"": "none", "claude_code": "claude_code", "generic": "generic", "anything else": "other"} {
+		if got := AgentTypeLabel(agentType); got != want {
+			t.Errorf("AgentTypeLabel(%q) = %q, want %q", agentType, got, want)
+		}
+	}
+}

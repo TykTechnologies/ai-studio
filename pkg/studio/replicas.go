@@ -270,6 +270,7 @@ func (s *Studio) watchRelayedChanges(bus eventbridge.Bus) {
 		}),
 		// Budget checks cache spend per App and team.
 		clearBudgets: newCoalescer("budget cache", 50*time.Millisecond, func() error {
+			service.ClearBudgetBehaviours()
 			if service.Budget != nil {
 				service.Budget.ClearCache()
 			}

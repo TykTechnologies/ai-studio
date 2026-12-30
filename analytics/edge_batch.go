@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -98,7 +99,8 @@ var lastEdgeBatchPrune atomic.Int64
 // with nothing written. A row the database refuses on its own (an edge value
 // over a column's size on Postgres) is left out and logged, as the background
 // writer does for proxy logs, so one bad record cannot keep an edge sending
-// the same batch for a day; any other failure fails the whole batch.
+// the same batch for a day; any other failure fails the whole batch, and the
+// edge sends it again.
 func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bool, error) {
 	if b == nil || b.Key == "" {
 		return false, errors.New("edge batch needs a key")
@@ -112,21 +114,23 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 
 	h.teams.stampBatch(b.ChatRecords)
 	h.agentTypes.flag(b.ChatRecords...)
+	h.repositories.stamp(b.ChatRecords...)
 	h.teams.stampLogs(b.ProxyLogs)
 	markOwnerVisible(b.ComplianceEvents)
 
 	now := time.Now()
 	stored := false
 	refused := 0
-	err := h.createRecordWithRetry(func() error {
-		stored, refused = false, 0
+	var alerts, fileAlerts models.IntegrityOpened
+	store := func() error {
+		stored, refused, alerts, fileAlerts = false, 0, models.IntegrityOpened{}, models.IntegrityOpened{}
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
-			l.ID = 0
+			l.ID, l.Model.ID = 0, 0
 		}
 		for _, r := range b.ChatRecords {
-			r.ID = 0
+			r.ID, r.Model.ID = 0, 0
 		}
 		for _, e := range b.ComplianceEvents {
 			e.ID = 0
@@ -139,10 +143,23 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			if err != nil || !claimed {
 				return err
 			}
-			refused += createRows(tx, b.ProxyLogs, func(l *models.ProxyLog) { l.ID = 0 })
-			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
-			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
-			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
+			for _, create := range []func() (int, error){
+				func() (int, error) { return createRows(tx, b.ProxyLogs, func(l *models.ProxyLog) { l.ID = 0 }) },
+				func() (int, error) { return createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 }) },
+				func() (int, error) {
+					return createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
+				},
+				func() (int, error) { return createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 }) },
+			} {
+				n, err := create()
+				if err != nil {
+					return err
+				}
+				refused += n
+			}
+			if err := h.repositories.hold(tx, repositoryIDs(storedRecords(b.ChatRecords))); err != nil {
+				return err
+			}
 			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
 			if err != nil {
 				return err
@@ -151,11 +168,28 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				logger.Log.Warn().Str("error", sanitizeError(why)).Int("calls", left).Msg("Edge analytics batch: context ledger calls refused by the database")
 			}
 			refused += left
+			if alerts, err = storeToolDefinitions(tx, b.LedgerCalls, now); err != nil {
+				return err
+			}
+			if fileAlerts, err = storeInstructionFiles(tx, b.LedgerCalls, now); err != nil {
+				return err
+			}
 			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
+			// SQLite can roll the transaction back by itself, on a full disk for
+			// one. Should an error like that go unseen above, the next savepoint
+			// starts a transaction that would commit without the batch.
+			var kept int64
+			if err := tx.Model(&models.EdgeAnalyticsBatch{}).Where("key = ?", b.Key).Count(&kept).Error; err != nil {
+				return err
+			}
+			if kept == 0 {
+				return errors.New("the database rolled the edge batch back")
+			}
 			stored = true
 			return nil
 		})
-	})
+	}
+	err := h.repositories.store(b.ChatRecords, func() error { return h.createRecordWithRetry(store) })
 	if err != nil {
 		return false, err
 	}
@@ -168,6 +202,18 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Int("refused", refused).
 			Int("records", b.Records()).
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
+	}
+
+	if alerts.Alerts > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", alerts.Alerts).
+			Msg("Coding agents have tool definitions that nobody approved, though earlier ones were, or that hide text: integrity alerts opened")
+	}
+	if fileAlerts.Alerts > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", fileAlerts.Alerts).
+			Msg("Coding agents have instruction files that nobody approved though they must be, that changed in a session, or that hide text: integrity alerts opened")
+	}
+	for _, l := range slices.Concat(alerts.TooMany, fileAlerts.TooMany) {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Uint("app_id", l.AppID).Str("namespace", l.Namespace).Msg("Integrity alert: " + l.Message())
 	}
 
 	// Not in the transaction: sessions' rows that are locked or slow must not
@@ -187,6 +233,72 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	return true, nil
 }
 
+// storeToolDefinitions and storeInstructionFiles are what models has for them,
+// except that they leave out those the database refuses.
+func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts models.IntegrityOpened, err error) {
+	var each []*models.LedgerCallRows
+	for _, c := range calls {
+		for i := range c.Tools {
+			one := *c
+			one.Tools, one.Files = c.Tools[i:i+1], nil
+			each = append(each, &one)
+		}
+	}
+	return storeSightings(tx, each, now, "tool definitions", models.StoreToolDefinitions)
+}
+
+func storeInstructionFiles(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts models.IntegrityOpened, err error) {
+	var each []*models.LedgerCallRows
+	for _, c := range calls {
+		for i := range c.Files {
+			one := *c
+			one.Files, one.Tools = c.Files[i:i+1], nil
+			each = append(each, &one)
+		}
+	}
+	return storeSightings(tx, each, now, "instruction files", models.StoreInstructionFiles)
+}
+
+// storeSightings runs store for sightings, each with one definition or file.
+func storeSightings(tx *gorm.DB, sightings []*models.LedgerCallRows, now time.Time, what string,
+	store func(*gorm.DB, []*models.LedgerCallRows, time.Time) (models.IntegrityOpened, error)) (alerts models.IntegrityOpened, err error) {
+	var why error
+	refused := 0
+	var try func([]*models.LedgerCallRows) error
+	try = func(part []*models.LedgerCallRows) error {
+		if len(part) == 0 {
+			return nil
+		}
+		var opened models.IntegrityOpened
+		err := tx.Transaction(func(sp *gorm.DB) (err error) {
+			opened, err = store(sp, part, now)
+			return err
+		})
+		switch {
+		case err == nil:
+			alerts.Alerts, alerts.TooMany = alerts.Alerts+opened.Alerts, append(alerts.TooMany, opened.TooMany...)
+			return nil
+		case !models.RefusesData(err):
+			return err
+		case len(part) == 1:
+			refused, why = refused+1, err
+			return nil
+		}
+		half := len(part) / 2 // finds the few that are refused in few steps
+		if err := try(part[:half]); err != nil {
+			return err
+		}
+		return try(part[half:])
+	}
+	if err := try(sightings); err != nil {
+		return models.IntegrityOpened{}, err
+	}
+	if refused > 0 {
+		logger.Log.Warn().Str("error", sanitizeError(why)).Int("refused", refused).Str("rows", what).Msg("Edge analytics batch: integrity rows refused by the database")
+	}
+	return alerts, nil
+}
+
 // storedRecords leaves out the records the database refused (createRows),
 // which have no id: a call that is not stored is not part of a session.
 func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
@@ -199,29 +311,34 @@ func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
 	return stored
 }
 
-// createRows inserts rows inside tx and returns how many the database
-// refused. The batch is tried whole first, in a savepoint; if that fails the
-// rows are written one by one, each in a savepoint, so only the refused rows
-// are lost. When the failure is the connection's and not a row's, every
-// later statement fails as well, the commit included, and the batch as a
-// whole is reported as not stored.
-func createRows[T any](tx *gorm.DB, rows []*T, resetID func(*T)) (refused int) {
+// createRows inserts rows inside tx and returns how many of them were refused.
+// The batch is tried whole first, in a savepoint; if that fails the rows are
+// written one by one, each in a savepoint, so only the refused rows are lost.
+//
+// An error that is not about a row (models.DatabaseFault) is err: tx must be
+// rolled back, as the rows can be stored later. Any other is of a row, which
+// would fail each time, or of a connection that was lost in another way. Then
+// every later statement fails as well, the commit included.
+func createRows[T any](tx *gorm.DB, rows []*T, resetID func(*T)) (refused int, err error) {
 	if len(rows) == 0 {
-		return 0
+		return 0, nil
 	}
-	err := tx.Transaction(func(sp *gorm.DB) error { return sp.CreateInBatches(rows, 100).Error })
-	if err == nil {
-		return 0
+	err = tx.Transaction(func(sp *gorm.DB) error { return sp.CreateInBatches(rows, 100).Error })
+	if err == nil || models.DatabaseFault(err) {
+		return 0, err
 	}
 	for _, row := range rows {
 		resetID(row)
-		row := row
-		if rowErr := tx.Transaction(func(sp *gorm.DB) error { return sp.Create(row).Error }); rowErr != nil {
+		err := tx.Transaction(func(sp *gorm.DB) error { return sp.Create(row).Error })
+		if models.DatabaseFault(err) {
+			return 0, err
+		}
+		if err != nil {
 			refused++
-			logger.Log.Warn().Str("error", sanitizeError(rowErr)).Msg("Edge analytics batch: row refused by the database")
+			logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: row refused by the database")
 		}
 	}
-	return refused
+	return refused, nil
 }
 
 // pruneEdgeBatches deletes the batch records past their retention, at most
@@ -235,9 +352,7 @@ func (h *DatabaseHandler) pruneEdgeBatches(now time.Time) {
 	n, err := models.PruneEdgeAnalyticsBatches(h.db, now)
 	if err != nil {
 		logger.Warnf("Could not prune stored edge analytics batch records: %s", sanitizeError(err))
-		return
-	}
-	if n > 0 {
+	} else if n > 0 {
 		logger.Debugf("Pruned %d edge analytics batch record(s) older than %s", n, models.EdgeAnalyticsBatchRetention)
 	}
 }

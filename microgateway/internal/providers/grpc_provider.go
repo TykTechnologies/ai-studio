@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -655,6 +656,7 @@ func (p *GRPCProvider) convertPBFilterToDatabase(pbFilter *pb.FilterConfig) *dat
 		ResponseFilter: pbFilter.ResponseFilter,
 		Kind:           pbFilter.Kind,
 		Config:         pbFilter.Config,
+		Mode:           models.FilterModeOrEnforce(pbFilter.Mode),
 		IsActive:       pbFilter.IsActive,
 		OrderIndex:     int(pbFilter.OrderIndex),
 		Namespace:      pbFilter.Namespace,

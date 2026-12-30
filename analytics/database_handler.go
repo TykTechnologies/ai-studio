@@ -35,6 +35,8 @@ type DatabaseHandler struct {
 	recMutex            sync.RWMutex
 	// teams attributes spend records to their team before they are written.
 	teams *teamStamper
+	// repositories resolves the repositories the records name.
+	repositories *repositories
 	// agentTypes keeps the agent type catalog up to date from the records,
 	// nil without WithAgentTypeCatalog.
 	agentTypes *agentTypes
@@ -124,6 +126,8 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB, opts ...Option) *Datab
 		ctx:    ctx,
 		cancel: cancel,
 		teams:  newTeamStamper(db),
+
+		repositories: newRepositories(db),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -260,8 +264,10 @@ func (h *DatabaseHandler) startWorker() {
 		case record := <-h.chatRecordChan:
 			h.teams.stamp(record)
 			h.agentTypes.flag(record)
-			err := h.createRecordWithRetry(func() error {
-				return h.storeChatRecords([]*models.LLMChatRecord{record})
+			h.repositories.stamp(record)
+			one := []*models.LLMChatRecord{record}
+			err := h.repositories.store(one, func() error {
+				return h.createRecordWithRetry(func() error { return h.storeChatRecords(one) })
 			})
 			if err != nil {
 				logger.Log.Warn().
@@ -306,9 +312,10 @@ func (h *DatabaseHandler) startWorker() {
 		case records := <-h.chatRecordBatchChan:
 			h.teams.stampBatch(records)
 			h.agentTypes.flag(records...)
+			h.repositories.stamp(records...)
 			startTime := time.Now()
-			err := h.createRecordWithRetry(func() error {
-				return h.storeChatRecords(records)
+			err := h.repositories.store(records, func() error {
+				return h.createRecordWithRetry(func() error { return h.storeChatRecords(records) })
 			})
 			processingTime := time.Since(startTime)
 
@@ -684,5 +691,5 @@ func (h *DatabaseHandler) SetAsGlobalHandler() {
 // does not migrate: it may write to a database whose schema another instance
 // owns, so whoever owns the schema calls Migrate before recording starts.
 func Migrate(db *gorm.DB) error {
-	return db.AutoMigrate(models.AnalyticsModels()...)
+	return models.MigrateAnalytics(db)
 }

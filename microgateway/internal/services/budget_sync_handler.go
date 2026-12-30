@@ -75,6 +75,14 @@ type BudgetSyncPayload struct {
 	LLMBlocks   map[uint32]string        `json:"llm_blocks,omitempty"`
 	LLMIncluded bool                     `json:"llm_included,omitempty"`
 
+	// BlockBudgets and LLMBlockBudgets are the budgets behind Blocks and
+	// LLMBlocks, complete with them; Settings are the settings of budgets.
+	// An older control plane sends none: refusals of blocks then have no
+	// details, and the settings are left alone.
+	BlockBudgets    map[uint32]budget.BlockingBudget `json:"block_budgets,omitempty"`
+	LLMBlockBudgets map[uint32]budget.BlockingBudget `json:"llm_block_budgets,omitempty"`
+	Settings        *budget.EdgeSettings             `json:"budget_settings,omitempty"`
+
 	// IdentityBudgets is every budget per signed-in user and per agent type
 	// with its spend; with IdentityIncluded it is the complete set. A control
 	// plane without them (before 2.4, or Community) sends neither, and the
@@ -127,6 +135,10 @@ type BudgetSyncHandler struct {
 	// identityRead is set once the stored set was read. Only restoreBudgets
 	// uses it.
 	identityRead bool
+	// details receives the budgets behind blocks and the settings of budgets;
+	// nil means the shared edge set.
+	details     *BudgetDetails
+	detailsSync detailsSync
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
@@ -195,7 +207,7 @@ func (h *BudgetSyncHandler) restoreBudgets(every time.Duration) {
 	h.mu.Unlock()
 	h.llmBudgetSpend().notRead()
 	h.identityBudgets().notRead()
-	pending := []func(*gorm.DB) error{h.loadAppBlocks, h.loadLLMBlocks, h.loadIdentityBudgets, h.loadLLMSpend, h.loadIdentitySpend}
+	pending := []func(*gorm.DB) error{h.loadBudgetDetails, h.loadAppBlocks, h.loadLLMBlocks, h.loadIdentityBudgets, h.loadLLMSpend, h.loadIdentitySpend}
 	// A failure is logged once here; gorm would log every try.
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stopRestore, h.restoreDone = cancel, make(chan struct{})
@@ -390,6 +402,8 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 		return
 	}
 	h.lastSequenceNumber = payload.SequenceNumber
+
+	h.syncBudgetDetails(&payload)
 
 	if payload.BlocksIncluded {
 		h.blocksSynced = true

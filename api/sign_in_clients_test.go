@@ -517,6 +517,8 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	// Another path cannot use this client's tokens.
 	status, _ = f.postForm("/x/codex/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
 	assert.Equal(t, http.StatusBadRequest, status)
+	status, _ = f.postForm("/x/grok-build/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
+	assert.Equal(t, http.StatusBadRequest, status)
 }
 
 // Codex's PKCE login against /x/codex: consent binds the project.

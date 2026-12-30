@@ -199,6 +199,21 @@ func TestOAuthClientAgentHook(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TAS-154: without a token binding table WAG tokens have no hook, and are
+// refused; an issuer id that does not fit the table's is no other issuer's.
+func TestTokenClientAppHook(t *testing.T) {
+	assert.Nil(t, CreateAuthHooks(&services.ServiceContainer{}, nil).TokenClientApp)
+
+	hook := newTokenClientAppHook(&services.TokenBindingStore{})
+	require.NotNil(t, hook)
+	_, ok, err := hook(4, "acme", "agent-1")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	_, ok, err = hook(1<<32+4, "acme", "agent-1")
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 // endpointKeyGateway validates every App key as appID.
 type endpointKeyGateway struct {
 	services.GatewayServiceInterface

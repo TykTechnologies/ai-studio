@@ -159,7 +159,7 @@ func TestManagedSettings_ServesTheAssignedPack(t *testing.T) {
 	w = f.get(managedSettingsPath, inside, etag)
 	assert.Equal(t, "Bash(newer *)", denied(t, w), "a new version")
 	assert.NotEqual(t, etag, w.Header().Get("ETag"))
-	_, err = f.packs.Rollback("special", "1")
+	_, _, err = f.packs.Rollback("special", "1", 1)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotModified, f.get(managedSettingsPath, inside, etag).Code, "and back")
 
@@ -297,6 +297,14 @@ func TestManagedSettings_OtherPaths(t *testing.T) {
 			}
 		}
 	}
+	// A token works only on the path of its own agent type.
+	for _, e := range settingsEndpoints {
+		for _, agentType := range models.SignInAgentTypes {
+			if agentType != e.agentType {
+				assert.Equal(t, http.StatusUnauthorized, f.get(e.path, f.signIn(t, agentType, nil, time.Hour), "").Code, "%s: %s", e.path, agentType)
+			}
+		}
+	}
 	withDeviceGrant(t, false)
 	for _, e := range settingsEndpoints {
 		assert.Equal(t, http.StatusPaymentRequired, f.get(e.path, "x", "").Code, "Community Edition")
@@ -385,7 +393,7 @@ func TestCodexConfigBundle(t *testing.T) {
 	serves(inside, "model-b", "special@1")
 	publish("special", "model-c")
 	serves(inside, "model-c", "special@2")
-	_, err = f.packs.Rollback("special", "1")
+	_, _, err = f.packs.Rollback("special", "1", 1)
 	require.NoError(t, err)
 	serves(inside, "model-b", "special@1")
 

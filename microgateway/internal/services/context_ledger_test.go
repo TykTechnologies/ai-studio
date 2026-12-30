@@ -77,6 +77,65 @@ func TestEdgeSync_ContextLedger(t *testing.T) {
 	assert.False(t, r.On())
 }
 
+// Instruction files are too, apart from tool definitions.
+func TestEdgeSync_InstructionFiles(t *testing.T) {
+	r, entries := ledgerRecorder(t)
+	StartContextLedger(r, nil)
+	for i, c := range []struct {
+		version uint32
+		want    int
+	}{{0, 0}, {contextledger.FilesVersion, 1}, {contextledger.FilesVersion + 1, 0}} {
+		config := ledgerConfig(t)
+		config.InstructionFileVersion = c.version
+		installContextLedger(config)
+		r.Record(&capture.Call{
+			Row: models.LedgerCall{SessionID: string(rune('a' + i)), WireFormat: contextledger.FormatAnthropic},
+			Request: []byte(`{"tools":[{"name":"mcp__docs__search"}],"messages":[{"role":"user","content":"<system-reminder>\nCodebase and user instructions ` +
+				`are shown below.\n\nContents of /w/CLAUDE.md (project instructions):\n\nx\n</system-reminder>"}]}`),
+			Response:  func() ([]contextledger.Block, error) { return nil, nil },
+			AgentType: "claude_code",
+		})
+		select {
+		case e := <-entries:
+			assert.Len(t, e.Files, c.want, c.version)
+			assert.Equal(t, c.want > 0, e.AgentType != "", c.version)
+			assert.Empty(t, e.Tools, c.version)
+			assert.Len(t, e.Blocks, 2, c.version)
+		case <-time.After(10 * time.Second):
+			t.Fatal("no rows")
+		}
+	}
+}
+
+// Tool definitions are sent only to a hub that asks for them by rules this edge
+// has: an older one gets the rows it knows.
+func TestEdgeSync_ToolPins(t *testing.T) {
+	r, entries := ledgerRecorder(t)
+	StartContextLedger(r, nil)
+	for i, c := range []struct {
+		version uint32
+		want    int
+	}{{0, 0}, {contextledger.PinVersion, 1}, {contextledger.PinVersion + 1, 0}} {
+		config := ledgerConfig(t)
+		config.ToolPinVersion = c.version
+		installContextLedger(config)
+		r.Record(&capture.Call{
+			Row:       models.LedgerCall{SessionID: string(rune('a' + i)), WireFormat: contextledger.FormatAnthropic},
+			Request:   []byte(`{"tools":[{"name":"mcp__docs__search"}],"messages":[{"role":"user","content":"hi"}]}`),
+			Response:  func() ([]contextledger.Block, error) { return nil, nil },
+			AgentType: "claude_code",
+		})
+		select {
+		case e := <-entries:
+			assert.Len(t, e.Tools, c.want, c.version)
+			assert.Equal(t, c.want > 0, e.AgentType != "", c.version)
+			assert.Len(t, e.Blocks, 2, c.version)
+		case <-time.After(10 * time.Second):
+			t.Fatal("no rows")
+		}
+	}
+}
+
 // ledgerOutbox takes calls as the pulse plugin does.
 type ledgerOutbox chan *capture.Entry
 

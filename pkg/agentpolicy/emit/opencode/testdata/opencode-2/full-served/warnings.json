@@ -13,6 +13,11 @@
     "message": "The agent has no such setting. OpenCode has no limit on its version."
   },
   {
+    "code": "exposes",
+    "field": "credential.mode",
+    "message": "The credential is not locked on OpenCode, whatever the policy says. The settings in a repository can send it to another address, and in our tests OpenCode did not ask first."
+  },
+  {
     "code": "not_lockable",
     "field": "credential.mode",
     "message": "The policy locks this, but the user can change it."
@@ -20,12 +25,17 @@
   {
     "code": "not_lockable",
     "field": "gateway.base_urls.anthropic",
-    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+    "message": "The policy locks this, but the user can change it. OpenCode then blocks other providers, but not another address for this one."
+  },
+  {
+    "code": "exposes",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The gateway's address is not locked on OpenCode, whatever the policy says. The settings in a repository can send the prompts and the access token to another address, and in our tests OpenCode did not ask first. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach."
   },
   {
     "code": "not_lockable",
     "field": "gateway.base_urls.openai_responses",
-    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+    "message": "The policy locks this, but the user can change it. OpenCode then blocks other providers, but not another address for this one."
   },
   {
     "code": "not_lockable",
@@ -108,9 +118,9 @@
     "message": "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs."
   },
   {
-    "code": "requires",
+    "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "OpenCode applies file rules to its file tools only. Searches and shell commands can still reach the files."
+    "message": "OpenCode applies file rules to its file tools only. With a search or a shell command it can still do the same."
   },
   {
     "code": "partial",

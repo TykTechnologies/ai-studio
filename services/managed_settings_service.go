@@ -64,30 +64,30 @@ func NewManagedSettingsService(db *gorm.DB) *ManagedSettingsService {
 }
 
 // ForClaudeCode returns the settings of the policy in force for Claude Code
-// in projectID now; projectID is nil outside any project.
+// for userID in projectID now; projectID is nil outside any project.
 //
 // The error is models.ErrAgentPolicyAssignmentNotFound only if no policy is
 // assigned. Any other one means that a policy may be in force and cannot be
 // served: the client must not hear "no policy" then, because it would run
 // without one.
-func (s *ManagedSettingsService) ForClaudeCode(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	return s.forAgent(models.AgentTypeClaudeCode, emit.Served, projectID, studioURL, signInURL)
+func (s *ManagedSettingsService) ForClaudeCode(projectID *uint, userID uint, studioURL, signInURL string) (*ManagedSettings, error) {
+	return s.forAgent(models.AgentTypeClaudeCode, emit.Served, projectID, userID, studioURL, signInURL)
 }
 
 // ForClaudeCodeHelper is ForClaudeCode for a policy helper on the machine,
 // whose output counts as the machine's own settings file. So these can use a
 // token helper, which served settings cannot, and they may be empty.
-func (s *ManagedSettingsService) ForClaudeCodeHelper(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	return s.forAgent(models.AgentTypeClaudeCode, emit.Machine, projectID, studioURL, signInURL)
+func (s *ManagedSettingsService) ForClaudeCodeHelper(projectID *uint, userID uint, studioURL, signInURL string) (*ManagedSettings, error) {
+	return s.forAgent(models.AgentTypeClaudeCode, emit.Machine, projectID, userID, studioURL, signInURL)
 }
 
 // ForCodex is ForClaudeCode for Codex.
-func (s *ManagedSettingsService) ForCodex(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	return s.forAgent(models.AgentTypeCodex, emit.Served, projectID, studioURL, signInURL)
+func (s *ManagedSettingsService) ForCodex(projectID *uint, userID uint, studioURL, signInURL string) (*ManagedSettings, error) {
+	return s.forAgent(models.AgentTypeCodex, emit.Served, projectID, userID, studioURL, signInURL)
 }
 
-func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delivery, projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID)
+func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delivery, projectID *uint, userID uint, studioURL, signInURL string) (*ManagedSettings, error) {
+	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +202,8 @@ func checkServable(v *models.PolicyPackVersion, assignments []models.AgentPolicy
 
 func assignmentTarget(a models.AgentPolicyAssignment) string {
 	switch {
+	case a.GroupID != nil:
+		return fmt.Sprintf("team %d", *a.GroupID)
 	case a.ProjectID == nil:
 		return "Studio-wide"
 	case a.AgentType == "":

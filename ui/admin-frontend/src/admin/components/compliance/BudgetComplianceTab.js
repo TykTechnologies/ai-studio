@@ -70,6 +70,11 @@ const BudgetComplianceTab = ({ data }) => {
         </Grid>
       </Grid>
 
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        This overview marks every budget at 80% and 95%. A budget&apos;s own alert thresholds, which decide when
+        notifications are sent, do not change it.
+      </Typography>
+
       {/* Budget Alerts Table */}
       <Typography variant="subtitle2" gutterBottom>
         Budget Alerts

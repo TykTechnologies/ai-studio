@@ -228,6 +228,9 @@ const AppRiskModal = ({ open, onClose, appId, startDate, endDate }) => {
                     ({profile.budget_status.percentage.toFixed(1)}%)
                   </Typography>
                 </Box>
+                <Typography variant="caption" color="text.secondary">
+                  Coloured from 80% and from 95%, whatever the budget&apos;s own alert thresholds.
+                </Typography>
               </StyledPaper>
             )}
 

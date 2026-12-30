@@ -36,6 +36,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/gin-contrib/cors"
@@ -95,6 +96,9 @@ type API struct {
 	// managedSettings serves policies to Claude Code (managedSettingsService).
 	managedSettingsOnce sync.Once
 	managedSettings     *services.ManagedSettingsService
+	// toolRules serves the signed tool rules (toolRuleBundles).
+	toolRulesOnce sync.Once
+	toolRules     *toolrules.Bundles
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -121,6 +125,8 @@ type API struct {
 	// authThrottle counts login, password-reset, registration and OAuth
 	// token attempts (C-L6).
 	authThrottle *authThrottle
+	// uploads limits the tool decisions that each user sends.
+	uploads *uploadLimiter
 	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
 	cimdFetcher *oauthcimd.Fetcher
 	// cimdKeyReads is what was last read from the documents of clients that
@@ -239,6 +245,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	api := &API{
 		authThrottle:     newAuthThrottle(),
+		uploads:          newUploadLimiter(),
 		cimdFetcher:      oauthcimd.NewFetcher(),
 		cimdKeyReads:     newCIMDKeyReads(),
 		webhooksFallback: webhooks.NewCommunityService(),
@@ -545,6 +552,8 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
 		signIn.GET("/setup", a.authThrottle.perIP(limitSettingsPerIP), a.getSignedInAgentSetup)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
+		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
+		signIn.POST("/tool-rules/decisions", a.handleToolDecisions) // with its own limits
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -847,6 +856,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
 	a.registerIdentityBudgetRoutes(v1)
+	a.registerBudgetSettingsRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
@@ -1236,6 +1246,17 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
+	// Usage and cost that vendors of coding agents report (Enterprise; CE
+	// answers 402).
+	v1.GET("/vendor-connectors", authz.Read("vendor-usage"), a.listVendorConnectors)
+	v1.POST("/vendor-connectors", authz.Write("vendor-usage"), a.createVendorConnector)
+	v1.PATCH("/vendor-connectors/:id", authz.Write("vendor-usage"), a.updateVendorConnector)
+	v1.DELETE("/vendor-connectors/:id", authz.Delete("vendor-usage"), a.deleteVendorConnector)
+	v1.POST("/vendor-connectors/:id/pause", authz.Write("vendor-usage"), a.pauseVendorConnector)
+	v1.POST("/vendor-connectors/:id/resume", authz.Write("vendor-usage"), a.resumeVendorConnector)
+	v1.POST("/vendor-connectors/:id/test", authz.Execute("vendor-usage"), a.testVendorConnector)
+	v1.POST("/vendor-connectors/:id/run", authz.Execute("vendor-usage"), a.runVendorConnector)
+
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
@@ -1282,6 +1303,15 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.assignSignInPolicy)
 	v1.DELETE("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.removeSignInPolicy)
 
+	// The keys that sign the tool rules (TAS-109, Enterprise). A new one first
+	// has to reach the clients, so activating it is a step of its own.
+	v1.GET("/policy-signing-keys", authz.FullAdmin, sic, a.listPolicySigningKeys)
+	v1.POST("/policy-signing-keys", authz.FullAdmin, sic, a.createPolicySigningKey)
+	v1.POST("/policy-signing-keys/:id/activate", authz.FullAdmin, sic, a.activatePolicySigningKey)
+	v1.GET("/tool-decisions", authz.Read("tool-decisions"), sic, a.listToolDecisions)
+	v1.GET("/tool-decision-settings", authz.Read("tool-decisions"), sic, a.getToolDecisionSettings)
+	v1.PUT("/tool-decision-settings", authz.FullAdmin, sic, a.updateToolDecisionSettings)
+
 	// Policy packs of coding agents (TAS-100). Publishing and rolling back
 	// change what runs on developers' machines, so they need publish.
 	v1.GET("/policy-packs", authz.Read("policy-packs"), a.listPolicyPacks)
@@ -1295,9 +1325,14 @@ func (a *API) setupRoutes() error {
 	v1.GET("/policy-packs/:id/versions/:version", authz.Read("policy-packs"), a.getPolicyPackVersion)
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
 	v1.POST("/policy-packs/:id/rollback", authz.Publish("policy-packs"), a.rollbackPolicyPack)
+	v1.GET("/policy-packs/:id/rollouts", authz.Read("policy-packs"), a.listPolicyRollouts)
+	v1.POST("/policy-packs/:id/rollouts", authz.Publish("policy-packs"), a.startPolicyRollout)
+	v1.POST("/policy-packs/:id/rollouts/:rollout/complete", authz.Publish("policy-packs"), a.completePolicyRollout)
+	v1.POST("/policy-packs/:id/rollouts/:rollout/cancel", authz.Publish("policy-packs"), a.cancelPolicyRollout)
 	// A pack puts the policy in force on the machines that get it.
 	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	v1.GET("/policy-team-assignments", authz.Read("policy-packs"), a.listTeamPolicyAssignments)
 	// It names users, so its handler needs users read too.
 	v1.GET("/policy-clients", authz.Read("policy-packs"), sic, a.listPolicyClients)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
@@ -1307,6 +1342,8 @@ func (a *API) setupRoutes() error {
 	v1.DELETE("/agent-types/:id", authz.Delete("agent-types"), a.deleteAgentType)
 	v1.PUT("/policy-assignments", policyAssignPermission, a.assignPolicyPack)
 	v1.DELETE("/policy-assignments/:id", policyAssignPermission, a.removePolicyAssignment)
+	v1.PUT("/policy-team-assignments", policyAssignPermission, a.assignTeamPolicyPack)
+	v1.DELETE("/policy-team-assignments/:id", policyAssignPermission, a.removeTeamPolicyAssignment)
 
 	ta := a.requireTokenAuth
 	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)
@@ -1481,6 +1518,8 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/decisions", authz.Read("analytics"), a.getDecisionUsage)
 	v1.GET("/analytics/service-tier-usage", authz.Read("analytics"), a.getServiceTierUsage)
 	v1.GET("/analytics/identity-usage", authz.Read("analytics"), a.getIdentityUsage)
+	v1.GET("/analytics/repository-usage", authz.Read("analytics"), a.getRepositoryUsage)
+	v1.GET("/analytics/session-usage", authz.Read("analytics"), a.getSessionUsage)
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
 	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
 	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)

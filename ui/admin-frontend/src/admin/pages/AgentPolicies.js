@@ -4,7 +4,7 @@ import { Alert, Button, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
 import PolicyDialog from "../components/agent-policies/PolicyDialog";
 import { assignmentText } from "../components/agent-policies/assignmentText";
-import { useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
+import { useAssignedProjects, useAssignedTeams, useLoaded } from "../components/agent-policies/useAgentPolicies";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { apiError, formatTime } from "../components/coding-agents/format";
 import { agentPolicyService } from "../services/agentPolicyService";
@@ -26,6 +26,7 @@ const AgentPolicies = () => {
   }, []);
   const { data, error, reload } = useLoaded(fetchAll);
   const projects = useAssignedProjects(data?.assignments || NONE);
+  const teams = useAssignedTeams(data?.assignments || NONE);
   const open = (p) => navigate(`/admin/agent-policies/${encodeURIComponent(p.id)}`);
 
   const columns = [
@@ -48,7 +49,7 @@ const AgentPolicies = () => {
       renderCell: (p) => {
         const assigned = data.assignments.filter((a) => a.pack_id === p.id);
         if (assigned.length === 0) return "Nothing";
-        return assigned.map((a) => <div key={a.id}>{assignmentText(a, catalog, projects)}</div>);
+        return assigned.map((a) => <div key={a.key}>{assignmentText(a, catalog, projects, teams)}</div>);
       },
     },
     { field: "updated_at", headerName: "Changed", renderCell: (p) => formatTime(p.updated_at) },

@@ -1,0 +1,60 @@
+{
+  "source": "from the docs",
+  "verified": false,
+  "docs": "https://docs.github.com/en/rest/copilot/copilot-user-management",
+  "note": "The body has the recorded fields; the paging and the link header are from the docs. All values are made up.",
+  "request": {
+    "method": "GET",
+    "path": "/orgs/example-org/copilot/billing/seats?per_page=1&page=2",
+    "headers": {
+      "authorization": "Bearer <redacted>",
+      "accept": "application/vnd.github+json",
+      "x-github-api-version": "2026-03-10"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4998",
+      "x-ratelimit-reset": "1798538400",
+      "link": "<https://api.github.com/organizations/1000001/copilot/billing/seats?per_page=1&page=1>; rel=\"prev\", <https://api.github.com/organizations/1000001/copilot/billing/seats?per_page=1&page=1>; rel=\"first\""
+    },
+    "body": {
+      "total_seats": 2,
+      "seats": [
+        {
+          "created_at": "2026-11-01T09:00:00+00:00",
+          "assignee": {
+            "login": "octo-ben",
+            "id": 2000002,
+            "node_id": "U_example",
+            "avatar_url": "https://avatars.githubusercontent.com/u/2000002?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/octo-ben",
+            "html_url": "https://github.com/octo-ben",
+            "followers_url": "https://api.github.com/users/octo-ben/followers",
+            "following_url": "https://api.github.com/users/octo-ben/following{/other_user}",
+            "gists_url": "https://api.github.com/users/octo-ben/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/octo-ben/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/octo-ben/subscriptions",
+            "organizations_url": "https://api.github.com/users/octo-ben/orgs",
+            "repos_url": "https://api.github.com/users/octo-ben/repos",
+            "events_url": "https://api.github.com/users/octo-ben/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/octo-ben/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+          },
+          "pending_cancellation_date": null,
+          "plan_type": "business",
+          "last_authenticated_at": "2026-12-01T08:00:00Z",
+          "updated_at": "2026-12-01T00:00:00+00:00",
+          "last_activity_at": "2026-12-01T10:00:00+00:00",
+          "last_activity_editor": "vscode/1.110.0/copilot-chat/0.40.0"
+        }
+      ]
+    }
+  }
+}

@@ -45,6 +45,20 @@ func TestAgentTypeAPI(t *testing.T) {
 
 	call("PUT", "/claude_code", map[string]any{"blocked_versions": []string{"2.1.0"}}, http.StatusOK, nil)
 	call("PUT", "/claude_code", map[string]any{"name": "Mine"}, http.StatusBadRequest, nil)
+	call("PUT", "/claude_code", map[string]any{"detection": pattern}, http.StatusBadRequest, nil)
+	call("GET", "/claude_code", nil, http.StatusOK, &one)
+	assert.True(t, one.Data.DetectionFixed)
+
+	// A built-in type the gateway does not recognise itself: one that was a
+	// custom type before keeps its pattern, which can be cleared and set again.
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeGrokBuild}).Select("detection").
+		Updates(&models.CatalogAgentType{Detection: models.AgentTypeDetection{UserAgentPattern: "ours"}}).Error)
+	for _, p := range []string{"", "ours"} {
+		call("PUT", "/grok_build", map[string]any{"detection": map[string]any{"user_agent_pattern": p}}, http.StatusOK, nil)
+		one.Data = models.CatalogAgentType{}
+		call("GET", "/grok_build", nil, http.StatusOK, &one)
+		assert.Equal(t, []any{p, false, models.AgentTypeStatusBuiltin}, []any{one.Data.Detection.UserAgentPattern, one.Data.DetectionFixed, one.Data.Status})
+	}
 	call("DELETE", "/claude_code", nil, http.StatusConflict, nil)
 	call("GET", "/nope", nil, http.StatusNotFound, nil)
 

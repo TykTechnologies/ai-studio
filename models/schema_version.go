@@ -474,7 +474,47 @@ const (
 	//     (midsommar-clean-d5wx.508, TAS-106): the part of the cache writes
 	//     that is kept for an hour. Additive: older code writes NULL there,
 	//     which is read as not known.
-	SchemaVersion          = 98
+	// 99: retention_settings, retention_runs, usage_daily and
+	//     usage_daily_state (new tables, additive; midsommar-clean-7hvz.1,
+	//     TAS-108): how long chat records, proxy logs and compliance events
+	//     are kept, and the daily summaries of purged chat records. Nothing
+	//     is purged without a retention_settings row that says so.
+	// 100: token_issuers.accept_wag and wag_token_ttl_seconds, and
+	//     app_token_bindings.origin (defaulted; midsommar-clean-b0ujf.3,
+	//     TAS-154): Workload Authorization Grants, off by default. Additive,
+	//     but older code ignores origin and could approve a waiting agent
+	//     automatically, so WAG is turned on only once every replica is
+	//     upgraded.
+	// 101: coding-agent governance controls (midsommar-clean-p9x9.6, TAS-98):
+	//     22 new tables (tool_decisions, partitioned by day on Postgres, to
+	//     governance_outbox), filters.mode (defaulted), policy_clients
+	//     bundle_version and last_upload_at, cluster_nodes.policy_format
+	//     (nullable, NULL on older replicas), and llm_chat_records
+	//     vcs_repository_id and vcs_revision (nullable) with
+	//     idx_llm_chat_records_vcs (models.ConcurrentIndexes). Additive: older
+	//     code ignores them.
+	// 102: tool_definition_pins.namespace and instruction_file_versions.namespace
+	//     (defaulted), first in their unique indexes (midsommar-clean-p9x9.12,
+	//     TAS-110): each namespace has its own versions and approvals.
+	//     integrity_alert_sessions.trace_session, end_user and on_behalf_of
+	//     (defaulted), with indexes for an erasure and the retention.
+	//     Additive: no older code writes these tables.
+	// 103: ledger_settings.require_approved_files,
+	//     integrity_alert_sessions.hiding_path (defaulted false) and
+	//     instruction_file_versions.confidence (defaulted 'high'), and indexes
+	//     for the retention and an erasure on tool_definition_pins and
+	//     instruction_file_versions (models.ConcurrentIndexes)
+	//     (midsommar-clean-p9x9.13, TAS-111). Additive: no older code writes
+	//     instruction_file_versions.
+	// 104: integrity_alert_limits (new table; midsommar-clean-p9x9.77, TAS-111):
+	//     how many integrity alerts an App opened today, and its alert about too
+	//     many; and indexes on the approved rows of tool_definition_pins and
+	//     instruction_file_versions (models.ConcurrentIndexes). Additive: older
+	//     code opens alerts without a limit.
+	// 105: idx_tool_decisions_rule (partial, models.ConcurrentIndexes;
+	//     midsommar-clean-p9x9.80, TAS-109): the decisions of one tool rule.
+	//     Additive.
+	SchemaVersion          = 105
 	MinReaderSchemaVersion = 94
 )
 

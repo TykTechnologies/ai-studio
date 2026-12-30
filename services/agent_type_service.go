@@ -42,7 +42,8 @@ func agentTypeInvalid(format string, args ...any) error {
 }
 
 // AgentTypeInput is what an admin sets on an agent type. Name and
-// UserAgentPattern are nil to keep them; a built-in type has fixed ones.
+// UserAgentPattern are nil to keep them. A built-in type's name is fixed, and
+// so is the detection of one the gateway recognises in code.
 type AgentTypeInput struct {
 	Name             *string
 	UserAgentPattern *string // "" for none
@@ -108,7 +109,8 @@ func (s *AgentTypeService) Create(id string, in AgentTypeInput, userID uint) (*m
 }
 
 // Update changes an agent type. A built-in type has only version rules to
-// change. Setting anything on a discovered type makes it a custom one.
+// change, and a pattern unless the gateway recognises it itself. Setting
+// anything on a discovered type makes it a custom one.
 func (s *AgentTypeService) Update(id string, in AgentTypeInput, userID uint) (*models.CatalogAgentType, error) {
 	if in == (AgentTypeInput{}) {
 		return nil, agentTypeInvalid("nothing to change: set name, detection, min_version or blocked_versions")
@@ -136,10 +138,13 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			return ErrAgentTypeExists
 		}
 		if t.Status == models.AgentTypeStatusBuiltin {
-			if in.Name != nil && *in.Name != t.Name || in.UserAgentPattern != nil && *in.UserAgentPattern != "" {
-				return agentTypeInvalid("a built-in agent type has a fixed name and detection; only min_version and blocked_versions can be set")
+			if in.Name != nil && *in.Name != t.Name {
+				return agentTypeInvalid("a built-in agent type has a fixed name")
 			}
-			in.Name, in.UserAgentPattern = nil, nil
+			if p := in.UserAgentPattern; p != nil && *p != "" && *p != t.Detection.UserAgentPattern && agentident.Detects(t.ID) {
+				return agentTypeInvalid("the gateway recognises this agent type itself; detection.user_agent_pattern cannot be set")
+			}
+			in.Name = nil
 		} else if t.Status != models.AgentTypeStatusCustom {
 			var n int64
 			if err := tx.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusCustom).Count(&n).Error; err != nil {
@@ -154,7 +159,13 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 			t.Name = *in.Name
 		}
 		if p := in.UserAgentPattern; p != nil && *p != t.Detection.UserAgentPattern {
-			if err := agentTypePatternFree(tx, id, *p); err != nil {
+			// One that is stored may match an agent that is built in now.
+			if *p != "" {
+				if _, err := agentident.ParsePattern(*p); err != nil {
+					return agentTypeInvalid("user_agent_pattern %v", err)
+				}
+			}
+			if err := agentTypePatternFree(tx, t, *p); err != nil {
 				return err
 			}
 			t.Detection.UserAgentPattern, edges = *p, true
@@ -184,7 +195,8 @@ func (s *AgentTypeService) write(id string, in AgentTypeInput, userID uint, crea
 	return out, nil
 }
 
-// normalize checks the fields and brings them into their stored form.
+// normalize checks the fields and brings them into their stored form. write
+// checks a pattern, if it is not the stored one.
 func (in *AgentTypeInput) normalize() error {
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
@@ -193,14 +205,9 @@ func (in *AgentTypeInput) normalize() error {
 		}
 		in.Name = &name
 	}
-	if in.UserAgentPattern != nil && strings.TrimSpace(*in.UserAgentPattern) != "" {
-		p, err := agentident.ParsePattern(*in.UserAgentPattern)
-		if err != nil {
-			return agentTypeInvalid("user_agent_pattern %v", err)
-		}
+	if in.UserAgentPattern != nil {
+		p := strings.ToLower(strings.TrimSpace(*in.UserAgentPattern))
 		in.UserAgentPattern = &p
-	} else if in.UserAgentPattern != nil {
-		in.UserAgentPattern = new(string)
 	}
 	if in.MinVersion != nil {
 		v := strings.TrimSpace(*in.MinVersion)
@@ -229,20 +236,29 @@ func (in *AgentTypeInput) normalize() error {
 	return nil
 }
 
-// agentTypePatternFree refuses a pattern another custom type has. Patterns
-// may overlap: the more specific one wins.
-func agentTypePatternFree(tx *gorm.DB, id, pattern string) error {
+// agentTypePatternFree refuses a pattern another type has, and one more than a
+// Microgateway uses: built-in types can have a pattern besides the custom ones.
+// A type that has one can always change it. Patterns may overlap: the more
+// specific one wins.
+func agentTypePatternFree(tx *gorm.DB, t *models.CatalogAgentType, pattern string) error {
 	if pattern == "" {
 		return nil
 	}
 	var others []models.CatalogAgentType
-	if err := tx.Where("status = ? AND id <> ?", models.AgentTypeStatusCustom, id).Find(&others).Error; err != nil {
+	if err := tx.Where("status <> ? AND id <> ?", models.AgentTypeStatusDiscovered, t.ID).Find(&others).Error; err != nil {
 		return err
 	}
+	patterns := 0
 	for _, o := range others {
 		if o.Detection.UserAgentPattern == pattern {
 			return agentTypeInvalid("user_agent_pattern %q is already used by agent type %q", pattern, o.ID)
 		}
+		if o.Detection.UserAgentPattern != "" {
+			patterns++
+		}
+	}
+	if t.Detection.UserAgentPattern == "" && patterns >= agentident.MaxCustomAgents {
+		return agentTypeInvalid("%d agent types have a user_agent_pattern already, and a Microgateway uses no more than %d. Clear the pattern of an agent type you no longer need, or delete that type, then try again", patterns, agentident.MaxCustomAgents)
 	}
 	return nil
 }
@@ -259,11 +275,11 @@ func (s *AgentTypeService) Delete(id string, userID uint) error {
 		if t.Status == models.AgentTypeStatusBuiltin {
 			return ErrAgentTypeBuiltin
 		}
-		var n int64
-		if err := tx.Model(&models.AgentPolicyAssignment{}).Where("agent_type = ?", id).Count(&n).Error; err != nil {
+		assigned, err := policyAssigned(tx, "agent_type = ?", id)
+		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if assigned {
 			return ErrAgentTypeAssigned
 		}
 		edges = t.Status == models.AgentTypeStatusCustom && t.Detection.UserAgentPattern != ""

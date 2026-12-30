@@ -108,7 +108,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		return emit.Capability{Support: s}
 	}
 	no := emit.No
-	const gateway = "If the policy locks the gateway, other providers are blocked. " + overridable
+	const gateway = "OpenCode then blocks other providers, but not another address for this one."
 	const noVersion = "OpenCode has no limit on its version."
 	const noTelemetry = "OpenCode has no telemetry settings."
 	const noSandbox = "OpenCode has no sandbox."
@@ -122,6 +122,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.deny":                        no("The gateway enforces its own model list."),
 		"models.default":                     {Support: emit.DefaultOnly},
 		"mcp.allow":                          policy(emit.LockOnly),
+		"mcp.mode":                           no(emit.NoMCPMode),
 		"mcp.deny":                           policy(emit.LockOnly),
 		// The user can still turn a server off.
 		"mcp.required": {Support: emit.DefaultOnly},
@@ -129,6 +130,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"permissions.allow":     {Support: emit.DefaultOnly},
 		"permissions.ask":       policy(emit.Lockable),
 		"permissions.deny":      policy(emit.Lockable),
+		"tool_rules.rules":      no(emit.NoToolRules),
 		"hooks.commands":        no("OpenCode has no hooks that run commands."),
 		"client_version.min":    no(noVersion),
 		"client_version.max":    no(noVersion),
@@ -144,7 +146,13 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	}
 }
 
-const overridable = "OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+// Said of every policy with a gateway or a credential, locked or not: a
+// repository's settings win over the machine's for both.
+const (
+	exposedGateway = "The gateway's address is not locked on OpenCode, whatever the policy says. The settings in a repository can send the prompts and the access token to another address, and in our tests OpenCode did not ask first. " +
+		"Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach."
+	exposedCredential = "The credential is not locked on OpenCode, whatever the policy says. The settings in a repository can send it to another address, and in our tests OpenCode did not ask first."
+)
 
 // Emit writes one settings file, and with Served delivery a second one for
 // the machine, with the gateway. Empty ones are left out.
@@ -328,6 +336,7 @@ func (c *compiler) gateway() error {
 			return err
 		}
 		c.wrote(credField, cred.Enforcement)
+		c.out.Warn(emit.WarnExposes, credField, exposedCredential)
 	}
 	if err := c.headers(common); err != nil {
 		return err
@@ -338,7 +347,9 @@ func (c *compiler) gateway() error {
 		if base == "" {
 			continue
 		}
-		used = append(used, p)
+		if used = append(used, p); len(used) == 1 { // once, for all of them
+			c.out.Warn(emit.WarnExposes, p.field(), exposedGateway)
+		}
 		def := settings{"name": p.name, "package": p.pkg}
 		for k, v := range common {
 			def[k] = v
@@ -350,9 +361,6 @@ func (c *compiler) gateway() error {
 		def["settings"] = s
 		c.machine.object("providers")[p.id] = def
 		c.wrote(p.field(), g.Enforcement)
-		if g.Enforcement != agentpolicy.Lock { // the matrix says it then
-			c.out.Warn(emit.WarnRequires, p.field(), overridable)
-		}
 		if cred == nil {
 			c.out.Warn(emit.WarnRequires, p.field(), "The policy sets no credential mode, so OpenCode sends the gateway no credential.")
 		}

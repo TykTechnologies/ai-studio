@@ -264,6 +264,9 @@ message FilterConfig {
   bool response_filter = 11; // true = response filter, false = request filter
   string kind = 12;          // "script" (default) or "guardrail"
   string config = 13;        // JSON guardrails.Config for a guardrail filter, connection secrets resolved
+  // "log_only" for a filter that only records what it would have done; empty
+  // means "enforce". Sent only to edges that report log_only_filters_v1.
+  string mode = 14;
 }
 
 // PluginConfig represents a plugin configuration
@@ -518,7 +521,9 @@ message ConfigurationSnapshot {
   repeated ToolConfig tools = 11;
   repeated DatasourceConfig datasources = 12;
 
-  // OAuth state for MCP authentication on edges
+  // OAuth state for MCP authentication on edges. Outside the checksum: an
+  // edge asks for a token it does not know (ValidateAccessToken) and gets
+  // its client with it.
   repeated OAuthClientConfig oauth_clients = 13;
   repeated AccessTokenConfig access_tokens = 14;
 
@@ -578,11 +583,11 @@ message ConfigurationSnapshot {
 
   // Agent Apps (TAS-84 D1 option D): every agent App the snapshot's
   // namespace may serve, whatever its status, with its approved identity
-  // bindings. Apps are outside the checksum, so an agent's status and
-  // bindings travel here, where they count: suspending, reactivating or
-  // revoking an agent, or changing its bindings, marks edges pending. An
-  // edge resolves a request's Agent from these and refuses a suspended or
-  // revoked one (agent_suspended). Edges released before it ignore it.
+  // bindings. Outside the checksum, as Apps are: connected edges get every
+  // change live (TokenBindingTable.agents, repaired by the heartbeat's
+  // agents_hash), so one never waits for a push. An edge resolves a
+  // request's Agent from these and refuses a suspended or revoked one
+  // (agent_suspended). Edges released before it ignore it.
   repeated AgentAppConfig agent_apps = 26;
 
   // user.id on the edge's live gateway spans (TAS-119, identity contract
@@ -649,6 +654,11 @@ message ContextLedgerConfig {
   // The decision model for blocks the rules and known_fingerprints leave open.
   // Absent: none is asked. Edges released before it ignore it.
   LedgerClassifierConfig classifier = 6;
+  // The rules (contextledger.PinVersion) for LedgerCallProto.tool_definitions.
+  // 0, or a version the edge does not have: it sends none.
+  uint32 tool_pin_version = 7;
+  // The same for LedgerCallProto.instruction_files (contextledger.FilesVersion).
+  uint32 instruction_file_version = 8;
 }
 
 // LedgerClassifierConfig is the decision model an edge asks for the category of

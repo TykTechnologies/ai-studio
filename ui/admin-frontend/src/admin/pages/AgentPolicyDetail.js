@@ -7,9 +7,10 @@ import DataTable from "../components/common/DataTable";
 import MachinePackDialog from "../components/agent-policies/MachinePackDialog";
 import PolicyAssignments from "../components/agent-policies/PolicyAssignments";
 import PolicyDialog from "../components/agent-policies/PolicyDialog";
-import { assignmentText } from "../components/agent-policies/assignmentText";
+import PolicyRollout from "../components/agent-policies/PolicyRollout";
+import { assignmentText, teamsText } from "../components/agent-policies/assignmentText";
 import { inForceMessage } from "../components/agent-policies/inForceMessage";
-import { fetchPolicy, useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
+import { fetchPolicy, useAssignedProjects, useLoaded, useTeams } from "../components/agent-policies/useAgentPolicies";
 import usePolicyConfirmation from "../components/agent-policies/usePolicyConfirmation";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { apiError, formatTime } from "../components/coding-agents/format";
@@ -67,6 +68,8 @@ const AgentPolicyDetail = () => {
   const confirmation = usePolicyConfirmation();
   const assigned = data?.assignments || NONE;
   const projects = useAssignedProjects(assigned);
+  const rollout = data?.rollout;
+  const teams = useTeams(Boolean(rollout) || assigned.some((a) => a.group_id));
 
   useEffect(() => {
     setShown("");
@@ -101,7 +104,7 @@ const AgentPolicyDetail = () => {
     );
   }
   const { policy, versions } = data;
-  const places = assigned.map((a) => assignmentText(a, catalog, projects));
+  const places = assigned.map((a) => assignmentText(a, catalog, projects, teams));
 
   const remove = async () => {
     setDeleting(false);
@@ -138,6 +141,7 @@ const AgentPolicyDetail = () => {
       renderCell: (v) => (
         <>
           {v.version} {v.version === policy.current_version && <Chip size="small" color="success" label="Current" />}
+          {v.version === rollout?.version && <Chip size="small" color="info" label="For some teams" />}
         </>
       ),
     },
@@ -151,7 +155,7 @@ const AgentPolicyDetail = () => {
           {
             key: "rollback",
             label: "Roll back to this version",
-            disabled: busy || v.version === policy.current_version,
+            disabled: busy || v.version === policy.current_version || v.version === rollout?.version,
             onClick: () => setRollingBack(v.version),
           },
           ...(isEnterprise
@@ -214,6 +218,17 @@ const AgentPolicyDetail = () => {
             ))}
           </Alert>
         )}
+        {rollout && (
+          <PolicyRollout
+            policy={policy}
+            rollout={rollout}
+            teams={teams}
+            onEnded={(result) => {
+              setMessage(result);
+              reload();
+            }}
+          />
+        )}
         <Tabs value={tab} onChange={(_, value) => setParams({ tab: value }, { replace: true })} sx={{ mb: 3 }}>
           {Object.entries(TABS).map(([value, label]) => (
             <Tab key={value} value={value} label={label} />
@@ -249,6 +264,7 @@ const AgentPolicyDetail = () => {
             assignments={assigned}
             catalog={catalog}
             projects={projects}
+            teams={teams}
             onChanged={(result) => {
               setMessage(result);
               reload();
@@ -273,9 +289,12 @@ const AgentPolicyDetail = () => {
         open={Boolean(rollingBack)}
         title={`Roll back to version ${rollingBack}`}
         message={
-          places.length > 0
+          (places.length > 0
             ? `Version ${rollingBack} replaces version ${policy.current_version} for: ${places.join("; ")}.`
-            : `Version ${rollingBack} replaces version ${policy.current_version}. The policy is not assigned, so nothing changes for agents.`
+            : `Version ${rollingBack} replaces version ${policy.current_version}. The policy is not assigned, so nothing changes for agents.`) +
+          (rollout
+            ? ` It also ends the rollout of version ${rollout.version}: ${teamsText(rollout.group_ids, teams)} get version ${rollingBack} too.`
+            : "")
         }
         buttonLabel="Roll back"
         onConfirm={rollback}

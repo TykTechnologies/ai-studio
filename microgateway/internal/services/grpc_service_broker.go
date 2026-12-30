@@ -369,6 +369,10 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 			FirstOrCreate(app).Error; upsertErr != nil {
 			return fmt.Errorf("failed to upsert app: %w", upsertErr)
 		}
+		// No longer the App as the control plane sent it (storeApps).
+		if err := tx.Where("app_id = ?", req.AppId).Delete(&database.SyncedAppFingerprint{}).Error; err != nil {
+			return fmt.Errorf("failed to clear the app's fingerprint: %w", err)
+		}
 
 		// Rebuild LLM associations
 		if clearErr := tx.Exec("DELETE FROM app_llms WHERE app_id = ?", req.AppId).Error; clearErr != nil {

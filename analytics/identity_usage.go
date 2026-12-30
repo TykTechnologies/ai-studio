@@ -91,9 +91,11 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 	if !ok {
 		return nil, fmt.Errorf("identity usage: unknown group_by %q", groupBy)
 	}
-	q := db.Model(&models.LLMChatRecord{}).
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
-		Where(models.NotOwnCallSQL(""))
+	src, err := readUsage(db, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
+	q := src.Query.Where(models.NotOwnCallSQL(""))
 	if f.AgentID != nil {
 		q = q.Where("agent_id = ?", *f.AgentID)
 	}
@@ -101,7 +103,6 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 		q = q.Where("identity_user_id = ?", *f.UserID)
 	}
 	if f.AgentTypeID != nil {
-		var err error
 		if q, err = WhereAgentType(q, *f.AgentTypeID); err != nil {
 			return nil, err
 		}
@@ -134,7 +135,7 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 		declared = "COALESCE(agent_type_source = '" + string(authidentity.AgentTypeDeclared) + "', FALSE)"
 	}
 	if err := q.
-		Select("CAST(" + key + " AS VARCHAR(255)) AS group_key, " + declared + " AS declared, currency, COUNT(*) AS requests, " +
+		Select("CAST(" + key + " AS VARCHAR(255)) AS group_key, " + declared + " AS declared, currency, " + src.Requests() + " AS requests, " +
 			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(response_tokens), 0) AS response_tokens, " +
 			"COALESCE(SUM(total_tokens), 0) AS total_tokens, COALESCE(SUM(cost), 0) AS cost").
 		Group("group_key, declared, currency").

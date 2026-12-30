@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -130,6 +131,34 @@ func TestAgentTracingPurge(t *testing.T) {
 
 	w = performRequest(api.router, "POST", "/api/v1/agent-tracing/purge", "not json")
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// Erasing an end user also takes their calls out of integrity alerts, which need
+// no trace, once the purge itself was allowed and is on record.
+func TestAgentTracingPurge_IntegrityAlerts(t *testing.T) {
+	for _, refused := range []error{nil, agenttracing.ErrForbidden, agenttracing.ErrAuditUnavailable, agenttracing.ErrDisabled} {
+		api := withTracing(t, &recordingTracing{err: refused})
+		db := api.service.DB
+		require.NoError(t, db.Create([]*models.IntegrityAlertSession{
+			{AlertID: 1, AppID: 1, SessionID: "jane", SeenAt: time.Now(), IntegrityCaller: models.IntegrityCaller{EndUser: "jane"}},
+			{AlertID: 1, AppID: 1, SessionID: "joe", SeenAt: time.Now(), IntegrityCaller: models.IntegrityCaller{OnBehalfOf: "joe"}},
+		}).Error)
+		w := performRequest(api.router, "POST", "/api/v1/agent-tracing/purge", map[string]any{"end_user": " jane "})
+		var left []string
+		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Order("session_id").Pluck("session_id", &left).Error)
+		if refused != nil {
+			assert.NotEqual(t, http.StatusOK, w.Code)
+			assert.Equal(t, []string{"jane", "joe"}, left, "%v", refused)
+			continue
+		}
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, []string{"joe"}, left)
+
+		// What is left of the erasure is not reported as done.
+		require.NoError(t, db.Migrator().DropTable(&models.IntegrityAlertSession{}))
+		w = performRequest(api.router, "POST", "/api/v1/agent-tracing/purge", map[string]any{"end_user": "jane"})
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	}
 }
 
 type exportingTracing struct {

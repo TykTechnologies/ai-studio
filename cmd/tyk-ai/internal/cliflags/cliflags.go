@@ -15,7 +15,7 @@ import (
 
 // Agents are the agent types Studio has a sign-in client for, as they appear
 // in its /x/{agent}/ paths (models.AgentTypeSlug).
-var Agents = []string{"claude-code", "codex", "opencode", "generic"}
+var Agents = []string{"claude-code", "codex", "opencode", "grok-build", "copilot", "gemini-cli", "generic"}
 
 // DefaultAgent is the agent when --agent is not given.
 const DefaultAgent = "generic"

@@ -1,5 +1,5 @@
 import React from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -177,6 +177,90 @@ describe("AgentPolicyEditor form", () => {
     expect(JSON.parse(json().value).mcp).toEqual({ allow: [{ url: "https://a" }, { command: ["run"], name: "c" }] });
   });
 
+  it("edits tool rules, with an ID from the rule and log-only mode first", async () => {
+    await renderEditor();
+    fireEvent.change(section("tool_rules").getByLabelText(/enforcement$/), { target: { value: "lock" } });
+    const rules = section("tool_rules");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    expect(rules.getByText(/^Needed/)).toBeInTheDocument();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push --force*" } });
+    expect(rules.getByLabelText("ID")).toHaveValue("git-push-force");
+    expect(rules.getByText("shell:git push *--force*")).toBeInTheDocument();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:git push *--force*" } });
+    expect(rules.queryByText(/This misses/)).not.toBeInTheDocument();
+    expect(rules.queryByLabelText("Block when a check fails")).not.toBeInTheDocument();
+    const saved = () => {
+      openJSON();
+      const { tool_rules } = JSON.parse(json().value);
+      openForm();
+      return tool_rules;
+    };
+    const rule = { id: "git-push-force", rule: "shell:git push *--force*", outcome: "deny", mode: "log_only" };
+    expect(saved()).toEqual({ enforcement: "lock", rules: [rule] });
+
+    fireEvent.change(section("tool_rules").getByLabelText("Mode"), { target: { value: "enforce" } });
+    expect(section("tool_rules").queryByText(/large share/)).not.toBeInTheDocument();
+    fireEvent.click(section("tool_rules").getByLabelText("Block when a check fails"));
+    expect(section("tool_rules").getByText(/large share of ordinary commands, and most of them on Windows.*Run the rule in log only first/)).toBeInTheDocument();
+    fireEvent.change(section("tool_rules").getByLabelText("ID"), { target: { value: "no-force" } });
+    fireEvent.change(section("tool_rules").getByLabelText("Reason (optional)"), { target: { value: "No." } });
+    fireEvent.change(section("tool_rules").getByLabelText("Rule"), { target: { value: "shell:git push * -f*" } });
+    expect(saved().rules).toEqual([{ ...rule, id: "no-force", rule: "shell:git push * -f*", mode: "enforce", reason: "No.", on_unavailable: "deny" }]);
+
+    // AI Studio refuses it for any other rule, so it goes.
+    fireEvent.change(section("tool_rules").getByLabelText("Outcome"), { target: { value: "ask" } });
+    expect(section("tool_rules").queryByLabelText("Block when a check fails")).not.toBeInTheDocument();
+    expect(saved().rules[0]).not.toHaveProperty("on_unavailable");
+  });
+
+  it("fixes the ID of a published tool rule, and refuses it to others", async () => {
+    const rule = { id: "rm", rule: "shell:rm *", outcome: "deny", mode: "enforce", on_unavailable: "allow" };
+    policies[1] = { schema_version: 1, tool_rules: { rules: [rule] } };
+    await renderEditor();
+    const rules = section("tool_rules");
+    expect(rules.getByLabelText("ID")).toBeDisabled();
+    fireEvent.change(rules.getByLabelText("Rule"), { target: { value: "shell:rm -r *" } });
+    expect(rules.getByLabelText("ID")).toHaveValue("rm");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    const id = () => rules.getAllByLabelText("ID").at(-1);
+    fireEvent.change(id(), { target: { value: "rm" } });
+    expect(rules.getByText("Another rule has this ID.")).toBeInTheDocument();
+    expect(id()).toBeEnabled();
+    fireEvent.change(id(), { target: { value: "-rm" } });
+    expect(rules.getByText(/^Letters, digits/)).toBeInTheDocument();
+    // Without the published rule, its ID is free while someone types past it.
+    fireEvent.click(rules.getByRole("button", { name: "Remove Tool rules 1" }));
+    fireEvent.change(id(), { target: { value: "rm" } });
+    expect(id()).toBeEnabled();
+  });
+
+  it("does not fix the ID of a new rule when the published one with that ID goes", async () => {
+    policies[1] = { schema_version: 1, tool_rules: { rules: [{ id: "rm", rule: "shell:rm *", outcome: "deny", mode: "enforce" }] } };
+    await renderEditor();
+    const rules = section("tool_rules");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(rules.getAllByLabelText("ID").at(-1), { target: { value: "rm" } });
+    fireEvent.click(rules.getByRole("button", { name: "Remove Tool rules 1" }));
+    expect(rules.getByLabelText("ID")).toHaveValue("rm");
+    expect(rules.getByLabelText("ID")).toBeEnabled();
+  });
+
+  it("asks for a locked sandbox with tool rules", async () => {
+    policies[1] = { schema_version: 1, tool_rules: { rules: [] }, sandbox: { mode: "workspace_write" } };
+    await renderEditor();
+    expect(section("tool_rules").getByText("For Codex, also lock the Sandbox section. Tool rules for Codex rely on it.")).toBeInTheDocument();
+    fireEvent.change(section("sandbox").getByLabelText(/enforcement$/), { target: { value: "lock" } });
+    expect(section("tool_rules").queryByText(/For Codex/)).not.toBeInTheDocument();
+  });
+
+  it("offers no tool rules in the Community Edition", async () => {
+    mockEnterprise = false;
+    await renderEditor();
+    for (const name of ["Default (Enterprise)", "Locked (Enterprise)"]) {
+      expect(section("tool_rules").getByRole("option", { name })).toBeDisabled();
+    }
+  });
+
   it("offers no locks in the Community Edition, and shows what AI Studio says", async () => {
     mockEnterprise = false;
     preview = () => refuse(402, "Locks need Enterprise.");
@@ -294,6 +378,66 @@ describe("AgentPolicyEditor publish", () => {
     expect(sent("versions")).toEqual([`{"policy":${text},"confirmed_agent_types":[]}`]);
   });
 
+  describe("to some teams first", () => {
+    let groups;
+    beforeEach(() => {
+      groups = [{ id: "4", attributes: { name: "Platform" } }, { id: "5", attributes: { name: "Design" } }];
+      const get = apiClient.get.getMockImplementation();
+      apiClient.get.mockImplementation((url) => (url === "/groups" ? answer(groups) : get(url)));
+    });
+
+    it("starts a rollout for the chosen teams", async () => {
+      publish = () => answer({ id: 8, version: "2", group_ids: [5], state: "active" });
+      await renderEditor();
+      const dialog = await openDialog();
+      fireEvent.click(await dialog.findByLabelText("Some teams first"));
+      const start = dialog.getByRole("button", { name: "Start rollout" });
+      expect(start).toBeDisabled();
+      expect(dialog.getByText(/Everyone else keeps version 1/)).toBeInTheDocument();
+      fireEvent.mouseDown(dialog.getByLabelText("Teams"));
+      fireEvent.click(await screen.findByRole("option", { name: "Design" }));
+      fireEvent.click(start);
+      expect(await screen.findByText("Version 2 now goes to Design first.")).toBeInTheDocument();
+      expect(sent("versions")).toEqual([]);
+      expect(sent("rollouts").map((body) => JSON.parse(body))).toEqual([{ policy: policies[1], group_ids: [5], confirmed_agent_types: [] }]);
+    });
+
+    it("says that teams make no difference for files on the machine", async () => {
+      const codex = agent({ agent_type: "codex" });
+      const opencode = agent({ agent_type: "opencode", warnings: [{ code: "exposes", field: "credential.mode", message: "The credential is not locked." }] });
+      preview = () => answer({ current_version: "1", agents: [codex, opencode] });
+      await renderEditor();
+      const dialog = await openDialog();
+      const shown = within(await dialog.findByTestId("publish-opencode"));
+      expect(shown.queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+      fireEvent.click(await dialog.findByLabelText("Some teams first"));
+      expect(shown.getByText(/Teams make no difference here/)).toBeInTheDocument();
+      expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+      expect(within(dialog.getByTestId("publish-codex")).queryByText(/Teams make no difference here/)).not.toBeInTheDocument();
+    });
+
+    it("is not offered in the Community Edition, without teams or before the first version", async () => {
+      const offered = async () => {
+        const dialog = await openDialog();
+        await act(() => new Promise((done) => setTimeout(done, 0)));
+        return dialog.queryByLabelText("Some teams first") !== null;
+      };
+      mockEnterprise = false;
+      await renderEditor();
+      expect(await offered()).toBe(false);
+      cleanup();
+      mockEnterprise = true;
+      groups = [];
+      await renderEditor();
+      expect(await offered()).toBe(false);
+      cleanup();
+      groups = [{ id: "4", attributes: { name: "Platform" } }];
+      current = "";
+      await renderEditor();
+      expect(await offered()).toBe(false);
+    });
+  });
+
   it("does not publish over a version that it did not compare with", async () => {
     await renderEditor();
     const dialog = await openDialog();
@@ -306,6 +450,18 @@ describe("AgentPolicyEditor publish", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("Version 6 is now the current version.")).toBeInTheDocument();
     expect(sent("versions")).toHaveLength(1);
+  });
+
+  it("says in the preview and before publishing what the policy cannot lock", async () => {
+    const exposes = { code: "exposes", field: "credential.mode", message: "The credential is not locked." };
+    const opencode = agent({ agent_type: "opencode", warnings: [exposes] });
+    preview = () => answer({ current_version: "1", agents: [opencode] });
+    await renderEditor();
+    const shown = within(await screen.findByTestId("preview-opencode", undefined, { timeout: 3000 }));
+    expect(shown.getByRole("alert")).toHaveTextContent("The credential is not locked.");
+    expect(shown.getAllByText(/The credential is not locked/)).toHaveLength(1);
+    const dialog = await openDialog();
+    expect(within(await dialog.findByTestId("publish-opencode")).getByRole("alert")).toHaveTextContent("The credential is not locked.");
   });
 
   it("asks for a confirmation if an agent may not work with the policy", async () => {

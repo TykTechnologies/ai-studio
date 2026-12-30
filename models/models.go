@@ -41,6 +41,9 @@ func InitModels(db *gorm.DB) error {
 	if err := prepareAppBindingIndexes(db); err != nil {
 		return err
 	}
+	if err := prepareIntegrityIndexes(db, &ToolDefinitionPin{}, &InstructionFileVersion{}); err != nil {
+		return err
+	}
 
 	if err := db.AutoMigrate(
 		&User{},      //Done
@@ -208,6 +211,12 @@ func InitModels(db *gorm.DB) error {
 		&PerformanceRollupHour{},
 		&PerformanceRouterHour{},
 		&PerformanceRollupState{},
+		// Retention of chat records, proxy logs and compliance events
+		// (TAS-108, retention.go)
+		&RetentionSetting{},
+		&RetentionRun{},
+		&UsageDaily{},
+		&UsageDailyState{},
 		// Projects (Enterprise; tables exist in CE, unused; project.go)
 		&Project{},
 		&ProjectAsset{},
@@ -215,7 +224,34 @@ func InitModels(db *gorm.DB) error {
 		&ProjectInvite{},
 		&ProjectRole{},
 		&ProjectSettings{},
+		// Coding-agent governance controls (TAS-98; Enterprise except the
+		// repositories, tables exist in CE)
+		&ToolDecisionSettings{},
+		&PolicySigningKey{},
+		&AgentPolicyGroupAssignment{},
+		&PolicyRollout{},
+		&ToolDefinitionPin{},
+		&InstructionFileVersion{},
+		&IntegrityAlert{},
+		&IntegrityAlertSession{},
+		&IntegrityAlertLimit{},
+		&VendorConnector{},
+		&VendorUsageDay{},
+		&VendorIdentity{},
+		&VendorSeatPrice{},
+		&BypassFinding{},
+		&VCSRepository{},
+		&WorkUnitRepository{},
+		&VCSReport{},
+		&RepositoryUsageDaily{},
+		&BudgetBehaviour{},
+		&SessionCap{},
+		&BudgetLogOnlyHit{},
+		&GovernanceOutbox{},
 	); err != nil {
+		return err
+	}
+	if err := migrateToolDecisions(db); err != nil {
 		return err
 	}
 

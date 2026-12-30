@@ -30,6 +30,7 @@ const respond = (clients) =>
   apiClient.get.mockImplementation((path) => {
     const data = {
       "/projects": [{ id: "3", attributes: { name: "Alpha" } }],
+      "/groups": [{ id: "4", attributes: { name: "Platform" } }],
       "/sign-in-clients": clients,
     }[path];
     return Promise.resolve({ data: { data } });
@@ -66,6 +67,29 @@ describe("SignInClientsSettings", () => {
     expect(within(cc).getByText("All other projects")).toBeInTheDocument();
     expect(within(cc).getAllByText("Alpha").length).toBeGreaterThan(0);
     expect(within(screen.getByTestId("sign-in-client-codex")).getByTestId("sign-in-client-no-policy")).toBeInTheDocument();
+  });
+
+  test("says that the Grok Build client does not carry model traffic", async () => {
+    respond([client(), client({ agent_type: "grok_build", slug: "grok-build", client_id: "grok-build", client_name: "Grok Build" })]);
+    renderPage();
+
+    const text = /does not send Grok Build's model traffic/;
+    expect(within(await screen.findByTestId("sign-in-client-grok-build")).getByText(text)).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-claude-code")).queryByText(text)).not.toBeInTheDocument();
+  });
+
+  test("says who uses the sign-in of an agent that has none of its own", async () => {
+    respond([
+      client(),
+      client({ agent_type: "copilot", slug: "copilot", client_id: "copilot", client_name: "GitHub Copilot" }),
+      client({ agent_type: "gemini_cli", slug: "gemini-cli", client_id: "gemini-cli", client_name: "Gemini CLI" }),
+    ]);
+    renderPage();
+
+    const text = (name) => new RegExp(`tyk-ai command to sign a user in for ${name}`);
+    expect(within(await screen.findByTestId("sign-in-client-copilot")).getByText(text("GitHub Copilot"))).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-gemini-cli")).getByText(text("Gemini CLI"))).toBeInTheDocument();
+    expect(within(screen.getByTestId("sign-in-client-claude-code")).queryByText(text(""))).not.toBeInTheDocument();
   });
 
   test("edits a client", async () => {
@@ -123,6 +147,22 @@ describe("SignInClientsSettings", () => {
     renderPage();
     const row = await screen.findByRole("row", { name: /alpha@1/ });
     expect(within(row).getByText("The project, for every agent type")).toBeInTheDocument();
+  });
+
+  test("shows the policies of teams", async () => {
+    respond([
+      client({
+        effective_policies: [
+          policy({ id: 1, group_id: 4, priority: 1, pack_id: "beta", pack_version: "3" }),
+          policy({ id: 1, pack_id: "acme", pack_version: "5" }),
+        ],
+      }),
+    ]);
+    renderPage();
+    const row = await screen.findByRole("row", { name: /beta@3/ });
+    expect(await within(row).findByText("Members of Platform")).toBeInTheDocument();
+    expect(within(row).getByText("The team, priority 1")).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /acme@5/ })).toHaveTextContent("All other projects");
   });
 
   test("shows a load error", async () => {

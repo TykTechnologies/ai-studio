@@ -17,8 +17,8 @@ jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterpris
 const ref = (version) => ({ pack_id: "eng", version });
 const seen = "2026-12-01T10:00:00Z";
 const clients = [
-  { id: "a", user_id: 1, user_name: "Ada", user_email: "ada@example.com", agent_type: "claude_code", project_id: 7, state: "behind", assigned: ref("2"), served: ref("1"), served_at: seen, last_seen_at: seen },
-  { id: "b", user_id: 2, user_name: "Bo", user_email: "bo@example.com", agent_type: "codex", state: "unknown", note: "Has not asked.", assigned: ref("2"), last_seen_at: seen },
+  { id: "a", user_id: 1, user_name: "Ada", user_email: "ada@example.com", agent_type: "claude_code", project_id: 7, state: "behind", assigned: ref("2"), assigned_to: { agent_type: "claude_code", group_id: 4 }, served: ref("1"), served_at: seen, last_seen_at: seen },
+  { id: "b", user_id: 2, user_name: "Bo", user_email: "bo@example.com", agent_type: "codex", state: "unknown", note: "Has not asked.", assigned: ref("2"), assigned_to: { agent_type: "codex" }, last_seen_at: seen },
   { id: "d", user_id: 4, user_name: "Di", user_email: "di@example.com", agent_type: "codex", state: "pending", note: "Codex does not report back.", assigned: ref("2"), served: ref("1"), served_at: seen, last_seen_at: seen },
   { id: "c", user_id: 3, user_name: "Cy", user_email: "cy@example.com", agent_type: "codex", state: "none", served_at: seen, last_seen_at: seen },
 ];
@@ -45,6 +45,7 @@ beforeEach(() => {
   apiClient.get.mockImplementation((url) => {
     if (url === "/policy-clients") return answer();
     if (url === "/agent-types") return Promise.resolve({ data: { data: [{ id: "claude_code", name: "Claude Code" }] } });
+    if (url === "/groups") return Promise.resolve({ data: { data: [{ id: "4", attributes: { name: "Platform" } }] } });
     return Promise.resolve({ data: { data: [{ id: "7", attributes: { name: "Checkout" } }] } });
   });
 });
@@ -58,7 +59,9 @@ describe("PolicyStatus", () => {
     expect(within(ada).getByText("Version 2")).toBeInTheDocument();
     expect(within(ada).getByText("Version 1")).toBeInTheDocument();
     expect(within(ada).getByText("Behind")).toBeInTheDocument();
+    expect(await within(ada).findByText("Through team Platform")).toBeInTheDocument();
     const bo = await row("Bo");
+    expect(within(bo).getByText("Studio-wide")).toBeInTheDocument();
     expect(within(bo).getByText("Never")).toBeInTheDocument();
     expect(within(bo).getByText("Has not asked.")).toBeInTheDocument();
     expect(within(bo).queryByText(/is not known/)).not.toBeInTheDocument();
@@ -69,6 +72,22 @@ describe("PolicyStatus", () => {
     const cy = await row("Cy");
     expect(within(cy).getAllByText("None")).toHaveLength(2);
     expect(within(cy).queryByText("Never")).not.toBeInTheDocument();
+  });
+
+  it("shows the tool rules of each sign-in and when it last sent decisions", async () => {
+    answer = () =>
+      Promise.resolve({
+        data: { data: [{ ...clients[0], rules_version: null, last_upload_at: null }, { ...clients[1], rules_version: "", last_upload_at: null }, { ...clients[2], rules_version: "9", last_upload_at: seen }] },
+        headers: {},
+      });
+    renderAt();
+    const ada = await row("Ada");
+    expect(within(ada).getByText("Never fetched")).toBeInTheDocument();
+    expect(within(ada).getByText("No decisions sent")).toBeInTheDocument();
+    expect(within(await row("Bo")).getByText("No rules")).toBeInTheDocument();
+    const di = await row("Di");
+    expect(within(di).getByText("Version 9")).toBeInTheDocument();
+    expect(within(di).getByText(`Last decisions sent ${new Date(seen).toLocaleString()}`)).toBeInTheDocument();
   });
 
   it("filters by the policy and the state in the URL", async () => {

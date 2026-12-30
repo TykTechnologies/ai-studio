@@ -84,6 +84,19 @@ type TokenIssuer struct {
 	// through the requesting client's Agent. Off by default; Enterprise.
 	AcceptIDJAG bool `json:"accept_id_jag" gorm:"not null;default:false"`
 
+	// AcceptWAG trusts the issuer's Workload Authorization Grants at
+	// Studio's OAuth server (preview): an agent the issuer vouches for gets
+	// an access token for LLM routes, once an administrator has approved
+	// it. The client id claim must then be sub, and the tenant claim iss or
+	// pinned in AdditionalClaims. Off by default; Enterprise.
+	//
+	// An update replaces the whole issuer, as for AcceptIDJAG: one that
+	// leaves this out switches WAG off, the safe direction, on purpose.
+	AcceptWAG bool `json:"accept_wag" gorm:"not null;default:false"`
+	// WAGTokenTTLSeconds is how long those access tokens last: 60 to 3600,
+	// 600 when 0.
+	WAGTokenTTLSeconds int `json:"wag_token_ttl_seconds" gorm:"not null;default:600"`
+
 	// User resolution (contract R12). A verified subject of this issuer is
 	// the Studio user linked to it in user_external_identities (its subject
 	// id: sub, or oid for Entra; never the email or the client id).
@@ -120,6 +133,14 @@ type TokenIssuer struct {
 const (
 	DefaultTokenEmailClaim = "email"
 	DefaultTokenNameClaim  = "name"
+)
+
+// Lifetime of the access tokens issued for WAGs (TokenIssuer
+// WAGTokenTTLSeconds). They have no refresh token.
+const (
+	DefaultWAGTokenTTLSeconds = 600
+	MinWAGTokenTTLSeconds     = 60
+	MaxWAGTokenTTLSeconds     = 3600
 )
 
 // ManagesGroups reports whether the issuer's tokens decide its users'
@@ -159,9 +180,12 @@ func (i *TokenIssuer) TokenUserGroupIDs() []uint {
 // TableName is the table's name.
 func (TokenIssuer) TableName() string { return "token_issuers" }
 
-// ApplyDefaults fills empty claim names with their defaults, trims the
-// groups claim and clears a default group of 0.
+// ApplyDefaults fills empty claim names and the WAG token lifetime with
+// their defaults, trims the groups claim and clears a default group of 0.
 func (i *TokenIssuer) ApplyDefaults() {
+	if i.WAGTokenTTLSeconds == 0 {
+		i.WAGTokenTTLSeconds = DefaultWAGTokenTTLSeconds
+	}
 	i.GroupsClaim = strings.TrimSpace(i.GroupsClaim)
 	if i.DefaultGroupID != nil && *i.DefaultGroupID == 0 {
 		i.DefaultGroupID = nil
@@ -235,6 +259,9 @@ func (i *TokenIssuer) Validate() error {
 	if err := i.validateUserResolution(); err != nil {
 		return err
 	}
+	if err := i.validateWAG(); err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(i.RequestHeaders))
 	for k := range i.RequestHeaders {
 		if !httpguts.ValidHeaderFieldName(k) {
@@ -245,6 +272,27 @@ func (i *TokenIssuer) Validate() error {
 			return fmt.Errorf("request header %q is given twice (names are case-insensitive)", canon)
 		}
 		seen[canon] = true
+	}
+	return nil
+}
+
+// validateWAG checks the settings an issuer that accepts WAGs needs. A WAG's
+// agent is its sub, and shares the binding key (issuer, tenant, client) with
+// the issuer's other tokens, so those must name their client by sub too.
+// The tenant must be fixed, else any customer of a shared platform could
+// register agents.
+func (i *TokenIssuer) validateWAG() error {
+	if !i.AcceptWAG {
+		return nil
+	}
+	if i.ClientIDClaim != DefaultTokenSubjectClaim {
+		return fmt.Errorf("an issuer that accepts Workload Authorization Grants must use %q as its client id claim, not %q", DefaultTokenSubjectClaim, i.ClientIDClaim)
+	}
+	if i.TenantClaim != "iss" && strings.TrimSpace(i.AdditionalClaims[i.TenantClaim]) == "" {
+		return fmt.Errorf("an issuer that accepts Workload Authorization Grants must fix the tenant: add the tenant claim %q with your tenant's value to the additional claims, or set the tenant claim to iss if the issuer serves only your organisation", i.TenantClaim)
+	}
+	if i.WAGTokenTTLSeconds < MinWAGTokenTTLSeconds || i.WAGTokenTTLSeconds > MaxWAGTokenTTLSeconds {
+		return fmt.Errorf("wag_token_ttl_seconds must be between %d and %d", MinWAGTokenTTLSeconds, MaxWAGTokenTTLSeconds)
 	}
 	return nil
 }
@@ -560,6 +608,10 @@ const (
 	TokenBindingRejected = "rejected"
 )
 
+// TokenBindingOriginWAG is the AppTokenBinding.Origin of a client that was
+// provisioned from a Workload Authorization Grant.
+const TokenBindingOriginWAG = "wag"
+
 // AppTokenBinding is one identity binding of an App: something a caller
 // presents that resolves to the App. Kind says what (AppBindingKinds); an
 // issuer's client (tenant and client id claims) is the original kind,
@@ -589,14 +641,20 @@ type AppTokenBinding struct {
 
 	// ApprovalStatus is approved, pending (an auto-provisioned App
 	// waiting for an approver) or rejected (an auto-provisioned agent
-	// member an approver refused: its App is revoked and the binding kept,
-	// so the client is refused and not provisioned again).
+	// member, or an agent of origin wag, that an approver refused: its App
+	// is revoked and the binding kept, so the client is refused and not
+	// provisioned again).
 	ApprovalStatus string `json:"approval_status" gorm:"size:16;not null"`
 	// Provisioning record of an auto-provisioned App: the token's
 	// permissions and the template mappings it matched.
 	ProvisionedPermissions []string `json:"provisioned_permissions" gorm:"serializer:json"`
 	ProvisionedTemplateIDs []uint   `json:"provisioned_template_ids" gorm:"serializer:json"`
 	AutoProvisioned        bool     `json:"auto_provisioned" gorm:"not null"`
+	// Origin is how the client first asked: "" for a bearer token at an
+	// edge or a binding set by hand, wag for a Workload Authorization Grant.
+	// A pending wag binding is only ever approved by an administrator
+	// (services.RequireWAGApprover).
+	Origin string `json:"origin" gorm:"size:16;not null;default:''"`
 }
 
 // TableName is the table's name.

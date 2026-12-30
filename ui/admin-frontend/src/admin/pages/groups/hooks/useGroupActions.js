@@ -39,9 +39,11 @@ const useGroupActions = (refreshGroups, setSnackbar) => {
         refreshGroups();
       } catch (error) {
         console.error("Error deleting group", error);
+        // Such as a policy pack that is still assigned to the team.
+        const refused = error.response?.status === 409 && error.response.data?.errors?.[0]?.detail;
         setSnackbar({
           open: true,
-          message: `Failed to delete team "${selectedGroup.attributes.name}".`,
+          message: `Failed to delete team "${selectedGroup.attributes.name}".${refused ? ` Reason: ${refused}.` : ""}`,
           severity: "error",
         });
       } finally {

@@ -31,8 +31,9 @@ type CredentialValidator struct {
 	authHooks  *AuthHooks // Hooks for authentication lifecycle
 
 	// signInTokensOnLLMRoutes serves sign-in tokens (scope llm, with a
-	// sign-in binding; znqr.32) on LLM routes (Config.SignInTokensOnLLMRoutes).
-	// Only the Microgateway sets it (znqr.33).
+	// sign-in binding; znqr.32) and WAG tokens (TAS-154) on LLM routes
+	// (Config.SignInTokensOnLLMRoutes). Only the Microgateway sets it
+	// (znqr.33).
 	signInTokensOnLLMRoutes bool
 }
 
@@ -208,9 +209,10 @@ func (cv *CredentialValidator) isLLMRequest(r *http.Request) bool {
 	return base != "" && r.URL.Path == base+"/models"
 }
 
-// refuseOnAuthPluginEndpoint refuses a sign-in token on an endpoint with
-// auth plugins (AuthHooks.AuthPluginsAttached), which authenticate it alone
-// and never see the token, and reports whether it answered the request.
+// refuseOnAuthPluginEndpoint refuses a sign-in token, or a WAG's, on an
+// endpoint with auth plugins (AuthHooks.AuthPluginsAttached), which
+// authenticate it alone and never see the token, and reports whether it
+// answered the request.
 // Fail closed: with CustomAuth but no way to ask, every endpoint refuses;
 // a lookup that fails is a 503.
 func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter, r *http.Request) bool {
@@ -224,13 +226,13 @@ func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter,
 	attached, err := cv.pluginsAuthenticate(target)
 	if err != nil {
 		log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
-			Msg("Auth plugins of the endpoint could not be read; refusing the sign-in token")
+			Msg("Auth plugins of the endpoint could not be read; refusing the access token")
 		respondWithError(w, http.StatusServiceUnavailable, "authentication is unavailable, retry shortly", nil, false)
 		return true
 	}
 	if attached {
 		log.Debug().Ctx(r.Context()).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
-			Msg("Sign-in token refused: the endpoint is authenticated by its auth plugins")
+			Msg("Access token refused: the endpoint is authenticated by its auth plugins")
 		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 		return true
 	}
@@ -455,7 +457,8 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
 		match := cv.agentMatcher()
-		r = withAgentCall(r, applyIdentitySources(r, match), match)
+		agent := applyIdentitySources(r, match)
+		r = withVCSReference(withAgentCall(r, agent, match), agent)
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return
@@ -553,10 +556,19 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					// (midsommar-clean-vhgj.185), datasource traffic and, on the
 					// embedded gateway, LLM and /ai/ traffic authenticate with an
 					// app secret or API key. A Microgateway also serves sign-in
-					// tokens on LLM routes (znqr.33).
+					// tokens (znqr.33) and WAG tokens (TAS-154) on LLM routes.
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
 						Msg("OAuth token presented on a path other than a tool's MCP transport")
 					respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
+					return
+				}
+
+				// A WAG's token is for LLM routes only, whatever its scope.
+				wag := accessToken.Grant == models.AccessTokenGrantWAG
+				if wag && !llmRoute {
+					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
+						Msg("OAuth token rejected: a WAG token on a path other than an LLM route")
+					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 					return
 				}
 
@@ -573,11 +585,11 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 
-				// Only a sign-in token is served on an LLM route: its binding
-				// names the agent type the request is recorded as. A token
-				// with the scope but no binding was not issued by a sign-in
-				// client and grants nothing here.
-				if llmRoute && !accessToken.SignInBinding.IsSet() {
+				// Only a sign-in token or a WAG's is served on an LLM route. A
+				// sign-in token's binding names the agent type the request is
+				// recorded as. Any other token with the scope but no binding
+				// was not issued by a sign-in client and grants nothing here.
+				if llmRoute && !wag && !accessToken.SignInBinding.IsSet() {
 					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Msg("OAuth token rejected on an LLM route: not a sign-in token")
@@ -585,7 +597,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				// An endpoint with auth plugins is authenticated by them alone,
-				// and they never see a sign-in token: refused there.
+				// and they never see an access token: refused there.
 				if llmRoute && cv.refuseOnAuthPluginEndpoint(w, r) {
 					return
 				}
@@ -628,6 +640,23 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 					return
 				}
+				// Before the App's own state: a WAG's agent that is switched
+				// off gets a 401, asks for a new token, and is told why there.
+				if wag {
+					reason, err := cv.wagTokenAppRefusal(accessToken, app)
+					if err != nil {
+						respondCredentialCheckUnavailable(w, err)
+						return
+					}
+					if reason != "" {
+						log.Warn().Ctx(r.Context()).
+							Uint("token_id", accessToken.ID).
+							Uint("app_id", app.ID).
+							Msg("WAG token rejected: " + reason)
+						respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+						return
+					}
+				}
 				if !app.IsActive {
 					respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 					return
@@ -650,7 +679,9 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// An ID-JAG token (contract R5) has no consent: it is valid for
 				// the Agent App its client is bound to, and only while that
 				// binding holds. Its user is the subject, not the App's owner.
-				if reason := cv.oauthTokenAppRefusal(accessToken, app); reason != "" {
+				//
+				// A WAG's token was checked above (wagTokenAppRefusal).
+				if reason := cv.oauthTokenAppRefusal(accessToken, app); !wag && reason != "" {
 					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Uint("token_user_id", accessToken.UserID).
@@ -684,7 +715,9 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					}
 				}
 
-				ctx = context.WithValue(ctx, "user", user)
+				if !wag { // a WAG's token acts for no user: its user is the App's owner
+					ctx = context.WithValue(ctx, "user", user)
+				}
 				ctx = context.WithValue(ctx, "oauthClient", oauthClient)
 				ctx = context.WithValue(ctx, "scope", accessToken.Scope)
 				// The app is what budget, analytics, filters and the plugin hooks read.
@@ -1236,4 +1269,31 @@ func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, a
 		return ""
 	}
 	return "unknown grant " + token.Grant
+}
+
+// wagTokenAppRefusal says why the token of a Workload Authorization Grant
+// (TAS-154) may not be used as app, or "": the binding it was issued through
+// must lead to app now (AuthHooks.TokenClientApp). An error means that this
+// cannot be told, and is no refusal.
+func (cv *CredentialValidator) wagTokenAppRefusal(token *models.AccessToken, app *models.App) (string, error) {
+	if cv.authHooks == nil || cv.authHooks.TokenClientApp == nil {
+		return "WAG tokens are accepted on Microgateways only", nil
+	}
+	// A sign-in path (/x/{agent-type}/) takes any token with a sign-in
+	// binding; Studio issues no WAG token with one.
+	if token.SignInBinding.IsSet() {
+		return "it has a sign-in binding", nil
+	}
+	binding, err := token.WAGBinding()
+	if err != nil {
+		return err.Error(), nil
+	}
+	appID, ok, err := cv.authHooks.TokenClientApp(binding.IssuerID, binding.TenantID, binding.ClientID)
+	if err != nil {
+		return "", err
+	}
+	if !ok || appID != app.ID {
+		return "its client is not bound to its App, or the App is switched off", nil
+	}
+	return "", nil
 }

@@ -665,6 +665,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 
+	// And the working copies tyk-ai reported for the user's sessions.
+	if err := models.DeleteUserVCSReports(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
 	if err := user.Delete(tx); err != nil {
 		tx.Rollback()
 		return err

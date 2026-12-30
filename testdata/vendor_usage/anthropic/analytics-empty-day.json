@@ -1,0 +1,30 @@
+{
+  "source": "recorded",
+  "verified": true,
+  "recorded": "2026-12-29",
+  "docs": "https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api",
+  "request": {
+    "method": "GET",
+    "path": "/v1/organizations/analytics/cost?starting_at=2026-12-01T00:00:00Z&ending_at=2026-12-02T00:00:00Z&time_bucket_width=1d&products[]=claude_code&group_by[]=actor&group_by[]=model",
+    "headers": {
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": "analytics-usage-cost-2026-08-24",
+      "x-api-key": "<redacted>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "anthropic-ratelimit-requests-limit": "60",
+      "anthropic-ratelimit-requests-remaining": "57",
+      "anthropic-ratelimit-requests-reset": "2026-12-29T00:01:00Z"
+    },
+    "body": {
+      "data": [],
+      "has_more": false,
+      "next_page": null,
+      "data_refreshed_at": "2026-12-02T08:00:00Z"
+    }
+  }
+}

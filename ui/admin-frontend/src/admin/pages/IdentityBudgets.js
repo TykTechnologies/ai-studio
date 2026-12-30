@@ -25,6 +25,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import apiClient from "../utils/apiClient";
+import BudgetAlertThresholds, { useBudgetAlerts } from "../components/common/BudgetAlertThresholds";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
 import { money, mixedCurrency, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
@@ -33,6 +34,7 @@ import { P } from "../rbac/permissions";
 import {
   SCOPE_AGENT_TYPE,
   SCOPE_USER,
+  identityBudgetSettingsPath,
   listIdentityBudgets,
   removeIdentityBudget,
   setIdentityBudget,
@@ -101,13 +103,14 @@ const BudgetStatus = ({ budget }) => {
 };
 
 // BudgetDialog adds a budget (budget.key unset) or edits one.
-const BudgetDialog = ({ budget, noun, users, taken, onClose, onSaved }) => {
+const BudgetDialog = ({ budget, noun, users, taken, onClose, onChanged }) => {
   const isNew = !budget.key;
   const isUser = budget.scope === SCOPE_USER;
   const [key, setKey] = useState(budget.key || "");
   const [amount, setAmount] = useState(isNew ? "" : String(budget.amount));
   const [period, setPeriod] = useState(budget.budget_period || "monthly");
   const [startDate, setStartDate] = useState(budget.budget_start_date ? budget.budget_start_date.split("T")[0] : "");
+  const alerts = useBudgetAlerts("", isNew ? "" : identityBudgetSettingsPath(budget.scope, budget.key));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -125,6 +128,10 @@ const BudgetDialog = ({ budget, noun, users, taken, onClose, onSaved }) => {
       setError("Enter an amount of 0 or more. 0 refuses every request.");
       return;
     }
+    if (alerts.applied && alerts.error) {
+      setError(`Alerts: ${alerts.error}`);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -133,7 +140,14 @@ const BudgetDialog = ({ budget, noun, users, taken, onClose, onSaved }) => {
         budget_period: period,
         budget_start_date: startDate ? new Date(startDate).toISOString() : null,
       });
-      onSaved();
+      onChanged();
+      const alertsError = await alerts.save();
+      if (alertsError) {
+        setError(`The budget is saved, but its alert thresholds are not: ${alertsError}`);
+        setBusy(false);
+        return;
+      }
+      onClose();
     } catch (err) {
       setError(errorDetail(err, "The budget could not be saved."));
       setBusy(false);
@@ -187,6 +201,7 @@ const BudgetDialog = ({ budget, noun, users, taken, onClose, onSaved }) => {
             helperText={START_DATE_HELP[period]}
             InputLabelProps={{ shrink: true }}
           />
+          <BudgetAlertThresholds alerts={alerts} testId="identity-alert-thresholds" />
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -363,10 +378,7 @@ const IdentityBudgets = () => {
           users={users}
           taken={new Set(ofScope(editing.scope).map((b) => b.key))}
           onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            load();
-          }}
+          onChanged={load}
         />
       )}
       <ConfirmationDialog
