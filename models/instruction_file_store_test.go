@@ -34,11 +34,12 @@ func fileCall(session string, v byte, at time.Time, flags ...string) *models.Led
 
 func (i integrity) files(now time.Time, calls ...*models.LedgerCallRows) (opened int64) {
 	i.t.Helper()
+	var all models.IntegrityOpened
 	require.NoError(i.t, i.db.Transaction(func(tx *gorm.DB) (err error) {
-		opened, err = models.StoreInstructionFiles(tx, calls, now)
+		all, err = models.StoreInstructionFiles(tx, calls, now)
 		return err
 	}))
-	return opened
+	return all.Alerts
 }
 
 func (i integrity) file(v byte) (f models.InstructionFileVersion) {
@@ -398,7 +399,7 @@ func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
 
 	// Closed alerts open again once, whichever replica sees the hiding path first.
 	require.NoError(t, db.Model(&models.IntegrityAlert{}).Where("1 = 1").Update("status", models.IntegrityAlertApproved).Error)
-	opened := make([]int64, len(flags))
+	opened := make([]models.IntegrityOpened, len(flags))
 	for r := range flags {
 		wg.Go(func() {
 			errs[r] = db.Transaction(func(tx *gorm.DB) (err error) {
@@ -411,7 +412,7 @@ func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r, err := range errs {
 		require.NoError(t, err)
-		total += opened[r]
+		total += opened[r].Alerts
 	}
 	assert.EqualValues(t, files, total)
 }
@@ -492,8 +493,10 @@ func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
 			return out
 		}
 		assert.EqualValues(t, 2, i.files(now, fileCall("a", 1, old), fileCall("a", 2, old, contextledger.FlagTags)))
+		i.files(now, fileCall("a", 3, now))
+		i.approveFile(3) // the others are changes to it
 		before := tables()
-		assert.Equal(t, [3]int64{2, 2, 2}, before)
+		assert.Equal(t, [3]int64{3, 3, 3}, before)
 
 		const pastes = 1100 // more than two batches
 		c := fileCall("b", 0, old)
@@ -507,8 +510,8 @@ func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
 			c.Files = append(c.Files, f)
 		}
 		assert.EqualValues(t, pastes/2, i.files(now, c), "those that hide text")
-		assert.Equal(t, [3]int64{2 + pastes, 2 + pastes/2, 2 + pastes/2}, tables())
-		for _, a := range i.alerts()[2:] {
+		assert.Equal(t, [3]int64{3 + pastes, 3 + pastes/2, 3 + pastes/2}, tables())
+		for _, a := range i.alerts()[3:] {
 			assert.Equal(t, []string{contextledger.FlagHidden}, a.Flags)
 		}
 		n, err := models.PruneInstructionFiles(db, now)
@@ -543,6 +546,8 @@ func TestInstructionFiles_SeenSurely_Postgres(t *testing.T) {
 		assert.Equal(t, "high", i.file(1).Confidence)
 		assert.Equal(t, old.Add(2*time.Hour), i.file(1).LastSeenAt.UTC())
 		assert.EqualValues(t, 1, i.files(now, fileCall("d", 1, old.Add(3*time.Hour), contextledger.FlagChanged)))
+		i.files(now, fileCall("e", 2, now))
+		i.approveFile(2) // the other is a change to it
 		n, err := models.PruneInstructionFiles(db, now)
 		require.NoError(t, err)
 		assert.Zero(t, n)

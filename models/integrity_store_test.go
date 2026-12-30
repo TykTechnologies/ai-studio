@@ -24,7 +24,7 @@ import (
 
 func migrateIntegrity(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}))
+	require.NoError(t, db.AutoMigrate(&models.ToolDefinitionPin{}, &models.IntegrityAlert{}, &models.IntegrityAlertSession{}, &models.IntegrityAlertLimit{}))
 }
 
 // toolCall is a call of a session that had version v of the tool search.
@@ -45,11 +45,12 @@ type integrity struct {
 
 func (i integrity) see(now time.Time, calls ...*models.LedgerCallRows) (opened int64) {
 	i.t.Helper()
+	var all models.IntegrityOpened
 	require.NoError(i.t, i.db.Transaction(func(tx *gorm.DB) (err error) {
-		opened, err = models.StoreToolDefinitions(tx, calls, now)
+		all, err = models.StoreToolDefinitions(tx, calls, now)
 		return err
 	}))
-	return opened
+	return all.Alerts
 }
 
 func (i integrity) pin(v byte) (p models.ToolDefinitionPin) {
@@ -189,7 +190,7 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Where("1 = 1").Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
 
 	var wg sync.WaitGroup
-	opened, errs := make([]int64, replicas), make([]error, replicas)
+	opened, errs := make([]models.IntegrityOpened, replicas), make([]error, replicas)
 	for r := range replicas {
 		wg.Go(func() {
 			errs[r] = db.Transaction(func(tx *gorm.DB) (err error) {
@@ -202,7 +203,7 @@ func TestStoreToolDefinitions_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r := range replicas {
 		require.NoError(t, errs[r])
-		total += opened[r]
+		total += opened[r].Alerts
 	}
 	assert.EqualValues(t, tools, total)
 	var pins, alerts, sessions int64

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -120,9 +121,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	now := time.Now()
 	stored := false
 	refused := 0
-	var alerts, fileAlerts int64
+	var alerts, fileAlerts models.IntegrityOpened
 	store := func() error {
-		stored, refused, alerts, fileAlerts = false, 0, 0, 0
+		stored, refused, alerts, fileAlerts = false, 0, models.IntegrityOpened{}, models.IntegrityOpened{}
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
@@ -203,13 +204,16 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
 	}
 
-	if alerts > 0 {
-		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", alerts).
+	if alerts.Alerts > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", alerts.Alerts).
 			Msg("Coding agents have tool definitions that nobody approved, though earlier ones were, or that hide text: integrity alerts opened")
 	}
-	if fileAlerts > 0 {
-		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", fileAlerts).
+	if fileAlerts.Alerts > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", fileAlerts.Alerts).
 			Msg("Coding agents have instruction files that nobody approved though they must be, that changed in a session, or that hide text: integrity alerts opened")
+	}
+	for _, l := range slices.Concat(alerts.TooMany, fileAlerts.TooMany) {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Uint("app_id", l.AppID).Str("namespace", l.Namespace).Msg("Integrity alert: " + l.Message())
 	}
 
 	// Not in the transaction: sessions' rows that are locked or slow must not
@@ -231,7 +235,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 
 // storeToolDefinitions and storeInstructionFiles are what models has for them,
 // except that they leave out those the database refuses.
-func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts int64, err error) {
+func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts models.IntegrityOpened, err error) {
 	var each []*models.LedgerCallRows
 	for _, c := range calls {
 		for i := range c.Tools {
@@ -243,7 +247,7 @@ func storeToolDefinitions(tx *gorm.DB, calls []*models.LedgerCallRows, now time.
 	return storeSightings(tx, each, now, "tool definitions", models.StoreToolDefinitions)
 }
 
-func storeInstructionFiles(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts int64, err error) {
+func storeInstructionFiles(tx *gorm.DB, calls []*models.LedgerCallRows, now time.Time) (alerts models.IntegrityOpened, err error) {
 	var each []*models.LedgerCallRows
 	for _, c := range calls {
 		for i := range c.Files {
@@ -257,7 +261,7 @@ func storeInstructionFiles(tx *gorm.DB, calls []*models.LedgerCallRows, now time
 
 // storeSightings runs store for sightings, each with one definition or file.
 func storeSightings(tx *gorm.DB, sightings []*models.LedgerCallRows, now time.Time, what string,
-	store func(*gorm.DB, []*models.LedgerCallRows, time.Time) (int64, error)) (alerts int64, err error) {
+	store func(*gorm.DB, []*models.LedgerCallRows, time.Time) (models.IntegrityOpened, error)) (alerts models.IntegrityOpened, err error) {
 	var why error
 	refused := 0
 	var try func([]*models.LedgerCallRows) error
@@ -265,14 +269,14 @@ func storeSightings(tx *gorm.DB, sightings []*models.LedgerCallRows, now time.Ti
 		if len(part) == 0 {
 			return nil
 		}
-		var opened int64
+		var opened models.IntegrityOpened
 		err := tx.Transaction(func(sp *gorm.DB) (err error) {
 			opened, err = store(sp, part, now)
 			return err
 		})
 		switch {
 		case err == nil:
-			alerts += opened
+			alerts.Alerts, alerts.TooMany = alerts.Alerts+opened.Alerts, append(alerts.TooMany, opened.TooMany...)
 			return nil
 		case !models.RefusesData(err):
 			return err
@@ -287,7 +291,7 @@ func storeSightings(tx *gorm.DB, sightings []*models.LedgerCallRows, now time.Ti
 		return try(part[half:])
 	}
 	if err := try(sightings); err != nil {
-		return 0, err
+		return models.IntegrityOpened{}, err
 	}
 	if refused > 0 {
 		logger.Log.Warn().Str("error", sanitizeError(why)).Int("refused", refused).Str("rows", what).Msg("Edge analytics batch: integrity rows refused by the database")
@@ -350,9 +354,6 @@ func (h *DatabaseHandler) pruneEdgeBatches(now time.Time) {
 		logger.Warnf("Could not prune stored edge analytics batch records: %s", sanitizeError(err))
 	} else if n > 0 {
 		logger.Debugf("Pruned %d edge analytics batch record(s) older than %s", n, models.EdgeAnalyticsBatchRetention)
-	}
-	if _, err := models.PruneToolDefinitionPins(h.db, now); err != nil {
-		logger.Warnf("Could not prune tool definitions that nobody approved: %s", sanitizeError(err))
 	}
 }
 

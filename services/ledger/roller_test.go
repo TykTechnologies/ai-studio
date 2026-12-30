@@ -958,8 +958,15 @@ func TestStartIntegrityRetention(t *testing.T) {
 	seen := now.AddDate(0, 0, -100)
 	require.NoError(t, db.Create(&models.InstructionFileVersion{Name: "CLAUDE.md", ContentHash: []byte("h"),
 		IntegrityVersion: models.IntegrityVersion{FirstSeenAt: seen, LastSeenAt: seen}}).Error)
-	files := func() (n int64) {
-		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Count(&n).Error)
+	require.NoError(t, db.Create(&models.ToolDefinitionPin{Tool: "search", DefinitionHash: []byte("h"),
+		IntegrityVersion: models.IntegrityVersion{FirstSeenAt: seen, LastSeenAt: seen}}).Error)
+	require.NoError(t, db.Create(&models.IntegrityAlertLimit{Kind: models.IntegrityToolDefinition, Namespace: "default", AppID: 1, Day: seen, ActiveAt: seen}).Error)
+	old := func() (n int64) {
+		for _, table := range []any{&models.InstructionFileVersion{}, &models.ToolDefinitionPin{}, &models.IntegrityAlertLimit{}} {
+			var rows int64
+			require.NoError(t, db.Model(table).Count(&rows).Error)
+			n += rows
+		}
 		return n
 	}
 	left := func() (out []string) {
@@ -968,7 +975,7 @@ func TestStartIntegrityRetention(t *testing.T) {
 	}
 	StartIntegrityRetention(db, &leader{}, 2)()
 	assert.Equal(t, []string{"new", "old"}, left(), "another replica leads")
-	assert.EqualValues(t, 1, files())
+	assert.EqualValues(t, 3, old())
 	if !config.IsEnterprise() {
 		return
 	}
@@ -976,7 +983,7 @@ func TestStartIntegrityRetention(t *testing.T) {
 	defer stop()
 	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"new"}, left())
-	assert.Eventually(t, func() bool { return files() == 0 }, 10*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return old() == 0 }, 10*time.Second, 10*time.Millisecond)
 }
 
 // Repositories that nothing refers to go on the leader, in both editions, with
@@ -987,7 +994,7 @@ func TestStartRepositoryRetention(t *testing.T) {
 	require.NoError(t, models.MigrateAnalytics(db))
 	now := time.Now().UTC()
 	require.NoError(t, db.Create([]*models.VCSRepository{
-		{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}, {Type: "git", URL: "https://example.com/new", CreatedAt: now.AddDate(0, 0, -1)},
+		{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}, {Type: "git", URL: "https://example.com/new", CreatedAt: now.Add(-25 * time.Hour)},
 	}).Error)
 	left := func() (out []string) {
 		require.NoError(t, db.Model(&models.VCSRepository{}).Order("url").Pluck("url", &out).Error)
@@ -1004,4 +1011,12 @@ func TestStartRepositoryRetention(t *testing.T) {
 	defer stop()
 	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"https://example.com/new"}, left())
+	stop()
+
+	// A host that builds its own configuration can leave the days at 0.
+	require.NoError(t, db.Create(&models.VCSRepository{Type: "git", URL: "https://example.com/today", CreatedAt: now}).Error)
+	stop = StartRepositoryRetention(db, leading(), 0)
+	defer stop()
+	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"https://example.com/today"}, left(), "a new one stays")
 }
