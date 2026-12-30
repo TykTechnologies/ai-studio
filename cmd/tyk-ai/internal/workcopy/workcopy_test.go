@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -295,9 +296,30 @@ func TestDetect_LinkedSecret(t *testing.T) {
 	none("git, a common folder", "git", hash, map[string]string{".git/HEAD": "ref: refs/heads/main", ".git/commondir": "c"}, ".git/c/refs/heads", filepath.Dir(token))
 }
 
-func TestFollow_Share(t *testing.T) {
-	for path, want := range map[string]bool{`\\host\share`: true, `//host/share`: true, `\/host/share`: true, `\\?\UNC\host\a`: true, `C:\a`: false, `..\a`: false, `/a`: false, "": false} {
-		assert.Equal(t, want, isShare(path), path)
+// The cases are the ones of toolrule, so that both agree.
+func TestOnDrive(t *testing.T) {
+	raw, err := os.ReadFile("../../../../pkg/agentpolicy/toolrule/testdata/windows_paths.json")
+	require.NoError(t, err)
+	var places map[string][]string
+	require.NoError(t, json.Unmarshal(raw, &places))
+	for _, place := range []string{"on_drive", "on_share", "relative", "partly", "elsewhere"} {
+		require.NotEmpty(t, places[place], place)
+	}
+	for place, paths := range places {
+		for _, p := range paths {
+			for _, form := range []string{p, strings.ReplaceAll(p, `\`, "/")} {
+				if p != "" { // follow refuses it
+					assert.Equal(t, place == "on_drive" || place == "relative", onDrive(`C:\w`, form), "%s %q", place, form)
+				}
+				assert.Equal(t, place == "on_drive", onDrive(form, "a"), "%s %q", place, form)
+				assert.Equal(t, place == "on_drive", onDrive(form, ""), "%s %q", place, form)
+				if runtime.GOOS == "windows" && place != "on_drive" {
+					assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, Detect(t.Context(), form), "%q", form)
+					_, ok := follow(`C:\w`, form)
+					assert.Equal(t, place == "relative", ok, "%q", form)
+				}
+			}
+		}
 	}
 }
 

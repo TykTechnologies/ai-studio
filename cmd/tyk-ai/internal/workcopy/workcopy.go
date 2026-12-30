@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
 
@@ -69,11 +70,11 @@ func Detect(ctx context.Context, dir string) vcsref.Reference {
 
 func detect(ctx context.Context, dir string) vcsref.Reference {
 	unknown := vcsref.Reference{Type: vcsref.TypeUnknown}
-	if !filepath.IsAbs(dir) {
+	if !filepath.IsAbs(dir) || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
 	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
+	if err != nil || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
 	for range maxParents {
@@ -190,11 +191,9 @@ func isDir(path string) bool {
 }
 
 // follow returns the path that a file of the repository names, from the folder
-// that it starts at. A share on another computer is refused: on Windows, opening
-// one sends that computer proof of the user's password. A link to one is not
-// refused.
+// that it starts at. On Windows it has to be on a drive.
 func follow(from, to string) (string, bool) {
-	if to == "" || strings.ContainsRune(to, 0) || runtime.GOOS == "windows" && isShare(to) {
+	if to == "" || strings.ContainsRune(to, 0) || runtime.GOOS == "windows" && !onDrive(from, to) {
 		return "", false
 	}
 	to = filepath.FromSlash(to)
@@ -204,8 +203,13 @@ func follow(from, to string) (string, bool) {
 	return filepath.Clean(to), true
 }
 
-// isShare reports whether a Windows path starts with two slashes of either kind,
-// as shares and devices do.
-func isShare(path string) bool {
-	return len(path) > 1 && strings.Trim(path[:2], `/\`) == ""
+// onDrive reports whether the Windows path to, or from if it is empty, is on a
+// drive, or relative to a folder from that is. It looks at the text alone, so
+// that nothing else is opened. A link can still lead elsewhere.
+func onDrive(from, to string) bool {
+	place := toolrule.PlaceOnWindows(to)
+	if to == "" || place == toolrule.Relative {
+		place = toolrule.PlaceOnWindows(from)
+	}
+	return place == toolrule.OnDrive
 }
