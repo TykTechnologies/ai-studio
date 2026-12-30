@@ -191,9 +191,10 @@ func RepositoryUsages(db *gorm.DB, from, to time.Time, limit int) ([]RepositoryU
 	// Sealed days have the short name of a long currency (ShortCurrency): its full
 	// one is in the price, also when that is deleted.
 	var long []string
-	if err := db.Unscoped().Model(&ModelPrice{}).Distinct("currency").Where("LENGTH(currency) > 8").Pluck("currency", &long).Error; err != nil {
+	if err := db.Unscoped().Model(&ModelPrice{}).Distinct("currency").Where("currency <> ''").Pluck("currency", &long).Error; err != nil {
 		return nil, err
 	}
+	long = slices.DeleteFunc(long, func(currency string) bool { return ShortCurrency(currency) == currency })
 	var names []any
 	if len(long) > 0 {
 		full := "CASE currency"

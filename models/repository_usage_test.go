@@ -180,7 +180,7 @@ func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		storeRepositories(t, db, 1, 1, sessionT0)
 		var want []string
-		for i, currency := range []string{"company credits A", "company credits B", ""} {
+		for i, currency := range []string{"company credits A", "company credits B", "кредиты", ""} {
 			r := vcsCall(2, "s", 1, "a", i)
 			r.Currency = currency
 			require.NoError(t, db.Create(r).Error)
@@ -193,7 +193,7 @@ func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
 		for _, r := range live {
 			currencies = append(currencies, r.Currency)
 		}
-		assert.ElementsMatch(t, []string{"company credits A", "company credits B", "USD"}, currencies)
+		assert.ElementsMatch(t, []string{"company credits A", "company credits B", "кредиты", "USD"}, currencies)
 
 		sums, err := models.SummariseRepositories(db)
 		require.NoError(t, err)
@@ -204,7 +204,7 @@ func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
 
 		// A report over both kinds of days has one row for each, with its name, as
 		// long as there was a price in it.
-		for _, currency := range []string{"company credits A", "company credits B"} {
+		for _, currency := range []string{"company credits A", "company credits B", "кредиты", "EUR"} {
 			price := &models.ModelPrice{ModelName: currency, Vendor: "v", Currency: currency}
 			require.NoError(t, db.Create(price).Error)
 			require.NoError(t, db.Delete(price).Error)
@@ -219,8 +219,8 @@ func TestRepositoryUsage_LongCurrency_Postgres(t *testing.T) {
 		for _, r := range both {
 			requests[r.Currency] += r.Requests
 		}
-		assert.Len(t, both, 3)
-		assert.Equal(t, map[string]int64{"company credits A": 2, "company credits B": 1, "USD": 1}, requests)
+		assert.Len(t, both, 4)
+		assert.Equal(t, map[string]int64{"company credits A": 2, "company credits B": 1, "кредиты": 1, "USD": 1}, requests)
 	})
 }
 
