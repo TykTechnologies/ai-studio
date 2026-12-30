@@ -154,10 +154,13 @@ func (t versionTable) limitAlerts(tx *gorm.DB, alerts []*IntegrityAlert, seen ma
 			changed[keys[0]] = true
 			continue
 		}
-		if l := limits[keys[0]]; l.leaveOut(a, now) && !slices.Contains(tooMany, l) {
-			tooMany = append(tooMany, l)
+		left[a] = true
+		for _, k := range keys { // each App had too many
+			changed[k] = true
+			if l := limits[k]; l.leaveOut(a, now) && !slices.Contains(tooMany, l) {
+				tooMany = append(tooMany, l)
+			}
 		}
-		changed[keys[0]], left[a] = true, true
 	}
 	for k := range changed {
 		if err := tx.Model(&IntegrityAlertLimit{}).Where("kind = ? AND namespace = ? AND app_id = ?", t.kind, k.namespace, k.appID).

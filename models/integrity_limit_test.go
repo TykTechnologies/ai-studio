@@ -300,6 +300,33 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 	}
 }
 
+// waitForLock waits until a statement on table waits for a lock.
+func waitForLock(t *testing.T, db *gorm.DB, table string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		return db.Raw("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE ? AND datname = current_database()", "%"+table+"%").Scan(&waiting).Error == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// A version that several Apps had, each over its limit, counts for all of them.
+func TestIntegrityAlertLimit_SeveralApps(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	migrateFiles(t, db)
+	now := time.Now().UTC()
+	for _, f := range floods {
+		f.see(t, db, now, f.call(1, 0, 1, now), f.call(2, 0, 1, now))
+		require.NoError(t, db.Exec("UPDATE integrity_alert_limits SET opened = ? WHERE kind = ?", alertsPerDay, f.kind).Error)
+		require.NoError(t, db.Exec("INSERT INTO integrity_alert_limits (kind, namespace, app_id, day, opened, active_at) SELECT kind, namespace, 2, day, opened, active_at FROM integrity_alert_limits WHERE kind = ? AND app_id = 1 ON CONFLICT DO NOTHING", f.kind).Error)
+		assert.Equal(t, opened{0, 2}, f.see(t, db, now, f.call(1, 5, 7, now), f.call(2, 5, 7, now)))
+		for _, app := range []uint{1, 2} {
+			l := f.limit(t, db, app)
+			assert.Equal(t, models.IntegrityAlertOpen, l.Status)
+			assert.EqualValues(t, 2, l.LeftOut)
+		}
+	}
+}
+
 // Two replicas that open the alert of one version at once count it once.
 func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
@@ -325,10 +352,7 @@ func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
 				}))
 				second <- got.Alerts
 			}()
-			require.Eventually(t, func() bool {
-				var waiting int64
-				return db.Raw("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%integrity_alert_limits%' AND datname = current_database()").Scan(&waiting).Error == nil && waiting > 0
-			}, 10*time.Second, 10*time.Millisecond)
+			waitForLock(t, db, "integrity_alert_limits")
 			require.NoError(t, first.Commit().Error)
 			assert.Zero(t, <-second)
 			assert.EqualValues(t, 3, f.limit(t, db, 1).Opened)
@@ -383,6 +407,33 @@ func TestIntegrityRetention_Postgres(t *testing.T) {
 		require.NoError(t, models.PruneIntegrityAlertLimits(db, now))
 		assert.Zero(t, count(t, db, "integrity_alert_limits"))
 	})
+}
+
+// An old call that is stored late keeps its version, and so its alert, from the
+// retention that runs at the same time.
+func TestIntegrityRetention_OldCallStored_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	migrateFiles(t, db)
+	for name, f := range floods {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now().UTC()
+			old := now.AddDate(0, 0, -91)
+			f.see(t, db, old, f.call(1, 0, 3, old))
+			require.NoError(t, db.Exec("DELETE FROM integrity_alerts").Error)
+			call := db.Begin()
+			defer call.Rollback()
+			_, err := f.store(call, []*models.LedgerCallRows{f.call(1, 0, 3, old)}, now)
+			require.NoError(t, err)
+			pruned := make(chan error, 1)
+			go func() { _, err := f.prune(db, now); pruned <- err }()
+			waitForLock(t, db, f.table)
+			require.NoError(t, call.Commit().Error)
+			require.NoError(t, <-pruned)
+			var without int64
+			require.NoError(t, db.Raw("SELECT count(*) FROM integrity_alerts WHERE kind = ? AND version_id NOT IN (SELECT id FROM "+f.table+")", f.kind).Scan(&without).Error)
+			assert.Zero(t, without)
+		})
+	}
 }
 
 func TestAppDelete_IntegrityAlertLimits(t *testing.T) {
