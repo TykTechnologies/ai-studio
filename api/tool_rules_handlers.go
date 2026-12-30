@@ -80,6 +80,7 @@ type ToolDecisionsInput struct {
 
 // handleToolDecisions stores what the tool rules decided on a developer's
 // machine. The client keeps a batch until it gets a 200, and may send it again.
+// After a 429 nothing of it was stored, and Retry-After says when to send it.
 // On a 400 or 413 it gets the same answer every time.
 //
 // @Summary Upload decisions of tool rules
@@ -100,16 +101,20 @@ type ToolDecisionsInput struct {
 func (a *API) handleToolDecisions(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	agentType := c.MustGet(ctxSignInClient).(*models.OAuthClient).AgentType
-	token, ok := a.requireSignInToken(c, agentType, toolDecisionsFailed)
-	if !ok {
+	token, err := a.signInToken(c.GetHeader("Authorization"), agentType)
+	if errors.Is(err, errInvalidSignInToken) && !a.authThrottle.allow(c, throttleCheck{limitDecisionsPerIP, throttleIPKey(c)}) {
 		return
 	}
-	if l, ok := a.authThrottle.take(c, throttleCheck{limitDecisionsPerUser, "user:" + strconv.FormatUint(uint64(token.UserID), 10)}); !ok {
-		refuseThrottled(c, l)
+	if err != nil {
+		refuseSignInToken(c, agentType, err, toolDecisionsFailed)
+		return
+	}
+	if wait, ok := a.uploads.take(token.UserID, uploadRequests, 1); !ok {
+		refuseUpload(c, wait)
 		return
 	}
 	var in ToolDecisionsInput
-	err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxDecisionsBody)).Decode(&in)
+	err = json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxDecisionsBody)).Decode(&in)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) || len(in.Decisions) > toolrules.MaxBatch {
 		c.JSON(http.StatusRequestEntityTooLarge, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Send at most " + strconv.Itoa(toolrules.MaxBatch) + " decisions at a time."})
@@ -124,8 +129,18 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		appID = *token.AppID
 	}
 	now := time.Now()
-	out, err := toolrules.Save(a.config.DB.WithContext(c.Request.Context()), toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}, in.Decisions, now)
+	db := a.config.DB.WithContext(c.Request.Context())
+	from := toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}
+	if wait, ok := a.uploads.take(token.UserID, uploadDecisions, len(in.Decisions)); !ok {
+		if err := toolrules.ReportLimited(db, from, now); err != nil {
+			slog.Warn("tool rules: an upload over the limit could not be reported", "user_id", from.UserID, "error", err)
+		}
+		refuseUpload(c, wait)
+		return
+	}
+	out, err := toolrules.Save(db, from, in.Decisions, now)
 	if err != nil {
+		a.uploads.giveBack(token.UserID, uploadDecisions, len(in.Decisions))
 		toolDecisionsFailed(c, agentType, err)
 		return
 	}
@@ -135,6 +150,17 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// refuseUpload answers an upload that is over a limit of its user.
+func refuseUpload(c *gin.Context, wait time.Duration) {
+	c.Header("Retry-After", strconv.Itoa(int(wait/time.Second)))
+	c.JSON(http.StatusTooManyRequests, ErrorResponse{
+		Errors: []struct {
+			Title  string `json:"title"`
+			Detail string `json:"detail"`
+		}{{Title: "Too Many Requests", Detail: "Too many decisions. None of this upload was stored. Send it again later."}},
+	})
 }
 
 func toolDecisionsFailed(c *gin.Context, agentType string, err error) {

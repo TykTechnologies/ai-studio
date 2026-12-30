@@ -23,6 +23,17 @@ const (
 	EventDenied    = "tool_rule.denied"
 	EventWouldDeny = "tool_rule.would_deny"
 	EventGap       = "tool_rule.gap"
+	// EventLimited is that a user's clients sent more than is accepted.
+	EventLimited = "tool_rule.upload_limited"
+)
+
+// Repeats of an event within eventWindow of the first are counted in it. In that
+// time a user gets maxEvents events of their own, and what is beyond is
+// counted in one event for each type, agent and App: a client chooses the names
+// of rules, so it must not be able to bury the events of others.
+const (
+	eventWindow = 10 * time.Minute
+	maxEvents   = 50
 )
 
 // Decision is a decision as a client sends it. There is no field for a
@@ -93,9 +104,14 @@ type Result struct {
 	Refused int `json:"refused"`
 }
 
+// ordinaryGaps are the gaps of calls that rules cannot decide by their nature,
+// such as a program that runs code. They are too common for compliance events.
+// Any other gap is a problem on the machine, such as a missing bundle.
+var ordinaryGaps = []string{toolrule.NotEvaluable, "not_understood", "runs_code", "work_limit"}
+
 // Save stores the decisions of a client that are not stored yet, and copies
-// denies, what log-only rules would have denied, and gaps to the compliance
-// events, all or nothing.
+// denies, what log-only rules would have denied, and gaps for a problem on the
+// machine to the compliance events, all or nothing.
 func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, error) {
 	var out Result
 	var rows []*models.ToolDecision
@@ -121,23 +137,24 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 	}
 	now = now.UTC().Truncate(time.Microsecond)
 	var saved models.ToolDecisionResult
-	var events []*models.ComplianceEvent
+	var notable []*models.ToolDecision
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
 		if saved, err = models.SaveToolDecisions(tx, rows, now); err != nil || saved.Stored == 0 {
 			return err
 		}
-		if events, err = newEvents(tx, rows, now); err != nil || len(events) == 0 {
+		if notable, err = newNotable(tx, rows, now); err != nil || len(notable) == 0 {
 			return err
 		}
-		return tx.CreateInBatches(events, 100).Error
+		return saveEvents(tx, from.UserID, notable, now)
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	for _, e := range events {
-		// The names in the event come from the client, so they are no labels.
-		metrics.RecordComplianceEvent(db.Statement.Context, e.EventType, e.Severity, eventSource)
+	for _, d := range notable {
+		// The names in a decision come from the client, so they are no labels.
+		eventType, severity := typeOf(d)
+		metrics.RecordComplianceEvent(db.Statement.Context, eventType, severity, eventSource)
 	}
 	if saved.Unpartitioned > 0 {
 		slog.Warn("tool rules: decisions of days without a partition were not kept", "count", saved.Unpartitioned, "user_id", from.UserID)
@@ -149,9 +166,9 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 // eventSource is the name of all tool rules in events and metrics.
 const eventSource = "tool rules"
 
-// newEvents returns the compliance events for the rows that were stored at now,
-// and not in an earlier upload.
-func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*models.ComplianceEvent, error) {
+// newNotable returns the rows that are worth an event and were stored at now, and
+// not in an earlier upload.
+func newNotable(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*models.ToolDecision, error) {
 	type key struct {
 		id string
 		at int64
@@ -161,7 +178,7 @@ func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*mode
 	var ids []string
 	first, last := now, now
 	for _, d := range rows {
-		if d.Outcome != string(toolrule.Deny) && d.Gap == "" || notable[keyOf(d)] != nil {
+		if d.Outcome != string(toolrule.Deny) && (d.Gap == "" || slices.Contains(ordinaryGaps, d.Gap)) || notable[keyOf(d)] != nil {
 			continue
 		}
 		notable[keyOf(d)] = d
@@ -181,48 +198,233 @@ func newEvents(tx *gorm.DB, rows []*models.ToolDecision, now time.Time) ([]*mode
 		Order("decided_at, decision_id").Find(&stored).Error; err != nil {
 		return nil, err
 	}
-	var events []*models.ComplianceEvent
+	var out []*models.ToolDecision
 	for _, s := range stored {
-		d := notable[keyOf(&s)]
-		if d == nil || !s.ReceivedAt.Equal(now) {
-			continue
+		if d := notable[keyOf(&s)]; d != nil && s.ReceivedAt.Equal(now) {
+			out = append(out, d)
 		}
-		e, err := event(d)
-		if err != nil {
-			return nil, err
-		}
-		events = append(events, e)
 	}
-	return events, nil
+	return out, nil
 }
 
-func event(d *models.ToolDecision) (*models.ComplianceEvent, error) {
-	e := &models.ComplianceEvent{
-		AppID: d.AppID, UserID: d.UserID, FilterName: eventSource, FilterScope: "agent_tool_call",
-		Severity: "info", TimeStamp: d.DecidedAt,
+// typeOf returns the type and severity of a decision's event.
+func typeOf(d *models.ToolDecision) (eventType, severity string) {
+	switch {
+	case d.Outcome == string(toolrule.Deny) && d.Mode == string(toolrule.LogOnly):
+		return EventWouldDeny, "info"
+	case d.Outcome == string(toolrule.Deny):
+		return EventDenied, "warning"
 	}
+	return EventGap, "info"
+}
+
+// eventMeta is the metadata of an event.
+type eventMeta struct {
+	Count     int       `json:"count"`
+	LastAt    time.Time `json:"last_at"`
+	AgentType string    `json:"agent_type"`
+	ProjectID uint      `json:"project_id,omitempty"`
+	ToolKind  string    `json:"tool_kind,omitempty"`
+	Gap       string    `json:"gap,omitempty"`
+	// Overflow is set on the event for what is beyond maxEvents.
+	Overflow bool `json:"overflow,omitempty"`
+	// These are left out once the calls of the event differ in them.
+	DecisionID string `json:"decision_id,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	MCPServer  string `json:"mcp_server,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+}
+
+// eventKey is what the decisions of one event have in common.
+type eventKey struct {
+	eventType, filter, agentType, toolKind, gap, day string
+	appID, projectID                                 uint
+	overflow                                         bool
+}
+
+func keyOfEvent(e *models.ComplianceEvent, m *eventMeta) eventKey {
+	k := eventKey{eventType: e.EventType, agentType: m.AgentType, appID: e.AppID, overflow: m.Overflow}
+	if !m.Overflow {
+		k.filter, k.toolKind, k.gap, k.projectID = e.FilterName, m.ToolKind, m.Gap, m.ProjectID
+		k.day = e.TimeStamp.UTC().Format(time.DateOnly)
+	}
+	return k
+}
+
+type openEvent struct {
+	event   *models.ComplianceEvent
+	meta    eventMeta
+	changed bool
+}
+
+// saveEvents counts the decisions of a user in the events of the last
+// eventWindow, and adds events for the others.
+func saveEvents(tx *gorm.DB, userID uint, decisions []*models.ToolDecision, now time.Time) error {
+	if err := lockEvents(tx, userID); err != nil {
+		return err
+	}
+	var recent []*models.ComplianceEvent
+	if err := tx.Where("user_id = ? AND event_type IN ? AND created_at > ?", userID, []string{EventDenied, EventWouldDeny, EventGap}, now.Add(-eventWindow)).
+		Order("id").Find(&recent).Error; err != nil {
+		return err
+	}
+	var all []*openEvent
+	open := map[eventKey]*openEvent{}
+	own := 0
+	add := func(o *openEvent) {
+		all = append(all, o)
+		open[keyOfEvent(o.event, &o.meta)] = o
+		if !o.meta.Overflow {
+			own++
+		}
+	}
+	for _, e := range recent {
+		o := &openEvent{event: e}
+		if err := json.Unmarshal([]byte(e.Metadata), &o.meta); err != nil || o.meta.Count == 0 {
+			continue // of a version that did not count
+		}
+		add(o)
+	}
+	for _, d := range decisions {
+		e, m := newEvent(d, now)
+		o := open[keyOfEvent(e, &m)]
+		if o == nil && own >= maxEvents {
+			e.FilterName = eventSource
+			e.TimeStamp = now // the decisions can be of any day
+			m = eventMeta{Count: 1, LastAt: m.LastAt, AgentType: m.AgentType, Overflow: true}
+			o = open[keyOfEvent(e, &m)]
+		}
+		if o == nil {
+			add(&openEvent{event: e, meta: m, changed: true})
+			continue
+		}
+		o.add(e, &m)
+	}
+	var created []*models.ComplianceEvent
+	for _, o := range all {
+		if !o.changed {
+			continue
+		}
+		raw, err := json.Marshal(o.meta)
+		if err != nil {
+			return err
+		}
+		o.event.Metadata, o.event.Description = string(raw), describe(o.event.EventType, &o.meta)
+		if o.event.ID == 0 {
+			created = append(created, o.event)
+			continue
+		}
+		if err := tx.Model(o.event).Select("metadata", "description", "time_stamp").Updates(o.event).Error; err != nil {
+			return err
+		}
+	}
+	if len(created) == 0 {
+		return nil
+	}
+	return tx.CreateInBatches(created, 100).Error
+}
+
+// add counts another decision, given as an event of its own.
+func (o *openEvent) add(e *models.ComplianceEvent, m *eventMeta) {
+	o.changed = true
+	o.meta.Count++
+	if m.LastAt.After(o.meta.LastAt) {
+		o.meta.LastAt = m.LastAt
+	}
+	if !o.meta.Overflow && e.TimeStamp.Before(o.event.TimeStamp) {
+		o.event.TimeStamp = e.TimeStamp
+	}
+	for _, f := range [][2]*string{
+		{&o.meta.DecisionID, &m.DecisionID}, {&o.meta.SessionID, &m.SessionID}, {&o.meta.MCPServer, &m.MCPServer}, {&o.meta.Tool, &m.Tool},
+	} {
+		if *f[0] != *f[1] {
+			*f[0] = ""
+		}
+	}
+}
+
+// newEvent returns the event of one decision, without its description.
+func newEvent(d *models.ToolDecision, now time.Time) (*models.ComplianceEvent, eventMeta) {
+	e := &models.ComplianceEvent{
+		AppID: d.AppID, UserID: d.UserID, FilterName: eventSource, FilterScope: "agent_tool_call", TimeStamp: d.DecidedAt.UTC(),
+	}
+	e.CreatedAt = now
+	e.EventType, e.Severity = typeOf(d)
 	if d.PackID != "" && d.RuleID != "" {
 		e.FilterName = d.PackID + "@" + d.PackVersion + "#" + d.RuleID
 	}
-	call := fmt.Sprintf("a %s call of %s", d.ToolKind, d.AgentType)
-	switch {
-	case d.Outcome == string(toolrule.Deny) && d.Mode == string(toolrule.LogOnly):
-		e.EventType, e.Description = EventWouldDeny, "A log-only tool rule would have denied "+call
-	case d.Outcome == string(toolrule.Deny):
-		e.EventType, e.Severity, e.Description = EventDenied, "warning", "A tool rule denied "+call
-	default:
-		e.EventType, e.Description = EventGap, "The tool rules could not decide in full about "+call
+	m := eventMeta{
+		Count: 1, LastAt: e.TimeStamp, AgentType: d.AgentType, ToolKind: d.ToolKind, Gap: d.Gap,
+		DecisionID: d.DecisionID, SessionID: d.SessionID, MCPServer: d.MCPServer, Tool: d.Tool,
 	}
-	meta := map[string]any{"decision_id": d.DecisionID, "agent_type": d.AgentType, "session_id": d.SessionID, "tool_kind": d.ToolKind}
 	if d.ProjectID != nil {
-		meta["project_id"] = *d.ProjectID
+		m.ProjectID = *d.ProjectID
 	}
-	for key, value := range map[string]string{"mcp_server": d.MCPServer, "tool": d.Tool, "gap": d.Gap} {
-		if value != "" {
-			meta[key] = value
+	return e, m
+}
+
+func describe(eventType string, m *eventMeta) string {
+	kind := ""
+	if m.ToolKind != "" {
+		kind = m.ToolKind + " "
+	}
+	calls := fmt.Sprintf("%d %scalls of %s", m.Count, kind, m.AgentType)
+	if m.Count == 1 {
+		calls = fmt.Sprintf("a %scall of %s", kind, m.AgentType)
+	}
+	if m.Overflow {
+		calls += ", beyond the events listed for this user"
+	}
+	switch eventType {
+	case EventWouldDeny:
+		return "A log-only tool rule would have denied " + calls
+	case EventDenied:
+		return "A tool rule denied " + calls
+	}
+	return "The tool rules could not decide in full about " + calls
+}
+
+// lockEvents makes transactions that write events of the user wait for each
+// other. On SQLite one that wrote something already does.
+func lockEvents(tx *gorm.DB, userID uint) error {
+	if tx.Dialector.Name() != "postgres" {
+		return nil
+	}
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", fmt.Sprintf("tool rule events %d", userID)).Error
+}
+
+// limitedWindow is how long an event about the limit stands for the ones after it.
+const limitedWindow = 24 * time.Hour
+
+// ReportLimited records that a client sent more decisions than are accepted, once
+// a day for a user.
+func ReportLimited(db *gorm.DB, from Client, now time.Time) error {
+	now = now.UTC()
+	created := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := lockEvents(tx, from.UserID); err != nil {
+			return err
 		}
+		var n int64
+		if err := tx.Model(&models.ComplianceEvent{}).Where("user_id = ? AND event_type = ? AND created_at > ?", from.UserID, EventLimited, now.Add(-limitedWindow)).
+			Count(&n).Error; err != nil || n > 0 {
+			return err
+		}
+		meta, err := json.Marshal(map[string]string{"agent_type": from.AgentType})
+		if err != nil {
+			return err
+		}
+		e := &models.ComplianceEvent{
+			AppID: from.AppID, UserID: from.UserID, FilterName: eventSource, FilterScope: "agent_tool_call",
+			EventType: EventLimited, Severity: "warning", TimeStamp: now, Metadata: string(meta),
+			Description: "A client of " + from.AgentType + " sent more tool decisions than Studio accepts from a user, and has to send them again later",
+		}
+		e.CreatedAt = now
+		created = true
+		return tx.Create(e).Error
+	})
+	if err == nil && created {
+		metrics.RecordComplianceEvent(db.Statement.Context, EventLimited, "warning", eventSource)
 	}
-	raw, err := json.Marshal(meta)
-	e.Metadata = string(raw)
-	return e, err
+	return err
 }
