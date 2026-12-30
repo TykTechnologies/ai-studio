@@ -464,8 +464,9 @@ func TestEvaluate_Nesting(t *testing.T) {
 		start := time.Now()
 		assert.Empty(t, many.Evaluate(shell(line)).Outcome, name)
 		// It takes under a second, and much longer with the race detector. A shape
-		// whose time grows with the square of its length took 12 s and more.
-		assert.Less(t, time.Since(start), 10*time.Second, name)
+		// whose time grows with the square of its length took 12 s and more, about 28
+		// times the counted work.
+		assertBounded(t, time.Since(start), name)
 		assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome, name)
 		assert.Equal(t, Deny, rules(t, "deny shell:*x*", "deny shell:echo*", "deny shell:(*").Evaluate(shell(line)).Outcome, name)
 	}
@@ -512,7 +513,7 @@ func TestEvaluate_Work(t *testing.T) {
 		tc.call.Kind = permission.Kind(tc.kind)
 		set, start := full(tc.kind, tc.pattern), time.Now()
 		assert.Equal(t, Decision{Gap: WorkLimit}, set.Evaluate(tc.call), "%.20s", tc.pattern)
-		assert.Less(t, time.Since(start), 10*time.Second, "%.20s", tc.pattern)
+		assertBounded(t, time.Since(start), tc.pattern[:min(20, len(tc.pattern))])
 	}
 	// A rule that comes first, or for the whole line, still counts.
 	set := full("shell", "*x*#")
@@ -562,7 +563,7 @@ func TestEvaluate_LongLine(t *testing.T) {
 	many := manyRules(t)
 	start := time.Now()
 	assert.Equal(t, Decision{Gap: WorkLimit}, many.Evaluate(shell(line)))
-	assert.Less(t, time.Since(start), 10*time.Second)
+	assertBounded(t, time.Since(start), "a script")
 }
 
 // An ask does not hide that a deny could not be decided.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,30 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
+
+// assertBounded checks that an evaluation took no longer than the most counted
+// work (maxWork) can explain. That is up to 6 times that work alone, in this process. So
+// neither a slow machine nor the race detector matters, and what isn't counted shows.
+func assertBounded(t *testing.T, took time.Duration, name string) {
+	t.Helper()
+	const most = 10
+	all := usualWork()
+	if took >= most*all { // the machine may be busier now
+		all = max(all, countedWork())
+	}
+	assert.Less(t, float64(took)/float64(all), float64(most), "%s: %v, and the counted work takes %v", name, took, all)
+}
+
+var usualWork = sync.OnceValue(countedWork)
+
+// countedWork is how long maxWork comparisons take that fail at once.
+func countedWork() time.Duration {
+	g, left, start := newGlob("*x"), work(maxWork), time.Now()
+	for ok := true; ok; {
+		_, ok = left.match(g, "a")
+	}
+	return time.Since(start)
+}
 
 // No call takes long, whatever grows: its text, the forms that are made from
 // it, or the number of rules. Each case needs the slow way of a comparison.
@@ -82,8 +107,7 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 			start := time.Now()
 			c.rules.Evaluate(c.call)
 			took := time.Since(start)
-			t.Log(took)
-			assert.Less(t, took, 10*time.Second)
+			assertBounded(t, took, name)
 		})
 	}
 }
