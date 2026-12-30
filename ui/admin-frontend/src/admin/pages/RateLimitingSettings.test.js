@@ -56,6 +56,13 @@ describe("RateLimitingSettings", () => {
     apiClient.put.mockImplementation((url, body) => Promise.resolve({ data: { data: { ...body } } }));
   });
 
+  it("shows the address that Studio sees, and what to do if it is the proxy's", async () => {
+    apiClient.get.mockImplementation((url) => Promise.resolve(url === "/secrets" ? secretsResponse : { data: { data: { settings: [], llm_namespaces: [], client_address: "203.0.113.9" } } }));
+    renderPage();
+    expect(await screen.findByText("203.0.113.9")).toBeInTheDocument();
+    expect(screen.getByText(/set TRUSTED_PROXIES to the addresses of all your proxies/)).toBeInTheDocument();
+  });
+
   it("shows a fieldset per namespace with the fallback warning, and never the stored password", async () => {
     renderPage();
     const def = await screen.findByTestId("rate-limit-ns-default");

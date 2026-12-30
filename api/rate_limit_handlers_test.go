@@ -120,6 +120,14 @@ func TestRateLimitSettingsHandlers(t *testing.T) {
 	assert.Equal(t, "", list.Data.Settings[0].Namespace)
 	assert.True(t, list.Data.Settings[0].RedisPasswordSet)
 	assert.Equal(t, "$SECRET/EU_REDIS", list.Data.Settings[1].RedisPassword)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/rate-limit-settings", nil)
+	req.RemoteAddr = "10.0.0.5:40000"
+	req.Header.Set("X-Forwarded-For", "192.0.2.1, 198.51.100.7")
+	w = httptest.NewRecorder()
+	api.router.ServeHTTP(w, req)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	assert.Equal(t, "198.51.100.7", list.Data.ClientAddress)
 	assert.Equal(t, []string{"eu"}, list.Data.LLMNamespaces)
 
 	// A password in the URL's userinfo is redacted too, and kept when the

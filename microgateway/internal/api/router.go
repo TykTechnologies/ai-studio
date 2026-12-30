@@ -25,6 +25,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -170,6 +171,9 @@ type RouterConfig struct {
 	// metrics endpoint. When empty, it is only served if MetricsAllowUnauthenticated is true.
 	MetricsAuthToken            string
 	MetricsAllowUnauthenticated bool
+	// ClientAddress finds the client's address that plugins get; nil is the
+	// default of TRUSTED_PROXIES.
+	ClientAddress               *clientip.Resolver
 	PluginEndpointMaxBodySize   int64         // Max request body for custom plugin endpoints (default 1MB)
 	PluginEndpointStreamTimeout time.Duration // Timeout for streaming plugin endpoints (default 5m)
 	Version                     string
@@ -381,6 +385,10 @@ func SetupRouter(config *RouterConfig) *gin.Engine {
 	// CRITICAL: Add request ID middleware FIRST (before all other routes)
 	// This ensures ALL requests (gateway, API, health checks) get a canonical request ID
 	router.Use(RequestIDMiddleware())
+
+	// For plugins (clientip.FromRequest). gin's own ClientIP believes no proxy.
+	_ = router.SetTrustedProxies(nil) // fails only on an address it can't read
+	router.Use(config.ClientAddress.Middleware())
 
 	// Health endpoints (no auth required)
 	router.GET("/health", handlers.HealthCheck(config.Services))
@@ -737,7 +745,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			Headers:      hdrs,
 			Body:         body,
 			QueryString:  c.Request.URL.RawQuery,
-			RemoteAddr:   c.ClientIP(),
+			RemoteAddr:   clientip.FromRequest(c.Request),
 			Host:         c.Request.Host,
 			Protocol:     "http",
 			Context: &pb.PluginContext{

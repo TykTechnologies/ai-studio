@@ -157,6 +157,13 @@ config:
   # CLUSTER_NODE_LABEL: names this release's replicas on the cluster status,
   # e.g. site-a and site-b for two releases in two clusters (default "studio").
   clusterNodeLabel: ""
+  # TRUSTED_PROXIES: the addresses or CIDR ranges of all proxies in front of
+  # Studio, with commas between them. Studio believes only these about the
+  # client's address (X-Forwarded-For). Needed if a load balancer has public
+  # addresses, or if there are two proxies in a row; otherwise everyone behind
+  # them counts as one address. Empty: a proxy with a private address, such as
+  # an ingress controller, is believed. "none": no proxy is.
+  trustedProxies: ""
   # CSRF_KEY (sensitive — stored in Secret). Required with replicaCount > 1:
   # every replica must share it. Generate with: openssl rand -hex 32
   csrfKey: ""

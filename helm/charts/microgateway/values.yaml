@@ -234,6 +234,14 @@ config:
   blockInternalUpstreams: true
   allowedInternalHosts: ""   # e.g. ".svc.cluster.local"
 
+  # The addresses or CIDR ranges of all proxies in front of the gateway, with
+  # commas between them (TRUSTED_PROXIES). Only these are believed about the
+  # client's address (X-Forwarded-For), which plugins get, such as a rate
+  # limiter. Needed if a load balancer has public addresses, or if there are
+  # two proxies in a row. Empty: a proxy with a private address, such as an
+  # ingress controller, is believed. "none": no proxy is.
+  trustedProxies: ""
+
   # Logging
   logLevel: "info"
 

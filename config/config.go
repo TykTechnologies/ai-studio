@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
@@ -321,6 +322,9 @@ type AppConf struct {
 	// BrandingStoragePath is where uploaded logos and favicons are kept
 	// (BRANDING_STORAGE_PATH, default ./data/branding).
 	BrandingStoragePath string
+	// TrustedProxies lists the proxies in front of Studio that are believed
+	// about the client's address (TRUSTED_PROXIES; see clientip.Parse).
+	TrustedProxies string
 	// DebugHTTP logs admin API request and response bodies (DEBUG_HTTP).
 	DebugHTTP bool
 	// ChatUIV2Enabled turns on the v2 chat UI; it is on unless
@@ -1160,6 +1164,10 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.BrandingStoragePath = getenv("BRANDING_STORAGE_PATH")
 	if conf.BrandingStoragePath == "" {
 		conf.BrandingStoragePath = "./data/branding"
+	}
+	conf.TrustedProxies = getenv(clientip.Setting)
+	if _, err := clientip.Parse(conf.TrustedProxies); err != nil {
+		conf.ConfigErrors = append(conf.ConfigErrors, err)
 	}
 	conf.DebugHTTP = getenv("DEBUG_HTTP") == "true"
 	switch strings.ToLower(strings.TrimSpace(getenv("CHAT_UI_V2_ENABLED"))) {

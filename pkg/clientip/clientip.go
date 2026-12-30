@@ -1,0 +1,214 @@
+// Package clientip finds the address a request came from when proxies stand in
+// front of a server: the address of the connection, or the one that a trusted
+// proxy names in X-Forwarded-For. A client can send that header too, so an
+// entry counts only if a proxy that is believed has added it.
+package clientip
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
+)
+
+// Setting is the environment variable that Parse reads the value of.
+const Setting = "TRUSTED_PROXIES"
+
+const header = "X-Forwarded-For"
+
+// shared is the address space for carrier-grade NAT, which clusters also use
+// for pods and nodes.
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+
+// Resolver decides which proxies are believed. The zero value and nil are the
+// default, as Parse("") returns it.
+type Resolver struct {
+	set     bool // the setting is made, so only trusted counts
+	trusted []netip.Prefix
+	warned  atomic.Int64 // when, in Unix nanoseconds
+}
+
+// Parse reads the setting: IP addresses and CIDR ranges with commas between
+// them, or "none". Without a value, a sender with a private address is
+// believed about the last address in the header, which it added itself.
+func Parse(value string) (*Resolver, error) {
+	value = strings.TrimSpace(value)
+	r := &Resolver{set: value != ""}
+	if value == "" || strings.EqualFold(value, "none") {
+		return r, nil
+	}
+	for _, v := range strings.Split(value, ",") {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(v)
+		if addr, aerr := netip.ParseAddr(v); aerr == nil && addr.Zone() == "" {
+			p, err = netip.PrefixFrom(addr, addr.BitLen()), nil
+		}
+		if err != nil || p.Addr().Is4In6() {
+			return nil, fmt.Errorf("%s: %q is no IP address or CIDR range (or use none on its own)", Setting, v)
+		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("%s: %q is every address; name only the proxies", Setting, v)
+		}
+		r.trusted = append(r.trusted, p.Masked())
+	}
+	if len(r.trusted) == 0 {
+		return nil, fmt.Errorf("%s: %q names no proxy; use none to believe no proxy", Setting, value)
+	}
+	return r, nil
+}
+
+// String describes the value in effect, for the log.
+func (r *Resolver) String() string {
+	switch {
+	case r == nil || !r.set:
+		return "not set: proxies with a private address are believed about the last address in " + header
+	case len(r.trusted) == 0:
+		return "none: " + header + " is ignored"
+	}
+	list := make([]string, len(r.trusted))
+	for i, p := range r.trusted {
+		list[i] = p.String()
+	}
+	return strings.Join(list, ", ")
+}
+
+func private(a netip.Addr) bool {
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || shared.Contains(a)
+}
+
+func (r *Resolver) isTrusted(a netip.Addr) bool {
+	if r == nil || !r.set {
+		return private(a)
+	}
+	for _, p := range r.trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// Of returns the address that r came from. It is invalid only if the
+// connection has none.
+func (r *Resolver) Of(req *http.Request) netip.Addr {
+	peer, _ := parse(req.RemoteAddr)
+	var entries []string
+	if values := req.Header.Values(header); len(values) > 0 {
+		entries = strings.Split(strings.Join(values, ","), ",")
+	}
+	if len(entries) == 0 {
+		return peer
+	}
+	// Whoever connects to a Unix socket is on this machine.
+	local, _ := req.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	socket := !peer.IsValid() && local != nil && strings.HasPrefix(local.Network(), "unix")
+	if !socket && !r.isTrusted(peer) {
+		if r == nil || !r.set || len(r.trusted) > 0 {
+			r.warn(peer, "the sender is not a trusted proxy, so its address counts as the client's")
+		}
+		return peer
+	}
+	if r == nil || !r.set || socket {
+		last, ok := parse(entries[len(entries)-1])
+		if !ok {
+			return peer
+		}
+		if len(entries) > 1 && private(last) {
+			r.warn(peer, "the last address in the header is private and others come before it: if a proxy has it, everyone behind that proxy counts as one address")
+		}
+		return last
+	}
+	// From the nearest proxy to the first address that is not one.
+	addr := peer
+	for i := len(entries) - 1; i >= 0; i-- {
+		next, ok := parse(entries[i])
+		if !ok {
+			break
+		}
+		if addr = next; !r.isTrusted(addr) {
+			break
+		}
+	}
+	return addr
+}
+
+// parse reads an address with or without a port.
+func parse(s string) (netip.Addr, bool) {
+	s = strings.TrimSpace(s)
+	a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"))
+	if err != nil {
+		ap, err := netip.ParseAddrPort(s)
+		if err != nil {
+			return netip.Addr{}, false
+		}
+		a = ap.Addr()
+	}
+	return a.Unmap().WithZone(""), true
+}
+
+// warn logs at most once an hour. It names the sender of the connection, never
+// an address from the header.
+func (r *Resolver) warn(peer netip.Addr, why string) {
+	if r == nil {
+		return
+	}
+	now, last := time.Now().UnixNano(), r.warned.Load()
+	if last != 0 && now-last < int64(time.Hour) || !r.warned.CompareAndSwap(last, now) {
+		return
+	}
+	log.Warn().Str("sender", peer.String()).Msgf("A request came with %s, but %s. If the request came through your proxy or load balancer, set %s to the addresses of all your proxies.", header, why, Setting)
+}
+
+// Install has gin's ClientIP return the resolver's address on every route of
+// engine. It has to come before any other middleware. Handlers see that
+// address alone in X-Forwarded-For.
+func (r *Resolver) Install(engine *gin.Engine) error {
+	// ClientIP then reads the header that the middleware wrote.
+	engine.RemoteIPHeaders = []string{header}
+	if err := engine.SetTrustedProxies([]string{"0.0.0.0/0", "::/0"}); err != nil {
+		return err
+	}
+	engine.Use(func(c *gin.Context) {
+		if addr := r.Of(c.Request); addr.IsValid() {
+			c.Request.Header.Set(header, addr.String())
+		} else {
+			c.Request.Header.Del(header)
+		}
+	})
+	return nil
+}
+
+type key struct{}
+
+// Middleware keeps the resolver's address for FromRequest, and leaves the
+// request's headers as they are.
+func (r *Resolver) Middleware() gin.HandlerFunc {
+	if r == nil {
+		r = new(Resolver)
+	}
+	return func(c *gin.Context) {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), key{}, r.Of(c.Request)))
+	}
+}
+
+// FromRequest is the address that Middleware kept, or else the connection's.
+func FromRequest(req *http.Request) string {
+	addr, ok := req.Context().Value(key{}).(netip.Addr)
+	if !ok {
+		addr, _ = parse(req.RemoteAddr)
+	}
+	if !addr.IsValid() {
+		return ""
+	}
+	return addr.String()
+}

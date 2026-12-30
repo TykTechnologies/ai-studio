@@ -242,6 +242,18 @@ const RateLimitingSettings = () => {
             Add namespace
           </Button>
         </Stack>
+        {data.client_address && (
+          <Section title="Limits per address" sx={{ mt: 2 }}>
+            <Typography variant="body2">
+              Your address as AI Studio sees it: <strong>{data.client_address}</strong>
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              AI Studio limits sign-in attempts per address, among others. If this is the address of your proxy or load
+              balancer, everyone behind it shares one limit. Then set TRUSTED_PROXIES to the addresses of all your
+              proxies and restart AI Studio.
+            </Typography>
+          </Section>
+        )}
       </ContentBox>
     </StyledPaper>
   );
