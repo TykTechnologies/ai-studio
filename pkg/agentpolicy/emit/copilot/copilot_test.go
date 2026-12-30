@@ -112,13 +112,13 @@ func TestSchemaIsOurs(t *testing.T) {
 	}
 }
 
-func TestEveryFormatHasAProvider(t *testing.T) {
+func TestFormatsHaveAProvider(t *testing.T) {
 	var formats, want []string
 	for _, p := range providers {
 		formats = append(formats, string(p.field()))
 	}
 	for _, f := range emit.Fields() {
-		if strings.HasPrefix(string(f), "gateway.base_urls.") {
+		if c := (Emitter{}).Capabilities(emit.User)[f]; strings.HasPrefix(string(f), "gateway.base_urls.") && c.Support != emit.Unsupported {
 			want = append(want, string(f))
 		}
 	}

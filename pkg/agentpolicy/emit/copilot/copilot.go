@@ -111,6 +111,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        user(gateway),
+		"gateway.base_urls.google_ai":        no("Copilot does not speak the Google AI format."),
 		"gateway.base_urls.openai":           user(gateway),
 		"gateway.base_urls.openai_responses": user(gateway),
 		"gateway.internal_networks":          no("Copilot accepts a gateway at any address."),
