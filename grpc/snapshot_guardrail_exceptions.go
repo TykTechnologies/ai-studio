@@ -20,6 +20,9 @@ import (
 // edges pending, and an edge keeps applying its old set until it applies the
 // next snapshot. An exception that has lapsed (expires_after_days without a
 // hit) or that is outside the floor for its App's capability is left out.
+// Between snapshots an edge also applies its App's current capability, which
+// comes with the App (AppConfig.current_guardrail_capability), when that is
+// stricter.
 // Edges report the exceptions that applied in their heartbeats
 // (recordEdgeGuardrailExceptionHits), so an exception used only through
 // edges does not lapse.

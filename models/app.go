@@ -101,6 +101,9 @@ type App struct {
 	// GuardrailCapabilityReset is not stored: the service sets it on the App
 	// it returns when that call reset the capability visibly.
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
+	// GuardrailCapabilitySettled is not stored: SettleAppGuardrailCapabilities
+	// has made GuardrailCapability safe to send with the grants loaded here.
+	GuardrailCapabilitySettled bool `json:"-" gorm:"-"`
 
 	// BudgetLogOnly is not stored: whether the App's own budget is in log-only
 	// mode. nil until ReadAppBudgetModes has read it.
