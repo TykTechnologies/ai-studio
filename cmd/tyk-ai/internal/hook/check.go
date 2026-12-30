@@ -166,11 +166,7 @@ func (p *progress) check(o Options) Result {
 		return fail(err)
 	}
 	p.set(func() { p.result.Seed, p.rules = seed, first })
-	raw, err := io.ReadAll(io.LimitReader(o.In, maxPayload+1))
-	if err != nil || len(raw) > maxPayload {
-		return fail(errPayload)
-	}
-	e, err := parse(o.Agent, raw, o.machine)
+	e, err := readEvent(o.Agent, o.In, o.machine)
 	if err != nil {
 		return fail(err)
 	}

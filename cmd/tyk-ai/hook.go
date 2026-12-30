@@ -131,6 +131,8 @@ func (a *app) after(ctx context.Context, agent string, r hook.Result) {
 	if errors.Is(err, login.ErrNotLoggedIn) {
 		if r.Event.SessionStart {
 			hook.Greet(r.Event, "The tool rules of your company cannot be updated, because this agent is not signed in to AI Studio. Run: "+t.Command("login"), a.stdout, a.stderr)
+		} else {
+			_ = a.reportWorkingCopy(t, &r.Event)
 		}
 		err = nil
 	}

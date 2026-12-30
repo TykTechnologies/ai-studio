@@ -2,7 +2,8 @@
 // valid token, as the credential helper of agents that take one (Claude Code's
 // apiKeyHelper, Codex's and OpenCode's auth command). It also gets Claude Code
 // its policy, as its policy helper (policyHelperName), and applies the tool
-// rules of a policy as an agent's hook (package hook).
+// rules of a policy as an agent's hook (package hook). It can tell which
+// repository an agent works on (package workcopy).
 //
 // Only a command's result goes to standard output: everything else, such as
 // how to sign in, goes to standard error.
@@ -64,6 +65,7 @@ func commands() []command {
 		{"setup", "set up Claude Code or Codex for a project", runSetup},
 		{"policy", "print Claude Code's policy, as its policy helper", runPolicy},
 		{"hook", "decide about a tool call of an agent, as its hook", runHook},
+		{"vcs", "tell which repository an agent works on", runVCS},
 		{"logout", "sign an agent out", runLogout},
 		{"version", "print the version", runVersion},
 	}
