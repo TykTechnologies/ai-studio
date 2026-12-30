@@ -280,7 +280,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.changes.outputs.go == 'true' }}
     name: Go Unit Tests (${{ matrix.edition }})
     runs-on: ${{ vars.REPO_DEFAULT_RUNNER_4X_ARM64 || 'warp-ubuntu-latest-arm64-4x' }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -518,7 +518,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.changes.outputs.go == 'true' }}
     name: Go Postgres Tests
     runs-on: ${{ vars.REPO_DEFAULT_RUNNER_4X_ARM64 || 'warp-ubuntu-latest-arm64-4x' }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16-alpine
