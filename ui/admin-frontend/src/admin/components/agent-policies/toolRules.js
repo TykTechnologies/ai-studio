@@ -96,5 +96,7 @@ export const ruleHints = ({ rule, outcome }) => {
 export const uncheckedWarning = ({ rule }) =>
   (rule.startsWith("shell:")
     ? "This also blocks commands that can't be fully checked, such as those that contain code. That is a large share of ordinary commands, and most of them on Windows."
-    : "This also blocks ordinary calls that can't be fully checked.") +
+    : rule.startsWith("read:")
+      ? "This also blocks every search in a folder with the agent's own search tool, because the call doesn't say which files it reads. A search in one named file is checked."
+      : "This also blocks ordinary calls that can't be fully checked.") +
   ' Run the rule in log only first, and look at its "not fully checked" entries in the decision log.';

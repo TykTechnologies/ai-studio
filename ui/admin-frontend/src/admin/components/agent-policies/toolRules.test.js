@@ -37,7 +37,9 @@ describe("tool rule hints", () => {
 
   it("speaks of commands only for shell rules", () => {
     expect(uncheckedWarning({ rule: "shell:rm *" })).toContain("those that contain code");
+    expect(uncheckedWarning({ rule: "read:**/.env" })).toContain("every search in a folder");
     expect(uncheckedWarning({ rule: "read:**/.env" })).not.toContain("commands");
+    expect(uncheckedWarning({ rule: "mcp:jira/*" })).toContain("ordinary calls");
   });
 });
 
