@@ -512,7 +512,7 @@ func TestSeal_LateRowsMovedAfterSearch_Postgres(t *testing.T) {
 			}
 			// All of the first batch, and a part of the second.
 			for batch := range slices.Chunk(found[:other], lateBatch) {
-				moved, err := s.addLateBatch(ctx, batch)
+				moved, err := s.addLateBatch(ctx, batch, nil)
 				assert.NoError(t, err)
 				assert.EqualValues(t, len(batch), moved)
 			}

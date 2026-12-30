@@ -25,13 +25,13 @@ import (
 //	err = p.Seal(ctx, day, settled)
 //	// a minute later, when no report reads the sealed records any more, for
 //	// every sealed day that has records left:
-//	left, err := p.checkDay(ctx, day)
-//	n, err := p.deleteSealedBatch(ctx, day)      // until it deletes none
-//	n, err := p.AddLate(ctx)
+//	err = p.purgeDay(ctx, w, day)                // checks the count first
+//	n, err := s.unheld().AddLate(ctx)
 //
-// Each step can be repeated, and the process can stop between any two. AddLate
-// has to run on every pass, not only after a seal: late records can come at any
-// time.
+// Purge does this. Each step can be repeated, and the process can stop between
+// any two. AddLate has to run on every pass, not only after a seal: late records
+// can come at any time. It doesn't depend on the clock, and goes on when pass
+// returns ErrClock.
 
 const (
 	// settleTime is how long Settle gives transactions to end.
@@ -49,6 +49,9 @@ var (
 	// ErrOutOfOrder is returned by Seal for a day with unsealed days before it,
 	// or sealed ones after it.
 	ErrOutOfOrder = errors.New("days are sealed oldest first")
+	// errMoved is returned when another replica was adding the same late records.
+	// None is lost, and the next pass finds what is left.
+	errMoved = errors.New("another replica added some of the late chat records meanwhile")
 	// ErrNotExpired is returned by Seal for a day that the setting, or a minimum
 	// period, still keeps. Reports would be right, but AddLate would take each
 	// new record of the day.
@@ -338,16 +341,22 @@ func passedOver(db *gorm.DB, day time.Time) error {
 // sealed ones are deleted. As for those, that is at least a minute after Seal.
 // Until then reports leave late records out.
 func (s *Service) AddLate(ctx context.Context) (int64, error) {
-	if _, err := readIDs(s.db.WithContext(ctx)); err != nil {
-		return 0, err
-	}
+	return s.addLate(ctx, nil, func() error { return nil })
+}
+
+// addLate is AddLate that calls next before every batch, stops when that fails,
+// and counts in run.
+func (s *Service) addLate(ctx context.Context, run *models.RetentionRun, next func() error) (int64, error) {
 	late, err := s.lateRecords(ctx)
-	if err != nil {
+	if err != nil || len(late) == 0 {
 		return 0, err
 	}
 	var total int64
 	for batch := range slices.Chunk(late, lateBatch) {
-		moved, err := s.addLateBatch(ctx, batch)
+		if err := next(); err != nil {
+			return total, err
+		}
+		moved, err := s.addLateBatch(ctx, batch, run)
 		total += moved
 		if err != nil {
 			return total, err
@@ -372,20 +381,23 @@ func (s *Service) lateRecords(ctx context.Context) (ids []uint, err error) {
 // the day of each is sealed without it, or is before a sealed one and so can't
 // be sealed any more.
 func whereLate(db *gorm.DB, sealedBefore time.Time) *gorm.DB {
-	day := models.UTCDaySQL(db)
-	if db.Dialector.Name() != "postgres" {
-		day += " || ' 00:00:00+00:00'" // as usage_daily_state stores it
-	}
 	return db.Unscoped().Model(&models.LLMChatRecord{}).
 		Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).
-		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = " + day + " AND s.through_id >= llm_chat_records.id)")
+		Where("NOT EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = " + stateDaySQL(db) + " AND s.through_id >= llm_chat_records.id)")
+}
+
+// stateDaySQL is the UTC day of time_stamp as usage_daily_state stores it.
+func stateDaySQL(db *gorm.DB) string {
+	if isPostgres(db) {
+		return models.UTCDaySQL(db)
+	}
+	return models.UTCDaySQL(db) + " || ' 00:00:00+00:00'"
 }
 
 // addLateBatch moves those of the late records that are still there, and returns
 // how many: another AddLate can have moved some.
-func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, err error) {
-	db := s.db.WithContext(ctx)
-	err = db.Transaction(func(tx *gorm.DB) error {
+func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.RetentionRun) (moved int64, err error) {
+	return s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		// The lock makes a second one wait, and then no longer find the same
 		// records. (SQLite has one writer at a time.) It doesn't when a day is
 		// sealed meanwhile, as the second one then locks another row: what
@@ -393,21 +405,24 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, e
 		// deleted records below.
 		var last []models.UsageDailyState
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("day DESC").Limit(1).Find(&last).Error; err != nil || len(last) == 0 {
-			return err
+			return 0, err
+		}
+		if _, err := readIDs(tx); err != nil {
+			return 0, err
 		}
 		// Late is checked again: a record stays late, but after a failover that
 		// lost it, a new record can have its id.
 		var ids []uint
 		if err := whereLate(tx, models.UTCDay(last[0].Day).AddDate(0, 0, 1)).Where("id IN ?", late).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
-			return err
+			return 0, err
 		}
 		rows, err := analytics.SummariseUsage(tx.Where("llm_chat_records.id IN ?", ids))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if len(rows) > 0 {
 			if err := tx.Clauses(addToSummary(tx)).CreateInBatches(rows, insertBatch).Error; err != nil {
-				return err
+				return 0, err
 			}
 		}
 		repositories, err := models.SummariseRepositories(tx.Where("llm_chat_records.id IN ?", ids))
@@ -418,19 +433,11 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint) (moved int64, e
 			return err
 		}
 		deleted := tx.Unscoped().Where("id IN ?", ids).Delete(&models.LLMChatRecord{})
-		if deleted.Error != nil {
-			return deleted.Error
+		if deleted.Error == nil && deleted.RowsAffected != int64(len(ids)) {
+			return 0, fmt.Errorf("%w: deleted %d of %d", errMoved, deleted.RowsAffected, len(ids))
 		}
-		if deleted.RowsAffected != int64(len(ids)) {
-			return fmt.Errorf("adding late chat records: deleted %d of %d", deleted.RowsAffected, len(ids))
-		}
-		moved = deleted.RowsAffected
-		return nil
+		return deleted.RowsAffected, deleted.Error
 	})
-	if err != nil {
-		return 0, err
-	}
-	return moved, nil
 }
 
 // addToSummary adds an inserted summary to the one with the same day and

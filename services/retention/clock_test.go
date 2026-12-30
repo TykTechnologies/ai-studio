@@ -72,7 +72,7 @@ func TestPass_ClockJumps(t *testing.T) {
 	c.ahead += 40 * day24
 	err := pass()
 	require.ErrorIs(t, err, ErrClock)
-	assert.ErrorContains(t, err, "the clock jumped ahead by 960h0m")
+	assert.ErrorContains(t, err, "it jumped ahead by 960h0m")
 	c.run(clockHold - time.Minute)
 	require.ErrorIs(t, pass(), ErrClock)
 	c.run(time.Minute)
@@ -189,7 +189,7 @@ func TestPass_ClockJumpsDuringPass(t *testing.T) {
 	c.ahead += 30 * day24
 	c.uptime += reportTime - 10*time.Second
 	require.ErrorIs(t, p.Seal(ctx, day, settled), ErrNotExpired)
-	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40))
+	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), nil)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Zero(t, deleteDay(t, p, expired))

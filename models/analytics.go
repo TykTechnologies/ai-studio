@@ -81,6 +81,11 @@ const (
 // (grpc budgetUsageTracker) and usage telemetry (TokenTotals) read only the
 // rows added since their last pass, found by id, so a changed or removed row
 // would stay counted as it was.
+//
+// The one exception is retention (services/retention), when an administrator has
+// set a period: it deletes rows of days that are older than that and than every
+// reader needs, after it has summed them in UsageDaily. Readers of totals use
+// ReadUsage, which has them from there.
 type LLMChatRecord struct {
 	gorm.Model
 	ID     uint `gorm:"primaryKey"`

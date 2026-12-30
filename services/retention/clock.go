@@ -62,17 +62,25 @@ type clockWatch struct {
 	started, last reading
 	looked        bool          // for the newest record
 	heldUntil     time.Duration // uptime
-	reason        string
-	differs       bool // from the database's
+	reason        string        // of the hold
+	logged        string        // the last reason that was logged
+	// Not of the clock, but also logged only when they change.
+	raised map[models.RetentionDataset]int   // to a minimum
+	kept   map[models.RetentionDataset]int64 // records without a time
 }
 
-func newClockWatch(now reading) *clockWatch { return &clockWatch{started: now, last: now} }
+func newClockWatch(now reading) *clockWatch {
+	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}}
+}
 
-// hold is called with watch locked.
-func (s *Service) hold(until time.Duration, reason string) {
-	w := s.watch
-	w.heldUntil, w.reason = max(w.heldUntil, until), reason
-	logger.Warnf("Retention: nothing is deleted until Studio has run for another %s, as the clock may be wrong: %s", (until - s.clock().uptime).Round(time.Minute), reason)
+// doubt returns ErrClock with the reason, and logs it once.
+func (w *clockWatch) doubt(reason string) error {
+	err := fmt.Errorf("%w: %s", ErrClock, reason)
+	if w.logged != reason {
+		w.logged = reason
+		logger.Warnf("Retention: %v", err)
+	}
+	return err
 }
 
 // Start looks for the newest record of the data sets. Call it before this
@@ -96,7 +104,8 @@ func (s *Service) lookForNewest(ctx context.Context) error {
 			return err
 		}
 		if idle := w.started.wall.Sub(newest); !newest.IsZero() && idle > maxIdle {
-			s.hold(until, fmt.Sprintf("Studio started at %s, %d days after the newest record was stored", w.started.wall.Format(time.RFC3339), int(idle.Hours()/24)))
+			w.heldUntil = max(w.heldUntil, until)
+			w.reason = fmt.Sprintf("Studio started at %s, %d days after the newest record was stored. It waits until Studio has run for %s", w.started.wall.Format(time.RFC3339), int(idle.Hours()/24), clockHold)
 		}
 	}
 	w.looked = true
@@ -132,23 +141,30 @@ func (s *Service) pass(ctx context.Context) (*Service, error) {
 	jump := start.wall.Sub(w.last.wall) - (start.uptime - w.last.uptime)
 	w.last = start
 	if jump > maxClockDifference {
-		s.hold(start.uptime+clockHold, fmt.Sprintf("the clock jumped ahead by %s, to %s", jump.Round(time.Second), start.wall.Format(time.RFC3339)))
+		w.heldUntil = start.uptime + clockHold
+		w.reason = fmt.Sprintf("it jumped ahead by %s, to %s. Studio waits for %s from then", jump.Round(time.Second), start.wall.Format(time.RFC3339), clockHold)
 	}
 	if err := s.lookForNewest(ctx); err != nil {
 		return nil, err
 	}
 	if start.uptime < w.heldUntil {
-		return nil, fmt.Errorf("%w: %s", ErrClock, w.reason)
+		return nil, w.doubt(w.reason)
 	}
-	p := *s
-	// A statement that waited for a failover could run when another replica is
-	// the leader.
-	p.db = dbhold.Unheld(s.db)
+	p := s.unheld()
 	p.now = func() time.Time { return start.wall.Add(s.clock().uptime - start.uptime) }
 	if err := p.compareClocks(ctx); err != nil {
 		return nil, err
 	}
-	return &p, nil
+	w.logged = ""
+	return p, nil
+}
+
+// unheld returns a Service whose statements fail while the database fails over.
+// One that waited could run when another replica is the leader.
+func (s *Service) unheld() *Service {
+	p := *s
+	p.db = dbhold.Unheld(s.db)
+	return &p
 }
 
 // compareClocks compares Studio's clock with the database's.
@@ -163,13 +179,8 @@ func (s *Service) compareClocks(ctx context.Context) error {
 	}
 	// The database's reading is from between the two of Studio.
 	difference := max(before.Sub(database), database.Sub(s.now()))
-	differs := difference > maxClockDifference
-	if differs && !s.watch.differs {
-		logger.Warnf("Retention: nothing is deleted until the clocks agree: Studio's says %s, and the database's %s", before.Format(time.RFC3339), database.UTC().Format(time.RFC3339))
-	}
-	s.watch.differs = differs
-	if differs {
-		return fmt.Errorf("%w: Studio's differs from the database's by %s", ErrClock, difference.Round(time.Second))
+	if difference > maxClockDifference {
+		return s.watch.doubt("Studio's clock and the database's differ by more than " + maxClockDifference.String())
 	}
 	return nil
 }

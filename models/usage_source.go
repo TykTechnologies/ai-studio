@@ -200,7 +200,13 @@ func ReadUsage(db *gorm.DB, from, to time.Time) (UsageRows, error) {
 	// before the report's query runs, and must not count twice.
 	// A parameter compared with day takes that column's type, date, on Postgres.
 	// So the session's time zone doesn't matter.
-	raw := inRange(db.Unscoped().Model(&LLMChatRecord{}).Select(strings.Join(records, ", ")), "time_stamp", sealedBefore, to)
+	raw := db.Unscoped().Model(&LLMChatRecord{}).Select(strings.Join(records, ", "))
+	if from.IsZero() && to.IsZero() {
+		// All of them, with those that have no time, which are never sealed.
+		raw = raw.Where("(?) IS NOT TRUE", TimeRange(db, "time_stamp", time.Time{}, sealedBefore))
+	} else {
+		raw = inRange(raw, "time_stamp", sealedBefore, to)
+	}
 	sealed := db.Model(&UsageDaily{}).Select(strings.Join(summaries, ", ")).Where("day < ?", sealedBefore)
 	if !from.IsZero() {
 		sealed = sealed.Where("day >= ?", UTCDay(from))
