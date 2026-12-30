@@ -67,7 +67,7 @@ type Field struct {
 	Pattern *regexp.Regexp `json:"-"`
 }
 
-var vendors = []Vendor{anthropic, chatGPT, openAIPlatform}
+var vendors = []Vendor{anthropic, chatGPT, grok, openAIPlatform}
 
 // Vendors are the vendors that a connector can be made for.
 func Vendors() []Vendor { return slices.Clone(vendors) }

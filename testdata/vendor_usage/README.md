@@ -69,8 +69,8 @@ No Anthropic API was found that reports the price of a Claude seat.
 
 From the [Admin API docs](https://docs.grok.com/build/agents-window/account/teams/admin-api.md). The host is `api.cursor.com`, with Basic auth and the team key as the user name.
 
-- **Usage:** `POST /teams/daily-usage-data`, at most 30 days, 20 requests a minute. Users have `email` and `userId`. It has no cost.
-- **Cost:** `POST /teams/spend`. Without dates it gives the total for the current billing cycle. With `startDate` and `endDate` (exclusive, at most 31 days) it gives the total for that window, so a one-day window gives a daily figure. `spendCents` is on-demand use only.
+- **Usage:** `POST /teams/daily-usage-data`, at most 30 days, 20 requests a minute. Users have `email` and `userId`. It has no cost. `subscriptionIncludedReqs`, `usageBasedReqs` and `apiKeyReqs` together are all requests; without `page` only active users are in the answer. Whether `endDate` is included is not documented.
+- **Cost:** `POST /teams/spend`. Without dates it gives the total for the current billing cycle. With `startDate` and `endDate` (exclusive, at most 31 days) it gives the total for that window, so a one-day window gives a daily figure. `spendCents` is on-demand use only. Its `userId` is not the one of the usage, so join by `email`; two members can have the same one.
 - **Terminal:** whether use of the `grok` terminal is included is not documented.
 
 ## ChatGPT and Codex workspaces (not verified)
