@@ -6,8 +6,9 @@ import (
 )
 
 // plainPart is what a line may consist of for an allow rule to count: this is
-// the whole list, and anything else asks the agent's own question. POSIX shells
-// and PowerShell read these parts in the same way; for cmd.exe, see newLine:
+// the whole list, and anything else asks the agent's own question. The commands
+// of a line that has only these are looked at as each shell reads them; see
+// newLine:
 //
 //   - what separates commands: ; & | && || and the end of a line
 //   - blanks
@@ -23,14 +24,14 @@ var plainPart = regexp.MustCompile(`^(?:[;&|\n]|[ \t]+|[A-Za-z0-9_./:=@%+,~^-]+|
 
 const noQuote = `\x00-\x08\x0b-\x1f\x7f\x{2018}-\x{201f}`
 
-// plainRedirects write no file. On Windows only the first counts, since not
-// every shell there has /dev/null.
+// plainRedirects write no file. Only the first counts where a shell may not have
+// /dev/null.
 var plainRedirects = []string{"2>&1", ">/dev/null", "2>/dev/null", "&>/dev/null"}
 
 // plain reports whether every part of src is on the list.
-func plain(src, os string) bool {
+func plain(src string, null bool) bool {
 	redirects := plainRedirects
-	if os == "windows" {
+	if !null {
 		redirects = redirects[:1]
 	}
 	apart := true // what comes next does not continue a word

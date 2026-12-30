@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
 
 // No call takes long, whatever grows: its text, the forms that are made from
@@ -21,10 +23,11 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 	}
 	shellRules := many(3000, "shell:*x%dy*")
 	unsure := strings.Repeat("sudo -Z ", 14) + strings.Repeat("a ", 200)
-	for name, c := range map[string]struct {
+	type hard struct {
 		rules *Set
 		call  Call
-	}{
+	}
+	cases := map[string]hard{
 		"a line at the limit":      {shellRules, shell("echo '" + strings.Repeat("x1", 49_000) + "'")},
 		"a line over the limit":    {shellRules, shell("echo '" + strings.Repeat("x1", 20_000_000) + "'")},
 		"many starts":              {shellRules, shell(strings.Repeat(unsure+";", maxLength/(len(unsure)+1)))},
@@ -35,7 +38,36 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"texts read again":         {shellRules, shell(strings.Repeat("${a:-", 15) + strings.Repeat("b ", 40_000) + strings.Repeat("}", 15))},
 		"many substitutions":       {shellRules, shell(strings.Repeat("`a` ", 24_000))},
 		"a long name of a tool":    {many(3000, "mcp:github/*x%dy*"), Call{Kind: "mcp", Server: "github", Tool: strings.Repeat("x1", 1_000_000)}},
-	} {
+		"blocks":                   {shellRules, shell(strings.Repeat("{", 49_000) + strings.Repeat("}", 49_000))},
+		"many !":                   {shellRules, shell(strings.Repeat("a&! {! ", 14_000))},
+		"many subscripts":          {shellRules, shell(strings.Repeat("$a[", 33_000))},
+		"many subscripts, braces":  {shellRules, shell(strings.Repeat("${a[", 24_000) + "]")},
+		"many parts":               {shellRules, shell(strings.Repeat("${a:b", 19_000))},
+		"many escapes":             {shellRules, shell(strings.Repeat(`\$`, 49_000))},
+		"many lines":               {shellRules, shell(strings.Repeat("a <b\n", 19_000))},
+		"many blanks":              {shellRules, shell(strings.Repeat("(", 300) + strings.Repeat(" ", 99_000))},
+		"many texts for cmd":       {shellRules, shell(strings.Repeat("cmd /c \"a b\"; ", 6_000))},
+		"many numbers":             {shellRules, shell(strings.Repeat("a=$a;", 9_000) + strings.Repeat("read -a1;", 5_000) + "echo " + strings.Repeat("$((a)) ", 700))},
+		"many variables": {shellRules, shell(func() string {
+			var b strings.Builder
+			for i := range 4500 {
+				fmt.Fprintf(&b, "a%d=1;", i)
+			}
+			for i := range 4500 {
+				fmt.Fprintf(&b, "read -a%d;", i)
+			}
+			return b.String()
+		}())},
+		"a long expression": {shellRules, shell("a=1; echo $((" + strings.Repeat("a+", 48_000) + "1))")},
+		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
+	}
+	for name, c := range cases {
+		if c.call.Kind == permission.Shell { // read as every shell of Windows, it is the most work
+			c.call.OS, c.call.Shell = "windows", ""
+			cases[name+", shell not known"] = c
+		}
+	}
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
 			c.rules.Evaluate(c.call)

@@ -19,7 +19,7 @@ func TestLaunchers(t *testing.T) {
 		"git -c alias.x=!ls x", "git submodule foreach ls", "git rebase --exec=ls main", "git rebase -x ls main", "npx -c ls", "npm exec ls", "uv run ls", "hash -p a b", "compgen -C ls",
 		"docker $F", "/usr/bin/ssh host ls", "env ssh host ls", "$(python -c x)",
 	} {
-		assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
+		assertGap(t, other.Evaluate(shell(command)), command)
 	}
 	for _, command := range []string{
 		"python a.py", "python3 -u a.py -c x", "python -m pytest -k run", "python --version", "node a.js", "deno test", "php artisan migrate", "awk '{print $1}' f", "awk -F: '{print $2}' f",
@@ -33,7 +33,7 @@ func TestLaunchers(t *testing.T) {
 	}
 	// An allow rule with a wildcard needs a command of which all is known.
 	for command, want := range map[string]Decision{
-		"docker exec c ls": {Gap: NotEvaluable}, "docker ps": {Outcome: Allow, RuleID: "0"}, "docker ps; docker own-plugin x": {Gap: NotEvaluable}, "docker exec c pwd": {Outcome: Allow, RuleID: "1"}, "ls; docker exec c ls": {},
+		"docker exec c ls": {Gap: NotUnderstood}, "docker ps": {Outcome: Allow, RuleID: "0"}, "docker ps; docker own-plugin x": {Gap: NotUnderstood}, "docker exec c pwd": {Outcome: Allow, RuleID: "1"}, "ls; docker exec c ls": {},
 	} {
 		assert.Equal(t, want, rules(t, "allow shell:docker *", "allow shell:docker exec c pwd").Evaluate(shell(command)), command)
 	}
@@ -53,9 +53,11 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"OWN=x ls", "export OWN=x", "env OWN=x ls", "declare -x OWN=x", "set -a", "PATH=x", "GIT_OWN_URL=x ls", "export NPM_OWN_KEY=x", "env GOKEY=x ls", "read PATH", "export \"$X\"", "sudo OWN=x ls", ": \"${PATH:=x}\"", "X=x; export X",
 		"tar -I ls -xf a", "tar xIf ls a", "tar xf a --to-command=ls", "rsync -avze ls a b", "fd -x ls", "rg --pre ls a", "make SHELL=ls", "cmake -E time ls", "gh own-alias x", "cargo own x", "cargo run --config x", "go test -exec ls ./...", "vim -c x",
 		"psql -f \"$X\"", "psql -f\"$X\"", "psql --file=\"$X\"", "psql --file \"a$X\"", "psql -f ../../dev/stdin", "docker build --build-arg \"$X\" .", "docker build --build-arg \"A$X=1\" .", "docker build --build-arg BUILDKIT_OWN=x .", "docker compose build --build-arg=BUILDKIT_OWN=x",
-		"kubectl patch deploy x -p \"$X\"", "kubectl create job j --image \"$X\"", "cargo build --target \"$X\"", "cmake --install \"$X\"", "echo x | irb", "irb a.rb", "pry", "ghci a.hs",
+		"kubectl patch deploy x -p \"$X\"", "kubectl create job j --image \"$X\"", "cargo build --target \"$X\"", "cmake --install \"$X\"", "echo x | irb", "irb a.rb", "pry", "ghci a.hs", "ipython a.py", "bpython", "echo x | ocaml", "ftp h", "gunicorn a:b", "pip --python ./x list", "pip3 --python=./x list", "pip config edit", "pip own",
+		"docker build \"./$X\"", "crontab \"a/$X\"", "pip install \"./$X\"", "echo x | xargs make", "echo x | xargs git rebase main", "echo x | xargs sed p", "echo x | xargs go test", "go test -overlay /dev/stdin ./...",
+		"PAGER=./x git log", "PAGER+=cat git log", "PAGER=\"$X\" git log", "GIT_EDITOR= git commit", "export GIT_EDITOR=cat", "export PAGER", "setx /M PATH x",
 	} {
-		assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
+		assertGap(t, other.Evaluate(shell(command)), command)
 	}
 	for _, command := range []string{
 		"git status", "git -C dir --no-pager log -n 5", "git rebase -i main", "git push --force origin x", "git push -u origin x", "git submodule update --init", "git grep -n x", "git clone --depth 1 u",
@@ -68,6 +70,8 @@ func TestLaunchers_OnlyKnownForms(t *testing.T) {
 		"make -j4 test A=b", "make -f /dev/null", "tar czf - a", "git commit -F -", "python -m pip install -r a.txt", "cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DOWN=ON", "gh pr view \"$X\" --json title", "gh pr create --title \"$T\" --body \"$(cat a)\"", "gh issue list --repo \"$R\"", "docker build --build-arg V=\"$X\" --build-arg W -t \"$T\" --target \"$S\" .", "docker compose build --build-arg V=\"$X\"", "kubectl get pods -n \"$N\" -l \"app=$A\"", "gh run list --workflow \"$W\" --json name", "kubectl logs a -p", "docker logs -f \"$X\"", "git diff \"$X\"", "find . -name x -mtime -2", "make -C \"$DIR\" -B x", "go test -run X -count=1 -race ./...", "go run . --own", "git fetch --all --prune", "git clone --depth 1 https://a/b c", "git submodule update --init --recursive", "cargo test -p x -- --own", "npm run x -- --own", "npm install --save-dev x", "tar -tzf a", "rg -n -g '*.go' x", "sort -t, -k 2 f",
 		"LOG_LEVEL=debug ls", "API_TOKEN=\"$T\" ls", "export BASE_URL=x", "env GOOS=linux go build ./...", "X=1", "X=$(date); echo $X", "for f in a b; do ls $f; done", "read x", "set -euo pipefail", "declare -a x",
 		"tar czf a.tar.gz dir", "tar -xzf a -C e", "rsync -av --exclude x a b", "fd -e go x", "rg -e x", "make -j4 test", "cmake -S . -B b -DENABLE_X=1", "gh pr list", "cargo test -p x", "go test -run X ./...", "sort -k2 f",
+		"GOWORK=off go test -vet=off -overlay a.json -fuzz FuzzA -fuzztime 10s .", "export GOWORK=\"$PWD/a.work\"", "PAGER=cat git log", "export AWS_PAGER=\"\" GH_PAGER=cat", "GIT_EDITOR=true git rebase --continue", "env GIT_SEQUENCE_EDITOR=: git rebase -i main",
+		"git range-diff --creation-factor=50 a b c", "git show | git patch-id --stable", "pip install -r a.txt", "pip3 install --user x", "pip3.12 list --outdated", "pip config list", "ls | xargs rm -f", "ls | xargs python a.py", "crontab a.txt",
 	} {
 		assert.Equal(t, Decision{}, other.Evaluate(shell(command)), command)
 	}
@@ -118,10 +122,10 @@ func TestTables_UnknownIsAGap(t *testing.T) {
 		}
 		name = strings.Replace(name, "python-m", "python -m", 1)
 		for _, option := range []string{" --own-option", " --own-option=x", " --own-option x"} {
-			assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(name+option)), name+option)
+			assertGap(t, other.Evaluate(shell(name+option)), name+option)
 		}
 		if groups[strings.Replace(name, "python -m", "python-m", 1)] {
-			assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(name+" own-subcommand")), name)
+			assertGap(t, other.Evaluate(shell(name+" own-subcommand")), name)
 		}
 	}
 }
@@ -142,7 +146,7 @@ func TestTables_ValueNotSaid(t *testing.T) {
 				commands = append(commands, name+" "+option+" "+value)
 			}
 			for _, command := range commands {
-				assert.Equal(t, Decision{Gap: NotEvaluable}, other.Evaluate(shell(command)), command)
+				assertGap(t, other.Evaluate(shell(command)), command)
 			}
 		}
 	}
@@ -172,7 +176,7 @@ func TestTables_ValueNotSaid(t *testing.T) {
 
 // A line of options has all of the line that it names, which is above it.
 func TestParseOptions_Shared(t *testing.T) {
-	all := "-a --long -b: -c: -d:> -e:$ -f:! -g:~ > = -- --- names rest bare loose any"
+	all := "-a --long -b: -c: -d:> -e:$ -f:! -g:~ > = -- --- names rest bare loose whole any"
 	got, _ := parseOptions("@all: " + all + "\ntool: @all\nplain: " + all)
 	assert.Equal(t, got["plain"], got["tool"])
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[arguments]()) {
@@ -210,11 +214,14 @@ func TestLaunchers_Windows(t *testing.T) {
 	} {
 		assert.Equal(t, Deny, evaluate("deny shell:other *", command).Outcome, command)
 	}
-	for _, command := range []string{"iex $x", "Set-Alias a b", "New-Item alias:a -Value b", "Set-Content env:OWN x", "$x | iex", "icm $b", "Start-Process $p", "dir | ForEach-Object { ls }", "pwsh -EncodedCommand x",
-		`Invoke-Item .\x.exe`, "ii x", "iwmi x", "!X! a", "git push !X!", `cmd /v:on /c "!X! a"`, "git push !X:a=b!", "git push !X (y)!", "git push !X:a= !"} {
-		assert.Equal(t, Decision{Gap: NotEvaluable}, evaluate("deny shell:other *", command), command)
+	for _, command := range []string{`py -c "x"`, "pythonw -c x"} {
+		assert.Equal(t, Decision{Gap: RunsCode}, evaluate("deny shell:other *", command), command)
 	}
-	for _, command := range []string{`docker ps --format "{{.Names}}"`, "git diff HEAD@{1}", "npm ci\r\ngit status\r\n", "Get-Content env:OWN", "Set-Content a.txt x", `git commit -m "Done!"`, `echo "a! b" c!`} {
+	for _, command := range []string{"explorer x", "regsvr32 x", "setx /M PATH x", "iex $x", "Set-Alias a b", "New-Item alias:a -Value b", "Set-Content env:OWN x", "$x | iex", "icm $b", "Start-Process $p", "dir | ForEach-Object { ls }", "pwsh -EncodedCommand x",
+		`Invoke-Item .\x.exe`, "ii x", "iwmi x", "!X! a", "git push !X!", `cmd /v:on /c "!X! a"`, "git push !X:a=b!", "git push !X (y)!", "git push !X:a= !"} {
+		assert.Equal(t, Decision{Gap: NotUnderstood}, evaluate("deny shell:other *", command), command)
+	}
+	for _, command := range []string{`docker ps --format "{{.Names}}"`, "git diff HEAD@{1}", "npm ci\r\ngit status\r\n", "Get-Content env:OWN", "Set-Content a.txt x", "py -3.12 -m pytest", "py a.py", "setx /M API_URL x", "setx API_URL x /m", `git commit -m "Done!"`, `echo "a! b" c!`} {
 		assert.Equal(t, Decision{}, evaluate("deny shell:other *", command), command)
 	}
 }

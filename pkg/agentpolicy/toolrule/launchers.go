@@ -15,13 +15,19 @@ const alwaysRun = `
 		parallel sem script scriptreplay expect socat toybox tmux screen at batch run-parts csh tcsh mksh rbash nu elvish xonsh vim vi nvim view ex ed emacs
 		compgen complete fc repeat bunx cross-env cross-env-shell dotenv concurrently
 		sftp start forfiles runas mshta rundll32 wmic schtasks exist not defined errorlevel cmdextversion
-		irb pry ghci
-		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate`
+		irb pry ghci ipython ipython3 bpython ocaml ftp gunicorn explorer regsvr32
+		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua`
 
 // sameAs are the other names of a program.
 var sameAs = map[string]string{"gmake": "make", "fdfind": "fd", "docker-compose": "docker compose", "mamba": "conda", "micromamba": "conda", "gsed": "sed", "mariadb": "mysql", "gawk": "awk", "mawk": "awk", "nawk": "awk", "nodejs": "node"}
 
+// pips are the names of pip for one version of Python.
+var pips = regexp.MustCompile(`^pip[0-9.]+$`)
+
 func sameName(name string) string {
+	if pips.MatchString(name) {
+		return "pip"
+	}
 	if other, ok := sameAs[name]; ok {
 		return other
 	}
@@ -44,11 +50,12 @@ func (w word) anyOption() bool {
 }
 
 // interpreter is a program that runs code from a file, its input or an argument.
-var interpreter = regexp.MustCompile(`^(python|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)[0-9.]*$`)
+var interpreter = regexp.MustCompile(`^(python|pythonw|py|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)[0-9.]*$`)
 
 // fileOptions are the options of an interpreter that a file can follow. The
 // same letter can stand for code in another one.
-var fileOptions = map[string]string{"python": "-u -B -s -S -E -I -O -OO", "pypy": "-u -B -s -S -E -I -O -OO", "perl": "-w -T", "ruby": "-w", "node": "--test --watch", "nodejs": "--test --watch", "bun": "--watch --hot", "deno": "-A"}
+var fileOptions = map[string]string{"python": "-u -B -s -S -E -I -O -OO", "pythonw": "-u -B -s -S -E -I -O -OO",
+	"py": "-2 -3 -3.8 -3.9 -3.10 -3.11 -3.12 -3.13 -3.14 -u -B -s -S -E -I -O -OO", "pypy": "-u -B -s -S -E -I -O -OO", "perl": "-w -T", "ruby": "-w", "node": "--test --watch", "nodejs": "--test --watch", "bun": "--watch --hot", "deno": "-A"}
 
 func fromFile(name string, args []word) bool {
 	if len(args) == 1 && (args[0].text == "--version" || args[0].text == "--help" || args[0].text == "-V" || args[0].text == "-v" && !strings.HasPrefix(name, "py")) {

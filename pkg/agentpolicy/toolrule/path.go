@@ -188,7 +188,7 @@ func locate(p string, cwd, home location, windows bool) location {
 				from.drive = unknownDrive
 			}
 		}
-	case p == "~" || strings.HasPrefix(p, "~/"):
+	case out.drive == "" && (p == "~" || strings.HasPrefix(p, "~/")): // after a drive, it is a name
 		from, p = home, p[1:]
 		if !home.abs {
 			from = location{drive: unknownDevice}
@@ -227,8 +227,8 @@ func locate(p string, cwd, home location, windows bool) location {
 	return out
 }
 
-func (f file) restricted(r *rule) (match, known bool) {
-	known = len(f.paths) > 0
+func (f file) restricted(r *rule) (match bool, why gap) {
+	known := len(f.paths) > 0
 	paths, segments := f.paths, r.path.segments
 	if f.lower != nil {
 		paths, segments = f.lower, r.path.lower
@@ -242,18 +242,24 @@ func (f file) restricted(r *rule) (match, known bool) {
 			k = k && ok
 		}
 		if m {
-			return true, true
+			return true, 0
 		}
 		known = known && k
 	}
-	return false, known
+	switch {
+	case !f.left.take(0):
+		return false, workLimit
+	case !known:
+		return false, notEvaluable
+	}
+	return false, 0
 }
 
 func (f file) parts() int { return len(f.paths) }
 
-func (f file) allowed(part int, r *rule) (match, known bool) {
-	match, known = r.path.match(f.paths[part], r.path.segments, f.left)
-	return match && known && f.paths[part].path.drive != unknownDevice, true
+func (f file) allowed(part int, r *rule) (match bool, why gap) {
+	match, known := r.path.match(f.paths[part], r.path.segments, f.left)
+	return match && known && f.paths[part].path.drive != unknownDevice, 0
 }
 
 // match compares a path with the pattern, whose segments are given in the

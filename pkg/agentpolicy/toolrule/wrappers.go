@@ -87,27 +87,31 @@ type run struct {
 }
 
 // run adds to out the ways to write what the command runs, and to l the
-// commands of the shells that it starts. It reports whether it understood that.
-func (l *line) run(out *simple, r run, c *command, depth int) bool {
+// commands of the shells that it starts.
+func (l *line) run(out *simple, r run, c *command, depth int) {
 	variables := 0
 	for variables < len(r.words) && assignment.MatchString(r.words[variables].text) {
+		name, value, _ := strings.Cut(r.words[variables].text, "=")
+		l.evaluated.assign(strings.TrimSuffix(name, "+"), value)
 		variables++
 	}
-	harmlessSet := harmlessVariable
-	if variables == len(r.words) {
-		harmlessSet = shellVariable // for this shell only
-	}
-	if slices.ContainsFunc(r.words[:variables], func(w word) bool { return !harmlessSet(w.variable()) }) {
-		out.open = append(out.open, "")
+	if slices.ContainsFunc(r.words[:variables], func(w word) bool {
+		if variables == len(r.words) {
+			return !shellVariable(w.variable()) // for this shell only
+		}
+		return !setsHarmlessVariable(w)
+	}) {
+		out.open = append(out.open, hole{"", notUnderstood})
 	}
 	r.words = r.words[variables:]
 	if len(r.words) == 0 {
-		return true
+		return
 	}
 	if depth++; depth > maxNesting {
-		return false
+		l.missing |= workLimit
+		return
 	}
-	words, known := r.words, true
+	words := r.words
 	name := l.program(words[0].text)
 	out.add(join(words))
 	out.add(strings.TrimSpace(c.src[words[0].start:r.end]))
@@ -122,31 +126,49 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 	if strings.HasPrefix(words[0].text, "=") {
 		words[0].expands = true // in zsh, the path of a program
 	}
-	hole := slices.IndexFunc(words, func(w word) bool { return w.expands })
-	if hole < 0 && r.more {
-		hole = len(words)
+	unsaid := slices.IndexFunc(words, func(w word) bool { return w.expands })
+	if unsaid < 0 && r.more {
+		unsaid = len(words)
 	}
-	if hole == 0 {
+	if unsaid == 0 {
 		// What runs is not known, and it may be the rest.
-		return l.run(out, run{words: words[1:], end: r.end, more: r.more}, c, depth) && false
+		l.missing |= notUnderstood
+		l.run(out, run{words: words[1:], end: r.end, more: r.more}, c, depth)
+		return
 	}
-	if hole > 0 {
+	if unsaid > 0 {
 		for _, f := range first {
-			out.open = append(out.open, strings.TrimSpace(f+" "+join(words[1:hole])))
+			out.open = append(out.open, hole{strings.TrimSpace(f + " " + join(words[1:unsaid])), notUnderstood})
 		}
 	}
 
-	if l.os == "windows" && name == "iex" { // a shell of Elixir elsewhere
+	if !l.powershell {
+		l.evaluated.command(c.src, words)
+		if tables(name, words[1:]) {
+			l.missing |= notUnderstood
+		}
+	}
+	if l.batch(words) {
+		l.missing |= notUnderstood
+	}
+
+	if l.foreign && name == "iex" { // a shell of Elixir elsewhere
 		name = "invoke-expression"
 	}
 	texts, file, exact := scripts(name, words, c.stdin)
-	exact = exact && (l.os == "windows" || name != "pwsh" && name != "powershell")
-	known = known && exact
-	if len(texts) > 0 && (hole > 0 || c.open) {
-		out.open = append(out.open, "") // more commands can be in it
+	exact = exact && (l.foreign || name != "pwsh" && name != "powershell")
+	switch {
+	case exact:
+	case len(texts) == 0 && len(file) == 0 && unsaid < 0 && has("sh bash zsh dash ksh fish ash hush", name):
+		l.missing |= runsCode // it reads its input
+	default:
+		l.missing |= notUnderstood
+	}
+	if len(texts) > 0 && (unsaid > 0 || c.open) {
+		out.open = append(out.open, hole{"", notUnderstood}) // more commands can be in it
 	}
 	for _, text := range texts {
-		known = l.parse(text, depth) && known
+		l.script(name, text, depth)
 	}
 
 	if group := sameName(name); groups[group] {
@@ -160,9 +182,13 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 	}
 
 	inner, ok := unwrap(name, r)
-	ok = ok && harmless(name, words) && setsHarmless(name, words[1:], l.os == "windows")
+	all := words
+	if r.more {
+		all = append(slices.Clone(words), word{text: "$@", expands: true, splits: true})
+	}
+	ok = ok && harmless(name, all) && setsHarmless(name, all[1:], l.foreign)
 	if !ok {
-		out.open = append(out.open, "")
+		out.open = append(out.open, hole{"", whyNot(name, all)})
 	}
 	if len(file) > 0 {
 		n := slices.IndexFunc(file, func(w word) bool { return w.expands })
@@ -171,7 +197,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 		}
 		if n > 0 {
 			args := " " + join(file[1:n])
-			out.open = append(out.open, strings.TrimSpace(file[0].text+args), strings.TrimSpace(l.program(file[0].text)+args))
+			out.open = append(out.open, hole{strings.TrimSpace(file[0].text + args), notUnderstood}, hole{strings.TrimSpace(l.program(file[0].text) + args), notUnderstood})
 		}
 		out.add(join(file))
 		out.add(strings.TrimSpace(l.program(file[0].text) + " " + join(file[1:])))
@@ -186,9 +212,81 @@ func (l *line) run(out *simple, r run, c *command, depth int) bool {
 		}
 	}
 	for _, i := range inner {
-		known = l.run(out, i, c, depth) && known
+		l.run(out, i, c, depth)
 	}
-	return known
+}
+
+// script reads a text that a shell in the line runs, as that shell does.
+func (l *line) script(shell, text string, depth int) {
+	powershell, foreign, os := l.powershell, l.foreign, l.os
+	defer func() { l.powershell, l.foreign, l.os = powershell, foreign, os }()
+	switch {
+	case shell == "cmd":
+		l.powershell, l.foreign, l.os = false, true, "windows"
+		if !cmdPlain(text) {
+			l.missing |= notUnderstood
+		}
+		l.parse(cmdApart(strings.ReplaceAll(text, `\`, `\\`)), depth)
+		l.parse(text, depth)
+	case has("powershell pwsh invoke-expression", shell):
+		if !powershell {
+			l.parse(text, depth)
+		}
+		l.powershell, l.foreign = true, true
+		l.parse(text, depth)
+	case has("eval trap source . sh bash zsh dash ash", shell):
+		l.powershell = false
+		l.parse(text, depth)
+		if dash, ok := l.dash(text); ok {
+			l.parse(dash, depth)
+		}
+	default: // a shell with its own rules
+		l.missing |= notUnderstood
+		l.powershell = false
+		l.parse(text, depth)
+	}
+}
+
+// batchNames are programs that are batch files on Windows. PowerShell finds
+// them by these names.
+const batchNames = "gradle gradlew mvn mvnw az gcloud code"
+
+// batch reports whether the command is a batch file with an argument that
+// cmd.exe, which runs it, can read as commands.
+func (l *line) batch(words []word) bool {
+	if l.os != "windows" {
+		return false
+	}
+	name := strings.ToLower(words[0].text)
+	if !strings.HasSuffix(name, ".cmd") && !strings.HasSuffix(name, ".bat") && !(l.powershell && has(batchNames, l.program(name))) {
+		return false
+	}
+	return slices.ContainsFunc(words[1:], func(w word) bool { return strings.ContainsAny(w.text, "&|<>^%\"\r\n") })
+}
+
+// whyNot is why a program with these arguments is not known to be harmless.
+func whyNot(name string, words []word) gap {
+	name = strings.ToLower(name)
+	if !interpreter.MatchString(name) {
+		return notUnderstood
+	}
+	if len(words) > 1 {
+		switch first := words[1].text; {
+		case first == "-m" && strings.HasPrefix(name, "py"),
+			(name == "deno" || name == "bun") && !strings.HasPrefix(first, "-") && !has("run eval repl exec", first):
+			return notUnderstood // a subcommand or a module, or its option
+		}
+	}
+	said := slices.Clone(words)
+	for i := range said {
+		if said[i].expands {
+			said[i] = word{text: "a"}
+		}
+	}
+	if harmless(name, said) {
+		return notUnderstood // a word of it can be an option, or a device
+	}
+	return runsCode
 }
 
 func (s *simple) add(form string) {
@@ -223,12 +321,15 @@ func started(name string, args []word) string {
 // program is the name of a program without its directory, in the case that
 // rules have where the system ignores it.
 func (l *line) program(name string) string {
-	if l.os == "windows" {
+	if l.os == "windows" || l.powershell {
 		name = strings.ReplaceAll(name, `\`, "/")
 	}
 	base := name[strings.LastIndexByte(name, '/')+1:]
-	if l.os == "windows" || l.os == "darwin" {
+	if l.os == "windows" || l.os == "darwin" || l.powershell {
 		base = strings.ToLower(base)
+	}
+	if lower := strings.ToLower(base); has("cmd.exe powershell.exe pwsh.exe bash.exe wsl.exe", lower) {
+		base = strings.TrimSuffix(lower, ".exe") // Linux in Windows starts them too
 	}
 	if l.os == "windows" {
 		for _, ending := range []string{".exe", ".cmd", ".bat", ".com"} {
@@ -296,7 +397,7 @@ func unwrap(name string, r run) (inner []run, known bool) {
 	}
 	if w.variables {
 		for len(words) > 0 && strings.Contains(words[0].text, "=") {
-			known = known && assignment.MatchString(words[0].text) && harmlessVariable(words[0].variable())
+			known = known && assignment.MatchString(words[0].text) && setsHarmlessVariable(words[0])
 			words = words[1:]
 		}
 	}

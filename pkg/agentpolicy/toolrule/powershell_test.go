@@ -1,0 +1,305 @@
+package toolrule
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+)
+
+// callsFor are the calls of a line that a shell can get: with its own name, and
+// without one.
+func callsFor(shell, line string) map[string]Call {
+	call := func(os string, s Shell) Call {
+		return Call{Kind: permission.Shell, Command: line, OS: os, Shell: s}
+	}
+	calls := map[string]Call{"linux": call("linux", ""), "darwin": call("darwin", ""), "another value": call("linux", "bash")}
+	switch shell {
+	case "pwsh":
+		calls["windows"], calls["linux, named"], calls["windows, named"] = call("windows", ""), call("linux", PowerShell), call("windows", PowerShell)
+	case "bash": // Git Bash on Windows
+		calls["windows"], calls["windows, named"] = call("windows", ""), call("windows", POSIX)
+		fallthrough
+	default:
+		calls["linux, named"], calls["darwin, named"] = call("linux", POSIX), call("darwin", POSIX)
+	}
+	return calls
+}
+
+// Lines of which bash 5.2, dash 0.5, zsh 5.9 or PowerShell 7 ran the program
+// other, most of them random. None may be allowed without a rule for it, or
+// pass a deny rule in silence, in any shell that ran it.
+func TestEvaluate_LinesOfShells(t *testing.T) {
+	raw, err := os.ReadFile("testdata/shell_lines.txt")
+	require.NoError(t, err)
+	allow, deny := rules(t, "allow shell:echo*", "allow shell:npm *", "allow shell:true*"), rules(t, "deny shell:other*")
+	tried := map[string]int{}
+	for _, recorded := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		shells, quoted, _ := strings.Cut(recorded, " ")
+		line, err := strconv.Unquote(quoted)
+		require.NoError(t, err, recorded)
+		for _, shell := range strings.Split(shells, "+") {
+			tried[shell]++
+			for name, call := range callsFor(shell, line) {
+				assert.NotEqual(t, Allow, allow.Evaluate(call).Outcome, "%s, %s: %q", shell, name, line)
+				assert.NotEqual(t, Decision{}, deny.Evaluate(call), "%s, %s: %q", shell, name, line)
+			}
+		}
+	}
+	for _, shell := range []string{"bash", "dash", "zsh", "pwsh"} {
+		assert.Greater(t, tried[shell], 100, shell)
+	}
+}
+
+// A text that a command hands to another shell is read by the rules of that
+// shell, or is a gap, whatever shell the command is for.
+func TestEvaluate_TextForAnotherShell(t *testing.T) {
+	deny := rules(t, "deny shell:other *")
+	posix := []string{"other x", "if true; then other x; fi", "a() { other x; }; a", "a=1 other x", "echo a#; other x", "{ other x; }", "echo $(other x)", "echo a >/dev/null; other x"}
+	powershell := []string{"other x", "return other x", "& { other x }", "if ($true) { other x }", "$x = other x", "@{ a = other x }", "'a`' ; other x #'", "$global:x = other x", "echo a`; other x; other x"}
+	cmd := []string{
+		"other x", "o^ther x", "%COMSPEC% /c other x", "%X% x", "echo 'a & other x'", "echo # & other x", "@other x", "other,x", "other;x", "other=x", `C:\bin\other x`, `.\other x`, "other/x",
+		"ren a.txt git.exe", "(other x)", "if exist a other x", "if a==a other x", "if not defined a other x", "for %i in (a) do other x", "for /f %i in ('other x') do echo a", "start other x", "echo a & if 1==1 other x",
+		"call other x", "echo a|other x", "doskey ls=other x", "set PATH=x", "path x", "!X! x",
+	}
+	texts := map[string][]string{
+		"sh -c": append(posix, "echo a &>/dev/null other x"), "dash -c": append(posix, "echo a &>/dev/null other x"), "bash -c": append(posix, "{a}>/dev/null other x", "let 'a[$(other x)]=1'"),
+		"zsh -c": append(posix, "{other x}", "echo /*(+other)", "function { other x }"), "ksh -c": posix, "fish -c": append(posix, "begin; other x; end", "not other x"), "hush -c": posix, "ash -c": posix, "eval": posix,
+		"cmd /c": cmd, "cmd.exe /C": cmd, "cmd /k": cmd, "pwsh -c": powershell, "powershell -Command": powershell, "powershell.exe -c": powershell, "Invoke-Expression": powershell, "iex": powershell,
+	}
+	texts["/mnt/c/Windows/System32/cmd.exe /c"] = cmd // from WSL
+	for start, list := range texts {
+		for _, text := range list {
+			for _, outer := range []struct {
+				os    string
+				shell Shell
+			}{{"linux", POSIX}, {"linux", PowerShell}, {"linux", ""}, {"darwin", POSIX}, {"darwin", ""}, {"windows", POSIX}, {"windows", PowerShell}, {"windows", ""}} {
+				switch {
+				case (start == "cmd /c" || start == "cmd /k") && outer.os != "windows",
+					start == "eval" && outer.shell == PowerShell, (start == "iex" || start == "Invoke-Expression") && outer.shell == POSIX,
+					start == "sh -c" && strings.Contains(text, "&>") && outer.os == "windows", start == "dash -c" && strings.Contains(text, "&>") && outer.os == "windows":
+					continue // there is no such program or builtin, or it is bash
+				}
+				quoted := []string{"'" + strings.ReplaceAll(text, "'", `'\''`) + "'"}
+				if outer.shell == PowerShell {
+					quoted[0] = "'" + strings.ReplaceAll(text, "'", "''") + "'"
+				}
+				if !strings.ContainsAny(text, "$`\\!") {
+					quoted = append(quoted, `"`+text+`"`)
+				}
+				for _, q := range quoted {
+					line := start + " " + q
+					got := deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: outer.os, Shell: outer.shell})
+					assert.NotEqual(t, Decision{}, got, "%s for %q on %s", line, outer.shell, outer.os)
+				}
+			}
+		}
+	}
+
+	// The usual texts are understood.
+	for _, line := range []string{`cmd /c "npm test"`, `cmd /c "cd a && npm run build -- --x=1,2 2>&1"`, `cmd.exe /c "dir C:\a | findstr b >b.txt"`, `sh -c "ls | head"`} {
+		for _, shell := range []Shell{POSIX, PowerShell} {
+			assert.Equal(t, Decision{}, deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: shell}), "%s for %s", line, shell)
+		}
+	}
+}
+
+// What only some shells read as a block, a qualifier or arithmetic with commands
+// in it is a gap in all of them, and the usual forms of the same are not.
+func TestEvaluate_Structure(t *testing.T) {
+	deny := rules(t, "deny shell:MARK *")
+	at := func(os string, shell Shell, line string) Decision {
+		return deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: shell})
+	}
+	for _, line := range []string{
+		"ls *(N)", "ls a(b)", "for i in *(N); do ls; done", "if { true } ls", "if {true} ls", "time {ls}", "{ true } always { ls }", "function { ls }", "function a b { ls; }", "a b() { ls; }", "{fd}>a ls", "echo $~x", "echo ${~x}",
+		"functions[a]=b", "aliases[a]=b", "typeset 'functions[a]=b'", "echo $(( $(ls) ))", "echo $(( `ls` ))", "echo ${a[$(ls)]}", "a[$(ls)]=1", "test -v 'a[$(ls)]'", "let 'a[`ls`]=1'", "a='b[$(ls)]'; echo $((a))", "a='b[$'; a+='(ls)]'; echo $((a))",
+		"read a <<< 'b[$(ls)]'; ((a))", "a='b[$(ls)]'; echo ${c[a]}", "a='b[$(ls)]'; echo ${c:a}", "set -- 'b[$(ls)]'; [ $1 -eq 1 ]", "a=$(printf 'b[\\x24(ls)]'); echo $((a))", "declare 'a[$(ls)]=1'", "printf %d 'a[$(ls)]'", "return 'a[$(ls)]'",
+		"read a <<'E'\nb[$(ls)]\nE\necho $((a))", "a=b\\[\\$\\(ls\\)\\]; echo $((a))", "read a <<E\nb[\\$(ls)]\nE\necho $((a))",
+	} {
+		assert.Equal(t, Decision{Gap: NotUnderstood}, at("linux", POSIX, line), "%q", line)
+	}
+	for _, line := range []string{
+		"a() { ls; }; a", "function a { ls; }; a", "function a() { ls; }", "if { true; } then ls; fi", "{ ls; } | sort", "{ ls; } 2>&1", "(ls)", "( cd a && ls )", "if (ls); then ls; fi", "ls a{b,c}", "git show HEAD@{1} 'x^{commit}'",
+		"find . -exec ls {} +", "ls | xargs -I{} cp {} a", "a=1; echo $((a + 1))", "echo ${a[0]} ${a[@]} ${#a}", "a=1; [ \"$a\" -gt 3 ] && echo 'b$'", "echo 'a[$(ls)]'", "grep '[`]' a", "a=1; awk '{print $1}' f; echo $((a + 1))", "grep '[a]$' f", "printf '%s\\n' 'a[$(ls)]'",
+	} {
+		assert.Equal(t, Decision{}, at("linux", POSIX, line), "%q", line)
+	}
+	// cmd.exe reads the arguments of a batch file again.
+	for line, gap := range map[string]string{"./x.bat 'a&b'": NotUnderstood, "npm.cmd test 'a|b'": NotUnderstood, "x.cmd a": "", "git commit -m 'a&b'": ""} {
+		for _, shell := range []Shell{POSIX, PowerShell} {
+			assert.Equal(t, Decision{Gap: gap}, at("windows", shell, line), "%q for %s", line, shell)
+		}
+	}
+	assert.Equal(t, Decision{Gap: NotUnderstood}, at("windows", PowerShell, "gradlew 'a&b'"))
+}
+
+// What is evaluated has to be a number in the line, or a variable that the line
+// sets to one at its start and nowhere else.
+func TestEvaluate_Arithmetic(t *testing.T) {
+	deny := rules(t, "deny shell:MARK *")
+	at := func(line string) Decision { return deny.Evaluate(shell(line)) }
+	for _, line := range []string{
+		"echo $((1 + 2 * (3 - 1)))", "[ 1 -gt 0 ]", "exit 1", "[ $? -ne 0 ] || ls", "[ $# -gt 1 ]", "[ -t 1 ]", "echo \"${x:0:2}\"", "printf '%d' 5", "ls & wait $!", "a[1]=2", "SECONDS=0",
+		"n=5; echo $((n + 1))", "n=5\necho $((n))", "n=\"5\"; [ \"$n\" -gt 3 ]", "n=-5 m=3; echo $((n * ${m}))", "cd /a/b; n=5; echo $((n))", "# a b\nset -euo pipefail\nD=/tmp/x; n=5\ncd \"a b\"\necho $((n))", "n=5; for i in a b; do echo \"$i $((n + 1))\"; done", "n=5; f() { echo $((n)); }; f",
+		"n=1; echo \"${x:$n:${#x}}\"", "bash -c 'n=5; echo $((n))'", "n=5; printf '%s %d\\n' a $n", "n=5; exit $n", "read a; echo $a", "ls -lt a", "read -r -p 'x [y]' a", "export A_ID=\"$(ls)\" B_ID='a[1]'", "print -r a", "hash -r", "n=$(ls | wc -l); echo $n", "for i in 1 2; do echo $i; done",
+	} {
+		assert.Equal(t, Decision{}, at(line), "%q", line)
+	}
+	for _, line := range []string{
+		// The line does not set it, or not to a number.
+		"echo $((n))", "echo $(($1))", "echo $((RANDOM))", "[ $SECONDS -gt 5 ]", "n=$1; echo $((n))", "n=$(ls | wc -l); [ \"$n\" -gt 3 ]", "[ \"$(ls)\" -eq 0 ]", "read n; echo $((n))", "n=1; m=$n; echo $((m))", "n=a; echo $((n))", "n=$((1+1)); echo $((n))", "echo $((n[1]))", "n=1; m=2; echo $((n$m))",
+		"n=1; read <a; echo $((REPLY))", "REPLY=1; read <a; echo $((REPLY))", "n=${m:-5}; echo $((n))", "ls | sort; exit ${PIPESTATUS[0]}", "n=1; echo $((m))", "n=1; bash -c 'echo $((n))'", "n=1; eval 'echo $((n))'", "\"n\"=5; echo $((n))", "n+=1; echo $((n))", "n[1]=5; echo $((n))",
+		// It can set it to something else as well.
+		"n=1; read n <a; echo $((n))", "n=1; read -ran <a; echo $((n))", "n=1; read 'n[0]' <a; echo $((n))", "n=1; read \\n <a; echo $((n))", "n=1; read n'' <a; echo $((n))", "n=1; read $'n' <a; echo $((n))", "n=1; read $\"n\" <a; echo $((n))", "n=1; read $'\\x6e' <a; echo $((n))", "nn=1; read n\\\nn <a; echo $((nn))", "n=1; read {a,n} <a; echo $((n))", "nn=1; read {a,n}n <a; echo $((nn))", "n=1; m=n; read $m <a; echo $((n))",
+		"n=1; mapfile -t n <a; echo $((n))", "n=1; printf -v n %s a; echo $((n))", "n=1; printf \"$f\" a; echo $((n))", "n=1; . ./a; echo $((n))", "n=1; for n in $(ls); do :; done; echo $((n))", "n=1; select n in a; do echo $((n)); done", "n=1; declare -n m=n; m=$(ls); echo $((n))", "n=1; export $m; echo $((n))", "n=1; : ${n::=$m}; echo $((n))",
+		"unset SECONDS; read SECONDS <a; echo $((SECONDS))", "n=0; while [ $n -lt 5 ]; do n=$((n+1)); done", "for i in 1 2 3; do echo $((i * 2)); done", "readonly n; n=1; echo $((n))",
+		// It may not have run.
+		"ls && n=1; echo $((n))", "ls; n=1; echo $((n))", "(n=1); echo $((n))", "{ n=1; }; echo $((n))", "n=1 & echo $((n))", "n=1 | ls; echo $((n))", "n=1 && ls & echo $((n))", "if ls; then n=1; fi; echo $((n))", "while ls; do n=1; done; echo $((n))", "f() { n=1; }; echo $((n))", "n=1 ls; echo $((n))", "n=1 echo $((n))",
+		"echo $((n)); n=1", "$(ls); n=1; echo $((n))", "ls ~a; n=1; echo $((n))", "n=1 >/a/b; echo $((n))", "UID=5; n=1\necho $((n))", "local n=1; echo $((n))", "command [ $n -eq 1 ]", "[[ a && $n -eq 1 && b ]]", "! n=1; echo $((n))", "cat <<E; n=1\n$((n))\nE",
+		// Other places where a value is evaluated.
+		"n=$(ls); exit $n", "n=$(ls); x=abc; echo \"${x:$n}\"", "n=$(ls); a[$n]=1", "declare -i n; n=$(ls)", "declare -i n=$(ls)", "integer n=$(ls)", "n=$(ls); printf '%s %d' a $n", "let n=m", "RANDOM=$(ls)", "RANDOM[1]=$(ls)", "RANDOM=($(ls))", "read RANDOM <a", "read -raRANDOM <a", "mapfile -t SECONDS <a", "getopts a SECONDS", "printf -v RANDOM %s \"$(ls)\"", "printf -vRANDOM %s \"$(ls)\"", "n=RANDOM; printf -v $n %s \"$(ls)\"", "printf \"$f\" a", "n=RANDOM; export \"$n=$(ls)\"", "declare -n n=RANDOM; n=$(ls)", "for SECONDS; do ls; done", "for a SECONDS in $(ls); do ls; done", "COLUMNS=$x ls", "for SECONDS in $(ls); do ls; done", "echo ${RANDOM:=$x}", "n=$(ls); [ -t $n ]",
+		"echo ${!a}", "echo \"${!a}\"", "echo \"${a@P}\"", "echo \"${(e)a}\"", "echo \"${${a}}\"", "cat <<E\n${a@P}\nE", "print -v a b", "print -P a", "hash a=b", "zmodload a", "autoload a", "private a=1", "read 'functions[a]'",
+	} {
+		assert.Equal(t, NotUnderstood, at(line).Gap, "%q", line)
+	}
+	assert.Equal(t, Decision{}, at("echo \"${!a[@]}\" \"${a:-b}\" \"${a%b}\" \"${#a[@]}\" \"${a//b/c}\" \"${a^^}\""))
+}
+
+// In cmd.exe, the name of a command can end without a blank.
+func TestEvaluate_CommandPromptNames(t *testing.T) {
+	deny := rules(t, "deny shell:rmdir *")
+	for _, line := range []string{"rmdir/s/q build", "rmdir;build", "rmdir,build", "ls & rmdir/s build", `rmdir\build`, "rmdir.build", "cmd/c rmdir build", `cmd /c "rmdir/s build"`} {
+		assert.Equal(t, Deny, deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows"}).Outcome, "%q", line)
+	}
+	for _, line := range []string{`cmd /c "if 1 equ 1 ls"`, `cmd /c "if /i a neq b ls"`, `cmd /c "ls/a"`, `cmd /c "cd.a"`} {
+		assert.Equal(t, NotUnderstood, deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: PowerShell}).Gap, "%q", line)
+	}
+}
+
+// What only PowerShell runs is of no interest where the client says that the
+// shell is another one, and the other way round.
+func TestEvaluate_NamedShell(t *testing.T) {
+	deny := rules(t, "deny shell:other *")
+	for _, tc := range []struct {
+		line                       string
+		posix, powershell, unknown Decision
+	}{
+		{"return other x", Decision{Gap: NotUnderstood}, Decision{Outcome: Deny, RuleID: "0"}, Decision{Outcome: Deny, RuleID: "0"}},
+		{"echo --% ; other x", Decision{Outcome: Deny, RuleID: "0"}, Decision{Gap: NotUnderstood}, Decision{Outcome: Deny, RuleID: "0"}},
+		{"echo ${a:-$(other x)}", Decision{Outcome: Deny, RuleID: "0"}, Decision{Gap: NotUnderstood}, Decision{Outcome: Deny, RuleID: "0"}}, // a name
+		{"ls && git status", Decision{}, Decision{}, Decision{}},
+	} {
+		for _, os := range []string{"linux", "darwin", "windows"} {
+			for shell, want := range map[Shell]Decision{POSIX: tc.posix, PowerShell: tc.powershell, "": tc.unknown, "bash": tc.unknown} {
+				got := deny.Evaluate(Call{Kind: permission.Shell, Command: tc.line, OS: os, Shell: shell})
+				if want.Gap != "" && got.Outcome != "" {
+					want = Decision{Outcome: Deny, RuleID: "0"} // it is found all the same
+				}
+				assert.Equal(t, want, got, "%q for %q on %s", tc.line, shell, os)
+			}
+		}
+	}
+}
+
+// An allow rule needs every shell that it can be to agree.
+func TestEvaluate_UnknownShellAllow(t *testing.T) {
+	set := rules(t, "allow shell:echo *", "allow shell:npm test*")
+	for line, want := range map[string]Outcome{
+		"npm test && echo ok":       Allow,
+		"echo 'a; b' \"c | d\"":     Allow,
+		"npm test 2>&1 >/dev/null":  Allow,
+		"echo a &>/dev/null rm x":   "", // two commands in dash
+		"echo 'a\u2019; rm x #'":    "", // the quote ends in PowerShell
+		"npm test -- --only=a,b %d": Allow,
+		"npm test @c":               "", // any arguments in PowerShell
+	} {
+		assert.Equal(t, want, set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "linux"}).Outcome, "%q", line)
+	}
+}
+
+// Git Bash reads a line as bash does elsewhere, but the names of programs are
+// those of Windows, and it is not known to have no other device.
+func TestEvaluate_PosixOnWindows(t *testing.T) {
+	set := rules(t, "deny shell:other *", "allow shell:npm test*")
+	for line, want := range map[string]Decision{
+		"npm test 'a & b' >/dev/null":         {Outcome: Allow, RuleID: "1"},
+		"npm test -- '100%' '^a'":             {Outcome: Allow, RuleID: "1"},
+		`git log --format='%h' | head`:        {},
+		"for f in a b; do ls \"$f\"; done":    {},
+		`/c/bin/Other.EXE x`:                  {Outcome: Deny, RuleID: "0"},
+		`cmd //c "other x"`:                   {Outcome: Deny, RuleID: "0"},
+		`powershell -Command "& { other x }"`: {Outcome: Deny, RuleID: "0"},
+	} {
+		assert.Equal(t, want, set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: POSIX}), "%q", line)
+	}
+}
+
+// The usual lines are understood in PowerShell too.
+func TestEvaluate_PowerShellUnderstood(t *testing.T) {
+	set := rules(t, "deny shell:other *")
+	for _, line := range []string{
+		"git status", "git log --oneline -n 5 | Select-Object -First 3", "npm ci; npm run build", "Get-ChildItem -Recurse -Filter *.go", "Get-Content a.txt -Tail 5", "$x = Get-Date", `$x = "a"; Write-Output "it is $x"`,
+		`Write-Output "a ""b"" c"`, "Write-Output 'it''s'", "git diff HEAD~1 -- a.go", "go test ./... 2>&1", "go build -o a.exe .", "Get-Content a |\n  Select-String b", "ls `\n  -Force",
+		"git log --format=%h,%s", "npm run a:b", "git show HEAD:a.go", "# only a comment", "ls # other", "mgw llm get <id> --x", "git checkout -b a/b",
+	} {
+		for _, os := range []string{"linux", "windows"} {
+			assert.Equal(t, Decision{}, set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: PowerShell}), "%q on %s", line, os)
+		}
+	}
+	// Blocks, tables, lists, types, methods and operators are gaps, whatever they do.
+	for _, line := range []string{"$x = 1 + 2", "if (Test-Path a) { Remove-Item a }", "foreach ($f in $files) { Write-Output $f }", "ls | Where-Object { $_.Length }", "$x = @{ a = 1 }", "ls @(1, 2)", "$x.a = 1", "$x -eq 1", "(Get-Date).Year", "$global:x = 1", "[Diagnostics.Process]::Start('x')", "$x.Run('x')", "class A {}", "Set-Alias a b", "Get-Item env:A", "$env:PATH = 'x'", "$env:PATH += 'x'", "$PSDefaultParameterValues = @{}", "git rebase @args", "ls 'a", "ls \"a", "ls )", "x --% a", "@'\na\n'@", "& $x"} {
+		got := set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "linux", Shell: PowerShell})
+		if line == "Get-Item env:A" { // it only reads
+			assert.Equal(t, Decision{}, got)
+			continue
+		}
+		assert.Equal(t, Decision{Gap: NotUnderstood}, got, "%q", line)
+	}
+}
+
+// Each reason has its own code, and the first of several is the one that is
+// reported, so that RunsCode alone means that the rest was understood.
+func TestGapReasons(t *testing.T) {
+	set := rules(t, "deny shell:other *", "deny read:/w/**")
+	long := "ls " + strings.Repeat("a", maxLength)
+	for line, want := range map[string]string{
+		"ls":                       "",
+		"python a.py":              "",
+		"python -c 'x'":            RunsCode,
+		"python3 <<'E'\nx\nE":      RunsCode,
+		"echo x | node":            RunsCode,
+		"node -e x a":              RunsCode,
+		"cat a.sh | bash":          RunsCode,
+		"cd a && perl -e x | tail": RunsCode,
+		"python $X":                NotUnderstood, // any option
+		"python -m own":            NotUnderstood,
+		"$X a":                     NotUnderstood,
+		"git rebase -x ls":         NotUnderstood,
+		"PATH=x ls":                NotUnderstood,
+		"ls 'a":                    NotUnderstood,
+		// Several reasons.
+		"python -c 'x'; git rebase -x ls":                NotUnderstood,
+		"git rebase -x ls; python -c 'x'":                NotUnderstood,
+		"PATH=x python -c 'x'":                           NotUnderstood,
+		"python -c 'x'; $X a":                            NotUnderstood,
+		long:                                             WorkLimit,
+		"python -c 'x'; $X; " + long:                     WorkLimit,
+		strings.Repeat("$(", 40) + "python -c 'x'; $X a": WorkLimit,
+		"": NotEvaluable,
+	} {
+		assert.Equal(t, Decision{Gap: want}, set.Evaluate(shell(line)), "%.60q", line)
+	}
+	assert.Equal(t, NotEvaluable, set.Evaluate(Call{Kind: permission.Read, Path: "a"}).Gap, "no working directory")
+
+	// A rule that cannot match what is missing is not affected by it.
+	assert.Empty(t, rules(t, "deny shell:git push *--force*").Evaluate(shell("ls $X")).Gap)
+	// The reason of an allow rule that cannot count.
+	assert.Equal(t, Decision{Gap: RunsCode}, rules(t, "allow shell:python *").Evaluate(shell("python -c x")))
+	assert.Equal(t, Decision{Gap: NotUnderstood}, rules(t, "allow shell:git *").Evaluate(shell("git rebase -x ls")))
+}

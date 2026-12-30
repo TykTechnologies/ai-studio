@@ -24,9 +24,11 @@ type arguments struct {
 	// comes after "--". rest: neither after the first
 	// argument. bare: there is no argument. names: an option with one dash is
 	// a name and no letters. loose: an option can also follow one in values.
+	// whole: an argument is a file that decides what runs, so a path of which the
+	// line says only a part can be a device.
 	// any: none of all its options starts a program, also of those that are not
 	// here, so an argument that the line does not say can be one.
-	assigns, ends, rest, bare, names, loose, any bool
+	assigns, ends, rest, bare, names, loose, whole, any bool
 }
 
 // programs are the arguments of programs, and of their subcommands. A program that
@@ -56,7 +58,7 @@ func optionLike(value string) bool {
 //	--           see ends
 //	@name        all of another line, which comes before
 //	---          -- ends nothing
-//	names rest bare loose any         see arguments
+//	names rest bare loose whole any   see arguments
 //
 // groups are the names that others start with.
 func parseOptions(text string) (programs map[string]arguments, groups map[string]bool) {
@@ -97,7 +99,7 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 		list(&a.sets, b.sets)
 		list(&a.unsafe, b.unsafe)
 		a.assigns, a.ends, a.rest, a.bare = a.assigns || b.assigns, a.ends || b.ends, a.rest || b.rest, a.bare || b.bare
-		a.names, a.loose, a.any = a.names || b.names, a.loose || b.loose, a.any || b.any
+		a.names, a.loose, a.whole, a.any = a.names || b.names, a.loose || b.loose, a.whole || b.whole, a.any || b.any
 	case value:
 		list(&a.values, option)
 		switch kind {
@@ -122,6 +124,8 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 		list(&a.flags, "--")
 	case o == "loose":
 		a.loose = true
+	case o == "whole":
+		a.whole = true
 	case o == "any":
 		a.any = true
 	case o == "rest":
@@ -130,7 +134,7 @@ func (a *arguments) add(o string, programs map[string]arguments) {
 		a.bare = true
 	case o == "names":
 		a.names = true
-	case !a.names && o[1] != '-' && !strings.HasSuffix(o, "="):
+	case !a.names && o[0] == '-' && o[1] != '-' && !strings.HasSuffix(o, "="):
 		a.letters += o[1:]
 	default:
 		list(&a.flags, o)
@@ -169,6 +173,8 @@ func (a arguments) option(w word) (name, value string, next, known bool) {
 func (a arguments) harmless(option, value string, expands bool) bool {
 	switch {
 	case !has(a.data, option) && (value == "-" || device(strings.TrimLeft(value, "@=")) && value != "/dev/null"):
+		return false
+	case expands && option == "-" && a.whole:
 		return false
 	case option == "--build-arg": // of docker
 		name, _, _ := strings.Cut(value, "=")
@@ -280,7 +286,7 @@ hash: -rldt
 zip: -rqjy9 >
 cpio: -idumtv0 >
 man:
-crontab: -l
+crontab: -l whole
 enable:
 bind:
 less: -NRSFXEeiInM >
@@ -288,16 +294,16 @@ more: >
 most: >
 
 go: names -C:
-go build: names -o:~ -tags:~ -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
-go test: names -o:~ -run:~ -skip:~ -list: -tags:~ -C: -p: -count:~ -timeout:~ -bench:~ -benchtime:~ -coverprofile: -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile: -cpuprofile: -v -race -short -json -x -n -a -c -cover -failfast -benchmem -trimpath -buildvcs
-go vet: names -tags: -C: -p: -mod: -v -race -json -x -n -a -c -trimpath -buildvcs
-go list: names -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -u -m -cover -trimpath -buildvcs -e -deps -test -versions
+go build: names -o:~ -tags:~ -C: -p: -overlay: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
+go test: names -overlay: -vet:~ -fuzz:~ -fuzztime:~ -fuzzminimizetime:~ -o:~ -run:~ -skip:~ -list: -tags:~ -C: -p: -count:~ -timeout:~ -bench:~ -benchtime:~ -coverprofile: -covermode: -coverpkg: -parallel: -cpu: -mod: -memprofile: -cpuprofile: -v -race -short -json -x -n -a -c -cover -failfast -benchmem -trimpath -buildvcs
+go vet: names -tags: -C: -p: -overlay: -mod: -v -race -json -x -n -a -c -trimpath -buildvcs
+go list: names -tags: -C: -p: -overlay: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -u -m -cover -trimpath -buildvcs -e -deps -test -versions
 go env: names -C: -json -x -n -u
-go install: names -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
+go install: names -tags: -C: -p: -overlay: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs
 go get: names -tags: -C: -p: -v -race -json -x -n -a -u -m -trimpath -buildvcs -d -t
 go clean: names -tags: -C: -p: -mod: -v -race -x -n -a -trimpath -buildvcs
 go version: names -C: -v -json -m
-go run: names -tags: -C: -p: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs rest
+go run: names -tags: -C: -p: -overlay: -covermode: -coverpkg: -mod: -v -race -json -x -n -a -cover -trimpath -buildvcs rest
 go tool pprof: names
 go tool cover: names -html:> -func:> -o:>
 go fmt: names -n -x
@@ -481,6 +487,8 @@ git log, git show: -pusbRzaW0123456789 -U= -M= -C= -B= -S: -G: --stat --stat= --
 git whatchanged, git reflog: -pusbRzaW0123456789 -U= -M= -C= -B= -S: -G: --stat --stat= --shortstat --numstat --name-only --name-status --summary --compact-summary --dirstat --dirstat= --patch --no-patch --patch-with-stat --raw --check --color --color= --no-color --color-moved --color-moved= --word-diff --word-diff= --color-words --color-words= --ignore-all-space --ignore-space-change --ignore-space-at-eol --ignore-blank-lines --minimal --patience --histogram --diff-algorithm= --unified= --inter-hunk-context= --no-renames --find-renames --find-copies --find-copies-harder --diff-filter= --full-index --binary --abbrev --abbrev= --no-ext-diff --no-textconv --text --function-context --no-prefix --relative --relative= --submodule --submodule= --ignore-submodules --ignore-submodules= --exit-code --quiet --pickaxe-all --pickaxe-regex --ignore-cr-at-eol -- -wmciEFgq -n: -L: --since: --after: --until: --before: --author: --committer: --grep: --max-count: --skip: --date: --oneline --graph --decorate --decorate= --no-decorate --all --branches --branches= --tags --tags= --remotes --remotes= --glob: --exclude: --pretty --pretty= --format= --all-match --invert-grep --regexp-ignore-case --extended-regexp --fixed-strings --perl-regexp --merges --no-merges --first-parent --reverse --follow --date-order --topo-order --author-date-order --abbrev-commit --no-abbrev-commit --left-right --left-only --right-only --cherry-pick --cherry-mark --cherry --not --simplify-by-decoration --full-history --ancestry-path --source --walk-reflogs --boundary --no-walk --cc --relative-date --parents --children --root --notes --no-notes >
 git diff: -pusbRzaW0123456789 -U= -M= -C= -B= -S: -G: --stat --stat= --shortstat --numstat --name-only --name-status --summary --compact-summary --dirstat --dirstat= --patch --no-patch --patch-with-stat --raw --check --color --color= --no-color --color-moved --color-moved= --word-diff --word-diff= --color-words --color-words= --ignore-all-space --ignore-space-change --ignore-space-at-eol --ignore-blank-lines --minimal --patience --histogram --diff-algorithm= --unified= --inter-hunk-context= --no-renames --find-renames --find-copies --find-copies-harder --diff-filter= --full-index --binary --abbrev --abbrev= --no-ext-diff --no-textconv --text --function-context --no-prefix --relative --relative= --submodule --submodule= --ignore-submodules --ignore-submodules= --exit-code --quiet --pickaxe-all --pickaxe-regex --ignore-cr-at-eol -- -w --cached --staged --no-index --cc --ours --theirs --base any >
 git diff-tree, git diff-index, git diff-files: @diff -wrmcq --root --no-commit-id --cached --cc --stdin >
+git range-diff: @diff --creation-factor= --no-dual-color --left-only --right-only --no-notes --notes --notes= >
+git patch-id: --stable --unstable --verbatim >
 git status: -sbvz -u= --short --branch --porcelain --porcelain= --long --verbose --show-stash --ahead-behind --no-ahead-behind --untracked-files --untracked-files= --ignored --ignored= --ignore-submodules --ignore-submodules= --column --no-column --no-renames --renames -- any >
 git add: -ApunfvNie --all --update --patch --interactive --dry-run --force --verbose --intent-to-add --ignore-errors --ignore-missing --renormalize --edit --refresh --no-all --sparse --chmod= --pathspec-from-file:> -- any >
 git commit: -asvnpqeioz -S= -u= -m:~ -F:> -C: -c: -t:> --message:~ --file:> --author: --date: --template:> --reuse-message: --reedit-message: --fixup: --squash: --cleanup: --pathspec-from-file:> --all --amend --no-edit --edit --no-verify --verify --allow-empty --allow-empty-message --signoff --no-signoff --verbose --quiet --dry-run --short --porcelain --long --branch --patch --include --only --gpg-sign --gpg-sign= --no-gpg-sign --reset-author --no-post-rewrite --status --no-status -- >
@@ -581,7 +589,7 @@ docker ps, docker container ls, docker container list, docker container ps: @doc
 docker images, docker image ls, docker image list: @docker-ls -a --all --digests --tree
 docker volume ls, docker volume list, docker network ls, docker network list: -q -f: --quiet --filter: --format:
 docker context ls, docker context list, docker compose images: -q --quiet --format:
-docker build, docker buildx build, docker buildx b, docker image build, docker builder build: -q -t:~ -f: -o:> -m: --tag:~ --file: --build-arg: --build-context: --target:~ --platform:~ --progress: --output:> --cache-from: --cache-to: --label:~ --secret: --ssh: --network: --iidfile:> --metadata-file:> --no-cache-filter: --shm-size: --add-host: --builder: --memory: --no-cache --pull --push --load --quiet --provenance= --sbom= --rm --force-rm
+docker build, docker buildx build, docker buildx b, docker image build, docker builder build: -q -t:~ -f: -o:> -m: --tag:~ --file: --build-arg: --build-context: --target:~ --platform:~ --progress: --output:> --cache-from: --cache-to: --label:~ --secret: --ssh: --network: --iidfile:> --metadata-file:> --no-cache-filter: --shm-size: --add-host: --builder: --memory: --no-cache --pull --push --load --quiet --provenance= --sbom= --rm --force-rm whole
 docker tag, docker port, docker wait: any
 docker buildx ls, docker buildx version, docker buildx use, docker diff, docker image tag, docker rename, docker pause, docker unpause, docker top, docker logout, docker import, docker context use, docker context show, docker context rm, docker plugin ls, docker plugin inspect, docker manifest create, docker manifest push, docker compose version, docker compose start, docker compose pause, docker compose unpause, docker compose top, docker compose wait, docker compose stats: >
 docker buildx inspect: --bootstrap
@@ -771,15 +779,21 @@ gh browse: @gh -nc -b: --no-browser --commit --branch: --settings --wiki --proje
 gh ruleset list, gh ruleset view, gh ruleset check, gh ssh-key list, gh gpg-key list, gh org list, gh status, gh version, gh codespace list, gh project list, gh project view, gh completion, gh variable get, gh attestation verify: --help
 
 python-m pytest: -vqxslr -k: -m: -r= --verbose --quiet --exitfirst --tb= --maxfail= --lf --last-failed --ff --collect-only --co --durations= --version
-python-m pip: -qv --quiet --verbose --disable-pip-version-check --version
-python-m pip install: -Uqv -e: -r: -c: -i: -t: --upgrade --user --quiet --no-cache-dir --no-deps --pre --force-reinstall --break-system-packages --disable-pip-version-check --requirement: --constraint: --index-url: --extra-index-url: --target: --editable: --dry-run --no-input
-python-m pip uninstall: -yq -r: --yes --quiet --requirement: --break-system-packages
-python-m pip list: -qv --quiet --outdated --user --format=
-python-m pip freeze: -qv --quiet --user --all
-python-m pip show: -qv --quiet --files
-python-m pip check: -qv --quiet
-python-m pip download: -q -r: -d: --requirement: --dest: --no-deps --quiet
-python-m pip wheel: -q -r: -w: --requirement: --wheel-dir: --no-deps --quiet
+@pip: -qv --quiet --verbose --isolated --no-input --no-color --disable-pip-version-check --require-virtualenv --timeout: --retries: --proxy: --trusted-host: --cert: --cache-dir: --no-cache-dir
+pip, python-m pip: @pip --version
+pip install, python-m pip install: @pip --requirement: --constraint: --index-url: --extra-index-url: --no-index --find-links: --no-deps --pre --prefer-binary --no-binary: --only-binary: --no-build-isolation --use-pep517 --require-hashes --progress-bar: --no-clean --platform: --python-version: --implementation: --abi: -r: -c: -i: -f: -UI -e: -t: --editable: --target: --upgrade --upgrade-strategy: --user --root: --prefix: --force-reinstall --ignore-installed --ignore-requires-python --break-system-packages --no-compile --dry-run --report:> whole
+pip uninstall, python-m pip uninstall: @pip -y -r: --yes --requirement: --break-system-packages
+pip list, python-m pip list: @pip -oul --outdated --uptodate --local --user --path: --pre --format= --format: --not-required --exclude-editable --include-editable --exclude: --index-url: --extra-index-url:
+pip freeze, python-m pip freeze: @pip -l --local --user --path: --all --exclude-editable --exclude: --requirement: -r:
+pip show, python-m pip show: @pip -f --files
+pip check, python-m pip check: @pip
+pip download, python-m pip download: @pip --requirement: --constraint: --index-url: --extra-index-url: --no-index --find-links: --no-deps --pre --prefer-binary --no-binary: --only-binary: --no-build-isolation --use-pep517 --require-hashes --progress-bar: --no-clean --platform: --python-version: --implementation: --abi: -r: -c: -i: -f: -d: --dest: --ignore-requires-python whole
+pip wheel, python-m pip wheel: @pip --requirement: --constraint: --index-url: --extra-index-url: --no-index --find-links: --no-deps --pre --prefer-binary --no-binary: --only-binary: --no-build-isolation --use-pep517 --require-hashes --progress-bar: --no-clean -r: -c: -i: -f: -w: --wheel-dir: --ignore-requires-python whole
+pip inspect, python-m pip inspect: @pip --local --user --path:
+pip hash, python-m pip hash: @pip -a: --algorithm:
+pip index versions, python-m pip index versions: @pip --pre --index-url: --extra-index-url: -i:
+pip config list, pip config get, pip config set, pip config unset, pip config debug, python-m pip config list, python-m pip config get, python-m pip config set: --user --global --site
+pip cache dir, pip cache info, pip cache list, pip cache remove, pip cache purge, python-m pip cache dir, python-m pip cache purge:
 python-m venv: --system-site-packages --clear --upgrade --upgrade-deps --without-pip --copies --symlinks --prompt:
 python-m ensurepip: --upgrade --user --default-pip
 python-m http.server: -b: -d: --bind: --directory:

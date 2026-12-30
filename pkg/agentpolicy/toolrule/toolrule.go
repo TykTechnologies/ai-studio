@@ -67,11 +67,62 @@ type Call struct {
 	Cwd, Home string
 	// OS is a GOOS.
 	OS string
+	// Shell is the shell that Command is for. Set it only where that is certain:
+	// with any other value, the line is read as every shell that the system can
+	// have, and only what they all agree on counts.
+	Shell Shell
 }
 
-// NotEvaluable is the Gap of a call that lacks what a rule needs to decide,
-// such as the working directory for a relative path.
-const NotEvaluable = "not_evaluable"
+// Shell says how a command line is read.
+type Shell string
+
+const (
+	// POSIX is sh, bash, dash or zsh, also on Windows. The line is read as all of
+	// them. It also says that the shell is not PowerShell.
+	POSIX Shell = "posix"
+	// PowerShell is Windows PowerShell or PowerShell 7.
+	PowerShell Shell = "powershell"
+)
+
+// These are the values of Gap. If there are several reasons, it is the first
+// one here, so that RunsCode means that all the rest was understood.
+const (
+	// WorkLimit: the call is too long, too deep, or took too much work.
+	WorkLimit = "work_limit"
+	// NotEvaluable: the call lacks what a rule needs to decide, such as the
+	// working directory for a relative path.
+	NotEvaluable = "not_evaluable"
+	// NotUnderstood: a part of the command line is not known, such as an option
+	// that can start a program, or a word that only the shell can fill in.
+	NotUnderstood = "not_understood"
+	// RunsCode: an interpreter gets code from the line or from its input, which
+	// is not looked at.
+	RunsCode = "runs_code"
+)
+
+// gap is a set of these reasons, 0 for none.
+type gap uint8
+
+const (
+	workLimit gap = 1 << iota
+	notEvaluable
+	notUnderstood
+	runsCode
+)
+
+func (g gap) code() string {
+	switch {
+	case g&workLimit != 0:
+		return WorkLimit
+	case g&notEvaluable != 0:
+		return NotEvaluable
+	case g&notUnderstood != 0:
+		return NotUnderstood
+	case g&runsCode != 0:
+		return RunsCode
+	}
+	return ""
+}
 
 // Decision is what the rules say about a call. Without an Outcome they say
 // nothing, and the agent's own permissions decide.
@@ -82,7 +133,8 @@ type Decision struct {
 	// WouldBe is what the log-only rules alone say, nil for nothing. Its Gap
 	// is never in the Gap below, and it can be all that it has.
 	WouldBe *Decision
-	// Gap is why the decision may be incomplete, "" for no reason.
+	// Gap is why the decision may be incomplete, "" for no reason: WorkLimit,
+	// NotEvaluable, NotUnderstood or RunsCode.
 	Gap string
 }
 
@@ -149,7 +201,7 @@ func (s *Set) Evaluate(c Call) Decision {
 	var v subject
 	switch c.Kind {
 	case permission.Shell:
-		v = newLine(c.Command, c.OS, &left)
+		v = newLine(c, &left)
 	case permission.Read, permission.Write:
 		v = newFile(c, &left)
 	case permission.MCP:
@@ -188,40 +240,36 @@ func (w *work) take(n int) bool {
 
 // subject is a call as rules of its kind see it.
 type subject interface {
-	// restricted reports whether a deny or ask rule matches. known is false if
-	// that cannot be told.
-	restricted(r *rule) (match, known bool)
+	// restricted reports whether a deny or ask rule matches, and if not, why that
+	// may be wrong.
+	restricted(r *rule) (match bool, why gap)
 	// parts is how many parts need an allow rule, 0 if none can allow it.
 	parts() int
-	// allowed reports whether an allow rule matches a part. known is false if it
-	// does, but what the part runs cannot be told, so that it does not count.
-	allowed(part int, r *rule) (match, known bool)
+	// allowed reports whether an allow rule matches a part. With a reason why,
+	// what the part runs cannot be told, so that it does not count.
+	allowed(part int, r *rule) (match bool, why gap)
 }
 
 func decide(rules []rule, kind permission.Kind, v subject, left *work) Decision {
-	unknown := false
+	var unknown gap
 	for _, outcome := range []Outcome{Deny, Ask} {
-		gap := ""
-		if unknown {
-			gap = NotEvaluable // a deny may beat the ask
-		}
+		before := unknown // a deny may beat the ask
 		for i := range rules {
 			r := &rules[i]
 			if r.kind != kind || r.Outcome != outcome {
 				continue
 			}
-			match, known := v.restricted(r)
+			match, why := v.restricted(r)
 			if match {
-				return Decision{Outcome: outcome, RuleID: r.ID, Reason: r.Reason, Gap: gap}
+				return Decision{Outcome: outcome, RuleID: r.ID, Reason: r.Reason, Gap: before.code()}
 			}
-			unknown = unknown || !known
+			unknown |= why
 		}
 	}
-	if unknown {
-		return Decision{Gap: NotEvaluable}
+	if unknown != 0 {
+		return Decision{Gap: unknown.code()}
 	}
 	var first *rule
-	gap := ""
 	for part := range v.parts() {
 		by := (*rule)(nil)
 		for i := range rules {
@@ -229,20 +277,20 @@ func decide(rules []rule, kind permission.Kind, v subject, left *work) Decision 
 			if r.kind != kind || r.Outcome != Allow {
 				continue
 			}
-			match, known := v.allowed(part, r)
-			if match && known {
+			match, why := v.allowed(part, r)
+			if match && why == 0 {
 				by = r
 				break
 			}
 			if match {
-				gap = NotEvaluable
+				unknown |= why
 			}
 			if !left.take(0) {
-				return Decision{Gap: NotEvaluable}
+				return Decision{Gap: WorkLimit}
 			}
 		}
 		if by == nil {
-			return Decision{Gap: gap}
+			return Decision{Gap: unknown.code()}
 		}
 		if first == nil {
 			first = by

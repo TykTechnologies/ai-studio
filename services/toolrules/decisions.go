@@ -107,7 +107,7 @@ type Result struct {
 // ordinaryGaps are the gaps of calls that rules cannot decide by their nature,
 // such as a program that runs code. They are too common for compliance events.
 // Any other gap is a problem on the machine, such as a missing bundle.
-var ordinaryGaps = []string{toolrule.NotEvaluable, "not_understood", "runs_code", "work_limit"}
+var ordinaryGaps = []string{toolrule.NotEvaluable, toolrule.NotUnderstood, toolrule.RunsCode, toolrule.WorkLimit}
 
 // Save stores the decisions of a client that are not stored yet, and copies
 // denies, what log-only rules would have denied, and gaps for a problem on the

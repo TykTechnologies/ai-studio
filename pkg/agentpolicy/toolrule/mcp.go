@@ -18,21 +18,25 @@ func newMCPCall(c Call, left *work) subject {
 	return mcpCall{c.Server, c.Tool, agentName(c.Server), agentName(c.Tool), left}
 }
 
-func (c mcpCall) restricted(r *rule) (match, known bool) {
+func (c mcpCall) restricted(r *rule) (match bool, why gap) {
 	if r.server != "*" && r.agentServer != c.agentServer {
-		return false, true
+		return false, 0
 	}
-	return c.left.match(r.agentTool, c.agentTool)
+	match, ok := c.left.match(r.agentTool, c.agentTool)
+	if !ok {
+		why = workLimit
+	}
+	return match, why
 }
 
 func (c mcpCall) parts() int { return 1 }
 
-func (c mcpCall) allowed(_ int, r *rule) (match, known bool) {
+func (c mcpCall) allowed(_ int, r *rule) (match bool, why gap) {
 	if r.server != "*" && r.server != c.server {
-		return false, true
+		return false, 0
 	}
 	match, _ = c.left.match(r.tool, c.tool)
-	return match, true
+	return match, 0
 }
 
 // agentName is how Claude Code spells a server or tool in a tool's name,
