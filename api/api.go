@@ -1335,6 +1335,23 @@ func (a *API) setupRoutes() error {
 	v1.GET("/tool-decision-settings", authz.Read("tool-decisions"), sic, a.getToolDecisionSettings)
 	v1.PUT("/tool-decision-settings", authz.FullAdmin, sic, a.updateToolDecisionSettings)
 
+	// The integrity of coding agents' tools and instruction files (TAS-111,
+	// Enterprise). Approving a version, or not watching a tool, stops alerts.
+	v1.GET("/integrity-alerts", authz.Read("agent-integrity"), requireIntegrity, a.listIntegrityAlerts)
+	v1.GET("/integrity-alerts/:id", authz.Read("agent-integrity"), requireIntegrity, a.getIntegrityAlert)
+	v1.GET("/integrity-alerts/:id/sessions", authz.Read("agent-integrity"), requireIntegrity, a.listIntegrityAlertSessions)
+	v1.GET("/integrity-alerts/:id/content", authz.Read("agent-integrity"), requireIntegrity, a.getIntegrityAlertContent)
+	v1.POST("/integrity-alerts/:id/approve", authz.Write("agent-integrity"), requireIntegrity, a.approveIntegrityAlert)
+	v1.GET("/tool-definitions", authz.Read("agent-integrity"), requireIntegrity, a.listToolDefinitions)
+	v1.POST("/tool-definitions/:id/approve", authz.Write("agent-integrity"), requireIntegrity, a.approveToolDefinition)
+	v1.PUT("/tool-definitions/:id/watch", authz.Write("agent-integrity"), requireIntegrity, a.setToolWatch)
+	v1.GET("/instruction-files", authz.Read("agent-integrity"), requireIntegrity, a.listInstructionFiles)
+	v1.POST("/instruction-files/:id/approve", authz.Write("agent-integrity"), requireIntegrity, a.approveInstructionFile)
+	v1.GET("/integrity-limits", authz.Read("agent-integrity"), requireIntegrity, a.listIntegrityLimits)
+	v1.POST("/integrity-limits/close", authz.Write("agent-integrity"), requireIntegrity, a.closeIntegrityLimit)
+	v1.GET("/integrity-settings", authz.Read("agent-integrity"), requireIntegrity, a.getIntegritySettings)
+	v1.PUT("/integrity-settings", authz.FullAdmin, requireIntegrity, a.updateIntegritySettings)
+
 	// Policy packs of coding agents (TAS-100). Publishing and rolling back
 	// change what runs on developers' machines, so they need publish.
 	v1.GET("/policy-packs", authz.Read("policy-packs"), a.listPolicyPacks)

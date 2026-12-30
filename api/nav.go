@@ -155,6 +155,8 @@ func adminNav(in navInputs) []NavItem {
 		when(in.enterprise && in.readsUsers, page("policy-status", "Policy status", "/admin/policy-status", r("policy-packs"))),
 		// What the tool rules decided (TAS-109).
 		when(in.enterprise, page("tool-decisions", "Tool decisions", "/admin/tool-decisions", r("tool-decisions"))),
+		// Changed tool definitions and instruction files (TAS-111).
+		when(in.enterprise, page("integrity-alerts", "Integrity alerts", "/admin/integrity-alerts", r("agent-integrity"))),
 		// From the context ledger, which only the Enterprise Edition has.
 		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
 		when(in.enterprise, page("what-if", "What-if", "/admin/what-if", r("analytics"))),

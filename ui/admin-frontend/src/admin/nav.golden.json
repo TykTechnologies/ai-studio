@@ -143,6 +143,12 @@
           "permission": "tool-decisions:read"
         },
         {
+          "id": "integrity-alerts",
+          "text": "Integrity alerts",
+          "path": "/admin/integrity-alerts",
+          "permission": "agent-integrity:read"
+        },
+        {
           "id": "context-cost",
           "text": "Context cost",
           "path": "/admin/context-cost",
