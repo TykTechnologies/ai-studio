@@ -414,7 +414,7 @@ Names with a URL or a command were tested with Codex 0.180.0, against local stan
 
 ### OpenCode
 
-> **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address, and OpenCode does not ask the user. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
+> **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address. In our tests, OpenCode did not ask before it did so. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
 
 A policy that locks one of them must be confirmed for OpenCode when you assign it, when you download the files, and when you publish a new version of an assigned policy. The preview and the publish dialog also warn when nothing is locked.
 
@@ -423,7 +423,7 @@ A policy that locks one of them must be confirmed for OpenCode when you assign i
 - **Plugins.** A locked list of MCP servers, or a locked rule that asks or denies, blocks every OpenCode plugin, also those the user installed.
 - **OpenCode 2.6 or later.** OpenCode 1 does not start with these settings: it reports that the configuration is invalid. This was tested with OpenCode 1.19.6 on Linux.
 
-**To remove the settings from a machine,** first remove the policy's assignment if OpenCode should no longer have one. That alone changes nothing on the machine. Then:
+**To remove the settings from a machine:** if OpenCode should no longer have a policy, first remove the assignment. That alone changes nothing on the machine. Then:
 
 - **macOS:** remove the configuration profile.
 - **Windows:** delete the value `Config` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\opencode`. If you used the Group Policy template, set its policy **Managed settings** to **Not configured** instead.

@@ -184,7 +184,7 @@ OpenCode signs in through the browser. The issuer is `https://<studio>/x/opencod
 
 If AI Studio runs under a base path, your reverse proxy must also forward OpenCode's discovery request. See [Serving under a path prefix](./configuration.md#serving-under-a-path-prefix).
 
-> **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address, and OpenCode does not ask the user. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
+> **No policy can lock the gateway's address or the credential on OpenCode.** The settings in a repository can send the prompts and the access token to another address. In our tests, OpenCode did not ask before it did so. Only use OpenCode with repositories that you trust, and limit the hosts that developer machines can reach.
 
 This is also true with a [policy](./coding-agent-policies.md#opencode) on the machine, and of an API key.
 
