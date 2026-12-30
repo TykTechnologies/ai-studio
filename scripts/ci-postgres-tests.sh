@@ -160,6 +160,8 @@ retention|.||_Postgres||./services/retention/
 toolrules|.||_Postgres||./services/toolrules/
 # The import of vendor usage, also by several replicas at once (TAS-112).
 vendorusage|.||_Postgres||./services/vendorusage/
+# Events of coding-agent governance, waiting to be published (TAS-98).
+governance-outbox|.||_Postgres||./services/governanceoutbox/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget
