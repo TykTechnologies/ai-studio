@@ -771,16 +771,16 @@ func appFingerprint(app *pb.AppConfig) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// appStoreFormat names the columns storeApps writes. Change it whenever one
-// is added.
-const appStoreFormat = "apps+kind\n"
+// appStoreFormat names the columns and grants storeApps writes. Change it
+// whenever one is added.
+const appStoreFormat = "apps+kind+grants\n"
 
 // keepUnknownKind stores the kind the control plane sent. An older one sends
 // none, which leaves the stored kind as it is.
 var keepUnknownKind = clause.Assignment{Column: clause.Column{Name: "kind"},
 	Value: gorm.Expr("CASE WHEN excluded.kind = '' THEN apps.kind ELSE excluded.kind END")}
 
-// storeApps upserts the Apps of a page, and their LLM grants, in tx, as
+// storeApps upserts the Apps of a page, and their grants, in tx, as
 // pull-on-miss stores an App (the same columns), with is_active written
 // explicitly, false included: on insert a struct's false would be replaced
 // by the column's default (true), and an inactive App's keys must be
@@ -828,7 +828,11 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	var (
 		rows    []map[string]interface{}
 		changed []uint32
-		grants  []database.AppLLM
+		llms    []database.AppLLM
+		tools   []database.AppTool
+		sources []database.AppDatasource
+		routers []database.AppModelRouter
+		semantic []database.AppSemanticRouter
 		fps     []database.SyncedAppFingerprint
 	)
 	for _, app := range apps {
@@ -872,7 +876,19 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		}
 		rows = append(rows, row)
 		for _, llm := range app.LlmIds {
-			grants = append(grants, database.AppLLM{AppID: uint(app.Id), LLMID: uint(llm), IsActive: true, CreatedAt: now})
+			llms = append(llms, database.AppLLM{AppID: uint(app.Id), LLMID: uint(llm), IsActive: true, CreatedAt: now})
+		}
+		for _, id := range app.ToolIds {
+			tools = append(tools, database.AppTool{AppID: uint(app.Id), ToolID: uint(id), CreatedAt: now})
+		}
+		for _, id := range app.DatasourceIds {
+			sources = append(sources, database.AppDatasource{AppID: uint(app.Id), DatasourceID: uint(id), CreatedAt: now})
+		}
+		for _, id := range app.ModelRouterIds {
+			routers = append(routers, database.AppModelRouter{AppID: uint(app.Id), ModelRouterID: uint(id), CreatedAt: now})
+		}
+		for _, id := range app.SemanticRouterIds {
+			semantic = append(semantic, database.AppSemanticRouter{AppID: uint(app.Id), SemanticRouterID: uint(id), CreatedAt: now})
 		}
 		fps = append(fps, database.SyncedAppFingerprint{AppID: uint(app.Id), Fingerprint: prints[app.Id], AppUpdatedAt: now})
 	}
@@ -890,14 +906,26 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			return fmt.Errorf("store apps: %w", err)
 		}
 	}
-	for i := 0; i < len(changed); i += credentialBatch {
-		if err := tx.Exec("DELETE FROM app_llms WHERE app_id IN ?", changed[i:min(i+credentialBatch, len(changed))]).Error; err != nil {
-			return fmt.Errorf("clear app_llms: %w", err)
+	for _, g := range []struct {
+		table string
+		rows  interface{}
+		n     int
+	}{
+		{"app_llms", llms, len(llms)},
+		{"app_tools", tools, len(tools)},
+		{"app_datasources", sources, len(sources)},
+		{"app_model_routers", routers, len(routers)},
+		{"app_semantic_routers", semantic, len(semantic)},
+	} {
+		for i := 0; i < len(changed); i += credentialBatch {
+			if err := tx.Exec("DELETE FROM "+g.table+" WHERE app_id IN ?", changed[i:min(i+credentialBatch, len(changed))]).Error; err != nil {
+				return fmt.Errorf("clear %s: %w", g.table, err)
+			}
 		}
-	}
-	if len(grants) > 0 {
-		if err := tx.CreateInBatches(grants, credentialBatch).Error; err != nil {
-			return fmt.Errorf("store app_llms: %w", err)
+		if g.n > 0 {
+			if err := tx.CreateInBatches(g.rows, credentialBatch).Error; err != nil {
+				return fmt.Errorf("store %s: %w", g.table, err)
+			}
 		}
 	}
 	if err := storeAgentFlagsOf(tx, apps); err != nil {

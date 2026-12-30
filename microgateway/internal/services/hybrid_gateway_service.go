@@ -878,10 +878,6 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			FirstOrCreate(app).Error; err != nil {
 			return fmt.Errorf("failed to upsert app: %w", err)
 		}
-		// An insert writes the column's default (true) for false.
-		if err := tx.Model(&database.App{}).Where("id = ?", pbApp.Id).UpdateColumn("is_active", pbApp.IsActive).Error; err != nil {
-			return fmt.Errorf("failed to set the app's state: %w", err)
-		}
 
 		// Clear existing app_llms for this app and recreate
 		if err := tx.Exec("DELETE FROM app_llms WHERE app_id = ?", pbApp.Id).Error; err != nil {

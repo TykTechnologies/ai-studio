@@ -50,6 +50,7 @@ func readyAppNamed(id uint, name string) *pb.ProvisionTokenClientResponse {
 func appRefreshFixture(t *testing.T, ttl time.Duration) (h *HybridGatewayService, hub *appHub, id uint, name func() string) {
 	t.Helper()
 	h = newStaleGraceService(t, 0)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(h.db)) // as Connect does
 	h.cacheConfig.TokenCacheTTL = ttl
 	sqlDB, err := h.db.DB()
 	require.NoError(t, err)
@@ -97,6 +98,67 @@ func TestGetAppByID_RefreshesTheApp(t *testing.T) {
 	}
 	wg.Wait()
 	assert.EqualValues(t, 3, hub.calls.Load())
+}
+
+// An App that has not changed is asked about but not written, and drops no
+// cache; with the token cache off it is asked about no more often.
+func TestGetAppByID_AnUnchangedAppCostsNoWrite(t *testing.T) {
+	h, hub, id, name := appRefreshFixture(t, time.Minute)
+	h.cacheConfig.TokenCacheEnabled = false
+	name()
+	name()
+	require.EqualValues(t, 1, hub.calls.Load())
+	before := database.ConfigGeneration()
+	h.appRefresh.asked = nil
+	name()
+	require.EqualValues(t, 2, hub.calls.Load())
+	assert.Equal(t, before, database.ConfigGeneration())
+
+	resetAgents(t)
+	agent := readyAppNamed(id, "agent")
+	agent.App.Kind, agent.App.Agent = models.AppKindAgent, agentCfg(uint32(id), models.AgentStatusActive, "")
+	hub.set(agent, nil)
+	for range 2 {
+		before = database.ConfigGeneration()
+		h.appRefresh.asked = nil
+		name()
+	}
+	assert.Equal(t, before, database.ConfigGeneration(), "an agent's")
+
+	hub.set(readyAppNamed(id, "changed"), nil)
+	h.appRefresh.asked = nil
+	assert.Equal(t, "changed", name())
+	assert.NotEqual(t, before, database.ConfigGeneration())
+}
+
+// The grants of every kind follow the App.
+func TestGetAppByID_StoresEveryGrant(t *testing.T) {
+	h, hub, id, name := appRefreshFixture(t, time.Minute)
+	for _, granted := range []bool{true, false} {
+		resp, want := readyAppNamed(id, "app"), int64(0)
+		if granted {
+			ids := []uint32{7}
+			resp.App.LlmIds, resp.App.ToolIds, resp.App.DatasourceIds, resp.App.ModelRouterIds, resp.App.SemanticRouterIds = ids, ids, ids, ids, ids
+			want = 1
+		}
+		hub.set(resp, nil)
+		h.appRefresh.asked = nil
+		name()
+		for _, table := range []string{"app_llms", "app_tools", "app_datasources", "app_model_routers", "app_semantic_routers"} {
+			var n int64
+			require.NoError(t, h.db.Table(table).Where("app_id = ?", id).Count(&n).Error)
+			assert.Equal(t, want, n, table)
+		}
+	}
+}
+
+func TestGetAppByID_BoundsTheQuestionsUnderWay(t *testing.T) {
+	h, hub, _, name := appRefreshFixture(t, time.Minute)
+	h.appRefresh.underWay.Store(appRefreshesMax)
+	assert.Equal(t, "old", name(), "served as held")
+	assert.Zero(t, hub.calls.Load())
+	h.appRefresh.underWay.Store(0)
+	assert.Equal(t, "new", name(), "asked at the next use")
 }
 
 // A control plane that is away, refuses or answers wrongly takes no App away,

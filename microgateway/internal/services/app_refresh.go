@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const (
@@ -24,6 +26,10 @@ const (
 	// appRefreshMax bounds the Apps remembered; beyond it the due ones are
 	// forgotten first.
 	appRefreshMax = 10000
+	// appRefreshesMax bounds the questions under way.
+	appRefreshesMax = 8
+	// appRefreshDefaultTTL is the interval when EDGE_TOKEN_CACHE_TTL is 0.
+	appRefreshDefaultTTL = 5 * time.Minute
 )
 
 // appRefresher remembers when this edge last asked the control plane about an
@@ -36,7 +42,8 @@ const (
 // interval. Without it a grant removed in Studio went on working until the
 // next push.
 type appRefresher struct {
-	flight singleflight.Group
+	flight   singleflight.Group
+	underWay atomic.Int32
 
 	mu     sync.Mutex
 	asked  map[uint]*appAsked
@@ -69,9 +76,9 @@ func (h *HybridGatewayService) refreshApp(id uint) {
 	if h.credentials != nil && h.credentials.Trusted(now) {
 		return // full credential sync brings every changed App
 	}
-	var ttl time.Duration // without a token cache, keys are validated on every request too
-	if h.cacheConfig.TokenCacheEnabled {
-		ttl = h.cacheConfig.TokenCacheTTL
+	ttl := h.cacheConfig.TokenCacheTTL // also with the token cache off
+	if ttl <= 0 {
+		ttl = appRefreshDefaultTTL
 	}
 
 	r := &h.appRefresh
@@ -95,12 +102,24 @@ func (h *HybridGatewayService) refreshApp(id uint) {
 	h.fetchApp(resolver, id, ttl)
 }
 
-// fetchApp asks about the App, once for all requests that wait for it.
+// fetchApp asks about the App, once for all requests that wait for it. With
+// too many questions under way it asks nothing: the App this edge holds is
+// served, and asked about at its next use.
 func (h *HybridGatewayService) fetchApp(resolver TokenClientResolver, id uint, ttl time.Duration) {
 	_, _, _ = h.appRefresh.flight.Do(strconv.FormatUint(uint64(id), 10), func() (any, error) {
+		r := &h.appRefresh
+		defer r.underWay.Add(-1)
+		if r.underWay.Add(1) > appRefreshesMax {
+			r.mu.Lock()
+			if a := r.asked[id]; a != nil {
+				a.refreshing = false
+			}
+			r.mu.Unlock()
+			return nil, nil
+		}
 		started := time.Now()
 		err := h.fetchAppOnce(resolver, id)
-		h.appRefresh.done(id, started, ttl, err)
+		r.done(id, started, ttl, err)
 		if err != nil && h.warnings.Allow("app-refresh") {
 			log.Warn().Err(err).Uint("app_id", id).Msg("Could not refresh an App from the control plane; serving the App this gateway holds")
 		}
@@ -146,11 +165,18 @@ func (h *HybridGatewayService) fetchAppOnce(resolver TokenClientResolver, id uin
 	if resp.App.Agent != nil && suspendedAgentApp(id) != nil {
 		resp.App.IsActive = true
 	}
-	if err := storePulledApp(h.db, resp.App); err != nil {
+	if h.db == nil {
+		return errNoAppStore
+	}
+	// An unchanged App is not written, and then no cache is dropped.
+	before := database.ConfigGeneration()
+	if err := h.db.Transaction(func(tx *gorm.DB) error { return storeApps(tx, []*pb.AppConfig{resp.App}) }); err != nil {
 		return err
 	}
-	// After the commit: a lookup that ran during the store cached the old App.
-	database.BumpConfigGeneration()
+	if database.ConfigGeneration() != before {
+		// After the commit: a lookup that ran during the store cached the old App.
+		database.BumpConfigGeneration()
+	}
 	return nil
 }
 
