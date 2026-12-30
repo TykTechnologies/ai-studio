@@ -216,6 +216,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/retention.go", noReport, "var", "the names of the data sets"},
 	{"models/team_budget.go", noReport, "BackfillTeamAttribution", "writes"},
 	{"models/usage_source.go", noReport, "var Requests ReadUsage checkBare", "the source of the readers of sealed days"},
+	{"models/vcs_reference_store.go", noReport, "unreferenced", "asks only whether a call still names the repository"},
 	{"performance/framework/testutil.go", noReport, "NewBenchmarkDB", "a test database"},
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
