@@ -206,6 +206,30 @@ func TestPublish_Replicas_Postgres(t *testing.T) {
 	})
 }
 
+// A handler that is slower than the claim fails after another replica took the
+// event: what that one wrote stays. A handler can tell how long it has.
+func TestPublish_Slow_Postgres(t *testing.T) {
+	eachEngine(t, func(t *testing.T, db *gorm.DB) {
+		c := &clock{t0.Add(time.Hour)}
+		add(t, db, 1)
+		until := c.t.Add(claim + time.Hour)
+		o := publisher(db, "node-1", c, func(ctx context.Context, ev eventbridge.Event) error {
+			deadline, ok := ctx.Deadline()
+			assert.True(t, ok)
+			assert.Less(t, time.Until(deadline), claim)
+			require.NoError(t, db.Model(&models.GovernanceOutbox{}).Where("event_id = ?", ev.ID).
+				Updates(map[string]any{"claimed_by": "node-2", "claimed_until": until}).Error)
+			return errors.New("too late")
+		})
+		_, err := o.PublishPending(t.Context())
+		require.Error(t, err)
+		r := rows(t, db)[0]
+		assert.Equal(t, "node-2", r.ClaimedBy)
+		assert.True(t, r.ClaimedUntil.Equal(until), r.ClaimedUntil)
+		assert.Empty(t, r.LastError)
+	})
+}
+
 func TestPrune_Postgres(t *testing.T) {
 	eachEngine(t, func(t *testing.T, db *gorm.DB) {
 		c := &clock{t0.Add(100 * 24 * time.Hour)}

@@ -26,6 +26,9 @@ const (
 	// claim is how long an event is reserved for the replica that publishes it.
 	// After a crash, another one takes it then.
 	claim = 30 * time.Second
+	// handling is how long the handlers of an event have together, so that one
+	// that hangs neither holds up the others nor outlives the claim.
+	handling = 20 * time.Second
 	// maxRetry is the longest wait after a failure. It starts at poll and doubles.
 	maxRetry   = 10 * time.Minute
 	batch      = 100
@@ -56,7 +59,9 @@ func Add(tx *gorm.DB, topic string, subjectID uint, now time.Time, payload func(
 }
 
 // Handler does something with an event. It can get one again, after a failure or
-// a crash, and has to know it by its id.
+// a crash, and has to know it by its id. It has to stop when ctx ends. Its error is
+// stored and logged: no email address, nor anything else about a person, may be in
+// it.
 type Handler func(context.Context, eventbridge.Event) error
 
 // ToBus publishes on the event bus. It has to be the last handler: the bus
@@ -195,9 +200,12 @@ func (o *Outbox) publish(ctx context.Context, row *models.GovernanceOutbox) (boo
 		return false, res.Error
 	}
 	ev := eventbridge.Event{ID: row.EventID, Topic: row.Topic, Origin: o.node, Dir: eventbridge.DirLocal, Payload: json.RawMessage(row.Payload)}
+	handled, cancel := context.WithTimeout(ctx, handling)
+	defer cancel()
 	for _, handle := range o.handlers {
-		if err := handle(ctx, ev); err != nil {
-			return false, errors.Join(err, o.set(db, row, map[string]any{"claimed_until": o.now().UTC().Add(retryAfter(row.Attempts)), "last_error": err.Error()}))
+		if err := handle(handled, ev); err != nil {
+			// Another replica may have the event by now.
+			return false, errors.Join(err, o.set(db.Where("claimed_by = ?", o.node), row, map[string]any{"claimed_until": o.now().UTC().Add(retryAfter(row.Attempts)), "last_error": err.Error()}))
 		}
 	}
 	return true, o.set(db, row, map[string]any{"published_at": o.now().UTC(), "claimed_until": nil, "last_error": ""})
