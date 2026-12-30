@@ -80,7 +80,7 @@ func (s *Service) ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs 
 	}
 
 	var apps []models.App
-	if err := tx.Select("id", "user_id", "guardrail_capability").
+	if err := tx.Select("id", "user_id").
 		Where("id IN ? AND managed_by_project = ?", ids, true).Find(&apps).Error; err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *Service) ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs 
 }
 
 // memberAppsChanged marks member Apps whose assets changed in tx (apps with
-// id, user_id and guardrail_capability loaded) and returns what must wait
+// id and user_id loaded) and returns what must wait
 // for the commit.
 func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []models.App, actorID uint, pluginResources bool) (func(), error) {
 	ids := make([]uint, 0, len(apps))
@@ -144,11 +144,11 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 	if err := tx.Model(&models.App{}).Where("id IN ?", ids).UpdateColumn("updated_at", now).Error; err != nil {
 		return nil, err
 	}
+	// Read now, with the rows locked by the update above: an App may have
+	// been attested since apps was read.
 	var attested []uint
-	for _, a := range apps {
-		if a.GuardrailCapability != "" {
-			attested = append(attested, a.ID)
-		}
+	if err := tx.Model(&models.App{}).Where("id IN ? AND guardrail_capability <> ''", ids).Pluck("id", &attested).Error; err != nil {
+		return nil, err
 	}
 	var by *uint
 	if actorID != 0 {
@@ -156,8 +156,8 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 	}
 	if len(attested) > 0 {
 		// Made visible (reset_by/at set) whatever the guardrails: unknown
-		// here, and better shown than lost (resetGuardrailCapability).
-		if err := tx.Model(&models.App{}).Where("id IN ? AND guardrail_capability <> ''", attested).
+		// here, and better shown than lost (clearGuardrailCapability).
+		if err := tx.Model(&models.App{}).Where("id IN ?", attested).
 			UpdateColumns(map[string]interface{}{
 				"guardrail_capability":          "",
 				"guardrail_capability_reset_by": by,
@@ -230,7 +230,7 @@ func memberAppsOutOfLine(tx *gorm.DB, toolID uint, projectIDs ...uint) (apps []m
 	if len(projectIDs) > 0 {
 		held = held.Where("project_id IN ?", projectIDs)
 	}
-	err = tx.Select("id", "user_id", "project_id", "guardrail_capability").
+	err = tx.Select("id", "user_id", "project_id").
 		Where("managed_by_project = ? AND id IN (?)", true,
 			tx.Model(&models.ProjectMember{}).Select("app_id").
 				Where("project_id IN (?) AND status <> ? AND app_id IS NOT NULL", held, models.ProjectMemberRemoved)).

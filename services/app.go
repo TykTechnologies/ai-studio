@@ -91,7 +91,7 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	}
 	s.auditNewSubjectAssertion(app, o.agent)
 
-	if err := s.setAppRouterGrants(app, o, true); err != nil {
+	if err := setAppRouterGrants(s.DB, app, o, true); err != nil {
 		return nil, err
 	}
 
@@ -249,7 +249,7 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 	}
 	s.auditNewSubjectAssertion(app, o.agent)
 
-	if err := s.setAppRouterGrants(app, o, true); err != nil {
+	if err := setAppRouterGrants(s.DB, app, o, true); err != nil {
 		return nil, err
 	}
 
@@ -385,39 +385,39 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 
 	// A change to the datasources or tools by anyone but a full
 	// administrator clears the attested guardrail capability.
-	reset, err := s.guardCapabilityDrift(app.ID, o, func() error {
+	reset, err := s.guardCapabilityDrift(app.ID, o, func(tx *gorm.DB) error {
 		// Update datasources
-		if err := s.updateAppDatasources(app, datasourceIDs); err != nil {
+		if err := updateAppDatasources(tx, app, datasourceIDs); err != nil {
 			return err
 		}
 
 		// Update LLMs
-		if err := s.updateAppLLMs(app, llmIDs); err != nil {
+		if err := updateAppLLMs(tx, app, llmIDs); err != nil {
 			return err
 		}
 
 		// Update Tools
-		if err := s.updateAppTools(app, toolIDs); err != nil {
+		if err := updateAppTools(tx, app, toolIDs); err != nil {
 			return fmt.Errorf("failed to update app tools: %w", err)
 		}
 
 		// Update router grants, when the change sets them
-		if err := s.setAppRouterGrants(app, o, false); err != nil {
+		if err := setAppRouterGrants(tx, app, o, false); err != nil {
 			return err
 		}
 
-		if err := s.updateAppKeepingFlags(app); err != nil {
-			return err
-		}
-		if err := s.saveSubjectAssertion(app, o.agent); err != nil {
+		if err := updateAppKeepingFlags(tx, app); err != nil {
 			return err
 		}
 		if repin {
-			return models.SetAppProject(s.DB, app.ID, o.projectID)
+			return models.SetAppProject(tx, app.ID, o.projectID)
 		}
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.saveSubjectAssertion(app, o.agent); err != nil {
 		return nil, err
 	}
 	// Reload app to get all associations
@@ -654,24 +654,24 @@ func (s *Service) validatePrivacyScoresWithPluginResources(datasourceIDs, llmIDs
 }
 
 // updateAppDatasources updates the datasources associated with an app
-func (s *Service) updateAppDatasources(app *models.App, datasourceIDs []uint) error {
+func updateAppDatasources(db *gorm.DB, app *models.App, datasourceIDs []uint) error {
 	// Load existing datasources
-	s.DB.Model(app).Association("Datasources").Find(&app.Datasources)
+	db.Model(app).Association("Datasources").Find(&app.Datasources)
 
 	// Remove all existing datasources
 	for _, ds := range app.Datasources {
-		if err := app.RemoveDatasource(s.DB, &ds); err != nil {
+		if err := app.RemoveDatasource(db, &ds); err != nil {
 			return err
 		}
 	}
 
 	// Add all new datasources
 	for _, dsID := range datasourceIDs {
-		ds, err := s.GetDatasourceByID(dsID)
-		if err != nil {
+		ds := models.NewDatasource()
+		if err := ds.Get(db, dsID); err != nil {
 			return err
 		}
-		if err := app.AddDatasource(s.DB, ds); err != nil {
+		if err := app.AddDatasource(db, ds); err != nil {
 			return err
 		}
 	}
@@ -680,24 +680,24 @@ func (s *Service) updateAppDatasources(app *models.App, datasourceIDs []uint) er
 }
 
 // updateAppLLMs updates the LLMs associated with an app
-func (s *Service) updateAppLLMs(app *models.App, llmIDs []uint) error {
+func updateAppLLMs(db *gorm.DB, app *models.App, llmIDs []uint) error {
 	// Load existing LLMs
-	s.DB.Model(app).Association("LLMs").Find(&app.LLMs)
+	db.Model(app).Association("LLMs").Find(&app.LLMs)
 
 	// Remove all existing LLMs
 	for _, llm := range app.LLMs {
-		if err := app.RemoveLLM(s.DB, &llm); err != nil {
+		if err := app.RemoveLLM(db, &llm); err != nil {
 			return err
 		}
 	}
 
 	// Add all new LLMs
 	for _, llmID := range llmIDs {
-		llm, err := s.GetLLMByID(llmID)
-		if err != nil {
+		llm := models.NewLLM()
+		if err := llm.Get(db, llmID); err != nil {
 			return err
 		}
-		if err := app.AddLLM(s.DB, llm); err != nil {
+		if err := app.AddLLM(db, llm); err != nil {
 			return err
 		}
 	}
@@ -706,24 +706,24 @@ func (s *Service) updateAppLLMs(app *models.App, llmIDs []uint) error {
 }
 
 // updateAppTools updates the Tools associated with an app
-func (s *Service) updateAppTools(app *models.App, toolIDs []uint) error {
+func updateAppTools(db *gorm.DB, app *models.App, toolIDs []uint) error {
 	// Load existing Tools
-	s.DB.Model(app).Association("Tools").Find(&app.Tools)
+	db.Model(app).Association("Tools").Find(&app.Tools)
 
 	// Remove all existing Tools
 	for _, tool := range app.Tools {
-		if err := app.RemoveTool(s.DB, &tool); err != nil {
+		if err := app.RemoveTool(db, &tool); err != nil {
 			return err
 		}
 	}
 
 	// Add all new Tools
 	for _, toolID := range toolIDs {
-		tool, err := s.GetToolByID(toolID)
-		if err != nil {
+		tool := models.NewTool()
+		if err := tool.Get(db, toolID); err != nil {
 			return err
 		}
-		if err := app.AddTool(s.DB, tool); err != nil {
+		if err := app.AddTool(db, tool); err != nil {
 			return err
 		}
 	}
@@ -1001,7 +1001,7 @@ func (s *Service) ResetAppBudget(appID uint) error {
 	now := time.Now()
 	app.BudgetStartDate = &now
 
-	if err := s.updateAppKeepingFlags(app); err != nil {
+	if err := updateAppKeepingFlags(s.DB, app); err != nil {
 		return err
 	}
 
@@ -1033,8 +1033,8 @@ func (s *Service) AddDatasourceToApp(appID, datasourceID uint, opts ...AppOption
 	if err := s.refuseMemberAppChange(appID, o); err != nil {
 		return err
 	}
-	_, err = s.guardCapabilityDrift(appID, o, func() error {
-		return app.AddDatasource(s.DB, datasource)
+	_, err = s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return app.AddDatasource(tx, datasource)
 	})
 	return err
 }
@@ -1057,8 +1057,8 @@ func (s *Service) RemoveDatasourceFromApp(appID, datasourceID uint, opts ...AppO
 	if err := s.refuseMemberAppChange(appID, o); err != nil {
 		return err
 	}
-	_, err = s.guardCapabilityDrift(appID, o, func() error {
-		return app.RemoveDatasource(s.DB, datasource)
+	_, err = s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return app.RemoveDatasource(tx, datasource)
 	})
 	return err
 }
@@ -1158,8 +1158,8 @@ func (s *Service) AddToolToApp(appID, toolID uint, opts ...AppOption) (*models.A
 	if err := s.refuseMemberAppChange(appID, o); err != nil {
 		return nil, err
 	}
-	reset, err := s.guardCapabilityDrift(appID, o, func() error {
-		return app.AddTool(s.DB, tool)
+	reset, err := s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return app.AddTool(tx, tool)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to add tool %d to app %d: %w", toolID, appID, err)
@@ -1198,8 +1198,8 @@ func (s *Service) RemoveToolFromAppReportingReset(appID, toolID uint, opts ...Ap
 	if err := s.refuseMemberAppChange(appID, o); err != nil {
 		return false, err
 	}
-	reset, err := s.guardCapabilityDrift(appID, o, func() error {
-		return app.RemoveTool(s.DB, tool)
+	reset, err := s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return app.RemoveTool(tx, tool)
 	})
 	if err != nil {
 		// Check if the error is because the association does not exist

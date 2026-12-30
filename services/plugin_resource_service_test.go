@@ -182,6 +182,17 @@ func TestSetAppPluginResources(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Len(t, aprs, 0)
 	})
+
+	t.Run("clear instances of a type that is gone", func(t *testing.T) {
+		assert.NoError(t, service.SetAppPluginResources(app.ID, prt.ID, []string{"server-1"}))
+		assert.NoError(t, db.Delete(&models.PluginResourceType{}, prt.ID).Error)
+		assert.Error(t, service.SetAppPluginResources(app.ID, prt.ID, []string{"server-2"}))
+		assert.NoError(t, service.SetAppPluginResources(app.ID, prt.ID, nil))
+
+		var n int64
+		assert.NoError(t, db.Model(&models.AppPluginResource{}).Where("app_id = ?", app.ID).Count(&n).Error)
+		assert.Zero(t, n)
+	})
 }
 
 func TestClearAppPluginResources(t *testing.T) {

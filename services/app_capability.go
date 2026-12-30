@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/mcpannotations"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
 )
 
@@ -224,7 +225,7 @@ func WithCapabilityActor(userID uint, fullAdmin bool) AppOption {
 
 // appCapabilityResources fingerprints an App's capability-relevant
 // bindings: its tools, datasources, MCP servers and plugin resources.
-func (s *Service) appCapabilityResources(appID uint) (string, error) {
+func appCapabilityResources(db *gorm.DB, appID uint) (string, error) {
 	var b strings.Builder
 	for _, j := range []struct{ table, column string }{
 		{"app_tools", "tool_id"},
@@ -232,13 +233,13 @@ func (s *Service) appCapabilityResources(appID uint) (string, error) {
 		{"app_mcp_servers", "mcp_server_id"},
 	} {
 		var ids []uint
-		if err := s.DB.Table(j.table).Where("app_id = ?", appID).Order(j.column).Pluck(j.column, &ids).Error; err != nil {
+		if err := db.Table(j.table).Where("app_id = ?", appID).Order(j.column).Pluck(j.column, &ids).Error; err != nil {
 			return "", err
 		}
 		fmt.Fprintf(&b, "%s:%v;", j.table, ids)
 	}
 	var prs []models.AppPluginResource
-	if err := s.DB.Select("plugin_resource_type_id", "instance_id").Where("app_id = ?", appID).
+	if err := db.Select("plugin_resource_type_id", "instance_id").Where("app_id = ?", appID).
 		Order("plugin_resource_type_id, instance_id").Find(&prs).Error; err != nil {
 		return "", err
 	}
@@ -252,53 +253,70 @@ func (s *Service) appCapabilityResources(appID uint) (string, error) {
 // guardCapabilityDrift runs change, a change to the App's resources, and
 // clears the App's attested guardrail capability when the change altered
 // them and the actor is not a full administrator. It reports whether it
-// cleared it visibly (resetGuardrailCapability). The check runs even when
-// change fails, since a failed change may have altered some bindings.
-func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func() error) (bool, error) {
+// cleared it visibly (clearGuardrailCapability).
+//
+// Both are one transaction with the App's row locked: an edge never gets the
+// new resources with the old capability, nor can an administrator attest in
+// between. If either fails, neither is saved. change must use tx for every
+// query, and must not call a plugin.
+func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func(tx *gorm.DB) error) (bool, error) {
 	actor := o.capabilityActor
-	if actor != nil && actor.fullAdmin {
-		return false, change()
-	}
-	var current models.App
-	if err := s.DB.Select("id", "guardrail_capability").First(&current, appID).Error; err != nil || current.GuardrailCapability == "" {
-		// Unattested (or not found: change reports it): nothing to clear.
-		return false, change()
-	}
-	before, ferr := s.appCapabilityResources(appID)
-	cerr := change()
-	after, aerr := s.appCapabilityResources(appID)
-	if ferr == nil && aerr == nil && before == after {
-		return false, cerr
-	}
-	// Changed, or unknown because a fingerprint failed: clear it.
 	var by *uint
 	if actor != nil && actor.userID != 0 {
 		by = &actor.userID
 	}
-	visible, err := s.resetGuardrailCapability(appID, by)
-	if err != nil {
-		// Fail closed: the resources changed, so the attestation must not
-		// survive. Try once more, then report the failure so the caller
-		// does not answer as if all went well.
-		slog.Warn("could not clear an app's guardrail capability after a change to its resources; retrying", "app_id", appID, "error", err)
-		if visible, err = s.resetGuardrailCapability(appID, by); err != nil {
-			slog.Error("could not clear an app's guardrail capability after a change to its resources", "app_id", appID, "error", err)
-			return false, errors.Join(cerr, fmt.Errorf("%w: %v", ErrGuardrailCapabilityReset, err))
+	cleared, visible := false, false
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockApp(tx, appID)
+		if err != nil {
+			return err
 		}
+		if app.GuardrailCapability == "" || (actor != nil && actor.fullAdmin) {
+			return change(tx)
+		}
+		before, err := appCapabilityResources(tx, appID)
+		if err != nil {
+			return err
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		after, err := appCapabilityResources(tx, appID)
+		if err != nil {
+			return err
+		}
+		if before == after {
+			return nil
+		}
+		if visible, err = clearGuardrailCapability(tx, appID, by); err != nil {
+			slog.Error("could not clear an app's guardrail capability with a change to its resources", "app_id", appID, "error", err)
+			return fmt.Errorf("%w: %v", ErrGuardrailCapabilityReset, err)
+		}
+		cleared = true
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	return visible, cerr
+	if cleared {
+		s.guardrailCapabilityCleared(appID, by, visible)
+	}
+	return visible, nil
 }
 
-// ErrGuardrailCapabilityReset: an App's resources changed but its attested
-// guardrail capability could not be cleared. The change itself may have
-// been saved; the caller reports a failure.
-var ErrGuardrailCapabilityReset = errors.New("the app's resources changed but its guardrail capability could not be cleared")
+// ErrGuardrailCapabilityReset: a change to an App's resources was not saved
+// because its attested guardrail capability could not be cleared with it.
+var ErrGuardrailCapabilityReset = errors.New("the app's resources were not changed because its guardrail capability could not be cleared")
 
 // GuardrailsApplyToApp reports whether a guardrail filter is attached to
 // at least one of the App's LLMs (in any mode).
 func (s *Service) GuardrailsApplyToApp(appID uint) (bool, error) {
+	return guardrailsApplyToApp(s.DB, appID)
+}
+
+func guardrailsApplyToApp(db *gorm.DB, appID uint) (bool, error) {
 	var n int64
-	err := s.DB.Table("app_llms").
+	err := db.Table("app_llms").
 		Joins("JOIN llm_filters ON llm_filters.llm_id = app_llms.llm_id").
 		Joins("JOIN filters ON filters.id = llm_filters.filter_id").
 		Where("app_llms.app_id = ? AND filters.kind = ? AND filters.deleted_at IS NULL", appID, models.FilterKindGuardrail).
@@ -306,17 +324,17 @@ func (s *Service) GuardrailsApplyToApp(appID uint) (bool, error) {
 	return n > 0, err
 }
 
-// resetGuardrailCapability clears an App's attested capability after a
+// clearGuardrailCapability clears an App's attested capability in tx, with a
 // change to its resources. Where guardrails apply to the App the reset is
 // visible: who and when are recorded and the full administrators are asked
-// to attest again. Otherwise it is quiet: the attestation has no effect
-// without guardrails, and an App that gains one later starts at the
-// strictest tier and shows the suggestion. It reports a visible reset.
-func (s *Service) resetGuardrailCapability(appID uint, by *uint) (bool, error) {
-	visible, err := s.GuardrailsApplyToApp(appID)
+// to attest again (guardrailCapabilityCleared, after the commit). Otherwise
+// it is quiet: the attestation has no effect without guardrails, and an App
+// that gains one later starts at the strictest tier and shows the
+// suggestion. It reports a visible reset.
+func clearGuardrailCapability(tx *gorm.DB, appID uint, by *uint) (bool, error) {
+	visible, err := guardrailsApplyToApp(tx, appID)
 	if err != nil {
-		// Unknown: make it visible rather than lose it.
-		visible = true
+		return false, err
 	}
 	updates := map[string]any{
 		"guardrail_capability":          "",
@@ -327,10 +345,11 @@ func (s *Service) resetGuardrailCapability(appID uint, by *uint) (bool, error) {
 		updates["guardrail_capability_reset_by"] = by
 		updates["guardrail_capability_reset_at"] = time.Now()
 	}
-	res := s.DB.Model(&models.App{}).Where("id = ? AND guardrail_capability <> ''", appID).Updates(updates)
-	if res.Error != nil || res.RowsAffected == 0 {
-		return false, res.Error
-	}
+	return visible, tx.Model(&models.App{}).Where("id = ?", appID).Updates(updates).Error
+}
+
+// guardrailCapabilityCleared follows a committed clearGuardrailCapability.
+func (s *Service) guardrailCapabilityCleared(appID uint, by *uint, visible bool) {
 	s.GuardrailExceptionSource().forget(appID)
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(nil, appID, derefUint(by))
@@ -338,7 +357,6 @@ func (s *Service) resetGuardrailCapability(appID uint, by *uint) (bool, error) {
 	if visible {
 		s.notifyGuardrailCapabilityReset(appID, by)
 	}
-	return visible, nil
 }
 
 func derefUint(p *uint) uint {

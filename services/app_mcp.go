@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // ErrMCPServerNotVisible is returned when an App would be bound to an MCP
@@ -121,8 +122,8 @@ func (s *Service) SetAppMCPServersIn(ctx context.Context, appID uint, serverIDs 
 			return nil, err
 		}
 	}
-	reset, err := s.guardCapabilityDrift(appID, o, func() error {
-		return s.DB.Model(&app).Association("MCPServers").Replace(servers)
+	reset, err := s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return tx.Model(&app).Association("MCPServers").Replace(servers)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to set app MCP servers: %w", err)

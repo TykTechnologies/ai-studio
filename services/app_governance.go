@@ -93,7 +93,7 @@ func saveGovernanceFlags(tx *gorm.DB, app *models.App) error {
 	return tx.Model(app).Select("metadata").Updates(app).Error
 }
 
-// lockApp reads an App's kind, Workspace, status, key and metadata (only those
+// lockApp reads an App's kind, Workspace, status, key, metadata and guardrail capability (only those
 // columns, as every App edit goes through it) for a read-then-write in tx, with its row
 // locked. Its result is not a whole App: never Save it.
 func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
@@ -107,7 +107,7 @@ func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
 		return nil, err
 	}
 	var app models.App
-	if err := query.Select("id", "kind", "workspace_id", "agent_status", "credential_id", "managed_by_project", "metadata").First(&app, appID).Error; err != nil {
+	if err := query.Select("id", "kind", "workspace_id", "agent_status", "credential_id", "managed_by_project", "metadata", "guardrail_capability").First(&app, appID).Error; err != nil {
 		return nil, err
 	}
 	return &app, nil
@@ -116,8 +116,8 @@ func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
 // updateAppKeepingFlags saves an edited App with the governance flags
 // stored now, not those it was loaded with, so an edit never drops a flag
 // raised since (an administrator's hold on an agent, say).
-func (s *Service) updateAppKeepingFlags(app *models.App) error {
-	return s.DB.Transaction(func(tx *gorm.DB) error {
+func updateAppKeepingFlags(db *gorm.DB, app *models.App) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		stored, err := lockApp(tx, app.ID)
 		if err != nil {
 			return err

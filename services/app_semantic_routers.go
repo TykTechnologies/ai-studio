@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // Semantic Routers as App assets, granted and published exactly like Model
@@ -93,14 +94,14 @@ func (s *Service) semanticRouterProviders(routerIDs []uint) ([]privacyResource, 
 }
 
 // setAppSemanticRouters replaces the App's Semantic Router grants.
-func (s *Service) setAppSemanticRouters(app *models.App, ids []uint) error {
+func setAppSemanticRouters(db *gorm.DB, app *models.App, ids []uint) error {
 	var routers []models.SemanticRouter
 	if len(ids) > 0 {
-		if err := s.DB.Where("id IN ?", ids).Find(&routers).Error; err != nil {
+		if err := db.Where("id IN ?", ids).Find(&routers).Error; err != nil {
 			return err
 		}
 	}
-	if err := s.DB.Model(app).Association("SemanticRouters").Replace(routers); err != nil {
+	if err := db.Model(app).Association("SemanticRouters").Replace(routers); err != nil {
 		return fmt.Errorf("failed to set app semantic routers: %w", err)
 	}
 	return nil
