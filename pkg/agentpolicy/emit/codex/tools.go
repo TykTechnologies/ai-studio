@@ -16,7 +16,7 @@ import (
 // allows a server by its name together with its URL or command. The policy can
 // name it by both, or by one of the three.
 func (c *compiler) mcp() {
-	m := c.policy.MCP
+	m := emit.EnforcedMCP(c.policy)
 	if m == nil {
 		return
 	}

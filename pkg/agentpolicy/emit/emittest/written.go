@@ -127,7 +127,10 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 	}
 	// left reports whether a warning says that f is not written, or not all
 	// of it.
-	left := func(res *emit.Result, f emit.Field) bool {
+	left := func(res *emit.Result, f emit.Field, logOnly bool) bool {
+		if logOnly && (f == "mcp.allow" || f == "mcp.deny") {
+			f = emit.MCPMode // stands for them
+		}
 		return slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
 			return w.Field == f && slices.Contains([]emit.WarningCode{emit.WarnUnsupported, emit.WarnIgnored, emit.WarnPartial, emit.WarnNotWritten, emit.WarnNotEnforced}, w.Code)
 		})
@@ -157,7 +160,7 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 							}
 							results[enforcement] = res
 							for _, f := range fieldsOf(policy(enforcement), section) {
-								if slices.Contains(but.Always[in.Delivery], f) || left(res, f) {
+								if slices.Contains(but.Always[in.Delivery], f) || left(res, f, strings.Contains(body, `"log_only"`)) {
 									continue
 								}
 								without := policy(enforcement)

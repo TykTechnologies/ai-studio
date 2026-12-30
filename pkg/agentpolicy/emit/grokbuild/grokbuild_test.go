@@ -203,11 +203,10 @@ func TestLogOnlyMCPWarnings(t *testing.T) {
 	}
 	for _, sections := range []string{logOnly, logOnly + "," + rules("lock", `{"id":"a","rule":"shell:rm *","outcome":"deny"}`)} {
 		all, windows := texts(emit.Machine, sections)
-		assert.Contains(t, all, "records the calls to servers that they do not allow, and stops none")
-		assert.NotContains(t, all, "enforced")
+		assert.Contains(t, all, "The lists of MCP servers block nothing. The hook records the calls")
 		assert.Contains(t, windows, "Calls in the terminal command grok are not recorded.")
 	}
 	all, windows := texts(emit.User, logOnly)
-	assert.Contains(t, all, "Nothing records the calls to MCP servers")
+	assert.Contains(t, all, "neither enforced, nor are the calls outside them recorded")
 	assert.Empty(t, windows)
 }

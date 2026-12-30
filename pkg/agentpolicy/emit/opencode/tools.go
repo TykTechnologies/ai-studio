@@ -17,7 +17,7 @@ import (
 // OpenCode's policies know a server by its name only.
 func (c *compiler) mcp() {
 	const allowField, denyField, requiredField = "mcp.allow", "mcp.deny", "mcp.required"
-	m := c.policy.MCP
+	m := emit.EnforcedMCP(c.policy)
 	if m == nil {
 		return
 	}

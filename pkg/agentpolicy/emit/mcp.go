@@ -1,12 +1,80 @@
 package emit
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
+
+// MCPMode is the field that says whether the lists of MCP servers are enforced
+// or only logged. A policy only has it if they are only logged: AI Studio's hook
+// then compares the calls with them, and the agent does not get them.
+const MCPMode Field = "mcp.mode"
+
+func mcpLogOnly(p *agentpolicy.Policy) bool {
+	return p.MCP != nil && p.MCP.Mode == agentpolicy.ModeLogOnly
+}
+
+// EnforcedMCP is the MCP section of p without lists that are only logged, nil if
+// it has nothing else.
+func EnforcedMCP(p *agentpolicy.Policy) *agentpolicy.MCP {
+	if !mcpLogOnly(p) {
+		return p.MCP
+	}
+	if p.MCP.Required == nil {
+		return nil
+	}
+	return &agentpolicy.MCP{Section: p.MCP.Section, Required: p.MCP.Required}
+}
+
+// MCPModeHook is the capability of MCPMode for an agent that runs the hook.
+func (d Delivery) MCPModeHook() Capability {
+	if d == User {
+		return NoMCPMode("Only an administrator can install the hook that records them.")
+	}
+	return d.OnMachine(Lockable)
+}
+
+// NoMCPMode is the capability of MCPMode where there is no hook, which why says.
+func NoMCPMode(why string) Capability {
+	return No("The lists of MCP servers have no effect here: they are neither enforced, nor are the calls outside them recorded. " + why)
+}
+
+// MCPLogOnly marks MCPMode as written if the policy only logs its lists of MCP
+// servers, and says what the hook records.
+func (m Marker) MCPLogOnly(p *agentpolicy.Policy) {
+	if !m.managed || !mcpLogOnly(p) {
+		return
+	}
+	m.Wrote(MCPMode, p.MCP.Enforcement)
+	m.out.Warn(WarnRequires, MCPMode, "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. "+
+		"Each developer has to sign in once with tyk-ai login. Until then, nothing is recorded.")
+	var open []string
+	for _, e := range slices.Concat(p.MCP.Allow, p.MCP.Deny) {
+		if e.URL == "" && e.Command == nil || slices.ContainsFunc(p.MCP.Required, MatchServers([]agentpolicy.MCPMatch{e})) {
+			continue
+		}
+		address := e.URL
+		if address == "" {
+			address = strings.Join(e.Command, " ")
+		}
+		if !slices.Contains(open, address) {
+			open = append(open, address)
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	more := ""
+	if len(open) > 5 {
+		open, more = open[:5:5], fmt.Sprintf(" and %d more", len(open)-5)
+	}
+	m.out.Warn(WarnPartial, MCPMode, "The hook only sees the name of a server. If a decision depends on one of these URLs or commands, it records the call as not evaluable: "+strings.Join(open, ", ")+more+
+		". To have such calls decided, list the server by its name, or set it up for every user.")
+}
 
 // DeniedServer is the warning for a server that mcp.required sets up and
 // mcp.deny denies. Emitters leave it out.

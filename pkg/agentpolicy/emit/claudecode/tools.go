@@ -15,7 +15,7 @@ import (
 var serverName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func (c *compiler) mcp() {
-	m := c.policy.MCP
+	m := emit.EnforcedMCP(c.policy)
 	if m == nil {
 		return
 	}

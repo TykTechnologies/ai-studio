@@ -85,10 +85,9 @@ describe("policyDocument", () => {
     expect(parse(format(next)).doc).toEqual({ schema_version: 1, tool_rules, mcp: { mode: "log_only", deny: [{ name: "b" }] } });
   });
 
-  it("has a field for everything in the schema, except what is only in the JSON view", () => {
+  it("has a field for everything in the schema", () => {
     expect(parse(NEW_POLICY).doc).toEqual({ schema_version: 1 });
     const { schema_version: _, ...sections } = schema.properties;
-    const jsonOnly = ["mcp.mode"];
     expect(SECTIONS.map((s) => s.key)).toEqual(Object.keys(sections));
     SECTIONS.forEach((s) => {
       const paths = (props) =>
@@ -96,14 +95,13 @@ describe("policyDocument", () => {
           p.type === "object" ? paths(p.properties).map((rest) => `${key}.${rest}`) : [key],
         );
       const { enforcement: ___, ...props } = sections[s.key].properties;
-      expect(s.fields.map((f) => f.path.join(".")).sort()).toEqual(
-        paths(props)
-          .filter((path) => !jsonOnly.includes(`${s.key}.${path}`))
-          .sort(),
-      );
+      expect(s.fields.map((f) => f.path.join(".")).sort()).toEqual(paths(props).sort());
       s.fields
         .filter((f) => f.kind === "select")
-        .forEach((f) => expect(f.options.map(([id]) => id)).toEqual(props[f.path[0]].enum));
+        .forEach((f) => {
+          const { $ref, enum: ids } = props[f.path[0]];
+          expect(f.options.map(([id]) => id)).toEqual(ids ?? schema.definitions[$ref.split("/").at(-1)].enum);
+        });
     });
     expect(field("hooks", "commands").events.map(([id]) => id)).toEqual(
       schema.properties.hooks.properties.commands.items.properties.event.enum,

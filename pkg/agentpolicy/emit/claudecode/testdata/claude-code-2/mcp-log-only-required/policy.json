@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "mcp": {
+    "enforcement": "lock",
+    "mode": "log_only",
+    "allow": [
+      { "name": "wiki", "url": "https://wiki.example.com/mcp" },
+      { "url": "https://tools.example.com/*" }
+    ],
+    "deny": [
+      { "command": ["npx", "files"] }
+    ],
+    "required": [
+      { "name": "wiki", "url": "https://wiki.example.com/mcp" }
+    ]
+  }
+}

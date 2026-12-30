@@ -57,14 +57,13 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		caps[f] = emit.No(only + " Write a tool rule instead.")
 	}
 	caps["mcp.deny"] = emit.No(only + " Write a tool rule for the server's tools instead.")
-	caps["mcp.mode"] = emit.No("If the lists of MCP servers are only logged, the hook records the calls to servers that they do not allow, and stops none.")
+	caps[emit.MCPMode] = d.MCPModeHook()
 	for _, f := range []emit.Field{"models.allow", "models.deny"} {
 		caps[f] = emit.No("The gateway enforces its own model list.")
 	}
 	caps[emit.ToolRules] = d.OnMachine(emit.Lockable)
 	if d == emit.User {
 		caps[emit.ToolRules] = emit.No(emit.NoToolHook)
-		caps["mcp.mode"] = emit.No("Nothing records the calls to MCP servers: only an administrator can install the hook that does.")
 	}
 	return caps
 }
@@ -96,12 +95,13 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 			NoSchema: "Grok Build publishes no schema for requirements.toml."})
 	}
 	emit.ToolHookWarnings(in, out, without(emit.FailsClosed(in.Policy)), failsClosedLater)
+	mark.MCPLogOnly(in.Policy)
 	if t != nil {
 		mark.Wrote(emit.ToolRules, t.Enforcement)
 		warnings(in.Policy, mark.Locks(t.Section), out)
 	}
 	if m := in.Policy.MCP; m != nil && m.Mode == agentpolicy.ModeLogOnly {
-		out.WarnWindows(emit.WarnRequires, "mcp.mode", "On Windows, the hook records only the calls in the desktop app, which we have not tested there. Calls in the terminal command grok are not recorded.")
+		out.WarnWindows(emit.WarnRequires, emit.MCPMode, "On Windows, the hook records only the calls in the desktop app, which we have not tested there. Calls in the terminal command grok are not recorded.")
 	}
 	return nil
 }

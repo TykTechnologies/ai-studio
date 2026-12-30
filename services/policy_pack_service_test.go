@@ -276,17 +276,20 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 }
 
 // The agents would enforce the lists of a policy that only wants them logged.
-func TestPolicyLogOnlyMCPIsRefused(t *testing.T) {
+// Lists of MCP servers can be only logged, in both editions. The mode is part of
+// the version, and enforce is the same as no mode.
+func TestPolicyLogOnlyMCP(t *testing.T) {
 	const logOnly = `{"schema_version":1,"mcp":{"allow":[],"mode":"log_only"}}`
 	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
-	_, err = s.Publish("eng", []byte(logOnly), 1)
-	var input *PolicyPackInputError
-	require.ErrorAs(t, err, &input)
-	assert.Contains(t, input.Msg, "mcp.mode")
-	_, err = s.Publish("eng", []byte(strings.Replace(logOnly, "log_only", "enforce", 1)), 1)
-	assert.NoError(t, err)
+	first, err := s.Publish("eng", []byte(logOnly), 1)
+	require.NoError(t, err)
+	assert.Contains(t, first.Content, `"log_only"`)
+	second, err := s.Publish("eng", []byte(strings.Replace(logOnly, "log_only", "enforce", 1)), 1)
+	require.NoError(t, err)
+	assert.NotContains(t, second.Content, "mode")
+	assert.NotEqual(t, first.Checksum, second.Checksum)
 }
 
 // Community refuses locks wherever a version could come into force, also

@@ -261,6 +261,25 @@ describe("AgentPolicyEditor form", () => {
     }
   });
 
+  it("switches the lists of MCP servers between enforced and only recorded", async () => {
+    policies[1] = { schema_version: 1, mcp: { deny: [{ name: "a" }] } };
+    await renderEditor();
+    const mode = () => section("mcp").getByLabelText("What the allowed and denied servers do");
+    const mcp = () => {
+      openJSON();
+      const { value } = json();
+      openForm();
+      return JSON.parse(value).mcp;
+    };
+    expect(mode()).toHaveValue("enforce");
+    expect(section("mcp").getByText(/would not have been allowed/)).toBeInTheDocument();
+    fireEvent.change(mode(), { target: { value: "log_only" } });
+    expect(mcp()).toEqual({ deny: [{ name: "a" }], mode: "log_only" });
+    expect(mode()).toHaveValue("log_only");
+    fireEvent.change(mode(), { target: { value: "enforce" } });
+    expect(mcp()).toEqual({ deny: [{ name: "a" }] });
+  });
+
   it("offers no locks in the Community Edition, and shows what AI Studio says", async () => {
     mockEnterprise = false;
     preview = () => refuse(402, "Locks need Enterprise.");

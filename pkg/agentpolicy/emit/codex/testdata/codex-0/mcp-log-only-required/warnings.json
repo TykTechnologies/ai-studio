@@ -1,0 +1,28 @@
+[
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, tool calls run unchecked."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "platform": "windows",
+    "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The lists of MCP servers block nothing. The hook records the calls of tools whose server they would not have allowed. It does not see a server that the agent starts and does not call. Each developer has to sign in once with tyk-ai login. Until then, nothing is recorded."
+  },
+  {
+    "code": "partial",
+    "field": "mcp.mode",
+    "message": "The hook only sees the name of a server. If a decision depends on one of these URLs or commands, it records the call as not evaluable: https://tools.example.com/*, npx files. To have such calls decided, list the server by its name, or set it up for every user."
+  },
+  {
+    "code": "not_lockable",
+    "field": "mcp.required",
+    "message": "The policy locks this, but the user can change it."
+  }
+]
