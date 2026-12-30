@@ -41,11 +41,14 @@ func (c *Cursor) String() string {
 	return strconv.FormatInt(c.DecidedAt.UnixMicro(), 10) + "." + c.ID
 }
 
+// lastMicros is a time that every database can compare with.
+var lastMicros = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC).UnixMicro()
+
 // ParseCursor reads what Cursor.String wrote.
 func ParseCursor(s string) (*Cursor, error) {
 	micros, id, _ := strings.Cut(s, ".")
 	at, err := strconv.ParseInt(micros, 10, 64)
-	if err != nil || !idPattern.MatchString(id) {
+	if err != nil || at < 0 || at > lastMicros || !idPattern.MatchString(id) {
 		return nil, errors.New("not a cursor")
 	}
 	return &Cursor{DecidedAt: time.UnixMicro(at).UTC(), ID: id}, nil

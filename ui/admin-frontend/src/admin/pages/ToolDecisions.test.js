@@ -121,6 +121,26 @@ describe("ToolDecisions", () => {
     expect(screen.getByText("Page 1")).toBeInTheDocument();
   });
 
+  it("keeps the start of the time range on later pages", async () => {
+    const from = () => apiClient.get.mock.calls.filter(([url]) => url === "/tool-decisions").map(([, { params }]) => params.from);
+    let now = Date.parse("2026-12-02T10:00:00Z");
+    const clock = jest.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    try {
+      answer = () => Promise.resolve({ data: { data: decisions, next_cursor: "c" } });
+      renderAt();
+      await row("Ada");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      await waitFor(() => expect(from()).toHaveLength(2));
+      expect(from()[1]).toBe(from()[0]);
+      await choose("Outcome", "Ask");
+      await waitFor(() => expect(from()).toHaveLength(3));
+      expect(from()[2]).not.toBe(from()[0]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("does not ask for users without the permission", async () => {
     mockGranted = (p) => p === "tool-decisions:read";
     renderAt();

@@ -50,6 +50,9 @@ func TestToolDecisionsAPI(t *testing.T) {
 	get := func(query string) (int, decisionPage) {
 		t.Helper()
 		w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/tool-decisions"+query, nil, f.admin.APIKey)
+		if w.Code == http.StatusOK {
+			assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
 		var out decisionPage
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 		return w.Code, out
@@ -87,7 +90,7 @@ func TestToolDecisionsAPI(t *testing.T) {
 	assert.Equal(t, "c", page.ids())
 	assert.Nil(t, page.NextCursor)
 
-	for _, query := range []string{"?from=x", "?to=yesterday", "?user_id=0", "?user_id=x", "?outcome=maybe", "?limit=0", "?limit=201", "?cursor=x"} {
+	for _, query := range []string{"?from=x", "?to=yesterday", "?user_id=0", "?user_id=x", "?outcome=maybe", "?limit=0", "?limit=201", "?limit=abc", "?cursor=x"} {
 		code, _ := get(query)
 		assert.Equal(t, http.StatusBadRequest, code, query)
 	}

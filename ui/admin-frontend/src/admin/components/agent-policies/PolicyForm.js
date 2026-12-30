@@ -135,8 +135,13 @@ const ToolRules = ({ field, value = [], base, onChange }) => {
     if (id !== value[i].id && !value.some((r) => r.id === id)) given.current.add(id);
     onChange(next);
   };
+  // Without a published rule, another one with its ID is not that rule.
+  const changeRows = (next) => {
+    value.forEach((r, i) => !next.includes(r) && isFixed(i) && given.current.add(r.id));
+    onChange(next);
+  };
   return (
-    <Rows label={field.label} value={value} onChange={onChange} added={NEW_RULE} addLabel="Add rule" tall>
+    <Rows label={field.label} value={value} onChange={changeRows} added={NEW_RULE} addLabel="Add rule" tall>
       {(rule, _, i) => {
         const fixed = isFixed(i);
         const problem = idProblem(value, i);

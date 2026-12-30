@@ -96,7 +96,8 @@ func TestList_Postgres(t *testing.T) {
 }
 
 func TestParseCursor(t *testing.T) {
-	for _, bad := range []string{"", "x", "1", "1.", "a.abcdefghijklmnop", "1.abc", "1.abcdefghijklmno'p", "99999999999999999999.abcdefghijklmnop"} {
+	for _, bad := range []string{"", "x", "1", "1.", "a.abcdefghijklmnop", "1.abc", "1.abcdefghijklmno'p", "99999999999999999999.abcdefghijklmnop",
+		"9223372036854775807.abcdefghijklmnop", "-1.abcdefghijklmnop"} {
 		_, err := ParseCursor(bad)
 		assert.Error(t, err, bad)
 	}

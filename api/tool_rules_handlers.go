@@ -177,7 +177,7 @@ type ToolDecisionResponse struct {
 // @Param gap query string false "any: the rules could not decide in full; none: they could; or one gap, such as not_evaluable"
 // @Param limit query int false "Decisions per page, 50 if missing and at most 200"
 // @Param cursor query string false "next_cursor of the previous page"
-// @Success 200 {object} map[string][]ToolDecisionResponse "{data: [decision], next_cursor}"
+// @Success 200 {object} map[string]interface{} "{data: [ToolDecisionResponse], next_cursor}"
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
@@ -185,6 +185,7 @@ type ToolDecisionResponse struct {
 // @Router /tool-decisions [get]
 // @Security BearerAuth
 func (a *API) listToolDecisions(c *gin.Context) {
+	c.Header("Cache-Control", "no-store") // names and sessions
 	f, after, limit, err := toolDecisionQuery(c, time.Now())
 	if err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))

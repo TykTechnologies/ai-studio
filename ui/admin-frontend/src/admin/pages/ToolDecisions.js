@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Alert, Button, Chip, Link, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
@@ -117,11 +117,16 @@ const ToolDecisionList = () => {
   const cursors = pager.query === query ? pager.cursors : [null];
   const cursor = cursors[cursors.length - 1];
 
+  // Later pages start where the first one did, or the oldest decisions would
+  // drop out of them.
+  const from = useRef("");
+
   const fetchPage = useCallback(() => {
+    if (!cursor) from.current = new Date(Date.now() - RANGES[range][1]).toISOString();
     const filters = Object.fromEntries([...new URLSearchParams(query)].filter(([k, v]) => k !== "range" && KEYS.includes(k) && v !== ""));
     return toolDecisionService.list({
       ...filters,
-      from: new Date(Date.now() - RANGES[range][1]).toISOString(),
+      from: from.current,
       ...(cursor && { cursor }),
     });
   }, [query, range, cursor]);

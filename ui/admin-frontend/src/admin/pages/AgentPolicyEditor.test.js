@@ -234,6 +234,17 @@ describe("AgentPolicyEditor form", () => {
     expect(id()).toBeEnabled();
   });
 
+  it("does not fix the ID of a new rule when the published one with that ID goes", async () => {
+    policies[1] = { schema_version: 1, tool_rules: { rules: [{ id: "rm", rule: "shell:rm *", outcome: "deny", mode: "enforce" }] } };
+    await renderEditor();
+    const rules = section("tool_rules");
+    fireEvent.click(rules.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(rules.getAllByLabelText("ID").at(-1), { target: { value: "rm" } });
+    fireEvent.click(rules.getByRole("button", { name: "Remove Tool rules 1" }));
+    expect(rules.getByLabelText("ID")).toHaveValue("rm");
+    expect(rules.getByLabelText("ID")).toBeEnabled();
+  });
+
   it("asks for a locked sandbox with tool rules", async () => {
     policies[1] = { schema_version: 1, tool_rules: { rules: [] }, sandbox: { mode: "workspace_write" } };
     await renderEditor();
