@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"sync"
 	"testing"
@@ -215,6 +216,66 @@ func TestRepositories_HoldTimesOut_Postgres(t *testing.T) {
 		assert.Nil(t, r.VCSRepositoryID)
 		assert.Empty(t, r.VCSRevision)
 	}
+}
+
+// An attempt that is rolled back after the insert has assigned ids. Another record
+// can have them by the next attempt, which stores all records all the same.
+func TestRepositories_RetryAfterInsert_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		h.repositories.stamp(vcsRecord(shopURL)) // from here on its id is known
+		var mu sync.Mutex
+		var first []uint // the ids of the first attempt
+		attempts, taken := 0, 0
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("take_ids", func(tx *gorm.DB) {
+			mu.Lock()
+			defer mu.Unlock()
+			if tx.Statement.Table != "llm_chat_records" || attempts != 1 {
+				return
+			}
+			for _, id := range first {
+				_ = tx.AddError(tx.Session(&gorm.Session{NewDB: true}).Exec("INSERT INTO llm_chat_records (id, name) VALUES (?, 'other')", id).Error)
+				taken++
+			}
+		}))
+		require.NoError(t, db.Callback().Create().After("gorm:create").Register("fail_first", func(tx *gorm.DB) {
+			mu.Lock()
+			defer mu.Unlock()
+			recs, ok := tx.Statement.Dest.([]*models.LLMChatRecord)
+			if !ok {
+				return
+			}
+			if attempts++; attempts == 1 {
+				for _, r := range recs {
+					first = append(first, r.ID)
+				}
+				// a fault of the database, not of the rows
+				_ = tx.AddError(fmt.Errorf("database is locked: %w", driver.ErrBadConn))
+			}
+		}))
+		two := func() []*models.LLMChatRecord {
+			return []*models.LLMChatRecord{vcsRecord(shopURL), vcsRecord(shopURL)}
+		}
+		check := func(want int) {
+			t.Helper()
+			var recs []models.LLMChatRecord
+			require.Eventually(t, func() bool { return db.Where("name = 'm'").Find(&recs).Error == nil && len(recs) == want }, 10*time.Second, 10*time.Millisecond)
+			for _, r := range recs {
+				assert.NotNil(t, r.VCSRepositoryID)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, 2, attempts)
+			assert.Equal(t, 2, taken)
+			first, attempts, taken = nil, 0, 0
+		}
+		h.RecordChatRecordsBatch(context.Background(), two())
+		check(2)
+		stored, err := h.RecordEdgeBatch(context.Background(), &EdgeBatch{Key: "k", EdgeID: "e", ChatRecords: two()})
+		require.NoError(t, err)
+		assert.True(t, stored)
+		check(4)
+	})
 }
 
 // A record that the database refuses says nothing about its repository.

@@ -9,8 +9,13 @@ import (
 )
 
 // storeChatRecords inserts records and requests the context ledger's rollups of
-// their sessions.
+// their sessions. It can run again after an attempt that was rolled back.
 func (h *DatabaseHandler) storeChatRecords(records []*models.LLMChatRecord) error {
+	for _, r := range records {
+		if r != nil { // that attempt assigned ids, which other records can have by now
+			r.ID, r.Model.ID = 0, 0
+		}
+	}
 	on := false
 	if h.ledgerRollups {
 		var err error

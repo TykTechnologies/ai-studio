@@ -129,7 +129,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			l.ID, l.Model.ID = 0, 0
 		}
 		for _, r := range b.ChatRecords {
-			r.ID = 0
+			r.ID, r.Model.ID = 0, 0
 		}
 		for _, e := range b.ComplianceEvents {
 			e.ID = 0
