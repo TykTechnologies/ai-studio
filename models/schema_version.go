@@ -511,7 +511,10 @@ const (
 	//     many; and indexes on the approved rows of tool_definition_pins and
 	//     instruction_file_versions (models.ConcurrentIndexes). Additive: older
 	//     code opens alerts without a limit.
-	SchemaVersion          = 104
+	// 105: idx_tool_decisions_rule (partial, models.ConcurrentIndexes;
+	//     midsommar-clean-p9x9.80, TAS-109): the decisions of one tool rule.
+	//     Additive.
+	SchemaVersion          = 105
 	MinReaderSchemaVersion = 94
 )
 

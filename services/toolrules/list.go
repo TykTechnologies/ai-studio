@@ -54,11 +54,28 @@ func ParseCursor(s string) (*Cursor, error) {
 	return &Cursor{DecidedAt: time.UnixMicro(at).UTC(), ID: id}, nil
 }
 
+func (f Filter) byRule() bool { return f.PackID != "" || f.RuleID != "" }
+
 // List returns up to limit decisions that match f, the newest first, from the
 // one after after on. The cursor is nil on the last page.
 func List(db *gorm.DB, f Filter, after *Cursor, limit int) ([]models.ToolDecision, *Cursor, error) {
 	rows := []models.ToolDecision{}
-	if err := list(db, f, after, limit+1).Find(&rows).Error; err != nil {
+	find := func(db *gorm.DB) error { return list(db, f, after, limit+1).Find(&rows).Error }
+	var err error
+	if f.byRule() && db.Dialector.Name() == "postgres" {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// A plan for any rule may read the newest decisions until a page is
+			// full, which for a rule that never matched is all of them. With the
+			// rule's name Postgres sees that models.ToolDecisionRuleIndex is better.
+			if err := tx.Exec("SET LOCAL plan_cache_mode = force_custom_plan").Error; err != nil {
+				return err
+			}
+			return find(tx)
+		})
+	} else {
+		err = find(db)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	if len(rows) <= limit {
@@ -82,6 +99,10 @@ func list(db *gorm.DB, f Filter, after *Cursor, limit int) *gorm.DB {
 		if c.value != "" {
 			q = q.Where(c.column+" = ?", c.value)
 		}
+	}
+	if f.byRule() {
+		// For models.ToolDecisionRuleIndex. A decision with a rule has a pack.
+		q = q.Where("pack_id <> ''")
 	}
 	if f.Outcome != nil {
 		q = q.Where("outcome = ?", *f.Outcome)
