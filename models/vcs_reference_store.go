@@ -101,6 +101,9 @@ func VCSRepositoryIDs(db *gorm.DB, refs []vcsref.Reference) (map[string]uint, er
 // reference to one calls it in the same transaction: an id read before can be of
 // a repository that is gone by now.
 func HoldVCSRepositories(tx *gorm.DB, ids []uint) (map[uint]bool, error) {
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return nil, errors.New("repositories can only be held in a transaction")
+	}
 	held := make(map[uint]bool, len(ids))
 	if len(ids) > 0 && tx.Dialector.Name() != "postgres" {
 		// SQLite has no row locks. A write, of no row too, keeps every other writer

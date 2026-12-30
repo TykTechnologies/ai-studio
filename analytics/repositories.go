@@ -69,15 +69,20 @@ func (s *repositories) stamp(records ...*models.LLMChatRecord) {
 }
 
 // repositoriesGoneError is what hold returns when repositories were deleted since
-// their ids were read.
+// their ids were read, or, with err, when it could not find out.
 type repositoriesGoneError struct {
-	ids  int
-	held map[uint]bool // those that are there
+	ids map[uint]bool
+	err error
 }
 
 func (e *repositoriesGoneError) Error() string {
-	return fmt.Sprintf("%d repositories were deleted since their ids were read", e.ids-len(e.held))
+	if e.err != nil {
+		return "holding repositories: " + e.err.Error()
+	}
+	return fmt.Sprintf("%d repositories were deleted since their ids were read", len(e.ids))
 }
+
+func (e *repositoriesGoneError) Unwrap() error { return e.err }
 
 // hold keeps the repositories with ids, those of the records that tx stored
 // (repositoryIDs), until tx ends.
@@ -86,20 +91,23 @@ func (s *repositories) hold(tx *gorm.DB, ids []uint) error {
 		return nil
 	}
 	held, err := models.HoldVCSRepositories(tx, ids)
-	if err != nil {
-		return err
+	gone := map[uint]bool{}
+	for _, id := range ids {
+		if err != nil || !held[id] {
+			gone[id] = true
+		}
 	}
-	if slices.ContainsFunc(ids, func(id uint) bool { return !held[id] }) {
-		return &repositoriesGoneError{ids: len(ids), held: held}
+	if len(gone) > 0 {
+		return &repositoriesGoneError{ids: gone, err: err}
 	}
 	return nil
 }
 
 // store runs fn, which stores records and calls hold in one transaction. If a
-// repository is gone, it is created again; if one is gone again, its records are
-// stored without it, which is no reason to lose spend. Each further round has fewer
-// repositories, so it ends. fn can run several times: it assigns the ids of all
-// other rows it stores anew.
+// repository is gone, it is created again; if one is gone again, or they cannot be
+// held, its records are stored without it: that is no reason to lose spend. Each
+// further round has fewer repositories, so it ends. fn can run several times: it
+// assigns the ids of all other rows it stores anew.
 func (s *repositories) store(records []*models.LLMChatRecord, fn func() error) error {
 	err := fn()
 	for first := true; ; first = false {
@@ -112,12 +120,15 @@ func (s *repositories) store(records []*models.LLMChatRecord, fn func() error) e
 				continue
 			}
 			r.ID = 0 // the insert was rolled back
-			if r.VCSRepositoryID != nil && !gone.held[*r.VCSRepositoryID] {
+			if r.VCSRepositoryID != nil && gone.ids[*r.VCSRepositoryID] {
 				s.ids.Remove(r.VCS.Repository)
 				r.VCSRepositoryID, r.VCSRevision = nil, ""
 			}
 		}
-		if first {
+		if gone.err != nil {
+			logger.Log.Warn().Str("error", sanitizeError(gone.err)).Int("repositories", len(gone.ids)).
+				Msg("Repositories not held; their calls are stored without one")
+		} else if first {
 			s.stamp(records...)
 		}
 		err = fn()

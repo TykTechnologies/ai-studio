@@ -158,6 +158,87 @@ func TestRepositories_AlwaysGone(t *testing.T) {
 	assert.EqualValues(t, 1500, recs[0].Cost)
 }
 
+// So it is if they cannot be held: the calls are stored without.
+func TestRepositories_HoldFails_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		h.repositories.stamp(vcsRecord(shopURL)) // from here on its id is known
+		require.NoError(t, db.Migrator().DropTable(&models.VCSRepository{}))
+
+		h.RecordChatRecord(context.Background(), vcsRecord(shopURL))
+		var recs []models.LLMChatRecord
+		require.Eventually(t, func() bool { return db.Find(&recs).Error == nil && len(recs) == 1 }, 10*time.Second, 10*time.Millisecond)
+		b := testEdgeBatch("k")
+		b.ChatRecords = append(b.ChatRecords, vcsRecord(shopURL))
+		stored, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+		assert.True(t, stored)
+		require.NoError(t, db.Find(&recs).Error)
+		require.Len(t, recs, 3)
+		for _, r := range recs {
+			assert.Nil(t, r.VCSRepositoryID)
+			assert.Empty(t, r.VCSRevision)
+		}
+	})
+}
+
+// A lock that another connection does not give up costs the repository too, not
+// the spend.
+func TestRepositories_HoldTimesOut_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	h := edgeBatchHandler(t, db)
+	h.repositories.stamp(vcsRecord(shopURL)) // from here on its id is known
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("lock_timeout", func(tx *gorm.DB) {
+		if tx.Statement.Table == "vcs_repositories" {
+			_ = tx.AddError(tx.Session(&gorm.Session{NewDB: true}).Exec("SET LOCAL lock_timeout = '100ms'").Error)
+		}
+	}))
+	other := db.Begin()
+	defer other.Rollback()
+	require.NoError(t, other.Exec("SELECT id FROM vcs_repositories FOR UPDATE").Error)
+
+	spend := func() *models.LLMChatRecord {
+		r := vcsRecord(shopURL)
+		r.Cost = 1500
+		return r
+	}
+	h.RecordChatRecord(context.Background(), spend())
+	var recs []models.LLMChatRecord
+	require.Eventually(t, func() bool { return db.Find(&recs).Error == nil && len(recs) == 1 }, 10*time.Second, 10*time.Millisecond)
+	stored, err := h.RecordEdgeBatch(context.Background(), &EdgeBatch{Key: "k", EdgeID: "e", ChatRecords: []*models.LLMChatRecord{spend()}})
+	require.NoError(t, err)
+	assert.True(t, stored)
+	require.NoError(t, db.Find(&recs).Error)
+	require.Len(t, recs, 2)
+	for _, r := range recs {
+		assert.EqualValues(t, 1500, r.Cost)
+		assert.Nil(t, r.VCSRepositoryID)
+		assert.Empty(t, r.VCSRevision)
+	}
+}
+
+// A record that the database refuses says nothing about its repository.
+func TestRepositories_StoreKeepsOthers(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := edgeBatchHandler(t, db)
+	refused, gone := vcsRecord(shopURL), vcsRecord(shopURL+"2")
+	h.repositories.stamp(refused, gone)
+	require.NoError(t, db.Exec("DELETE FROM vcs_repositories WHERE id = ?", *gone.VCSRepositoryID).Error)
+	id, rounds := *refused.VCSRepositoryID, 0
+	require.NoError(t, h.repositories.store([]*models.LLMChatRecord{refused, gone}, func() error {
+		rounds++
+		return db.Transaction(func(tx *gorm.DB) error {
+			return h.repositories.hold(tx, repositoryIDs([]*models.LLMChatRecord{gone})) // refused was not stored
+		})
+	}))
+	assert.Equal(t, 2, rounds)
+	assert.Equal(t, id, *refused.VCSRepositoryID)
+	require.NotNil(t, gone.VCSRepositoryID)
+	cached, ok := h.repositories.ids.Get(shopURL)
+	assert.True(t, ok)
+	assert.Equal(t, id, cached)
+}
+
 // Replicas store calls, and one deletes repositories all the time: no call names
 // one that is not there.
 func TestRepositories_PrunedWhileStored_Postgres(t *testing.T) {

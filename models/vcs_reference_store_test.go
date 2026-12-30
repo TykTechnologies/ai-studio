@@ -276,7 +276,9 @@ func TestPruneVCSRepositories_Held_Postgres(t *testing.T) {
 	require.NoError(t, pruner.Delete(&models.VCSRepository{}, 5).Error)
 	got := make(chan map[uint]bool, 1)
 	go func() {
-		held, err := models.HoldVCSRepositories(db, []uint{5})
+		tx := db.Begin()
+		defer tx.Rollback()
+		held, err := models.HoldVCSRepositories(tx, []uint{5})
 		assert.NoError(t, err)
 		got <- held
 	}()
@@ -287,6 +289,9 @@ func TestPruneVCSRepositories_Held_Postgres(t *testing.T) {
 	}
 	require.NoError(t, pruner.Commit().Error)
 	assert.Empty(t, <-got)
+
+	_, err = models.HoldVCSRepositories(db, []uint{5})
+	assert.Error(t, err, "without a transaction nothing is held")
 }
 
 // So it is on SQLite, also when the transaction has not written anything before.

@@ -126,7 +126,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
-			l.ID = 0
+			l.ID, l.Model.ID = 0, 0
 		}
 		for _, r := range b.ChatRecords {
 			r.ID = 0
