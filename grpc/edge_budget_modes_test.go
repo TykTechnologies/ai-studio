@@ -116,6 +116,24 @@ func TestBudgetSyncService_LogOnlyBudgets(t *testing.T) {
 	}
 }
 
+// The refusal of a project keeps its text and budget when the allocation of the
+// App's member, 0, is in log-only mode.
+func TestBudgetSyncService_ProjectBlocksLogOnlyMember(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	zero, project := 0.0, uint(7)
+	app := models.App{Name: "member", ManagedByProject: true, ProjectID: &project, Kind: models.AppKindProjectMember, MonthlyBudget: &zero}
+	require.NoError(t, s.db.Create(&app).Error)
+	member := models.ProjectMember{ProjectID: project, UserID: 1, AppID: &app.ID}
+	require.NoError(t, s.db.Create(&member).Error)
+	setBudgetMode(t, s.db, models.BudgetScopeProjectMember, member.ID, models.BudgetModeLogOnly)
+	s.restart(&fakeEdgeRefuser{refusals: map[uint]error{app.ID: &budget.Refusal{
+		Budget: "project monthly budget", Scope: models.BudgetScopeProject, ScopeID: project, Err: errors.New("project monthly budget exceeded"),
+	}}})
+	p, _ := s.sync()
+	assert.Equal(t, map[uint32]string{uint32(app.ID): "project monthly budget exceeded"}, p.Blocks)
+	assert.Equal(t, "project monthly budget", p.BlockBudgets[uint32(app.ID)].Budget)
+}
+
 // The configuration of edges has a log-only budget as none, but still the
 // spend, and its checksum shows that edges need the new one.
 func TestSnapshot_LogOnlyBudgets(t *testing.T) {

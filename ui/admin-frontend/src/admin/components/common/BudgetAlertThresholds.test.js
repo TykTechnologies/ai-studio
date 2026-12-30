@@ -165,7 +165,7 @@ describe("budget mode", () => {
     const text = screen.getByTestId("budget-alert-thresholds-mode-older-edges");
     expect(text).toHaveTextContent("eu-1");
     expect(text).toHaveTextContent(/still refuse requests after a switch to log-only/);
-    expect(text).toHaveTextContent(/do not enforce the budget after a switch back/);
+    expect(text).toHaveTextContent(/not enforce the budget after a switch back/);
   });
 
   it("says nothing about older Microgateways while the budget is enforced", async () => {

@@ -135,12 +135,16 @@ func appBudgetLogOnly(db *gorm.DB, app *models.App) (bool, error) {
 	return n > 0, err
 }
 
+// ownBudget reports whether b is an App's own, not that of its team or project.
+func ownBudget(b budget.BlockingBudget) bool {
+	return b.Scope == models.BudgetScopeApp || b.Scope == models.BudgetScopeProjectMember
+}
+
 // dropOwnBlocks takes the Apps out of the blocks whose own budget blocks them
 // in log-only mode; those of a team or project stay.
 func (m *edgeBudgetModes) dropOwnBlocks(blocks map[uint32]string, budgets map[uint32]budget.BlockingBudget) {
 	for id, b := range budgets {
-		own := b.Scope == models.BudgetScopeApp || b.Scope == models.BudgetScopeProjectMember
-		if set := m.ofApp(uint(id)); own && set != nil && set.Mode == models.BudgetModeLogOnly {
+		if set := m.ofApp(uint(id)); ownBudget(b) && set != nil && set.Mode == models.BudgetModeLogOnly {
 			delete(blocks, id)
 			delete(budgets, id)
 		}

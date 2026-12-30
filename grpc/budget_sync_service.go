@@ -425,8 +425,11 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 				// budget too, so a refusal calls the App's budget what it
 				// is: the member's allocation in the project.
 				if _, ok := blocks[uint32(app.ID)]; ok && app.Kind == models.AppKindProjectMember && app.MonthlyBudget != nil && *app.MonthlyBudget <= 0 {
-					blocks[uint32(app.ID)] = appBudgetScope(app) + " is 0"
-					if b, ok := blockBudgets[uint32(app.ID)]; ok {
+					b, known := blockBudgets[uint32(app.ID)]
+					if !known || ownBudget(b) { // else it is the project's: the member's is in log-only mode
+						blocks[uint32(app.ID)] = appBudgetScope(app) + " is 0"
+					}
+					if known && ownBudget(b) {
 						b.Budget = appBudgetScope(app)
 						blockBudgets[uint32(app.ID)] = b
 					}

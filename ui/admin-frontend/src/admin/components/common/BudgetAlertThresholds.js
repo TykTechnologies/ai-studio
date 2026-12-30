@@ -35,7 +35,7 @@ export const olderEdgesText = (edges, pushed) => {
     ? `These Microgateways are too old for log-only budgets: ${edges.map((e) => e.edge_id).join(", ")}.`
     : "Some connected Microgateways are too old for log-only budgets.";
   const change = pushed
-    ? " They apply a change of mode only when you push the configuration to them: until then they still refuse requests after a switch to log-only, and do not enforce the budget after a switch back."
+    ? " They may apply a change of mode only when you push the configuration to them: until then they can still refuse requests after a switch to log-only, and not enforce the budget after a switch back."
     : "";
   return `${which} In log-only mode they let requests through without counting them.${change}`;
 };
