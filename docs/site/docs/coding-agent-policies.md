@@ -184,7 +184,7 @@ In the Enterprise Edition, you can assign a policy to an agent type for the memb
 
 **What to know:**
 
-- **Whoever can change a team's members also decides which policy those people get.** Assigning a policy needs a full administrator, but adding someone to a team or removing them needs only the permission for [teams](./rbac.md) (`groups`). If team membership follows your identity provider at sign-in, its groups decide. Check who has these permissions before you give a team a looser policy.
+- **Whoever can change a team's members also decides which policy those people get.** Assigning a policy needs a full administrator, but adding someone to a team or removing them needs only write permission for [teams or users](./rbac.md) (`groups` or `users`). If team membership follows your identity provider at sign-in, its groups decide. Check who has these permissions before you give a team a looser policy.
 - **A team with a policy can't be deleted** (409), because its members would then get another policy or none. Remove the assignment first. This also applies to `DELETE /groups/by-external-id/{id}`, so a tool that manages your teams has to do the same.
 - **A change of team works like any other change of policy.** See [How long a change takes](#how-long-a-change-takes).
 - **[Files for managed machines](#files-for-managed-machines) don't know teams.** If the settings are all on the machine, install the files of the team's policy on its members' machines.
