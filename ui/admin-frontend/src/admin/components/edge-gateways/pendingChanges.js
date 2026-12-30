@@ -16,8 +16,6 @@ export const CHANGE_TYPES = [
   { type: 'semantic_router', label: 'Semantic routers', path: (id) => `/admin/semantic-routers/${id}` },
   { type: 'embedder', label: 'Embedders', path: (id) => `/admin/embedders/${id}` },
   { type: 'plugin', label: 'Plugins', path: (id) => `/admin/plugins/${id}` },
-  { type: 'oauth_client', label: 'OAuth clients', path: null },
-  { type: 'access_token', label: 'Access tokens', path: null },
 ];
 
 const TYPE_INDEX = new Map(CHANGE_TYPES.map((t, i) => [t.type, i]));
@@ -28,8 +26,7 @@ export const changeTypeLabel = (type) =>
 
 /**
  * Admin page for a change, or null when there is none to link to (deleted
- * objects have no page any more; tokens and OAuth clients have no page of
- * their own).
+ * objects have no page any more).
  */
 export const changeLink = (change) => {
   if (!change || change.change === 'deleted' || change.id == null) return null;

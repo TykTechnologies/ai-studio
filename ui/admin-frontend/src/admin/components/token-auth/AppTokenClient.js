@@ -428,7 +428,9 @@ export const AgentTokenApproval = ({ appId, ...props }) => {
  * reloads an agent that was kept (revoked, not deleted).
  * `agent` says that the App is an agent, for the texts.
  * `awaitingPortalApproval` shows the banner for an agent registered in the
- * portal whose SPIFFE ID or generated key awaits approval.
+ * portal whose SPIFFE ID or generated key awaits approval, or whose pending
+ * client is gone. `onApprovalShown(shown)` says whether the banner is there,
+ * once the client was loaded or could not be.
  */
 export const AppTokenClientPanel = ({
   appId,
@@ -440,6 +442,7 @@ export const AppTokenClientPanel = ({
   agent = projectAgent,
   onApproved,
   onRejected,
+  onApprovalShown,
 }) => {
   const client = useAppTokenClient({ appId, active: true });
   const issuers = useIssuerOptions(canWrite && !client.loadError);
@@ -447,6 +450,10 @@ export const AppTokenClientPanel = ({
   const { binding } = client;
   const changed = !sameClient(client.draft, toDraft(binding));
   const pendingClient = binding?.approval_status === PENDING;
+  const approvalShown = pendingClient || (awaitingPortalApproval && client.ready);
+  useEffect(() => {
+    if (client.ready) onApprovalShown?.(approvalShown);
+  }, [client.ready, approvalShown, onApprovalShown]);
 
   const save = async () => {
     setSaved(false);
@@ -460,7 +467,7 @@ export const AppTokenClientPanel = ({
   return (
     <Section title="OAuth client" description={DESCRIPTION} data-testid="token-client-panel">
       {client.loadError && <Alert severity="error">{client.loadError}</Alert>}
-      {(pendingClient || (awaitingPortalApproval && client.ready)) && (
+      {approvalShown && (
         <PendingBanner
           appId={appId}
           binding={pendingClient ? binding : null}
@@ -501,7 +508,7 @@ export const AppTokenClientPanel = ({
           <ClientError error={client.saveError} />
           {saved && !changed && (
             <Alert severity="success" sx={{ mb: 1 }}>
-              Saved. Edges get it on their next binding push.
+              Saved. Connected edge gateways get it within seconds; no push is needed.
             </Alert>
           )}
           <Box sx={{ mt: 1 }}>

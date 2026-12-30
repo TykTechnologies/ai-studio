@@ -3184,7 +3184,9 @@ type ConfigurationSnapshot struct {
 	// Tool and Datasource configurations
 	Tools       []*ToolConfig       `protobuf:"bytes,11,rep,name=tools,proto3" json:"tools,omitempty"`
 	Datasources []*DatasourceConfig `protobuf:"bytes,12,rep,name=datasources,proto3" json:"datasources,omitempty"`
-	// OAuth state for MCP authentication on edges
+	// OAuth state for MCP authentication on edges. Outside the checksum: an
+	// edge asks for a token it does not know (ValidateAccessToken) and gets
+	// its client with it.
 	OauthClients    []*OAuthClientConfig    `protobuf:"bytes,13,rep,name=oauth_clients,json=oauthClients,proto3" json:"oauth_clients,omitempty"`
 	AccessTokens    []*AccessTokenConfig    `protobuf:"bytes,14,rep,name=access_tokens,json=accessTokens,proto3" json:"access_tokens,omitempty"`
 	SemanticRouters []*SemanticRouterConfig `protobuf:"bytes,15,rep,name=semantic_routers,json=semanticRouters,proto3" json:"semantic_routers,omitempty"` // Enterprise: Semantic routers
@@ -3233,11 +3235,11 @@ type ConfigurationSnapshot struct {
 	ProjectSettings *ProjectSettingsConfig `protobuf:"bytes,25,opt,name=project_settings,json=projectSettings,proto3" json:"project_settings,omitempty"`
 	// Agent Apps (TAS-84 D1 option D): every agent App the snapshot's
 	// namespace may serve, whatever its status, with its approved identity
-	// bindings. Apps are outside the checksum, so an agent's status and
-	// bindings travel here, where they count: suspending, reactivating or
-	// revoking an agent, or changing its bindings, marks edges pending. An
-	// edge resolves a request's Agent from these and refuses a suspended or
-	// revoked one (agent_suspended). Edges released before it ignore it.
+	// bindings. Outside the checksum, as Apps are: connected edges get every
+	// change live (TokenBindingTable.agents, repaired by the heartbeat's
+	// agents_hash), so one never waits for a push. An edge resolves a
+	// request's Agent from these and refuses a suspended or revoked one
+	// (agent_suspended). Edges released before it ignore it.
 	AgentApps []*AgentAppConfig `protobuf:"bytes,26,rep,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
 	// user.id on the edge's live gateway spans (TAS-119, identity contract
 	// section 8), set only by an Enterprise hub whose own live spans carry

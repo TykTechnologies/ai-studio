@@ -47,11 +47,10 @@ func boundEntraAgent(db *gorm.DB, namespace string, issuerID uint, client string
 
 // snapshotAgentApps is the agent registry of a snapshot (TAS-84 znqr.12):
 // each agent App among apps (the snapshot's Apps), whatever its status, with
-// its approved identity bindings, ordered so the checksum is stable. Apps
-// are outside the checksum; this section is in it, so suspending,
-// reactivating or revoking an agent, or changing its bindings, marks edges
-// pending. Nil when there is no agent App, which leaves the checksum of a
-// namespace without agents as it was.
+// its approved identity bindings, ordered so that its hash is stable
+// (tokenbinding.AgentsHash). Like Apps it is outside the checksum:
+// connected edges get a change on the token binding stream
+// (namespaceAgentApps), without a push. Nil when there is no agent App.
 func snapshotAgentApps(db *gorm.DB, apps []models.App) ([]*pb.AgentAppConfig, error) {
 	var out []*pb.AgentAppConfig
 	byID := map[uint]*pb.AgentAppConfig{}

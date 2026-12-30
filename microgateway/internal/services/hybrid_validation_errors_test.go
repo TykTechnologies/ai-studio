@@ -156,3 +156,47 @@ func TestGatewayAdapter_KeepsValidationErrorClass(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "got %v", err)
 }
+
+// An access token this edge knows to be over is refused as such, without the
+// control plane, also where it is tried as a key: with the control plane
+// away that lookup would answer a retryable 503. What the edge does not hold
+// is still looked up, so it stays "cannot check right now".
+func TestHybridValidateAPIToken_EndedAccessToken(t *testing.T) {
+	revokedTokens = newRevokedAccessTokens() // the tests reuse tokens
+	h := newStaleGraceService(t, 0)
+	hub := &fakeEdgeClient{err: status.Error(codes.Unavailable, "hub down")}
+	h.SetEdgeClient(hub)
+	hold := func(n int, expires time.Duration) string {
+		token := mintedToken(n)
+		require.NoError(t, h.db.Create(&database.AccessTokenEdge{TokenHash: tokenHashOf(token), ClientID: "c", ExpiresAt: time.Now().Add(expires)}).Error)
+		return token
+	}
+	revoked := hold(702, time.Hour)
+	OAuthTokensRevokedHandler(h.db)(revokedEvent(t, revoked))
+
+	for name, tc := range map[string]struct {
+		value string
+		ended bool
+	}{
+		"held, expired":              {hold(701, -time.Second), true},
+		"revoked":                    {revoked, true},
+		"held, not expired":          {hold(703, time.Hour), false},
+		"access token not held":      {mintedToken(704), false},
+		"App key not known":          {"0123456789abcdef", false},
+		"the prefix of a token only": {coresvc.AccessTokenPrefix, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := hub.calls
+			_, err := h.ValidateAPIToken(tc.value)
+			assert.Equal(t, tc.ended, errors.Is(err, coresvc.ErrCredentialKnownBad), "%v", err)
+			assert.Equal(t, !tc.ended, errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "%v", err)
+			assert.Equal(t, !tc.ended, hub.calls > before, "the control plane is asked")
+		})
+	}
+
+	t.Run("its row cannot be read", func(t *testing.T) {
+		require.NoError(t, h.db.Migrator().DropTable(&database.AccessTokenEdge{}))
+		_, err := h.ValidateAPIToken(mintedToken(701))
+		assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	})
+}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"hash/maphash"
 	"math/rand/v2"
+	"net/http/httptest"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 )
@@ -305,6 +308,35 @@ func TestRecord_Threads(t *testing.T) {
 	assert.Equal(t, contextledger.DeltaFirst, en.Call.Delta)
 	assert.EqualValues(t, 2, en.Call.KeyID)
 	assert.EqualValues(t, 8, en.Call.TaxonomyVersionID)
+}
+
+// A call over a limit is counted as such, whether it is the request, the one
+// received or the answer.
+func TestRecord_TooLarge(t *testing.T) {
+	scrape := metrics.Init()
+	count := func() string {
+		w := httptest.NewRecorder()
+		scrape.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		return regexp.MustCompile(`aistudio_ledger_calls_total\{[^}]*outcome="too_large"[^}]*\} (\d+)`).FindString(w.Body.String())
+	}
+	e := newEdge(t, Options{})
+	big := body(t, say(nil, slices.Repeat([]string{"q"}, contextledger.MaxBlocks+1)...))
+	small := body(t, say(nil, "q"))
+	for _, change := range []func(c *Call){
+		func(c *Call) { c.Request = big },
+		func(c *Call) { c.Received = big },
+		func(c *Call) {
+			c.Response = func() ([]contextledger.Block, error) {
+				return contextledger.ReadResponse(contextledger.FormatAnthropic, []byte(`{"content":[`+strings.Repeat(`{},`, contextledger.MaxBlocks)+`{}]}`))
+			}
+		},
+	} {
+		before := count()
+		c := callOf(small)
+		change(c)
+		e.nothing(c)
+		assert.NotEqual(t, before, count())
+	}
 }
 
 func TestRecord_NoRows(t *testing.T) {

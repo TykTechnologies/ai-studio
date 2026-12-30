@@ -125,6 +125,8 @@ type API struct {
 	// authThrottle counts login, password-reset, registration and OAuth
 	// token attempts (C-L6).
 	authThrottle *authThrottle
+	// uploads limits the tool decisions that each user sends.
+	uploads *uploadLimiter
 	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
 	cimdFetcher *oauthcimd.Fetcher
 	// cimdKeyReads is what was last read from the documents of clients that
@@ -243,6 +245,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	api := &API{
 		authThrottle:     newAuthThrottle(),
+		uploads:          newUploadLimiter(),
 		cimdFetcher:      oauthcimd.NewFetcher(),
 		cimdKeyReads:     newCIMDKeyReads(),
 		webhooksFallback: webhooks.NewCommunityService(),
@@ -550,7 +553,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/setup", a.authThrottle.perIP(limitSettingsPerIP), a.getSignedInAgentSetup)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
-		signIn.POST("/tool-rules/decisions", a.authThrottle.perIP(limitDecisionsPerIP), a.handleToolDecisions)
+		signIn.POST("/tool-rules/decisions", a.handleToolDecisions) // with its own limits
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
