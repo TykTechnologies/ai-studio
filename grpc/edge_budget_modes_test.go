@@ -9,8 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -166,6 +169,7 @@ func TestSnapshot_LogOnlyBudgets(t *testing.T) {
 		assert.Equal(t, map[string]float64{"own": want, "member": want, "untouched": 10}, byName)
 		for i, w := range []float64{want, want, 10} {
 			app := apps[i]
+			require.NoError(t, models.ReadAppBudgetModes(db, &app))
 			assert.Equal(t, w, server.convertAppToProto(&app).MonthlyBudget, "pull on miss: %s", app.Name)
 		}
 		return snap.Checksum
@@ -181,6 +185,42 @@ func TestSnapshot_LogOnlyBudgets(t *testing.T) {
 	assert.NotEqual(t, before, trial)
 	set(models.BudgetModeEnforce)
 	assert.Equal(t, before, check(10))
+}
+
+// An edge that asks for one App gets an error if the mode of its budget cannot be
+// read, not a budget that may be log-only as a limit.
+func TestPullOnMiss_LogOnlyModeUnreadable(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	cred := &models.Credential{KeyID: "key", Secret: "secret-of-app", Active: true}
+	require.NoError(t, cred.Create(db))
+	ten := 10.0
+	app := models.App{Name: "own", CredentialID: cred.ID, IsActive: true, MonthlyBudget: &ten}
+	require.NoError(t, db.Create(&app).Error)
+	setBudgetMode(t, db, models.BudgetScopeApp, app.ID, models.BudgetModeLogOnly)
+
+	pull := map[string]func() (*pb.AppConfig, error){
+		"key": func() (*pb.AppConfig, error) {
+			r, err := server.ValidateToken(tokenCtx(server, "edge"), &pb.TokenValidationRequest{Token: "secret-of-app", EdgeId: "edge-001", EdgeNamespace: "edge"})
+			return r.GetApp(), err
+		},
+		"token client": func() (*pb.AppConfig, error) {
+			r, err := server.readyApp(uint32(app.ID))
+			return r.GetApp(), err
+		},
+	}
+	for name, get := range pull {
+		got, err := get()
+		require.NoError(t, err, name)
+		require.NotNil(t, got, name)
+		assert.Zero(t, got.MonthlyBudget, name)
+	}
+	require.NoError(t, db.Migrator().RenameTable("budget_behaviours", "gone"))
+	t.Cleanup(func() { _ = db.Migrator().RenameTable("gone", "budget_behaviours") })
+	for name, get := range pull {
+		got, err := get()
+		assert.Equal(t, codes.Internal, status.Code(err), name)
+		assert.Nil(t, got, name)
+	}
 }
 
 // A page of the credential sync reads the modes of all its Apps at once.

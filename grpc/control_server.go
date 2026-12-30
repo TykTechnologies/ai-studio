@@ -1472,6 +1472,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		Str("app_name", app.Name).
 		Msg("AI Studio control server: token validation successful")
 
+	if err := models.ReadAppBudgetModes(s.db, &app); err != nil {
+		logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: reading the mode of the App's budget failed during token validation")
+		return nil, status.Error(codes.Internal, "token validation failed")
+	}
 	response := &pb.TokenValidationResponse{
 		Valid:     true,
 		AppId:     uint32(app.ID),
@@ -3975,6 +3979,7 @@ func appSemanticRouterIDs(app *models.App) []uint32 {
 
 // convertAppToProto converts a models.App to a pb.AppConfig for pull-on-miss sync.
 // Note: CurrentPeriodUsage is set to 0 - the edge tracks budget locally via analytics.
+// The caller has read the mode of the App's budget (models.ReadAppBudgetModes).
 func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 	// Get associated LLM IDs
 	llmIDs := make([]uint32, len(app.LLMs))
@@ -3994,11 +3999,6 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		datasourceIDs[i] = uint32(ds.ID)
 	}
 
-	if app.MonthlyBudget != nil && app.BudgetLogOnly == nil {
-		if err := models.ReadAppBudgetModes(s.db, app); err != nil {
-			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Failed to read the mode of the App's budget; an older edge enforces it until its next configuration")
-		}
-	}
 
 	// Serialize metadata to JSON string
 	var metadataJSON string
