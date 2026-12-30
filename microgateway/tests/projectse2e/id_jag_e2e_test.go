@@ -113,23 +113,41 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 	code, body = served(issue())
 	require.Equal(t, http.StatusOK, code, "a token issued after the snapshot is looked up on the hub: %s", body)
 
-	// The Agent's own key switched off, its App on: the edge refuses the
-	// Agent by its other identities too. Without a configuration push.
+	// The Agent's own key switched off, its App on, without a configuration
+	// push. The edge misses that Studio revoked the Agent's tokens, and
+	// refuses the Agent all the same: a held token, and a new one.
+	s.loseRevocations.Store(true)
 	require.NoError(t, s.svc.DeactivateAppCredential(agent.ID))
-	assert.Eventually(t, func() bool { code, body = served(inSnapshot); return code == http.StatusForbidden },
-		10*time.Second, 100*time.Millisecond, "a held token is refused while the key is off: %d %s", code, body)
-	assert.Contains(t, body, authidentity.ErrAgentSuspended)
-	code, body = served(issue())
-	assert.Equal(t, http.StatusForbidden, code, "and so is a new one: %s", body)
-	assert.Contains(t, body, authidentity.ErrAgentSuspended)
-	require.NoError(t, agentkey.Approve(s.svc, agent.ID))
-	require.Eventually(t, func() bool { code, body = served(issue()); return code == http.StatusOK },
-		10*time.Second, 100*time.Millisecond, "a new token is served once the key is on again: %d %s", code, body)
+	for name, token := range map[string]string{"held": inSnapshot, "new": issue()} {
+		require.Eventually(t, func() bool { code, body = served(token); return code == http.StatusForbidden },
+			10*time.Second, 100*time.Millisecond, "a %s token is refused while the key is off", name)
+		assert.Contains(t, body, authidentity.ErrAgentSuspended, name)
+	}
+	require.Positive(t, s.lostRevocations.Load())
+	s.loseRevocations.Store(false)
+
+	// With the event (oauth.tokens.revoked), the edge drops the tokens it
+	// holds: they are invalid (401), and stay so once the key is on again.
+	reactivated := func() string {
+		t.Helper()
+		require.NoError(t, agentkey.Approve(s.svc, agent.ID))
+		token := issue()
+		require.Eventually(t, func() bool { code, _ = served(token); return code == http.StatusOK },
+			10*time.Second, 100*time.Millisecond, "a new token is served once the key is on again")
+		return token
+	}
+	revoked := reactivated()
+	require.NoError(t, s.svc.DeactivateAppCredential(agent.ID))
+	require.Eventually(t, func() bool { code, _ = served(revoked); return code == http.StatusUnauthorized },
+		10*time.Second, 100*time.Millisecond, "a revoked token is invalid")
+	held := reactivated()
+	code, _ = served(revoked)
+	assert.Equal(t, http.StatusUnauthorized, code, "the revoked one is not")
 
 	// Unbind the client: the Agent no longer accepts its ID-JAG tokens.
 	require.NoError(t, s.db.Delete(binding).Error)
 	s.push(t, e.id)
-	assert.Eventually(t, func() bool { code, _ = served(inSnapshot); return code == http.StatusUnauthorized },
+	require.Eventually(t, func() bool { code, _ = served(held); return code == http.StatusUnauthorized },
 		10*time.Second, 100*time.Millisecond, "an unbound client's token is refused")
 	code, body = served(issue())
 	assert.Equal(t, http.StatusUnauthorized, code, "the hub refuses a new token of an unbound client: %s", body)
