@@ -14,6 +14,7 @@ import {
 import { PrimaryButton } from "../../styles/sharedStyles";
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
+import { isMachineOnly } from "./machineOnly";
 import { useLoaded, useProjects } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
@@ -49,6 +50,8 @@ const MachinePackDialog = ({ policy, version, catalog, onClose }) => {
     value: form[name],
     onChange: (e) => setForm({ ...form, [name]: e.target.value }),
   });
+  const machineOnly = isMachineOnly(form.agent_type);
+  const delivery = machineOnly ? "machine" : form.delivery;
   const items = (labels) =>
     Object.entries(labels).map(([value, label]) => (
       <MenuItem key={value} value={value}>
@@ -63,6 +66,7 @@ const MachinePackDialog = ({ policy, version, catalog, onClose }) => {
       const file = await confirmation.run((confirmed) =>
         agentPolicyService.machinePack(policy.id, version, {
           ...form,
+          delivery,
           project_id: form.project_id || null,
           confirmed_agent_types: confirmed,
         }),
@@ -96,7 +100,13 @@ const MachinePackDialog = ({ policy, version, catalog, onClose }) => {
               <TextField {...field("platform")} label="Platform">
                 {items(PLATFORMS)}
               </TextField>
-              <TextField {...field("delivery")} label="Settings">
+              <TextField
+                {...field("delivery")}
+                value={delivery}
+                disabled={machineOnly}
+                label="Settings"
+                helperText={machineOnly ? `AI Studio does not send ${agentTypeName(form.agent_type, catalog)} its settings.` : undefined}
+              >
                 {items(DELIVERIES)}
               </TextField>
               {projects.length > 0 && (

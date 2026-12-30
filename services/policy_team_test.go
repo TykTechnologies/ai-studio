@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -73,6 +74,7 @@ func TestAssignTeamPolicy_Postgres(t *testing.T) {
 		assert.NotEmpty(t, first.Checksum)
 		assert.Equal(t, 2, assignTeam(t, s, codex, b, "one", 0).Priority, "a new team comes last")
 		assert.Equal(t, 1, assignTeam(t, s, claude, b, "one", 0).Priority, "each agent type has an order of its own")
+		assert.Equal(t, 1, assignTeam(t, s, models.AgentTypeOpenCode, b, "one", 0).Priority)
 
 		// Another pack for the same team keeps its place.
 		change, err := s.AssignTeam(TeamPolicyInput{AgentType: codex, GroupID: a, PackID: "two"})
@@ -124,7 +126,6 @@ func TestAssignTeamPolicy_Refused(t *testing.T) {
 		"unknown team":       {AgentType: models.AgentTypeCodex, GroupID: 99, PackID: "eng"},
 		"unknown pack":       {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "nope"},
 		"nothing published":  {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "draft"},
-		"not offered":        {AgentType: models.AgentTypeOpenCode, GroupID: team, PackID: "eng"},
 		"priority 0":         {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "eng", Priority: &zero},
 		"priority too high":  {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "eng", Priority: &huge},
 	} {
@@ -328,13 +329,78 @@ func TestDeleteTeam_Twice_Postgres(t *testing.T) {
 	})
 }
 
+// policyCallers are all that ask which policy a user gets.
+type policyCallers struct {
+	*policySignIns
+	settings *ManagedSettingsService
+	bundles  *toolrules.Bundles
+}
+
+func newPolicyCallers(t *testing.T, db *gorm.DB) *policyCallers {
+	t.Helper()
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
+	return &policyCallers{newPolicySignIns(t, db), NewManagedSettingsService(db), toolrules.NewBundles(db)}
+}
+
+// agree checks that a new token, the served settings, the tool rules, the setup
+// and the policy status name the same version for a user.
+func (s *policyCallers) agree(t *testing.T, agentType string, projectID *uint, userID uint, pack, version string) {
+	t.Helper()
+	want := PolicyVersionRef{PackID: pack, Version: version}
+	binding, _, err := signInBinding(s.db, tokenGrant{clientID: models.SignInClientID(agentType), userID: userID, projectID: projectID})
+	require.NoError(t, err)
+	assert.Equal(t, want, PolicyVersionRef{PackID: binding.PolicyID, Version: binding.PolicyVersion}, "token of %s", agentType)
+	published, err := getPolicyPackVersion(s.db, pack, version)
+	require.NoError(t, err)
+
+	serve := []func(*uint, uint, string, string) (*ManagedSettings, error){s.settings.ForCodex}
+	if agentType == models.AgentTypeClaudeCode {
+		serve = []func(*uint, uint, string, string) (*ManagedSettings, error){s.settings.ForClaudeCode, s.settings.ForClaudeCodeHelper}
+	}
+	for _, f := range serve {
+		got, err := f(projectID, userID, exampleStudio, exampleSignIn(agentType))
+		require.NoError(t, err)
+		assert.Equal(t, want, PolicyVersionRef{PackID: got.PackID, Version: got.PackVersion}, "settings of %s", agentType)
+	}
+
+	var id uint
+	if projectID != nil {
+		id = *projectID
+	}
+	bundle := s.bundle(t, agentType, projectID, userID)
+	assert.Equal(t, want, PolicyVersionRef{PackID: bundle.PackID, Version: bundle.Version}, "tool rules of %s", agentType)
+	assert.Equal(t, published.Checksum, bundle.Checksum)
+
+	_, setup, err := setupPolicy(s.db, agentType, id, userID)
+	require.NoError(t, err)
+	assert.Equal(t, want, PolicyVersionRef{PackID: setup.PackID, Version: setup.PackVersion}, "setup of %s", agentType)
+
+	now := time.Now().UTC()
+	require.NoError(t, s.db.Where("family_id = 'agree'").Delete(&models.PolicyClient{}).Error)
+	require.NoError(t, s.db.Create(&models.PolicyClient{FamilyID: "agree", UserID: userID, AgentType: agentType, ProjectID: projectID,
+		AssignedAt: now, TokenIssuedAt: now.Add(time.Minute), TokenTTLSeconds: 3600, ExpiresAt: now.Add(time.Hour)}).Error)
+	assert.Equal(t, &want, s.list(t, PolicyClientFilter{})[0].Assigned, "status of %s", agentType)
+	require.NoError(t, s.db.Where("family_id = 'agree'").Delete(&models.PolicyClient{}).Error)
+}
+
+// bundle is the signed tool rules of a user, checked as the hook does.
+func (s *policyCallers) bundle(t *testing.T, agentType string, projectID *uint, userID uint) *toolrule.Bundle {
+	t.Helper()
+	signed, err := s.bundles.For(agentType, projectID, userID)
+	require.NoError(t, err)
+	keys, err := toolrules.Keys(s.db)
+	require.NoError(t, err)
+	b, err := toolrule.Verify(signed.Raw, keys.Public, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, []string{signed.PackID, signed.Version}, []string{b.PackID, b.Version})
+	return b
+}
+
 // For one user the token, the served settings, the tool rules, the setup and the
 // policy status name the same pack and version, whichever assignment applies.
 func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		s := newPolicySignIns(t, db)
-		t.Setenv("TYK_AI_SECRET_KEY", "test-secret")
-		settings, bundles := NewManagedSettingsService(db), toolrules.NewBundles(db)
+		s := newPolicyCallers(t, db)
 		project := models.Project{Name: "Atlas", BudgetCode: "atlas", Status: models.ProjectStatusActive}
 		require.NoError(t, db.Create(&project).Error)
 		require.NoError(t, db.Create(&models.ProjectMember{ProjectID: project.ID, UserID: s.user.ID, Status: models.ProjectMemberActive}).Error)
@@ -348,45 +414,13 @@ func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {
 			}
 		}
 		for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
-			signIn := exampleSignIn(agentType)
 			var ids []func() error
 			unassign := func(remove func(uint) (*models.AgentPolicyAssignment, error), id uint) {
 				ids = append(ids, func() error { _, err := remove(id); return err })
 			}
 			check := func(projectID *uint, pack, version string) {
 				t.Helper()
-				want := PolicyVersionRef{PackID: pack, Version: version}
-				binding, _, err := signInBinding(db, tokenGrant{clientID: models.SignInClientID(agentType), userID: s.user.ID, projectID: projectID})
-				require.NoError(t, err)
-				assert.Equal(t, want, PolicyVersionRef{PackID: binding.PolicyID, Version: binding.PolicyVersion}, "token of %s", agentType)
-
-				serve := []func(*uint, uint, string, string) (*ManagedSettings, error){settings.ForCodex}
-				if agentType == models.AgentTypeClaudeCode {
-					serve = []func(*uint, uint, string, string) (*ManagedSettings, error){settings.ForClaudeCode, settings.ForClaudeCodeHelper}
-				}
-				for _, f := range serve {
-					got, err := f(projectID, s.user.ID, exampleStudio, signIn)
-					require.NoError(t, err)
-					assert.Equal(t, want, PolicyVersionRef{PackID: got.PackID, Version: got.PackVersion}, "settings of %s", agentType)
-				}
-
-				var id uint
-				if projectID != nil {
-					id = *projectID
-				}
-				bundle, err := bundles.For(agentType, projectID, s.user.ID)
-				require.NoError(t, err)
-				assert.Equal(t, want, PolicyVersionRef{PackID: bundle.PackID, Version: bundle.Version}, "tool rules of %s", agentType)
-
-				_, setup, err := setupPolicy(db, agentType, id, s.user.ID)
-				require.NoError(t, err)
-				assert.Equal(t, want, PolicyVersionRef{PackID: setup.PackID, Version: setup.PackVersion}, "setup of %s", agentType)
-
-				now := time.Now().UTC()
-				require.NoError(t, db.Where("1 = 1").Delete(&models.PolicyClient{}).Error)
-				require.NoError(t, db.Create(&models.PolicyClient{FamilyID: "f", UserID: s.user.ID, AgentType: agentType, ProjectID: projectID,
-					AssignedAt: now, TokenIssuedAt: now, TokenTTLSeconds: 3600, ExpiresAt: now.Add(time.Hour)}).Error)
-				assert.Equal(t, &want, s.list(t, PolicyClientFilter{})[0].Assigned, "status of %s", agentType)
+				s.agree(t, agentType, projectID, s.user.ID, pack, version)
 			}
 			a, err := s.packs.Assign(agentType, nil, "studio", agentType)
 			require.NoError(t, err)

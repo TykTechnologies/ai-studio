@@ -79,13 +79,17 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: AgentTraceSpanEndUserIndex, On: "ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''"},
 	// The versions of tool definitions and instruction files (IntegrityVersion):
 	// for the retention those nobody approved, and those that name a call; for
-	// an erasure those that name one of its calls.
+	// an erasure those that name one of its calls; and the approved ones of a tool
+	// or file, of which a client can send any number of others. A query must use
+	// approvedSQL.
 	{Name: "idx_tool_definition_pins_status_seen", On: "ON tool_definition_pins (status, last_seen_at)"},
 	{Name: "idx_tool_definition_pins_call_seen", On: "ON tool_definition_pins (last_seen_at) WHERE last_span_id IS NOT NULL"},
 	{Name: "idx_tool_definition_pins_call", On: "ON tool_definition_pins (last_app_id, last_span_id)"},
+	{Name: "idx_tool_definition_pins_approved", On: "ON tool_definition_pins (namespace, agent_type, wire_format, server, tool) WHERE status = 'approved'"},
 	{Name: "idx_instruction_file_versions_status_seen", On: "ON instruction_file_versions (status, last_seen_at)"},
 	{Name: "idx_instruction_file_versions_call_seen", On: "ON instruction_file_versions (last_seen_at) WHERE last_span_id IS NOT NULL"},
 	{Name: "idx_instruction_file_versions_call", On: "ON instruction_file_versions (last_app_id, last_span_id)"},
+	{Name: "idx_instruction_file_versions_approved", On: "ON instruction_file_versions (namespace, name) WHERE status = 'approved'"},
 }
 
 // AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
@@ -149,23 +153,26 @@ func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 // ConcurrentIndexesReady reports whether every ConcurrentIndexes entry
 // exists and, on Postgres, is valid (a build has finished).
 func ConcurrentIndexesReady(ctx context.Context, db *gorm.DB) (bool, error) {
-	db = db.WithContext(ctx)
 	for _, idx := range ConcurrentIndexes {
-		if db.Dialector.Name() != "postgres" {
-			var n int64
-			if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", idx.Name).Scan(&n).Error; err != nil {
-				return false, fmt.Errorf("check index %s: %w", idx.Name, err)
-			}
-			if n == 0 {
-				return false, nil
-			}
-			continue
-		}
-		if _, valid, err := concurrentIndexState(db, idx.Name); err != nil || !valid {
+		if ready, err := ConcurrentIndexReady(ctx, db, idx.Name); err != nil || !ready {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// ConcurrentIndexReady reports so for the one with this name.
+func ConcurrentIndexReady(ctx context.Context, db *gorm.DB, name string) (bool, error) {
+	db = db.WithContext(ctx)
+	if db.Dialector.Name() == "postgres" {
+		_, valid, err := concurrentIndexState(db, name)
+		return valid, err
+	}
+	var n int64
+	if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&n).Error; err != nil {
+		return false, fmt.Errorf("check index %s: %w", name, err)
+	}
+	return n > 0, nil
 }
 
 // EnsureConcurrentIndex creates idx if it is missing, and returns when it

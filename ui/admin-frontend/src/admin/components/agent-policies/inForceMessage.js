@@ -7,6 +7,7 @@ export const inForceMessage = (version, catalog) => {
     severity: refused.length > 0 ? "warning" : "success",
     lines: [
       `Version ${version.version} is now the current version.`,
+      ...(version.ended_rollout ? [`The rollout of version ${version.ended_rollout.version} has ended.`] : []),
       ...(version.note ? [version.note] : []),
       ...refused.map((a) => `${agentTypeName(a.agent_type, catalog)} gets no settings: ${a.refused}`),
     ],

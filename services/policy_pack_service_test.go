@@ -90,7 +90,7 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		assert.NotEqual(t, v1.Checksum, v2.Checksum)
 		allAt(v2)
 
-		back, err := s.Rollback("eng", "1")
+		back, _, err := s.Rollback("eng", "1", 1)
 		require.NoError(t, err)
 		allAt(back)
 		assert.Equal(t, v1.Checksum, back.Checksum)
@@ -198,7 +198,7 @@ func TestPolicyPackRefusals(t *testing.T) {
 	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 	_, err = s.Versions("nope")
 	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
-	_, err = s.Rollback("ok", "2")
+	_, _, err = s.Rollback("ok", "2", 1)
 	assert.ErrorIs(t, err, ErrPolicyPackVersionNotFound)
 
 	pack, err := s.Get("ok")
@@ -253,7 +253,7 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		_, err = s.Assign("", &project.ID, "eng")
 		require.NoError(t, err)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		refused(err)
 		as, err := s.Assignments("eng")
 		require.NoError(t, err)
@@ -262,11 +262,11 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 
 		older.PolicyFormat = new(int)
 		require.NoError(t, db.Save(older).Error)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		refused(err) // a number that is too low
 
 		require.NoError(t, db.Delete(older).Error)
-		_, err = s.Rollback("eng", "1")
+		_, _, err = s.Rollback("eng", "1", 1)
 		require.NoError(t, err)
 		_, err = s.Assign(models.AgentTypeClaudeCode, nil, "eng")
 		require.NoError(t, err)
@@ -299,7 +299,7 @@ func TestPolicyLocksNeedEnterprise(t *testing.T) {
 	insertLockedVersion(t, db, "eng")
 
 	_, publishErr := s.Publish("eng", []byte(policyLock), 1)
-	_, rollbackErr := s.Rollback("eng", "1")
+	_, _, rollbackErr := s.Rollback("eng", "1", 1)
 	pack, err := s.Get("eng")
 	require.NoError(t, err)
 	if config.IsEnterprise() {

@@ -142,6 +142,10 @@ const (
 	// it has no such setting, no rules of the kind that an entry needs, or
 	// rules that allow more than the entry says.
 	WarnNotEnforced WarningCode = "not_enforced"
+	// WarnExposes: whatever the policy says, the agent can be made to send
+	// prompts or credentials to another address. Where the section is locked,
+	// the admin confirms it like WarnNotEnforced.
+	WarnExposes WarningCode = "exposes"
 	// WarnRequires: it only works under a condition that the compiler cannot
 	// check, which the message names.
 	WarnRequires WarningCode = "requires"

@@ -333,6 +333,15 @@ func recordSessionRepositories(tx *gorm.DB, keys []SessionKey, of map[SessionKey
 	if err != nil {
 		return err
 	}
+	var ids []uint
+	for _, k := range wanted {
+		ids = slices.AppendSeq(ids, maps.Keys(of[k]))
+	}
+	slices.Sort(ids)
+	held, err := HoldVCSRepositories(tx, slices.Compact(ids))
+	if err != nil {
+		return err
+	}
 	var rows []*WorkUnitRepository
 	for _, k := range wanted {
 		u := stored[k]
@@ -340,10 +349,16 @@ func recordSessionRepositories(tx *gorm.DB, keys []SessionKey, of map[SessionKey
 			return fmt.Errorf("a session of App %d is not stored", k.AppID)
 		}
 		for _, id := range slices.Sorted(maps.Keys(of[k])) {
+			if !held[id] {
+				continue // deleted with the records that named it
+			}
 			row := *of[k][id]
 			row.WorkUnitID = u.ID
 			rows = append(rows, &row)
 		}
+	}
+	if len(rows) == 0 {
+		return nil
 	}
 	return tx.Clauses(extendWorkUnitRepository).CreateInBatches(rows, 100).Error
 }

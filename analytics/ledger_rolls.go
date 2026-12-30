@@ -9,8 +9,13 @@ import (
 )
 
 // storeChatRecords inserts records and requests the context ledger's rollups of
-// their sessions.
+// their sessions. It can run again after an attempt that was rolled back.
 func (h *DatabaseHandler) storeChatRecords(records []*models.LLMChatRecord) error {
+	for _, r := range records {
+		if r != nil { // that attempt assigned ids, which other records can have by now
+			r.ID, r.Model.ID = 0, 0
+		}
+	}
 	on := false
 	if h.ledgerRollups {
 		var err error
@@ -18,11 +23,14 @@ func (h *DatabaseHandler) storeChatRecords(records []*models.LLMChatRecord) erro
 			logRollsNotRequested(err, records, nil)
 		}
 	}
-	if !on {
-		return h.db.CreateInBatches(records, 100).Error
-	}
+	repositories := repositoryIDs(records)
+	// One transaction in every case, whatever the settings of a host's database: a
+	// repeated attempt must not find some of the records stored.
 	return h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.CreateInBatches(records, 100).Error; err != nil {
+			return err
+		}
+		if err := h.repositories.hold(tx, repositories); err != nil || !on {
 			return err
 		}
 		tryRolls(tx, records, nil, func(sp *gorm.DB) error {

@@ -7,13 +7,14 @@ Answers of the usage and cost APIs of Anthropic, OpenAI, GitHub Copilot and Grok
 Each file is one request and its answer:
 - `source`: where the shape comes from. `recorded`: seen in a real answer. `published example`: copied from the vendor's example. `from the docs`: built from the vendor's description, because there was no example or no real answer.
 - `verified`: `true` only for `recorded`.
+- `recorded`: the day on which the real answer was seen. Files that were not recorded don't have it.
 - `docs`, `note`: the vendor's page, and anything that differs from the real answer.
-- `request`, `response`: `response.body` is the JSON body; `response.body_text` is used when the body is not one JSON document.
+- `request`, `response`: `request.path` is a path on the vendor's API. In the files for the Copilot report download it is a whole URL, because the download is on another host. `response.body` is the JSON body; `response.body_text` is used when the body is not one JSON document.
 
 | Folder | Checked against the real service |
 |---|---|
 | `anthropic` | Yes, except 429 |
-| `openai-platform` | Paging, empty day, users and errors. A day with usage and a day with costs are published examples: neither was seen in the recorded answers. |
+| `openai-platform` | Yes, except 429. `usage-day.json` and `costs-day.json` are published examples without groups; the `-grouped-day` files have the shape that was seen. |
 | `github-copilot` | Yes, except 429, seat paging and AI credit rows |
 | `grok-build` | No: no team key |
 | `chatgpt-codex` | No: no workspace admin key |
@@ -45,12 +46,12 @@ No Anthropic API was found that reports the price of a Claude seat.
 `GET /v1/organization/usage/completions` and `/v1/organization/costs`, with `Authorization: Bearer <admin key>`.
 
 - **Key:** a project key gets 403, with `error` as a string; an invalid key gets 401, with `error` as an object (both seen).
-- **User:** `user_id`; `/v1/organization/users` turns it into an email address.
+- **User:** `user_id`; `/v1/organization/users` turns it into an email address. It is paged with `after`, the `last_id` of the page before. A row can have a user who is not in that list (seen); its `user_email` in the costs is null.
 - **Codex:** no field separates Codex from other API use.
-- **Cost:** in currency units, **not cents**.
+- **Cost:** in currency units, **not cents**, as a JSON number that can have an exponent, such as `1e-05` (seen). There is a row for each `line_item`, although the request does not group by it (seen).
 - **Paging:** `limit` counts time buckets, not rows. `has_more`, and `next_page` sent back as `page`. A bucket without use has empty `results`.
 - **Range:** 31 daily buckets per request for usage, 180 for costs.
-- **Delay:** not documented. Two small Codex runs were not in the report 17 minutes later.
+- **Delay:** not documented. Two small Codex runs were not in the report 17 minutes later, and a day later there was use in it.
 - **Rate limit:** not documented, and no rate-limit headers were seen.
 
 ## GitHub Copilot

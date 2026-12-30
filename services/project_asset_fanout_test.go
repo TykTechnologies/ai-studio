@@ -81,7 +81,7 @@ func TestApplyMemberAppAssets(t *testing.T) {
 	}
 	var moved int64
 	require.NoError(t, svc.DB.Model(&models.App{}).Where("id IN ? AND updated_at > ?", appIDs, before).Count(&moved).Error)
-	assert.EqualValues(t, 50, moved, "every App shows in pending changes")
+	assert.EqualValues(t, 50, moved, "every App's updated_at moves")
 	var cap models.App
 	require.NoError(t, svc.DB.First(&cap, appIDs[3]).Error)
 	assert.Empty(t, cap.GuardrailCapability)
@@ -136,18 +136,15 @@ func TestApplyMemberAppAssets_Refusals(t *testing.T) {
 	assert.NoError(t, run(nil, nil))
 }
 
-func TestEdgeReachAndPendingProjectApps(t *testing.T) {
-	svc, p, appIDs, llm, _ := fanOutFixture(t, 2)
+func TestEdgeReach(t *testing.T) {
+	svc, _, appIDs, _, _ := fanOutFixture(t, 2)
 	ctx := context.Background()
 
-	// No edges: nothing reaches one, nothing is pending.
+	// No edges: nothing reaches one.
 	n, ns, err := svc.EdgeReach(ctx, appIDs)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Empty(t, ns)
-	pending, err := svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	assert.Empty(t, pending)
 
 	require.NoError(t, svc.DB.Create(&models.EdgeInstance{EdgeID: "e-default", Namespace: ""}).Error)
 	require.NoError(t, svc.DB.Create(&models.EdgeInstance{EdgeID: "e-eu", Namespace: "eu"}).Error)
@@ -158,97 +155,4 @@ func TestEdgeReachAndPendingProjectApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Equal(t, []string{"default", "eu"}, ns)
-
-	// Pushed a minute ago; then an ordinary App is pinned to the project
-	// and the member Apps change.
-	pushed := time.Now().Add(-time.Minute)
-	for _, name := range []string{"default", "eu"} {
-		require.NoError(t, svc.DB.Create(&models.NamespaceSyncStatus{Namespace: name, ExpectedChecksum: "x", ConfigVersion: "1",
-			LastConfigChange: pushed, LastPushAt: &pushed}).Error)
-	}
-	old := pushed.Add(-time.Hour)
-	require.NoError(t, svc.DB.Model(&models.App{}).Where("id IN ?", appIDs).UpdateColumns(map[string]interface{}{"created_at": old, "updated_at": old}).Error)
-	pin := p.ID
-	pinned := &models.App{Name: "pinned", UserID: 1, ProjectID: &pin, Namespace: "eu"}
-	require.NoError(t, svc.DB.Create(pinned).Error)
-	require.NoError(t, svc.DB.Transaction(func(tx *gorm.DB) error {
-		_, err := svc.ApplyMemberAppAssets(ctx, tx, appIDs, []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID)}, 0)
-		return err
-	}))
-
-	pending, err = svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	byID := map[uint]projects.PendingApp{}
-	for _, a := range pending {
-		byID[a.AppID] = a
-	}
-	require.Len(t, byID, 2, "the us App reaches no edge")
-	assert.True(t, byID[appIDs[0]].Member)
-	assert.Equal(t, PendingChangeUpdated, byID[appIDs[0]].Change)
-	assert.Equal(t, []string{"default", "eu"}, byID[appIDs[0]].Namespaces)
-	assert.False(t, byID[pinned.ID].Member)
-	assert.Equal(t, PendingChangeCreated, byID[pinned.ID].Change)
-	assert.Equal(t, []string{"eu"}, byID[pinned.ID].Namespaces)
-
-	// After a push nothing waits; a deletion after it does.
-	now := time.Now().Add(time.Second)
-	require.NoError(t, svc.DB.Model(&models.NamespaceSyncStatus{}).Where("1 = 1").Update("last_push_at", now).Error)
-	pending, err = svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	assert.Empty(t, pending)
-	require.NoError(t, svc.DB.Model(&models.App{}).Where("id = ?", pinned.ID).UpdateColumn("deleted_at", now.Add(time.Second)).Error)
-	pending, err = svc.PendingProjectApps(ctx, p.ID)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	assert.Equal(t, PendingChangeDeleted, pending[0].Change)
-}
-
-func TestPendingProjectCounts(t *testing.T) {
-	svc, p, appIDs, _, _ := fanOutFixture(t, 2)
-	ctx := context.Background()
-	other := &models.Project{Name: "Gemini", BudgetCode: "GEM-3", Status: models.ProjectStatusActive}
-	require.NoError(t, svc.DB.Create(other).Error)
-	quiet := &models.Project{Name: "Mercury", BudgetCode: "MER-1", Status: models.ProjectStatusActive}
-	require.NoError(t, svc.DB.Create(quiet).Error)
-
-	// No edges: nothing is pending.
-	counts, err := svc.PendingProjectCounts(ctx, nil)
-	require.NoError(t, err)
-	assert.Empty(t, counts)
-
-	// Never pushed: every live App reaching an edge is pending.
-	require.NoError(t, svc.DB.Create(&models.EdgeInstance{EdgeID: "e-default", Namespace: ""}).Error)
-	oid := other.ID
-	pinned := &models.App{Name: "gemini-pinned", UserID: 1, ProjectID: &oid}
-	require.NoError(t, svc.DB.Create(pinned).Error)
-	require.NoError(t, svc.DB.Create(&models.App{Name: "no-project", UserID: 1}).Error)
-	elsewhere := &models.App{Name: "us-only", UserID: 1, ProjectID: &oid, Namespace: "us"}
-	require.NoError(t, svc.DB.Create(elsewhere).Error)
-
-	counts, err = svc.PendingProjectCounts(ctx, nil)
-	require.NoError(t, err)
-	assert.Equal(t, map[uint]int{p.ID: len(appIDs), other.ID: 1}, counts, "every project; Apps reaching no edge and Apps of no project are not counted")
-	counts, err = svc.PendingProjectCounts(ctx, []uint{other.ID, quiet.ID})
-	require.NoError(t, err)
-	assert.Equal(t, map[uint]int{other.ID: 1}, counts, "only the projects named; one with nothing pending is left out")
-	counts, err = svc.PendingProjectCounts(ctx, []uint{})
-	require.NoError(t, err)
-	assert.Empty(t, counts, "no projects named")
-
-	// The counts agree with the per-project listing.
-	for _, id := range []uint{p.ID, other.ID} {
-		listed, err := svc.PendingProjectApps(ctx, id)
-		require.NoError(t, err)
-		all, err := svc.PendingProjectCounts(ctx, nil)
-		require.NoError(t, err)
-		assert.Equal(t, len(listed), all[id])
-	}
-
-	// After a push nothing waits.
-	now := time.Now().Add(time.Second)
-	require.NoError(t, svc.DB.Create(&models.NamespaceSyncStatus{Namespace: "default", ExpectedChecksum: "x", ConfigVersion: "1",
-		LastConfigChange: now, LastPushAt: &now}).Error)
-	counts, err = svc.PendingProjectCounts(ctx, nil)
-	require.NoError(t, err)
-	assert.Empty(t, counts)
 }

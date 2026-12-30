@@ -53,8 +53,8 @@ export const useProjects = (wanted) => useNames(fetchProjects, P.PROJECTS_READ, 
  * without the permission to read them, their IDs show.
  */
 export const useAssignedProjects = (assignments) => useProjects(assignments.some((a) => a.project_id));
-export const useAssignedTeams = (assignments) =>
-  useNames(fetchTeams, P.GROUPS_READ, assignments.some((a) => a.group_id));
+export const useTeams = (wanted) => useNames(fetchTeams, P.GROUPS_READ, wanted);
+export const useAssignedTeams = (assignments) => useTeams(assignments.some((a) => a.group_id));
 
 /**
  * What fetch returns, with { data, error, reload }. An answer that a newer
@@ -83,12 +83,16 @@ export const useLoaded = (fetch) => {
   return { ...state, reload };
 };
 
-/** A policy with its versions, newest first, and its assignments. */
+/**
+ * A policy with its versions, newest first, its assignments, and the rollout
+ * that is active, if any.
+ */
 export const fetchPolicy = async (id) => {
-  const [policy, versions, assignments] = await Promise.all([
+  const [policy, versions, assignments, rollouts] = await Promise.all([
     agentPolicyService.get(id),
     agentPolicyService.versions(id),
     agentPolicyService.assignments(id),
+    agentPolicyService.rollouts(id),
   ]);
-  return { policy, versions, assignments };
+  return { policy, versions, assignments, rollout: rollouts.find((r) => r.state === "active") };
 };

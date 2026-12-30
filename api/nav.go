@@ -152,6 +152,7 @@ func adminNav(in navInputs) []NavItem {
 		// From the context ledger, which only the Enterprise Edition has.
 		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
 		when(in.enterprise, page("what-if", "What-if", "/admin/what-if", r("analytics"))),
+		when(in.enterprise, page("vendor-usage", "Vendor usage", "/admin/vendor-usage", r("vendor-usage"))),
 	))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true

@@ -306,7 +306,7 @@ func TestInstructionFiles_NotKeptOut(t *testing.T) {
 	files, left = InstructionFiles(block(many, func(i int) string { return "x\u202e" }), 0, limit)
 	assert.Len(t, files, limit)
 	assert.Equal(t, limit+1, left)
-	assert.True(t, hides(files[limit-1].Flags))
+	assert.True(t, Hides(files[limit-1].Flags))
 }
 
 // A name that is no text at all is cut too.

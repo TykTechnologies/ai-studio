@@ -18,7 +18,7 @@ import (
 // maxCached bounds the cache of Bundles, which starts over when it is full.
 const maxCached = 256
 
-var errChanged = errors.New("another version was put in force meanwhile")
+var errChanged = errors.New("another policy was put in force meanwhile")
 
 // Signed is a signed bundle for a client.
 type Signed struct {
@@ -74,13 +74,19 @@ func (s *Bundles) bundle(agentType string, projectID *uint, userID uint) (*Signe
 	if assigned {
 		key.packID, key.version, key.checksum = a.PackID, a.PackVersion, a.Checksum
 	}
-	current := ""
-	if key.issued, current, err = issued(s.db, key.packID, s.now()); err != nil {
+	if key.issued, err = issued(s.db, key.packID, s.now()); err != nil {
 		return nil, err
 	}
-	if current != key.version {
-		// It must not say that it is from after the change.
-		return nil, fmt.Errorf("policy pack %q version %s: %w", key.packID, key.version, errChanged)
+	if assigned {
+		// It must not say that it is from after a change that it lacks. The
+		// version is this user's: in a rollout others have another one.
+		now, err := models.ResolveAgentPolicy(s.db, agentType, projectID, userID)
+		if err != nil && !errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
+			return nil, err
+		}
+		if err != nil || now.PackID != a.PackID || now.PackVersion != a.PackVersion {
+			return nil, fmt.Errorf("policy pack %q version %s: %w", key.packID, key.version, errChanged)
+		}
 	}
 	s.mu.Lock()
 	out := s.cached[key]
@@ -115,35 +121,35 @@ func (s *Bundles) bundle(agentType string, projectID *uint, userID uint) (*Signe
 
 // issued is the time that a bundle or seed of a pack says it is from: the start
 // of now's day in UTC, or the last change of the pack or its assignments if
-// that was later. Publishing and rolling back change the pack.
+// that was later. Publishing, rolling back and every change of a rollout change
+// the pack.
 //
 // So replicas serve the same bytes, a client that keeps asking gets a new
 // bundle every day, long before the one it has expires, and a seed is newer
-// than any bundle from before the change. current is the version that the pack
-// had at that time.
-func issued(db *gorm.DB, packID string, now time.Time) (at time.Time, current string, err error) {
-	at = now.UTC().Truncate(24 * time.Hour)
+// than any bundle from before the change.
+func issued(db *gorm.DB, packID string, now time.Time) (time.Time, error) {
+	at := now.UTC().Truncate(24 * time.Hour)
 	if packID == "" {
-		return at, "", nil
+		return at, nil
 	}
 	var changes []time.Time
 	for _, assignments := range []any{&models.AgentPolicyAssignment{}, &models.AgentPolicyGroupAssignment{}} {
 		var times []time.Time
 		if err := db.Model(assignments).Where("pack_id = ?", packID).Pluck("updated_at", &times).Error; err != nil {
-			return at, "", err
+			return at, err
 		}
 		changes = append(changes, times...)
 	}
 	var pack models.PolicyPack
-	if err := db.Select("current_version", "updated_at").Limit(1).Find(&pack, "id = ?", packID).Error; err != nil {
-		return at, "", err
+	if err := db.Select("updated_at").Limit(1).Find(&pack, "id = ?", packID).Error; err != nil {
+		return at, err
 	}
 	for _, t := range append(changes, pack.UpdatedAt) {
 		if t.After(at) {
 			at = t.UTC()
 		}
 	}
-	return at, pack.CurrentVersion, nil
+	return at, nil
 }
 
 func sign(keys *KeySet, key bundleKey, policy *agentpolicy.Policy) ([]byte, error) {
@@ -190,7 +196,7 @@ func Seed(db *gorm.DB, studioURL, agentType string, v *models.PolicyPackVersion)
 	if err != nil {
 		return nil, err
 	}
-	at, _, err := issued(db, v.PackID, time.Now())
+	at, err := issued(db, v.PackID, time.Now())
 	if err != nil {
 		return nil, err
 	}

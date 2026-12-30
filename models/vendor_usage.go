@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/secrets"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // ErrVendorKeyUnusable: a connector's API key cannot be encrypted or read,
@@ -66,10 +67,29 @@ func (c *VendorConnector) APIKey() (string, error) {
 	return key, nil
 }
 
+// SyncSecretReferences records the secret that the key refers to, if any. For a
+// key that cannot be read, what is recorded stays.
+func (c *VendorConnector) SyncSecretReferences(tx *gorm.DB) error {
+	key, err := c.APIKey()
+	if err != nil {
+		return nil
+	}
+	return syncSecretReferences(tx, SecretRefObjectVendorConnector, c.ID, c.Name, []string{key})
+}
+
+// ClearSecretReferences is for a connector that is deleted.
+func (c *VendorConnector) ClearSecretReferences(tx *gorm.DB) error {
+	return clearSecretReferences(tx, SecretRefObjectVendorConnector, c.ID)
+}
+
 // Kinds of VendorUsageDay.Actor.
 const (
-	VendorActorUser   = "user"    // an email address or login, stored in lower case
+	VendorActorUser   = "user"    // an email address or login, stored in lower case; the vendor's id without one
 	VendorActorAPIKey = "api_key" // the vendor's name or id of a key, never the key
+	// The vendor's ids of other identities.
+	VendorActorServiceAccount = "service_account"
+	VendorActorFederated      = "federated"    // signed in with a cloud's or another provider's identity
+	VendorActorUnattributed   = "unattributed" // the vendor does not say who; Actor is empty
 )
 
 // VendorUsageDay is what one user or key did with a product on one UTC day. A

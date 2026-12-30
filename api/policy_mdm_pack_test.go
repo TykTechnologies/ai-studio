@@ -85,7 +85,12 @@ func TestPolicyMDMPackAPI(t *testing.T) {
 	assert.Contains(t, post("1", `{"agent_type":"codex","platform":"macos","delivery":"machine"}`, http.StatusInternalServerError).Body.String(), "MDM_SIGNING_CERT_PATH")
 	fake.err = nil
 
-	assert.Contains(t, post("1", `{"agent_type":"opencode","platform":"linux"}`, http.StatusBadRequest).Body.String(), "not offered yet")
+	for _, platform := range []string{"linux", "macos", "windows"} {
+		post("1", `{"agent_type":"opencode","platform":"`+platform+`","delivery":"machine"}`, http.StatusOK)
+		got := fake.got[len(fake.got)-1]
+		assert.Equal(t, []string{"opencode", platform}, []string{got.AgentType, string(got.Platform)})
+	}
+	assert.Contains(t, post("1", `{"agent_type":"opencode","platform":"linux","delivery":"served"}`, http.StatusBadRequest).Body.String(), "does not send opencode its settings")
 
 	if !config.IsEnterprise() {
 		return // only the Enterprise Edition publishes locked policies

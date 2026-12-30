@@ -1,0 +1,86 @@
+// Package vendorusage imports what the vendors of coding agents report about
+// their use and cost, one UTC day at a time (Enterprise, TAS-112).
+//
+// The leading replica runs the import. A day is stored whole or not at all: an
+// answer that is not as expected stops the import with an error that the
+// administrators see, so a day without rows was a day without use. See Known.
+package vendorusage
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+var (
+	// ErrNotReady: the vendor does not have the whole day yet.
+	ErrNotReady = errors.New("the vendor does not have the whole day yet")
+	// ErrNoData: the vendor says that it has no data of the day, which does not
+	// mean that nothing was used.
+	ErrNoData = errors.New("the vendor has no data of this day")
+)
+
+// Vendor is one vendor's usage API. A new one is added to vendors.
+type Vendor struct {
+	ID   string // VendorConnector.Vendor
+	Name string
+	// Config are the settings that a connector takes besides the key.
+	Config []Field
+	// KeyHelp says which key is needed, and Notes what the vendor cannot
+	// report. Both are shown to administrators.
+	KeyHelp string
+	Notes   []string
+	// CheckKey refuses a key that cannot be one of the vendor. It must not
+	// repeat the key in its error.
+	CheckKey func(key string) error
+
+	URL string
+	// Interval is the least time between two requests.
+	Interval time.Duration
+	// Delay is how long after a day's end the vendor can take to have all of it.
+	Delay time.Duration
+	// Unsaid: the answer does not say whether it has the whole day, so a new day
+	// is not read before Delay. Otherwise Fetch returns ErrNotReady.
+	Unsaid bool
+	// Oldest is the first day that can be read today.
+	Oldest func(today time.Time) time.Time
+	// Corrected is the first day whose numbers can still change.
+	Corrected func(today time.Time) time.Time
+
+	// Fetch reads a day. It sets everything of a row but the connector, the
+	// vendor and the day.
+	Fetch func(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error)
+	// Test makes the smallest requests that tell whether Fetch would work.
+	Test func(ctx context.Context, a *Account, day time.Time) error
+}
+
+// Field is a setting of a connector. It is stored in clear and returned, so
+// Pattern must be narrow: a credential is refused in any case.
+type Field struct {
+	Key     string         `json:"key"`
+	Label   string         `json:"label"`
+	Help    string         `json:"help"`
+	Pattern *regexp.Regexp `json:"-"`
+}
+
+var vendors = []Vendor{anthropic, chatGPT, openAIPlatform}
+
+// Vendors are the vendors that a connector can be made for.
+func Vendors() []Vendor { return slices.Clone(vendors) }
+
+func vendorByID(id string) (Vendor, bool) {
+	i := slices.IndexFunc(vendors, func(v Vendor) bool { return v.ID == id })
+	if i < 0 {
+		return Vendor{}, false
+	}
+	return vendors[i], true
+}
+
+func dayOf(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
