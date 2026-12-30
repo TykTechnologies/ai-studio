@@ -291,7 +291,7 @@ func readersFixture(t *testing.T, db *gorm.DB) {
 			if i%5 == 0 {
 				r.RequestKind, r.DecisionQuestions, r.Choices = models.DecisionRequest, 3, i%2*2
 			}
-			records = append(records, r)
+			records = append(records, r, r) // a summary of one would hide a count of summaries
 		}
 	}
 	store(t, db, records...)
@@ -392,7 +392,7 @@ func parity(t *testing.T, from, to time.Time) {
 		seal(t, sealService(db), sealDay.AddDate(0, 0, -1), sealDay, sealDay.AddDate(0, 0, 1))
 		assertSame(t, before, readAll(t, db, from, to), "sealed")
 		deleteSealed(t, db)
-		require.EqualValues(t, 36, count(t, db, &models.LLMChatRecord{}), "two days are left")
+		require.EqualValues(t, 72, count(t, db, &models.LLMChatRecord{}), "two days are left")
 		assertSame(t, before, readAll(t, db, from, to), "deleted")
 
 		require.NoError(t, db.Exec("DELETE FROM llm_chat_records").Error)
@@ -481,16 +481,24 @@ func TestReaders_SQLiteZones(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	from, to := sealDay, sealDay.AddDate(0, 0, 2)
 	user, last := uint(0), time.Time{}
-	for _, zone := range []*time.Location{time.FixedZone("", 13*3600), time.FixedZone("", -10*3600)} {
+	// Different times in each zone, so that the first and last as text are not
+	// the first and last in time.
+	for _, z := range []struct {
+		zone  *time.Location
+		hours []int
+	}{
+		{time.FixedZone("", 13*3600), []int{-10, -2, 0, 1, 11}},
+		{time.FixedZone("", -10*3600), []int{-9, -1, 1, 2, 12}},
+	} {
 		for _, end := range []time.Time{from, to} {
-			for _, h := range []int{-9, -1, 0, 1, 12} {
+			for _, h := range z.hours {
 				user++
 				at := end.Add(time.Duration(h) * time.Hour)
 				if at.Before(to) && at.After(last) {
 					last = at
 				}
 				store(t, db, models.LLMChatRecord{AppID: 1, LLMID: 1, UserID: user, ProjectID: ptr(uint(1)), Vendor: "openai", Name: "m", Currency: "USD",
-					InteractionType: models.ProxyInteraction, RequestKind: models.DecisionRequest, Choices: 1, TotalTokens: 1, Cost: 10000, TimeStamp: at.In(zone)})
+					InteractionType: models.ProxyInteraction, RequestKind: models.DecisionRequest, Choices: 1, TotalTokens: 1, Cost: 10000, TimeStamp: at.In(z.zone)})
 			}
 		}
 	}

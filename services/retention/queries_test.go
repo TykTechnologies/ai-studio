@@ -96,8 +96,8 @@ func queriesIn(src []byte) (raw, summary []string, err error) {
 }
 
 // notScanned are directories without code of Studio. Nested modules (the
-// Microgateway, which has a database of its own, and the enterprise module,
-// which has a test like this one) are left out too.
+// Microgateway, which has a database of its own, and the enterprise module) are
+// left out too: a new query in the enterprise module isn't caught here.
 var notScanned = []string{"third_party", "node_modules", "docs", "examples", "community", "enterprise", "tyk-internal", "testdata", "proto"}
 
 // queriesOfStudio is queriesIn of every file, by its path.

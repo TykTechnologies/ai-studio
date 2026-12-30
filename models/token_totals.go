@@ -67,6 +67,10 @@ func NewTokenTotals() *TokenTotals { return &TokenTotals{now: time.Now} }
 
 // Read returns the tokens of every llm_chat_records row, overall and by
 // interaction type.
+//
+// A record that arrives after its day was sealed can be deleted before it is
+// settled here. The total then drops by its tokens until the next start, which
+// reads them from the day's summary.
 func (t *TokenTotals) Read(db *gorm.DB) (all int64, byType map[InteractionType]int64, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
