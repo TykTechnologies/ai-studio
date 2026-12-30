@@ -2,8 +2,6 @@ package ledger
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"maps"
 	"math"
 	"slices"
@@ -138,15 +136,8 @@ func agentTypeOf(r *models.LLMChatRecord) string {
 	return id
 }
 
-// currencyOf is a record's currency. A price's can be any text; one that does
-// not fit the column gets a short name of its own, so that it stays apart.
-func currencyOf(r *models.LLMChatRecord) string {
-	if len(r.Currency) <= 8 {
-		return cmp.Or(r.Currency, "USD")
-	}
-	sum := sha256.Sum256([]byte(r.Currency))
-	return "~" + hex.EncodeToString(sum[:])[:7]
-}
+// currencyOf is a record's currency, as the columns have it.
+func currencyOf(r *models.LLMChatRecord) string { return models.ShortCurrency(r.Currency) }
 
 // ledger is a session's raw ledger, linked up.
 type ledger struct {

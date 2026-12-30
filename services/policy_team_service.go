@@ -80,9 +80,6 @@ func (s *PolicyPackService) AssignTeam(in TeamPolicyInput) (PolicyAssignmentChan
 			out.Old = &before[0]
 			rows = slices.Delete(rows, i, i+1)
 		}
-		if own.PackID != in.PackID && !policyOffered(in.AgentType) {
-			return policyNotOffered(in.AgentType)
-		}
 		own.PackID = in.PackID
 		switch {
 		case in.Priority != nil:

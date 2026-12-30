@@ -73,14 +73,16 @@ func TestVCSRows_HoldNoCredential_Postgres(t *testing.T) {
 		assert.Equal(t, shop, reported)
 
 		refused := "https://ci:1/" + secret + "@github.com/acme/shop"
-		for _, row := range []any{
-			&models.VCSRepository{Type: "git", URL: refused},
-			&models.VCSReport{AppID: 1, UserID: 2, SessionID: "t", Repository: refused, ReceivedAt: sessionT0, ExpiresAt: sessionT0},
-		} {
-			err := db.Create(row).Error
-			require.Error(t, err)
-			assert.NotContains(t, err.Error(), secret)
+		err := db.Create(&models.VCSRepository{Type: "git", URL: refused}).Error
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), secret)
+		for i, remote := range []string{refused, "/home/ann/shop.git", "../shop", ""} { // the session still has a report
+			require.NoError(t, db.Create(&models.VCSReport{AppID: 1, UserID: 2, SessionID: fmt.Sprint("t", i), Type: "git", Repository: remote, Revision: "abc",
+				ReceivedAt: sessionT0, ExpiresAt: sessionT0}).Error)
 		}
+		var without int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM vcs_reports WHERE repository = '' AND revision = 'abc'").Scan(&without).Error)
+		assert.EqualValues(t, 4, without)
 	})
 }
 

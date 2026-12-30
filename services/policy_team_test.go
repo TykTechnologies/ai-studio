@@ -74,6 +74,7 @@ func TestAssignTeamPolicy_Postgres(t *testing.T) {
 		assert.NotEmpty(t, first.Checksum)
 		assert.Equal(t, 2, assignTeam(t, s, codex, b, "one", 0).Priority, "a new team comes last")
 		assert.Equal(t, 1, assignTeam(t, s, claude, b, "one", 0).Priority, "each agent type has an order of its own")
+		assert.Equal(t, 1, assignTeam(t, s, models.AgentTypeOpenCode, b, "one", 0).Priority)
 
 		// Another pack for the same team keeps its place.
 		change, err := s.AssignTeam(TeamPolicyInput{AgentType: codex, GroupID: a, PackID: "two"})
@@ -125,7 +126,6 @@ func TestAssignTeamPolicy_Refused(t *testing.T) {
 		"unknown team":       {AgentType: models.AgentTypeCodex, GroupID: 99, PackID: "eng"},
 		"unknown pack":       {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "nope"},
 		"nothing published":  {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "draft"},
-		"not offered":        {AgentType: models.AgentTypeOpenCode, GroupID: team, PackID: "eng"},
 		"priority 0":         {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "eng", Priority: &zero},
 		"priority too high":  {AgentType: models.AgentTypeCodex, GroupID: team, PackID: "eng", Priority: &huge},
 	} {

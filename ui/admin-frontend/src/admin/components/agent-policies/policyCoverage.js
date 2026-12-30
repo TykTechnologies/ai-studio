@@ -1,4 +1,5 @@
 import { agentTypeName } from "../coding-agents/format";
+import { isMachineOnly } from "./machineOnly";
 
 const project = (a) => a.project_id || null;
 const studioWide = (a) => !project(a) && !a.group_id;
@@ -22,10 +23,13 @@ const memberNote = (agentType, assignments) =>
     ? " Members of a team with a policy of its own get that one."
     : "";
 
+const machineEffect = (name) => `${name} keeps the settings that are installed on the machines. AI Studio does not send them.`;
+
 // A project's policy comes before a team's, so removing the team's changes
 // nothing there.
 const teamRemovalEffect = (removed, rest, { catalog, teamName, policyName }) => {
   const name = agentTypeName(removed.agent_type, catalog);
+  if (isMachineOnly(removed.agent_type)) return machineEffect(name);
   const next = applicablePolicy(rest, removed.agent_type, null);
   const then =
     !next || next.invalid
@@ -50,6 +54,7 @@ export const removalEffects = (removed, assignments, { catalog, projectName, tea
     : "in all projects that have no policy of their own";
   const effect = (agentType) => {
     const name = agentTypeName(agentType, catalog);
+    if (isMachineOnly(agentType)) return machineEffect(name);
     const next = applicablePolicy(rest, agentType, place);
     const note = next && !studioWide(next) ? "" : memberNote(agentType, rest);
     if (!next || next.invalid) return `Signed-in ${name} clients then run without a managed policy ${where}.${note}`;

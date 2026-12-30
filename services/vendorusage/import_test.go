@@ -259,6 +259,42 @@ func TestImport_NotReady(t *testing.T) {
 	assert.Equal(t, "2026-12-13", got.ImportedThrough.Format(time.DateOnly))
 }
 
+// Only Anthropic says up to when it has data. For the others a day that was just
+// over would look like one with little or no use.
+func TestImport_Unsaid(t *testing.T) {
+	for _, v := range Vendors() {
+		if v.ID == "anthropic" {
+			assert.False(t, v.Unsaid)
+			continue
+		}
+		t.Run(v.ID, func(t *testing.T) {
+			db := migrate(t, pgtest.OpenSQLite(t))
+			c := connector(t, db)
+			f, now := &fake{}, &clock{}
+			f.fetch = func(time.Time) ([]models.VendorUsageDay, error) { return nil, nil }
+			i := newImporter(db, f, now, leading())
+			i.vendor = func(string) (Vendor, bool) {
+				v := v
+				v.CheckKey, v.Config, v.Fetch = func(string) error { return nil }, nil, f.vendor().Fetch
+				return v, true
+			}
+			for at, through := range [][2]string{{"2026-12-15 00:01", "2026-12-13"}, {"2026-12-15 23:59", "2026-12-13"}, {"2026-12-16 00:01", "2026-12-14"}} {
+				now.set(through[0])
+				i.pass(context.Background())
+				got := reload(t, db, c.ID)
+				assert.Empty(t, got.LastError, "it is no failure")
+				require.NotNil(t, got.ImportedThrough)
+				assert.Equal(t, through[1], got.ImportedThrough.Format(time.DateOnly), through[0])
+				if days := f.asked(); at < 2 {
+					assert.NotContains(t, days, "2026-12-14", "not even read")
+				} else {
+					assert.Contains(t, days, "2026-12-14")
+				}
+			}
+		})
+	}
+}
+
 func TestImport_Changed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, db *gorm.DB, id uint, l *leader)

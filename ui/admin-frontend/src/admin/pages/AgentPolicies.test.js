@@ -63,7 +63,7 @@ beforeEach(() => {
     ],
     "/policy-team-assignments": [],
     "/groups": [{ id: "4", attributes: { name: "Platform" } }, { id: "5", attributes: { name: "Design" } }],
-    "/agent-types": [{ id: "claude_code", name: "Claude Code" }],
+    "/agent-types": [{ id: "claude_code", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }],
     "/projects": [{ id: "7", attributes: { name: "Checkout" } }],
   };
   apiClient.get.mockImplementation((url, config) =>
@@ -356,6 +356,22 @@ describe("AgentPolicyDetail", () => {
     ]);
   });
 
+  it.each([
+    [true, "AI Studio does not send OpenCode its settings. Install the files for managed machines, and again for each new version."],
+    [false, "AI Studio does not send OpenCode its settings, and the Portal has no setup for it. Files for managed machines need the Enterprise Edition."],
+  ])("says how OpenCode gets the policy (Enterprise Edition: %s)", async (enterprise, text) => {
+    mockEnterprise = enterprise;
+    apiClient.post.mockImplementation(() => answer({ agents: [{ agent_type: "codex" }, { agent_type: "opencode" }] }));
+    await openAssign();
+    pick("Agent type", "codex");
+    expect(screen.getByText(/agents get each new version once it is published/)).toBeInTheDocument();
+    pick("Agent type", "All agent types of a project");
+    expect(screen.getByText(`The assignment follows the policy: agents get each new version once it is published. ${text}`)).toBeInTheDocument();
+    pick("Agent type", "OpenCode");
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/agents get each new version once it is published/)).not.toBeInTheDocument();
+  });
+
   it("does not assign a version that was published meanwhile", async () => {
     apiClient.post.mockImplementation(previewed);
     apiClient.put.mockImplementationOnce(() => {
@@ -562,6 +578,21 @@ describe("AgentPolicyDetail", () => {
       ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: [] }, { responseType: "blob" }],
       ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: ["codex"] }, { responseType: "blob" }],
     ]);
+  });
+
+  it("puts all of OpenCode's settings on the machine", async () => {
+    apiClient.post.mockImplementationOnce(() => answer({ agents: [{ agent_type: "codex" }, { agent_type: "opencode" }] }));
+    renderAt("/admin/agent-policies/eng?tab=versions");
+    await action("version 1", "Files for managed machines");
+    await screen.findByLabelText("Agent type");
+    pick("Agent type", "OpenCode");
+    pick("Platform", "Linux");
+    expect(screen.getByRole("combobox", { name: /^Settings/ })).toHaveTextContent("All on the machine");
+    expect(screen.getByRole("combobox", { name: /^Settings/ })).toHaveAttribute("aria-disabled", "true");
+    apiClient.post.mockRejectedValueOnce({ response: { status: 400, data: blobOf({ errors: [{ detail: "No." }] }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    await screen.findByText("No.");
+    expect(apiClient.post.mock.calls.at(-1)[1]).toMatchObject({ agent_type: "opencode", delivery: "machine" });
   });
 
   it("shows why there are no files for managed machines", async () => {

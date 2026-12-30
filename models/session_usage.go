@@ -47,6 +47,17 @@ var (
 		WHERE ` + sessionCallWhereSQL
 )
 
+// sessionUsageSQL are the columns of a SessionUsage over calls (r). The first
+// one, the currency, is what to group by.
+const sessionUsageSQL = `COALESCE(NULLIF(r.currency, ''), 'USD') AS currency, COUNT(*) AS calls,
+			COALESCE(SUM(r.prompt_tokens), 0) AS prompt_tokens,
+			COALESCE(SUM(r.response_tokens), 0) AS response_tokens,
+			COALESCE(SUM(r.cache_write_prompt_tokens), 0) AS cache_write_tokens,
+			COALESCE(SUM(r.cache_read_prompt_tokens), 0) AS cache_read_tokens,
+			COALESCE(SUM(r.total_tokens), 0) AS total_tokens,
+			COALESCE(SUM(r.reasoning_tokens), 0) AS reasoning_tokens,
+			COALESCE(SUM(r.cost), 0) AS cost`
+
 // SessionUsages returns the usage of the sessions with these work unit ids,
 // one row per session and currency; a session with no calls has none. A
 // session's total always includes its child sessions, at any depth, so every
@@ -61,18 +72,28 @@ func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 		return out, nil
 	}
 	err := db.Raw(sessionTreeSQL+`
-		SELECT t.root_id AS work_unit_id, COALESCE(NULLIF(r.currency, ''), 'USD') AS currency, COUNT(*) AS calls,
-			COALESCE(SUM(r.prompt_tokens), 0) AS prompt_tokens,
-			COALESCE(SUM(r.response_tokens), 0) AS response_tokens,
-			COALESCE(SUM(r.cache_write_prompt_tokens), 0) AS cache_write_tokens,
-			COALESCE(SUM(r.cache_read_prompt_tokens), 0) AS cache_read_tokens,
-			COALESCE(SUM(r.total_tokens), 0) AS total_tokens,
-			COALESCE(SUM(r.reasoning_tokens), 0) AS reasoning_tokens,
-			COALESCE(SUM(r.cost), 0) AS cost
+		SELECT `+sessionUsageSQL+`, t.root_id AS work_unit_id
 		`+sessionTreeCallsSQL+`
-		GROUP BY 1, 2
-		ORDER BY 1, 2`, workUnitIDs).Scan(&out).Error
+		GROUP BY 1, t.root_id
+		ORDER BY t.root_id, 1`, workUnitIDs).Scan(&out).Error
 	return out, err
+}
+
+// SessionsStartedAt is when the first of the sessions with these work unit ids
+// started, their child sessions included, at any depth: the calls that
+// SessionUsages adds up are not older. A child can be older than its parent, when
+// it named the parent late.
+func SessionsStartedAt(db *gorm.DB, workUnitIDs []uint) (time.Time, error) {
+	var first []WorkUnit
+	started := "w.started_at"
+	if db.Dialector.Name() != "postgres" {
+		started = sqliteUTC(started)
+	}
+	err := db.Raw(sessionTreeSQL+` SELECT w.started_at FROM work_units w WHERE w.id IN (SELECT id FROM tree) ORDER BY `+started+` LIMIT 1`, workUnitIDs).Scan(&first).Error
+	if err != nil || len(first) == 0 {
+		return time.Time{}, err
+	}
+	return first[0].StartedAt, nil
 }
 
 // SessionTurns returns how many user prompts the calls of the sessions with
