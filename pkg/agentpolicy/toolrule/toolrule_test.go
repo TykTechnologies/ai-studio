@@ -849,6 +849,9 @@ func FuzzEvaluate(f *testing.F) {
 		for _, os := range []string{"linux", "darwin", "windows"} {
 			for _, cwd := range []string{"", "/w", `C:\w`} {
 				c := Call{Kind: permission.Kind(kind), Command: a, Path: a, ResolvedPath: b, Server: a, Tool: b, Cwd: cwd, Home: cwd, OS: os}
+				if a != "" {
+					c.ResolvedCwd, c.ResolvedHome = b, b
+				}
 				for _, c.Shell = range []Shell{"", POSIX, PowerShell} {
 					x, y := before.Evaluate(c), after.Evaluate(c)
 					if permissive[y.Outcome] > permissive[x.Outcome] {
@@ -858,6 +861,85 @@ func FuzzEvaluate(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestEvaluate_LinkedDirectories: the home or the working directory is itself
+// behind a link, and the agent can name a file either way.
+func TestEvaluate_LinkedDirectories(t *testing.T) {
+	const (
+		ssh, src, up, all = "read:~/.ssh/**", "read:src/**", "read:~/**", "read:**"
+		root              = "read:/data/dev/.ssh/**"
+	)
+	linux := Call{Kind: permission.Read, Home: "/home/dev", ResolvedHome: "/data/dev", Cwd: "/home/dev/app", ResolvedCwd: "/data/dev/app", OS: "linux"}
+	mac, win := linux, linux
+	mac.OS, mac.Cwd, mac.ResolvedCwd = "darwin", "/tmp/app", "/private/tmp/app"
+	win.OS, win.Home, win.ResolvedHome, win.Cwd, win.ResolvedCwd = "windows", `C:\Users\dev`, `D:\dev`, `S:\`, `C:\work\app`
+	plain := linux
+	plain.ResolvedHome, plain.ResolvedCwd = plain.Home, plain.Cwd
+	noHome, noCwd := linux, linux
+	noHome.ResolvedHome, noCwd.ResolvedCwd = Unresolved, Unresolved
+	for _, tc := range []struct {
+		rule           string
+		on             Call
+		path, resolved string
+		restricts      bool // as a deny or ask rule
+		allows         bool
+		gap            string // of a deny or ask rule
+	}{
+		{ssh, linux, "/home/dev/.ssh/id", "/data/dev/.ssh/id", true, true, ""},
+		{ssh, linux, "/data/dev/.ssh/id", "/data/dev/.ssh/id", true, false, ""},
+		{ssh, linux, "~/.ssh/id", "", true, true, ""},
+		{ssh, linux, "/data/dev/.ssh/id", "", true, false, ""},
+		{ssh, linux, "/data/dev/.ssh/id", "/elsewhere/id", true, false, ""},
+		{ssh, linux, "/home/dev/.ssh/id", "/elsewhere/id", true, false, ""},
+		{ssh, linux, "/link/id", "/data/dev/.ssh/id", true, false, ""},
+		{ssh, linux, "/data/other/.ssh/id", "/data/other/.ssh/id", false, false, ""},
+		{up, linux, "/data/dev/app/src/a", "/data/dev/app/src/a", true, false, ""},
+		{up, linux, "src/a", "/data/dev/app/src/a", true, true, ""},
+		{src, linux, "src/a", "/data/dev/app/src/a", true, true, ""},
+		{src, linux, "/data/dev/app/src/a", "/data/dev/app/src/a", true, false, ""},
+		{src, linux, "/data/dev/src/a", "/data/dev/src/a", false, false, ""},
+		{src, mac, "/private/tmp/app/SRC/a", "/private/tmp/app/SRC/a", true, false, ""},
+		{src, mac, "/tmp/app/src/a", "/private/tmp/app/src/a", true, true, ""},
+		{src, win, `C:\Work\app\src\a`, `C:\work\app\src\a`, true, false, ""},
+		{src, win, `src\a`, `C:\work\app\src\a`, true, true, ""},
+		{ssh, win, `D:\dev\.ssh\id`, `D:\dev\.ssh\id`, true, false, ""},
+		{all, linux, "/data/dev/x", "/data/dev/x", true, true, ""},
+		{root, linux, "/home/dev/.ssh/id", "/data/dev/.ssh/id", true, false, ""},
+		// An allow needs both: a link in the folder can lead out of it, and one
+		// elsewhere into it.
+		{src, linux, "src/out", "/data/dev/app/other", true, false, ""},
+		{src, linux, "/home/dev/app/src/out", "/etc/passwd", true, false, ""},
+		{src, linux, "/home/dev/app/in", "/data/dev/app/src/a", true, false, ""},
+		{src, linux, "/elsewhere/in", "/data/dev/app/src/a", true, false, ""},
+		{src, linux, "src/a", "/home/dev/app/src/a", true, false, ""},
+		{ssh, linux, "~/.ssh/out", "/data/dev/x", true, false, ""},
+
+		{ssh, noHome, "/data/dev/.ssh/id", "/data/dev/.ssh/id", false, false, NotEvaluable},
+		{ssh, noHome, "/home/dev/.ssh/id", "/data/dev/.ssh/id", true, false, ""},
+		{ssh, noHome, "~/.ssh/id", "", true, true, ""},
+		{src, noHome, "/x", "/x", false, false, ""},
+		{src, noCwd, "/data/dev/app/src/a", "/data/dev/app/src/a", false, false, NotEvaluable},
+		{src, noCwd, "src/a", "/data/dev/app/src/a", true, false, ""},
+		{ssh, noCwd, "/x", "/x", false, false, ""},
+		{"read:/etc/**", noCwd, "/x", "/x", false, false, ""},
+
+		{src, plain, "/home/dev/app/src/a", "/home/dev/app/src/a", true, true, ""},
+		{src, plain, "/data/dev/app/src/a", "/data/dev/app/src/a", false, false, ""},
+	} {
+		c := tc.on
+		c.Path, c.ResolvedPath = tc.path, tc.resolved
+		for _, outcome := range []Outcome{Deny, Ask, Allow} {
+			match, want := tc.restricts, Decision{Gap: tc.gap}
+			if outcome == Allow {
+				match, want.Gap = tc.allows, ""
+			}
+			if match {
+				want = Decision{Outcome: outcome, RuleID: "0"}
+			}
+			assert.Equal(t, want, rules(t, string(outcome)+" "+tc.rule).Evaluate(c), "%s %s on %+v", outcome, tc.rule, c)
+		}
+	}
 }
 
 // tyk-ai embeds this package.

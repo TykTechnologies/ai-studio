@@ -1,0 +1,451 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+)
+
+// hookFixture is a machine with a seed file, and a Studio.
+type hookFixture struct {
+	t      *testing.T
+	studio *httptest.Server
+	dir    string
+	now    time.Time
+	key    ed25519.PrivateKey
+	public map[string]ed25519.PublicKey
+
+	rules []toolrule.Rule // what Studio serves
+	// answer replaces Studio's answer to an upload, by its number.
+	answer  func(n int, w http.ResponseWriter) (stored bool)
+	uploads int
+	// stored are the decisions that Studio has, by id, and how often it got each.
+	stored  map[string]hook.Decision
+	got     map[string]int
+	fetched []string // the ETag of each request for the rules
+
+	started [][]string // in the background
+	waited  []time.Duration
+	// waiting is called for each wait, if it is there.
+	waiting func(time.Duration) error
+	// sent are the sizes of the uploads.
+	sent []int
+	// http and store replace the network and the keychain.
+	http  *http.Client
+	store secret.Store
+}
+
+func newHookFixture(t *testing.T) *hookFixture {
+	public, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	f := &hookFixture{t: t, dir: t.TempDir(), now: time.Now(), key: key, public: map[string]ed25519.PublicKey{"k": public},
+		stored: map[string]hook.Decision{}, got: map[string]int{}, http: httpx.New()}
+	f.studio = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x/codex/tool-rules/bundle":
+			assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			f.fetched = append(f.fetched, r.Header.Get("If-None-Match"))
+			raw := f.bundle(f.now.Add(-time.Minute), f.rules...)
+			etag := `"` + string(raw[len(raw)-20:len(raw)-4]) + `"`
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", etag)
+			_, _ = w.Write(raw)
+		case "/x/codex/tool-rules/decisions":
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			var in struct {
+				Decisions []hook.Decision
+			}
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
+			f.uploads++
+			f.sent = append(f.sent, len(in.Decisions))
+			answer := httptest.NewRecorder()
+			if f.answer == nil || f.answer(f.uploads, answer) {
+				for _, d := range in.Decisions {
+					f.stored[d.ID] = d
+					f.got[d.ID]++
+				}
+			}
+			for k, v := range answer.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(answer.Code)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "d", "user_code": "BCDF-GHJK", "verification_uri": "http://127.0.0.1/oauth/device", "interval": 1,
+				"access_token": "token", "refresh_token": "refresh", "expires_in": 30 * 24 * 3600})
+		}
+	}))
+	t.Cleanup(f.studio.Close)
+	return f
+}
+
+func (f *hookFixture) bundle(at time.Time, rules ...toolrule.Rule) []byte {
+	raw, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "codex", IssuedAt: at.Truncate(time.Second), ExpiresAt: at.Add(toolrule.Lifetime).Truncate(time.Second), Keys: f.public, Rules: rules}, "k", f.key)
+	require.NoError(f.t, err)
+	return raw
+}
+
+func (f *hookFixture) seed(rules ...toolrule.Rule) {
+	raw, err := json.Marshal(toolrule.Seed{Studio: f.studio.URL, Keys: f.public, Bundle: f.bundle(f.now.Add(-24*time.Hour), rules...)})
+	require.NoError(f.t, err)
+	require.NoError(f.t, os.WriteFile(filepath.Join(f.dir, "codex.json"), raw, 0o600))
+}
+
+func (f *hookFixture) run(stdin string, args ...string) (code int, stdout, stderr string) {
+	f.t.Helper()
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, stdin: strings.NewReader(stdin), getenv: func(string) string { return "" }, started: time.Now().Add(time.Minute),
+		seedPath:   func(agentType string) string { return filepath.Join(f.dir, agentType+".json") },
+		background: func(args ...string) error { f.started = append(f.started, args); return nil },
+		wait: func(_ context.Context, d time.Duration) error {
+			f.waited = append(f.waited, d)
+			if f.waiting != nil {
+				return f.waiting(d)
+			}
+			return nil
+		},
+		logins: &login.Manager{Dir: userdir.Dir(filepath.Join(f.dir, "user")), System: f.store, HTTP: f.http, Now: func() time.Time { return f.now },
+			Message: func(s string) { errOut.WriteString(s + "\n") }}}
+	code = run(f.t.Context(), a, args)
+	return code, out.String(), errOut.String()
+}
+
+func (f *hookFixture) signIn() {
+	f.t.Helper()
+	code, _, errOut := f.run("", "login", "--agent", "codex", "--studio", f.studio.URL)
+	require.Equal(f.t, 0, code, errOut)
+}
+
+func (f *hookFixture) sync() error {
+	f.t.Helper()
+	code, _, errOut := f.run("", "hook", "--sync", "codex")
+	if code != 0 {
+		return errors.New(errOut)
+	}
+	return nil
+}
+
+// calls has the agent call its shell, and returns what the hook says.
+func (f *hookFixture) calls(command string) (stdout string) {
+	f.t.Helper()
+	code, out, errOut := f.run(`{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/w","tool_name":"Bash","tool_input":{"command":"`+command+`"}}`, "hook", "codex")
+	assert.Equal(f.t, 0, code, errOut)
+	return out
+}
+
+const sessionStart = `{"hook_event_name":"SessionStart","session_id":"s","cwd":"/w","source":"startup"}`
+
+var denyX = toolrule.Rule{ID: "x", Rule: "shell:x *", Outcome: toolrule.Deny}
+
+func TestHook_SyncAndUpload(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	assert.Equal(t, [][]string{{"hook", "--sync", "codex"}}, f.started, "the first rules come with the sign-in")
+	assert.Empty(t, f.calls("x y"))
+
+	f.rules = []toolrule.Rule{denyX}
+	require.NoError(t, f.sync())
+	assert.Contains(t, f.calls("x y"), `"deny"`)
+	assert.Len(t, f.stored, 1)
+
+	// Studio cannot be reached: the decisions are the same, and wait.
+	online := f.http
+	f.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("no network") })}
+	require.ErrorContains(t, f.sync(), "unavailable")
+	assert.Contains(t, f.calls("x y"), `"deny"`)
+	assert.Empty(t, f.calls("make"))
+	assert.Len(t, f.stored, 1)
+
+	// Again there, but its first answer is lost and it is busy after that.
+	f.http, f.waited = online, nil
+	f.answer = func(n int, w http.ResponseWriter) bool {
+		switch n {
+		case 2:
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		case 3:
+			w.Header().Set("Retry-After", "40")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return false
+		}
+		return true
+	}
+	require.ErrorContains(t, f.sync(), "unavailable")
+	assert.Contains(t, f.calls("x z"), `"deny"`)
+	require.NoError(t, f.sync())
+	assert.Len(t, f.stored, 5)
+	var outcomes []string
+	for _, d := range f.stored {
+		outcomes = append(outcomes, d.Outcome)
+		assert.Equal(t, "shell", d.ToolKind)
+		assert.Equal(t, "s", d.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"", "deny", "deny", "", "deny"}, outcomes)
+	require.Len(t, f.waited, 5) // before each sync, the 429, and after two uploads
+	assert.Less(t, f.waited[0], syncSpread)
+	assert.GreaterOrEqual(t, f.waited[2], 40*time.Second, "at least what Studio says")
+	assert.Less(t, f.waited[2], 62*time.Second)
+	uploads := f.uploads
+	require.NoError(t, f.sync())
+	assert.Equal(t, uploads, f.uploads, "nothing is left")
+	assert.Empty(t, f.fetched[0])
+	assert.NotEmpty(t, f.fetched[len(f.fetched)-1])
+
+	// The rules of the user change, and those of before do not count.
+	f.rules = nil
+	f.now = f.now.Add(time.Second)
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+}
+
+// TestHook_UploadsTogether: the calls of several sessions, and of the hooks
+// that start while an upload is due, go into one upload.
+func TestHook_UploadsTogether(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	require.NoError(t, f.sync())
+	require.Zero(t, f.uploads)
+	f.now = f.now.Add(2 * syncEvery)
+	syncs := 0
+	f.waiting = func(time.Duration) error {
+		f.waiting = nil
+		for i := range 300 {
+			f.calls("make")
+			if i%50 == 0 { // another session starts
+				f.run(sessionStart, "hook", "codex")
+				require.NoError(t, f.sync())
+				syncs++
+			}
+		}
+		return nil
+	}
+	require.NoError(t, f.sync())
+	assert.Equal(t, 6, syncs)
+	assert.Equal(t, []int{300}, f.sent)
+	// What comes during the upload waits for the next one.
+	f.calls("make")
+	f.answer = func(int, http.ResponseWriter) bool { f.calls("make"); return true }
+	require.NoError(t, f.sync())
+	assert.Equal(t, []int{300, 1}, f.sent)
+}
+
+// TestHook_Backlog: a client that was offline for long stays below the limits
+// of Studio, 3,000 decisions and 60 uploads a minute, also with two agents.
+func TestHook_Backlog(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	f.calls("make")
+	queues, err := filepath.Glob(filepath.Join(f.dir, "user", "rules", "*", "queue.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, queues, 1)
+	var lines strings.Builder
+	const backlog = 12_345
+	for i := range backlog {
+		fmt.Fprintf(&lines, `{"id":"%016d","decided_at":"2026-01-02T03:04:05Z","tool_kind":"shell"}`+"\n", i)
+	}
+	require.NoError(t, os.WriteFile(queues[0], []byte(lines.String()), 0o600))
+
+	var clock time.Duration
+	f.waiting = func(d time.Duration) error { clock += d; return nil }
+	var at []time.Duration
+	f.answer = func(int, http.ResponseWriter) bool { at = append(at, clock); return true }
+	require.NoError(t, f.sync())
+	assert.Len(t, f.stored, backlog)
+	for i := range at {
+		uploads, decisions := 0, 0
+		for j := i; j < len(at) && at[j] < at[i]+time.Minute; j++ {
+			uploads, decisions = uploads+1, decisions+f.sent[j]
+		}
+		assert.LessOrEqual(t, uploads, 30)
+		assert.Less(t, decisions, 3000)
+	}
+	assert.Less(t, clock, syncTimeout, "it is done in one sync")
+
+	// While another agent of the user uploads, this one waits.
+	f.calls("make")
+	uploads, turns := f.uploads, 0
+	done, err := hook.Alone(t.Context(), filepath.Join(f.dir, "user", "rules"), "upload.lock", func() error {
+		f.waiting = func(d time.Duration) error {
+			if d == uploadTurn {
+				if turns++; turns == 3 {
+					return errors.New("stop")
+				}
+			}
+			return nil
+		}
+		assert.ErrorContains(t, f.sync(), "stop")
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Equal(t, uploads, f.uploads)
+	f.waiting = nil
+	require.NoError(t, f.sync())
+	assert.Equal(t, uploads+1, f.uploads)
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// keychainTrap fails the test when it is used.
+type keychainTrap struct{ t *testing.T }
+
+func (s keychainTrap) Name() string { return "test" }
+func (s keychainTrap) Get(context.Context, string) (string, error) {
+	s.t.Error("the hook reads the keychain")
+	return "", errors.New("no")
+}
+func (s keychainTrap) Set(context.Context, string, string) error { return errors.New("no") }
+func (s keychainTrap) Delete(context.Context, string) error      { return errors.New("no") }
+
+// TestHook_Offline: a decision and the start of a session need no network and
+// no keychain.
+func TestHook_Offline(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	f.rules = []toolrule.Rule{denyX}
+	require.NoError(t, f.sync())
+	// The login is in the keychain now.
+	records, err := filepath.Glob(filepath.Join(f.dir, "user", "logins", "*.json"))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	raw, err := os.ReadFile(records[0])
+	require.NoError(t, err)
+	inKeychain := bytes.Replace(raw, []byte(`"store": "`+secret.FileName), []byte(`"store": "test`), 1)
+	require.NotEqual(t, raw, inKeychain)
+	require.NoError(t, os.WriteFile(records[0], inKeychain, 0o600))
+	f.store = keychainTrap{t}
+	f.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("the hook asks for %s", r.URL)
+		return nil, errors.New("no")
+	})}
+	f.now = f.now.Add(2 * time.Hour)
+	assert.Contains(t, f.calls("x y"), `"deny"`)
+	code, out, errOut := f.run(sessionStart, "hook", "codex")
+	assert.Equal(t, 0, code)
+	assert.Empty(t, out, "it is signed in")
+	assert.Empty(t, errOut)
+}
+
+func TestHook_Session(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	for range 2 {
+		code, out, _ := f.run(sessionStart, "hook", "codex")
+		assert.Equal(t, 0, code)
+		var said struct {
+			SystemMessage string `json:"systemMessage"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &said))
+		assert.Contains(t, said.SystemMessage, `Run: tyk-ai login --agent codex --studio "`+f.studio.URL+`"`)
+	}
+	assert.Len(t, f.started, 2, "each start of a session")
+}
+
+// TestHook_SyncDue: a tool call starts a sync if the last one is an hour ago,
+// but not one for each call when it fails.
+func TestHook_SyncDue(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	starts := func() int {
+		f.started = nil
+		f.calls("make")
+		return len(f.started)
+	}
+	assert.Equal(t, 1, starts())
+	require.Error(t, f.sync(), "not signed in")
+	assert.Zero(t, starts())
+	f.now = f.now.Add(syncPause + time.Second)
+	assert.Equal(t, 1, starts())
+	f.signIn()
+	require.NoError(t, f.sync())
+	f.now = f.now.Add(syncEvery - time.Minute)
+	assert.Zero(t, starts())
+	f.now = f.now.Add(2 * time.Minute)
+	assert.Equal(t, 1, starts())
+	f.now = f.now.Add(-48 * time.Hour)
+	assert.Equal(t, 1, starts(), "the clock was turned back")
+}
+
+// TestHook_Usage: a hook that is set up in a wrong way must not end with exit
+// code 2, which denies every call.
+func TestHook_Usage(t *testing.T) {
+	f := newHookFixture(t)
+	for _, args := range [][]string{{}, {"cursor"}, {"codex", "x"}, {"--x", "codex"}, {"codex"}} {
+		code, out, errOut := f.run(sessionStart, append([]string{"hook"}, args...)...)
+		assert.Equal(t, hook.ExitFailed, code, args)
+		assert.Empty(t, out)
+		assert.NotEmpty(t, errOut)
+	}
+	code, _, _ := f.run("", "hook", "-h")
+	assert.Equal(t, 0, code)
+}
+
+// TestNoRules: without a seed file, no other command starts anything or leaves
+// a file.
+func TestNoRules(t *testing.T) {
+	f := newHookFixture(t)
+	f.signIn()
+	assert.Empty(t, f.started)
+	assert.NoDirExists(t, filepath.Join(f.dir, "user", "rules"))
+}
+
+// TestBackground: what the hook starts goes on when the hook has ended.
+func TestBackground(t *testing.T) {
+	if out := os.Getenv("BACKGROUND_TEST"); out != "" {
+		if len(os.Args) == 3 { // the hook
+			require.NoError(t, background("-test.run=TestBackground$"))
+			return
+		}
+		time.Sleep(3 * time.Second)
+		_, _ = io.WriteString(os.Stdout, "nobody reads this")
+		require.NoError(t, os.WriteFile(out, []byte("done"), 0o600))
+		return
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	start := time.Now()
+	runBinary(t, exe, []string{"BACKGROUND_TEST=" + out}, "-test.run=TestBackground$", "-test.v")
+	assert.NoFileExists(t, out)
+	assert.Less(t, time.Since(start), 3*time.Second)
+	require.Eventually(t, func() bool { _, err := os.Stat(out); return err == nil }, 30*time.Second, 20*time.Millisecond)
+}
+
+func runBinary(t *testing.T, exe string, env []string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(exe, args...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}

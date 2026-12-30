@@ -346,7 +346,7 @@ func (m *Manager) lock(ctx context.Context, key string, wait bool) (unlock func(
 		return nil, err
 	}
 	for {
-		ok, err := tryLock(f)
+		ok, err := userdir.TryLock(f)
 		if ok {
 			return func() { _ = f.Close() }, nil
 		}

@@ -1,0 +1,267 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
+)
+
+const (
+	// recordTime is how long saving a decision may take, after the answer.
+	recordTime = 200 * time.Millisecond
+	// syncEvery is how old the rules get before a tool call has them fetched
+	// again, and syncPause how long nothing is tried after a try.
+	syncEvery = time.Hour
+	syncPause = 5 * time.Minute
+	// syncSpread is the most that an upload waits, so that not all machines of
+	// a company send at the same time in the morning.
+	syncSpread = time.Minute
+	// syncTimeout is the most for all of a sync, with waiting for Studio's
+	// limit of uploads.
+	syncTimeout = 15 * time.Minute
+	// Studio takes 3,000 decisions and 60 uploads a minute from a user. After
+	// each upload there is a pause, which keeps a backlog at two thirds of the
+	// one and half of the other.
+	decisionPause = time.Minute / 2000
+	uploadPause   = 2 * time.Second
+	// uploadTurn is how often a sync looks whether the one of another agent
+	// has ended.
+	uploadTurn = 5 * time.Second
+)
+
+// runHook is the hook of an agent. It must not end with exit code 2 unless it
+// denies the call: that is what clients take it for.
+func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
+	sync := fs.Bool("sync", false, "fetch the tool rules and upload the decisions, instead of deciding")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage: tyk-ai hook [flags] <%s>\n\nThe agent runs it, with the event on standard input.\n\n", strings.Join(hook.Agents, "|"))
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return err
+	} else if err != nil {
+		return exitCode(hook.ExitFailed)
+	}
+	agent := fs.Arg(0)
+	if fs.NArg() != 1 || !slices.Contains(hook.Agents, agent) {
+		return fmt.Errorf("hook needs one agent: %s", strings.Join(hook.Agents, ", "))
+	}
+	if *sync {
+		return a.sync(ctx, agent)
+	}
+	if code := a.hook(ctx, agent); code != hook.ExitOK {
+		return exitCode(code)
+	}
+	return nil
+}
+
+func (a *app) seedFor(agent string) string { return a.seedPath(hook.AgentType(agent)) }
+
+func (a *app) rulesDir(agent, studio string) string {
+	return a.logins.Dir.Rules(userdir.Key(agent, studio))
+}
+
+func (a *app) hook(ctx context.Context, agent string) int {
+	r := hook.Check(hook.Options{Agent: agent, In: a.stdin, SeedPath: a.seedFor(agent), Now: a.logins.Now, Deadline: a.started.Add(hook.Budget),
+		Cache: func(studio string) hook.Cache { return hook.Cache(a.rulesDir(agent, studio)) }})
+	code := hook.Answer(agent, r, a.stdout, a.stderr)
+	if r.Seed == nil {
+		return code
+	}
+	// The client has its answer. What follows must not keep it waiting, so it
+	// has its own time, also when a disk does not answer.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }()
+		a.after(ctx, agent, r)
+	}()
+	select {
+	case <-done:
+	case <-time.After(recordTime + 100*time.Millisecond):
+	}
+	return code
+}
+
+// after is what the hook does once the client has its answer.
+func (a *app) after(ctx context.Context, agent string, r hook.Result) {
+	dir := a.rulesDir(agent, r.Seed.Studio)
+	if r.Event.SessionStart {
+		t := cliflags.Target{Agent: agent, Studio: r.Seed.Studio}
+		if _, _, err := a.logins.Login(t); errors.Is(err, login.ErrNotLoggedIn) {
+			hook.Greet(r.Event, "The tool rules of your company cannot be updated, because this agent is not signed in to AI Studio. Run: "+t.Command("login"), a.stdout, a.stderr)
+		}
+	}
+	if r.Decision != nil {
+		ctx, cancel := context.WithTimeout(ctx, recordTime)
+		defer cancel()
+		if err := (hook.Queue{Dir: dir}).Add(ctx, r.Decision); err != nil {
+			fmt.Fprintln(a.stderr, "tyk-ai: the decision could not be saved:", err)
+		}
+	}
+	if r.Event.SessionStart || a.syncDue(dir) {
+		_ = a.background(syncArgs(agent)...) // it is tried again
+	}
+}
+
+// syncArgs are the arguments with which this program fetches the rules in the
+// background. The policy helper, a copy with another name, takes them too.
+func syncArgs(agent string) []string { return []string{"hook", "--sync", agent} }
+
+// syncRules has the tool rules of a login fetched, if this machine has any.
+func (a *app) syncRules(t cliflags.Target) {
+	if !slices.Contains(hook.Agents, t.Agent) || a.seedPath == nil {
+		return
+	}
+	if _, err := os.Stat(a.seedFor(t.Agent)); err == nil {
+		_ = a.background(syncArgs(t.Agent)...)
+	}
+}
+
+// syncDue reports whether the last sync is too long ago. The times are those
+// of two empty files.
+func (a *app) syncDue(dir string) bool {
+	now := a.logins.Now()
+	within := func(file string, d time.Duration) bool {
+		info, err := os.Stat(filepath.Join(dir, file))
+		age := time.Duration(0)
+		if err == nil {
+			age = now.Sub(info.ModTime())
+		}
+		return err == nil && age < d && age > -d // else the clock was turned back
+	}
+	return !within("synced", syncEvery) && !within("tried", syncPause)
+}
+
+func (a *app) mark(dir, file string) error {
+	path := filepath.Join(dir, file)
+	if err := userdir.WriteFile(path, nil); err != nil {
+		return err
+	}
+	now := a.logins.Now()
+	return os.Chtimes(path, now, now)
+}
+
+// sync fetches the rules and uploads the decisions. It runs in the background,
+// so its messages are for someone who runs it to see what is wrong.
+func (a *app) sync(ctx context.Context, agent string) error {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
+	seed, err := hook.ReadSeed(a.seedFor(agent), agent)
+	if err != nil {
+		return err
+	}
+	t, dir := cliflags.Target{Agent: agent, Studio: seed.Studio}, a.rulesDir(agent, seed.Studio)
+	if err := a.mark(dir, "tried"); err != nil {
+		return err
+	}
+	if err := a.fetchRules(ctx, t, seed, hook.Cache(dir)); err != nil {
+		return err
+	}
+	if err := a.mark(dir, "synced"); err != nil {
+		return err
+	}
+	// Many sessions can start at once. One of their syncs uploads for all.
+	_, err = hook.Alone(ctx, dir, "syncing.lock", func() error {
+		if err := a.sleep(ctx, rand.N(syncSpread)); err != nil {
+			return err
+		}
+		for {
+			// The limits are those of the user, not of the agent.
+			done, err := hook.Alone(ctx, a.logins.Dir.Rules(""), "upload.lock", func() error { return a.upload(ctx, t, hook.Queue{Dir: dir}) })
+			if done || err != nil {
+				return err
+			}
+			if err := a.sleep(ctx, uploadTurn); err != nil {
+				return err
+			}
+		}
+	})
+	return err
+}
+
+func (a *app) fetchRules(ctx context.Context, t cliflags.Target, seed *hook.Seed, c hook.Cache) error {
+	etag := c.ETag(seed, a.logins.Now())
+	res, err := a.get(ctx, t, "/tool-rules/bundle", etag, httpx.Timeout, httpx.Timeout)
+	switch {
+	case err != nil:
+		return err
+	case res.status == http.StatusNotModified:
+		return nil
+	case res.status != http.StatusOK:
+		return fmt.Errorf("%w: no tool rules", login.ErrUnexpected)
+	}
+	return c.Save(seed, res.body, res.etag, a.logins.Now())
+}
+
+func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error {
+	send := func(ctx context.Context, body any, size int) error {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		for {
+			_, err := a.post(ctx, t, "/tool-rules/decisions", raw, httpx.Timeout, 3*httpx.Timeout)
+			var busy errBusy
+			switch {
+			case errors.As(err, &busy):
+				// Not all at the same moment.
+				if err := a.sleep(ctx, busy.after+rand.N(busy.after/2+time.Second)); err != nil {
+					return err
+				}
+				continue
+			case errors.Is(err, errRefused):
+				err = fmt.Errorf("%w: %w", hook.ErrRefused, err)
+			case err != nil:
+				return err
+			}
+			if err := a.sleep(ctx, max(uploadPause, time.Duration(size)*decisionPause)); err != nil {
+				return err
+			}
+			return err
+		}
+	}
+	type batch struct {
+		Decisions []hook.Decision `json:"decisions"`
+		Dropped   *hook.Dropped   `json:"dropped,omitempty"`
+	}
+	err := q.Send(ctx, func(ctx context.Context, d []hook.Decision) error { return send(ctx, batch{Decisions: d}, len(d)) })
+	if err != nil {
+		return err
+	}
+	return q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
+		err := send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
+		if errors.Is(err, hook.ErrRefused) {
+			return nil
+		}
+		return err
+	})
+}
+
+// sleep waits for d, or until ctx ends.
+func (a *app) sleep(ctx context.Context, d time.Duration) error {
+	if a.wait != nil {
+		return a.wait(ctx, d)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}

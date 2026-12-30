@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -33,6 +35,24 @@ var errTokenRefused = errors.New("AI Studio does not accept the sign-in any more
 // errors are those of login.Manager.Token, and errTokenRefused. The answer has
 // its own time, because a refresh can outlast that of the token.
 func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tokenTimeout, timeout time.Duration) (*answer, error) {
+	return a.ask(ctx, t, http.MethodGet, path, etag, nil, tokenTimeout, timeout)
+}
+
+// post is get for sending body, which is JSON. Its errors are also errBusy and
+// errRefused.
+func (a *app) post(ctx context.Context, t cliflags.Target, path string, body []byte, tokenTimeout, timeout time.Duration) (*answer, error) {
+	return a.ask(ctx, t, http.MethodPost, path, "", body, tokenTimeout, timeout)
+}
+
+// errBusy is a 429: what was sent was not stored, and can be sent again later.
+type errBusy struct{ after time.Duration }
+
+func (e errBusy) Error() string { return "AI Studio is busy" }
+
+// errRefused is a 400 or 413 to a post: the same body gets the same answer.
+var errRefused = errors.New("AI Studio refuses the request")
+
+func (a *app) ask(ctx context.Context, t cliflags.Target, method, path, etag string, body []byte, tokenTimeout, timeout time.Duration) (*answer, error) {
 	tokenCtx, cancel := context.WithTimeout(ctx, tokenTimeout)
 	defer cancel()
 	token, err := a.logins.Token(tokenCtx, t, 0)
@@ -41,7 +61,7 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 	}
 	ctx, cancel = context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Studio+"/x/"+t.Agent+path, nil)
+	req, err := http.NewRequestWithContext(ctx, method, t.Studio+"/x/"+t.Agent+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +69,9 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 	req.Header.Set("Accept", "application/json")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	unavailable := func(detail string) error { return fmt.Errorf("%w: %s", login.ErrUnavailable, detail) }
 	res, err := a.logins.HTTP.Do(req)
@@ -63,13 +86,13 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 		return nil, unavailable(oneLine(err.Error()))
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	got, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	if err != nil {
 		return nil, unavailable("the answer broke off")
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusNoContent:
-		return &answer{res.StatusCode, res.Header.Get("ETag"), body}, nil
+		return &answer{res.StatusCode, res.Header.Get("ETag"), got}, nil
 	case http.StatusNotModified:
 		if etag != "" {
 			return &answer{status: res.StatusCode, etag: etag}, nil
@@ -80,12 +103,17 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 		Error       any    `json:"error"`
 		Description string `json:"error_description"`
 	}
-	_ = json.Unmarshal(body, &refused)
+	_ = json.Unmarshal(got, &refused)
 	why, detail := oneLine(refused.Description), oneLine(res.Status)
 	if why != "" {
 		detail += ": " + why
 	}
 	switch {
+	case method == http.MethodPost && res.StatusCode == http.StatusTooManyRequests:
+		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+		return nil, fmt.Errorf("%w: %w", login.ErrUnavailable, errBusy{time.Duration(max(seconds, 1)) * time.Second})
+	case method == http.MethodPost && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusRequestEntityTooLarge):
+		return nil, fmt.Errorf("%w: %s", errRefused, detail)
 	case res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests:
 		return nil, unavailable(detail)
 	case res.StatusCode == http.StatusUnauthorized && refused.Error == "invalid_token":

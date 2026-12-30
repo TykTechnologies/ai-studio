@@ -1,7 +1,8 @@
 // Command tyk-ai signs a coding agent in to Tyk AI Studio and hands it a
 // valid token, as the credential helper of agents that take one (Claude Code's
 // apiKeyHelper, Codex's and OpenCode's auth command). It also gets Claude Code
-// its policy, as its policy helper (policyHelperName).
+// its policy, as its policy helper (policyHelperName), and applies the tool
+// rules of a policy as an agent's hook (package hook).
 //
 // Only a command's result goes to standard output: everything else, such as
 // how to sign in, goes to standard error.
@@ -27,6 +28,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
 // Version is set at build time (-X main.Version).
@@ -36,7 +38,18 @@ var Version = "dev"
 type app struct {
 	stdout, stderr io.Writer
 	getenv         func(string) string
+	stdin          io.Reader
 	logins         *login.Manager
+
+	// started is when the program did.
+	started time.Time
+	// seedPath is where the seed file for an agent type is.
+	seedPath func(agentType string) string
+	// background starts tyk-ai with other arguments, to run on when this one
+	// has ended.
+	background func(args ...string) error
+	// wait replaces waiting, in tests.
+	wait func(context.Context, time.Duration) error
 }
 
 type command struct {
@@ -50,6 +63,7 @@ func commands() []command {
 		{"token", "print a valid access token", runToken},
 		{"setup", "set up Claude Code or Codex for a project", runSetup},
 		{"policy", "print Claude Code's policy, as its policy helper", runPolicy},
+		{"hook", "decide about a tool call of an agent, as its hook", runHook},
 		{"logout", "sign an agent out", runLogout},
 		{"version", "print the version", runVersion},
 	}
@@ -58,7 +72,8 @@ func commands() []command {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv}
+	a := &app{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, getenv: os.Getenv, started: time.Now(), background: background,
+		seedPath: func(agentType string) string { return toolrule.SeedPath(runtime.GOOS, agentType) }}
 	dir, err := userdir.Default()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tyk-ai:", err)
@@ -100,7 +115,10 @@ func run(ctx context.Context, a *app, args []string) int {
 		fs := flag.NewFlagSet("tyk-ai "+c.name, flag.ContinueOnError)
 		fs.SetOutput(a.stderr)
 		err := c.run(ctx, a, fs, args[1:])
+		var exit exitCode
 		switch {
+		case errors.As(err, &exit):
+			return int(exit)
 		case err == nil, errors.Is(err, flag.ErrHelp):
 			return 0
 		case errors.Is(err, errUsage):
@@ -122,6 +140,11 @@ func usage(w io.Writer) {
 	}
 	fmt.Fprintln(w, "\nRun tyk-ai <command> -h for its flags.")
 }
+
+// exitCode is the error of a command that has said all that there is to say.
+type exitCode int
+
+func (e exitCode) Error() string { return "exit code " + strconv.Itoa(int(e)) }
 
 var errUsage = errors.New("usage")
 
@@ -165,6 +188,7 @@ func runLogin(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 		return err
 	}
 	fmt.Fprintf(a.stderr, "Signed in %s to %s.\n", t.Agent, t.Studio)
+	a.syncRules(t)
 	return nil
 }
 
