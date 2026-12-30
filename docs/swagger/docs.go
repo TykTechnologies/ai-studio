@@ -3630,6 +3630,62 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/repository-usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Spend and tokens for a period per repository and currency, most expensive first, from what the coding agents' clients said they work on. Days whose calls are deleted by the retention count with their daily total. Calls that named no repository are not in it, and neither are guardrail judge calls.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get usage by repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RepositoryUsageReport"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/service-tier-usage": {
             "get": {
                 "security": [
@@ -3691,6 +3747,90 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/session-usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Tokens and cost of one session, or of the calls for a repository, at one revision or at any. For a session give coding_session_id, or session_id, the id the client sent, which needs permission to read the proxy logs. The totals are those of the session view: a session includes the sessions it started, and each call counts once. Studio joins nothing else: which commits are in a pull request is for the caller to know. Calls that the retention deleted are not in the usage, and incomplete then says so.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Look up the usage of a session or a revision",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "The session's id in AI Studio",
+                        "name": "coding_session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The session's id as the client sent it; needs permission to read the proxy logs",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "With session_id: only this App's session",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The repository's address, in any form a client may send",
+                        "name": "repository",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "With repository: only calls that named this revision; empty for those that named none",
+                        "name": "revision",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionUsageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -5785,6 +5925,132 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the budget of an App, LLM provider or team alerts are sent. Needs read access to the object. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs the permission that the budget itself needs: apps, llms or groups write. The App of a project member answers 409: use the member's budget settings. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     },
                     "404": {
                         "description": "Not Found",
@@ -19187,6 +19453,132 @@ const docTemplate = `{
                 }
             }
         },
+        "/groups/{id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the budget of an App, LLM provider or team alerts are sent. Needs read access to the object. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs the permission that the budget itself needs: apps, llms or groups write. The App of a project member answers 409: use the member's budget settings. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/groups/{id}/budget/reset": {
             "post": {
                 "security": [
@@ -20052,6 +20444,134 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/identity-budget-settings/{scope}/{key}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the budget alerts are sent. A user's budget needs users:read, an agent type's agent-types:read. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a user's or agent type's budget",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs what the budget itself needs: users:write, and a full administrator when the user is one, or agent-types:write. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a user's or agent type's budget",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -21575,6 +22095,132 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/llms/{id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the budget of an App, LLM provider or team alerts are sent. Needs read access to the object. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs the permission that the budget itself needs: apps, llms or groups write. The App of a project member answers 409: use the member's budget settings. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App, LLM or team ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -28670,7 +29316,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refused while it is assigned. If it had versions, its id cannot be used again.",
+                "description": "Refused while it is assigned. An active rollout of it is cancelled. If it had versions, its id cannot be used again.",
                 "tags": [
                     "policy-packs"
                 ],
@@ -28777,7 +29423,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
+                "description": "Makes an existing version current again, wherever the pack is assigned and for everyone: an active rollout ends, and is in ended_rollout. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -28813,6 +29459,259 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": {
                                 "$ref": "#/definitions/api.PolicyPackVersionResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-packs/{id}/rollouts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Newest first. While one is active, the members of its teams get its version wherever the pack applies to them, and everyone else the current one. The names of users need users:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "List the rollouts of a policy pack",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/api.PolicyRolloutResponse"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stores the policy as the next version and gives it to the members of the teams, wherever the pack applies to them (Enterprise). Everyone else stays on the current version until the rollout is completed. The checks and confirmed_agent_types are as for POST /policy-packs/{id}/versions, for every assignment of the pack. The pack needs a current version. While a rollout is active the answer is a 409 with that rollout.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Publish a version of a policy pack to some teams first",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Policy document and teams",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyRolloutInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.PolicyRolloutResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyRolloutConflictResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-packs/{id}/rollouts/{rollout}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Its teams go back to the current version. The version of the rollout stays in the pack's history.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Cancel a rollout of a policy pack",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rollout ID",
+                        "name": "rollout",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.PolicyRolloutResponse"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-packs/{id}/rollouts/{rollout}/complete": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Makes its version current, for everyone. The checks and confirmed_agent_types are as for POST /policy-packs/{id}/versions.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Complete a rollout of a policy pack",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rollout ID",
+                        "name": "rollout",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Confirmed agent types",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmation"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.PolicyRolloutResponse"
                             }
                         }
                     },
@@ -28894,7 +29793,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, or may not work with it, the answer is a 409 that says why, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402). While a rollout of the pack is active the answer is a 409 with that rollout.",
                 "consumes": [
                     "application/json"
                 ],
@@ -29085,6 +29984,154 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-signing-keys": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The public keys that clients accept, and which one signs (Enterprise). The first is made when it is needed.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "List the signing keys of tool rules",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/api.PolicySigningKeyResponse"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Clients learn of it with their next bundle and with new machine packs. Activate it once they had time to (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Create the next signing key of tool rules",
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.PolicySigningKeyResponse"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-signing-keys/{id}/activate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "From now on this key signs the bundles. A client that has not fetched one since the key was created refuses them (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Sign tool rules with the next key",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Key ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.PolicySigningKeyResponse"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -30071,6 +31118,120 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the project's ceiling alerts are sent. Projects read, or a Lead or Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs projects write, as the ceiling does. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/budget/reset": {
             "post": {
                 "security": [
@@ -30519,6 +31680,134 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{id}/members/agents/{app_id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "As GET /projects/{id}/members/{user_id}/budget-settings, for an agent. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of an agent member's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "As PATCH /projects/{id}/members/{user_id}/budget-settings, for an agent. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of an agent member's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/members/{user_id}": {
             "delete": {
                 "security": [
@@ -30634,6 +31923,134 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/members/{user_id}/budget-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At which percentages of the member's allocation alerts are sent. Projects read, or a Lead or Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Get the settings of a project member's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the settings sent; omitted ones stay. Needs projects write or a Lead role on the project, as the member's allocation does. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "budget-settings"
+                ],
+                "summary": "Change the settings of a project member's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BudgetSettingsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -37174,6 +38591,228 @@ const docTemplate = `{
                 }
             }
         },
+        "/tool-decision-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The retention of the decision log, 30 days until saved, and when its oldest decision was made, which says what a shorter one would remove (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Get how long tool decisions are kept",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.ToolDecisionSettingsResponse"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A shorter retention removes the older decisions for good, on PostgreSQL a whole UTC day at a time, so a decision can stay up to about a day longer. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Change how long tool decisions are kept",
+                "parameters": [
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolDecisionSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.ToolDecisionSettingsResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/tool-decisions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What the tool rules decided about the calls of coding agents, the newest first (Enterprise). It is what the clients reported. It never has the command, a path or the arguments. Users are named only for callers that may read users.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "List decisions of tool rules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Decided at this time (RFC 3339) or later; if missing, a day before to, or a day ago",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Decided before this time (RFC 3339); a day from now if missing",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this user's",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type",
+                        "name": "agent_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this session, as the client named it",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only rules of this policy pack",
+                        "name": "pack_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this rule",
+                        "name": "rule_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "allow",
+                            "deny",
+                            "ask",
+                            "none"
+                        ],
+                        "type": "string",
+                        "description": "Only this outcome; none is the calls that no rule decided",
+                        "name": "outcome",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "any: the rules could not decide in full; none: they could; or one gap, such as not_evaluable",
+                        "name": "gap",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Decisions per page, 50 if missing and at most 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{data: [ToolDecisionResponse], next_cursor}",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/tools": {
             "get": {
                 "security": [
@@ -41223,6 +42862,431 @@ const docTemplate = `{
                 }
             }
         },
+        "/vendor-connectors": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Each reads the use and cost of coding agents that a vendor reports, one UTC day at a time, with the vendors that a connector can be made for (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "List the vendor usage connectors",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The import starts within a minute or two, with the 30 days before. A key given as $SECRET/NAME needs the right to read that secret (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Add a vendor usage connector",
+                "parameters": [
+                    {
+                        "description": "Connector",
+                        "name": "connector",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-connectors/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Also deletes the use and cost that it imported (Enterprise).",
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Delete a vendor usage connector",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "With another key or setting, it runs again within a minute or two. What was imported stays (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Change a vendor usage connector",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What changes",
+                        "name": "connector",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-connectors/{id}/pause": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Pause a vendor usage connector",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-connectors/{id}/resume": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The next run also imports the days that were missed (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Resume a vendor usage connector",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-connectors/{id}/run": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The import runs it within a minute or two, instead of on the next day (Enterprise).",
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Run a vendor usage connector now",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-connectors/{id}/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Asks the vendor for the smallest answer that shows whether the import would work, and stores nothing (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Test a vendor usage connector",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Connector ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorConnectorTest"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/vendors/embedders": {
             "get": {
                 "security": [
@@ -43022,6 +45086,146 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/tool-rules/bundle": {
+            "get": {
+                "description": "The tool rules of the policy pack in force for the user, project and agent type of the sign-in token, signed (Enterprise). For tyk-ai. The bundle has no rules when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Signed tool rules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The agent's name in its sign-in URL, such as claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag of the bundle the caller has",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "304": {
+                        "description": "The caller has the current bundle"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/x/{agentType}/tool-rules/decisions": {
+            "post": {
+                "description": "What the tool rules decided about the agent's calls (Enterprise). For tyk-ai. Whose they are is in the sign-in token. A decision that was sent before counts in none of the three numbers.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Upload decisions of tool rules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The agent's name in its sign-in URL, such as claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The decisions",
+                        "name": "decisions",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolDecisionsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/toolrules.Result"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -44794,6 +46998,49 @@ const docTemplate = `{
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "api.BudgetSettings": {
+            "type": "object",
+            "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds are the percentages of the budget at which alerts are\nsent; empty means the default ones.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "applied": {
+                    "description": "Applied says whether this installation uses the settings of this kind\nof budget. When false they are only stored.",
+                    "type": "boolean"
+                },
+                "default_alert_thresholds": {
+                    "description": "DefaultAlertThresholds are the percentages used without a setting.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "api.BudgetSettingsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.BudgetSettings"
+                }
+            }
+        },
+        "api.BudgetSettingsPatch": {
+            "type": "object",
+            "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds are up to 10 different whole percentages from 1 to 100.\nAn empty list returns to the default.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -47360,6 +49607,13 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "edges_without_log_only_filters": {
+                    "description": "EdgesWithoutLogOnlyFilters lists those Microgateways, only for callers\nwho may list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "external_id": {
                     "type": "string"
                 },
@@ -47368,6 +49622,14 @@ const docTemplate = `{
                 },
                 "managed_by": {
                     "type": "string"
+                },
+                "mode": {
+                    "description": "Mode is \"enforce\" or \"log_only\".",
+                    "type": "string",
+                    "enum": [
+                        "enforce",
+                        "log_only"
+                    ]
                 },
                 "name": {
                     "type": "string"
@@ -47387,6 +49649,10 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "some_edges_without_log_only_filters": {
+                    "description": "SomeEdgesWithoutLogOnlyFilters says that a connected Microgateway that\nwould get this filter predates log-only mode. While the filter is\nlog-only, no Microgateway in the namespace of such a one gets it. Set\nwhere one filter is read or written, whatever its mode; left out of lists\nand when it could not be checked.",
+                    "type": "boolean"
                 },
                 "workspace_id": {
                     "description": "WorkspaceID is the Workspace that owns the filter.",
@@ -47426,6 +49692,14 @@ const docTemplate = `{
                 "kind": {
                     "description": "Kind is \"script\" (default) or \"guardrail\".",
                     "type": "string"
+                },
+                "mode": {
+                    "description": "Mode is \"enforce\" (default) or \"log_only\": the filter records what it\nwould have done and changes nothing.",
+                    "type": "string",
+                    "enum": [
+                        "enforce",
+                        "log_only"
+                    ]
                 },
                 "name": {
                     "type": "string"
@@ -50386,6 +52660,17 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PolicyConfirmation": {
+            "type": "object",
+            "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "api.PolicyConfirmationResponse": {
             "type": "object",
             "properties": {
@@ -50512,6 +52797,14 @@ const docTemplate = `{
                 "checksum": {
                     "type": "string"
                 },
+                "ended_rollout": {
+                    "description": "EndedRollout is the rollout that rolling back ended.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.PolicyRolloutResponse"
+                        }
+                    ]
+                },
                 "note": {
                     "description": "Note says which agent types get nothing from the pack, if it is\nassigned to a whole project. It comes with Agents.",
                     "type": "string"
@@ -50584,6 +52877,115 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "api.PolicyRolloutConflictResponse": {
+            "type": "object",
+            "properties": {
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "rollout": {
+                    "$ref": "#/definitions/api.PolicyRolloutResponse"
+                }
+            }
+        },
+        "api.PolicyRolloutInput": {
+            "type": "object",
+            "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "group_ids": {
+                    "description": "GroupIDs are the teams.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "policy": {
+                    "type": "object"
+                }
+            }
+        },
+        "api.PolicyRolloutResponse": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "description": "User.ID",
+                    "type": "integer"
+                },
+                "created_by_name": {
+                    "type": "string"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "ended_by": {
+                    "type": "integer"
+                },
+                "ended_by_name": {
+                    "type": "string"
+                },
+                "group_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PolicySigningKeyResponse": {
+            "type": "object",
+            "properties": {
+                "activated_at": {
+                    "description": "ActivatedAt is null for the next key, which signs nothing yet.",
+                    "type": "string"
+                },
+                "active": {
+                    "description": "Active is the key that signs now. Clients accept the older ones too.",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "public_key": {
+                    "description": "PublicKey is the Ed25519 key in base64.",
+                    "type": "string",
+                    "format": "base64"
                 }
             }
         },
@@ -51941,6 +54343,57 @@ const docTemplate = `{
                 }
             }
         },
+        "api.RepositoryUsageReport": {
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RepositoryUsageRow"
+                    }
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.RepositoryUsageRow": {
+            "type": "object",
+            "properties": {
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "other": {
+                    "description": "Other marks the sum of the repositories that are not kept apart: those that\ncost least on days whose calls are deleted, when there were too many.",
+                    "type": "boolean"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "repository": {
+                    "description": "Repository is its address, without credentials. It is null for the sum of\nothers (Other).",
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.ResendVerificationInput": {
             "description": "Resend Verification input model",
             "type": "object",
@@ -52633,6 +55086,44 @@ const docTemplate = `{
                 },
                 "q": {
                     "type": "string"
+                }
+            }
+        },
+        "api.SessionUsageLookup": {
+            "type": "object",
+            "properties": {
+                "coding_session_ids": {
+                    "description": "CodingSessionIDs are the sessions, as in /analytics/coding-sessions/{id}:\nthose that were asked for, or made the calls. At most 100: Truncated is set\nwhen there are more. The usage is that of all.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "incomplete": {
+                    "description": "Incomplete says that calls that could belong to it are deleted by now, so\nthe usage can be too low, or missing: it is not zero cost.",
+                    "type": "boolean"
+                },
+                "purged_before": {
+                    "description": "PurgedBefore is the day before which calls are deleted, null when none are.",
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                },
+                "usage": {
+                    "description": "Usage has one entry per currency. Each call counts once.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionUsage"
+                    }
+                }
+            }
+        },
+        "api.SessionUsageResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.SessionUsageLookup"
                 }
             }
         },
@@ -53914,6 +56405,50 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ToolDecisionSettingsInput": {
+            "type": "object",
+            "required": [
+                "retention_days"
+            ],
+            "properties": {
+                "retention_days": {
+                    "description": "RetentionDays is how long decisions are kept, from 1 to max_retention_days.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.ToolDecisionSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "default_retention_days": {
+                    "type": "integer"
+                },
+                "max_retention_days": {
+                    "type": "integer"
+                },
+                "now": {
+                    "type": "string"
+                },
+                "oldest_decision_at": {
+                    "description": "OldestDecisionAt, at the server's time Now, says what a shorter retention\nremoves; null without any.",
+                    "type": "string"
+                },
+                "retention_days": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.ToolDecisionsInput": {
+            "type": "object",
+            "properties": {
+                "decisions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/toolrules.Decision"
+                    }
+                }
+            }
+        },
         "api.ToolImportConnection": {
             "type": "object",
             "properties": {
@@ -54607,6 +57142,153 @@ const docTemplate = `{
                 "values": {
                     "type": "object",
                     "additionalProperties": true
+                }
+            }
+        },
+        "api.VendorConnector": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "imported_through": {
+                    "description": "ImportedThrough is the last UTC day that was imported, as 2026-12-31, null\nbefore the first.",
+                    "type": "string"
+                },
+                "last_error": {
+                    "description": "LastError is why the last run stopped, \"\" if it did not.",
+                    "type": "string"
+                },
+                "last_run_at": {
+                    "description": "LastRunAt is when the last run started, null while one is due.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.VendorConnectorInput": {
+            "type": "object",
+            "required": [
+                "api_key",
+                "name",
+                "vendor"
+            ],
+            "properties": {
+                "api_key": {
+                    "description": "APIKey is the vendor's key, or a secret as $SECRET/NAME. It is never\nreturned.",
+                    "type": "string"
+                },
+                "config": {
+                    "description": "Config are the vendor's other settings. They are returned, so a value that\nlooks like a credential is refused.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "description": "Vendor is the id of one of the vendors in the list's answer.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.VendorConnectorResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.VendorConnector"
+                }
+            }
+        },
+        "api.VendorConnectorTest": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "description": "Error is why it does not work, \"\" if it does.",
+                    "type": "string"
+                },
+                "ok": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.VendorConnectorUpdate": {
+            "type": "object",
+            "properties": {
+                "api_key": {
+                    "type": "string"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.VendorConnectorVendor": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vendorusage.Field"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key_help": {
+                    "description": "KeyHelp says which key is needed, and Notes what the vendor cannot report.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "api.VendorConnectorsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.VendorConnector"
+                    }
+                },
+                "vendors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.VendorConnectorVendor"
+                    }
                 }
             }
         },
@@ -56384,6 +59066,7 @@ const docTemplate = `{
                 "partial",
                 "not_written",
                 "not_enforced",
+                "exposes",
                 "requires",
                 "may_fail",
                 "recommended"
@@ -56397,6 +59080,7 @@ const docTemplate = `{
                 "WarnPartial",
                 "WarnNotWritten",
                 "WarnNotEnforced",
+                "WarnExposes",
                 "WarnRequires",
                 "WarnMayFail",
                 "WarnRecommended"
@@ -61215,7 +63899,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "not_enforced": {
-                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable). Also those that say that a locked gateway or\ncredential is not locked (exposes).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/emit.Warning"
@@ -61255,7 +63939,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "not_enforced": {
-                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable). Also those that say that a locked gateway or\ncredential is not locked (exposes).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/emit.Warning"
@@ -61856,6 +64540,10 @@ const docTemplate = `{
                     "description": "LastSeenAt is when the client last asked for its policy or a token.",
                     "type": "string"
                 },
+                "last_upload_at": {
+                    "description": "LastUploadAt is when the client last sent decisions of tool rules, to a\nfew minutes. It is null if it never did.",
+                    "type": "string"
+                },
                 "note": {
                     "description": "Note says why the state is unknown, or what it cannot tell.",
                     "type": "string"
@@ -61865,6 +64553,10 @@ const docTemplate = `{
                 },
                 "reported_etag": {
                     "description": "ReportedETag is the ETag the client sent with its last request. It is\nonly the client's word, and State does not depend on it.",
+                    "type": "string"
+                },
+                "rules_version": {
+                    "description": "RulesVersion is the policy version of the tool rules that the client last\nfetched, \"\" for no rules. It is null if it never fetched any.",
                     "type": "string"
                 },
                 "served": {
@@ -62367,6 +65059,68 @@ const docTemplate = `{
                 },
                 "key_count": {
                     "description": "KeyCount is the number of usable signing keys in the issuer's JWKS;\nError says why the test failed (KeyCount is then 0).",
+                    "type": "integer"
+                }
+            }
+        },
+        "toolrules.Decision": {
+            "type": "object",
+            "properties": {
+                "decided_at": {
+                    "type": "string"
+                },
+                "gap": {
+                    "description": "Gap is why the rules may not have decided, such as not_evaluable.",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is random, 16 to 64 letters, digits, - and _.",
+                    "type": "string"
+                },
+                "mcp_server": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "outcome": {
+                    "description": "Outcome is allow, deny, ask or \"\", and Mode enforce, log_only or \"\".",
+                    "type": "string"
+                },
+                "pack_id": {
+                    "description": "The rule that matched, if any.",
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "rule_id": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "tool": {
+                    "type": "string"
+                },
+                "tool_kind": {
+                    "description": "ToolKind is shell, read, write or mcp. Only mcp has a server and tool.",
+                    "type": "string"
+                }
+            }
+        },
+        "toolrules.Result": {
+            "type": "object",
+            "properties": {
+                "not_kept": {
+                    "description": "NotKept are older than decisions are kept, or of a past day that has no\npartition, since no Studio ran.",
+                    "type": "integer"
+                },
+                "refused": {
+                    "description": "Refused are no decisions, or from the future.",
+                    "type": "integer"
+                },
+                "stored": {
                     "type": "integer"
                 }
             }
@@ -63751,6 +66505,20 @@ const docTemplate = `{
                 },
                 "token_exchange": {
                     "$ref": "#/definitions/tykmcp.TokenExchangeInput"
+                }
+            }
+        },
+        "vendorusage.Field": {
+            "type": "object",
+            "properties": {
+                "help": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
                 }
             }
         },

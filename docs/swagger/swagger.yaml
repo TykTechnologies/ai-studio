@@ -1332,6 +1332,41 @@ definitions:
       type:
         type: string
     type: object
+  api.BudgetSettings:
+    properties:
+      alert_thresholds:
+        description: |-
+          AlertThresholds are the percentages of the budget at which alerts are
+          sent; empty means the default ones.
+        items:
+          type: integer
+        type: array
+      applied:
+        description: |-
+          Applied says whether this installation uses the settings of this kind
+          of budget. When false they are only stored.
+        type: boolean
+      default_alert_thresholds:
+        description: DefaultAlertThresholds are the percentages used without a setting.
+        items:
+          type: integer
+        type: array
+    type: object
+  api.BudgetSettingsBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.BudgetSettings'
+    type: object
+  api.BudgetSettingsPatch:
+    properties:
+      alert_thresholds:
+        description: |-
+          AlertThresholds are up to 10 different whole percentages from 1 to 100.
+          An empty list returns to the default.
+        items:
+          type: integer
+        type: array
+    type: object
   api.BulkActionInput:
     description: Bulk action request
     properties:
@@ -3218,11 +3253,24 @@ definitions:
         type: object
       description:
         type: string
+      edges_without_log_only_filters:
+        description: |-
+          EdgesWithoutLogOnlyFilters lists those Microgateways, only for callers
+          who may list Microgateways (edges:read, as GET /edges).
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       external_id:
         type: string
       kind:
         type: string
       managed_by:
+        type: string
+      mode:
+        description: Mode is "enforce" or "log_only".
+        enum:
+        - enforce
+        - log_only
         type: string
       name:
         type: string
@@ -3238,6 +3286,14 @@ definitions:
         items:
           type: integer
         type: array
+      some_edges_without_log_only_filters:
+        description: |-
+          SomeEdgesWithoutLogOnlyFilters says that a connected Microgateway that
+          would get this filter predates log-only mode. While the filter is
+          log-only, no Microgateway in the namespace of such a one gets it. Set
+          where one filter is read or written, whatever its mode; left out of lists
+          and when it could not be checked.
+        type: boolean
       workspace_id:
         description: WorkspaceID is the Workspace that owns the filter.
         type: integer
@@ -3266,6 +3322,14 @@ definitions:
         type: string
       kind:
         description: Kind is "script" (default) or "guardrail".
+        type: string
+      mode:
+        description: |-
+          Mode is "enforce" (default) or "log_only": the filter records what it
+          would have done and changes nothing.
+        enum:
+        - enforce
+        - log_only
         type: string
       name:
         type: string
@@ -5468,6 +5532,13 @@ definitions:
       updated_at:
         type: string
     type: object
+  api.PolicyConfirmation:
+    properties:
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+    type: object
   api.PolicyConfirmationResponse:
     properties:
       errors:
@@ -5557,6 +5628,10 @@ definitions:
         type: array
       checksum:
         type: string
+      ended_rollout:
+        allOf:
+        - $ref: '#/definitions/api.PolicyRolloutResponse'
+        description: EndedRollout is the rollout that rolling back ended.
       note:
         description: |-
           Note says which agent types get nothing from the pack, if it is
@@ -5609,6 +5684,80 @@ definitions:
           type: string
         type: array
       version:
+        type: string
+    type: object
+  api.PolicyRolloutConflictResponse:
+    properties:
+      errors:
+        items:
+          properties:
+            detail:
+              type: string
+            title:
+              type: string
+          type: object
+        type: array
+      rollout:
+        $ref: '#/definitions/api.PolicyRolloutResponse'
+    type: object
+  api.PolicyRolloutInput:
+    properties:
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+      group_ids:
+        description: GroupIDs are the teams.
+        items:
+          type: integer
+        type: array
+      policy:
+        type: object
+    type: object
+  api.PolicyRolloutResponse:
+    properties:
+      created_at:
+        type: string
+      created_by:
+        description: User.ID
+        type: integer
+      created_by_name:
+        type: string
+      ended_at:
+        type: string
+      ended_by:
+        type: integer
+      ended_by_name:
+        type: string
+      group_ids:
+        items:
+          type: integer
+        type: array
+      id:
+        type: integer
+      pack_id:
+        type: string
+      state:
+        type: string
+      version:
+        type: string
+    type: object
+  api.PolicySigningKeyResponse:
+    properties:
+      activated_at:
+        description: ActivatedAt is null for the next key, which signs nothing yet.
+        type: string
+      active:
+        description: Active is the key that signs now. Clients accept the older ones
+          too.
+        type: boolean
+      created_at:
+        type: string
+      id:
+        type: string
+      public_key:
+        description: PublicKey is the Ed25519 key in base64.
+        format: base64
         type: string
     type: object
   api.PolicyValidationResponse:
@@ -6600,6 +6749,44 @@ definitions:
       type:
         type: string
     type: object
+  api.RepositoryUsageReport:
+    properties:
+      rows:
+        items:
+          $ref: '#/definitions/api.RepositoryUsageRow'
+        type: array
+      truncated:
+        type: boolean
+    type: object
+  api.RepositoryUsageRow:
+    properties:
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      other:
+        description: |-
+          Other marks the sum of the repositories that are not kept apart: those that
+          cost least on days whose calls are deleted, when there were too many.
+        type: boolean
+      prompt_tokens:
+        type: integer
+      repository:
+        description: |-
+          Repository is its address, without credentials. It is null for the sum of
+          others (Other).
+        type: string
+      requests:
+        type: integer
+      response_tokens:
+        type: integer
+      total_tokens:
+        type: integer
+    type: object
   api.ResendVerificationInput:
     description: Resend Verification input model
     properties:
@@ -7127,6 +7314,38 @@ definitions:
         type: integer
       q:
         type: string
+    type: object
+  api.SessionUsageLookup:
+    properties:
+      coding_session_ids:
+        description: |-
+          CodingSessionIDs are the sessions, as in /analytics/coding-sessions/{id}:
+          those that were asked for, or made the calls. At most 100: Truncated is set
+          when there are more. The usage is that of all.
+        items:
+          type: integer
+        type: array
+      incomplete:
+        description: |-
+          Incomplete says that calls that could belong to it are deleted by now, so
+          the usage can be too low, or missing: it is not zero cost.
+        type: boolean
+      purged_before:
+        description: PurgedBefore is the day before which calls are deleted, null
+          when none are.
+        type: string
+      truncated:
+        type: boolean
+      usage:
+        description: Usage has one entry per currency. Each call counts once.
+        items:
+          $ref: '#/definitions/api.CodingSessionUsage'
+        type: array
+    type: object
+  api.SessionUsageResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.SessionUsageLookup'
     type: object
   api.SetUserPasswordInput:
     description: Set user password input model
@@ -8130,6 +8349,37 @@ definitions:
             type: string
         type: object
     type: object
+  api.ToolDecisionSettingsInput:
+    properties:
+      retention_days:
+        description: RetentionDays is how long decisions are kept, from 1 to max_retention_days.
+        type: integer
+    required:
+    - retention_days
+    type: object
+  api.ToolDecisionSettingsResponse:
+    properties:
+      default_retention_days:
+        type: integer
+      max_retention_days:
+        type: integer
+      now:
+        type: string
+      oldest_decision_at:
+        description: |-
+          OldestDecisionAt, at the server's time Now, says what a shorter retention
+          removes; null without any.
+        type: string
+      retention_days:
+        type: integer
+    type: object
+  api.ToolDecisionsInput:
+    properties:
+      decisions:
+        items:
+          $ref: '#/definitions/toolrules.Decision'
+        type: array
+    type: object
   api.ToolImportConnection:
     properties:
       apis_read:
@@ -8654,6 +8904,112 @@ definitions:
       values:
         additionalProperties: true
         type: object
+    type: object
+  api.VendorConnector:
+    properties:
+      config:
+        additionalProperties:
+          type: string
+        type: object
+      created_at:
+        type: string
+      id:
+        type: integer
+      imported_through:
+        description: |-
+          ImportedThrough is the last UTC day that was imported, as 2026-12-31, null
+          before the first.
+        type: string
+      last_error:
+        description: LastError is why the last run stopped, "" if it did not.
+        type: string
+      last_run_at:
+        description: LastRunAt is when the last run started, null while one is due.
+        type: string
+      name:
+        type: string
+      paused:
+        type: boolean
+      vendor:
+        type: string
+    type: object
+  api.VendorConnectorInput:
+    properties:
+      api_key:
+        description: |-
+          APIKey is the vendor's key, or a secret as $SECRET/NAME. It is never
+          returned.
+        type: string
+      config:
+        additionalProperties:
+          type: string
+        description: |-
+          Config are the vendor's other settings. They are returned, so a value that
+          looks like a credential is refused.
+        type: object
+      name:
+        type: string
+      vendor:
+        description: Vendor is the id of one of the vendors in the list's answer.
+        type: string
+    required:
+    - api_key
+    - name
+    - vendor
+    type: object
+  api.VendorConnectorResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.VendorConnector'
+    type: object
+  api.VendorConnectorTest:
+    properties:
+      error:
+        description: Error is why it does not work, "" if it does.
+        type: string
+      ok:
+        type: boolean
+    type: object
+  api.VendorConnectorUpdate:
+    properties:
+      api_key:
+        type: string
+      config:
+        additionalProperties:
+          type: string
+        type: object
+      name:
+        type: string
+    type: object
+  api.VendorConnectorVendor:
+    properties:
+      config:
+        items:
+          $ref: '#/definitions/vendorusage.Field'
+        type: array
+      id:
+        type: string
+      key_help:
+        description: KeyHelp says which key is needed, and Notes what the vendor cannot
+          report.
+        type: string
+      name:
+        type: string
+      notes:
+        items:
+          type: string
+        type: array
+    type: object
+  api.VendorConnectorsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.VendorConnector'
+        type: array
+      vendors:
+        items:
+          $ref: '#/definitions/api.VendorConnectorVendor'
+        type: array
     type: object
   api.VendorListResponse:
     description: Vendor list response model
@@ -9952,6 +10308,7 @@ definitions:
     - partial
     - not_written
     - not_enforced
+    - exposes
     - requires
     - may_fail
     - recommended
@@ -9965,6 +10322,7 @@ definitions:
     - WarnPartial
     - WarnNotWritten
     - WarnNotEnforced
+    - WarnExposes
     - WarnRequires
     - WarnMayFail
     - WarnRecommended
@@ -13478,7 +13836,8 @@ definitions:
         description: |-
           NotEnforced are those of Warnings about something that a locked section
           forbids: the agent can still do it (not_enforced), or the user can
-          loosen it (not_lockable).
+          loosen it (not_lockable). Also those that say that a locked gateway or
+          credential is not locked (exposes).
         items:
           $ref: '#/definitions/emit.Warning'
         type: array
@@ -13519,7 +13878,8 @@ definitions:
         description: |-
           NotEnforced are those of Warnings about something that a locked section
           forbids: the agent can still do it (not_enforced), or the user can
-          loosen it (not_lockable).
+          loosen it (not_lockable). Also those that say that a locked gateway or
+          credential is not locked (exposes).
         items:
           $ref: '#/definitions/emit.Warning'
         type: array
@@ -13985,6 +14345,11 @@ definitions:
         description: LastSeenAt is when the client last asked for its policy or a
           token.
         type: string
+      last_upload_at:
+        description: |-
+          LastUploadAt is when the client last sent decisions of tool rules, to a
+          few minutes. It is null if it never did.
+        type: string
       note:
         description: Note says why the state is unknown, or what it cannot tell.
         type: string
@@ -13994,6 +14359,11 @@ definitions:
         description: |-
           ReportedETag is the ETag the client sent with its last request. It is
           only the client's word, and State does not depend on it.
+        type: string
+      rules_version:
+        description: |-
+          RulesVersion is the policy version of the tool rules that the client last
+          fetched, "" for no rules. It is null if it never fetched any.
         type: string
       served:
         allOf:
@@ -14352,6 +14722,53 @@ definitions:
         description: |-
           KeyCount is the number of usable signing keys in the issuer's JWKS;
           Error says why the test failed (KeyCount is then 0).
+        type: integer
+    type: object
+  toolrules.Decision:
+    properties:
+      decided_at:
+        type: string
+      gap:
+        description: Gap is why the rules may not have decided, such as not_evaluable.
+        type: string
+      id:
+        description: ID is random, 16 to 64 letters, digits, - and _.
+        type: string
+      mcp_server:
+        type: string
+      mode:
+        type: string
+      outcome:
+        description: Outcome is allow, deny, ask or "", and Mode enforce, log_only
+          or "".
+        type: string
+      pack_id:
+        description: The rule that matched, if any.
+        type: string
+      pack_version:
+        type: string
+      rule_id:
+        type: string
+      session_id:
+        type: string
+      tool:
+        type: string
+      tool_kind:
+        description: ToolKind is shell, read, write or mcp. Only mcp has a server
+          and tool.
+        type: string
+    type: object
+  toolrules.Result:
+    properties:
+      not_kept:
+        description: |-
+          NotKept are older than decisions are kept, or of a past day that has no
+          partition, since no Studio ran.
+        type: integer
+      refused:
+        description: Refused are no decisions, or from the future.
+        type: integer
+      stored:
         type: integer
     type: object
   tykmcp.AccessReportRow:
@@ -15369,6 +15786,15 @@ definitions:
         type: string
       token_exchange:
         $ref: '#/definitions/tykmcp.TokenExchangeInput'
+    type: object
+  vendorusage.Field:
+    properties:
+      help:
+        type: string
+      key:
+        type: string
+      label:
+        type: string
     type: object
   webhooks.DeliveryDetail:
     properties:
@@ -18153,6 +18579,45 @@ paths:
       summary: Get proxy logs for a specific LLM
       tags:
       - Analytics
+  /analytics/repository-usage:
+    get:
+      consumes:
+      - application/json
+      description: Spend and tokens for a period per repository and currency, most
+        expensive first, from what the coding agents' clients said they work on. Days
+        whose calls are deleted by the retention count with their daily total. Calls
+        that named no repository are not in it, and neither are guardrail judge calls.
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RepositoryUsageReport'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get usage by repository
+      tags:
+      - Analytics
   /analytics/service-tier-usage:
     get:
       consumes:
@@ -18202,6 +18667,68 @@ paths:
       security:
       - BearerAuth: []
       summary: Get usage by service tier
+      tags:
+      - Analytics
+  /analytics/session-usage:
+    get:
+      consumes:
+      - application/json
+      description: 'Tokens and cost of one session, or of the calls for a repository,
+        at one revision or at any. For a session give coding_session_id, or session_id,
+        the id the client sent, which needs permission to read the proxy logs. The
+        totals are those of the session view: a session includes the sessions it started,
+        and each call counts once. Studio joins nothing else: which commits are in
+        a pull request is for the caller to know. Calls that the retention deleted
+        are not in the usage, and incomplete then says so.'
+      parameters:
+      - description: The session's id in AI Studio
+        in: query
+        name: coding_session_id
+        type: integer
+      - description: The session's id as the client sent it; needs permission to read
+          the proxy logs
+        in: query
+        name: session_id
+        type: string
+      - description: 'With session_id: only this App''s session'
+        in: query
+        name: app_id
+        type: integer
+      - description: The repository's address, in any form a client may send
+        in: query
+        name: repository
+        type: string
+      - description: 'With repository: only calls that named this revision; empty
+          for those that named none'
+        in: query
+        name: revision
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SessionUsageResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Look up the usage of a session or a revision
       tags:
       - Analytics
   /analytics/team-costs:
@@ -19365,6 +19892,90 @@ paths:
       summary: Remove an identity binding from an App
       tags:
       - apps
+  /apps/{id}/budget-settings:
+    get:
+      description: At which percentages of the budget of an App, LLM provider or team
+        alerts are sent. Needs read access to the object. Enterprise.
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the settings sent; omitted ones stay. Needs the permission
+        that the budget itself needs: apps, llms or groups write. The App of a project
+        member answers 409: use the member''s budget settings. Enterprise.'
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a budget
+      tags:
+      - budget-settings
   /apps/{id}/deactivate:
     post:
       description: Sets the app inactive. Requires apps:publish.
@@ -28468,6 +29079,90 @@ paths:
       summary: Set a team's budget
       tags:
       - team-budgets
+  /groups/{id}/budget-settings:
+    get:
+      description: At which percentages of the budget of an App, LLM provider or team
+        alerts are sent. Needs read access to the object. Enterprise.
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the settings sent; omitted ones stay. Needs the permission
+        that the budget itself needs: apps, llms or groups write. The App of a project
+        member answers 409: use the member''s budget settings. Enterprise.'
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a budget
+      tags:
+      - budget-settings
   /groups/{id}/budget/reset:
     post:
       description: Starts a new budget period now (Enterprise)
@@ -29162,6 +29857,92 @@ paths:
       summary: Create or update a group (team) by external_id
       tags:
       - groups
+  /identity-budget-settings/{scope}/{key}:
+    get:
+      description: At which percentages of the budget alerts are sent. A user's budget
+        needs users:read, an agent type's agent-types:read. Enterprise.
+      parameters:
+      - description: user or agent_type
+        in: path
+        name: scope
+        required: true
+        type: string
+      - description: User id or agent type id
+        in: path
+        name: key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a user's or agent type's budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the settings sent; omitted ones stay. Needs what the budget
+        itself needs: users:write, and a full administrator when the user is one,
+        or agent-types:write. Enterprise.'
+      parameters:
+      - description: user or agent_type
+        in: path
+        name: scope
+        required: true
+        type: string
+      - description: User id or agent type id
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a user's or agent type's budget
+      tags:
+      - budget-settings
   /identity-budgets:
     get:
       description: 'Every budget of a signed-in user (across all Apps and projects)
@@ -29891,6 +30672,90 @@ paths:
       summary: Activate an LLM provider
       tags:
       - llms
+  /llms/{id}/budget-settings:
+    get:
+      description: At which percentages of the budget of an App, LLM provider or team
+        alerts are sent. Needs read access to the object. Enterprise.
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the settings sent; omitted ones stay. Needs the permission
+        that the budget itself needs: apps, llms or groups write. The App of a project
+        member answers 409: use the member''s budget settings. Enterprise.'
+      parameters:
+      - description: App, LLM or team ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a budget
+      tags:
+      - budget-settings
   /llms/{id}/deactivate:
     post:
       description: Sets the provider inactive. Requires llms:publish.
@@ -34823,8 +35688,8 @@ paths:
       - policy-packs
   /policy-packs/{id}:
     delete:
-      description: Refused while it is assigned. If it had versions, its id cannot
-        be used again.
+      description: Refused while it is assigned. An active rollout of it is cancelled.
+        If it had versions, its id cannot be used again.
       parameters:
       - description: Pack ID
         in: path
@@ -34966,11 +35831,12 @@ paths:
     post:
       consumes:
       - application/json
-      description: Makes an existing version current again, wherever the pack is assigned.
+      description: 'Makes an existing version current again, wherever the pack is
+        assigned and for everyone: an active rollout ends, and is in ended_rollout.
         A policy that an agent type there cannot use is refused (400). If an agent
         type there does not enforce all that the policy locks, or may not work with
         it, the answer is a 409 that says why, until confirmed_agent_types names the
-        agent type.
+        agent type.'
       parameters:
       - description: Pack ID
         in: path
@@ -35013,6 +35879,178 @@ paths:
       summary: Roll back a policy pack
       tags:
       - policy-packs
+  /policy-packs/{id}/rollouts:
+    get:
+      description: Newest first. While one is active, the members of its teams get
+        its version wherever the pack applies to them, and everyone else the current
+        one. The names of users need users:read.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/api.PolicyRolloutResponse'
+              type: array
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the rollouts of a policy pack
+      tags:
+      - policy-packs
+    post:
+      consumes:
+      - application/json
+      description: Stores the policy as the next version and gives it to the members
+        of the teams, wherever the pack applies to them (Enterprise). Everyone else
+        stays on the current version until the rollout is completed. The checks and
+        confirmed_agent_types are as for POST /policy-packs/{id}/versions, for every
+        assignment of the pack. The pack needs a current version. While a rollout
+        is active the answer is a 409 with that rollout.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Policy document and teams
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyRolloutInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyRolloutResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyRolloutConflictResponse'
+      security:
+      - BearerAuth: []
+      summary: Publish a version of a policy pack to some teams first
+      tags:
+      - policy-packs
+  /policy-packs/{id}/rollouts/{rollout}/cancel:
+    post:
+      description: Its teams go back to the current version. The version of the rollout
+        stays in the pack's history.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Rollout ID
+        in: path
+        name: rollout
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyRolloutResponse'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Cancel a rollout of a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}/rollouts/{rollout}/complete:
+    post:
+      consumes:
+      - application/json
+      description: Makes its version current, for everyone. The checks and confirmed_agent_types
+        are as for POST /policy-packs/{id}/versions.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Rollout ID
+        in: path
+        name: rollout
+        required: true
+        type: integer
+      - description: Confirmed agent types
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyConfirmation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyRolloutResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
+      security:
+      - BearerAuth: []
+      summary: Complete a rollout of a policy pack
+      tags:
+      - policy-packs
   /policy-packs/{id}/versions:
     get:
       description: Newest first, without the policy documents.
@@ -35050,7 +36088,8 @@ paths:
         there cannot use is refused (400). If an agent type there does not enforce
         all that the policy locks, or may not work with it, the answer is a 409 that
         says why, until confirmed_agent_types names the agent type. A version never
-        changes. Policies that lock settings need the Enterprise Edition (402).
+        changes. Policies that lock settings need the Enterprise Edition (402). While
+        a rollout of the pack is active the answer is a 409 with that rollout.
       parameters:
       - description: Pack ID
         in: path
@@ -35219,6 +36258,103 @@ paths:
       security:
       - BearerAuth: []
       summary: Validate a policy
+      tags:
+      - policy-packs
+  /policy-signing-keys:
+    get:
+      description: The public keys that clients accept, and which one signs (Enterprise).
+        The first is made when it is needed.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/api.PolicySigningKeyResponse'
+              type: array
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the signing keys of tool rules
+      tags:
+      - policy-packs
+    post:
+      description: Clients learn of it with their next bundle and with new machine
+        packs. Activate it once they had time to (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicySigningKeyResponse'
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create the next signing key of tool rules
+      tags:
+      - policy-packs
+  /policy-signing-keys/{id}/activate:
+    post:
+      description: From now on this key signs the bundles. A client that has not fetched
+        one since the key was created refuses them (Enterprise).
+      parameters:
+      - description: Key ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicySigningKeyResponse'
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Sign tool rules with the next key
       tags:
       - policy-packs
   /policy-team-assignments:
@@ -35716,8 +36852,8 @@ paths:
       description: 'What PUT /projects/{id}/assets with this set would change, without
         changing anything: the assets added and removed, the member Apps it updates
         (active and suspended members), and those of them that reach edges, with the
-        edge namespaces (edges get the change within minutes, without a push). An added
-        asset member Apps do not get carries left_out with the reason (chat_only:
+        edge namespaces (edges get the change within minutes, without a push). An
+        added asset member Apps do not get carries left_out with the reason (chat_only:
         a tool with REST and MCP access off). Enterprise.'
       parameters:
       - description: Project ID
@@ -35781,6 +36917,81 @@ paths:
       summary: A project's budget
       tags:
       - projects
+  /projects/{id}/budget-settings:
+    get:
+      description: At which percentages of the project's ceiling alerts are sent.
+        Projects read, or a Lead or Coordinator role on the project. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a project's budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: Changes the settings sent; omitted ones stay. Needs projects write,
+        as the ceiling does. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a project's budget
+      tags:
+      - budget-settings
   /projects/{id}/budget/reset:
     post:
       description: 'Starts a new budget period now (budget_start_date becomes now):
@@ -36008,6 +37219,91 @@ paths:
       summary: Change a project member
       tags:
       - projects
+  /projects/{id}/members/{user_id}/budget-settings:
+    get:
+      description: At which percentages of the member's allocation alerts are sent.
+        Projects read, or a Lead or Coordinator role on the project. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of a project member's budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: Changes the settings sent; omitted ones stay. Needs projects write
+        or a Lead role on the project, as the member's allocation does. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of a project member's budget
+      tags:
+      - budget-settings
   /projects/{id}/members/agents:
     get:
       description: 'Every agent membership (active, suspended, removed): the agent
@@ -36175,6 +37471,91 @@ paths:
       summary: Change a project's agent member
       tags:
       - projects
+  /projects/{id}/members/agents/{app_id}/budget-settings:
+    get:
+      description: As GET /projects/{id}/members/{user_id}/budget-settings, for an
+        agent. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Agent App ID
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the settings of an agent member's budget
+      tags:
+      - budget-settings
+    patch:
+      consumes:
+      - application/json
+      description: As PATCH /projects/{id}/members/{user_id}/budget-settings, for
+        an agent. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Agent App ID
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.BudgetSettingsPatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.BudgetSettingsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the settings of an agent member's budget
+      tags:
+      - budget-settings
   /projects/{id}/older-edges:
     get:
       description: As /project-settings/older-edges, for the namespaces serving this
@@ -38813,11 +40194,11 @@ paths:
     get:
       description: 'List the gateway-visible objects created, updated or deleted in
         a namespace since its last configuration push. Use "global" (or omit) for
-        the global namespace. Each change names its owning Workspace (none for plugins and
-        model prices), and by_workspace / unattributed_total
-        count every change. With workspace_id, outside_total and stained report the
-        changes a push limited to that Workspace would carry from outside it: changes
-        owned by another Workspace, and plugin and model price changes.'
+        the global namespace. Each change names its owning Workspace (none for plugins
+        and model prices), and by_workspace / unattributed_total count every change.
+        With workspace_id, outside_total and stained report the changes a push limited
+        to that Workspace would carry from outside it: changes owned by another Workspace,
+        and plugin and model price changes.'
       parameters:
       - description: 'Namespace (default: global)'
         in: query
@@ -40620,6 +42001,158 @@ paths:
       summary: Search tool catalogues
       tags:
       - tool-catalogues
+  /tool-decision-settings:
+    get:
+      description: The retention of the decision log, 30 days until saved, and when
+        its oldest decision was made, which says what a shorter one would remove (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.ToolDecisionSettingsResponse'
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get how long tool decisions are kept
+      tags:
+      - policy-packs
+    put:
+      consumes:
+      - application/json
+      description: A shorter retention removes the older decisions for good, on PostgreSQL
+        a whole UTC day at a time, so a decision can stay up to about a day longer.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/api.ToolDecisionSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.ToolDecisionSettingsResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change how long tool decisions are kept
+      tags:
+      - policy-packs
+  /tool-decisions:
+    get:
+      description: What the tool rules decided about the calls of coding agents, the
+        newest first (Enterprise). It is what the clients reported. It never has the
+        command, a path or the arguments. Users are named only for callers that may
+        read users.
+      parameters:
+      - description: Decided at this time (RFC 3339) or later; if missing, a day before
+          to, or a day ago
+        in: query
+        name: from
+        type: string
+      - description: Decided before this time (RFC 3339); a day from now if missing
+        in: query
+        name: to
+        type: string
+      - description: Only this user's
+        in: query
+        name: user_id
+        type: integer
+      - description: Only this agent type
+        in: query
+        name: agent_type
+        type: string
+      - description: Only this session, as the client named it
+        in: query
+        name: session_id
+        type: string
+      - description: Only rules of this policy pack
+        in: query
+        name: pack_id
+        type: string
+      - description: Only this rule
+        in: query
+        name: rule_id
+        type: string
+      - description: Only this outcome; none is the calls that no rule decided
+        enum:
+        - allow
+        - deny
+        - ask
+        - none
+        in: query
+        name: outcome
+        type: string
+      - description: 'any: the rules could not decide in full; none: they could; or
+          one gap, such as not_evaluable'
+        in: query
+        name: gap
+        type: string
+      - description: Decisions per page, 50 if missing and at most 200
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: '{data: [ToolDecisionResponse], next_cursor}'
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List decisions of tool rules
+      tags:
+      - policy-packs
   /tools:
     get:
       consumes:
@@ -43301,6 +44834,281 @@ paths:
       summary: Get groups for a user
       tags:
       - groups
+  /vendor-connectors:
+    get:
+      description: Each reads the use and cost of coding agents that a vendor reports,
+        one UTC day at a time, with the vendors that a connector can be made for (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorConnectorsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the vendor usage connectors
+      tags:
+      - vendor-usage
+    post:
+      consumes:
+      - application/json
+      description: The import starts within a minute or two, with the 30 days before.
+        A key given as $SECRET/NAME needs the right to read that secret (Enterprise).
+      parameters:
+      - description: Connector
+        in: body
+        name: connector
+        required: true
+        schema:
+          $ref: '#/definitions/api.VendorConnectorInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.VendorConnectorResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Add a vendor usage connector
+      tags:
+      - vendor-usage
+  /vendor-connectors/{id}:
+    delete:
+      description: Also deletes the use and cost that it imported (Enterprise).
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a vendor usage connector
+      tags:
+      - vendor-usage
+    patch:
+      consumes:
+      - application/json
+      description: With another key or setting, it runs again within a minute or two.
+        What was imported stays (Enterprise).
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: What changes
+        in: body
+        name: connector
+        required: true
+        schema:
+          $ref: '#/definitions/api.VendorConnectorUpdate'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorConnectorResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change a vendor usage connector
+      tags:
+      - vendor-usage
+  /vendor-connectors/{id}/pause:
+    post:
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorConnectorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Pause a vendor usage connector
+      tags:
+      - vendor-usage
+  /vendor-connectors/{id}/resume:
+    post:
+      description: The next run also imports the days that were missed (Enterprise).
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorConnectorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Resume a vendor usage connector
+      tags:
+      - vendor-usage
+  /vendor-connectors/{id}/run:
+    post:
+      description: The import runs it within a minute or two, instead of on the next
+        day (Enterprise).
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "202":
+          description: Accepted
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Run a vendor usage connector now
+      tags:
+      - vendor-usage
+  /vendor-connectors/{id}/test:
+    post:
+      description: Asks the vendor for the smallest answer that shows whether the
+        import would work, and stores nothing (Enterprise).
+      parameters:
+      - description: Connector ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorConnectorTest'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Test a vendor usage connector
+      tags:
+      - vendor-usage
   /vendors/embedders:
     get:
       consumes:
@@ -44495,6 +46303,103 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Set up the signed-in coding agent
+      tags:
+      - oauth
+  /x/{agentType}/tool-rules/bundle:
+    get:
+      description: The tool rules of the policy pack in force for the user, project
+        and agent type of the sign-in token, signed (Enterprise). For tyk-ai. The
+        bundle has no rules when none is assigned.
+      parameters:
+      - description: The agent's name in its sign-in URL, such as claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: ETag of the bundle the caller has
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "304":
+          description: The caller has the current bundle
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Signed tool rules
+      tags:
+      - oauth
+  /x/{agentType}/tool-rules/decisions:
+    post:
+      consumes:
+      - application/json
+      description: What the tool rules decided about the agent's calls (Enterprise).
+        For tyk-ai. Whose they are is in the sign-in token. A decision that was sent
+        before counts in none of the three numbers.
+      parameters:
+      - description: The agent's name in its sign-in URL, such as claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: The decisions
+        in: body
+        name: decisions
+        required: true
+        schema:
+          $ref: '#/definitions/api.ToolDecisionsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/toolrules.Result'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Upload decisions of tool rules
       tags:
       - oauth
 securityDefinitions:
