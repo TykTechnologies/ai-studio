@@ -5,7 +5,9 @@ import (
 	"math"
 	"net/http/httptest"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -94,13 +96,21 @@ func inMessage(part string) func(n int) string {
 	return inMessageOnce(func(n int) string { return list(n, part) })
 }
 
+// cpuTime is what the process has used so far. Unlike the time on the clock,
+// it does not grow while the machine is busy with something else.
+func cpuTime() time.Duration {
+	var u syscall.Rusage
+	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
 // readAndWrite is what one script that changes every message costs the
-// gateway, besides the script: the time, and the bytes allocated.
+// gateway, besides the script: the CPU time, and the bytes allocated.
 func readAndWrite(p *Proxy, format, path, body string) (time.Duration, uint64) {
 	r := httptest.NewRequest("POST", path, nil)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	start := time.Now()
+	start := cpuTime()
 	v := p.readScriptMessages(r, format, []byte(body), nil)
 	out := make([]map[string]interface{}, len(v.messages))
 	for i, m := range v.messages {
@@ -108,28 +118,33 @@ func readAndWrite(p *Proxy, format, path, body string) (time.Duration, uint64) {
 	}
 	_, _ = v.apply(out, []byte(body))
 	v.taken(out)
-	took := time.Since(start)
+	took := cpuTime() - start
 	runtime.ReadMemStats(&after)
 	return took, after.TotalAlloc - before.TotalAlloc
 }
 
 // The work for a request grows in line with its size: for eight times as much
-// of anything, at most 12 times the memory and 24 times the time. Memory hardly
-// varies between runs. The time does, so the fastest runs of up to five tries
-// are compared, and with -short it isn't checked.
+// of anything, at most 12 times the memory and 24 times the CPU time. Memory
+// hardly varies between runs. The time does, so the fastest runs of up to five tries
+// are compared, without the garbage collector's share, which depends on what else
+// the process holds. With -short the time isn't checked.
 func TestScriptMessages_WorkGrowsWithTheRequest(t *testing.T) {
 	p := New(nil, nil, &Config{})
 	const times = 8
 	n, tries := 4000, 5
 	if testing.Short() {
 		n, tries = 1000, 1
+	} else {
+		defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	}
 	for _, s := range largeShapes {
 		small, large := s.body(n), s.body(times*n)
 		t0, t1 := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
 		var larger float64
 		for range tries {
+			runtime.GC()
 			took0, b0 := readAndWrite(p, s.format, s.path, small)
+			runtime.GC()
 			took1, b1 := readAndWrite(p, s.format, s.path, large)
 			t0, t1, larger = min(t0, took0), min(t1, took1), float64(b1)/float64(b0)
 			if t1 <= 3*times*t0 && larger <= 1.5*times {
