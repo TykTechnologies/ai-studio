@@ -89,6 +89,27 @@ func TestIntegrityAlertSessions_Limit_Postgres(t *testing.T) {
 	})
 }
 
+// Several calls of one session use up the room of one.
+func TestIntegrityAlertSessions_Repeated_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC()
+		const limit, added = models.IntegrityAlertSessions, 5
+		var first, again []*models.LedgerCallRows
+		for n := range limit - added {
+			first = append(first, fileCall(fmt.Sprint("s", n), 1, now, contextledger.FlagTags))
+		}
+		for n := range 50 * added {
+			again = append(again, fileCall(fmt.Sprint("new", n%added), 1, now, contextledger.FlagTags))
+		}
+		i.files(now, first...)
+		require.EqualValues(t, limit-added, count(t, db, "integrity_alert_sessions"))
+		i.files(now, again...)
+		assert.EqualValues(t, limit, count(t, db, "integrity_alert_sessions"))
+	})
+}
+
 // Full alerts are asked for the sessions of the batch that each one gets, and for
 // no other of theirs.
 func TestIntegrityAlertSessions_FullAlerts_Postgres(t *testing.T) {
