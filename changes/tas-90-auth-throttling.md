@@ -7,4 +7,4 @@ group: Console and management API
   - A login for an unknown address takes as long as one with a wrong password.
   - An API key in `?token=` is now accepted only on the chat and agent streams. Every other route needs the `Authorization` header.
 
-  The limits are counted per Studio replica. The per-IP limits trust `X-Forwarded-For` from any client, so the per-email limits are the main protection. See [User Management](docs/site/docs/user-management.md#authentication-methods).
+  The limits are counted per Studio replica. Behind a proxy or load balancer, the per-IP limits need the right `TRUSTED_PROXIES` setting. See [User Management](docs/site/docs/user-management.md#authentication-methods).
