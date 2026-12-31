@@ -198,6 +198,9 @@ var scriptViews = []struct {
 	{"document as an image source", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
 	{"document as a file address", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"fileData":{"mimeType":"image/png","fileUri":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: a"}, false},
 	{"document as image data", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"data of no type", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"inlineData":{"data":"AA"}}]}]}`, []string{"user: a"}, false},
+	{"file of no type", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"file_id":"f"}]}]}`, []string{"user: a"}, false},
+	{"image in a text part", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a","image_url":{"url":"https://x/i"}}]}]}`, []string{"user: a"}, false},
 	{"image address", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"HTTPS://x/i.png"}},{"type":"text","text":"a"}]}]}`, []string{"user: a"}, true},
 	// Settings that hold objects.
 	{"responses settings", requestFilterFormatOpenAIResponses, "/v1/responses", `{"text":{"verbosity":"low","format":{"type":"text"}},"reasoning":{"effort":"low","summary":"auto"},"tool_choice":{"type":"function","name":"f"},"input":"a"}`, []string{"user: a"}, true},
