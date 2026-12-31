@@ -141,8 +141,8 @@ func TestPurge_Again_Postgres(t *testing.T) {
 		defer s.Start(alone{}, (&auditTrail{}).service)()
 		for range 3 {
 			storeEvent(t, db, logs, ago(50), ago(50))
-			nextDay(s)
 			require.Eventually(t, func() bool {
+				nextDay(s) // each time: the pass before can still be about to finish
 				var n int64
 				return db.Model(&models.ProxyLog{}).Count(&n).Error == nil && n == 0
 			}, 10*time.Second, 20*time.Millisecond)

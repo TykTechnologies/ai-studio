@@ -3,6 +3,7 @@ package retention
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,17 @@ func nextDay(s *Service) {
 	clear(s.watch.finished)
 }
 
+// set changes a setting of the test's Postgres database.
+func set(t *testing.T, db *gorm.DB, setting, value string) {
+	t.Helper()
+	var name string
+	require.NoError(t, db.Raw("SELECT current_database()").Scan(&name).Error)
+	require.NoError(t, db.Exec(fmt.Sprintf("ALTER DATABASE %q SET %s = '%s'", name, setting, value)).Error)
+	conns, err := db.DB()
+	require.NoError(t, err)
+	conns.SetMaxIdleConns(0) // the next ones have it
+}
+
 // proxyLogs stores n logs of a time.
 func proxyLogs(t *testing.T, db *gorm.DB, n int, happened, stored time.Time) {
 	t.Helper()
@@ -32,10 +44,14 @@ func proxyLogs(t *testing.T, db *gorm.DB, n int, happened, stored time.Time) {
 
 // A run deletes the same rows as one that searches from the oldest each time: also
 // when more than a batch have the same time, when the newest have the lowest ids,
-// and between rows that are kept.
+// and between rows that are kept. The database's time zone makes no difference: an
+// hour too much would pass over the rest of those with one time.
 func TestPurge_Position_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := purger(t, db, nil)
+		if isPostgres(db) {
+			set(t, db, "timezone", "Europe/Berlin")
+		}
 		keep(db, logs, ptr(40))
 		proxyLogs(t, db, 5, ago(3), ago(3))
 		proxyLogs(t, db, deleteBatch+5, ago(45), ago(45))
@@ -135,15 +151,20 @@ func TestPurge_PositionInDay_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := purger(t, db, nil)
 		if isPostgres(db) { // read them as they are stored, whatever the planner likes
-			conns, err := db.DB()
-			require.NoError(t, err)
-			require.NoError(t, db.Exec("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET enable_indexscan = off', current_database()); EXECUTE format('ALTER DATABASE %I SET enable_bitmapscan = off', current_database()); END $$").Error)
-			conns.SetMaxIdleConns(0) // the next ones have the settings
+			set(t, db, "enable_indexscan", "off")
+			set(t, db, "enable_bitmapscan", "off")
 		}
+		after := 0
+		require.NoError(t, db.Callback().Row().Before("*").Register("test:after", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "r.id > ") {
+				after++
+			}
+		}))
 		old(t, db, ago(50).Add(9*time.Hour), deleteBatch+5)
 		old(t, db, ago(50), deleteBatch+5)
 		assert.Equal(t, []result{{chats, models.RetentionBatch, 2*deleteBatch + 10, models.RetentionDone}}, results(purge(t, s)))
 		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
+		assert.Equal(t, 3, after, "each batch but the first goes on after the last")
 	})
 }
 
@@ -234,6 +255,20 @@ func TestPurge_FinishedAfterSlowSearch_Postgres(t *testing.T) {
 		s.watch.last = s.clock()
 		require.Empty(t, purge(t, s))
 		assert.Zero(t, *n)
+	})
+}
+
+// The second search is only for a replica that still leads.
+func TestPurge_LeaseEndsAfterEmptySearch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		n := searches(t, db)
+		keep(db, chats, nil)
+		keep(db, logs, ptr(40))
+		_, err := s.Purge(context.Background(), func() bool { return *n == 0 })
+		require.NoError(t, err)
+		assert.Equal(t, 1, *n)
+		assert.Empty(t, s.watch.finished)
 	})
 }
 

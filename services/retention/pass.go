@@ -298,7 +298,9 @@ func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.Reten
 			return err
 		}
 		if n == 0 && empty {
-			// Not when the setting has let nothing go meanwhile.
+			// Not when the setting has let nothing go meanwhile. One that was also
+			// changed back, or on SQLite a clock that was set back over midnight, isn't
+			// noticed: what is left then waits for the next day.
 			now, ok, err := s.cutoff(ctx, dataset)
 			if err != nil || !ok || !now.Equal(cutoff) {
 				return err

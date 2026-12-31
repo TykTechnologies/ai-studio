@@ -125,10 +125,9 @@ func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + 
 
 // deleteSealedBatch deletes up to deleteBatch chat records of a sealed day that
 // are in its summary and after p, which it moves, and counts them in
-// usage_daily_state.purged. Only purgeDay
-// may call it, as it doesn't check the day's count. A day is done when no such
-// record is left, which fewer than a batch doesn't show: another replica can have
-// deleted the same ones.
+// usage_daily_state.purged. Only purgeDay may call it, as it doesn't check the
+// day's count. A day is done when no such record is left, which fewer than a batch
+// doesn't show: another replica can have deleted the same ones.
 //
 // It keeps a record with a created_at after the seal, or without one. If its id
 // was given out twice, it isn't in the summary.
@@ -178,9 +177,9 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 }
 
 // deleteEventsBatch deletes up to deleteBatch proxy logs or compliance events
-// after p, which it moves, and from before cutoff, a UTC midnight. Both their own time and the time they were
-// stored must be: an edge can report one long after it happened. One without
-// either time is kept.
+// after p, which it moves, and from before cutoff, a UTC midnight. Both their own
+// time and the time they were stored must be: an edge can report one long after it
+// happened. One without either time is kept.
 func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time, p *position, run *models.RetentionRun) (int64, error) {
 	if dataset != models.RetentionProxyLogs && dataset != models.RetentionComplianceEvents {
 		return 0, fmt.Errorf("%w: %q has no events", ErrInvalid, dataset)
