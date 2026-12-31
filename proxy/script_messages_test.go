@@ -512,6 +512,25 @@ func BenchmarkScriptMessages_MergeParts(b *testing.B) {
 	}
 }
 
+// A message too large to search keeps none of the others from being searched.
+func TestScriptMessages_SplitAfterALargeMessage(t *testing.T) {
+	p := New(nil, nil, &Config{})
+	const parts = 5000
+	small := `{"role":"user","content":[{"type":"text","text":"first SECRET part"},{"type":"text","text":"second SECRET part","cache_control":{"type":"ephemeral"}}]}`
+	body := []byte(`{"messages":[{"role":"user","content":[` + list(parts, `{"type":"text","text":"some SECRET text"}`) + `]},` + small + `]}`)
+	view := p.readScriptMessages(httptest.NewRequest("POST", "/v1/messages", nil), "anthropic", body, nil)
+	require.Len(t, view.messages, 2)
+	require.Greater(t, parts*len(view.messages[0].text), maxSearch)
+	out := make([]map[string]interface{}, 2)
+	for i, m := range view.messages {
+		out[i] = map[string]interface{}{"role": scriptRoleName(m.role), "content": strings.ReplaceAll(m.text, "SECRET", "[X]")}
+	}
+	got, err := view.apply(out, body)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "SECRET")
+	assert.True(t, strings.HasSuffix(string(got), strings.ReplaceAll(small, "SECRET", "[X]")+`]}`), "%s", got[len(got)-300:])
+}
+
 // The limit counts each value that has a path, whatever its kind, in any body
 // a script may be given.
 func TestScriptMessages_MaxPathBytes(t *testing.T) {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"fmt"
+	"math"
 	"net/http/httptest"
 	"runtime"
 	"strings"
@@ -114,22 +115,30 @@ func readAndWrite(p *Proxy, format, path, body string) (time.Duration, uint64) {
 
 // The work for a request grows in line with its size: for eight times as much
 // of anything, at most 12 times the memory and 24 times the time. Memory hardly
-// varies between runs. For the time, which does, one of five tries is enough.
+// varies between runs. The time does, so the fastest runs of up to five tries
+// are compared, and with -short it isn't checked.
 func TestScriptMessages_WorkGrowsWithTheRequest(t *testing.T) {
 	p := New(nil, nil, &Config{})
-	const n, times = 4000, 8
+	const times = 8
+	n, tries := 4000, 5
+	if testing.Short() {
+		n, tries = 1000, 1
+	}
 	for _, s := range largeShapes {
 		small, large := s.body(n), s.body(times*n)
-		var slower, larger float64
-		for range 5 {
-			t0, b0 := readAndWrite(p, s.format, s.path, small)
-			t1, b1 := readAndWrite(p, s.format, s.path, large)
-			slower, larger = float64(t1)/float64(t0), float64(b1)/float64(b0)
-			if slower <= 3*times && larger <= 1.5*times {
+		t0, t1 := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+		var larger float64
+		for range tries {
+			took0, b0 := readAndWrite(p, s.format, s.path, small)
+			took1, b1 := readAndWrite(p, s.format, s.path, large)
+			t0, t1, larger = min(t0, took0), min(t1, took1), float64(b1)/float64(b0)
+			if t1 <= 3*times*t0 && larger <= 1.5*times {
 				break
 			}
 		}
-		assert.LessOrEqual(t, slower, 3.0*times, "%s: time", s.name)
+		if !testing.Short() {
+			assert.LessOrEqual(t, t1, 3*times*t0, "%s: time", s.name)
+		}
 		assert.LessOrEqual(t, larger, 1.5*times, "%s: memory", s.name)
 	}
 }

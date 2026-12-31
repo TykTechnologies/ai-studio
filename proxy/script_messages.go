@@ -857,9 +857,11 @@ const maxSearch = 1 << 26
 // characters on both sides, or on one. nil when it can't, or a part is empty,
 // or the search would take more than is left of the request's maxSearch.
 func (m scriptMessage) split(text string, search *int) []string {
-	if *search -= len(m.leaves) * len(text); *search < 0 {
+	cost := len(m.leaves) * len(text)
+	if cost > *search {
 		return nil
 	}
+	*search -= cost
 	var out []string
 	for i := 1; i < len(m.leaves); i++ {
 		left, right := m.leaves[i-1].Text, m.leaves[i].Text
