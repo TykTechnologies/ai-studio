@@ -1,6 +1,6 @@
 # Integrity Alerts (Enterprise)
 
-A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Coding agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it.
+A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it.
 
 > **An alert blocks nothing.** The agent has the text by the time you see the alert. To stop a tool, use [tool rules](./coding-agent-tool-rules.md) or remove the MCP server from the [policy](./coding-agent-policies.md).
 
@@ -30,7 +30,7 @@ A coding agent does what its instructions say. Some of them come from others: an
 A change can only be noticed if there is an approved version to compare with.
 
 1. Switch on the context ledger, push the configuration to your Microgateways, and let your developers work for a few days.
-2. Open **Coding agents > Integrity alerts** and look at the open alerts first: these texts hide something.
+2. Open **Agents > Integrity alerts** and look at the open alerts first: these texts hide something.
 3. On the tab **Tool definitions**, filter by **MCP server** and approve the versions you know.
 
 From then on, another version of an approved tool opens an alert.
