@@ -2,13 +2,11 @@ package proxy
 
 import (
 	"encoding/json"
-	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
-	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
@@ -69,9 +67,9 @@ type streamCall struct {
 // analytics goroutine: body is the stream as relayed (the loop's
 // fullResponse), contentType the upstream's Content-Type (needed for
 // Bedrock's binary event stream; SSE and NDJSON are told by their first
-// byte), maxArgs AGENT_TRACING_MAX_STREAM_BUFFER_BYTES.
-func captureStreamedResponse(r *http.Request, llm *models.LLM, contentType string, body []byte, maxArgs int, fp agenttrace.Fingerprinter) streamCaptureResult {
-	c := newStreamCapture(contentType, streamDialect(requestFilterFormatFor(r, llm)), maxArgs, fp)
+// byte), dialect the one it was relayed in, maxArgs AGENT_TRACING_MAX_STREAM_BUFFER_BYTES.
+func captureStreamedResponse(contentType string, dialect streamDialect, body []byte, maxArgs int, fp agenttrace.Fingerprinter) streamCaptureResult {
+	c := newStreamCapture(contentType, dialect, maxArgs, fp)
 	// The response was already bounded by the gateway. Keep tracing’s
 	// own argument retention cap independent of the gateway default.
 	c.chat.Limit = len(body)
