@@ -17,6 +17,11 @@ func TestCallSpansSQL_SQLitePlans(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(append(AnalyticsModels(), AgentTraceModels()...)...))
+	for _, idx := range ConcurrentIndexes {
+		if idx.Name == ChatRecordTraceSpanIndex {
+			require.NoError(t, EnsureConcurrentIndex(t.Context(), db, idx))
+		}
+	}
 	plan := func(query string, args ...any) string {
 		var steps []string
 		rows, err := db.Raw("EXPLAIN QUERY PLAN "+query, args...).Rows()
@@ -39,5 +44,13 @@ func TestCallSpansSQL_SQLitePlans(t *testing.T) {
 	for _, p := range []string{plan(span, spanArgs...), plan(session, sessionArgs...)} {
 		assert.Contains(t, p, "idx_proxy_logs_trace_span")
 		assert.Contains(t, p, "idx_llm_chat_records_request_id")
+		assert.Contains(t, p, ChatRecordTraceSpanIndex)
 	}
+	var fill string
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("fill", func(tx *gorm.DB) {
+		fill = tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...)
+	}))
+	_, err = FillProxyLogTraceIDs(db, 1, "t", []string{"a", "b"})
+	require.NoError(t, err)
+	assert.Contains(t, plan(fill), "idx_proxy_logs_trace_span")
 }

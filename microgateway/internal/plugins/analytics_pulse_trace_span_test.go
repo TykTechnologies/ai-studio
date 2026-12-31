@@ -18,7 +18,7 @@ func TestAnalyticsPulse_CarriesTraceSpanIDAndRequestID(t *testing.T) {
 
 	_, err := p.HandleAnalytics(context.Background(), &interfaces.AnalyticsData{
 		LLMID: 1, AppID: 2, ModelName: "gpt-4o", Vendor: "openai", Timestamp: time.Now(),
-		RequestID: "req_edge_1", TraceSpanID: "00f067aa0ba902b7", StatusCode: 200,
+		RequestID: "req_edge_1", TraceSpanID: "00f067aa0ba902b7", TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", StatusCode: 200,
 	}, nil)
 	require.NoError(t, err)
 	p.sendPulse()
@@ -28,4 +28,5 @@ func TestAnalyticsPulse_CarriesTraceSpanIDAndRequestID(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "req_edge_1", events[0].RequestId)
 	assert.Equal(t, "00f067aa0ba902b7", events[0].TraceSpanId)
+	assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", events[0].TraceId)
 }

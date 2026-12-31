@@ -3399,6 +3399,9 @@ type AnalyticsEvent struct {
 	VcsType       string `protobuf:"bytes,77,opt,name=vcs_type,json=vcsType,proto3" json:"vcs_type,omitempty"`
 	VcsRepository string `protobuf:"bytes,78,opt,name=vcs_repository,json=vcsRepository,proto3" json:"vcs_repository,omitempty"`
 	VcsRevision   string `protobuf:"bytes,79,opt,name=vcs_revision,json=vcsRevision,proto3" json:"vcs_revision,omitempty"`
+	// The agent trace (32 hex) of trace_span_id, when the client declared it.
+	// Empty otherwise, and from older edges. Lands in proxy_logs.trace_id.
+	TraceId       string `protobuf:"bytes,80,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3982,6 +3985,13 @@ func (x *AnalyticsEvent) GetVcsRepository() string {
 func (x *AnalyticsEvent) GetVcsRevision() string {
 	if x != nil {
 		return x.VcsRevision
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetTraceId() string {
+	if x != nil {
+		return x.TraceId
 	}
 	return ""
 }
@@ -7957,7 +7967,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xb0\x1a\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xcb\x1a\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -8051,7 +8061,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\fagent_client\x18L \x01(\tR\vagentClient\x12\x19\n" +
 	"\bvcs_type\x18M \x01(\tR\avcsType\x12%\n" +
 	"\x0evcs_repository\x18N \x01(\tR\rvcsRepository\x12!\n" +
-	"\fvcs_revision\x18O \x01(\tR\vvcsRevisionB\x13\n" +
+	"\fvcs_revision\x18O \x01(\tR\vvcsRevision\x12\x19\n" +
+	"\btrace_id\x18P \x01(\tR\atraceIdB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +

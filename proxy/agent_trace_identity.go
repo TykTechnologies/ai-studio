@@ -21,6 +21,11 @@ import (
 // (IsInternalHop) and never leaves for a vendor (stripFailoverHeaders).
 const hdrInternalSpan = "X-Tyk-Internal-Span"
 
+// hdrInternalTrace carries, with hdrInternalSpan, the trace id the client
+// declared, if it did: the hop's traceparent can also be of a trace the gateway
+// minted.
+const hdrInternalTrace = "X-Tyk-Internal-Trace"
+
 // beginRequestCapture gives the request its canonical gateway span id when
 // agent tracing is on (spec §4.1): it attaches the capture recorder, reads
 // the context the client declared in its headers (declared.Default: trace
@@ -64,6 +69,12 @@ func beginRequestCapture(r *http.Request) (*http.Request, *agenttrace.Recorder) 
 	}
 	rec.SetTraceID(traceID)
 	d := res.Declared
+	if IsInternalHop(r) {
+		outer, _ := agenttrace.ParseTraceID(r.Header.Get(hdrInternalTrace))
+		rec.SetDeclaredTraceID(outer)
+	} else {
+		rec.SetDeclaredTraceID(d.TraceID)
+	}
 	rec.Update(func(ev *agenttrace.Event) { ev.Declared = d })
 	// The caller's sampling decision stands; a trace the gateway minted (or
 	// took from a header without flags) is sampled. The caller's tracestate
@@ -210,7 +221,8 @@ func (p *Proxy) callToolOperation(ctx context.Context, toolID uint, operationID 
 // headers of an /ai/ loopback attempt. The loopback transport injects no trace
 // context, so the SDK's call would otherwise carry no traceparent and the
 // inner hop would start a trace of its own. With agent tracing on it
-// also passes the outer call's gateway span id (hdrInternalSpan). With no
+// also passes the outer call's gateway span id (hdrInternalSpan) and declared
+// trace (hdrInternalTrace). With no
 // trace context and tracing off it changes nothing.
 func traceLoopbackHeaders(ctx context.Context, h http.Header) http.Header {
 	rec := agenttrace.From(ctx)
@@ -222,6 +234,9 @@ func traceLoopbackHeaders(ctx context.Context, h http.Header) http.Header {
 	}
 	if rec != nil {
 		h.Set(hdrInternalSpan, rec.SpanID().String())
+		if t := rec.DeclaredTraceID(); !t.IsZero() {
+			h.Set(hdrInternalTrace, t.String())
+		}
 	}
 	tracing.InjectOutgoing(ctx, h)
 	return h

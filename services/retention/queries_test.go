@@ -180,7 +180,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"api/guardrail_blocks_handlers.go", recordsOnly, "getUserAppGuardrailBlocks", "a list of events; the guard warns (GuardrailReports)"},
 	{"grpc/budget_usage_tracker.go", recordsOnly, "usageOf sumSpend", "budget enforcement (Budgets)"},
 	{"grpc/control_server.go", recordsOnly, "buildSnapshot", "budget enforcement (Budgets)"},
-	{"models/call_trace.go", recordsOnly, "callSpansSQL untracedCallsSQL GetSessionTraceFacts TraceCodingSessions SpanCalls", "links between the calls of coding sessions and their traces; the guard warns (CodingSessions)"},
+	{"models/call_trace.go", recordsOnly, "callSpansSQL untracedCallsSQL GetSessionTraceFacts TraceCodingSessions SpanCalls FillProxyLogTraceIDs", "links between the calls of coding sessions and their traces; the guard warns (CodingSessions)"},
 	{"models/ledger_roll.go", recordsOnly, "Records", "the context ledger's roller (ContextLedger)"},
 	{"models/repository_usage.go", recordsOnly, "var RepositoryUsages", "the days that aren't sealed; the others come from repository_usage_daily (TestSeal_Repositories_Postgres)"},
 	{"models/repository_usage.go", recordsOnly, "read", "the calls of a revision; UsageOfRevision says when some may be deleted"},

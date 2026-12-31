@@ -51,16 +51,16 @@ func TestSendAnalyticsPulse_MalformedTraceIdentityCleared(t *testing.T) {
 	db := setupPulseTestDB(t)
 	server := setupControlServer(t, db)
 
-	event := func(requestID, spanID, model string) *pb.AnalyticsEvent {
-		return &pb.AnalyticsEvent{RequestId: requestID, TraceSpanId: spanID, AppId: 1, LlmId: 1, UserId: 3,
+	event := func(requestID, spanID, traceID, model string) *pb.AnalyticsEvent {
+		return &pb.AnalyticsEvent{RequestId: requestID, TraceSpanId: spanID, TraceId: traceID, AppId: 1, LlmId: 1, UserId: 3,
 			ModelName: model, Vendor: "openai", StatusCode: 200, Timestamp: timestamppb.New(time.Now())}
 	}
 	pulse := &pb.AnalyticsPulse{
 		EdgeId: "edge-1", EdgeNamespace: "test", SequenceNumber: 1, TotalRecords: 3,
 		AnalyticsEvents: []*pb.AnalyticsEvent{
-			event(strings.Repeat("r", 65), strings.Repeat("a", 40), "m1"),
-			event("req\nforged", "zz67aa0ba902b7zz", "m2"),
-			event("req_ok", "00F067AA0BA902B7", "m3"),
+			event(strings.Repeat("r", 65), strings.Repeat("a", 40), strings.Repeat("b", 40), "m1"),
+			event("req\nforged", "zz67aa0ba902b7zz", strings.Repeat("z", 32), "m2"),
+			event("req_ok", "00F067AA0BA902B7", "4BF92F3577B34DA6A3CE929D0E0E4736", "m3"),
 		},
 	}
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
@@ -80,18 +80,34 @@ func TestSendAnalyticsPulse_MalformedTraceIdentityCleared(t *testing.T) {
 	assert.Empty(t, logs[1].TraceSpanID, "not hex")
 	assert.Equal(t, "req_ok", logs[2].RequestID)
 	assert.Equal(t, "00f067aa0ba902b7", logs[2].TraceSpanID, "a valid span id is stored lower-case")
+
+	assert.Empty(t, logs[0].TraceID)
+	assert.Empty(t, logs[1].TraceID)
+	assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", logs[2].TraceID)
+	var recs []models.LLMChatRecord
+	require.Eventually(t, func() bool {
+		recs = nil
+		db.Order("name").Find(&recs)
+		return len(recs) == 3
+	}, 5*time.Second, 50*time.Millisecond)
+	for i, r := range recs {
+		assert.Equal(t, logs[i].TraceSpanID, r.TraceSpanID, r.Name)
+	}
 }
 
 func TestEdgeTraceIdentityValidation(t *testing.T) {
 	assert.Equal(t, "", edgeTraceSpanID(""))
 	assert.Equal(t, "", edgeTraceSpanID("0000000000000000"), "the zero span id is no span")
 	assert.Equal(t, "00f067aa0ba902b7", edgeTraceSpanID("00f067aa0ba902b7"))
+	assert.Equal(t, "", edgeTraceID(""))
+	assert.Equal(t, "", edgeTraceID(strings.Repeat("0", 32)), "the zero trace id is no trace")
 	assert.Equal(t, strings.Repeat("r", 64), edgeRequestID(strings.Repeat("r", 64)))
 	assert.Equal(t, "", edgeRequestID(strings.Repeat("r", 65)))
 	assert.Equal(t, "", edgeRequestID("req\x00"))
 }
 
-// A call an edge reported is linked to its trace as one of Studio's own is.
+// A call an edge reported is linked to its trace as one of Studio's own is,
+// also when its proxy log is gone.
 func TestSendAnalyticsPulse_CallLinkedToItsTrace(t *testing.T) {
 	db := setupPulseTestDB(t)
 	require.NoError(t, db.AutoMigrate(models.AgentTraceModels()...))
@@ -115,6 +131,7 @@ func TestSendAnalyticsPulse_CallLinkedToItsTrace(t *testing.T) {
 		return logs == 1 && db.Limit(1).Find(&rec).RowsAffected == 1
 	}, 5*time.Second, 50*time.Millisecond)
 	assert.Equal(t, models.RecordSourceEdge, rec.Source)
+	require.NoError(t, db.Exec("DELETE FROM proxy_logs").Error)
 	traces, err := models.CallTraces(db, models.AgentTraceAppScope{AllApps: true}, []uint{rec.ID})
 	require.NoError(t, err)
 	assert.Equal(t, models.CallTrace{SessionID: "trace", SpanID: "00f067aa0ba902b7"}, traces[rec.ID])
