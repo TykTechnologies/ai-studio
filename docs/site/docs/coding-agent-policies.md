@@ -37,7 +37,7 @@ A policy is a JSON document. Every section is optional, and a missing section le
 | `models` | The models offered, and the default |
 | `mcp` | MCP servers that are allowed, denied or set up for everyone |
 | `permissions` | Commands, files and MCP tools to allow, ask about or deny |
-| `tool_rules` | [Tool rules](./coding-agent-tool-rules.md) that AI Studio checks itself, the same for every agent, and records (Enterprise). They aren't applied yet |
+| `tool_rules` | [Tool rules](./coding-agent-tool-rules.md) that AI Studio checks itself, in Claude Code and Codex, and records (Enterprise). They need [`tyk-ai` on each machine](./coding-agent-tool-rules-machines.md) |
 | `hooks` | Commands the agent runs on its events |
 | `client_version` | The versions of the agent that may be used |
 | `telemetry` | OpenTelemetry export by the agent |
@@ -278,7 +278,8 @@ You get a zip file. Its `README.txt` says how to deploy it, and what the agent d
 
 - **The install scripts don't overwrite settings that did not come from AI Studio.** Move those into the policy first, then run `install.sh --replace` or `install.ps1 -Replace`.
 - **Signing the macOS profile:** set `MDM_SIGNING_CERT_PATH` (PEM: the certificate, then its chain) and `MDM_SIGNING_KEY_PATH` (PEM: its RSA or ECDSA key). AI Studio reads them at each download, so a renewed certificate needs no restart. If neither is set, the profile is not signed. If only one is set, or the certificate has expired, the download fails.
-- **A new version needs new files.** Only served settings change by themselves.
+- **A new version needs new files.** Only served settings change by themselves, and tool rules on machines where the user is signed in with `tyk-ai`.
+- **With [tool rules](./coding-agent-tool-rules-machines.md),** the files for Claude Code and Codex have an install script and an uninstall script on every platform. Install `tyk-ai` first, then run the install script, then apply the settings. The first tool rule of a policy in use needs new files on every machine.
 - If the settings use `tyk-ai`, [install it](./tyk-ai-install.md) on the machine too, and have each user sign in once.
 
 With the API, this is `POST /policy-packs/{id}/versions/{version}/mdm-pack`. The audit trail records each download.
@@ -295,7 +296,9 @@ This applies to a new version, another assignment and a removed one:
 - **Codex: restart open sessions to apply a change, but not at once.** A new session uses the copy on the machine. That can be up to an hour old, or 15 minutes if a session is open. An hour after you publish, a restart applies the change on every machine.
 - **Claude Code: an idle session can take longer.** If its token has expired when it checks, it gets the change at a later check. In our test, that took about two hours.
 
-Open sessions were tested with a changed deny rule, in Claude Code 2.1.358 and Codex 0.180.0. Other settings may behave differently, so restart the session if you need to be sure.
+**Tool rules** don't follow this table. `tyk-ai` fetches them at the start of a session and about once an hour while the agent is used, and open sessions of both agents use them from the next tool call on. See [which rules apply](./coding-agent-tool-rules-machines.md#which-rules-apply).
+
+Open sessions were tested with a changed deny rule in `permissions`, in Claude Code 2.1.358 and Codex 0.180.0. Other settings may behave differently, so restart the session if you need to be sure.
 
 ### See which version each developer has
 
@@ -348,16 +351,17 @@ This is also so if all settings are on the machine. AI Studio doesn't remove tho
 
 **To get the agents working on 2.3,** let them use the key of an [App](./apps.md) instead of a sign-in. There are two ways.
 
-**1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them:
+**1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them, and it takes no decisions from the machines:
 
-1. Install it over the files that are there. Users don't have to sign out.
-2. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex and OpenCode.
+1. Install it over the files that are there. Users don't have to sign out of the agent.
+2. If the policy has [tool rules](./coding-agent-tool-rules.md), each user who signed in with `tyk-ai` runs `tyk-ai logout` for the agent. If it says that the sign-in was not revoked in AI Studio, ignore that. From then on, the tool rules of the fallback pack apply, and they don't expire. **Without this step, most tool rules stop applying after up to 7 days:** the rules that `tyk-ai` fetched run out, 2.3 can't renew them, and only rules with **Block when a check fails** stay in force.
+3. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex and OpenCode.
 
 [No policy can lock the gateway's address or the credential on OpenCode](#opencode), so this pack can't either.
 
 **2. Without a policy.** Nothing restricts the agents on the machine after this:
 
-1. As an administrator of the machine, remove the files of AI Studio: on Linux `managed-settings.json` in `/etc/claude-code`, `requirements.toml` and `config.toml` in `/etc/codex`, and in both `tyk-ai-policy.json`, which says what the pack installed. The file of the same name in `/opt/tyk-ai` belongs to `tyk-ai` and can stay. For OpenCode, see [how to remove its settings](#opencode). With device management, remove the profile or policy.
+1. As an administrator of the machine, remove the files of AI Studio: on Linux `managed-settings.json` in `/etc/claude-code`, `requirements.toml` and `config.toml` in `/etc/codex`, and in both `tyk-ai-policy.json`, which says what the pack installed. The file of the same name in `/opt/tyk-ai` belongs to `tyk-ai` and can stay. If the policy has tool rules, run the uninstall script of the installed files instead: it also removes the rules. For OpenCode, see [how to remove its settings](#opencode). With device management, remove the profile or policy.
 2. Users who signed in with Claude Code's own `/login` run `claude auth logout`. Until then, Claude Code keeps asking AI Studio for its settings and doesn't start. Codex and `tyk-ai` don't need this step.
 3. Users then set up the agent with [the gateway's address and the key of their App](./proxy.md#claude-code-and-the-anthropic-sdks), or sign in to the vendor directly, if your company allows that.
 
@@ -368,7 +372,7 @@ This is also so if all settings are on the machine. AI Studio doesn't remove tho
 - **Give each user an App of their own,** with only the models they need and a budget.
 - **If a key gets out, or a file that has one,** deactivate the credential of that App at once, and give the user a new App.
 
-**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
+**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, without tool rules, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
 
 ## Set up Claude Code
 
@@ -519,6 +523,7 @@ Agents differ in what they can lock. This table is for a locked section in the m
 | `models.default` | Default only | Default only | Default only |
 | `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name only |
 | `permissions` | Yes | Ask about or deny commands, deny reading files | Ask or deny, commands by their text; file rules only for OpenCode's read and edit tools |
+| `tool_rules` | Yes, on [machines set up for them](./coding-agent-tool-rules-machines.md) | The same, but lock the `sandbox` section too. A rule that asks denies the call | None |
 | `hooks` | Yes | Yes | None |
 | `client_version` | Yes | None | None |
 | `telemetry` | Yes; with the gateway sign-in only in served settings | Yes | None |
@@ -581,6 +586,7 @@ We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the con
 
 ## See also
 
+- [Tool Rules](./coding-agent-tool-rules.md), and [how they get to the machines](./coding-agent-tool-rules-machines.md)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md): for developers
 - [Coding Agents](./coding-agents.md): which agents are recognized, their sessions and the agent type catalog
 - [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins

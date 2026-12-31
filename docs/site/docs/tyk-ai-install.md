@@ -1,6 +1,6 @@
 # Install tyk-ai
 
-`tyk-ai` signs a coding agent in to AI Studio and gives it valid tokens. You need it on every machine where an agent uses [the `tyk-ai` helper](./coding-agent-sign-in.md#the-tyk-ai-helper).
+`tyk-ai` signs a coding agent in to AI Studio and gives it valid tokens. You need it on every machine where an agent uses [the `tyk-ai` helper](./coding-agent-sign-in.md#the-tyk-ai-helper) or where [tool rules](./coding-agent-tool-rules-machines.md) apply.
 
 It is a single file for Linux, macOS and Windows. The Community and Enterprise Editions use the same one, but signing in needs the Enterprise Edition.
 
@@ -65,6 +65,8 @@ Install `tyk-ai` where only an administrator can change it:
 | Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
 
 **The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, so it must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
+
+**For [tool rules](./coding-agent-tool-rules-machines.md),** the agent runs `tyk-ai` by the full path in the table, so it must be exactly there. Install it before the policy's files: their install script checks it.
 
 The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
