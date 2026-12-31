@@ -374,6 +374,8 @@ func TestEvaluate_CaseOfNames(t *testing.T) {
 		{`"C:\My Files\Zapp.exe" push*`, `"c:\my files\zapp.EXE" push x`, "windows/ windows/posix", ""},
 		{`C:\My Files\Zapp.exe push*`, `"c:\my files\zapp.EXE" push x`, "windows/ windows/posix", ""},
 		{`C:\My Files\Zapp push*`, `"c:\my files\zapp" push x`, "windows/ windows/posix", ""},
+		{`C:\My  Files\Zapp push*`, `"c:\my  files\zapp" push x`, "windows/ windows/posix", ""}, // two blanks
+		{`/My  Files/New  Ones/Zapp push*`, `"/my  files/new  ones/zapp" push x`, "darwin/ darwin/posix", "linux/posix"},
 		{`C:\Tools\Zapp.exe C:/A*`, `c:\tools\zapp.exe C:/A/b`, "windows/ windows/powershell", ""},
 		{"/usr/local/bin/Zapp x*", "/USR/local/bin/zapp x", "darwin/ darwin/posix linux/powershell", "linux/posix"},
 		// A shell in the line that ignores the case.
@@ -453,9 +455,260 @@ func TestEvaluate_QuotedPrograms(t *testing.T) {
 		}
 	}
 	assert.Equal(t, Deny, rules(t, `deny shell:*.exe *`).Evaluate(windowsCall(`zapp.exe x`)).Outcome)
-	assert.Equal(t, Deny, rules(t, `deny shell:C:\Temp\*.exe *`).Evaluate(windowsCall(`C:/temp/zapp x`)).Outcome)
 	for rule, line := range map[string]string{`*"zapp"*`: "echo zapp", `echo "zapp"*`: "echo zapp", `"zapp`: "zapp", `"*" x`: "zapp x", `"*"*`: "zapp x", `/opt/"Zapp" *`: "/opt/zapp x"} {
 		assert.Empty(t, rules(t, "deny shell:"+rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: "linux", Shell: POSIX}).Outcome, rule)
+	}
+}
+
+// The names of programs in rules and in lines: with and without their ending, in another
+// case, in quotes and with their path. A rule with a path is for that path only.
+func TestEvaluate_ProgramNames(t *testing.T) {
+	type name struct {
+		text          string
+		path, short   bool
+		letters, kind int
+	}
+	names := func(directory, ending string) (out []name) {
+		for letters, base := range []string{"Zapp", "zapp", "ZAPP"} {
+			end := []string{ending, ending, strings.ToUpper(ending)}[letters]
+			for _, short := range []bool{true, false} {
+				for _, path := range []bool{true, false} {
+					for kind, quote := range []string{"", `"`, "'"} {
+						if kind > 0 && !has(".exe .bat .ps1", ending) {
+							continue // the ending doesn't matter for the quotes
+						}
+						text := base
+						if !short {
+							text += end
+						}
+						if path {
+							text = directory + text
+						}
+						out = append(out, name{quote + text + quote, path, short, letters, kind})
+					}
+				}
+			}
+		}
+		return out
+	}
+	lists := strings.Fields(endings)
+	assert.Len(t, lists, 13)
+	for _, at := range strings.Fields("windows/ windows/powershell windows/posix darwin/ darwin/powershell darwin/posix linux/ linux/powershell linux/posix") {
+		os, shell, _ := strings.Cut(at, "/")
+		for _, ending := range lists {
+			directory, inLine := "/opt/bin/", "/opt/bin/"
+			if os == "windows" {
+				directory, inLine = `C:\Tools\`, `C:\Tools\`
+				if shell == "posix" {
+					inLine = "C:/Tools/"
+				}
+			}
+			optional := os == "windows" || ending == ".ps1" && shell != "posix"
+			for _, r := range names(directory, ending) {
+				sets := map[Outcome]*Set{Deny: rules(t, "deny shell:"+r.text+" push*"), Ask: rules(t, "ask shell:"+r.text+" push*")}
+				allow := rules(t, "allow shell:"+r.text+" push*")
+				for _, l := range names(inLine, ending) {
+					line := l.text + " push x"
+					if shell == "powershell" && l.kind > 0 {
+						line = "& " + line
+					}
+					call := Call{Kind: permission.Shell, Command: line, OS: os, Shell: Shell(shell)}
+					left := optional || ending == ".exe" && l.short && at != "linux/posix"
+					match := (l.path || !r.path) && (r.short == l.short || left) && (r.letters == l.letters || at != "linux/posix")
+					for outcome, set := range sets {
+						want := Outcome("")
+						if match {
+							want = outcome
+						}
+						if got := set.Evaluate(call).Outcome; got != want {
+							t.Errorf("%s: %s %s: %q got %q, want %q", at, outcome, r.text, line, got, want)
+						}
+					}
+					// An allow rule is for the text as written. What a system may read in
+					// two ways isn't allowed: a path with \ or a quoted name.
+					got := allow.Evaluate(call).Outcome
+					if got != "" && r.text != l.text || got == "" && r.text == l.text && l.kind == 0 && !strings.Contains(l.text, `\`) {
+						t.Errorf("%s: allow %s: %q got %q", at, r.text, line, got)
+					}
+				}
+			}
+		}
+	}
+
+	const windows = "windows/ windows/powershell windows/posix"
+	for _, a := range lists {
+		for _, b := range lists { // often the same program for each shell
+			for _, at := range strings.Fields(windows) {
+				_, shell, _ := strings.Cut(at, "/")
+				got := rules(t, "deny shell:zapp"+a+" *").Evaluate(Call{Kind: permission.Shell, Command: "ZAPP" + b + " x", OS: "windows", Shell: Shell(shell)})
+				assert.Equal(t, Deny, got.Outcome, "%s: %s and %s", at, a, b)
+			}
+		}
+	}
+	for _, tc := range []struct{ at, rule, line, want string }{
+		// Behind another program or command.
+		{windows, "zapp.bat *", "cmd /c ZAPP.CMD x", "deny"},
+		{windows, "zapp.bat *", "call zapp x", "deny"},
+		{windows, "zapp.bat *", "start ZAPP.BAT x", "deny"},
+		{windows, "zapp.bat *", `powershell -c "ZAPP x"`, "deny"},
+		{windows, "zapp.bat *", `cmd /c "cd a & zapp x"`, "deny"},
+		{windows, "zapp *", "cd a && zapp.js push x", "deny"},
+		{windows, "zapp *", "env zapp.js x", "deny"},
+		{"windows/ windows/powershell", "zapp *", "Start-Process zapp.js x", "deny"},
+		// Relative paths, and a dot at the end.
+		{windows, `.\build.cmd *`, "./BUILD x", "deny"},
+		{"windows/ windows/powershell", `.\build.cmd *`, `.\build.cmd x`, "deny"},
+		{windows, `.\build.cmd *`, "build x", ""},
+		{windows, `C:\Tools\zapp.bat *`, "C:/Tools/ZAPP.BAT. x", "deny"},
+		{windows, "build *", "mytool build.js x", ""},
+		{"windows/", "zapp.bat *", "C:ZAPP.BAT x", "deny"},
+		{"windows/", "zapp.bat *", "ZAPP.BAT. x", "deny"},
+		{"windows/", "zapp.bat *", "./ZAPP.BAT x", "deny"},
+		{"windows/", "zapp.js*", "zapper x", ""},
+		{"windows/", "zapp.txt *", "zapp x", ""},
+		{"windows/", "*.bat *", "ls x", ""},
+		// Endings that Windows doesn't add are part of the name.
+		{"windows/", "npm *", "npm.txt x", ""},
+		{"windows/", "npm *", "npm.config x", ""},
+		{"windows/", "npm.config *", "npm x", ""},
+		// Arguments are as written.
+		{"windows/posix", "build *", "node build.js x", ""},
+		{"windows/", "build *", "node build.js x", ""},
+		{"windows/", "build.js *", "node build x", ""},
+		{"windows/", "npm *", "type npm.cmd x", ""},
+		{"windows/", "npm.cmd *", "type NPM.CMD x", ""},
+		{"windows/", "npm *", "echo a npm.cmd x", ""},
+		{"windows/", "type npm *", "type npm.cmd x", ""},
+		{"windows/", "type npm.cmd*", "type NPM.CMD x", ""},
+		{"darwin/posix", "zapp.js *", "zapp x", ""}, // there, it is another file
+		{"linux/posix", "zapp.js *", "zapp x", ""},
+		{"linux/posix", "zapp.ps1 *", "pwsh -c 'ZAPP x'", "deny"},
+		{"linux/posix", "zapp.bat *", "cmd.exe /c 'ZAPP x'", "deny"},
+		{"darwin/posix", "zapp.ps1 *", "pwsh -c 'ZAPP x'", "deny"},
+		{"darwin/posix", "zapp.bat *", "cmd.exe /c 'ZAPP x'", "deny"},
+	} {
+		for _, at := range strings.Fields(tc.at) {
+			os, shell, _ := strings.Cut(at, "/")
+			got := rules(t, "deny shell:"+tc.rule).Evaluate(Call{Kind: permission.Shell, Command: tc.line, OS: os, Shell: Shell(shell)})
+			assert.Equal(t, Outcome(tc.want), got.Outcome, "%s: %s: %q", at, tc.rule, tc.line)
+		}
+	}
+}
+
+// Programs that run others or have subcommands are known with every ending too.
+func TestEvaluate_KnownPrograms(t *testing.T) {
+	for _, tc := range []struct{ rule, name, args string }{
+		{"zapp *", "npx", " zapp x"}, {"zapp *", "pnpm", " exec zapp x"}, {"zapp *", "uvx", " zapp x"}, {"zapp *", "env", " zapp x"},
+		{"npm install*", "npm", " --prefix a install x"}, {"git push*", "git", " -C a push x"},
+		{"zapp *", "pwsh", ` -c "zapp x"`}, {"zapp *", "powershell", ` -c "zapp x"`}, {"zapp *", "bash", ` -c "zapp x"`},
+		{"zapp *", "cmd", ` /c "zapp x"`}, {"zapp *", "start", " zapp x"},
+	} {
+		deny := rules(t, "deny shell:"+tc.rule)
+		check := func(os, shell, name string, want Outcome) {
+			t.Helper()
+			got := deny.Evaluate(Call{Kind: permission.Shell, Command: name + tc.args, OS: os, Shell: Shell(shell)})
+			assert.Equal(t, want, got.Outcome, "%s/%s: %s: %q", os, shell, tc.rule, name+tc.args)
+		}
+		for _, end := range append(strings.Fields(endings), "") {
+			for _, name := range []string{tc.name + end, strings.ToUpper(tc.name + end), "C:/Tools/" + tc.name + end, tc.name + end + "."} {
+				for _, shell := range []string{"", "powershell", "posix"} {
+					check("windows", shell, name, Deny)
+				}
+			}
+		}
+		if tc.name == "cmd" || tc.name == "start" {
+			continue
+		}
+		for _, name := range []string{tc.name + ".ps1", strings.ToUpper(tc.name) + ".PS1", "/opt/bin/" + tc.name + ".ps1"} {
+			for _, os := range []string{"darwin", "linux"} {
+				check(os, "powershell", name, Deny)
+				check(os, "", name, Deny)
+				check(os, "posix", name, "") // there, the ending is part of the name
+			}
+		}
+	}
+}
+
+// Wildcards before, in and after the name of a program. With one before its ending, a
+// rule needs the ending in the line. Only the case doesn't matter then.
+func TestEvaluate_WildcardNames(t *testing.T) {
+	const everywhere = "windows/ windows/powershell windows/posix darwin/ darwin/powershell darwin/posix linux/ linux/powershell"
+	const windows = "windows/ windows/powershell"
+	const posix = "linux/posix" // where a name is as written
+	for _, tc := range []struct {
+		rule, at   string
+		match, not []string
+	}{
+		// Before the ending.
+		{"*.exe", everywhere, []string{"zapp.exe", "ZAPP.exe"}, []string{"ls", "ls x", "git a b"}},
+		{"*.exe *", everywhere, []string{"zapp.exe x", "ls a.exe x"}, []string{"ls", "ls x", "git a-b c", "zapp x"}},
+		{"*.exe*", everywhere, []string{"zapp.exe x", "zapp.exe"}, []string{"ls", "ls x", "git a b"}},
+		{"*.bat *", everywhere, []string{"zapp.bat x"}, []string{"ls x", "zapp x"}},
+		{"curl*.exe*", everywhere, []string{"curl.exe x", "Curl64.exe x", "curl -o x.zip https://a.example/x.exe", "CURL.exe x"}, []string{"curl -s https://a.example/b", "curl", "curl x"}},
+		{"curl*.exe *", everywhere, []string{"curl.exe x"}, []string{"curl -s https://a.example/b", "curl x"}},
+		{"curl*.exe", everywhere, []string{"curl.exe", "curl https://a.example/x.exe"}, []string{"curl -s https://a.example/b", "curl"}},
+		{"curl*setup.exe*", everywhere, []string{"curl-setup.exe x", "curl a/setup.exe"}, []string{"curl setup x", "curl setup"}},
+		{"zapp*.js x*", everywhere, []string{"zapp1.js x"}, []string{"zapp x", "zapp1 x"}},
+		{"*.exe *", posix, []string{"zapp.exe x"}, []string{"ls x", "zapp x", "zapp.EXE x"}},
+		{"curl*.exe*", posix, []string{"curl.exe x", "curl -o x.zip https://a.example/x.exe"}, []string{"curl -s https://a.example/b", "Curl.exe x"}},
+		// In the name.
+		{"py*n.exe *", everywhere, []string{"python.exe x", "PYTHON.exe x"}, []string{"python x", "py x"}},
+		{"Py*n *", everywhere, []string{"python x", "Python x"}, []string{"pythons", "perl x"}},
+		// The ending itself.
+		{"zapp.*", everywhere, []string{"zapp.bat x", "ZAPP.bat"}, []string{"zapp x", "zapper x"}},
+		{"zapp.* *", everywhere, []string{"zapp.bat x"}, []string{"zapp x"}},
+		// After the ending, and without one.
+		{"zapp.exe*", everywhere, []string{"zapp.exe", "zapp.exe x", "ZAPP.exe x", "zapp", "zapp x"}, []string{"zapper x", "zapp2.exe x", "echo zapp"}},
+		{"zapp.exe*", posix, []string{"zapp.exe", "zapp.exe x"}, []string{"zapp x", "zapper x", "ZAPP.exe x"}},
+		{"zapp*", posix, []string{"zapp", "zapper x", "zapp.bat x"}, []string{"ZAPP x", "echo zapp"}},
+		{"zapp.* *", posix, []string{"zapp.bat x"}, []string{"zapp x", "ZAPP.bat x"}},
+		{"Zapp*Push", posix, []string{"Zapp x Push"}, []string{"zapp x Push", "Zapp x push"}},
+		{"zapp.exe *", everywhere, []string{"zapp.exe x", "zapp x"}, []string{"zapper x", "echo zapp x"}},
+		{"zapp.bat*", windows, []string{"zapp.bat", "ZAPP.BAT x", "zapp", "zapp x", "zapp.cmd x"}, []string{"zapper x", "zapp2.bat x"}},
+		{"zapp.bat*", "darwin/ darwin/posix", []string{"zapp.bat", "ZAPP.bat x"}, []string{"zapp", "zapp x", "zapp.cmd x"}},
+		{"zapp.ps1*", "windows/ windows/powershell darwin/ darwin/powershell linux/ linux/powershell", []string{"zapp.ps1 x", "zapp x", "zapp"}, []string{"zapper x"}},
+		{"zapp*", everywhere, []string{"zapp", "zapper x", "ZAPP x", "zapp.bat x"}, []string{"xzapp x", "echo zapp"}},
+		{"zapp *", windows, []string{"zapp x", "ZAPP.EXE x", "zapp.cmd x"}, []string{"zapper x", "zapp.txt x"}},
+		// Paths.
+		{`C:\Temp\*.exe *`, windows, []string{`C:\temp\ZAPP.EXE x`, `C:/Temp/a.exe x`}, []string{`C:\Temp\zapp x`, `C:\other\zapp.exe x`, "zapp.exe x"}},
+		{`C:\*\zapp.bat *`, windows, []string{`C:\a\ZAPP.BAT x`, "C:/a/zapp.bat x"}, []string{`C:\a\zapp x`}},
+		{`C:\Tools\Zapp*Push`, windows, []string{`c:\tools\ZAPP x Push`, `c:\tools\ZAPPpush`}, []string{`c:\tools\ZAPP x pull`}},
+		// In quotes.
+		{`"C:\Temp\*.exe" *`, windows, []string{`C:\temp\ZAPP.EXE x`}, []string{`C:\Temp\zapp x`}},
+		{`"curl*.exe" *`, everywhere, []string{"curl.exe x", "Curl64.exe x"}, []string{"curl -s https://a.example/b"}},
+		{`"zapp.bat"*`, "windows/ windows/powershell windows/posix", []string{"ZAPP.BAT x", "zapp x", "zapp"}, []string{"zapper x"}},
+		{`"C:\My Dir\Zapp.bat"*`, "windows/ windows/posix", []string{`"C:/my dir/ZAPP.BAT" x`, `"C:/My Dir/zapp" x`}, []string{`"C:/My Dir/zapper" x`}},
+		{`C:\Temp\*`, windows, []string{`c:\temp\zapp x`}, []string{`C:\other\zapp x`, "zapp x"}},
+		{`C:\*\zapp *`, windows, []string{`c:\a\ZAPP.exe x`, `C:\a\zapp x`}, []string{`C:\a\other x`}},
+		{`*\zapp.exe *`, windows, []string{`C:\a\ZAPP.EXE x`}, []string{`C:\a\zapp x`, "ls x"}},
+		// On into the arguments, whose case counts.
+		{"Zapp.exe *Push*", everywhere, []string{"zapp x Push", "ZAPP.exe x Push"}, []string{"zapp x push", "zapp x"}},
+		{"zapp *a.exe*", everywhere, []string{"zapp x a.exe"}, []string{"zapp x a", "zapp x A.EXE"}},
+		{"Zapp*Push", everywhere, []string{"zapp x Push", "ZAPP Push"}, []string{"zapp x", "echo Push"}},
+		{"* push*", everywhere, []string{"git push x", "zapp.exe push"}, []string{"git x", "push x"}},
+		{"*Zapp*", everywhere, []string{"echo Zapp", "ZAPP x"}, []string{"echo x"}},
+	} {
+		for _, at := range strings.Fields(tc.at) {
+			os, shell, _ := strings.Cut(at, "/")
+			for outcome, lines := range map[Outcome][]string{Deny: tc.match, "": tc.not} {
+				for _, line := range lines {
+					call := Call{Kind: permission.Shell, Command: line, OS: os, Shell: Shell(shell)}
+					assert.Equal(t, outcome, rules(t, "deny shell:"+tc.rule).Evaluate(call).Outcome, "%s: %s: %q", at, tc.rule, line)
+					asks := outcome
+					if outcome == Deny {
+						asks = Ask
+					}
+					assert.Equal(t, asks, rules(t, "ask shell:"+tc.rule).Evaluate(call).Outcome, "%s: ask %s: %q", at, tc.rule, line)
+					allowed := Outcome("")
+					if newGlob(tc.rule).match(line) {
+						allowed = Allow
+					}
+					if got := rules(t, "allow shell:"+tc.rule).Evaluate(call).Outcome; !strings.Contains(line, `\`) || got != "" {
+						assert.Equal(t, allowed, got, "%s: allow %s: %q", at, tc.rule, line)
+					}
+				}
+			}
+		}
 	}
 }
 

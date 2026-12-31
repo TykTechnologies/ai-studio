@@ -148,8 +148,10 @@ type rule struct {
 	// text is the pattern of a shell rule, and server and tool of an MCP one.
 	text glob
 	// texts are text and, if the program's name in it has quotes, text without them.
-	// named are text where the case of the name doesn't matter. See anyCase.
+	// named are text where the case of the name doesn't matter. See anyCase. short are
+	// those without an ending that a shell can leave out: any of endings, or .ps1.
 	texts, named []glob
+	short        [2][]glob
 
 	server string
 	tool   glob
@@ -171,7 +173,8 @@ func NewSet(rules []Rule) (*Set, error) {
 		switch p.Kind {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
-			out.texts, out.named = []glob{out.text}, anyCase(p.Pattern)
+			out.texts, out.named = []glob{out.text}, nil
+			out.named, out.short = anyCase(p.Pattern)
 			if name, rest, quoted := splitName(p.Pattern); quoted {
 				out.texts = append(out.texts, newGlob(name+rest))
 			}
@@ -198,8 +201,25 @@ func NewSet(rules []Rule) (*Set, error) {
 	return s, nil
 }
 
+// endings are those that a program can have on Windows without it being typed: the
+// usual PATHEXT, with what PowerShell adds to it, and .ps1.
+const endings = ".com .exe .bat .cmd .vbs .vbe .js .jse .wsf .wsh .msc .cpl .ps1"
+
+// ending is one of them, as a regular expression.
+var ending = `(?:` + strings.NewReplacer(".", `\.`, " ", "|").Replace(endings) + `)`
+
+// shortened returns a name in lower case without its ending. PowerShell on another
+// system than Windows adds only .ps1.
+func shortened(name string, windows bool) string {
+	i := strings.LastIndexByte(name, '.')
+	if i < 1 || name[i-1] == '/' || !has(endings, name[i:]) || !windows && name[i:] != ".ps1" {
+		return name
+	}
+	return name[:i]
+}
+
 // executable is a path of a program with its ending, which can have blanks in it.
-var executable = regexp.MustCompile(`(?i)^[^"'*]*?[/\\][^"'*]*?\.(?:exe|cmd|bat|com|ps1)(?: |$)`)
+var executable = regexp.MustCompile(`(?i)^[^"'*]*?[/\\][^"'*]*?` + ending + `(?: |$)`)
 
 // splitName splits a pattern after the name of its program. The name is without its
 // quotes, and quoted if it has any: the line can have others, or none. One that
@@ -233,50 +253,69 @@ func splitName(pattern string) (name, rest string, quoted bool) {
 
 // anyCase are the patterns for a system or shell that ignores the case of a
 // program's name: they have that name as line.names does, in lower case, and a path
-// with slashes. Windows runs a program with and without .exe, but without it a name that
-// starts anywhere could be any word. The end of a path with blanks but without quotes
-// can be in several places.
-func anyCase(pattern string) []glob {
-	var out []glob
-	add := func(name, rest string) {
-		lower := strings.ToLower(name)
+// with slashes. The end of a path with blanks but without quotes can be in several
+// places. short are the same without the name's ending, as in rule; for .exe, out has
+// them too. A name with a wildcard before its ending has none: without the ending it
+// could be other names, and arguments.
+func anyCase(pattern string) (out []glob, short [2][]glob) {
+	put := func(to *[]glob, text string) {
+		if g := newGlob(text); text != pattern && !slices.ContainsFunc(*to, func(o glob) bool { return slices.Equal(o, g) }) {
+			*to = append(*to, g)
+		}
+	}
+	lower := func(name string) string {
 		if strings.ContainsAny(name, `/\`) {
-			lower = strings.ReplaceAll(lower, `\`, "/")
+			name = strings.ReplaceAll(name, `\`, "/")
 		}
-		names := []string{lower}
-		if exe := strings.TrimRight(lower, "*"); strings.HasSuffix(exe, ".exe") && !strings.HasPrefix(exe, "*") {
-			names = append(names, strings.TrimSuffix(exe, ".exe"))
-			if exe != lower {
-				names = append(names, names[1]+" *") // not another name that starts the same
-			}
+		return strings.ToLower(name)
+	}
+	add := func(name, rest string) {
+		put(&out, lower(name)+rest)
+		if i := strings.IndexByte(name, '*'); i >= 0 {
+			put(&out, lower(name[:i])+name[i:]+rest) // what follows can be an argument
 		}
-		for _, name := range names {
-			if g := newGlob(name + rest); name+rest != pattern && !slices.ContainsFunc(out, func(o glob) bool { return slices.Equal(o, g) }) {
-				out = append(out, g)
+		full := lower(name)
+		name = strings.TrimRight(full, "*")
+		all := shortened(name, true)
+		if all == name || strings.Contains(name, "*") {
+			return
+		}
+		to := []*[]glob{&short[0]}
+		switch name[len(all):] {
+		case ".exe":
+			to = append(to, &out) // only Windows has these
+		case ".ps1":
+			to = append(to, &short[1])
+		}
+		for _, to := range to {
+			put(to, all+rest)
+			if name != full {
+				put(to, all+" *"+rest) // not another name that starts the same
 			}
 		}
 	}
 	if name, rest, quoted := splitName(pattern); quoted {
 		add(name, rest)
-		return out
+		return out, short
 	}
 	name, _, _ := strings.Cut(pattern, " ")
 	add(name, pattern[len(name):])
 	if !strings.ContainsAny(name, `/\`) {
-		return out
+		return out, short
 	}
 	if end := strings.TrimSuffix(executable.FindString(pattern), " "); end != "" {
 		add(end, pattern[len(end):])
 	}
 	for { // the words after it that have a separator
-		next, _, _ := strings.Cut(strings.TrimPrefix(pattern[len(name):], " "), " ")
+		rest := strings.TrimLeft(pattern[len(name):], " ")
+		next, _, _ := strings.Cut(rest, " ")
 		if !strings.ContainsAny(next, `/\`) {
 			break
 		}
-		name = pattern[:len(name)+1+len(next)]
+		name = pattern[:len(pattern)-len(rest)+len(next)]
 	}
 	add(name, pattern[len(name):])
-	return out
+	return out, short
 }
 
 // Evaluate decides about one call. Deny beats ask, and ask beats allow; of

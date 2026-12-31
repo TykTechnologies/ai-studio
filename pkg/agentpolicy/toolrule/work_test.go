@@ -14,7 +14,8 @@ import (
 )
 
 // assertBounded checks that an evaluation took no longer than the most counted
-// work (maxWork) can explain. That is up to 6 times that work alone, in this process. So
+// work (maxWork) can explain. That is up to 6 times that work alone, in this process,
+// and most leaves room for a busy machine. So
 // neither a slow machine nor the race detector matters, and what isn't counted shows.
 func assertBounded(t *testing.T, took time.Duration, name string) {
 	t.Helper()

@@ -28,6 +28,9 @@ type line struct {
 	// anyCase: the names of programs can be written in any case. That is also so on
 	// Linux if the shell isn't known, since PowerShell ignores it for its own commands.
 	anyCase bool
+	// endings: the ending of a program can be left out, any (0) or only .ps1 (1), as in
+	// rule.short. Not set, it is -1.
+	endings int
 	// commands are the simple commands anywhere in it, as each shell reads it.
 	commands []simple
 	// joined are more of them, which no allow rule has to agree with.
@@ -103,6 +106,14 @@ func newLine(c Call, left *work) subject {
 	l := &line{raw: strings.TrimSpace(command), os: c.OS, plain: true, left: left, whole: maxWork / 4}
 	l.null = !windows || c.Shell == POSIX
 	l.anyCase = c.OS != "linux" || c.Shell != POSIX
+	switch {
+	case windows:
+		l.endings = 0
+	case c.Shell != POSIX:
+		l.endings = 1
+	default:
+		l.endings = -1
+	}
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
 		l.long, l.missing = true, workLimit
@@ -234,8 +245,11 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 		return false, workLimit
 	}
 	texts := r.texts
-	if l.anyCase {
+	if l.anyCase && len(r.named) > 0 {
 		texts = slices.Concat(texts, r.named)
+	}
+	if l.endings >= 0 && len(r.short[l.endings]) > 0 {
+		texts = slices.Concat(texts, r.short[l.endings])
 	}
 	matches := func(s string) bool {
 		return slices.ContainsFunc(texts, func(g glob) bool {

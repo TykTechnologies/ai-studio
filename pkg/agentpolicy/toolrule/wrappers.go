@@ -234,7 +234,12 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 
 // script reads a text that a shell in the line runs, as that shell does.
 func (l *line) script(shell, text string, depth int) {
-	l.anyCase = l.anyCase || shell == "cmd" || has("powershell pwsh invoke-expression", shell)
+	switch {
+	case shell == "cmd":
+		l.anyCase, l.endings = true, 0
+	case has("powershell pwsh invoke-expression", shell):
+		l.anyCase, l.endings = true, max(l.endings, 0) // PowerShell can be that of Windows
+	}
 	powershell, foreign, os, null := l.powershell, l.foreign, l.os, l.null
 	defer func() { l.powershell, l.foreign, l.os, l.null = powershell, foreign, os, null }()
 	switch {
@@ -334,46 +339,62 @@ func (l *line) program(name string) string {
 	return l.baseNames(name)[0]
 }
 
-// names are the names of a program that rules can have: the one in the tables,
-// and as written if it is another. Both are without the directory, and in the
-// case that rules have where the system ignores it. There, a path is one more,
-// on Windows also without .exe. See anyCase.
+// names are the names of a program that rules can have: the one in the tables, and as
+// written if it is another. Both are without the directory, and in the case that rules
+// have where the system ignores it. There, the name with its ending and the path are
+// more of them, each also without an ending that can be left out. See anyCase.
 func (l *line) names(name string) []string {
 	out := l.baseNames(name)
-	if l.anyCase && strings.ContainsAny(name, `/\`) {
-		path := strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
-		out = append(out, path)
-		if short := strings.TrimSuffix(path, ".exe"); l.os == "windows" && short != path {
-			out = append(out, short)
+	if !l.anyCase {
+		return out
+	}
+	path, base := l.clean(strings.ReplaceAll(strings.ToLower(name), `\`, "/"))
+	for _, n := range []string{base, path, l.shortened(base), l.shortened(path)} {
+		if n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
 		}
 	}
 	return out
 }
 
-func (l *line) baseNames(name string) []string {
-	if l.os == "windows" || l.powershell {
+// clean returns the path of a program as its system reads it, and the name in it.
+func (l *line) clean(name string) (path, base string) {
+	windows := l.os == "windows"
+	if windows || l.powershell {
 		name = strings.ReplaceAll(name, `\`, "/")
 	}
-	base := name[strings.LastIndexByte(name, '/')+1:]
-	if l.os == "windows" || l.os == "darwin" || l.powershell {
-		base = strings.ToLower(base)
+	if windows || l.os == "darwin" || l.powershell {
+		name = strings.ToLower(name)
 	}
+	if windows {
+		name = cmp.Or(strings.TrimRight(name, ". "), name)
+	}
+	base = name[strings.LastIndexByte(name, '/')+1:]
+	if windows && len(base) > 2 && base[1] == ':' {
+		base = base[2:] // in the current directory of that drive
+	}
+	return name, base
+}
+
+// shortened returns a name in lower case without an ending that this system or shell
+// adds by itself.
+func (l *line) shortened(name string) string {
+	if l.os != "windows" && !l.powershell {
+		return name
+	}
+	return shortened(name, l.os == "windows")
+}
+
+func (l *line) baseNames(name string) []string {
+	path, base := l.clean(name)
 	if lower := strings.ToLower(base); has("cmd.exe powershell.exe pwsh.exe bash.exe wsl.exe", lower) {
 		base = strings.TrimSuffix(lower, ".exe") // Linux in Windows starts them too
 	}
-	if l.os == "windows" {
-		for _, ending := range []string{".exe", ".cmd", ".bat", ".com"} {
-			base = strings.TrimSuffix(base, ending)
-		}
-	}
-	if l.os == "windows" {
-		if len(base) > 2 && base[1] == ':' {
-			base = base[2:] // in the current directory of that drive
-		}
-		base = cmp.Or(strings.TrimRight(base, ". "), base)
+	for short := l.shortened(base); short != base; short = l.shortened(base) {
+		base = cmp.Or(strings.TrimRight(short, ". "), short)
 	}
 	if base == "" {
-		return []string{name}
+		return []string{path}
 	}
 	if !l.foreign && !l.powershell && base[0] == 'g' && has(gnuNames, base[1:]) {
 		return []string{base[1:], base}

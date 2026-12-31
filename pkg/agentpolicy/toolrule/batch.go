@@ -49,14 +49,15 @@ func (l *line) batch(words []word, more bool) bool {
 	if l.os != "windows" {
 		return false
 	}
-	name := strings.ToLower(words[0].text)
-	extension := func(ends ...string) bool {
-		return slices.ContainsFunc(ends, func(end string) bool { return strings.HasSuffix(name, end) })
-	}
-	switch {
-	case extension(".cmd", ".bat"):
-	case !l.powershell || realNames[name] || extension(".exe", ".com", ".ps1"):
+	name, _ := l.clean(words[0].text)
+	switch short := shortened(name, true); name[len(short):] {
+	case ".cmd", ".bat":
+	case ".exe", ".com", ".ps1":
 		return false
+	default:
+		if !l.powershell || realNames[name] {
+			return false
+		}
 	}
 	return more || slices.ContainsFunc(words[1:], func(w word) bool { return w.expands || strings.ContainsAny(w.text, "&|<>^%\"\r\n") })
 }

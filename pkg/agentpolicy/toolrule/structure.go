@@ -18,7 +18,8 @@ var (
 	// constant is a subscript that is only itself.
 	constant = regexp.MustCompile(`^\s*(-?[0-9]*|[@*])\s*$`)
 	// modifier is the start of one of zsh, and otherModifier one that is not on
-	// the list of those that evaluate nothing: a letter, after flags.
+	// the list of those that evaluate nothing: a letter, after flags. :e is on the
+	// list, it is the end of a file's name: only the flag of that name, (e), evaluates.
 	modifier      = regexp.MustCompile(`^:(?:\\\n)*[A-Za-z&]`)
 	otherModifier = regexp.MustCompile(`:(?:\\\n|[fgw])*[B-OR-Z]`)
 )
@@ -182,9 +183,11 @@ var (
 	cmdSplits = regexp.MustCompile(`(?i)(` + cmdStart + `(?:` + cmdNested + `|call[\s,;=]+)*)(?:` + cmdBuiltin + `|([^\s&|<>()/;,="]+|"[^"\n]*")(?:(/)|[;,=]))`)
 )
 
+// cmdNested is cmd.exe with the options before a text.
+var cmdNested = `(?:[^\s&|<>()"]*[\\/])?cmd` + ending + `?(?:\s+/\S+)*\s+//?[ckr]\s[\s@,;=]*`
+
 const (
 	cmdStart   = `(?:^|[&|()\n@])[\s@,;=]*`
-	cmdNested  = `(?:[^\s&|<>()"]*[\\/])?cmd(?:\.exe)?(?:\s+/\S+)*\s+//?[ckr]\s[\s@,;=]*`
 	cmdBuiltin = `(assoc|call|cd|chdir|color|copy|date|del|dir|echo|erase|ftype|md|mkdir|mklink|move|path|popd|prompt|pushd|rd|ren|rename|rmdir|set|start|time|title|type|ver|vol)([.:\\+\[\]])`
 )
 
@@ -250,7 +253,7 @@ var (
 	cmdAlone = regexp.MustCompile(`^>[ \t]*(?:/dev/null|(?i:nul))[ \t]*(?:$|&&?|\|\|)`)
 	cmdNext  = regexp.MustCompile(`^(?:&&?|\|\|?|\r?\n)`)
 	// cmdItself is cmd.exe.
-	cmdItself = regexp.MustCompile(`^(?:.*[\\/])?cmd(?:\.exe)?$`)
+	cmdItself = regexp.MustCompile(`^(?:.*[\\/])?cmd` + ending + `?$`)
 	// cmdParts are builtins that take a list of files, in which other characters
 	// than a blank separate them too.
 	cmdParts = "copy del erase md mkdir mklink move rd ren rename rmdir type"
