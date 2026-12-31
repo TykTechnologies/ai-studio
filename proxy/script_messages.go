@@ -76,10 +76,10 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.setBase(base)
 	case requestFilterFormatOpenAIResponses:
 		v.setBase(base)
-		v.complete = readsWhole(format, "", doc, func(path string) bool { return responsesText.MatchString(path) })
+		v.complete = base != nil && readsWhole(format, "", doc, func(path string) bool { return responsesText.MatchString(path) })
 	case requestFilterFormatOpenAIInput:
 		v.setBase(base)
-		v.complete = readsWhole(format, "", doc, func(path string) bool { return openAIInputText.MatchString(path) })
+		v.complete = base != nil && readsWhole(format, "", doc, func(path string) bool { return openAIInputText.MatchString(path) })
 	default:
 		units, err := segments.Generic(body)
 		if err != nil {
@@ -500,101 +500,138 @@ var (
 	// these formats read in a request of messages, or of plain inputs.
 	responsesText   = regexp.MustCompile(`^/(instructions|input|input/\d+/content(/\d+/text)?)$`)
 	openAIInputText = regexp.MustCompile(`^/(input|prompt|suffix)(/\d+)?$`)
-	// noText are the strings of a message that are identifiers or settings.
-	noText = regexp.MustCompile(`^/(messages|contents|input)/\d+/role$|^/(contents|systemInstruction|system_instruction)/role$|` +
-		`^/input/\d+/(id|status|phase)$|^(/system|/(messages|input)/\d+/content)/\d+/(type|cache_control/(type|ttl)|cachePoint/type)$`)
-	// mayBeEmpty are the members a client sends back empty.
-	mayBeEmpty = regexp.MustCompile(`^/[^/]+$|/(content|refusal|audio|function_call|tool_calls|annotations|citations|cache_control|logprobs)$`)
-	mediaMIME  = regexp.MustCompile(`^(image|audio|video)/`)
+	mediaMIME       = regexp.MustCompile(`^(image|audio|video)/[\w.+-]+$`)
 )
 
-// readsWhole reports whether the body's fields are settings, or hold only
-// strings that are read, media, or no text. A key, a number or a boolean
-// anywhere else is something a script does not see.
+// The strings of knownMembers that are not a list of keywords.
+const (
+	isText  = "text"  // text for the model: a script must have been shown it
+	isEmpty = ""      // seen only when it holds nothing
+	isMIME  = "mime"  // an image's, audio's or video's type
+	isMedia = "media" // the image, audio or video, or its address
+	isID    = "id"
+)
+
+const (
+	roles      = "system|developer|user|assistant|model|tool|function"
+	imageTypes = "image|image_url|input_image|input_audio"
+)
+
+// knownMembers are the members of a request that hold its messages, by place,
+// and the strings each may hold. "[]" is an element of a list, and places
+// names the parts that formats share. Any other member, whatever it holds,
+// is one that scripts don't see.
+var knownMembers = map[string]string{
+	"/prompt": isText, "/prompt[]": isText, "/suffix": isText, "/images": isEmpty, "/images[]": isText, // Ollama's scripts see them
+	"/input": isText, "/input[]": isText, "/inputs": isText, "/inputs[]": isText, "/inputText": isText,
+	"/system": isText, "/instructions": isText, "/system_instruction": isText, "/systemInstruction": isEmpty,
+	"/messages": isEmpty, "/contents": isEmpty,
+	"/tools": isEmpty, "/functions": isEmpty, "/function_call": isEmpty, "/toolConfig": isEmpty, "/tool_config": isEmpty, "/mcp_servers": isEmpty,
+	"/previous_response_id": isEmpty, "/conversation": isEmpty, "/container": isEmpty, "/cachedContent": isEmpty, "/context": isEmpty, "/template": isEmpty,
+
+	"message/role": roles, "message/content": isText, "message/parts": isEmpty,
+	"message/refusal": isEmpty, "message/audio": isEmpty, "message/function_call": isEmpty, "message/tool_calls": isEmpty, "message/annotations": isEmpty,
+	"item/role": roles, "item/content": isText, "item/type": "message", "item/id": isID, // any other type is a call, an output, reasoning
+	"item/status": "completed|in_progress|incomplete", "item/phase": "commentary|final_answer",
+
+	"part/type": "text|input_text|output_text|" + imageTypes, "part/text": isText,
+	"part/annotations": isEmpty, "part/citations": isEmpty, "part/logprobs": isEmpty,
+	"part/cache_control": isEmpty, "part/cache_control/type": "ephemeral", "part/cache_control/ttl": "5m|1h",
+	"part/cachePoint/type": "default", "part/cachePoint/ttl": "5m|1h",
+	"part/image_url": isMedia, "part/image_url/url": isMedia, "part/image_url/detail": "auto|low|high|original", "part/detail": "auto|low|high|original", "part/file_id": isMedia,
+	"part/source/type": "base64|url|file", "part/source/media_type": isMIME, "part/source/data": isMedia, "part/source/url": isMedia, "part/source/file_id": isMedia,
+	"part/input_audio/data": isMedia, "part/input_audio/format": "wav|mp3",
+	"part/image/format": "png|jpeg|gif|webp", "part/image/source/bytes": isMedia, "part/image/source/s3Location/uri": isMedia,
+	"part/video/format": "mkv|mov|mp4|webm|flv|mpeg|mpg|wmv|three_gp", "part/video/source/bytes": isMedia, "part/video/source/s3Location/uri": isMedia,
+	"part/inlineData/mimeType": isMIME, "part/inlineData/data": isMedia, "part/inline_data/mime_type": isMIME, "part/inline_data/data": isMedia,
+	"part/fileData/mimeType": isMIME, "part/fileData/fileUri": isMedia, "part/file_data/mime_type": isMIME, "part/file_data/file_uri": isMedia,
+}
+
+// places are the objects whose members knownMembers lists under one name.
+var places = map[string]string{
+	"/messages[]": "message", "/contents[]": "message", "/contents": "message", "/systemInstruction": "message", "/system_instruction": "message",
+	"/input[]":  "item",
+	"/system[]": "part", "message/content[]": "part", "item/content[]": "part", "message/parts[]": "part", "message/parts": "part",
+}
+
+// readsWhole reports whether everything in the body is accounted for: each
+// field is a setting without text for the model, or holds only knownMembers,
+// with the strings they may hold.
 func readsWhole(format, shape string, doc *segments.Doc, read func(path string) bool) bool {
-	fields := promptFields(format, shape, doc)
-	chat := fields["messages"] != nil || fields["contents"] != nil || fields["input"] != nil
-	var whole func(path string, v any) bool
-	whole = func(path string, v any) bool {
+	// at is the path of v as knownMembers has it.
+	var whole func(path, at string, v any) bool
+	whole = func(path, at string, v any) bool {
+		values, known := knownMembers[at]
 		switch v := v.(type) {
 		case nil:
-			return mayBeEmpty.MatchString(path)
+			return known
 		case string:
-			return v == "" || read(path) || noText.MatchString(path)
+			switch {
+			case !known || v == "":
+				return known
+			case values == isText:
+				return read(path)
+			case values == isMIME:
+				return mediaMIME.MatchString(v)
+			}
+			return values == isMedia || values == isID || slices.Contains(strings.Split(values, "|"), v)
 		case []any:
 			for i, e := range v {
-				if !whole(path+"/"+strconv.Itoa(i), e) {
+				if !whole(path+"/"+strconv.Itoa(i), at+"[]", e) {
 					return false
 				}
 			}
-			return len(v) > 0 || mayBeEmpty.MatchString(path)
+			return len(v) > 0 || known
 		case map[string]any:
-			if isMedia(v) {
-				return true
+			if place := places[at]; place != "" {
+				at = place
 			}
-			item := strings.HasPrefix(path, "/input/") && strings.Count(path, "/") == 2
+			if at == "part" && !mediaIsNamed(v) {
+				return false
+			}
 			for k, e := range v {
-				if item && k == "type" && e == "message" {
-					continue // any other type is a call, an output, reasoning
-				}
-				if (k == "type" && e == "refusal") || !whole(path+"/"+pointerEscapes.Replace(k), e) {
+				if strings.ContainsAny(k, "/[]") || !whole(path+"/"+k, at+"/"+k, e) {
 					return false
 				}
 			}
-			return chat && len(v) > 0 // a prompt's keys are data
+			return len(v) > 0
 		}
-		return false
+		return false // a number or a boolean
 	}
+	fields := promptFields(format, shape, doc)
 	names := slices.SortedFunc(maps.Keys(fields), func(a, b string) int { return len(fields[a]) - len(fields[b]) })
 	for _, name := range names { // the messages, which take the longest, last
-		if isSetting(format, shape, name) {
-			return false // one that holds text for the model
+		if isSetting(format, shape, name) || strings.ContainsAny(name, "/[]") {
+			return false // a setting that holds text for the model
 		}
 		var v any
-		if json.Unmarshal(fields[name], &v) != nil {
-			return false
-		}
-		if images, ok := v.([]any); ok && name == "images" && format == segments.FormatOllama && len(images) > 0 {
-			continue
-		}
-		if !whole("/"+name, v) {
+		if json.Unmarshal(fields[name], &v) != nil || !whole("/"+name, "/"+name, v) {
 			return false
 		}
 	}
 	return true
 }
 
-// isMedia reports a content part that is an image, audio or video and nothing
-// else. Documents and files are not: the model reads their text.
-func isMedia(part map[string]any) bool {
+// mediaIsNamed reports that a content part says of the data in it that it is
+// an image, audio or video. The model reads the text of documents and files.
+func mediaIsNamed(part map[string]any) bool {
 	for k, v := range part {
-		member, _ := v.(map[string]any)
 		switch k {
-		case "type":
-			if !slices.Contains([]any{"image", "image_url", "input_image", "input_audio"}, v) {
+		case "source", "image_url", "input_audio", "file_id":
+			typ, _ := part["type"].(string)
+			if typ == "" || !slices.Contains(strings.Split(imageTypes, "|"), typ) {
 				return false
 			}
-		case "image", "video": // Converse
-			if member["source"] == nil {
+		case "inlineData", "inline_data", "fileData", "file_data":
+			data, _ := v.(map[string]any)
+			camel, _ := data["mimeType"].(string)
+			snake, _ := data["mime_type"].(string)
+			if camel+snake == "" {
 				return false
 			}
-		case "inlineData", "inline_data", "fileData", "file_data": // Google
-			mime, _ := member["mimeType"].(string)
-			if mime == "" {
-				mime, _ = member["mime_type"].(string)
-			}
-			if !mediaMIME.MatchString(mime) {
-				return false
-			}
-		case "source", "image_url", "input_audio", "file_id", "detail", "cache_control":
-			if part["type"] == nil {
-				return false
-			}
-		default:
-			return false
 		}
 	}
-	return len(part) > 0
+	return true
 }
 
 // errNotInPlace says that returned messages don't match the view one to one,

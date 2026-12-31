@@ -3,9 +3,13 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -140,6 +144,16 @@ var scriptViews = []struct {
 	{"huggingface parameters as text", "huggingface", "/x", `{"inputs":"SECRET","parameters":"p"}`, []string{"user: SECRET"}, false},
 	{"huggingface parameters as a list", "huggingface", "/x", `{"inputs":"SECRET","parameters":["p"]}`, []string{"user: SECRET"}, false},
 	{"ollama generate beside an input", "ollama", "/api/generate", `{"model":"m","input":"x","system":"s SECRET","prompt":"a SECRET","suffix":"b"}`, []string{"user: x", "system: s SECRET", "user: a SECRET", "user: b"}, true},
+	// Text in the names of members, and what stands under them.
+	{"keys of an unnamed tool", "openai", "/v1/chat/completions", `{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"function":{"name":"","parameters":{"properties":{"SCHEMA text":{"description":""}}}}}]}`, []string{"user: hi"}, false},
+	{"keys of an empty table", "huggingface", "/x", `{"inputs":{"query":"q","table":{"KEY":[""]}},"input":""}`, []string{"user: q"}, false},
+	{"keys of a call", "google_ai", "/x", `{"contents":[{"role":"user","parts":[{"text":"a"}]},{"role":"model","parts":[{"functionCall":{"args":{"KEY":""}}}]}]}`, []string{"user: a", "assistant: "}, false},
+	{"known key under an unknown one", "openai", "/x", `{"KEY":{"content":null},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"unknown key, null", "openai", "/x", `{"KEY":null,"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"unknown role", "openai", "/x", `{"messages":[{"role":"KEY","content":"a"}]}`, []string{"user: a"}, false},
+	{"text under an image", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"u","note":"x"}}]}]}`, []string{"user: "}, false},
+	// What clients send with a plain chat.
+	{"openai client", "openai", "/x", `{"tools":[],"tool_choice":"auto","messages":[{"role":"developer","content":"d"},{"role":"assistant","content":"SECRET","refusal":null,"audio":null,"function_call":null,"tool_calls":null,"annotations":[]},{"role":"user","content":[{"type":"text","text":"b"},{"type":"image_url","image_url":{"url":"data:x","detail":"auto"}}]}]}`, []string{"user: d", "assistant: SECRET", "user: b"}, true},
 	{"google settings", "google_ai", "/x", `{"generationConfig":{"temperature":1},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, true},
 	{"previous_response_id", requestFilterFormatOpenAIResponses, "/v1/responses", `{"previous_response_id":"r","input":"a"}`, []string{"user: a"}, false},
 	{"conversation", requestFilterFormatOpenAIResponses, "/v1/responses", `{"conversation":"c","input":"a"}`, []string{"user: a"}, false},
@@ -148,6 +162,7 @@ var scriptViews = []struct {
 	{"responses reasoning", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"b"}],"encrypted_content":"e"}]}`, []string{"user: a", "assistant: b"}, false},
 	{"responses item with a content nobody reads", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"item_reference","id":"i","content":"b"}]}`, []string{"user: a"}, false},
 	{"responses refusal with a text", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"assistant","content":[{"type":"refusal","refusal":"a","text":"b"}]}]}`, []string{"assistant: a"}, false},
+	{"responses history", requestFilterFormatOpenAIResponses, "/v1/responses", `{"model":"m","instructions":null,"stop":["x"],"metadata":{"a":"b"},"input":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"a","annotations":[],"logprobs":[]}]},{"role":"user","content":[{"type":"input_text","text":"b"},{"type":"input_image","image_url":null,"file_id":"file_1","detail":"high"}]}]}`, []string{"assistant: a", "user: b"}, true},
 	{"responses image", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"data:x"}]}]}`, []string{"user: a"}, true},
 	{"moderation parts", requestFilterFormatOpenAIInput, "/v1/moderations", `{"input":[{"type":"image_url","image_url":{"url":"u"},"text":"b"},{"type":"text","text":"a"}]}`, []string{"user: a"}, false},
 	{"ollama generate context", "ollama", "/api/generate", `{"model":"m","prompt":"a","context":[1,2]}`, []string{"user: a"}, false},
@@ -200,6 +215,87 @@ func TestScriptMessages_EveryShape(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, strings.ReplaceAll(tc.body, "SECRET", "[X]"), string(got))
 		})
+	}
+}
+
+// notShown are the places whose text no script is shown and that leave the
+// view complete, with the reason.
+var notShown = []struct {
+	path   *regexp.Regexp
+	reason string
+}{
+	{regexp.MustCompile(`^/(model|user|metadata|stop|anthropic_version)(/|$)`), "names, metadata and stop sequences: no part of the prompt"},
+	{regexp.MustCompile(`^/(generationConfig|textGenerationConfig|parameters|options)/MARK$`), "a switch or number the gateway doesn't know, by a name"},
+	{regexp.MustCompile(`^/(tool_choice|response_format/type|format)$`), "a keyword; the vendor refuses any other"},
+	{regexp.MustCompile(`^/response_format/MARK$`), "null only"},
+	{regexp.MustCompile(`^/input/\d+/id$`), "an id"},
+	{regexp.MustCompile(`/(data|bytes|url|image_url|file_id|fileUri)$`), "an image, audio or video"},
+}
+
+// Whatever is put into a request, scripts are shown it or are told that they
+// don't see all of it: a member with a marked name in every object, a mark in
+// place of every string, and that again with each member missing.
+func TestScriptMessages_CompleteHidesNothing(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	const mark = "MARK"
+	whole := map[string]bool{}
+	for _, tc := range scriptViews {
+		if tc.complete {
+			whole[tc.format] = true
+		}
+		var body any
+		if json.Unmarshal([]byte(tc.body), &body) != nil {
+			continue
+		}
+		check := func(path string) {
+			raw, err := json.Marshal(body)
+			require.NoError(t, err)
+			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			base, _ := p.messageExtractorRegistry.Extract(tc.format, r, raw)
+			v := p.readScriptMessages(r, tc.format, raw, base)
+			if !v.complete || slices.ContainsFunc(v.messages, func(m scriptMessage) bool { return strings.Contains(m.text, mark) }) {
+				return
+			}
+			for _, place := range notShown {
+				if place.path.MatchString(path) {
+					return
+				}
+			}
+			t.Errorf("%s: complete, but %s is not shown: %s", tc.name, path, raw)
+		}
+		var put func(path string, v any, set func(any), without bool)
+		put = func(path string, v any, set func(any), without bool) {
+			switch v := v.(type) {
+			case string:
+				set(mark)
+				check(path)
+				set(v)
+			case []any:
+				for i, e := range v {
+					put(path+"/"+strconv.Itoa(i), e, func(e any) { v[i] = e }, without)
+				}
+			case map[string]any:
+				for _, e := range []any{"", nil, 0, false, map[string]any{}, []any{}, map[string]any{"content": nil}} {
+					v[mark] = e
+					check(path + "/" + mark)
+				}
+				delete(v, mark)
+				for _, k := range slices.Sorted(maps.Keys(v)) {
+					e := v[k]
+					put(path+"/"+k, e, func(e any) { v[k] = e }, without)
+					if without {
+						delete(v, k)
+						put("", body, nil, false)
+						v[k] = e
+					}
+				}
+			}
+		}
+		put("", body, nil, true)
+	}
+	for _, format := range []string{"openai", "anthropic", "google_ai", "vertex", "bedrock", "huggingface", "ollama", requestFilterFormatOpenAIInput, requestFilterFormatOpenAIResponses} {
+		assert.True(t, whole[format], "no complete request of %s", format)
 	}
 }
 
