@@ -54,7 +54,7 @@ Some details:
 
 ## Set a period
 
-> **TO DO before 2.4.0 (TAS-108):** the settings page isn't final yet. To be written here: where to set, change and remove a period, the preview, and the confirmation for compliance events. The request to save a period over the API belongs here too.
+> **TO DO before 2.4.0 (TAS-108):** the settings page isn't final yet. To be written here: where to set, change and remove a period, and the preview. Also that a period for compliance events has to be confirmed separately, and why: nothing is added up before they are deleted, so nothing of them stays. Without the confirmation, the period isn't saved. The request to save a period over the API belongs here too.
 
 ### The shortest period
 
