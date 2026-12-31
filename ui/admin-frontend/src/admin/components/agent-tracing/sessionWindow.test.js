@@ -66,8 +66,9 @@ describe("windowForStep", () => {
     expect(windowForStep(turns, T0 + 9_000)).toEqual({ from: T0 + 9_000, to: T0 + 10_001 });
   });
 
-  it("has no window without turns", () => {
+  it("has no window without turns, or without a time", () => {
     expect(windowForStep([], T0)).toBeNull();
+    expect(windowForStep(turnsOf(detailOf(ten())), NaN)).toBeNull();
   });
 });
 

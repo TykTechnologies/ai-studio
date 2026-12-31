@@ -79,6 +79,46 @@ describe("bringing the selected step into view", () => {
     expect(bar(many[40].span_id)).toBeUndefined();
   });
 
+  const page = (list) => (
+    <ThemeProvider theme={testTheme}>
+      <SessionDetailProvider detail={d} spans={list} resources={[]}>
+        <TimelineView height={600} />
+        <Probe />
+      </SessionDetailProvider>
+    </ThemeProvider>
+  );
+
+  it("leaves the reader where they went while more spans load", () => {
+    const { rerender } = render(page(many.slice(0, 50)));
+    act(() => ctx.dispatch({ type: "select", id: many[40].span_id }));
+    const onStep = viewOf();
+    // More spans alone do not move the view off the step.
+    rerender(page(many.slice(0, 55)));
+    expect(viewOf()).toEqual(onStep);
+    fireEvent.click(screen.getByRole("button", { name: "Next turn" }));
+    const moved = viewOf();
+    expect(moved).not.toEqual(onStep);
+    rerender(page(many));
+    expect(viewOf()).toEqual(moved);
+  });
+
+  it("opens a new time range as usual instead of returning to the step", () => {
+    renderTimeline(many, d);
+    act(() => ctx.dispatch({ type: "select", id: many[40].span_id }));
+    const range = { from: T0 + 300_000, to: T0 + 591_000 };
+    act(() => ctx.dispatch({ type: "range", range }));
+    expect(viewOf()).toEqual(openingView(many.slice(30), range, turnWindows(many.slice(30))));
+    expect(bar(many[40].span_id)).toBeUndefined();
+  });
+
+  it("follows a step whose span loads after it was selected", () => {
+    const { rerender } = render(page(many.slice(0, 30)));
+    act(() => ctx.dispatch({ type: "select", id: many[40].span_id }));
+    expect(bar(many[40].span_id)).toBeUndefined();
+    rerender(page(many));
+    expect(bar(many[40].span_id)).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("scrolls the rows to a step below the fold", () => {
     const one = many.map((s) => ({ ...s, trace_id: A }));
     renderTimeline(one, d);

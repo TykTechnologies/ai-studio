@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import agentTracingService from "../../services/agentTracingService";
 import { useSessionDetail } from "./SessionDetailContext";
+import { ms } from "./spanModel";
 
 // ?span=<span id> on the session detail page opens the session at that step.
 
@@ -35,7 +36,13 @@ export const useLinkedSpan = (detail) => {
     if (!pending || !sessionId) return undefined;
     let cancelled = false;
     agentTracingService.getSpan(spanId, appId).then(
-      (d) => !cancelled && setState(d?.span && d.session_id === sessionId ? { pending: false, span: d.span } : { pending: false, message: messages.notFound }),
+      (d) => {
+        if (cancelled) return;
+        if (!d?.span || d.session_id !== sessionId) setState({ pending: false, message: messages.notFound });
+        // Without its time, the part of a large session that holds it is unknown.
+        else if (!Number.isFinite(ms(d.span.start_time))) setState({ pending: false, message: messages.failed });
+        else setState({ pending: false, span: d.span });
+      },
       (error) => !cancelled && setState({ pending: false, message: error?.response?.status === 404 ? messages.notFound : messages.failed }),
     );
     return () => {

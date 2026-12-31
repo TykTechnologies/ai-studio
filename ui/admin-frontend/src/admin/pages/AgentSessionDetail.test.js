@@ -452,6 +452,18 @@ describe("AgentSessionDetail", () => {
       await waitFor(() => expect(row(ids.client)).toHaveAttribute("aria-pressed", "true"));
     });
 
+    it("opens a large session as usual when the step's start time cannot be read", async () => {
+      const big = detail();
+      big.session = { ...big.session, totals: { ...big.session.totals, span_count: 60000 } };
+      big.traces = [{ trace_id: "t0", turn_index: 0, started_at: at(0), ended_at: at(6), status: "ok", totals: { span_count: 3000 } }];
+      agentTracingService.getSession.mockResolvedValue(big);
+      agentTracingService.getSpan.mockResolvedValue({ span: { ...spanById(ids.tool1), start_time: "not a time" }, session_id: SESSION_ID });
+      renderPage(`?span=${ids.tool1}`);
+      expect(await screen.findByText("Could not look up the linked step. Reload the page to try again.")).toBeInTheDocument();
+      await loaded();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
     const notFound = () => Promise.reject(Object.assign(new Error("404"), { response: { status: 404 } }));
     it.each([
       ["an unknown or expired step", "00000000000000ff", notFound, NOT_FOUND],
