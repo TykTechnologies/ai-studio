@@ -190,6 +190,32 @@ func TestToolDecisions(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, f.upload(token, `{"decisions":[`+one+`]}`).Code, "the client keeps them")
 }
 
+// The ids of the call and its turn are optional: whatever a client sends as one,
+// its batch is stored.
+func TestToolDecisions_CallIDs(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	const turn = "0199c0de-1111-7222-8333-abcdefabcdef"
+	var decisions []string
+	for i, ids := range []string{
+		``, // an older tyk-ai
+		`"tool_call_id":"call_1","turn_id":"` + turn + `",`,
+		`"tool_call_id":5,"turn_id":{"id":"x"},`,
+		`"tool_call_id":"` + strings.Repeat("a", 2000) + `","turn_id":"turn 1",`,
+	} {
+		decisions = append(decisions, strings.Replace(decisionBody(fmt.Sprintf("%d-00000000000000", i)), "{", "{"+ids, 1))
+	}
+	w := f.upload(token, `{"decisions":[`+strings.Join(decisions, ",")+`]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"stored":4,"not_kept":0,"refused":0}`, w.Body.String())
+	var rows []models.ToolDecision
+	require.NoError(t, f.db.Order("decision_id").Find(&rows).Error)
+	require.Len(t, rows, 4)
+	for i, want := range [][2]string{{}, {"call_1", turn}, {}, {}} {
+		assert.Equal(t, want, [2]string{rows[i].ToolCallID, rows[i].TurnID}, i)
+	}
+}
+
 // The policy status shows which rules a client has, and when it last sent
 // decisions.
 func TestToolRules_PolicyStatus(t *testing.T) {
