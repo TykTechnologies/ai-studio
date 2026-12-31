@@ -20,9 +20,10 @@ PROJECT = re.compile(r'("X-Opencode-Project": ")[0-9a-f]{40}')
 # OpenCode v1 on OpenAI puts the host's kernel release in the User-Agent.
 KERNEL = re.compile(r'(opencode/[0-9.]+ \(linux )[^;)]+')
 
-# Claude Code auto mode: 16- and 32-hex ids in body.safeguards whose origin is unknown.
+# Claude Code auto mode: every id in body.safeguards, whatever its format, as
+# their origin is unknown (16 and 32 hex characters so far).
 # Numbered, so equal ids stay equal within a run of this script.
-SAFEGUARD_ID = re.compile(r'"id": "([0-9a-f]{16,64})"')
+SAFEGUARD_ID = re.compile(r'"id": "([^"]+)"')
 safeguard_ids = {}
 
 
@@ -92,7 +93,8 @@ for line in open(src):
         'body': number_safeguard_ids(r.get('body')),
     }
     for k in ('usage', 'upstream_tools_dropped', 'start_ms', 'end_ms', 'response_tool_ids'):
-        if r.get(k) or k == 'start_ms' and k in r:  # the first call starts at 0
+        # The first call starts at 0.
+        if r.get(k) or (k in ('start_ms', 'end_ms') and r.get(k) is not None):
             rec[k] = r[k]
     files.setdefault(target, []).append(scrub(json.dumps(rec, sort_keys=True)))
 

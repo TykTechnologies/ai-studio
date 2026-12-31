@@ -68,7 +68,7 @@ Things to know when using these:
 - Goose used the Responses API for gpt-5.5 even with `OPENAI_BASE_PATH=v1/chat/completions`, so there is no Goose Chat Completions fixture.
 - Not captured: `CLAUDE_CODE_*` behavior in a real CI runner, Codex's TUI, WebSocket frames, Copilot signed in to GitHub.
 
-Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and the 16- and 32-hex ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
+Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and all ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
 
 ## 2026-12-29 capture: instruction files (bead `midsommar-clean-p9x9.46`)
 

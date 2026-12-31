@@ -104,8 +104,9 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 
 			session := got[identityspan.AttrConversationID]
 			assert.NotEmpty(t, session, at)
-			if dir == "opencode-2.6.6" && got[agentspan.AttrParentSessionID] != "" {
+			if strings.HasPrefix(dir, "opencode-2.") && got[agentspan.AttrParentSessionID] != "" {
 				opencodeV2Subagents++ // TestAgentSpan_KnownDifference_OpenCodeV2Subagent
+				assert.Equal(t, trace.SessionID, got[agentspan.AttrParentSessionID], at)
 			} else if agent == agentident.Copilot {
 				// Tracing reads the header only if AGENT_TRACING_HARNESS_SESSION_HEADERS names it.
 				assert.Equal(t, hdr.Get("X-Client-Session-Id"), session, at)
