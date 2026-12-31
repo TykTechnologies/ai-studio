@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 )
 
 // Formats of the client certificate header (SPIFFE_X509_HEADER_FORMAT).
@@ -31,13 +33,6 @@ func ownHeader(name string) bool {
 	name = http.CanonicalHeaderKey(name)
 	return ownHeaders[name] || strings.HasPrefix(name, "X-Tyk-")
 }
-
-// The widest ranges a trusted proxy may be in. Wider ones hold much more than
-// load balancers, and two of /1 are every address.
-const (
-	minTrustedBitsIPv4 = 8
-	minTrustedBitsIPv6 = 16
-)
 
 func (c *Config) validateSPIFFEX509Header() error {
 	s := c.Server
@@ -79,21 +74,11 @@ func (s ServerConfig) TrustedProxyRanges() ([]netip.Prefix, error) {
 		if v == "" {
 			continue
 		}
-		p, err := netip.ParsePrefix(v)
-		if addr, aerr := netip.ParseAddr(v); aerr == nil {
-			p, err = netip.PrefixFrom(addr, addr.BitLen()), nil
+		p, err := clientip.ParseRange(v)
+		if err != nil {
+			return nil, fmt.Errorf("SPIFFE_X509_TRUSTED_PROXIES: %w; anyone in the range could claim any certificate, so name only the load balancers", err)
 		}
-		if err != nil || p.Addr().Is4In6() || p.Addr().Zone() != "" {
-			return nil, fmt.Errorf("SPIFFE_X509_TRUSTED_PROXIES: %q is no IP address or CIDR range", v)
-		}
-		least := minTrustedBitsIPv6
-		if p.Addr().Is4() {
-			least = minTrustedBitsIPv4
-		}
-		if p.Bits() < least {
-			return nil, fmt.Errorf("SPIFFE_X509_TRUSTED_PROXIES: %q is too wide (at least /%d): anyone in it could claim any certificate; name only the load balancers", v, least)
-		}
-		out = append(out, p.Masked())
+		out = append(out, p)
 	}
 	return out, nil
 }

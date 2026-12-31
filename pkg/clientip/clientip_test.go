@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -92,7 +93,7 @@ func TestOf(t *testing.T) {
 			}
 
 			engine := gin.New()
-			engine.Use(r.Middleware())
+			engine.Use(r.Middleware(func(*http.Request) (netip.Addr, bool) { return netip.Addr{}, false }))
 			var got string
 			engine.GET("/", func(c *gin.Context) {
 				got = FromRequest(c.Request)
@@ -133,7 +134,7 @@ func TestWarn_OnceAnHour(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	for _, bad := range []string{"10.0.0.0/33", "lb.example.com", "10.0.0.1 10.0.0.2", "0.0.0.0/0", "::/0", ",", "none,10.0.0.1", "::ffff:10.0.0.1", "fe80::1%eth0"} {
+	for _, bad := range []string{"10.0.0.0/33", "lb.example.com", "10.0.0.1 10.0.0.2", "0.0.0.0/0", "::/0", "0.0.0.0/1", "10.0.0.0/7", "2000::/15", ",", "none,10.0.0.1", "::ffff:10.0.0.1", "fe80::1%eth0"} {
 		_, err := Parse(bad)
 		assert.ErrorContains(t, err, "TRUSTED_PROXIES", bad)
 	}

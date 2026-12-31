@@ -52,22 +52,43 @@ func Parse(value string) (*Resolver, error) {
 		if v == "" {
 			continue
 		}
-		p, err := netip.ParsePrefix(v)
-		if addr, aerr := netip.ParseAddr(v); aerr == nil && addr.Zone() == "" {
-			p, err = netip.PrefixFrom(addr, addr.BitLen()), nil
+		p, err := ParseRange(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w; name only the proxies, or none on its own", Setting, err)
 		}
-		if err != nil || p.Addr().Is4In6() {
-			return nil, fmt.Errorf("%s: %q is no IP address or CIDR range (or use none on its own)", Setting, v)
-		}
-		if p.Bits() == 0 {
-			return nil, fmt.Errorf("%s: %q is every address; name only the proxies", Setting, v)
-		}
-		r.trusted = append(r.trusted, p.Masked())
+		r.trusted = append(r.trusted, p)
 	}
 	if len(r.trusted) == 0 {
 		return nil, fmt.Errorf("%s: %q names no proxy; use none to believe no proxy", Setting, value)
 	}
 	return r, nil
+}
+
+// The widest ranges a trusted proxy may be in. Wider ones hold much more than
+// proxies, and two of /1 are every address.
+const (
+	minBitsIPv4 = 8
+	minBitsIPv6 = 16
+)
+
+// ParseRange reads an IP address or a CIDR range of proxies to trust. It
+// refuses a range that is too wide to hold only proxies.
+func ParseRange(v string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(v)
+	if addr, aerr := netip.ParseAddr(v); aerr == nil && addr.Zone() == "" {
+		p, err = netip.PrefixFrom(addr, addr.BitLen()), nil
+	}
+	if err != nil || p.Addr().Is4In6() {
+		return netip.Prefix{}, fmt.Errorf("%q is no IP address or CIDR range", v)
+	}
+	least := minBitsIPv6
+	if p.Addr().Is4() {
+		least = minBitsIPv4
+	}
+	if p.Bits() < least {
+		return netip.Prefix{}, fmt.Errorf("%q is too wide (at least /%d)", v, least)
+	}
+	return p.Masked(), nil
 }
 
 // String describes the value in effect, for the log.
@@ -194,13 +215,18 @@ func (r *Resolver) Install(engine *gin.Engine) error {
 type key struct{}
 
 // Middleware keeps the resolver's address for FromRequest, and leaves the
-// request's headers as they are.
-func (r *Resolver) Middleware() gin.HandlerFunc {
+// request's headers as they are. own names the client's address on a request
+// that the server has sent to itself.
+func (r *Resolver) Middleware(own func(*http.Request) (netip.Addr, bool)) gin.HandlerFunc {
 	if r == nil {
 		r = new(Resolver)
 	}
 	return func(c *gin.Context) {
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), key{}, r.Of(c.Request)))
+		addr, ok := own(c.Request)
+		if !ok {
+			addr = r.Of(c.Request)
+		}
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), key{}, addr))
 	}
 }
 

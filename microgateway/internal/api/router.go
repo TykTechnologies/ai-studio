@@ -388,7 +388,7 @@ func SetupRouter(config *RouterConfig) *gin.Engine {
 
 	// For plugins (clientip.FromRequest). gin's own ClientIP believes no proxy.
 	_ = router.SetTrustedProxies(nil) // fails only on an address it can't read
-	router.Use(config.ClientAddress.Middleware())
+	router.Use(config.ClientAddress.Middleware(proxy.LoopbackClientAddress))
 
 	// Health endpoints (no auth required)
 	router.GET("/health", handlers.HealthCheck(config.Services))

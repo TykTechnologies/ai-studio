@@ -426,6 +426,7 @@ func stripLoopbackMarkers(h http.Header) {
 	h.Del(hdrInternalHop)
 	h.Del(hdrInternalSpan)
 	h.Del(hdrInternalDeadline)
+	h.Del(hdrInternalClientAddress)
 	h.Del(hdrInternalStreamTiming)
 	h.Del(hdrInternalLedger)
 	h.Del(hdrInternalStreamEnd)
