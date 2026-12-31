@@ -455,7 +455,9 @@ func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened Integrity
 // The lock doesn't stop other calls that write the versions. Nor do they wait for
 // each other: each has locked the versions it writes before, in the order of the
 // key, and what else locks versions for more than an update (deleteVersions) takes
-// only those that a call would have written (mayExpire).
+// almost only those that a call would have written (mayExpire). It can also get one
+// that another call has just refreshed, and then deadlock with a call that began
+// after that. Postgres ends one of the two, and nothing wrong is stored.
 func (t versionTable) approvedNow(tx *gorm.DB, versions []uint) (map[uint]bool, error) {
 	out := map[uint]bool{}
 	for batch := range slices.Chunk(distinct(versions), integrityBatch) {
