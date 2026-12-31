@@ -93,14 +93,12 @@ func (s *Service) runPass(ctx context.Context, leads func() bool, trail func() a
 			auditRun(ctx, trail, run)
 		}
 	}
-	// An older replica is part of an upgrade.
-	if err == nil || stopped || errors.Is(err, ErrOlderReplica) {
+	// An older replica is part of an upgrade; doubt counts and logs ErrClock.
+	if err == nil || stopped || errors.Is(err, ErrOlderReplica) || errors.Is(err, ErrClock) {
 		return
 	}
 	metrics.RecordRetentionFailure(ctx, wholePass)
-	if !errors.Is(err, ErrClock) {
-		logger.Errorf("Retention failed, next attempt in %s at the latest: %v", purgeInterval, err)
-	}
+	logger.Errorf("Retention failed, next attempt in %s at the latest: %v", purgeInterval, err)
 }
 
 // auditRun adds a run to the audit trail, which records nothing in Community

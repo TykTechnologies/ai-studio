@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -74,12 +75,14 @@ func newClockWatch(now reading) *clockWatch {
 	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}}
 }
 
-// doubt returns ErrClock with the reason, and logs it once.
+// doubt returns ErrClock with the reason. It logs it and counts it as a failure
+// once: a hold lasts for a day, also after a normal restart.
 func (w *clockWatch) doubt(reason string) error {
 	err := fmt.Errorf("%w: %s", ErrClock, reason)
 	if w.logged != reason {
 		w.logged = reason
 		logger.Warnf("Retention: %v", err)
+		metrics.RecordRetentionFailure(context.Background(), wholePass)
 	}
 	return err
 }

@@ -318,7 +318,7 @@ func TestPurge_Audit_Postgres(t *testing.T) {
 func TestPurge_Metrics(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	h := metrics.Init()
-	s, _ := purger(t, db, nil)
+	s, c := purger(t, db, nil)
 	pass := func() { s.runPass(context.Background(), always, func() audit.Service { return nil }) }
 	metric := func(name string) string {
 		t.Helper()
@@ -357,9 +357,31 @@ func TestPurge_Metrics(t *testing.T) {
 	node(t, db, "old", nil, 0)
 	pass()
 	assert.Empty(t, metric(fmt.Sprintf(failures, wholePass)), "waiting for an upgrade is no failure")
+	require.NoError(t, db.Delete(&models.ClusterNode{NodeID: "old"}).Error)
+
+	// A hold because of the clock counts when it starts or has another reason.
+	held := func(want string, why string) {
+		t.Helper()
+		for range 3 {
+			pass()
+			assert.Equal(t, want, metric(fmt.Sprintf(failures, wholePass)), why)
+			c.run(10 * time.Minute)
+		}
+	}
+	c.ahead += time.Hour
+	held("1", "one hold")
+	c.ahead += 2 * time.Hour
+	held("2", "another jump")
+	c.run(clockHold)
+	pass()
+	assert.Equal(t, "2", metric(fmt.Sprintf(failures, wholePass)), "the hold is over")
+	c.ahead += time.Hour
+	held("3", "a new hold")
+
 	require.NoError(t, db.Exec("DROP TABLE cluster_nodes").Error)
 	pass()
-	assert.Equal(t, "1", metric(fmt.Sprintf(failures, wholePass)))
+	pass()
+	assert.Equal(t, "5", metric(fmt.Sprintf(failures, wholePass)), "each failed pass")
 }
 
 // rollups are the hours that the spend anomalies and the performance pages show.

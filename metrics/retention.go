@@ -24,7 +24,7 @@ func initRetention(meter failSoftMeter) {
 		otelmetric.WithUnit("s"),
 	)
 	retentionFailures, _ = meter.Int64Counter("aistudio_retention_failures_total",
-		otelmetric.WithDescription("Failed retention runs, by dataset (all: nothing was removed from any); each is tried again within ten minutes"),
+		otelmetric.WithDescription("Failed retention runs, by dataset; each is tried again within ten minutes. With dataset all, nothing was removed from any; waiting because the clock may be wrong counts once, when it starts or its reason changes"),
 	)
 }
 
